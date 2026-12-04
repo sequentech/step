@@ -105,8 +105,12 @@ const SOURCES: Array<[string, Record<string, string | null>]> = [
 
 describe("project schedule package mutations", () => {
     it("import names its package source exactly as preview does", () => {
-        expect(variables(IMPORT_PROJECT_SCHEDULE)).toEqual(variables(PREVIEW_PROJECT_SCHEDULE_IMPORT))
-        expect(argumentsOf(IMPORT_PROJECT_SCHEDULE)).toEqual(argumentsOf(PREVIEW_PROJECT_SCHEDULE_IMPORT))
+        expect(variables(IMPORT_PROJECT_SCHEDULE)).toEqual(
+            variables(PREVIEW_PROJECT_SCHEDULE_IMPORT)
+        )
+        expect(argumentsOf(IMPORT_PROJECT_SCHEDULE)).toEqual(
+            argumentsOf(PREVIEW_PROJECT_SCHEDULE_IMPORT)
+        )
         expect(argumentsOf(IMPORT_PROJECT_SCHEDULE)).toEqual([
             ["document_id", "document_id"],
             ["applied_task_id", "applied_task_id"],
@@ -134,23 +138,26 @@ describe("project schedule package mutations", () => {
         })
 
         describe.each(SOURCES)("from %s", (_, input) => {
-            it.each(DOCUMENTS)("%s forwards the source to the action", async (__, document, field) => {
-                const received: Record<string, unknown> = {}
-                const result = await execute({
-                    schema,
-                    document,
-                    variableValues: input,
-                    rootValue: {
-                        [field]: (args: Record<string, unknown>) => {
-                            received[field] = args
-                            return {data: {ok: true}}
+            it.each(DOCUMENTS)(
+                "%s forwards the source to the action",
+                async (__, document, field) => {
+                    const received: Record<string, unknown> = {}
+                    const result = await execute({
+                        schema,
+                        document,
+                        variableValues: input,
+                        rootValue: {
+                            [field]: (args: Record<string, unknown>) => {
+                                received[field] = args
+                                return {data: {ok: true}}
+                            },
                         },
-                    },
-                })
-                expect(result.errors).toBeUndefined()
-                expect(result.data).toEqual({[field]: {data: {ok: true}}})
-                expect(received[field]).toEqual(input)
-            })
+                    })
+                    expect(result.errors).toBeUndefined()
+                    expect(result.data).toEqual({[field]: {data: {ok: true}}})
+                    expect(received[field]).toEqual(input)
+                }
+            )
 
             it("import sends what preview sent", async () => {
                 const sent: Record<string, unknown> = {}
