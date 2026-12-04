@@ -1059,14 +1059,14 @@ const tagalogTranslation: TranslationType = {
                 election: "Halalan",
                 area: "Lugar",
                 filters: {
-                    all: "All",
-                    countries: "Countries",
-                    accountKind: "Account type",
-                    tallyAuthorization: "Only tally and closure authorizations (SBEI signatures)",
+                    all: "Lahat",
+                    countries: "Mga Bansa",
+                    accountKind: "Uri ng account",
+                    tallyAuthorization: "Mga awtorisasyon lamang sa pagbilang at pagsasara (mga lagda ng SBEI)",
                     kind: {
                         SBEI: "SBEI",
                         OFOV: "OFOV",
-                        VOTER: "Voters",
+                        VOTER: "Mga Botante",
                     },
                 },
                 withElectionEvents:

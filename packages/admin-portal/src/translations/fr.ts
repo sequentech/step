@@ -1058,14 +1058,14 @@ const frenchTranslation: TranslationType = {
                 election: "Élection",
                 area: "Zone",
                 filters: {
-                    all: "All",
-                    countries: "Countries",
-                    accountKind: "Account type",
-                    tallyAuthorization: "Only tally and closure authorizations (SBEI signatures)",
+                    all: "Tous",
+                    countries: "Pays",
+                    accountKind: "Type de compte",
+                    tallyAuthorization: "Uniquement les autorisations de dépouillement et de clôture (signatures SBEI)",
                     kind: {
                         SBEI: "SBEI",
                         OFOV: "OFOV",
-                        VOTER: "Voters",
+                        VOTER: "Électeurs",
                     },
                 },
                 withElectionEvents:
