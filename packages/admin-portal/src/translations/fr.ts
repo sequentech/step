@@ -6395,6 +6395,11 @@ const frenchTranslation: TranslationType = {
                 empty: "Rien n'attend votre signature.",
                 loadError: "Les demandes en attente de signatures n'ont pas pu être chargées.",
                 signedByYou: "Signée par vous",
+                dismiss: "Masquer",
+                dismissHint: "Masquer de ma liste. La demande, ses signatures et les listes des autres signataires ne changent pas.",
+                showDismissed: "Afficher les masquées ({{count}})",
+                hideDismissed: "Cacher les masquées",
+                restore: "Remettre dans ma liste",
                 open: "Ouvrir",
                 postNotice:
                     "{{action}} attend des signatures ({{count}} sur {{total}}, code {{code}}).",

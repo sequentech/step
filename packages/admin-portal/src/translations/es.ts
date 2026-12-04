@@ -6796,6 +6796,11 @@ const spanishTranslation: TranslationType = {
                 empty: "No hay nada pendiente de su firma.",
                 loadError: "No se pudieron cargar las solicitudes que esperan firmas.",
                 signedByYou: "Firmada por usted",
+                dismiss: "Descartar",
+                dismissHint: "Ocultar de mi lista. La solicitud, sus firmas y las listas de los demás firmantes no cambian.",
+                showDismissed: "Mostrar descartadas ({{count}})",
+                hideDismissed: "Ocultar descartadas",
+                restore: "Volver a mostrar en mi lista",
                 open: "Abrir",
                 postNotice: "{{action}} espera firmas ({{count}} de {{total}}, código {{code}}).",
                 postNoticeSigned:

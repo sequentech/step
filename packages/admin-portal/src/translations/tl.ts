@@ -6450,6 +6450,11 @@ const tagalogTranslation: TranslationType = {
                 empty: "Walang naghihintay ng iyong pirma.",
                 loadError: "Hindi ma-load ang mga kahilingang naghihintay ng mga pirma.",
                 signedByYou: "Pinirmahan mo",
+                dismiss: "Itago",
+                dismissHint: "Itago sa aking listahan. Hindi nagbabago ang kahilingan, ang mga pirma nito at ang listahan ng ibang pipirma.",
+                showDismissed: "Ipakita ang mga itinago ({{count}})",
+                hideDismissed: "Itago ang mga itinago",
+                restore: "Ibalik sa aking listahan",
                 open: "Buksan",
                 postNotice:
                     "Naghihintay ng mga pirma ang {{action}} ({{count}} sa {{total}}, code {{code}}).",

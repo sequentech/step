@@ -6357,6 +6357,11 @@ const catalanTranslation: TranslationType = {
                 empty: "No hi ha res pendent de la vostra signatura.",
                 loadError: "No s'han pogut carregar les sol·licituds que esperen signatures.",
                 signedByYou: "Signada per vós",
+                dismiss: "Descarta",
+                dismissHint: "Amaga-la de la meva llista. La sol·licitud, les seves signatures i les llistes dels altres signants no canvien.",
+                showDismissed: "Mostra les descartades ({{count}})",
+                hideDismissed: "Amaga les descartades",
+                restore: "Torna-la a la meva llista",
                 open: "Obrir",
                 postNotice: "{{action}} espera signatures ({{count}} de {{total}}, codi {{code}}).",
                 postNoticeSigned:

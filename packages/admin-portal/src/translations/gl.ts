@@ -6326,6 +6326,11 @@ const galegoTranslation: TranslationType = {
                 empty: "Non hai nada pendente da súa sinatura.",
                 loadError: "Non se puideron cargar as solicitudes que agardan sinaturas.",
                 signedByYou: "Asinada por vostede",
+                dismiss: "Descartar",
+                dismissHint: "Agochala da miña lista. A solicitude, as súas sinaturas e as listas dos demais asinantes non cambian.",
+                showDismissed: "Amosar as descartadas ({{count}})",
+                hideDismissed: "Agochar as descartadas",
+                restore: "Volver poñela na miña lista",
                 open: "Abrir",
                 postNotice:
                     "{{action}} agarda sinaturas ({{count}} de {{total}}, código {{code}}).",
