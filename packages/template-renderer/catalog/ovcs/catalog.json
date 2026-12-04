@@ -767,13 +767,13 @@
    },
    "sourceSha256": "3bd8e749b1597d7c69fc325dc7f1fb456cba9a15bd5f3f1b336375029f752ea6",
    "wrapperSha256": "8e2f04bb76e47b727bfa2adb11f8d7bcdfd993cfa57be8ceebb45620247759fe",
-   "sampleSha256": "f7c08ea98c892d162de885f459dfa1d68e50e893fc417342f976366f4da5188a",
+   "sampleSha256": "0be4014aabeb652e83cbd564333f3efe5e0e8daa2497589b25a6d231b81e9726",
    "sourceExact": true,
    "wrapperExact": true,
    "sampleExact": false,
    "compatibilityNotes": [
     "Synthetic Studio scenarios replace the step sample data.",
-    "Variables: extra_data.title, extra_data.file_qrcode_lib, report_options.country, data.election_name, data.area, data.election_annotations.clustered_precint_id, data.election_annotations.pollcenter_code, data.election_annotations.geographical_region, data.election_annotations.post, data.execution_annotations.date_printed, data.execution_annotations.software_version, data.execution_annotations.app_version, data.execution_annotations.app_hash, data.execution_annotations.configuration_revision, data.execution_annotations.report_hash, data.execution_annotations.configuration_manifest_sha256, data.ballot_data[].id, data.ballot_data[].encoded_vote, data.ballot_data[].is_invalid, data.ballot_data[].is_blank, data.ballot_data[].contest_choices[].contest.name, data.ballot_data[].contest_choices[].contest.max_votes, data.ballot_data[].contest_choices[].undervotes, data.ballot_data[].contest_choices[].overvotes, data.ballot_data[].contest_choices[].decoded_choices[].choice.selected, data.ballot_data[].contest_choices[].decoded_choices[].candidate.name, data.ballot_data[].contest_choices[].is_undervote, data.ballot_data[].contest_choices[].is_overvote, data.ballot_data[].contest_choices[].digital_signature, data.ballot_data[].contest_choices[].sign_data"
+    "Variables: extra_data.title, extra_data.file_qrcode_lib, report_options.country, data.election_name, data.area, data.election_annotations.clustered_precint_id, data.election_annotations.pollcenter_code, data.election_annotations.geographical_region, data.election_annotations.post, data.execution_annotations.date_printed, data.execution_annotations.software_version, data.execution_annotations.app_version, data.execution_annotations.app_hash, data.execution_annotations.configuration_revision, data.execution_annotations.report_hash, data.execution_annotations.configuration_manifest_sha256, data.ballot_data[].id, data.ballot_data[].encoded_vote, data.ballot_data[].is_invalid, data.ballot_data[].is_blank, data.ballot_data[].contest_choices[].contest.name, data.ballot_data[].contest_choices[].contest.max_votes, data.ballot_data[].contest_choices[].undervotes, data.ballot_data[].contest_choices[].overvotes, data.ballot_data[].contest_choices[].decoded_choices[].choice.selected, data.ballot_data[].contest_choices[].decoded_choices[].choice.write_in_text, data.ballot_data[].contest_choices[].decoded_choices[].candidate.name, data.ballot_data[].contest_choices[].digital_signature, data.ballot_data[].contest_choices[].sign_data"
    ],
    "source": "{{!--\n SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>\n\nSPDX-License-Identifier: AGPL-3.0-only\n--}}\n{{!-- Voter Verified Paper Audit Trail (sequentech/meta#15669, Annex A D.5\n5.2 / TOR 6.6.2), on A4 like the other reports: several compact slips per\npage, one slip per ballot, in ballot order, with the voted choices in the\nballot images' contest order, NO VOTE / ABSTENTION where applicable, a QR of\nthe choices and the ballot images' per-contest digital signatures as\nsecurity markings. No tracker and nothing that links a voter. --}}\n<style>\n  @page { size: A4; }\n  .vvpat-header { font-family: Arial, Helvetica, sans-serif; font-size: 8pt; display: flex; justify-content: space-between; border-bottom: 1px solid #000; margin-bottom: 2mm; padding-bottom: 1mm; }\n  .vvpat-sheet { display: grid; grid-template-columns: repeat(2, 1fr); grid-auto-rows: 80mm; gap: 2mm; }\n  .vvpat-record {\n    box-sizing: border-box;\n    overflow: hidden;\n    border: 1px dashed #000;\n    padding: 1.5mm 2mm;\n    font-family: \"Courier New\", Courier, monospace;\n    font-size: 6.5pt;\n    line-height: 1.15;\n    break-inside: avoid;\n    page-break-inside: avoid;\n  }\n  .vvpat-record:nth-child(6n) { break-after: page; page-break-after: always; }\n  .vvpat-record h1 { font-size: 7pt; text-align: center; margin: 0 0 1mm 0; }\n  .vvpat-meta { border-bottom: 1px dashed #000; padding-bottom: 0.5mm; margin-bottom: 0.5mm; }\n  .vvpat-body { display: flex; gap: 2mm; }\n  .vvpat-choices { flex: 1; }\n  .vvpat-contest { margin: 0.5mm 0; }\n  .vvpat-contest-name { font-weight: bold; text-transform: uppercase; }\n  .vvpat-choice { padding-left: 2mm; }\n  .vvpat-qr { width: 26mm; height: 26mm; flex: none; }\n  .vvpat-qr img, .vvpat-qr canvas { width: 26mm !important; height: 26mm !important; }\n  .vvpat-security { font-size: 4.5pt; word-break: break-all; border-top: 1px dashed #000; padding-top: 0.5mm; margin-top: 0.5mm; }\n</style>\n{{#with data}}\n<div class=\"vvpat-header\">\n  <span>{{sanitize_html (expr election_name)}} &middot; Area: {{sanitize_html (expr area)}}{{#if election_annotations.geographical_region}} &middot; {{sanitize_html (expr election_annotations.geographical_region)}}{{/if}}{{#if election_annotations.post}} &middot; {{sanitize_html (expr election_annotations.post)}}{{/if}}</span>\n  <span>VVPAT &middot; {{datetime from_rfc3339=execution_annotations.date_printed output_format=\"%B %d, %Y %H:%M\" with_timezone=\"Asia/Manila\"}}</span>\n</div>\n<div class=\"vvpat-sheet\">\n{{#each ballot_data}}\n<div class=\"vvpat-record\" data-ballot-id=\"{{id}}\">\n  <h1>VOTER VERIFIED PAPER AUDIT TRAIL</h1>\n  <div class=\"vvpat-meta\">\n    {{#if ../election_annotations.clustered_precint_id}}<div>Clustered Precinct ID: {{sanitize_html (expr ../election_annotations.clustered_precint_id)}}</div>{{/if}}\n    {{#if ../election_annotations.pollcenter_code}}<div>Polling Place Code: {{sanitize_html (expr ../election_annotations.pollcenter_code)}}</div>{{/if}}\n    <div>Slip: {{id}}</div>\n  </div>\n  <div class=\"vvpat-body\">\n    <div class=\"vvpat-choices\">\n    {{#if is_invalid}}\n    {{!-- Wording choice, as Studio's: COMELEC may change it here. --}}\n    <div class=\"vvpat-contest\"><strong>NULL BALLOT</strong></div>\n    {{else}}{{#if is_blank}}\n    <div class=\"vvpat-contest\"><strong>ABSTENTION</strong></div>\n    {{else}}\n    {{#each contest_choices}}\n    <div class=\"vvpat-contest\">\n      <div class=\"vvpat-contest-name\">{{contest.name}}</div>\n      {{#if (gte undervotes contest.max_votes)}}\n      <div class=\"vvpat-choice\">NO VOTE</div>\n      {{else}}\n      {{#each decoded_choices}}\n      {{#if (gte this.choice.selected 0)}}\n      <div class=\"vvpat-choice\">&#10003; {{this.candidate.name}}</div>\n      {{/if}}\n      {{/each}}\n      {{#if overvotes}}<div class=\"vvpat-choice\">OVERVOTE</div>{{/if}}\n      {{/if}}\n    </div>\n    {{/each}}\n    {{/if}}{{/if}}\n    </div>\n    <div class=\"vvpat-qr qrcode\" id=\"vvpat-qrcode-{{@index}}\" data-qr=\"{{encoded_vote}}\"></div>\n  </div>\n  <div class=\"vvpat-security\">\n    {{#each contest_choices}}{{#if digital_signature}}<div>SIG {{@index}}: {{digital_signature}}</div>{{/if}}{{/each}}\n    {{#if ../execution_annotations.report_hash}}<div>Report hash: {{sanitize_html (expr ../execution_annotations.report_hash)}}</div>{{/if}}\n    {{#if ../execution_annotations.configuration_revision}}<div>Config revision {{sanitize_html ../execution_annotations.configuration_revision}}, SHA-256 {{sanitize_html ../execution_annotations.configuration_manifest_sha256}}</div>{{/if}}\n    {{#if ../execution_annotations.app_hash}}<div>System hash: {{sanitize_html (expr ../execution_annotations.app_hash)}}</div>{{/if}}\n    <div>Version {{#if ../execution_annotations.software_version}}{{sanitize_html (expr ../execution_annotations.software_version)}}{{else}}{{sanitize_html (expr ../execution_annotations.app_version)}}{{/if}}</div>\n  </div>\n</div>\n{{/each}}\n</div>\n{{/with}}\n<script>\n  window.addEventListener(\"load\", function () {\n    document.querySelectorAll(\".vvpat-record .qrcode\").forEach(function (div) {\n      if (typeof QRCode === \"undefined\") return;\n      // 26 mm: legible by a phone or a handheld scanner.\n      new QRCode(div, {\n        text: div.getAttribute(\"data-qr\") || \"\",\n        width: 98,\n        height: 98,\n        colorDark: \"#000000\",\n        colorLight: \"#ffffff\",\n        correctLevel: QRCode.CorrectLevel.M,\n      });\n    });\n  });\n</script>\n",
    "wrapper": "{{!--\n SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>\n    SPDX-License-Identifier: AGPL-3.0-only\n    --}}\n    <html lang=\"en-US\">\n\n    <head>\n        <meta charset=\"utf-8\" />\n        <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\" />\n        <title>SEQUENT ONLINE VOTING</title>\n        <script>\n            const fileQrCodeLibUrl = \"{{file_qrcode_lib}}\";\n        </script>\n        <script class=\"qr-code-lib\" src=\"{{file_qrcode_lib}}\"></script>\n        <style>\n            body,\n            .content {\n                margin: 0;\n            }\n\n            .ballot {\n                display: flex;\n                justify-content: center;\n                align-items: flex-start;\n                overflow: hidden;\n                box-sizing: border-box;\n            }\n\n            .inner-ballot {\n                border: 16px solid transparent;\n                border-image: url('{{file_qrcode_lib}}/../ballot-background.jpg');\n\n                /* width: 8 Container width */\n\n                border-image-slice: 25 fill;\n                /*Adjust slice values for your design*/\n                /* border-image-width: 6%; */\n                /* border-image-repeat: stretch; Stretches border */\n\n                /* transform-origin: top left; */\n                /* transform: scale(0.8); */\n                height: 100%;\n                /* height:max-content; */\n                page-break-inside: avoid;\n                padding: 20px;\n                width: 900px;\n            }\n\n            .ballot-data {\n                height: 29in;\n                display: flex;\n                flex-direction: column;\n                width: 900px;\n                transform: scale(0.94);\n            }\n\n            @media print {\n\n                html,\n                body,\n                .content {\n                    height: 100%;\n                }\n\n                .ballot {\n                    height: 100%;\n                    width: 900px;\n                    overflow-y: hidden;\n                }\n\n                .summary-page {\n                    height: 100%;\n                    width: 900px;\n                    overflow-y: hidden;\n                    text-align: center;\n                }\n\n                .inner-ballot {\n                    page-break-before: avoid;\n                    page-break-after: avoid;\n                    width: 900px;\n                    transform-origin: top center;\n                    transform: scale(0.47);\n                }\n            }\n\n            .header {\n                display: flex;\n                justify-content: space-between;\n                font-size: 12px;\n                position: relative;\n                height: 295px;\n            }\n\n            .header .left {\n                text-align: left;\n                flex: 1;\n                display: flex;\n                flex-direction: column;\n                align-items: flex-start;\n                justify-content: space-between;\n                height: 300px;\n            }\n\n            .image-url {\n                width: 100px;\n            }\n\n            .header .center {\n                text-align: center;\n                flex: 1;\n            }\n\n            .header .right {\n                position: absolute;\n                top: 0;\n                right: 0;\n                text-align: right;\n                display: flex;\n                flex-direction: column;\n                align-items: flex-end;\n                justify-content: space-between;\n                gap: 35px;\n            }\n\n            .header h2 {\n                font-size: 16px;\n                margin: 20px 0 0 0;\n            }\n\n            .header p {\n                margin: 2px 0;\n                font-size: 12px;\n            }\n\n            .header ol {\n                margin: 0;\n                font-size: 14px;\n                padding-inline-start: 18px;\n                display: flex;\n                flex-direction: column;\n                gap: 4px;\n            }\n\n            .header .instructions-header {\n                font-size: 16px;\n            }\n\n            .header .election-name {\n                font-weight: bold;\n                text-transform: uppercase;\n            }\n\n            .header .qr-code {\n                flex: 1\n            }\n\n            .header .qr-code img {\n                width: 165px;\n            }\n\n            .header img {\n                width: 240px;\n            }\n\n            .election-info {\n                font-size: 18px !important;\n            }\n\n            .instruction {\n                display: flex;\n                align-items: center;\n            }\n\n\n            .header .signature {\n                display: block;\n                float: right;\n                border: 1px solid black;\n                text-align: center;\n                vertical-align: bottom;\n                width: 250px;\n                height: 50px;\n                margin-top: 10px;\n                display: flex;\n                align-items: end;\n                justify-content: center;\n            }\n\n            .ballot-content {\n                margin-top: 20px;\n                font-size: 10px;\n                flex: 1;\n            }\n\n            .section {}\n\n            .section-title {\n                border: 1px solid black;\n                background-color: #007bff;\n                color: white;\n                padding: 10px;\n                text-align: center;\n            }\n\n            .section-title.green {\n                background-color: #d1e3d1;\n                color: black\n            }\n\n            .section-title.blue {\n                background-color: #007bff;\n            }\n\n            .candidates {\n                display: block;\n                columns: 4;\n                column-count: 4;\n                -webkit-column-count: 4;\n                -moz-column-count: 4;\n                column-gap: 0;\n                width: 100%;\n            }\n\n            .candidate {\n                border: 1px solid black;\n                box-sizing: border-box;\n                width: 100%;\n                padding: 2px;\n                height: 32px;\n                display: inline-block;\n            }\n\n            .candidate div {\n                display: flex;\n                align-items: center;\n            }\n\n            .circle {\n                display: block;\n                position: relative;\n                width: 94px;\n                height: auto;\n            }\n\n            .is-blank,\n            .is-invalid {\n                padding: 5px 0 5px 5px;\n                box-sizing: border-box;\n                display: flex;\n                align-items: center;\n            }\n\n            .is-blank .candidate-name,\n            .is-invalid .candidate-name {\n                margin-right: 10px;\n            }\n\n            .is-blank input[type=\"checkbox\"],\n            .is-invalid input[type=\"checkbox\"] {\n                margin-right: 0;\n            }\n\n            input[type=\"checkbox\"] {\n                -webkit-appearance: none;\n                -moz-appearance: none;\n                appearance: none;\n                width: 15px;\n                height: 15px;\n                min-width: 15px;\n\n                border: 2px solid #ff4620;\n                border-radius: 50%;\n                margin-right: 10px;\n                cursor: pointer;\n                position: relative;\n            }\n\n            input[type=\"checkbox\"]:checked {\n                background-color: black;\n            }\n\n            .candidate-name {\n                font-size: 10px;\n            }\n\n            .footer {\n                text-align: center;\n                font-size: 12px;\n                color: #fe4a22;\n                margin-top: 20px;\n                display: grid;\n                grid-template-columns: 1fr 4fr 1fr;\n                width: 100%;\n                align-items: end;\n            }\n\n            .row {\n                display: flex;\n                flex-direction: row;\n                align-items: start;\n                gap: 12px;\n            }\n\n            .summary-page {\n                padding: 48px 120px;\n                margin: 0 auto;\n                box-sizing: border-box;\n            }\n\n            .summary-title {\n                font-weight: bold;\n                font-size: 18px;\n            }\n\n            .summary-content {\n                margin-inline-start: 8px;\n                margin-top: 10px;\n                margin-bottom: 10px;\n            }\n\n            .summary-inner-content {\n                margin-inline-start: 8px;\n            }\n\n            .summary-text {\n                font-size: 14px;\n            }\n\n            .summary-candidates-section {\n                margin-top: 10px;\n            }\n\n            @media print {\n                @page {\n                    margin: 0;\n                    /* Remove default margins for full page */\n                }\n\n                .next-page {\n                    page-break-after: always;\n                    /* Ensure new page for each ballot */\n                }\n\n            }\n        </style>\n    </head>\n\n    <body>\n        {{{rendered_user_template}}}\n    </body>\n\n    </html>",
@@ -998,7 +998,10 @@
                    "type": "number"
                   },
                   "write_in_text": {
-                   "type": "string"
+                   "type": [
+                    "string",
+                    "null"
+                   ]
                   }
                  },
                  "additionalProperties": true
@@ -1024,12 +1027,6 @@
              },
              "overvotes": {
               "type": "number"
-             },
-             "is_undervote": {
-              "type": "boolean"
-             },
-             "is_overvote": {
-              "type": "boolean"
              },
              "digital_signature": {
               "type": "string"
@@ -1110,7 +1107,7 @@
              "choice": {
               "id": "p-1",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-1",
@@ -1121,7 +1118,7 @@
              "choice": {
               "id": "p-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-2",
@@ -1131,8 +1128,6 @@
            ],
            "undervotes": 0,
            "overvotes": 0,
-           "is_undervote": false,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c",
            "sign_data": "c-pres|p-1",
            "page_number": 1
@@ -1163,7 +1158,7 @@
              "choice": {
               "id": "s-1",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-1",
@@ -1174,7 +1169,7 @@
              "choice": {
               "id": "s-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-2",
@@ -1185,7 +1180,7 @@
              "choice": {
               "id": "s-3",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-3",
@@ -1195,8 +1190,6 @@
            ],
            "undervotes": 0,
            "overvotes": 0,
-           "is_undervote": false,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c9",
            "sign_data": "c-sen|s-1+s-3",
            "page_number": 1
@@ -1231,7 +1224,7 @@
              "choice": {
               "id": "p-1",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-1",
@@ -1242,7 +1235,7 @@
              "choice": {
               "id": "p-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-2",
@@ -1252,8 +1245,6 @@
            ],
            "undervotes": 1,
            "overvotes": 0,
-           "is_undervote": true,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c",
            "sign_data": "c-pres|-",
            "page_number": 1
@@ -1284,7 +1275,7 @@
              "choice": {
               "id": "s-1",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-1",
@@ -1295,7 +1286,7 @@
              "choice": {
               "id": "s-2",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-2",
@@ -1306,7 +1297,7 @@
              "choice": {
               "id": "s-3",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-3",
@@ -1316,8 +1307,6 @@
            ],
            "undervotes": 1,
            "overvotes": 0,
-           "is_undervote": true,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c9",
            "sign_data": "c-sen|s-2",
            "page_number": 1
@@ -1352,7 +1341,7 @@
              "choice": {
               "id": "p-1",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-1",
@@ -1363,7 +1352,7 @@
              "choice": {
               "id": "p-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-2",
@@ -1373,8 +1362,6 @@
            ],
            "undervotes": 1,
            "overvotes": 0,
-           "is_undervote": true,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c",
            "sign_data": "c-pres|-",
            "page_number": 1
@@ -1405,7 +1392,7 @@
              "choice": {
               "id": "s-1",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-1",
@@ -1416,7 +1403,7 @@
              "choice": {
               "id": "s-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-2",
@@ -1427,7 +1414,7 @@
              "choice": {
               "id": "s-3",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-3",
@@ -1437,8 +1424,6 @@
            ],
            "undervotes": 2,
            "overvotes": 0,
-           "is_undervote": true,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c9",
            "sign_data": "c-sen|-",
            "page_number": 1
@@ -1473,7 +1458,7 @@
              "choice": {
               "id": "p-1",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-1",
@@ -1484,7 +1469,7 @@
              "choice": {
               "id": "p-2",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-2",
@@ -1494,8 +1479,6 @@
            ],
            "undervotes": -1,
            "overvotes": 0,
-           "is_undervote": false,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c",
            "sign_data": "c-pres|p-1+p-2",
            "page_number": 1
@@ -1526,7 +1509,7 @@
              "choice": {
               "id": "s-1",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-1",
@@ -1537,7 +1520,7 @@
              "choice": {
               "id": "s-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-2",
@@ -1548,7 +1531,7 @@
              "choice": {
               "id": "s-3",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-3",
@@ -1558,8 +1541,6 @@
            ],
            "undervotes": 2,
            "overvotes": 0,
-           "is_undervote": true,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c9",
            "sign_data": "c-sen|-",
            "page_number": 1
@@ -1628,7 +1609,7 @@
              "choice": {
               "id": "p-1",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-1",
@@ -1639,7 +1620,7 @@
              "choice": {
               "id": "p-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-2",
@@ -1649,8 +1630,6 @@
            ],
            "undervotes": 0,
            "overvotes": 0,
-           "is_undervote": false,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c",
            "sign_data": "c-pres|p-1",
            "page_number": 1
@@ -1681,7 +1660,7 @@
              "choice": {
               "id": "s-1",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-1",
@@ -1692,7 +1671,7 @@
              "choice": {
               "id": "s-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-2",
@@ -1703,7 +1682,7 @@
              "choice": {
               "id": "s-3",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-3",
@@ -1713,8 +1692,6 @@
            ],
            "undervotes": 0,
            "overvotes": 0,
-           "is_undervote": false,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c9",
            "sign_data": "c-sen|s-1+s-3",
            "page_number": 1
@@ -1749,7 +1726,7 @@
              "choice": {
               "id": "p-1",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-1",
@@ -1760,7 +1737,7 @@
              "choice": {
               "id": "p-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-2",
@@ -1770,8 +1747,6 @@
            ],
            "undervotes": 1,
            "overvotes": 0,
-           "is_undervote": true,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c",
            "sign_data": "c-pres|-",
            "page_number": 1
@@ -1802,7 +1777,7 @@
              "choice": {
               "id": "s-1",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-1",
@@ -1813,7 +1788,7 @@
              "choice": {
               "id": "s-2",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-2",
@@ -1824,7 +1799,7 @@
              "choice": {
               "id": "s-3",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-3",
@@ -1834,8 +1809,6 @@
            ],
            "undervotes": 1,
            "overvotes": 0,
-           "is_undervote": true,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c9",
            "sign_data": "c-sen|s-2",
            "page_number": 1
@@ -1870,7 +1843,7 @@
              "choice": {
               "id": "p-1",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-1",
@@ -1881,7 +1854,7 @@
              "choice": {
               "id": "p-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-2",
@@ -1891,8 +1864,6 @@
            ],
            "undervotes": 1,
            "overvotes": 0,
-           "is_undervote": true,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c",
            "sign_data": "c-pres|-",
            "page_number": 1
@@ -1923,7 +1894,7 @@
              "choice": {
               "id": "s-1",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-1",
@@ -1934,7 +1905,7 @@
              "choice": {
               "id": "s-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-2",
@@ -1945,7 +1916,7 @@
              "choice": {
               "id": "s-3",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-3",
@@ -1955,8 +1926,6 @@
            ],
            "undervotes": 2,
            "overvotes": 0,
-           "is_undervote": true,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c9",
            "sign_data": "c-sen|-",
            "page_number": 1
@@ -1991,7 +1960,7 @@
              "choice": {
               "id": "p-1",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-1",
@@ -2002,7 +1971,7 @@
              "choice": {
               "id": "p-2",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-2",
@@ -2012,8 +1981,6 @@
            ],
            "undervotes": -1,
            "overvotes": 0,
-           "is_undervote": false,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c",
            "sign_data": "c-pres|p-1+p-2",
            "page_number": 1
@@ -2044,7 +2011,7 @@
              "choice": {
               "id": "s-1",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-1",
@@ -2055,7 +2022,7 @@
              "choice": {
               "id": "s-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-2",
@@ -2066,7 +2033,7 @@
              "choice": {
               "id": "s-3",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-3",
@@ -2076,8 +2043,6 @@
            ],
            "undervotes": 2,
            "overvotes": 0,
-           "is_undervote": true,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c9",
            "sign_data": "c-sen|-",
            "page_number": 1
@@ -2146,7 +2111,7 @@
              "choice": {
               "id": "p-1",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-1",
@@ -2157,7 +2122,7 @@
              "choice": {
               "id": "p-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-2",
@@ -2167,8 +2132,6 @@
            ],
            "undervotes": 0,
            "overvotes": 0,
-           "is_undervote": false,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c",
            "sign_data": "c-pres|p-1",
            "page_number": 1
@@ -2199,7 +2162,7 @@
              "choice": {
               "id": "s-1",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-1",
@@ -2210,7 +2173,7 @@
              "choice": {
               "id": "s-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-2",
@@ -2221,7 +2184,7 @@
              "choice": {
               "id": "s-3",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-3",
@@ -2231,8 +2194,6 @@
            ],
            "undervotes": 0,
            "overvotes": 0,
-           "is_undervote": false,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c9",
            "sign_data": "c-sen|s-1+s-3",
            "page_number": 1
@@ -2267,7 +2228,7 @@
              "choice": {
               "id": "p-1",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-1",
@@ -2278,7 +2239,7 @@
              "choice": {
               "id": "p-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-2",
@@ -2288,8 +2249,6 @@
            ],
            "undervotes": 1,
            "overvotes": 0,
-           "is_undervote": true,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c",
            "sign_data": "c-pres|-",
            "page_number": 1
@@ -2320,7 +2279,7 @@
              "choice": {
               "id": "s-1",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-1",
@@ -2331,7 +2290,7 @@
              "choice": {
               "id": "s-2",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-2",
@@ -2342,7 +2301,7 @@
              "choice": {
               "id": "s-3",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-3",
@@ -2352,8 +2311,6 @@
            ],
            "undervotes": 1,
            "overvotes": 0,
-           "is_undervote": true,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c9",
            "sign_data": "c-sen|s-2",
            "page_number": 1
@@ -2388,7 +2345,7 @@
              "choice": {
               "id": "p-1",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-1",
@@ -2399,7 +2356,7 @@
              "choice": {
               "id": "p-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-2",
@@ -2409,8 +2366,6 @@
            ],
            "undervotes": 1,
            "overvotes": 0,
-           "is_undervote": true,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c",
            "sign_data": "c-pres|-",
            "page_number": 1
@@ -2441,7 +2396,7 @@
              "choice": {
               "id": "s-1",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-1",
@@ -2452,7 +2407,7 @@
              "choice": {
               "id": "s-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-2",
@@ -2463,7 +2418,7 @@
              "choice": {
               "id": "s-3",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-3",
@@ -2473,8 +2428,6 @@
            ],
            "undervotes": 2,
            "overvotes": 0,
-           "is_undervote": true,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c9",
            "sign_data": "c-sen|-",
            "page_number": 1
@@ -2509,7 +2462,7 @@
              "choice": {
               "id": "p-1",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-1",
@@ -2520,7 +2473,7 @@
              "choice": {
               "id": "p-2",
               "selected": 0,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "p-2",
@@ -2530,8 +2483,6 @@
            ],
            "undervotes": -1,
            "overvotes": 0,
-           "is_undervote": false,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c",
            "sign_data": "c-pres|p-1+p-2",
            "page_number": 1
@@ -2562,7 +2513,7 @@
              "choice": {
               "id": "s-1",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-1",
@@ -2573,7 +2524,7 @@
              "choice": {
               "id": "s-2",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-2",
@@ -2584,7 +2535,7 @@
              "choice": {
               "id": "s-3",
               "selected": -1,
-              "write_in_text": ""
+              "write_in_text": null
              },
              "candidate": {
               "id": "s-3",
@@ -2594,8 +2545,6 @@
            ],
            "undervotes": 2,
            "overvotes": 0,
-           "is_undervote": true,
-           "is_overvote": false,
            "digital_signature": "9c9c9c9c9c9c9c9c9",
            "sign_data": "c-sen|-",
            "page_number": 1

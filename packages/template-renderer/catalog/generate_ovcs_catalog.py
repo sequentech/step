@@ -175,12 +175,11 @@ def choices(c, selected_ids, signature):
         "contest": c,
         "decoded_choices": [
             {"choice": {"id": cand["id"], "selected": 0 if cand["id"] in selected_ids else -1,
-                        "write_in_text": ""},
+                        "write_in_text": None},
              "candidate": cand}
             for cand in c["candidates"]
         ],
         "undervotes": c["max_votes"] - len(selected_ids), "overvotes": 0,
-        "is_undervote": len(selected_ids) < c["max_votes"], "is_overvote": False,
         "digital_signature": signature, "sign_data": f"{c['id']}|{'+'.join(selected_ids) or '-'}",
         "page_number": 1,
     }
@@ -229,7 +228,7 @@ def vvpat(election_name, area_name, country, prefix, precinct, post):
     }
 
 
-VVPAT_CHOICE = O({"choice": O({"id": S, "selected": N, "write_in_text": S}),
+VVPAT_CHOICE = O({"choice": O({"id": S, "selected": N, "write_in_text": {"type": ["string", "null"]}}),
                   "candidate": O({"id": S, "name": S})})
 VVPAT_SCHEMA = schema({
     "extra_data": O({"title": S, "file_qrcode_lib": S}),
@@ -246,7 +245,7 @@ VVPAT_SCHEMA = schema({
             "contest_choices": A(O({
                 "contest": O({"name": S, "max_votes": N}),
                 "decoded_choices": A(VVPAT_CHOICE),
-                "undervotes": N, "overvotes": N, "is_undervote": B, "is_overvote": B,
+                "undervotes": N, "overvotes": N,
                 "digital_signature": S, "sign_data": S,
             })),
         })),
@@ -271,9 +270,8 @@ VVPAT_VARIABLES = [
     "data.ballot_data[].contest_choices[].undervotes",
     "data.ballot_data[].contest_choices[].overvotes",
     "data.ballot_data[].contest_choices[].decoded_choices[].choice.selected",
+    "data.ballot_data[].contest_choices[].decoded_choices[].choice.write_in_text",
     "data.ballot_data[].contest_choices[].decoded_choices[].candidate.name",
-    "data.ballot_data[].contest_choices[].is_undervote",
-    "data.ballot_data[].contest_choices[].is_overvote",
     "data.ballot_data[].contest_choices[].digital_signature",
     "data.ballot_data[].contest_choices[].sign_data",
 ]
