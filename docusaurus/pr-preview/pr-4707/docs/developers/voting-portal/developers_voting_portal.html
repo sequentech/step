@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Developing the Voting Portal | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4707/docs/developers/voting-portal/developers_voting_portal"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Developing the Voting Portal | Sequent Online Voting"><meta data-rh="true" name="description" content="Public ballot lookup"><meta data-rh="true" property="og:description" content="Public ballot lookup"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4707/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4707/docs/developers/voting-portal/developers_voting_portal"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4707/docs/developers/voting-portal/developers_voting_portal" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4707/docs/developers/voting-portal/developers_voting_portal" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Developing the Voting Portal","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4707/docs/developers/voting-portal/developers_voting_portal"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4707/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4707/assets/js/runtime~main.50c0b522.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4707/assets/js/runtime~main.07b35241.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4707/assets/js/main.94a42a0b.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -21,13 +21,19 @@ stays in the URL fragment, so it is never sent in a request path or query.</p>
 <p>The page and the receipt links to it are used only when the event&#x27;s <strong>Public
 ballot lookup</strong> policy is enabled and <code>HARVEST_URL</code> is set. Without
 <code>HARVEST_URL</code>, the page says the check is not available and receipts keep
-linking to the Ballot Locator that needs a login.</p>
+linking to the Ballot Locator that needs a login. Windmill, which renders the
+printed receipt, reads the same address from its <code>HARVEST_PUBLIC_URL</code> setting,
+so set both or neither.</p>
 <p>The page reads the policy from the event&#x27;s <code>election_event_config.json</code> in the
 public bucket, which is rewritten only when a ballot publication is generated.
 Harvest reads the policy from the database on every request, so a disabled
 policy answers <code>not-found</code> at once, while enabling it reaches the page only
-after the next publication. The printed receipt, rendered by windmill, follows
-the same rule and links to the same public URL.</p>
+after the next publication. The Confirmation screen takes the policy from the
+published ballot, so its link changes with the page. The printed receipt is
+different: windmill reads the policy from the database, so receipts link to the
+public URL as soon as the policy is enabled. Publish right after enabling the
+policy; until then a receipt&#x27;s link opens a page that says the check is not
+available.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="dedicated-kiosk-urls">Dedicated kiosk URLs<a href="#dedicated-kiosk-urls" class="hash-link" aria-label="Direct link to Dedicated kiosk URLs" title="Direct link to Dedicated kiosk URLs" translate="no">​</a></h2>
 <p>An environment can expose kiosk voting through separate voting portal and
 Keycloak hostnames. Configure these optional settings:</p>
