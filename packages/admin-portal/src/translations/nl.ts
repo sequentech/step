@@ -1060,14 +1060,14 @@ const dutchTranslation: TranslationType = {
                 election: "Verkiezing",
                 area: "Gebied",
                 filters: {
-                    all: "All",
-                    countries: "Countries",
-                    accountKind: "Account type",
-                    tallyAuthorization: "Only tally and closure authorizations (SBEI signatures)",
+                    all: "Alle",
+                    countries: "Landen",
+                    accountKind: "Accounttype",
+                    tallyAuthorization: "Alleen telling- en sluitingsautorisaties (SBEI-handtekeningen)",
                     kind: {
                         SBEI: "SBEI",
                         OFOV: "OFOV",
-                        VOTER: "Voters",
+                        VOTER: "Kiezers",
                     },
                 },
                 withElectionEvents:

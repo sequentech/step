@@ -1132,14 +1132,14 @@ const catalanTranslation: TranslationType = {
                 election: "Elecció",
                 area: "Àrea",
                 filters: {
-                    all: "All",
-                    countries: "Countries",
-                    accountKind: "Account type",
-                    tallyAuthorization: "Only tally and closure authorizations (SBEI signatures)",
+                    all: "Tots",
+                    countries: "Països",
+                    accountKind: "Tipus de compte",
+                    tallyAuthorization: "Només autoritzacions d'escrutini i tancament (signatures SBEI)",
                     kind: {
                         SBEI: "SBEI",
                         OFOV: "OFOV",
-                        VOTER: "Voters",
+                        VOTER: "Votants",
                     },
                 },
                 withElectionEvents:
