@@ -561,6 +561,11 @@ struct SchedulePreview {
 struct SchedulePlan {
     preview: SchedulePreview,
     project: Option<(Record, Project)>,
+    /// The project already plans exactly this signed package (same key,
+    /// revision and digest). Replaying it is harmless and writes nothing: no
+    /// task is created, updated or deleted, so people's edits to imported
+    /// tasks survive, and no project version or history entry is added.
+    replay: bool,
 }
 
 fn problem(message: impl ToString) -> schedule::RowError {
@@ -618,6 +623,10 @@ async fn plan_schedule(
         Err(error) => return Err(error),
     };
 
+    let replay = matches!(
+        &project,
+        Some((_, data)) if data.source.as_ref() == Some(&request.source)
+    );
     let (name, timezone, previous_source) = match &project {
         Some((_, data)) => {
             match &data.source {
@@ -638,7 +647,9 @@ async fn plan_schedule(
                 }
                 _ => return Err(invalid("This project was not imported from that schedule")),
             }
-            if data.state == ProjectState::Archived {
+            // Replaying the package an archived project already plans writes
+            // nothing, so it is harmless; anything newer needs it restored.
+            if data.state == ProjectState::Archived && !replay {
                 errors.push(problem(
                     "Restore this archived project before importing its schedule again",
                 ));
@@ -673,7 +684,7 @@ async fn plan_schedule(
     } else {
         Vec::new()
     };
-    let (changes, counts) = reconcile(project_id, rows, scheduled, planned)?;
+    let (changes, counts) = reconcile(project_id, rows, scheduled, planned, replay)?;
     // A first import needs something to plan. A reimport whose schedule or
     // task list is now empty is valid: it deletes the tasks that instruction
     // created earlier and keeps every other task.
@@ -703,23 +714,30 @@ async fn plan_schedule(
             counts,
         },
         project,
+        replay,
     })
 }
 
 /// One instruction's changes: the tasks it plans against the rows it created
 /// earlier. Updates rewrite only the fields an import owns (`same_plan`), so
 /// status, notes and order survive; rows it no longer plans are deleted.
+///
+/// A `replay` of the package the project already plans changes nothing:
+/// every row it created earlier is reported unchanged exactly as it is now
+/// (including a person's edits to its title or times), a row someone deleted
+/// is not created again, and nothing is deleted.
 fn diff(
     project: Uuid,
     wanted: Vec<Planned>,
     mut current: BTreeMap<String, Record>,
+    replay: bool,
 ) -> Result<Vec<TaskChange>, PluginError> {
     let mut changes = Vec::new();
     for planned in wanted {
         let (change, task, id, version) = match current.remove(&planned.key) {
             Some(row) => {
                 let mut task: Task = input(row.data)?;
-                if same_plan(&task, &planned.task)? {
+                if replay || same_plan(&task, &planned.task)? {
                     (Change::Unchanged, task, row.id, row.version)
                 } else {
                     task.title = planned.task.title;
@@ -729,6 +747,7 @@ fn diff(
                     (Change::Update, task, row.id, row.version)
                 }
             }
+            None if replay => continue,
             None => (
                 Change::Create,
                 planned.task,
@@ -750,7 +769,11 @@ fn diff(
         changes.push(TaskChange {
             id: row.id,
             key,
-            change: Change::Delete,
+            change: if replay {
+                Change::Unchanged
+            } else {
+                Change::Delete
+            },
             task: input(row.data)?,
             processors: Vec::new(),
             version: row.version,
@@ -764,12 +787,14 @@ fn diff(
 /// (schedule keys and `plan/` keys respectively); an instruction the import
 /// does not carry (`None`) leaves its rows as they are; people's tasks (no
 /// key) are never touched. Pure, so manual and automatic imports of the same
-/// verified input plan exactly the same changes.
+/// verified input plan exactly the same changes. A `replay` (see `diff`)
+/// plans no change at all.
 fn reconcile(
     project: Uuid,
     rows: Vec<Record>,
     scheduled: Option<Vec<Planned>>,
     planned: Option<Vec<Planned>>,
+    replay: bool,
 ) -> Result<(Vec<TaskChange>, Counts), PluginError> {
     let mut by_schedule: BTreeMap<String, Record> = BTreeMap::new();
     let mut by_plan: BTreeMap<String, Record> = BTreeMap::new();
@@ -789,7 +814,7 @@ fn reconcile(
     let mut changes = Vec::new();
     for (wanted, current) in [(scheduled, by_schedule), (planned, by_plan)] {
         match wanted {
-            Some(wanted) => changes.extend(diff(project, wanted, current)?),
+            Some(wanted) => changes.extend(diff(project, wanted, current, replay)?),
             None => counts.preserved += current.len(),
         }
     }
@@ -806,6 +831,28 @@ fn reconcile(
 
 async fn commit_schedule(host: &dyn HostPorts, plan: SchedulePlan) -> Result<Value, PluginError> {
     let preview = plan.preview;
+    let summary = json!({
+        "source": preview.source,
+        "previous_source": preview.previous_source,
+        "counts": preview.counts,
+    });
+    if plan.replay {
+        // Exactly this package is planned already: the same answer, and not
+        // a single write (no task, project version or history entry).
+        let (project, _) = plan.project.ok_or_else(|| {
+            PluginError::Storage("A schedule replay has no project".into())
+        })?;
+        if preview
+            .tasks
+            .iter()
+            .any(|change| change.change != Change::Unchanged)
+        {
+            return Err(PluginError::Storage(
+                "A schedule replay planned a change".into(),
+            ));
+        }
+        return output(json!({ "project": project, "import": summary }));
+    }
     let project = match plan.project {
         None => {
             let data = Project {
@@ -819,13 +866,9 @@ async fn commit_schedule(host: &dyn HostPorts, plan: SchedulePlan) -> Result<Val
                 .await?
         }
         Some((saved, mut data)) => {
-            if data.source.as_ref() == Some(&preview.source) {
-                saved
-            } else {
-                data.source = Some(preview.source.clone());
-                host.replace(PROJECT, saved.id, saved.version, output(data)?)
-                    .await?
-            }
+            data.source = Some(preview.source.clone());
+            host.replace(PROJECT, saved.id, saved.version, output(data)?)
+                .await?
         }
     };
     for change in preview.tasks {
@@ -844,11 +887,6 @@ async fn commit_schedule(host: &dyn HostPorts, plan: SchedulePlan) -> Result<Val
             }
         }
     }
-    let summary = json!({
-        "source": preview.source,
-        "previous_source": preview.previous_source,
-        "counts": preview.counts,
-    });
     host.record(
         ACTION_IMPORT_SCHEDULE,
         Some(project.id),
@@ -869,6 +907,16 @@ mod tests {
     const DAY_1: &str = "2028-03-01T09:00:00+08:00";
     const DAY_2: &str = "2028-03-02T09:00:00+08:00";
     const DAY_3: &str = "2028-03-03T09:00:00+08:00";
+
+    /// An import of a new package (not a replay of the one already planned).
+    fn reconcile(
+        project: Uuid,
+        rows: Vec<Record>,
+        scheduled: Option<Vec<Planned>>,
+        planned: Option<Vec<Planned>>,
+    ) -> Result<(Vec<TaskChange>, Counts), PluginError> {
+        super::reconcile(project, rows, scheduled, planned, false)
+    }
 
     fn source() -> ScheduleSource {
         ScheduleSource {
@@ -1210,5 +1258,73 @@ mod tests {
         assert_eq!(keep_source(stored(), stored()).unwrap(), stored());
         // A planner's task cannot be adopted into the workbook's namespace.
         assert!(keep_source(Some("plan/a".into()), None).is_err());
+    }
+
+    #[test]
+    fn a_replay_plans_no_change_and_keeps_peoples_edits() {
+        let schedule = || Some(vec![scheduled("allow-tally/event", DAY_3)]);
+        let list = || workbook(&[item("kickoff", "Kick-off", DAY_1), item("training", "Training", DAY_2)]);
+        let (first, _) = reconcile(project(), Vec::new(), schedule(), list()).unwrap();
+        let mut rows = committed(vec![manual(7)], &first);
+        // A planner renames and moves both import-owned kinds of task, and
+        // deletes one workbook task.
+        let training = schedule::task_id(project(), "plan/training");
+        rows.retain(|row| row.id != training);
+        for row in &mut rows {
+            if row.data.get("source").is_some() {
+                row.data["title"] = json!("Moved by a planner");
+                row.data["start"] = json!(DAY_2);
+            }
+        }
+
+        let (changes, counts) =
+            super::reconcile(project(), rows.clone_rows(), schedule(), list(), true).unwrap();
+        assert!(changes.iter().all(|change| change.change == Change::Unchanged));
+        assert!(changes
+            .iter()
+            .all(|change| change.task.title == "Moved by a planner" && change.task.start == DAY_2));
+        assert!(changes.iter().all(|change| change.id != training));
+        assert_eq!(
+            counts,
+            Counts {
+                unchanged: 2,
+                kept: 1,
+                ..Counts::default()
+            }
+        );
+
+        // The same rows under a new package would be put back and recreated.
+        let (changes, _) = reconcile(project(), rows, schedule(), list()).unwrap();
+        assert_eq!(
+            changes_by_key(&changes),
+            BTreeMap::from([
+                ("allow-tally/event".to_string(), Change::Update),
+                ("plan/kickoff".to_string(), Change::Update),
+                ("plan/training".to_string(), Change::Create),
+            ])
+        );
+    }
+
+    /// Copies rows without assuming `Record: Clone`.
+    trait CloneRows {
+        fn clone_rows(&self) -> Vec<Record>;
+    }
+
+    impl CloneRows for Vec<Record> {
+        fn clone_rows(&self) -> Vec<Record> {
+            self.iter()
+                .map(|row| Record {
+                    id: row.id,
+                    kind: row.kind.clone(),
+                    parent_id: row.parent_id,
+                    data: row.data.clone(),
+                    version: row.version,
+                    created_at: row.created_at,
+                    updated_at: row.updated_at,
+                    updated_by: row.updated_by.clone(),
+                    updated_by_name: row.updated_by_name.clone(),
+                })
+                .collect()
+        }
     }
 }

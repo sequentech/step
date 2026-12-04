@@ -1761,6 +1761,14 @@ async fn v2_design_algorithm_survives_verified_import_provenance() {
 /// A signed package whose event archive carries `schedule` as its
 /// scheduled-events member, as Architect writes it.
 fn scheduled_package(revision: u64, schedule: &str) -> Vec<u8> {
+    scheduled_package_with_tasks(revision, schedule, None)
+}
+
+fn scheduled_package_with_tasks(
+    revision: u64,
+    schedule: &str,
+    tasks: Option<serde_json::Value>,
+) -> Vec<u8> {
     let event = zip(&[
         Artifact {
             name: "export_election_event-1.json".to_string(),
@@ -1772,22 +1780,29 @@ fn scheduled_package(revision: u64, schedule: &str) -> Vec<u8> {
         },
     ])
     .unwrap();
+    let mut artifacts = vec![
+        Artifact {
+            name: "official_election_setup.zip".to_string(),
+            bytes: event,
+        },
+        Artifact {
+            name: "blueprint.json".to_string(),
+            bytes: b"{\"version\":4}".to_vec(),
+        },
+    ];
+    if let Some(tasks) = tasks {
+        artifacts.push(Artifact {
+            name: "projects_tasks.json".to_string(),
+            bytes: serde_json::to_vec(&json!({"version": 1, "tasks": tasks})).unwrap(),
+        });
+    }
     package_of_members(
         revision,
         Vec::new(),
         signing_key(),
         Vec::new(),
         Default::default(),
-        &[
-            Artifact {
-                name: "official_election_setup.zip".to_string(),
-                bytes: event,
-            },
-            Artifact {
-                name: "blueprint.json".to_string(),
-                bytes: b"{\"version\":4}".to_vec(),
-            },
-        ],
+        &artifacts,
     )
 }
 
@@ -2128,6 +2143,7 @@ async fn projects_fixture_snapshot(
 
 #[tokio::test]
 async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
+    use windmill::services::import::configuration_package_schedule::plan_input;
     use windmill::services::import::configuration_package_projects::{
         apply_in, availability, preview_in, registry, Availability, ConfirmedProjects,
         ProjectsOperator, ProjectsStatus,
@@ -2157,7 +2173,14 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
         row("begin", "START_VOTING_PERIOD", "2028-04-10T08:00:00+08:00"),
         row("end", "END_VOTING_PERIOD", "2028-05-09T18:00:00+08:00")
     );
-    let delivery = scheduled_package(1, &csv);
+    let tasks = json!([{
+        "id": "print-pack",
+        "kind": "task",
+        "title": "Print training pack",
+        "start": "2028-05-05T09:00:00+08:00",
+        "end": "2028-05-05T14:00:00+08:00"
+    }]);
+    let delivery = scheduled_package_with_tasks(1, &csv, Some(tasks));
     let (_, verified) = admit_document(&tx, &owner, file_of(&delivery))
         .await
         .unwrap();
@@ -2215,7 +2238,7 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
         panic!("expected a Projects preview, got {status:?}");
     };
     assert!(preview.enables_plugin());
-    assert_eq!(preview.counts["create"], json!(1));
+    assert_eq!(preview.counts["create"], json!(2));
     assert_eq!(preview.source, source);
     tx.rollback().await.unwrap();
     assert_eq!(projects_fixture_snapshot(&client, owner_id).await, empty);
@@ -2234,37 +2257,42 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
     assert!(result.enabled_plugin);
     assert_eq!(result.project_id, preview.project_id);
     assert_eq!(result.source, source);
-    assert_eq!(result.counts["create"], json!(1));
+    assert_eq!(result.counts["create"], json!(2));
     tx.commit().await.unwrap();
 
     // Make an operator edit through the normal Projects API and compare full
     // row snapshots (including versions and history) across the retry.
     let project_id = Uuid::parse_str(&result.project_id).unwrap();
-    let row = client
-        .query_one(
+    let rows = client
+        .query(
             "SELECT id, version, data FROM sequent_backend.plugin_record
              WHERE tenant_id=$1 AND plugin_id='projects' AND kind='task' AND parent_id=$2",
             &[&owner_id, &project_id],
         )
         .await
         .unwrap();
-    let task_id: Uuid = row.get(0);
-    let version: i32 = row.get(1);
-    let mut task: serde_json::Value = row.get(2);
-    task["status"] = json!("in_progress");
-    task["notes"] = json!("Operator booked the venue");
-    task.as_object_mut().unwrap().remove("source");
+    assert_eq!(rows.len(), 2);
     let tx = client.transaction().await.unwrap();
-    registry
-        .execute(
-            &tx,
-            &identity,
-            "projects",
-            "save-task",
-            json!({"project_id": project_id, "id": task_id, "expected_version": version, "task": task}),
-        )
-        .await
-        .unwrap();
+    for row in rows {
+        let task_id: Uuid = row.get(0);
+        let version: i32 = row.get(1);
+        let mut task: serde_json::Value = row.get(2);
+        task["title"] = json!(format!("Edited: {}", task["title"].as_str().unwrap()));
+        task["end"] = json!("2028-05-10T22:00:00+08:00");
+        task["status"] = json!("in_progress");
+        task["notes"] = json!("Operator booked the venue");
+        task.as_object_mut().unwrap().remove("source");
+        registry
+            .execute(
+                &tx,
+                &identity,
+                "projects",
+                "save-task",
+                json!({"project_id": project_id, "id": task_id, "expected_version": version, "task": task}),
+            )
+            .await
+            .unwrap();
+    }
     tx.commit().await.unwrap();
     let before = projects_fixture_snapshot(&client, owner_id).await;
     assert!(before[1]
@@ -2289,6 +2317,23 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
     tx.rollback().await.unwrap();
     assert_eq!(projects_fixture_snapshot(&client, owner_id).await, before);
     assert_eq!(projects_fixture_snapshot(&client, other_id).await, empty);
+
+    // Replay the same cryptographically verified bytes through the standalone
+    // host operation, which always runs the Projects plugin's commit path.
+    let tx = client.transaction().await.unwrap();
+    let source_plan = verified_schedule(&tx, &owner, &delivery).await.unwrap();
+    let input = plan_input(&source_plan, true, "Overseas voting", None);
+    let preview = registry
+        .execute_host(&tx, &identity, "projects", "preview-schedule-import", input.clone())
+        .await
+        .unwrap();
+    assert_eq!(preview["counts"]["update"], 0);
+    registry
+        .execute_host(&tx, &identity, "projects", "import-schedule", input)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(projects_fixture_snapshot(&client, owner_id).await, before);
 }
 
 /// The Projects lifecycle is locked even before its row exists, and shared

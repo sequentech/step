@@ -918,3 +918,85 @@ async fn an_empty_schedule_clears_imported_tasks_and_keeps_manual_ones() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn replay_preserves_manual_title_and_date_edits_in_both_signed_sources() {
+    let host = Host::default();
+    let csv = schedule("2028-05-09T18:00:00+08:00", true);
+    let mut package = request(&source(3, 'a'), &csv);
+    package["tasks"] = json!([{
+        "id": "print-pack",
+        "kind": "task",
+        "title": "Print training pack",
+        "start": "2028-05-05T09:00:00+08:00",
+        "end": "2028-05-05T14:00:00+08:00"
+    }]);
+    let imported = run(&host, operations::IMPORT_SCHEDULE, package.clone())
+        .await
+        .unwrap();
+    let project_id = imported["project"]["id"].clone();
+    let detail =
+        run(&host, operations::GET_PROJECT, json!({ "id": project_id }))
+            .await
+            .unwrap();
+    for (title, new_end) in [
+        ("Voting — Post Madrid", "2028-05-10T22:00:00+08:00"),
+        ("Print training pack", "2028-05-05T15:00:00+08:00"),
+    ] {
+        let row = detail["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["data"]["title"] == title)
+            .unwrap();
+        let mut task = row["data"].clone();
+        task["title"] = json!(format!("{title} (planner edit)"));
+        task["end"] = json!(new_end);
+        run(
+            &host,
+            operations::SAVE_TASK,
+            json!({
+                "project_id": project_id,
+                "id": row["id"],
+                "expected_version": row["version"],
+                "task": task,
+            }),
+        )
+        .await
+        .unwrap();
+    }
+    let saved = host.snapshot();
+    let audit_count = host.events.lock().unwrap().len();
+    // Both standalone and Settings consume this shared preview. Even a
+    // standalone Apply, which does not bypass the commit call, must be inert.
+    for _ in 0..2 {
+        let preview =
+            run(&host, operations::PREVIEW_SCHEDULE_IMPORT, package.clone())
+                .await
+                .unwrap();
+        assert_eq!(preview["valid"], true, "{preview}");
+        let (_, updates, _, deletes, _) = counts(&preview);
+        assert_eq!((updates, deletes), (0, 0), "{preview}");
+        run(&host, operations::IMPORT_SCHEDULE, package.clone())
+            .await
+            .unwrap();
+        assert_eq!(host.snapshot(), saved, "task data and versions stay put");
+        assert_eq!(host.events.lock().unwrap().len(), audit_count);
+    }
+    package["source"] = json!(source(4, 'b'));
+    let preview = run(&host, operations::PREVIEW_SCHEDULE_IMPORT, package)
+        .await
+        .unwrap();
+    assert_eq!(preview["valid"], true, "{preview}");
+    assert_eq!(
+        counts(&preview).1,
+        2,
+        "a newer signed revision can preview source-owned updates"
+    );
+    assert_eq!(
+        host.snapshot(),
+        saved,
+        "Preview does not modify either task"
+    );
+    assert_eq!(host.events.lock().unwrap().len(), audit_count);
+}
