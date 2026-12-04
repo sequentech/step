@@ -103,8 +103,8 @@ it("shows the server's refusal", async () => {
 it("needs scheduled-event-write and an active event", () => {
     mockWrite = false
     const {container, rerender} = render(<LockdownNowButton event={event} locked={false} />)
-    expect(container).toBeEmptyDOMElement()
+    expect(container.innerHTML).toBe("")
     mockWrite = true
     rerender(<LockdownNowButton event={{...event, is_archived: true}} locked={false} />)
-    expect(container).toBeEmptyDOMElement()
+    expect(container.innerHTML).toBe("")
 })
