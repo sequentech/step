@@ -52,7 +52,7 @@ public class TwilioVerifySenderProvider implements SmsSenderProvider {
             .format(attributes.toArray());
 
     if (!messageKey.equals(Utils.SEND_CODE_SMS_I18N_KEY)) {
-      log.infov("Skipping non-OTP Twilio Verify SMS to {0}", phoneNumber);
+      log.info("Skipping non-OTP Twilio Verify SMS");
       return formattedMessage;
     }
 
@@ -63,13 +63,13 @@ public class TwilioVerifySenderProvider implements SmsSenderProvider {
     }
 
     String otpCode = attributes.get(1);
-    log.infov("Sending Twilio Verify SMS to {0}", phoneNumber);
+    log.info("Sending Twilio Verify SMS");
 
     Verification verification =
         Verification.creator(SERVICE_SID, phoneNumber, "sms").setCustomCode(otpCode).create();
     String sid = verification.getSid();
     authSession.setAuthNote(SID_AUTH_NOTE, sid);
-    log.infov("Sent Twilio Verify SMS to {0}, sid={1}", phoneNumber, sid);
+    log.info("Sent Twilio Verify SMS");
 
     return formattedMessage;
   }
@@ -89,9 +89,7 @@ public class TwilioVerifySenderProvider implements SmsSenderProvider {
     }
     String sid = authSession.getAuthNote(SID_AUTH_NOTE);
 
-    log.infov(
-        "**Sending Twilio Verify SMS**:\n\t- phoneNumber={0}\n\t- success={1}",
-        phoneNumber, success);
+    log.infov("Sending Twilio Verify feedback: success={0}", success);
     Verification verification =
         Verification.updater(
                 SERVICE_SID,
@@ -99,9 +97,7 @@ public class TwilioVerifySenderProvider implements SmsSenderProvider {
                 (success) ? Verification.Status.APPROVED : Verification.Status.CANCELED)
             .update();
 
-    log.infov(
-        "**SENT Twilio Verify SMS**:\n\t- phoneNumber={0}\n\t- success={1}\n\t- resultSid={2}",
-        phoneNumber, success, verification.getSid());
+    log.infov("Sent Twilio Verify feedback: success={0}", success);
   }
 
   @Override
