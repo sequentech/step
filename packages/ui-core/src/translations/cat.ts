@@ -78,6 +78,8 @@ const catalanTranslation: TranslationType = {
                     "El nombre d'opcions seleccionades {{numSelected}} és major que el màxim {{max}}",
                 selectedMin:
                     "El nombre d'opcions seleccionades {{numSelected}} és menor que el màxim {{min}}",
+                selectedDisabledCandidate:
+                    "Vot invàlid! S'ha seleccionat un candidat deshabilitat.",
             },
             explicit: {
                 notAllowed: "Vot marcat explícitament com a invàlid però la pregunta no ho permet",

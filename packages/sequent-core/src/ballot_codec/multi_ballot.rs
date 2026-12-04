@@ -8,9 +8,9 @@ use super::bigint;
 use super::{vec, RawBallotContest};
 use crate::ballot::{BallotStyle, Candidate, Contest, EUnderVotePolicy};
 use crate::ballot_codec::{
-    check_blank_vote_policy, check_invalid_vote_policy,
-    check_max_min_votes_policy, check_min_vote_policy, check_over_vote_policy,
-    check_under_vote_policy,
+    check_blank_vote_policy, check_disabled_candidate_selections,
+    check_invalid_vote_policy, check_max_min_votes_policy,
+    check_min_vote_policy, check_over_vote_policy, check_under_vote_policy,
 };
 use crate::mixed_radix;
 use crate::plaintext::{
@@ -612,6 +612,19 @@ impl BallotChoices {
         let unique: HashSet<DecodedContestChoice> =
             HashSet::from_iter(next_choices.iter().cloned());
         decoded_contest.choices = unique.clone().into_iter().collect();
+
+        // `decoded_contest.choices` holds selections only: unset vote slots
+        // (0) are skipped above, so a disabled candidate that was not
+        // selected is never checked. `DecodedContestChoice` has no selection
+        // state to filter on, unlike the single-contest `DecodedVoteChoice`.
+        let disabled_selection_check = check_disabled_candidate_selections(
+            decoded_contest.choices.iter().filter_map(|choice| {
+                sorted_candidates
+                    .iter()
+                    .find(|candidate| candidate.id == choice.0)
+            }),
+        );
+        decoded_contest.update(disabled_selection_check);
 
         let num_selected_candidates = next_choices.len();
 
@@ -1502,5 +1515,68 @@ mod tests {
 
             write!(f, "{}", s)
         }
+    }
+
+    #[test]
+    fn test_multi_contest_decode_rejects_selection_of_disabled_candidate() {
+        use crate::ballot::CandidatePresentation;
+        use crate::ballot_codec::SELECTED_DISABLED_CANDIDATE_ERROR;
+
+        let mut candidates: Vec<Candidate> = (0..3)
+            .map(|i| random_candidate(i.to_string(), "c".to_string()))
+            .collect();
+        candidates[1].presentation = Some(CandidatePresentation {
+            is_disabled: Some(true),
+            ..CandidatePresentation::default()
+        });
+        let contest = random_contest("c".to_string(), candidates, 0, 2);
+        let style = random_ballot_style(vec![contest.clone()]);
+
+        let decode = |selected_ids: &[&str]| -> DecodedVoteContest {
+            let ballot = BallotChoices::new(
+                false,
+                vec![ContestChoices::new(
+                    contest.id.clone(),
+                    selected_ids
+                        .iter()
+                        .map(|id| ContestChoice::new(id.to_string(), 0))
+                        .collect(),
+                )],
+            );
+            let bytes = ballot
+                .encode_to_30_bytes(&style)
+                .expect("ballot should encode");
+            let decoded = BallotChoices::decode_from_30_bytes(&bytes, &style)
+                .expect("ballot should decode");
+            let mut contests = map_decoded_ballot_choices_to_decoded_contests(
+                decoded,
+                &style.contests,
+            )
+            .expect("decoded ballot should map to the contest");
+            assert_eq!(contests.len(), 1);
+            contests.remove(0)
+        };
+        let disabled_errors = |contest: &DecodedVoteContest| {
+            contest
+                .invalid_errors
+                .iter()
+                .filter(|error| {
+                    error.message.as_deref()
+                        == Some(SELECTED_DISABLED_CANDIDATE_ERROR)
+                })
+                .cloned()
+                .collect::<Vec<InvalidPlaintextError>>()
+        };
+
+        let result = decode(&["0", "1"]);
+        assert!(result.is_invalid());
+        let errors = disabled_errors(&result);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].candidate_id, Some("1".to_string()));
+        assert_eq!(errors[0].error_type, InvalidPlaintextErrorType::Implicit);
+
+        let result = decode(&["0"]);
+        assert!(!result.is_invalid());
+        assert!(disabled_errors(&result).is_empty());
     }
 }
