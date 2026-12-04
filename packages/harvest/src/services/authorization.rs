@@ -305,22 +305,13 @@ pub async fn authorize_event_election_permission_labels(
     election_event_id: &str,
     election_ids: &[String],
 ) -> Result<(), (Status, String)> {
-    if let Some(id) = election_ids.iter().find(|id| {
-        sequent_core::services::uuid_validation::parse_uuid_v4(id).is_err()
-    }) {
-        return Err((
-            Status::BadRequest,
-            format!("Invalid election ID {id:?}"),
-        ));
-    }
-    let elections = event_elections_permission_labels(
+    let elections = ensure_event_elections(
         hasura_transaction,
         &claims.hasura_claims.tenant_id,
         election_event_id,
-        Some(election_ids),
+        election_ids,
     )
     .await?;
-    ensure_elections_of_event(election_ids, &elections)?;
     ensure_elections_permitted(
         &PermissionLabels::from_claims(claims),
         &elections,
@@ -333,6 +324,41 @@ pub async fn authorize_event_election_permission_labels(
             reason,
         )
     })
+}
+
+/// Refuses unless the given elections are all elections of the event of the
+/// given tenant: an id that is not a UUID or not an election of the event is a
+/// 400. Checks no permission labels; returns the elections with their labels.
+pub async fn ensure_event_elections(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    election_ids: &[String],
+) -> Result<Vec<ElectionPermissionLabel>, (Status, String)> {
+    ensure_election_uuids(election_ids)?;
+    let elections = event_elections_permission_labels(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        Some(election_ids),
+    )
+    .await?;
+    ensure_elections_of_event(election_ids, &elections)?;
+    Ok(elections)
+}
+
+/// Refuses the first given election id that is not a UUID.
+fn ensure_election_uuids(
+    election_ids: &[String],
+) -> Result<(), (Status, String)> {
+    match election_ids.iter().find(|id| {
+        sequent_core::services::uuid_validation::parse_uuid_v4(id).is_err()
+    }) {
+        Some(id) => {
+            Err((Status::BadRequest, format!("Invalid election ID {id:?}")))
+        }
+        None => Ok(()),
+    }
 }
 
 /// Refuses requested elections that the event's lookup did not return.
@@ -883,6 +909,28 @@ mod permission_label_tests {
         assert!(!message.contains("north-1"), "{message}");
     }
 
+    /// meta#15631: `ensure_event_elections`, which checks no labels (as for a
+    /// super-admin reading another tenant's event), still refuses an election
+    /// id that is not a UUID, or that the target tenant's event lookup did not
+    /// return, with a 400.
+    #[test]
+    fn event_elections_are_checked_without_labels_too() {
+        let id = "8b4f8f1e-3c3a-4b6e-9a43-0d7f5f5f2a10".to_string();
+        assert_eq!(ensure_election_uuids(&[id.clone()]), Ok(()));
+        for invalid in ["north", "", " "] {
+            let (status, message) =
+                ensure_election_uuids(&[id.clone(), invalid.to_string()])
+                    .unwrap_err();
+            assert_eq!(status, Status::BadRequest, "{invalid:?}");
+            assert!(message.contains(&format!("{invalid:?}")), "{message}");
+        }
+        // The target tenant's event has no such election.
+        let (status, message) =
+            ensure_elections_of_event(&[id.clone()], &[]).unwrap_err();
+        assert_eq!(status, Status::BadRequest);
+        assert!(message.contains(&id), "{message}");
+    }
+
     #[test]
     fn allows_events_whose_elections_are_all_permitted() {
         assert_eq!(
@@ -897,6 +945,52 @@ mod permission_label_tests {
             Ok(())
         );
         assert_eq!(ensure_elections_permitted(&labels("{}"), &[]), Ok(()));
+    }
+
+    /// One ovcs event (meta#15602): an official and a TEST election per
+    /// Post, the TEST one labelled `test_label(post)`.
+    fn posts_event(
+        event: &str,
+        test_label: impl Fn(&str) -> String,
+    ) -> Vec<ElectionPermissionLabel> {
+        ["BANGKOK", "CANBERRA", "HONGKONG", "MELBOURNE"]
+            .into_iter()
+            .flat_map(|post| {
+                [
+                    election(&format!("{event}-{post}"), Some(post)),
+                    election(
+                        &format!("{event}-{post}-test"),
+                        Some(&test_label(post)),
+                    ),
+                ]
+            })
+            .collect()
+    }
+
+    /// Readiness (`routes::readiness::authorize_events`) checks the official
+    /// and the tested event with this, each against the caller's labels. An
+    /// admin holding only the Posts' labels is authorized on both once the
+    /// TEST elections carry their Post's label (meta#15602); the legacy
+    /// `<LABEL>-TEST` labels were the 403 seen on ovcs-server.
+    #[test]
+    fn readiness_authorizes_a_posts_admin_on_both_events_with_same_label_tests()
+    {
+        let admin = labels(r#"{"BANGKOK","CANBERRA","HONGKONG","MELBOURNE"}"#);
+        for event in ["official", "final-test"] {
+            let same = posts_event(event, |post| post.to_string());
+            assert_eq!(ensure_elections_permitted(&admin, &same), Ok(()));
+            let legacy = posts_event(event, |post| format!("{post}-TEST"));
+            let refused = ensure_elections_permitted(&admin, &legacy);
+            assert_eq!(
+                refused.map_err(|(status, _)| status),
+                Err(Status::Forbidden)
+            );
+        }
+        // A user holding one Post's label (trustee3: BANGKOK) still may not
+        // run an event-wide check.
+        let one_post = labels(r#"{"BANGKOK"}"#);
+        let same = posts_event("official", |post| post.to_string());
+        assert!(ensure_elections_permitted(&one_post, &same).is_err());
     }
 
     #[test]

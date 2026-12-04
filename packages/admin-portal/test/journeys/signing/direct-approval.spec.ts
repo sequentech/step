@@ -80,7 +80,7 @@ async function openReview(page: Page, portal: AdminPortal, profile: (typeof prof
     const data = state.panel(MARIA.userId)
     data.operational_signing_mode = profile.mode
     portal.graphql.on("SigningGetRequest", () => ({data: {signingGetRequest: {panel: data}}}))
-    const drawer = await openRequest(page, portal, `${profile.title} · ${POST}`)
+    const drawer = await openRequest(page, portal, {code, title: `${profile.title} · ${POST}`})
     const launcher = drawer.getByRole("button", {name: "Approve", exact: true})
     await launcher.click()
     const dialog = page.getByRole("dialog", {name: /^Sign /})

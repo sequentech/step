@@ -49,6 +49,25 @@ pub const VOTER_LEADING_COLUMNS: &[&str] = &[
     "authorized-election-ids",
 ];
 
+/// The optional identity column an ERT census keeps, blank, once any of its
+/// voters carries an enrollment identity (meta#15635).
+const ERT_OPTIONAL_IDENTITY_COLUMN: &str = "middleName";
+/// Columns that only an ERT voter with an enrollment identity fills.
+const ERT_IDENTITY_SIGNALS: &[&str] =
+    &["first_name", "last_name", "dateOfBirth", "embassy"];
+
+/// Whether `key` is the ERT census sheet and one of its `rows` carries an
+/// enrollment identity.
+fn carries_ert_identity(key: &str, rows: &[Row]) -> bool {
+    key == crate::election_config::sheet::SHEET_ERT_VOTERS
+        && rows.iter().any(|row| {
+            ERT_IDENTITY_SIGNALS.iter().any(|column| {
+                let text = row.get(column).map(value_as_text);
+                !text.unwrap_or_default().trim().is_empty()
+            })
+        })
+}
+
 /// A CSV to be written: header plus already-stringified rows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlainTable {
@@ -248,7 +267,17 @@ impl Builder<'_> {
             );
         }
 
-        let table = self.drop_empty_voter_columns(PlainTable { columns, rows });
+        // An ERT census whose voters carry an enrollment identity keeps the
+        // optional middle-name column even when every one leaves it blank:
+        // the lookup reads that column. Without any identity it goes as
+        // before, and the official census is never concerned.
+        let keep_blank: &[&str] = if carries_ert_identity(key, &sheet.rows) {
+            &[ERT_OPTIONAL_IDENTITY_COLUMN]
+        } else {
+            &[]
+        };
+        let table = PlainTable { columns, rows };
+        let table = self.drop_empty_voter_columns(table, keep_blank);
         self.check_voter_reachability(&table);
         table
     }
@@ -340,11 +369,17 @@ impl Builder<'_> {
     /// An all-blank column carries nothing, and one of them is actively harmful:
     /// `get_copy_from_query` treats the mere presence of a `password` header as
     /// "hash a password for each of these voters", so a blank password column
-    /// would give every voter an empty credential.
-    fn drop_empty_voter_columns(&mut self, table: PlainTable) -> PlainTable {
+    /// would give every voter an empty credential. `keep_blank` names
+    /// passthrough columns kept even so.
+    fn drop_empty_voter_columns(
+        &mut self,
+        table: PlainTable,
+        keep_blank: &[&str],
+    ) -> PlainTable {
         let keep: Vec<usize> = (0..table.columns.len())
             .filter(|index| {
                 VOTER_LEADING_COLUMNS.contains(&table.columns[*index].as_str())
+                    || keep_blank.contains(&table.columns[*index].as_str())
                     || table.rows.iter().any(|row| {
                         row.get(*index).is_some_and(|value| !value.is_empty())
                     })
@@ -908,8 +943,6 @@ impl Builder<'_> {
         self.check_csv_headers(&columns, "Admin Users");
 
         let mut rows: Vec<Vec<String>> = Vec::new();
-        // A Post's administrators see its TEST elections too (meta#15602).
-        let grants = self.test_label_grants();
 
         for row in &sheet.rows {
             if row.get("username").is_none() {
@@ -920,24 +953,10 @@ impl Builder<'_> {
                 );
                 continue;
             }
-            let labels = super::realm::admin_labels(
-                row.get("permission_labels"),
-                &grants,
-            );
             rows.push(
                 columns
                     .iter()
                     .map(|header| match row.get(header) {
-                        _ if header == "permission_labels"
-                            && labels.is_some() =>
-                        {
-                            labels
-                                .iter()
-                                .flatten()
-                                .cloned()
-                                .collect::<Vec<_>>()
-                                .join(MULTI_VALUE_SEPARATOR)
-                        }
                         // permission_labels arrives "||"-separated and leaves
                         // "|"-separated, like every multi-valued attribute.
                         Some(Value::Array(_)) => join_multi(row.get(header)),

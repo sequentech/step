@@ -2,17 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Every source an OVCS (COMELEC) election event realm is built from
-//! disapproves an enrollment that matches no voter, with a notice (COMELEC
-//! Bid Bulletin 1, Annex B row 3), and takes only the enrollment's own
-//! marker as a sign the voter already enrolled.
+//! Every source an OVCS (COMELEC) election event realm is built from takes
+//! only the enrollment's own marker as a sign the voter already enrolled.
+//! (That each rejects an enrollment matching no voter is pinned by
+//! sequent-core's `every_shipped_realm_source_rejects_an_unmatched_enrollment`.)
 
 use crate::services::users::VALIDATE_ID_ATTR_NAME;
-use crate::types::application::NoMatchingVoterPolicy;
 use regex::Regex;
 use sequent_core::election_config::presets::{self, PresetInput};
 use sequent_core::election_config::profile::DEFAULT_PROFILE_JSON;
-use std::str::FromStr;
 
 /// The janitor's COMELEC election event realm.
 const COMELEC_REALM_TEMPLATE: &str = include_str!(concat!(
@@ -54,17 +52,14 @@ fn ovcs_realm_sources() -> Vec<(String, String)> {
 }
 
 #[test]
-fn every_ovcs_realm_source_rejects_an_enrollment_matching_no_voter() {
+fn every_ovcs_realm_source_takes_only_the_enrollment_marker_as_enrolled() {
     let mut configured = vec![];
     for (name, source) in ovcs_realm_sources() {
-        for value in values_of(&source, "no-matching-voter-policy") {
-            let policy = NoMatchingVoterPolicy::from_str(&value)
-                .unwrap_or_else(|_| panic!("{name}: unknown policy {value:?}"));
-            assert_eq!(policy, NoMatchingVoterPolicy::REJECT, "{name}");
+        for value in values_of(&source, "unset-attributes") {
+            assert_eq!(value.replace(char::is_whitespace, ""), VALIDATE_ID_ATTR_NAME, "{name}");
             configured.push(name.clone());
         }
     }
-    // The sources that configure the lookup say so explicitly.
     for expected in [
         "janitor COMELEC keycloak.hbs",
         "sequent-core default_profile.json",
@@ -72,16 +67,7 @@ fn every_ovcs_realm_source_rejects_an_enrollment_matching_no_voter() {
     ] {
         assert!(
             configured.iter().any(|name| name == expected),
-            "{expected} sets no no-matching-voter-policy"
+            "{expected} sets no unset-attributes"
         );
-    }
-}
-
-#[test]
-fn every_ovcs_realm_source_takes_only_the_enrollment_marker_as_enrolled() {
-    for (name, source) in ovcs_realm_sources() {
-        for value in values_of(&source, "unset-attributes") {
-            assert_eq!(value.replace(char::is_whitespace, ""), VALIDATE_ID_ATTR_NAME, "{name}");
-        }
     }
 }

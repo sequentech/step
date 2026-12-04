@@ -191,6 +191,10 @@ const galegoTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copiar o hash",
+            copied: "Hash copiado",
+            copyUnavailable:
+                "Non se pode copiar aquí. O hash está seleccionado: cópieo co teclado.",
         },
         logout: {
             buttonText: "Pechar sesión",
@@ -1072,9 +1076,17 @@ const galegoTranslation: TranslationType = {
                         lead: "Sen copias",
                         text: "Sen copias — o informe {{report}} está configurado para non imprimir ningunha copia. Indique polo menos unha.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Modelo doutro tipo",
+                        text: "Modelo doutro tipo — o informe {{report}} usa o modelo «{{template}}», que é un modelo de tipo {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Elección descoñecida",
                         text: "Elección descoñecida — o informe {{report}} trata da elección «{{election}}», que este plan non ten.",
+                    },
+                    "unknown-template": {
+                        lead: "Modelo descoñecido",
+                        text: "Modelo descoñecido — o informe {{report}} usa o modelo «{{template}}», que a folla Templates do libro non ten.",
                     },
                     "unsupported-format": {
                         lead: "Formato non dispoñible",

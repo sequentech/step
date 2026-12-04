@@ -112,6 +112,7 @@ const meta = {
                         ? signingHandlers(organization).GetWaitingSigningRequests
                         : () => ({data: {sequent_backend_signing_request: []}}),
                 SigningEventInfo: () => ({data: {signingEventInfo: {time_zone: null, titles: {}}}}),
+                GetHeldReportRequests: signingHandlers(organization).GetHeldReportRequests,
             },
             {schema: true}
         )

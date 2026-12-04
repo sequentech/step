@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The electoral-log console on the migrated test database and the event's
-//! own electoral-log database. The console reads the event's whole database,
-//! so it answers only admins whose permission labels allow every election of
-//! the event.
+//! own electoral-log database. A page or record of one election answers
+//! admins whose permission labels allow that election; any other read takes
+//! in the event's whole database, so it answers only admins whose labels
+//! allow every election of the event.
 
 use crate::route_services::rows::{self, Event};
 use crate::route_services::{
@@ -20,6 +21,8 @@ use serde_json::{json, Value};
 /// ballot in each, and the record of the northern vote on its board.
 struct LabelledEvent {
     event: Event,
+    north: String,
+    south: String,
     record: i64,
 }
 
@@ -37,7 +40,12 @@ async fn labelled_event(services: &Services, event: Event) -> LabelledEvent {
     let record = event
         .cast_vote_record(&ballot_box, &event.board(), &north, "voter-north")
         .await;
-    LabelledEvent { event, record }
+    LabelledEvent {
+        event,
+        north,
+        south,
+        record,
+    }
 }
 
 fn reader(tenant_id: &str) -> Claims {
@@ -60,6 +68,17 @@ async fn page(
     event: &Event,
     table: &str,
 ) -> (Status, Value) {
+    election_page(client, claims, event, table, None).await
+}
+
+/// A page of the table, filtered by the election if one is given.
+async fn election_page(
+    client: &Client,
+    claims: &Claims,
+    event: &Event,
+    table: &str,
+    election_id: Option<&str>,
+) -> (Status, Value) {
     json(
         post(
             client,
@@ -69,6 +88,7 @@ async fn page(
                 "tenant_id": event.tenant_id,
                 "election_event_id": event.election_event_id,
                 "table": table,
+                "filters": {"election_id": election_id},
             }),
         )
         .await,
@@ -81,6 +101,16 @@ async fn record(
     claims: &Claims,
     fixture: &LabelledEvent,
 ) -> (Status, Value) {
+    election_record(client, claims, fixture, None).await
+}
+
+/// The fixture's record, opened from a page of the election if one is given.
+async fn election_record(
+    client: &Client,
+    claims: &Claims,
+    fixture: &LabelledEvent,
+    election_id: Option<&str>,
+) -> (Status, Value) {
     json(
         post(
             client,
@@ -88,6 +118,7 @@ async fn record(
             claims,
             &json!({
                 "election_event_id": fixture.event.election_event_id,
+                "election_id": election_id,
                 "position": fixture.record,
             }),
         )
@@ -161,6 +192,7 @@ fn the_console_answers_admins_whose_labels_allow_every_election() {
         let (status, body) = page(&client, &both, event, "ballots").await;
         assert_eq!(status, Status::Ok, "{body}");
         assert_eq!(row_count(&body), 2, "{body}");
+        assert!(body["estimated_rows"].is_i64(), "{body}");
         let (status, body) = page(&client, &both, event, "records").await;
         assert_eq!(status, Status::Ok, "{body}");
         assert_eq!(row_count(&body), 1, "{body}");
@@ -168,6 +200,121 @@ fn the_console_answers_admins_whose_labels_allow_every_election() {
         assert_eq!(status, Status::Ok, "{body}");
         assert_eq!(body["position"], fixture.record, "{body}");
         assert_eq!(body["kind"], "CastVote", "{body}");
+    })
+}
+
+/// A page filtered by one election reads only that election's rows, so it
+/// needs labels that allow that election alone; a record opened from it must
+/// be one of that election (meta#15631).
+#[test]
+fn the_console_answers_admins_whose_labels_allow_the_chosen_election() {
+    rows::run(async {
+        let services = Services::on_test_database().await;
+        let client = services.client().await;
+        let fixture =
+            labelled_event(&services, rows::event(&services.hasura).await)
+                .await;
+        let event = &fixture.event;
+        let north_admin =
+            reader(&event.tenant_id).permission_labels(&["north"]);
+        let north = Some(fixture.north.as_str());
+        let south = Some(fixture.south.as_str());
+
+        for (table, rows) in [
+            ("records", Some(1)),
+            ("ballots", Some(1)),
+            ("voters", None),
+            ("queue", None),
+        ] {
+            let (status, body) =
+                election_page(&client, &north_admin, event, table, north).await;
+            assert_eq!(status, Status::Ok, "{table}: {body}");
+            // The count before filters takes in the southern election too.
+            let estimate = body.get("estimated_rows");
+            assert_eq!(estimate, None, "{table}: {body}");
+            if let Some(rows) = rows {
+                assert_eq!(row_count(&body), rows, "{table}: {body}");
+            }
+            for row in body["rows"].as_array().into_iter().flatten() {
+                assert!(
+                    !row.to_string().contains(&fixture.south),
+                    "{table} shows the southern election: {body}"
+                );
+            }
+            let (status, body) =
+                election_page(&client, &north_admin, event, table, south).await;
+            assert_refused(status, &body);
+        }
+        // Likewise for the other election and an admin of it alone.
+        let south_admin =
+            reader(&event.tenant_id).permission_labels(&["south"]);
+        let (status, body) =
+            election_page(&client, &south_admin, event, "ballots", south).await;
+        assert_eq!(status, Status::Ok, "{body}");
+        assert_eq!(row_count(&body), 1, "{body}");
+        assert_eq!(body.get("estimated_rows"), None, "{body}");
+        let (status, body) =
+            election_record(&client, &north_admin, &fixture, north).await;
+        assert_eq!(status, Status::Ok, "{body}");
+        assert_eq!(body["position"], fixture.record, "{body}");
+        let (status, body) =
+            election_record(&client, &north_admin, &fixture, south).await;
+        assert_refused(status, &body);
+
+        // The northern record is no record of the southern election, even
+        // for an admin who reaches both.
+        let both =
+            reader(&event.tenant_id).permission_labels(&["north", "south"]);
+        let (status, body) =
+            election_record(&client, &both, &fixture, south).await;
+        assert_eq!(status, Status::NotFound, "{body}");
+    })
+}
+
+/// Without an election the console reads every election's rows and those of
+/// none: it refuses, naming each election and label the admin does not
+/// reach and asking to choose an election (meta#15631).
+#[test]
+fn the_console_asks_to_choose_an_election_the_labels_reach() {
+    rows::run(async {
+        let services = Services::on_test_database().await;
+        let client = services.client().await;
+        let fixture =
+            labelled_event(&services, rows::event(&services.hasura).await)
+                .await;
+        let event = &fixture.event;
+        let north_admin =
+            reader(&event.tenant_id).permission_labels(&["north"]);
+
+        for election in [None, Some("")] {
+            let (status, body) = election_page(
+                &client,
+                &north_admin,
+                event,
+                "records",
+                election,
+            )
+            .await;
+            assert_refused(status, &body);
+            let message = body["message"].as_str().unwrap_or_default();
+            assert!(message.contains(&fixture.south), "{body}");
+            assert!(message.contains("\"south\""), "{body}");
+            assert!(!message.contains(&fixture.north), "{body}");
+            assert!(message.contains("Choose an election"), "{body}");
+        }
+        // An election that is not one of the event is no way around it.
+        for election in [uuid::Uuid::new_v4().to_string(), "north".to_string()]
+        {
+            let (status, body) = election_page(
+                &client,
+                &north_admin,
+                event,
+                "records",
+                Some(election.as_str()),
+            )
+            .await;
+            assert_eq!(status, Status::BadRequest, "{election}: {body}");
+        }
     })
 }
 
@@ -188,6 +335,19 @@ fn super_admins_browse_other_tenants_events_whatever_their_labels() {
             page(&client, &super_admin, &fixture.event, "ballots").await;
         assert_eq!(status, Status::Ok, "{body}");
         assert_eq!(row_count(&body), 2, "{body}");
+        // Still, a chosen election must be one of the event (meta#15631).
+        for election in [uuid::Uuid::new_v4().to_string(), "north".to_string()]
+        {
+            let (status, body) = election_page(
+                &client,
+                &super_admin,
+                &fixture.event,
+                "records",
+                Some(election.as_str()),
+            )
+            .await;
+            assert_eq!(status, Status::BadRequest, "{election}: {body}");
+        }
         let (status, body) =
             query(&client, &querier(&[]), &fixture.event).await;
         assert_eq!(status, Status::Ok, "{body}");

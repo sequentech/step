@@ -191,6 +191,10 @@ const englishTranslation = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copy hash",
+            copied: "Hash copied",
+            copyUnavailable:
+                "Copying is not available here. The hash is selected: copy it with your keyboard.",
         },
         logout: {
             buttonText: "Logout",
@@ -1071,9 +1075,17 @@ const englishTranslation = {
                         lead: "No copies",
                         text: "No copies — the {{report}} report is set to print no copies. Set at least one.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Template of another type",
+                        text: "Template of another type — the {{report}} report uses template '{{template}}', which is a {{template_type}} template.",
+                    },
                     "unknown-election": {
                         lead: "Unknown election",
                         text: "Unknown election — the {{report}} report is about election '{{election}}', which this plan doesn't have.",
+                    },
+                    "unknown-template": {
+                        lead: "Unknown template",
+                        text: "Unknown template — the {{report}} report uses template '{{template}}', which the workbook's Templates sheet doesn't have.",
                     },
                     "unsupported-format": {
                         lead: "Format not available",

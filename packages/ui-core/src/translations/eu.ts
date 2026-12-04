@@ -189,6 +189,9 @@ const basqueTranslation: TranslationType = {
         },
         hash: {
             header: "Hasha:",
+            copy: "Kopiatu hasha",
+            copied: "Hasha kopiatu da",
+            copyUnavailable: "Ezin da hemen kopiatu. Hasha hautatuta dago: kopiatu teklatuarekin.",
         },
         logout: {
             buttonText: "Saioa itxi",
@@ -1068,9 +1071,17 @@ const basqueTranslation: TranslationType = {
                         lead: "Kopiarik ez",
                         text: "Kopiarik ez — {{report}} txostena kopiarik ez inprimatzeko ezarrita dago. Ezarri gutxienez bat.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Beste mota bateko txantiloia",
+                        text: 'Beste mota bateko txantiloia — {{report}} txostenak "{{template}}" txantiloia erabiltzen du, eta {{template_type}} motako txantiloia da.',
+                    },
                     "unknown-election": {
                         lead: "Hauteskunde ezezaguna",
                         text: 'Hauteskunde ezezaguna — {{report}} txostena "{{election}}" hauteskundeari buruzkoa da, eta plan honetan ez dago hauteskunde hori.',
+                    },
+                    "unknown-template": {
+                        lead: "Txantiloi ezezaguna",
+                        text: 'Txantiloi ezezaguna — {{report}} txostenak "{{template}}" txantiloia erabiltzen du, eta liburuaren Templates orrian ez dago.',
                     },
                     "unsupported-format": {
                         lead: "Formatua ez dago erabilgarri",
