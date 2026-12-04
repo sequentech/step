@@ -86,6 +86,31 @@ pub fn qr_encode_choices(contests: &Vec<ContestData>, title: &str) -> String {
     data.join(":")
 }
 
+/// A ballot's contests in the order the ballot shows them: by the contest's
+/// `sort_order`, then by name, with contests without a position last. A
+/// contest the election doesn't know keeps its place among those, by name,
+/// and is refused where it is drawn.
+fn contests_in_ballot_order<'a>(
+    choices: &'a [DecodedVoteContest],
+    contest_map: &HashMap<String, Contest>,
+) -> Vec<&'a DecodedVoteContest> {
+    let key = |choice: &DecodedVoteContest| {
+        let contest = contest_map.get(&choice.contest_id);
+        let position = contest
+            .and_then(|contest| contest.presentation.as_ref())
+            .and_then(|presentation| presentation.sort_order)
+            .unwrap_or(i64::MAX);
+        let name = contest
+            .and_then(|contest| contest.name.clone())
+            .unwrap_or_default();
+        (position, name)
+    };
+    let mut ordered: Vec<&DecodedVoteContest> = choices.iter().collect();
+    // Stable, so contests alike in position and name keep the ballot's order.
+    ordered.sort_by_cached_key(|choice| key(choice));
+    ordered
+}
+
 #[instrument(skip_all)]
 fn sort_candidates(candidates: &mut Vec<DecodedChoice>, order_field: CandidatesOrder) {
     match order_field {
@@ -157,6 +182,34 @@ impl MCBallotImages {
         pipe_config: &PipeConfigBallotImages,
         area_name: &str,
     ) -> Result<(Option<Vec<u8>>, Vec<u8>)> {
+        self.print_ballot_images_signed_by(
+            ballots,
+            contests,
+            election_input,
+            pipe_config,
+            area_name,
+            ecies_sign_data_bulk,
+        )
+    }
+
+    /// [`Self::print_ballot_images`] with the signer of the contests' sign
+    /// data given, so a test can sign without the ECIES tool.
+    #[instrument(skip_all, err)]
+    fn print_ballot_images_signed_by<S>(
+        &self,
+        ballots: &[Bridge],
+        contests: &Vec<Contest>,
+        election_input: &InputElectionConfig,
+        pipe_config: &PipeConfigBallotImages,
+        area_name: &str,
+        sign_bulk: S,
+    ) -> Result<(Option<Vec<u8>>, Vec<u8>)>
+    where
+        S: Fn(
+            &sequent_core::signatures::ecies_encrypt::EciesKeyPair,
+            &[SignRequest],
+        ) -> anyhow::Result<HashMap<String, String>>,
+    {
         // 1. Gather the sign_data for all ballots/contests
         let mut bulk_sign_requests = Vec::new();
 
@@ -195,7 +248,15 @@ impl MCBallotImages {
         let mut ballot_data = vec![];
         for (b_idx, ballot) in ballots.iter().enumerate() {
             let mut cds = vec![];
-            for (c_idx, contest_choices) in ballot.choices.iter().enumerate() {
+            // Contests in ballot order before anything is numbered or
+            // signed: each contest's page number, sign data and signature
+            // locator are its position here, so nothing may reorder them
+            // afterwards (meta#15660).
+            for (c_idx, contest_choices) in
+                contests_in_ballot_order(&ballot.choices, &contest_map)
+                    .into_iter()
+                    .enumerate()
+            {
                 let contest = contest_map
                     .get(&contest_choices.contest_id)
                     .ok_or_else(|| Error::UnexpectedError("Can't get contest".into()))?;
@@ -264,8 +325,6 @@ impl MCBallotImages {
                 cds.push(cd);
             }
 
-            cds.sort_by(|a, b| b.contest.name.cmp(&a.contest.name));
-
             let title = pipe_config.extra_data["title"]
                 .as_str()
                 .map(|val| val.to_string())
@@ -297,7 +356,7 @@ impl MCBallotImages {
         let mut signatures_map: HashMap<String, String> = HashMap::new();
         if let Some(acm_key) = &pipe_config.acm_key {
             if !bulk_sign_requests.is_empty() {
-                signatures_map = ecies_sign_data_bulk(acm_key, &bulk_sign_requests)
+                signatures_map = sign_bulk(acm_key, &bulk_sign_requests)
                     .map_err(|e| Error::UnexpectedError(format!("Error in bulk signing: {}", e)))?;
             }
         }
