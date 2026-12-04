@@ -1014,6 +1014,11 @@ impl BallotChoices {
             }
         }
 
+        // `decoded_contest.choices` holds selections only: unset vote slots
+        // (0) are skipped above and a marker is added only when its flag is
+        // set, so a disabled candidate that was not selected is never
+        // checked. `DecodedContestChoice` has no selection state to filter
+        // on, unlike the single-contest `DecodedVoteChoice`.
         let disabled_selection_check = check_disabled_candidate_selections(
             decoded_contest.choices.iter().filter_map(|choice| {
                 context.candidates_by_id.get(choice.0.as_str()).copied()
