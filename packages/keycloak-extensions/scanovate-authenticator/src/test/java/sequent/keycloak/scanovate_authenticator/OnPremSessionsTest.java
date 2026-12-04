@@ -394,4 +394,24 @@ class OnPremSessionsTest {
         RecordOutcome.UNAUTHORIZED,
         sessions.record(token, SECRET, TestJson.json(result("completed", true, JPEG))));
   }
+
+  @Test
+  void namesTheLivenessVerdictsThatFailedAndNothingElse() {
+    // The iPad mini of meta#15653: PAD passed, IAD scored 0.0.
+    assertEquals(
+        List.of("liveness", "IAD", "image"),
+        OnPremSessions.failedLivenessChecks(
+            "completed", TestJson.json(result("completed", false, true, "false", null))));
+    assertEquals(
+        List.of("PAD"),
+        OnPremSessions.failedLivenessChecks(
+            "completed", TestJson.json(result("completed", true, false, "true", JPEG))));
+    assertEquals(
+        List.of(),
+        OnPremSessions.failedLivenessChecks(
+            "completed", TestJson.json(result("completed", true, JPEG))));
+    assertEquals(
+        List.of("status", "liveness", "PAD", "IAD", "image"),
+        OnPremSessions.failedLivenessChecks("failed", TestJson.json("{}")));
+  }
 }

@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
@@ -188,9 +189,42 @@ public class OnPremSessions {
           ScanovateDiagnostics.caseId(entry.get().get(CASE_ID)),
           ScanovateDiagnostics.status(status.asText()),
           reading.get().passed());
+      if (service == OnPremService.LIVENESS && !reading.get().passed()) {
+        log.infov(
+            "record: liveness session of case {0} failed: {1}",
+            ScanovateDiagnostics.caseId(entry.get().get(CASE_ID)),
+            String.join(",", failedLivenessChecks(status.asText(), body)));
+      }
     }
     store.put(key(token), LIFESPAN_SECONDS, updated);
     return RecordOutcome.RECORDED;
+  }
+
+  /**
+   * Names the verdicts of a Liveness Plus result that did not pass, for the log: {@code status}
+   * (not completed), {@code liveness}, {@code PAD} (presentation attack), {@code IAD} (injection
+   * attack), {@code image} (no picture of the voter). Only these fixed names, never a value of the
+   * result, so the log carries no personal data.
+   */
+  static List<String> failedLivenessChecks(String status, JsonNode body) {
+    JsonNode processing = body.at("/scan/processing_result");
+    List<String> failed = new ArrayList<>();
+    if (!STATUS_COMPLETED.equals(status)) {
+      failed.add("status");
+    }
+    if (!isTrue(processing, "liveness_check_passed")) {
+      failed.add("liveness");
+    }
+    if (!isTrue(processing, "presentation_attack_check_passed")) {
+      failed.add("PAD");
+    }
+    if (!isTrue(processing, "injection_attack_check_passed")) {
+      failed.add("IAD");
+    }
+    if (text(processing, "image").or(() -> text(processing, "face_image")).isEmpty()) {
+      failed.add("image");
+    }
+    return failed;
   }
 
   /**
