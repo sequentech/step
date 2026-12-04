@@ -735,6 +735,39 @@ async fn ballot_images_are_generated_by_a_task_for_their_event() {
     assert_eq!(sent[0].kwargs["input"], ballot_images(&event));
 }
 
+/// VVPAT, the second type of ballot images (sequentech/meta#15669), goes
+/// through the same route and task.
+#[rocket::async_test]
+async fn vvpat_is_generated_by_the_ballot_images_task_for_its_event() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let mut vvpat = ballot_images(&event);
+    vvpat["type"] = json!("Vvpat");
+
+    let (status, body) = json(
+        post(
+            &client,
+            "/generate-template",
+            &reader(&event, &[Permissions::REPORT_READ]),
+            &vvpat,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{body}");
+    let tasks = services.ledger.tasks();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(
+        tasks[0].election_event_id.as_deref(),
+        Some(event.election_event_id.as_str())
+    );
+    let sent = services.tasks.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].name, "generate_template");
+    assert_eq!(sent[0].kwargs["input"], vvpat);
+}
+
 #[rocket::async_test]
 async fn ballot_images_that_cannot_be_enqueued_are_a_server_error() {
     let services = Services::on_test_database()

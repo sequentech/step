@@ -298,9 +298,15 @@ pub async fn generate_template(
             format!("The task queues are not available: {error:#}"),
         )
     })?;
-    let EGenerateTemplate::BallotImages {
-        election_event_id, ..
-    } = input.clone();
+    // VVPAT is the second type of ballot images (sequentech/meta#15669).
+    let election_event_id = match &input {
+        EGenerateTemplate::BallotImages {
+            election_event_id, ..
+        }
+        | EGenerateTemplate::Vvpat {
+            election_event_id, ..
+        } => election_event_id.clone(),
+    };
 
     // Insert the task execution record
     let task_execution = services

@@ -22,6 +22,10 @@ interface GenerateReportProps {
     handleClose: () => void
 }
 
+/** The generate-template input type of each kind of ballot images. */
+const templateInputType = (reportType: ETemplateType): "BallotImages" | "Vvpat" =>
+    reportType === ETemplateType.VVPAT ? "Vvpat" : "BallotImages"
+
 export const GenerateReport: React.FC<GenerateReportProps> = ({
     electionEventId,
     electionId,
@@ -53,7 +57,7 @@ export const GenerateReport: React.FC<GenerateReportProps> = ({
                     tallySessionId: tallySessionId,
                     electionId: electionId,
                     electionEventId: electionEventId,
-                    type: "BallotImages",
+                    type: templateInputType(reportType),
                 },
             })
             let response = data?.generate_template
@@ -82,9 +86,11 @@ export const GenerateReport: React.FC<GenerateReportProps> = ({
                 }}
             >
                 <span>
-                    {t("tally.generateReport", {
-                        name: t(`template.type.${reportType}`),
-                    })}
+                    {reportType === ETemplateType.VVPAT
+                        ? t("tally.downloadVvpat")
+                        : t("tally.generateReport", {
+                              name: t(`template.type.${reportType}`),
+                          })}
                     {documentId ? (
                         <DownloadDocument
                             documentId={documentId}
