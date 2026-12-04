@@ -19,7 +19,7 @@ import subprocess
 SOURCE_COMMIT = "5fe8a90822f940985052679d1351fe34edddf689"
 # The VVPAT default template (sequentech/meta#15669): the velvet ballot-images
 # pipe's second template, wrapped in the ballot images' system template.
-VVPAT_COMMIT = "5a02a7e6468f397dbcc44f638c56b3525b377c6b"
+VVPAT_COMMIT = "29febae200814aec0ad3b0ebba8107ead60312f5"
 ASSETS = ".devcontainer/minio/public-assets"
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
@@ -189,7 +189,7 @@ def choices(c, selected_ids, signature):
 
 def ballot(serial, marks, blank=False, invalid=False):
     return {
-        "id": serial, "encoded_vote": "-", "is_invalid": invalid, "is_blank": blank,
+        "id": serial, "encoded_vote": "SYNTHETIC-" + serial, "is_invalid": invalid, "is_blank": blank,
         "contest_choices": [choices(c, ids, ("9c" * 32)[: 16 + n])
                             for n, (c, ids) in enumerate(marks)],
     }
@@ -234,11 +234,11 @@ VVPAT_SCHEMA = schema({
         "execution_annotations": O({"date_printed": S, "app_version": S, "report_hash": S,
                                     "configuration_manifest_sha256": S}),
         "ballot_data": A(O({
-            "id": S, "is_invalid": B, "is_blank": B,
+            "id": S, "encoded_vote": S, "is_invalid": B, "is_blank": B,
             "contest_choices": A(O({
                 "contest": O({"name": S, "max_votes": N}),
                 "decoded_choices": A(VVPAT_CHOICE),
-                "is_undervote": B, "is_overvote": B,
+                "undervotes": N, "overvotes": N, "is_undervote": B, "is_overvote": B,
                 "digital_signature": S, "sign_data": S,
             })),
         })),
@@ -253,8 +253,12 @@ VVPAT_VARIABLES = [
     "data.execution_annotations.date_printed", "data.execution_annotations.app_version",
     "data.execution_annotations.report_hash",
     "data.execution_annotations.configuration_manifest_sha256",
-    "data.ballot_data[].id", "data.ballot_data[].is_invalid", "data.ballot_data[].is_blank",
+    "data.ballot_data[].id", "data.ballot_data[].encoded_vote",
+    "data.ballot_data[].is_invalid", "data.ballot_data[].is_blank",
     "data.ballot_data[].contest_choices[].contest.name",
+    "data.ballot_data[].contest_choices[].contest.max_votes",
+    "data.ballot_data[].contest_choices[].undervotes",
+    "data.ballot_data[].contest_choices[].overvotes",
     "data.ballot_data[].contest_choices[].decoded_choices[].choice.selected",
     "data.ballot_data[].contest_choices[].decoded_choices[].candidate.name",
     "data.ballot_data[].contest_choices[].is_undervote",

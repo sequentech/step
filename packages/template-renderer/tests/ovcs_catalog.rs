@@ -121,6 +121,7 @@ fn ovcs_samples_render() {
                 assert!(at.windows(2).all(|w| w[0] < w[1]));
                 assert!(html.contains("VOTER VERIFIED PAPER AUDIT TRAIL"));
                 assert!(html.contains("SAMPLE, ALEX"));
+                assert!(html.contains("ABSTENTION"));
                 assert!(!html.to_lowercase().contains("tracker"));
             } else {
                 assert!(html.contains("EMS-OV Configuration Report"));
