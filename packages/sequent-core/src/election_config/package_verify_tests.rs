@@ -213,6 +213,7 @@ fn unsigned_manifest(revision: u64) -> Manifest {
             copies: 7,
             template: None,
             template_sha256: None,
+            election: None,
         }],
         companion_events: Vec::new(),
     };
