@@ -56,8 +56,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use strand::backend::ristretto::RistrettoCtx;
 use strand::elgamal::Ciphertext;
-use strand::hash::{hash_to_array, Hash, HashWrapper};
-use strand::serialization::StrandSerialize;
+use strand::hash::{Hash, HashWrapper};
 use strand::signature::StrandSignatureSk;
 use strand::util::StrandError;
 use strand::zkp::Zkp;
@@ -745,8 +744,7 @@ fn encoded_ciphertext_fingerprint(
 }
 
 pub(crate) fn hash_voter_id(voter_id: &str) -> Result<Hash, StrandError> {
-    let bytes = voter_id.to_string().strand_serialize()?;
-    hash_to_array(&bytes)
+    electoral_log::messages::message::hash_voter_id(voter_id)
 }
 
 #[instrument(skip_all, err)]
