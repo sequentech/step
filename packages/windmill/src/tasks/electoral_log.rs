@@ -14,19 +14,27 @@ use crate::services::electoral_log_queue::{
     drain_log_event_queue, identify_log_events, store_log_events, AmqpLogEventQueue, BoardDelivery,
     EventOutcome, LogEventPreparation, LogEventStore,
 };
-use crate::services::protocol_manager::get_board_client;
-use crate::services::users::get_user_area_id;
+use crate::services::protocol_manager::{get_board_client, get_protocol_manager};
+use crate::services::users::{get_user_area_id, get_username_by_id};
 use crate::types::error::{Error, Result};
 use anyhow::{anyhow, Context};
 use async_trait::async_trait;
+use b3::messages::message::Signer;
 use celery::error::TaskError;
+use dashmap::DashMap;
 use deadpool_postgres::{Client as DbClient, Transaction};
 use electoral_log::client::board_client::{BoardClient, DeliveryReceipt, ElectoralLogMessage};
+use electoral_log::messages::message::Message;
+use electoral_log::messages::statement::StatementBody;
 use immudb_rs::TxMode;
+use once_cell::sync::Lazy;
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use sequent_core::services::keycloak::get_event_realm;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use serde::{Deserialize, Serialize};
+use std::future::Future;
+use strand::backend::ristretto::RistrettoCtx;
+use strand::signature::StrandSignaturePk;
 use tracing::{info, instrument, warn};
 
 /// Classifies the type of an incoming log event.
@@ -156,9 +164,129 @@ pub async fn process_electoral_log_events_batch(
     Ok(())
 }
 
+/// Parses the row an internal producer queued and returns its signed message,
+/// checked with the election event's system key and with its unsigned metadata
+/// bound to the statement (`ElectoralLogMessage::verified_message`).
+fn verified_internal_message(
+    input: &LogEventInput,
+    system_pk: &StrandSignaturePk,
+) -> anyhow::Result<Message> {
+    let row: ElectoralLogMessage = deserialize_str(&input.body.as_raw())
+        .with_context(|| "Error parsing input.body into a ElectoralLogMessage")?;
+    row.verified_message(system_pk, &input.election_event_id)
+}
+
+/// The columns of a voter's log entries that the signed statement does not
+/// carry, as the voter's Keycloak account holds them.
+#[derive(Debug, Default, PartialEq)]
+struct VoterAccount {
+    username: Option<String>,
+    area_id: Option<String>,
+}
+
+async fn read_voter_account(
+    keycloak_transaction: &Transaction<'_>,
+    realm: &str,
+    user_id: &str,
+) -> anyhow::Result<VoterAccount> {
+    Ok(VoterAccount {
+        username: get_username_by_id(keycloak_transaction, realm, user_id)
+            .await
+            .with_context(|| "Error getting the voter's username")?,
+        area_id: get_user_area_id(keycloak_transaction, realm, user_id)
+            .await
+            .with_context(|| "Error getting the voter's area")?,
+    })
+}
+
+/// Sets the `area_id` of a verified internal message, and the `username` of a
+/// cast vote or cast vote error, from the account of its user, whose
+/// `user_id` the statement binds. The queued values are unsigned and were
+/// cleared when the message was verified; the producers read them from the
+/// same account (the voter's token). The username of an external API request
+/// is its statement's subject and is kept.
+async fn add_voter_columns(
+    message: &mut Message,
+    read_account: impl AsyncFnOnce(&str) -> anyhow::Result<VoterAccount>,
+) -> anyhow::Result<()> {
+    let Some(user_id) = message.user_id.clone() else {
+        return Ok(());
+    };
+    let account = read_account(&user_id).await?;
+    message.area_id = account.area_id;
+    if matches!(
+        message.statement.body,
+        StatementBody::CastVote(..)
+            | StatementBody::CastVoteWithChannel(..)
+            | StatementBody::CastVoteError(..)
+    ) {
+        message.username = account.username;
+    }
+    Ok(())
+}
+
+/// The public key of each board's protocol manager (by tenant, election event
+/// and board), which signs the board's internal messages, as last read. A message that does not verify against
+/// the cached key is checked again with the key read anew, which replaces the
+/// cached one, so a board recreated under the same name with a new protocol
+/// manager is picked up without a restart.
+static BOARD_SYSTEM_PKS: Lazy<DashMap<(String, String, String), StrandSignaturePk>> =
+    Lazy::new(DashMap::new);
+
+fn board_key(tenant_id: &str, election_event_id: &str, board: &str) -> (String, String, String) {
+    (
+        tenant_id.to_string(),
+        election_event_id.to_string(),
+        board.to_string(),
+    )
+}
+
+/// Reads the public key of the protocol manager that signs the internal
+/// messages of a board and caches it in place of the board's cached key.
+async fn board_system_pk(
+    hasura_tx: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    board: &str,
+) -> anyhow::Result<StrandSignaturePk> {
+    let protocol_manager =
+        get_protocol_manager::<RistrettoCtx>(hasura_tx, tenant_id, Some(election_event_id), board)
+            .await
+            .with_context(|| "Error getting protocol manager")?;
+    let system_pk = StrandSignaturePk::from_sk(protocol_manager.get_signing_key())
+        .with_context(|| "Error getting protocol manager public key")?;
+    BOARD_SYSTEM_PKS.insert(
+        board_key(tenant_id, election_event_id, board),
+        system_pk.clone(),
+    );
+    Ok(system_pk)
+}
+
+/// Checks a message with the cached key and, when there is no cached key or
+/// the message does not verify against it, with the current key that
+/// `read_current_key` reads. The outer error is that read's, so the event is
+/// retried; the inner result is the check's.
+async fn verify_with_cached_or_current_key<K, T, Fut>(
+    cached_key: Option<K>,
+    read_current_key: impl FnOnce() -> Fut,
+    verify: impl Fn(&K) -> anyhow::Result<T>,
+) -> anyhow::Result<anyhow::Result<T>>
+where
+    Fut: Future<Output = anyhow::Result<K>>,
+{
+    if let Some(cached_key) = cached_key {
+        if let Ok(verified) = verify(&cached_key) {
+            return Ok(Ok(verified));
+        }
+    }
+    let current_key = read_current_key().await?;
+    Ok(verify(&current_key))
+}
+
 /// Builds the entries of one event. Errors from the databases or the vault are
 /// returned as errors so the event is retried; an event that can never be
-/// written is rejected.
+/// written is rejected, including an internal message that does not verify
+/// against its election event's system key.
 async fn prepare_log_event(
     hasura_tx: &Transaction<'_>,
     keycloak_transaction: &Transaction<'_>,
@@ -188,9 +316,28 @@ async fn prepare_log_event(
     };
 
     let messages = match &input.message_type {
-        LogMessageType::Internal => deserialize_str(&input.body.as_raw())
-            .map(|message| vec![message])
-            .with_context(|| "Error parsing input.body into a ElectoralLogMessage"),
+        LogMessageType::Internal => {
+            let cached_pk = BOARD_SYSTEM_PKS
+                .get(&board_key(&input.tenant_id, &election_event.id, &board))
+                .map(|system_pk| system_pk.value().clone());
+            match verify_with_cached_or_current_key(
+                cached_pk,
+                || board_system_pk(hasura_tx, &input.tenant_id, &election_event.id, &board),
+                |system_pk: &StrandSignaturePk| verified_internal_message(input, system_pk),
+            )
+            .await?
+            {
+                Ok(mut message) => {
+                    let realm = get_event_realm(&input.tenant_id, &input.election_event_id);
+                    add_voter_columns(&mut message, async |user_id: &str| {
+                        read_voter_account(keycloak_transaction, &realm, user_id).await
+                    })
+                    .await?;
+                    ElectoralLogMessage::try_from(&message).map(|message| vec![message])
+                }
+                Err(err) => Err(err),
+            }
+        }
         LogMessageType::KeycloakEvent(event_type) => {
             let user_id = input
                 .user_id
@@ -574,5 +721,317 @@ mod tests {
                 .map_err(|err| format!("{err:#}"))
         );
         assert!(healthy.is_err());
+    }
+}
+
+#[cfg(test)]
+mod internal_message_tests {
+    use super::*;
+    use crate::services::insert_cast_vote::hash_voter_id;
+    use electoral_log::messages::message::SigningData;
+    use electoral_log::messages::newtypes::{
+        CastVoteHash, ElectionIdString, EventIdString, ExtApiName, ExtApiRequestDirection,
+        PseudonymHash, VoterCountryString, VoterIpString, VotingChannelString,
+    };
+    use strand::hash::HashWrapper;
+    use strand::serialization::{StrandDeserialize, StrandSerialize};
+    use strand::signature::StrandSignatureSk;
+
+    const EVENT_ID: &str = "event-id";
+
+    fn queued_cast_vote(system_sk: &StrandSignatureSk) -> anyhow::Result<LogEventInput> {
+        let signing_data = SigningData::new(system_sk.clone(), "voter-id", system_sk.clone());
+        let message = Message::cast_vote_with_channel_message(
+            EventIdString(EVENT_ID.to_string()),
+            ElectionIdString(Some("election-id".to_string())),
+            PseudonymHash(HashWrapper::new(hash_voter_id("voter-id")?)),
+            CastVoteHash::new([2; 64]),
+            &signing_data,
+            VoterIpString("ip".to_string()),
+            VoterCountryString("country".to_string()),
+            VotingChannelString("ONLINE".to_string()),
+            Some("voter-id".to_string()),
+            Some("voter".to_string()),
+            "area-id".to_string(),
+        )?;
+        let board_message: ElectoralLogMessage = (&message).try_into()?;
+        Ok(LogEventInput {
+            election_event_id: EVENT_ID.to_string(),
+            message_type: LogMessageType::Internal,
+            user_id: Some("voter-id".to_string()),
+            username: Some("voter".to_string()),
+            tenant_id: "tenant-id".to_string(),
+            body: LogEventBody::Plain(serde_json::to_string(&board_message)?),
+        })
+    }
+
+    #[test]
+    fn internal_message_signed_with_the_event_key_is_accepted() -> anyhow::Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let input = queued_cast_vote(&system_sk)?;
+
+        let message = verified_internal_message(&input, &system_pk)?;
+
+        assert_eq!(message.statement.head.kind.to_string(), "CastVote");
+        assert_eq!(message.user_id.as_deref(), Some("voter-id"));
+        Ok(())
+    }
+
+    /// A queued row whose embedded message was edited after signing.
+    fn with_edited_message(
+        mut input: LogEventInput,
+        edit: impl FnOnce(&mut Message),
+    ) -> anyhow::Result<LogEventInput> {
+        let mut row: ElectoralLogMessage = deserialize_str(&input.body.as_raw())?;
+        let mut message = Message::strand_deserialize(&row.message)?;
+        edit(&mut message);
+        row.message = message.strand_serialize()?;
+        input.body = LogEventBody::Plain(serde_json::to_string(&row)?);
+        Ok(input)
+    }
+
+    #[tokio::test]
+    async fn a_queued_cast_vote_takes_the_username_and_area_of_the_voter_account(
+    ) -> anyhow::Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let input = with_edited_message(queued_cast_vote(&system_sk)?, |m| {
+            m.username = Some("other-voter".to_string());
+            m.area_id = Some("other-area-id".to_string());
+        })?;
+        let mut message = verified_internal_message(&input, &system_pk)?;
+        let mut read_for = None;
+
+        add_voter_columns(&mut message, async |user_id: &str| {
+            read_for = Some(user_id.to_string());
+            Ok(VoterAccount {
+                username: Some("voter".to_string()),
+                area_id: Some("area-id".to_string()),
+            })
+        })
+        .await?;
+        let row = ElectoralLogMessage::try_from(&message)?;
+
+        assert_eq!(read_for.as_deref(), Some("voter-id"));
+        assert_eq!(row.username.as_deref(), Some("voter"));
+        assert_eq!(row.area_id.as_deref(), Some("area-id"));
+        let stored = Message::strand_deserialize(&row.message)?;
+        assert_eq!(stored.username.as_deref(), Some("voter"));
+        assert_eq!(stored.area_id.as_deref(), Some("area-id"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_external_api_request_keeps_the_username_of_its_signed_subject() -> anyhow::Result<()>
+    {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let signing_data = SigningData::new(system_sk.clone(), "", system_sk.clone());
+        let mut message = Message::external_api_request_message(
+            EventIdString(EVENT_ID.to_string()),
+            ElectionIdString(None),
+            &signing_data,
+            Some("voter-id".to_string()),
+            Some("voter".to_string()),
+            ExtApiRequestDirection::Outbound,
+            ExtApiName::Datafix,
+            "operation".to_string(),
+            None,
+        )?;
+
+        add_voter_columns(&mut message, async |_: &str| {
+            Ok(VoterAccount {
+                username: Some("renamed-voter".to_string()),
+                area_id: Some("area-id".to_string()),
+            })
+        })
+        .await?;
+
+        assert_eq!(message.username.as_deref(), Some("voter"));
+        assert_eq!(message.area_id.as_deref(), Some("area-id"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_message_without_a_user_reads_no_account() -> anyhow::Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let signing_data = SigningData::new(system_sk.clone(), "", system_sk.clone());
+        let mut message = Message::external_api_request_message(
+            EventIdString(EVENT_ID.to_string()),
+            ElectionIdString(None),
+            &signing_data,
+            None,
+            None,
+            ExtApiRequestDirection::Outbound,
+            ExtApiName::Datafix,
+            "operation".to_string(),
+            None,
+        )?;
+        let mut read = false;
+
+        add_voter_columns(&mut message, async |_: &str| {
+            read = true;
+            Ok(VoterAccount::default())
+        })
+        .await?;
+
+        assert!(!read);
+        assert_eq!(message.area_id, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_error_reading_the_voter_account_is_returned() -> anyhow::Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let mut message = verified_internal_message(&queued_cast_vote(&system_sk)?, &system_pk)?;
+
+        let added = add_voter_columns(&mut message, async |_: &str| {
+            Err(anyhow!("keycloak unavailable"))
+        })
+        .await;
+
+        assert!(added.is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn internal_message_signed_with_another_key_is_rejected() -> anyhow::Result<()> {
+        let input = queued_cast_vote(&StrandSignatureSk::r#gen()?)?;
+        let event_pk = StrandSignaturePk::from_sk(&StrandSignatureSk::r#gen()?)?;
+
+        assert!(verified_internal_message(&input, &event_pk).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn internal_message_for_another_election_event_is_rejected() -> anyhow::Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let input = LogEventInput {
+            election_event_id: "other-event-id".to_string(),
+            ..queued_cast_vote(&system_sk)?
+        };
+
+        assert!(verified_internal_message(&input, &system_pk).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn internal_message_with_a_forged_voter_is_rejected() -> anyhow::Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let mut input = queued_cast_vote(&system_sk)?;
+        let mut row: ElectoralLogMessage = deserialize_str(&input.body.as_raw())?;
+        let mut message = Message::strand_deserialize(&row.message)?;
+        message.user_id = Some("other-voter-id".to_string());
+        row.message = message.strand_serialize()?;
+        input.body = LogEventBody::Plain(serde_json::to_string(&row)?);
+
+        assert!(verified_internal_message(&input, &system_pk).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn hash_voter_id_is_the_pseudonym_of_the_electoral_log() -> anyhow::Result<()> {
+        assert_eq!(
+            hash_voter_id("voter-id")?,
+            electoral_log::messages::message::hash_voter_id("voter-id")?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_key_cache_tells_tenants_with_the_same_board_name_apart() {
+        assert_ne!(
+            board_key("tenant-a", EVENT_ID, "board"),
+            board_key("tenant-b", EVENT_ID, "board")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_message_signed_with_a_new_board_key_is_accepted_after_reading_it(
+    ) -> anyhow::Result<()> {
+        let cached_pk = StrandSignaturePk::from_sk(&StrandSignatureSk::r#gen()?)?;
+        let new_sk = StrandSignatureSk::r#gen()?;
+        let new_pk = StrandSignaturePk::from_sk(&new_sk)?;
+        let input = queued_cast_vote(&new_sk)?;
+        let mut read = false;
+
+        let message = verify_with_cached_or_current_key(
+            Some(cached_pk),
+            || {
+                read = true;
+                async move { Ok::<_, anyhow::Error>(new_pk) }
+            },
+            |system_pk: &StrandSignaturePk| verified_internal_message(&input, system_pk),
+        )
+        .await??;
+
+        assert!(read);
+        assert_eq!(message.statement.head.kind.to_string(), "CastVote");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_message_signed_with_an_unknown_key_is_rejected_after_reading_the_board_key(
+    ) -> anyhow::Result<()> {
+        let input = queued_cast_vote(&StrandSignatureSk::r#gen()?)?;
+        let cached_pk = StrandSignaturePk::from_sk(&StrandSignatureSk::r#gen()?)?;
+        let new_pk = StrandSignaturePk::from_sk(&StrandSignatureSk::r#gen()?)?;
+        let mut read = false;
+
+        let verified = verify_with_cached_or_current_key(
+            Some(cached_pk),
+            || {
+                read = true;
+                async move { Ok::<_, anyhow::Error>(new_pk) }
+            },
+            |system_pk: &StrandSignaturePk| verified_internal_message(&input, system_pk),
+        )
+        .await?;
+
+        assert!(read);
+        assert!(verified.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_message_signed_with_the_cached_key_is_accepted_without_reading_the_board_key(
+    ) -> anyhow::Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let cached_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let input = queued_cast_vote(&system_sk)?;
+        let mut read = false;
+
+        let message = verify_with_cached_or_current_key(
+            Some(cached_pk),
+            || {
+                read = true;
+                async { Err::<StrandSignaturePk, _>(anyhow!("the board key is read")) }
+            },
+            |system_pk: &StrandSignaturePk| verified_internal_message(&input, system_pk),
+        )
+        .await??;
+
+        assert!(!read);
+        assert_eq!(message.statement.head.kind.to_string(), "CastVote");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_error_reading_the_board_key_is_returned_as_an_error() -> anyhow::Result<()> {
+        let input = queued_cast_vote(&StrandSignatureSk::r#gen()?)?;
+        let cached_pk = StrandSignaturePk::from_sk(&StrandSignatureSk::r#gen()?)?;
+
+        let verified = verify_with_cached_or_current_key(
+            Some(cached_pk),
+            || async { Err::<StrandSignaturePk, _>(anyhow!("vault unavailable")) },
+            |system_pk: &StrandSignaturePk| verified_internal_message(&input, system_pk),
+        )
+        .await;
+
+        assert!(verified.is_err());
+        Ok(())
     }
 }
