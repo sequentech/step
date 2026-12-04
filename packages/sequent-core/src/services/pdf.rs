@@ -454,6 +454,7 @@ pub mod sync {
             pdf_options: Option<PrintToPdfOptions>,
             contains_sensitive_data: bool,
         ) -> Result<Vec<u8>> {
+            let pdf_options = Some(with_default_paper_size(pdf_options));
             let resource_policy =
                 PdfResourcePolicy::for_content(contains_sensitive_data);
             if must_render_in_place(&self.transport, contains_sensitive_data) {
@@ -661,6 +662,7 @@ impl PdfRenderer {
         pdf_options: Option<PrintToPdfOptions>,
         contains_sensitive_data: bool,
     ) -> Result<Vec<u8>> {
+        let pdf_options = Some(with_default_paper_size(pdf_options));
         let resource_policy =
             PdfResourcePolicy::for_content(contains_sensitive_data);
         if must_render_in_place(&self.transport, contains_sensitive_data) {
@@ -888,6 +890,46 @@ cfg_if::cfg_if! {
     }
 }
 
+/// A4 paper width in inches (210 mm), the default for every server-rendered
+/// PDF whose options don't set one. Chrome's own default is US Letter.
+pub const A4_PAPER_WIDTH_IN: f64 = 210.0 / 25.4;
+/// A4 paper height in inches (297 mm).
+pub const A4_PAPER_HEIGHT_IN: f64 = 297.0 / 25.4;
+
+/// The options a PDF is printed with: missing options print backgrounds on
+/// A4 when both paper width and height are missing. A paper size the
+/// template sets, even just one dimension, is left untouched. Applied at render time only, so template cells and
+/// their digests don't change.
+pub fn with_default_paper_size(
+    options: Option<PrintToPdfOptions>,
+) -> PrintToPdfOptions {
+    let mut options = options.unwrap_or_else(|| PrintToPdfOptions {
+        landscape: None,
+        display_header_footer: None,
+        print_background: Some(true),
+        scale: None,
+        paper_width: None,
+        paper_height: None,
+        margin_top: None,
+        margin_bottom: None,
+        margin_left: None,
+        margin_right: None,
+        page_ranges: None,
+        ignore_invalid_page_ranges: None,
+        header_template: None,
+        footer_template: None,
+        prefer_css_page_size: None,
+        generate_document_outline: None,
+        generate_tagged_pdf: None,
+        transfer_mode: None,
+    });
+    if options.paper_width.is_none() && options.paper_height.is_none() {
+        options.paper_width = Some(A4_PAPER_WIDTH_IN);
+        options.paper_height = Some(A4_PAPER_HEIGHT_IN);
+    }
+    options
+}
+
 /// Converts HTML to PDF using headless_chrome.
 pub fn html_to_pdf(
     html: String,
@@ -930,26 +972,7 @@ fn render_html_to_pdf(
     info!("html_to_pdf: {url_path:?}");
     debug!("options: {options:#?}");
 
-    let pdf_options = options.unwrap_or_else(|| PrintToPdfOptions {
-        landscape: None,
-        display_header_footer: None,
-        print_background: Some(true),
-        scale: None,
-        paper_width: None,
-        paper_height: None,
-        margin_top: None,
-        margin_bottom: None,
-        margin_left: None,
-        margin_right: None,
-        page_ranges: None,
-        ignore_invalid_page_ranges: None,
-        header_template: None,
-        footer_template: None,
-        prefer_css_page_size: None,
-        generate_document_outline: None,
-        generate_tagged_pdf: None,
-        transfer_mode: None,
-    });
+    let pdf_options = with_default_paper_size(options);
 
     let resource_policy = resource_policy.for_document_size(html.len());
     let document_body = if resource_policy.allows_scripts() {
@@ -1111,6 +1134,79 @@ mod tests {
                     && window[PDF_PAGE_MARKER.len()] != b's'
             })
             .count()
+    }
+
+    #[test]
+    fn pdf_options_without_a_paper_size_default_to_a4() {
+        let a4 = with_default_paper_size(None);
+        assert!((a4.paper_width.unwrap() * 25.4 - 210.0).abs() < 1e-9);
+        assert!((a4.paper_height.unwrap() * 25.4 - 297.0).abs() < 1e-9);
+        assert!((a4.paper_width.unwrap() - 8.27).abs() < 0.005);
+        assert!((a4.paper_height.unwrap() - 11.69).abs() < 0.005);
+        assert_eq!(a4.print_background, Some(true));
+
+        let local = crate::types::templates::PrintToPdfOptionsLocal {
+            landscape: Some(true),
+            margin_top: Some(0.4),
+            ..Default::default()
+        };
+        let filled =
+            with_default_paper_size(Some(local.to_print_to_pdf_options()));
+        assert_eq!(filled.paper_width, Some(A4_PAPER_WIDTH_IN));
+        assert_eq!(filled.paper_height, Some(A4_PAPER_HEIGHT_IN));
+        assert_eq!(filled.landscape, Some(true));
+        assert_eq!(filled.margin_top, Some(0.4));
+    }
+
+    #[test]
+    fn an_explicit_paper_size_is_kept() {
+        let letter = crate::types::templates::PrintToPdfOptionsLocal {
+            paper_width: Some(8.5),
+            paper_height: Some(11.0),
+            ..Default::default()
+        };
+        let kept =
+            with_default_paper_size(Some(letter.to_print_to_pdf_options()));
+        assert_eq!(
+            (kept.paper_width, kept.paper_height),
+            (Some(8.5), Some(11.0))
+        );
+
+        let ballot = crate::types::templates::PrintToPdfOptionsLocal {
+            paper_width: Some(9.375),
+            paper_height: Some(15.625),
+            ..Default::default()
+        };
+        let kept =
+            with_default_paper_size(Some(ballot.to_print_to_pdf_options()));
+        assert_eq!(
+            (kept.paper_width, kept.paper_height),
+            (Some(9.375), Some(15.625))
+        );
+    }
+
+    #[test]
+    fn a_single_paper_dimension_is_left_untouched() {
+        let width_only = crate::types::templates::PrintToPdfOptionsLocal {
+            paper_width: Some(8.5),
+            ..Default::default()
+        };
+        let kept = with_default_paper_size(Some(
+            width_only.to_print_to_pdf_options(),
+        ));
+        assert_eq!((kept.paper_width, kept.paper_height), (Some(8.5), None));
+    }
+
+    #[test]
+    fn a_height_only_paper_size_is_left_untouched() {
+        let height_only = crate::types::templates::PrintToPdfOptionsLocal {
+            paper_height: Some(11.0),
+            ..Default::default()
+        };
+        let kept = with_default_paper_size(Some(
+            height_only.to_print_to_pdf_options(),
+        ));
+        assert_eq!((kept.paper_width, kept.paper_height), (None, Some(11.0)));
     }
 
     #[test]
