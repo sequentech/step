@@ -467,7 +467,9 @@ export const FaceStep: Story = {
         await expectFillsWindow(canvasElement, ".scanovate-window")
         await expectFillsWindow(canvasElement, ".scanovate-window iframe")
         // Nothing of ours over Liveness Plus's text, which takes the whole window.
-        await expect(canvasElement.ownerDocument.querySelector(".auth-fullscreen-brand")).not.toBeVisible()
+        await expect(
+            canvasElement.ownerDocument.querySelector(".auth-fullscreen-brand")
+        ).not.toBeVisible()
         await expect(canvasElement.ownerDocument.querySelector(".scanovate-window-note")).toBeNull()
     },
 }
@@ -1533,7 +1535,9 @@ function documentRealmMarkHeld(
             await expect(".scanovate-window-note" in ours).toBe(retry)
             const offset = frame.getBoundingClientRect()
             for (const selector of [".title", ".instruction", ".close"]) {
-                const inner = frame.contentDocument!.querySelector(selector)!.getBoundingClientRect()
+                const inner = frame
+                    .contentDocument!.querySelector(selector)!
+                    .getBoundingClientRect()
                 const theirs = new DOMRect(
                     inner.left + offset.left,
                     inner.top + offset.top,
@@ -1541,7 +1545,9 @@ function documentRealmMarkHeld(
                     inner.height
                 )
                 for (const [name, other] of Object.entries(ours)) {
-                    await expect(overlaps(theirs, other), `${name} clear of ${selector}`).toBe(false)
+                    await expect(overlaps(theirs, other), `${name} clear of ${selector}`).toBe(
+                        false
+                    )
                 }
             }
             const switchButton = await within(canvasElement).findByRole("button", {
@@ -1566,67 +1572,115 @@ export const DocumentRealmMarkTabletPortrait = documentRealmMarkHeld(739, 1184)
 export const DocumentOverlap744x1133 = documentRealmMarkHeld(744, 1133)
 export const DocumentOverlap744x1133AfterRetry = documentRealmMarkHeld(744, 1133, {retry: true})
 export const DocumentOverlap744x1133Tagalog = documentRealmMarkHeld(744, 1133, {tagalog: true})
-export const DocumentOverlap744x1133TagalogAfterRetry = documentRealmMarkHeld(744, 1133, {tagalog: true, retry: true})
+export const DocumentOverlap744x1133TagalogAfterRetry = documentRealmMarkHeld(744, 1133, {
+    tagalog: true,
+    retry: true,
+})
 export const DocumentOverlap1133x744 = documentRealmMarkHeld(1133, 744)
 export const DocumentOverlap1133x744AfterRetry = documentRealmMarkHeld(1133, 744, {retry: true})
 export const DocumentOverlap1133x744Tagalog = documentRealmMarkHeld(1133, 744, {tagalog: true})
-export const DocumentOverlap1133x744TagalogAfterRetry = documentRealmMarkHeld(1133, 744, {tagalog: true, retry: true})
+export const DocumentOverlap1133x744TagalogAfterRetry = documentRealmMarkHeld(1133, 744, {
+    tagalog: true,
+    retry: true,
+})
 export const DocumentOverlap820x1180 = documentRealmMarkHeld(820, 1180)
 export const DocumentOverlap820x1180AfterRetry = documentRealmMarkHeld(820, 1180, {retry: true})
 export const DocumentOverlap820x1180Tagalog = documentRealmMarkHeld(820, 1180, {tagalog: true})
-export const DocumentOverlap820x1180TagalogAfterRetry = documentRealmMarkHeld(820, 1180, {tagalog: true, retry: true})
+export const DocumentOverlap820x1180TagalogAfterRetry = documentRealmMarkHeld(820, 1180, {
+    tagalog: true,
+    retry: true,
+})
 export const DocumentOverlap1180x820 = documentRealmMarkHeld(1180, 820)
 export const DocumentOverlap1180x820AfterRetry = documentRealmMarkHeld(1180, 820, {retry: true})
 export const DocumentOverlap1180x820Tagalog = documentRealmMarkHeld(1180, 820, {tagalog: true})
-export const DocumentOverlap1180x820TagalogAfterRetry = documentRealmMarkHeld(1180, 820, {tagalog: true, retry: true})
+export const DocumentOverlap1180x820TagalogAfterRetry = documentRealmMarkHeld(1180, 820, {
+    tagalog: true,
+    retry: true,
+})
 export const DocumentOverlap375x667 = documentRealmMarkHeld(375, 667)
 export const DocumentOverlap375x667AfterRetry = documentRealmMarkHeld(375, 667, {retry: true})
 export const DocumentOverlap375x667Tagalog = documentRealmMarkHeld(375, 667, {tagalog: true})
-export const DocumentOverlap375x667TagalogAfterRetry = documentRealmMarkHeld(375, 667, {tagalog: true, retry: true})
+export const DocumentOverlap375x667TagalogAfterRetry = documentRealmMarkHeld(375, 667, {
+    tagalog: true,
+    retry: true,
+})
 export const DocumentOverlap667x375 = documentRealmMarkHeld(667, 375)
 export const DocumentOverlap667x375AfterRetry = documentRealmMarkHeld(667, 375, {retry: true})
 export const DocumentOverlap667x375Tagalog = documentRealmMarkHeld(667, 375, {tagalog: true})
-export const DocumentOverlap667x375TagalogAfterRetry = documentRealmMarkHeld(667, 375, {tagalog: true, retry: true})
+export const DocumentOverlap667x375TagalogAfterRetry = documentRealmMarkHeld(667, 375, {
+    tagalog: true,
+    retry: true,
+})
 export const DocumentOverlap393x852 = documentRealmMarkHeld(393, 852)
 export const DocumentOverlap393x852AfterRetry = documentRealmMarkHeld(393, 852, {retry: true})
 export const DocumentOverlap393x852Tagalog = documentRealmMarkHeld(393, 852, {tagalog: true})
-export const DocumentOverlap393x852TagalogAfterRetry = documentRealmMarkHeld(393, 852, {tagalog: true, retry: true})
+export const DocumentOverlap393x852TagalogAfterRetry = documentRealmMarkHeld(393, 852, {
+    tagalog: true,
+    retry: true,
+})
 export const DocumentOverlap852x393 = documentRealmMarkHeld(852, 393)
 export const DocumentOverlap852x393AfterRetry = documentRealmMarkHeld(852, 393, {retry: true})
 export const DocumentOverlap852x393Tagalog = documentRealmMarkHeld(852, 393, {tagalog: true})
-export const DocumentOverlap852x393TagalogAfterRetry = documentRealmMarkHeld(852, 393, {tagalog: true, retry: true})
+export const DocumentOverlap852x393TagalogAfterRetry = documentRealmMarkHeld(852, 393, {
+    tagalog: true,
+    retry: true,
+})
 export const DocumentOverlap412x915 = documentRealmMarkHeld(412, 915)
 export const DocumentOverlap412x915AfterRetry = documentRealmMarkHeld(412, 915, {retry: true})
 export const DocumentOverlap412x915Tagalog = documentRealmMarkHeld(412, 915, {tagalog: true})
-export const DocumentOverlap412x915TagalogAfterRetry = documentRealmMarkHeld(412, 915, {tagalog: true, retry: true})
+export const DocumentOverlap412x915TagalogAfterRetry = documentRealmMarkHeld(412, 915, {
+    tagalog: true,
+    retry: true,
+})
 export const DocumentOverlap915x412 = documentRealmMarkHeld(915, 412)
 export const DocumentOverlap915x412AfterRetry = documentRealmMarkHeld(915, 412, {retry: true})
 export const DocumentOverlap915x412Tagalog = documentRealmMarkHeld(915, 412, {tagalog: true})
-export const DocumentOverlap915x412TagalogAfterRetry = documentRealmMarkHeld(915, 412, {tagalog: true, retry: true})
+export const DocumentOverlap915x412TagalogAfterRetry = documentRealmMarkHeld(915, 412, {
+    tagalog: true,
+    retry: true,
+})
 export const DocumentOverlap360x800 = documentRealmMarkHeld(360, 800)
 export const DocumentOverlap360x800AfterRetry = documentRealmMarkHeld(360, 800, {retry: true})
 export const DocumentOverlap360x800Tagalog = documentRealmMarkHeld(360, 800, {tagalog: true})
-export const DocumentOverlap360x800TagalogAfterRetry = documentRealmMarkHeld(360, 800, {tagalog: true, retry: true})
+export const DocumentOverlap360x800TagalogAfterRetry = documentRealmMarkHeld(360, 800, {
+    tagalog: true,
+    retry: true,
+})
 export const DocumentOverlap800x360 = documentRealmMarkHeld(800, 360)
 export const DocumentOverlap800x360AfterRetry = documentRealmMarkHeld(800, 360, {retry: true})
 export const DocumentOverlap800x360Tagalog = documentRealmMarkHeld(800, 360, {tagalog: true})
-export const DocumentOverlap800x360TagalogAfterRetry = documentRealmMarkHeld(800, 360, {tagalog: true, retry: true})
+export const DocumentOverlap800x360TagalogAfterRetry = documentRealmMarkHeld(800, 360, {
+    tagalog: true,
+    retry: true,
+})
 export const DocumentOverlap1366x768 = documentRealmMarkHeld(1366, 768)
 export const DocumentOverlap1366x768AfterRetry = documentRealmMarkHeld(1366, 768, {retry: true})
 export const DocumentOverlap1366x768Tagalog = documentRealmMarkHeld(1366, 768, {tagalog: true})
-export const DocumentOverlap1366x768TagalogAfterRetry = documentRealmMarkHeld(1366, 768, {tagalog: true, retry: true})
+export const DocumentOverlap1366x768TagalogAfterRetry = documentRealmMarkHeld(1366, 768, {
+    tagalog: true,
+    retry: true,
+})
 export const DocumentOverlap768x1366 = documentRealmMarkHeld(768, 1366)
 export const DocumentOverlap768x1366AfterRetry = documentRealmMarkHeld(768, 1366, {retry: true})
 export const DocumentOverlap768x1366Tagalog = documentRealmMarkHeld(768, 1366, {tagalog: true})
-export const DocumentOverlap768x1366TagalogAfterRetry = documentRealmMarkHeld(768, 1366, {tagalog: true, retry: true})
+export const DocumentOverlap768x1366TagalogAfterRetry = documentRealmMarkHeld(768, 1366, {
+    tagalog: true,
+    retry: true,
+})
 export const DocumentOverlap1920x1080 = documentRealmMarkHeld(1920, 1080)
 export const DocumentOverlap1920x1080AfterRetry = documentRealmMarkHeld(1920, 1080, {retry: true})
 export const DocumentOverlap1920x1080Tagalog = documentRealmMarkHeld(1920, 1080, {tagalog: true})
-export const DocumentOverlap1920x1080TagalogAfterRetry = documentRealmMarkHeld(1920, 1080, {tagalog: true, retry: true})
+export const DocumentOverlap1920x1080TagalogAfterRetry = documentRealmMarkHeld(1920, 1080, {
+    tagalog: true,
+    retry: true,
+})
 export const DocumentOverlap1080x1920 = documentRealmMarkHeld(1080, 1920)
 export const DocumentOverlap1080x1920AfterRetry = documentRealmMarkHeld(1080, 1920, {retry: true})
 export const DocumentOverlap1080x1920Tagalog = documentRealmMarkHeld(1080, 1920, {tagalog: true})
-export const DocumentOverlap1080x1920TagalogAfterRetry = documentRealmMarkHeld(1080, 1920, {tagalog: true, retry: true})
+export const DocumentOverlap1080x1920TagalogAfterRetry = documentRealmMarkHeld(1080, 1920, {
+    tagalog: true,
+    retry: true,
+})
 
 /**
  * The front camera is taken by another app, or doesn't answer: the page opens

@@ -927,7 +927,8 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
         calc(var(--scanovate-switch-top) + 56px + 8px)
     );
     padding-bottom: calc(
-        var(--auth-fullscreen-brand-bottom, 0px) + min(8px, var(--auth-fullscreen-brand-bottom, 0px))
+        var(--auth-fullscreen-brand-bottom, 0px) +
+            min(8px, var(--auth-fullscreen-brand-bottom, 0px))
     );
 }
 .sequent-auth .scanovate-window-document .scanovate-frame {
@@ -957,9 +958,13 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
         );
     }
 }
-/* The face check keeps the whole window (ID R&D needs it): nothing of ours over it. */
+/*
+ * The face check keeps the whole window (ID R&D needs it): nothing of ours over
+ * it. Hidden but still laid out, so that what Template measured of the mark
+ * holds for the next step without waiting for it to be measured again.
+ */
 .sequent-auth .scanovate-window-face ~ .auth-fullscreen-brand {
-    display: none;
+    visibility: hidden;
 }
 /*
  * Whose page this is, over a corner of the camera (Template, fullscreen layout).
