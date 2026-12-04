@@ -150,7 +150,11 @@ export async function askFaceVerdict(
     fetcher: VerdictFetch,
     url: string,
     token: string,
-    {tries = 8, intervalMs = 500, wait = sleep}: {tries?: number; intervalMs?: number; wait?: (ms: number) => Promise<void>} = {}
+    {
+        tries = 8,
+        intervalMs = 500,
+        wait = sleep,
+    }: {tries?: number; intervalMs?: number; wait?: (ms: number) => Promise<void>} = {}
 ): Promise<FaceVerdict> {
     for (let attempt = 0; attempt < tries; attempt++) {
         if (attempt > 0) await wait(intervalMs)
