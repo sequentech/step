@@ -653,6 +653,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         // Redirect to the main route after logout
         keycloak.logout({
             redirectUri: redirect,
+            ...(keycloak.idToken ? {logoutMethod: "POST" as const} : {}),
         })
     }
 

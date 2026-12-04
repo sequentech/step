@@ -340,6 +340,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
                         defaultClientId: globalSettings.ONLINE_VOTING_CLIENT_ID,
                         hasKioskQuery: new URLSearchParams(window.location.search).has("kiosk"),
                     }),
+                    ...(newKeycloak.idToken ? {logoutMethod: "POST" as const} : {}),
                 })
             }
 
@@ -601,6 +602,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
 
         keycloak.logout({
             redirectUri: getRedirectUrl(redirectUrl),
+            ...(keycloak.idToken ? {logoutMethod: "POST" as const} : {}),
         })
     }
 
