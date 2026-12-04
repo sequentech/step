@@ -8544,8 +8544,9 @@ fn a_flagged_row_gets_its_country_derived_like_an_official_voter() {
         assert_eq!(voter.get("country"), Some(&json!(derived)));
     }
     // An area without a configured Post derives no country.
+    let plain = rows_sheet("Voters", vec![ert_row(0, vec![])]);
     let bare =
-        ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas()).unwrap();
+        ert_voter_rows(Some(&plain), &official_voters(), &ert_areas()).unwrap();
     assert!(bare[0].get("country").is_none());
 }
 
@@ -8558,9 +8559,12 @@ fn a_flagged_rows_country_column_is_accepted_when_it_matches() {
             vec![("country", json!(" Kingdom Of Thailand/Bangkok PE "))],
         )],
     );
-    let ert =
-        ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas_with_posts())
-            .unwrap();
+    let ert = ert_voter_rows(
+        Some(&sheet),
+        &official_voters(),
+        &ert_areas_with_posts(),
+    )
+    .unwrap();
     assert_eq!(
         ert[0].get("country"),
         Some(&json!("Kingdom Of Thailand/Bangkok PE"))
@@ -8571,43 +8575,21 @@ fn a_flagged_rows_country_column_is_accepted_when_it_matches() {
 fn a_flagged_rows_country_column_is_refused_when_it_differs() {
     for (stated, areas) in [
         (json!("Thailand"), ert_areas_with_posts()),
-        (json!("Peoples Republic Of Bangladesh/Dhaka PE"), ert_areas_with_posts()),
+        (
+            json!("Peoples Republic Of Bangladesh/Dhaka PE"),
+            ert_areas_with_posts(),
+        ),
         (json!(7), ert_areas_with_posts()),
         // No Post, nothing to derive: a stated country cannot be checked.
         (json!("Kingdom Of Thailand/Bangkok PE"), ert_areas()),
     ] {
         let sheet =
             rows_sheet("Voters", vec![ert_row(0, vec![("country", stated)])]);
-        let refused =
-            ert_voter_rows(Some(&sheet), &official_voters(), &areas).unwrap_err();
+        let refused = ert_voter_rows(Some(&sheet), &official_voters(), &areas)
+            .unwrap_err();
         assert_eq!(
             refused.at.as_ref().and_then(|at| at.column.as_deref()),
             Some("country")
         );
-    }
-}
-
-#[test]
-fn ert_area_countries_print() {
-    for (name, post) in [
-        ("KINGDOM OF THAILAND", "BANGKOK PE"),
-        ("THAILAND - BANGKOK PE", "BANGKOK PE"),
-        ("BANGKOK PE", "BANGKOK PCG"),
-        ("HONG KONG SAR", "HONG KONG PCG"),
-        ("HONG KONG PCG", "HONG KONG PCG"),
-        ("HONGKONG PCG", "HONGKONG PCG"),
-        ("VANUATU", "CANBERRA PE"),
-        ("REPUBLIC OF VANUATU", "CANBERRA PE"),
-        ("VANUATU - CANBERRA PE", "CANBERRA PE"),
-        ("AUSTRALIA", "MELBOURNE PCG"),
-        ("COMMONWEALTH OF AUSTRALIA", "MELBOURNE PCG"),
-        ("AUSTRALIA - MELBOURNE PCG", "MELBOURNE PCG"),
-    ] {
-        let area = row(
-            "Areas",
-            0,
-            vec![("name", json!(name)), ("description", json!(post))],
-        );
-        println!("DERIVE {name:?} + {post:?} => {:?}", voter_location(&area).0);
     }
 }
