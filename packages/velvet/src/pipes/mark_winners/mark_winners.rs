@@ -316,12 +316,13 @@ mod tests {
         assert!(winners.iter().all(|winner| winner.total_count == 0));
     }
 
+    fn with_votes(mut result: CandidateResult, total_count: u64) -> CandidateResult {
+        result.total_count = total_count;
+        result
+    }
+
     #[test]
     fn winners_exclude_disabled_candidates() {
-        let with_votes = |mut result: CandidateResult, total_count: u64| {
-            result.total_count = total_count;
-            result
-        };
         let contest_result = ContestResult {
             contest: Contest {
                 winning_candidates_num: 2,
@@ -351,10 +352,6 @@ mod tests {
 
     #[test]
     fn winners_leave_seat_empty_rather_than_fill_it_with_disabled_candidate() {
-        let with_votes = |mut result: CandidateResult, total_count: u64| {
-            result.total_count = total_count;
-            result
-        };
         let contest_result = ContestResult {
             contest: Contest {
                 winning_candidates_num: 2,
