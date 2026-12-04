@@ -143,7 +143,7 @@ pub fn parse_output_formats(
 
 impl ReportType {
     /// Every report type, in the order a screen lists them.
-    pub const ALL: [ReportType; 10] = [
+    pub const ALL: [ReportType; 12] = [
         ReportType::ELECTORAL_RESULTS,
         ReportType::PARTICIPATION_REPORT,
         ReportType::ACTIVITY_LOGS,
@@ -154,12 +154,15 @@ impl ReportType {
         ReportType::CREDENTIALS,
         ReportType::TRANSMISSION_REPORT,
         ReportType::OV_WHO_VOTED,
+        ReportType::ENROLLMENT_STATUS,
+        ReportType::CONFIGURATION_REPORT,
     ];
 
     /// The formats a report of this type can be generated in, the first
     /// being its default: PDF and XML for the election returns, PDF, CSV
     /// and SQL for the activity logs, PDF and CSV for the list of voters
-    /// who voted, and PDF for the rest.
+    /// who voted, the enrollment status list and the configuration print,
+    /// and PDF for the rest.
     pub fn formats(&self) -> &'static [ReportFormat] {
         match self {
             ReportType::ELECTORAL_RESULTS => {
@@ -168,7 +171,11 @@ impl ReportType {
             ReportType::ACTIVITY_LOGS => {
                 &[ReportFormat::Pdf, ReportFormat::Csv, ReportFormat::Sql]
             }
-            ReportType::OV_WHO_VOTED => &[ReportFormat::Pdf, ReportFormat::Csv],
+            ReportType::OV_WHO_VOTED
+            | ReportType::ENROLLMENT_STATUS
+            | ReportType::CONFIGURATION_REPORT => {
+                &[ReportFormat::Pdf, ReportFormat::Csv]
+            }
             ReportType::INITIALIZATION_REPORT
             | ReportType::BALLOT_IMAGES
             | ReportType::BALLOT_RECEIPT
@@ -193,12 +200,15 @@ impl ReportType {
     }
 
     /// The formats a generation writes for a report that asks for none: the
-    /// first it writes, and for the list of voters who voted its PDF and its
-    /// CSV, which list the same voters.
+    /// first it writes, and for the list of voters who voted, the enrollment
+    /// status list and the configuration print their PDF and their CSV,
+    /// which hold the same rows.
     pub fn default_formats(&self) -> Vec<ReportFormat> {
         let generated = self.generated_formats();
         match self {
-            ReportType::OV_WHO_VOTED => generated,
+            ReportType::OV_WHO_VOTED
+            | ReportType::ENROLLMENT_STATUS
+            | ReportType::CONFIGURATION_REPORT => generated,
             _ => generated.into_iter().take(1).collect(),
         }
     }
@@ -284,6 +294,13 @@ pub enum ReportType {
     /// The list of voters who cast an accepted ballot, per Post and area.
     /// The name is the one release/9.0 stored, so its report rows import.
     OV_WHO_VOTED,
+    /// The enrollment status list of a Post: every application with its
+    /// status (APPROVED, MANUAL VERIFICATION, DISAPPROVED), the portal and
+    /// mode of its approval and the reason of a disapproval (meta#15660).
+    ENROLLMENT_STATUS,
+    /// The print of the EMS-OV configuration an event was imported from,
+    /// tied to its revision and manifest hash (meta#15660).
+    CONFIGURATION_REPORT,
 }
 
 #[cfg(test)]
@@ -325,6 +342,29 @@ mod tests {
             ReportType::from_str("TRANSMISSION_REPORT"),
             Ok(ReportType::TRANSMISSION_REPORT)
         );
+    }
+
+    #[test]
+    fn the_enrollment_status_list_and_the_configuration_print_are_a_pdf_and_a_csv(
+    ) {
+        for kind in [
+            ReportType::ENROLLMENT_STATUS,
+            ReportType::CONFIGURATION_REPORT,
+        ] {
+            assert!(ReportType::ALL.contains(&kind));
+            assert_eq!(
+                ReportType::from_str(&kind.to_string()),
+                Ok(kind.clone())
+            );
+            assert_eq!(kind.formats(), &[ReportFormat::Pdf, ReportFormat::Csv]);
+            assert_eq!(
+                kind.generation_formats(None),
+                Ok(vec![ReportFormat::Pdf, ReportFormat::Csv])
+            );
+            assert!(kind
+                .generation_formats(Some(&[ReportFormat::Sql]))
+                .is_err());
+        }
     }
 
     #[test]
@@ -571,6 +611,8 @@ mod tests {
             "CREDENTIALS",
             "TRANSMISSION_REPORT",
             "OV_WHO_VOTED",
+            "ENROLLMENT_STATUS",
+            "CONFIGURATION_REPORT",
         ] {
             let parsed = ReportType::from_str(name)
                 .unwrap_or_else(|_| panic!("{name} should be a ReportType"));

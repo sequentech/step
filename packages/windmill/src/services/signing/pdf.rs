@@ -111,6 +111,9 @@ pub fn report_signing_action(report_type: &ReportType) -> Option<SigningAction> 
         ReportType::TRANSMISSION_REPORT => None,
         // A list of voters, not a Post's certified count: not signed.
         ReportType::OV_WHO_VOTED => None,
+        // A list of applications and a print of the configuration, not a
+        // Post's certified count: not signed.
+        ReportType::ENROLLMENT_STATUS | ReportType::CONFIGURATION_REPORT => None,
     }
 }
 
