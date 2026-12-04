@@ -38,6 +38,7 @@ import {
     storedFacing,
     touchesFrameCamera,
     watchFrame,
+    watchRearCamera,
     type CameraUsed,
 } from "../scanovate/camera"
 import {
@@ -470,10 +471,13 @@ function ScanovateFrame(props: {
         ref.current?.contentWindow?.location.replace(new URL(url, window.location.href).href)
     }, [url, facing, ref])
 
-    // The rear camera is what the page opens by itself: nothing to tell it.
+    // The rear camera is what the page opens by itself: nothing to tell it,
+    // only its laptop mirror to undo where a tablet asks for desktop sites.
     useEffect(() => {
-        if (facing !== CameraFacing.Front || ref.current === null) return
-        return watchFrame(ref.current, facing, undefined, onCamera)
+        if (facing === undefined || ref.current === null) return
+        return facing === CameraFacing.Front
+            ? watchFrame(ref.current, facing, undefined, onCamera)
+            : watchRearCamera(ref.current)
     }, [facing, ref, onCamera])
 
     useEffect(() => {
