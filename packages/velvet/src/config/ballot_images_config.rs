@@ -30,6 +30,11 @@ pub struct PipeConfigBallotImages {
 }
 
 pub const DEFAULT_MCBALLOT_TITLE: &str = "Ballot images";
+pub const DEFAULT_VVPAT_TITLE: &str = "VVPAT";
+/// The default Voter Verified Paper Audit Trail template: the second type of
+/// ballot images (sequentech/meta#15669), one paper trail record per ballot,
+/// rendered by the same ballot-images pipe and data.
+pub const DEFAULT_VVPAT_TEMPLATE: &str = include_str!("../resources/vvpat_user.hbs");
 
 impl PipeConfigBallotImages {
     #[instrument(skip_all, name = "PipeConfigBallotImages::new")]
@@ -57,6 +62,19 @@ impl PipeConfigBallotImages {
             acm_key: None,
             configuration: None,
         }
+    }
+}
+
+impl PipeConfigBallotImages {
+    /// The ballot-images pipe with the default VVPAT template.
+    #[instrument(skip_all, name = "PipeConfigBallotImages::vvpat")]
+    pub fn vvpat() -> Self {
+        let mut config = Self::mcballot();
+        config.template = DEFAULT_VVPAT_TEMPLATE.to_string();
+        if let Value::Object(ref mut extra) = config.extra_data {
+            extra.insert("title".to_string(), json!(DEFAULT_VVPAT_TITLE));
+        }
+        config
     }
 }
 

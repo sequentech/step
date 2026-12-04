@@ -1,0 +1,63 @@
+{{!--
+ SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+
+SPDX-License-Identifier: AGPL-3.0-only
+--}}
+{{!-- Voter Verified Paper Audit Trail (sequentech/meta#15669): one paper
+trail record per ballot, in ballot order, with the contests in the same order
+as the ballot images. --}}
+<style>
+  .vvpat-record {
+    width: 3.2in;
+    margin: 0 auto 0.3in auto;
+    padding: 0.15in 0.2in;
+    border: 1px dashed #000;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    page-break-after: always;
+    break-after: page;
+  }
+  .vvpat-record h1 { font-size: 10pt; text-align: center; margin: 0 0 4px 0; }
+  .vvpat-record .vvpat-meta { border-bottom: 1px dashed #000; padding-bottom: 4px; margin-bottom: 4px; }
+  .vvpat-record .vvpat-contest { margin: 4px 0; }
+  .vvpat-record .vvpat-contest-name { font-weight: bold; text-transform: uppercase; }
+  .vvpat-record .vvpat-choice { padding-left: 8px; }
+  .vvpat-record .vvpat-footer { border-top: 1px dashed #000; padding-top: 4px; margin-top: 4px; text-align: center; }
+</style>
+{{#with data}}
+{{#each ballot_data}}
+<div class="vvpat-record" data-ballot-id="{{id}}">
+  <h1>VOTER VERIFIED PAPER AUDIT TRAIL</h1>
+  <div class="vvpat-meta">
+    <div>{{sanitize_html (expr ../election_name)}}</div>
+    <div>Area: {{sanitize_html (expr ../area)}}</div>
+    {{#if ../election_annotations.pollcenter_code}}<div>Clustered Precinct ID: {{sanitize_html (expr ../election_annotations.pollcenter_code)}}</div>{{/if}}
+    {{#if ../election_annotations.precinct_code}}<div>Precinct: {{sanitize_html (expr ../election_annotations.precinct_code)}}</div>{{/if}}
+    <div>Record: {{id}}</div>
+  </div>
+  {{#if is_invalid}}
+  <div class="vvpat-contest"><strong>INVALID BALLOT</strong></div>
+  {{/if}}
+  {{#each contest_choices}}
+  <div class="vvpat-contest">
+    <div class="vvpat-contest-name">{{contest.name}}</div>
+    {{#if ../is_blank}}
+    <div class="vvpat-choice">ABSTENTION</div>
+    {{else}}
+    {{#each decoded_choices}}
+    {{#if (gte this.choice.selected 0)}}
+    <div class="vvpat-choice">&#10003; {{this.candidate.name}}</div>
+    {{/if}}
+    {{/each}}
+    {{#if is_overvote}}<div class="vvpat-choice">OVERVOTE</div>{{/if}}
+    {{#if is_undervote}}<div class="vvpat-choice">UNDERVOTE</div>{{/if}}
+    {{/if}}
+  </div>
+  {{/each}}
+  <div class="vvpat-footer">
+    {{datetime_zone ../execution_annotations.date_printed output_format="%B %d, %Y %H:%M"}}
+    {{#if ../execution_annotations.app_version}}<div>Version {{sanitize_html (expr ../execution_annotations.app_version)}}</div>{{/if}}
+  </div>
+</div>
+{{/each}}
+{{/with}}

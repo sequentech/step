@@ -82,7 +82,7 @@ fn comelec_contest(n: u128, name: &str, max_votes: i64, candidates: Vec<Candidat
 }
 
 /// Not in ballot order on purpose: the template puts PRESIDENT first.
-fn comelec_contests() -> Vec<Contest> {
+pub(super) fn comelec_contests() -> Vec<Contest> {
     vec![
         comelec_contest(11, "SENATOR", 12, candidates("sen", 50, true)),
         comelec_contest(12, "PARTY LIST", 1, candidates("pl", 60, false)),
@@ -90,7 +90,7 @@ fn comelec_contests() -> Vec<Contest> {
     ]
 }
 
-fn comelec_election(contests: &[Contest]) -> InputElectionConfig {
+pub(super) fn comelec_election(contests: &[Contest]) -> InputElectionConfig {
     let mut election = InputElectionConfig {
         id: Uuid::from_u128(2),
         name: "Bangkok PCG".into(),
@@ -142,7 +142,7 @@ fn comelec_ballot(serial: &str, marks: &[(&Contest, Vec<String>)]) -> DecodedBal
 }
 
 /// One fully marked ballot (1 president, 12 senators, 1 party) and one blank.
-fn comelec_ballots(contests: &[Contest]) -> Vec<DecodedBallotChoices> {
+pub(super) fn comelec_ballots(contests: &[Contest]) -> Vec<DecodedBallotChoices> {
     let (senate, party, president) = (&contests[0], &contests[1], &contests[2]);
     let marked = comelec_ballot(
         "BANGKOK-PCG-SAMPLE-0001",
@@ -195,7 +195,7 @@ fn render(bucket: &str, enable_pdfs: bool) -> (Option<Vec<u8>>, String) {
     (pdf, String::from_utf8(html).unwrap())
 }
 
-fn image_pipe_inputs() -> PipeInputs {
+pub(super) fn image_pipe_inputs() -> PipeInputs {
     use crate::cli::{state::Stage, CliRun};
     PipeInputs {
         cli: CliRun {
