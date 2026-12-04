@@ -28,11 +28,14 @@ use csv::WriterBuilder;
 use deadpool_postgres::Transaction;
 use electoral_log::domain::{
     Filter, LogQuery, NumberColumn, NumberComparison, OrderColumn, SortDirection,
+    SqlCompOperators, TextColumn,
 };
 use electoral_log::messages::message::Message;
+use electoral_log::messages::statement::StatementBody;
 use electoral_log::ElectoralLogMessage;
 use sequent_core::ballot::{ElectionEventPresentation, ElectionPresentation};
 use sequent_core::election_config::manifest::ConfigurationStamp;
+use sequent_core::services::keycloak::get_tenant_realm;
 use sequent_core::services::reports::{template_time_variables, DateTimeZoneStyle, TimeZoneTexts};
 use sequent_core::services::s3::get_minio_url;
 use sequent_core::time_zones::log_time_zone;
@@ -68,9 +71,152 @@ pub struct ActivityLogExportOptions {
     pub created_to: Option<String>,
     #[serde(default)]
     pub time_zone: Option<String>,
+    /// Only the entries of this Post (election).
+    #[serde(default)]
+    pub election_id: Option<String>,
+    /// Only the entries of these countries (areas); every country when empty.
+    #[serde(default)]
+    pub area_ids: Vec<String>,
+    /// Only the entries of this kind of account.
+    #[serde(default)]
+    pub account_kind: Option<LogAccountKind>,
+    /// The tally authorization view: each tally and closure of voting with
+    /// the SBEI signatures and certificates that authorized it.
+    #[serde(default)]
+    pub tally_authorization: bool,
+}
+
+/// The kinds of account the logs can be filtered by.
+#[derive(
+    Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, EnumString, strum_macros::Display,
+)]
+#[serde(rename_all = "UPPERCASE")]
+#[strum(serialize_all = "UPPERCASE", ascii_case_insensitive)]
+pub enum LogAccountKind {
+    /// Members of the `sbei` group of the tenant's realm.
+    SBEI,
+    /// Members of the `ofov` group of the tenant's realm.
+    OFOV,
+    /// Voters: their entries name a pseudonym, so they are told by kind.
+    VOTER,
+}
+
+impl LogAccountKind {
+    /// The Keycloak group of the tenant realm whose members are of this
+    /// kind; `None` for voters.
+    pub fn group(self) -> Option<&'static str> {
+        match self {
+            LogAccountKind::SBEI => Some("sbei"),
+            LogAccountKind::OFOV => Some("ofov"),
+            LogAccountKind::VOTER => None,
+        }
+    }
+}
+
+/// The statement kinds a voter's actions write.
+pub const VOTER_STATEMENT_KINDS: &[&str] = &[
+    "CastVote",
+    "CastVoteError",
+    "VoterPublicKey",
+    "KeycloakUserEvent",
+    "CertificateAuthEvent",
+    "BallotReceived",
+    "BallotAudited",
+];
+
+/// The statement kinds of the tally authorization view: the tallies and the
+/// signing steps that authorize a tally or a closure of voting.
+pub const TALLY_AUTHORIZATION_KINDS: &[&str] = &[
+    "TallyOpen",
+    "TallyClose",
+    "SigningRequestSigned",
+    "SigningActionExecuted",
+];
+
+/// The protected actions whose signatures authorize a tally or a closure.
+pub const TALLY_AUTHORIZATION_ACTIONS: &[&str] = &[
+    "close-voting",
+    "generate-election-returns",
+    "transmit-results",
+];
+
+fn given(value: &Option<String>) -> Option<&str> {
+    value.as_deref().map(str::trim).filter(|value| !value.is_empty())
+}
+
+fn text_in(column: TextColumn, values: &[&str]) -> Filter {
+    Filter::TextIn(column, values.iter().map(|value| value.to_string()).collect())
 }
 
 impl ActivityLogExportOptions {
+    /// Whether the export keeps only some entries besides its range.
+    pub fn is_scoped(&self) -> bool {
+        given(&self.election_id).is_some()
+            || self.area_ids.iter().any(|area| !area.trim().is_empty())
+            || self.account_kind.is_some()
+            || self.tally_authorization
+    }
+
+    /// The query's filters: the range, the Post, the countries, the kind of
+    /// account (`accounts`: the ids of the accounts of that kind, needed for
+    /// SBEI and OFOV) and the tally authorization view.
+    pub fn filters(&self, accounts: Option<&[String]>) -> Result<Vec<Filter>> {
+        let mut filters: Vec<Filter> = self.range()?.filters(NumberColumn::Created).collect();
+        if let Some(election_id) = given(&self.election_id) {
+            filters.push(Filter::Text(
+                TextColumn::ElectionId,
+                SqlCompOperators::Equal,
+                election_id.to_string(),
+            ));
+        }
+        let areas: Vec<String> = self
+            .area_ids
+            .iter()
+            .map(|area| area.trim())
+            .filter(|area| !area.is_empty())
+            .map(str::to_string)
+            .collect();
+        if !areas.is_empty() {
+            filters.push(Filter::TextIn(TextColumn::AreaId, areas));
+        }
+        match self.account_kind {
+            Some(LogAccountKind::VOTER) => {
+                filters.push(text_in(TextColumn::StatementKind, VOTER_STATEMENT_KINDS));
+            }
+            Some(kind) => {
+                let accounts = accounts
+                    .ok_or_else(|| anyhow!("The {kind} accounts were not read before the export"))?;
+                filters.push(Filter::TextIn(TextColumn::UserId, accounts.to_vec()));
+            }
+            None => {}
+        }
+        if self.tally_authorization {
+            filters.push(text_in(TextColumn::StatementKind, TALLY_AUTHORIZATION_KINDS));
+        }
+        Ok(filters)
+    }
+
+    /// Whether a row the query returned belongs in the export: in the tally
+    /// authorization view, a signing step only of an action that authorizes
+    /// a tally or a closure.
+    pub fn keeps(&self, entry: &ElectoralLogMessage) -> bool {
+        if !self.tally_authorization {
+            return true;
+        }
+        let Ok(message) = Message::record_deserialize(&entry.message) else {
+            return true;
+        };
+        match &message.statement.body {
+            StatementBody::Signing(entry) => serde_json::from_str::<serde_json::Value>(
+                &entry.details_json,
+            )
+            .ok()
+            .and_then(|details| details["action"].as_str().map(str::to_string))
+            .is_some_and(|action| TALLY_AUTHORIZATION_ACTIONS.contains(&action.as_str())),
+            _ => true,
+        }
+    }
+
     /// The range of `created` to export.
     pub fn range(&self) -> Result<MinuteRange> {
         MinuteRange::parse(self.created_from.as_deref(), self.created_to.as_deref())
@@ -177,6 +323,131 @@ fn rfc3339_in(ts: i64, zone: Tz, what: &str) -> Result<String> {
         .to_rfc3339_opts(SecondsFormat::Secs, false))
 }
 
+/// One changed field of an administrative change, as the signed entry
+/// records it: a secret shows no value, a long text its SHA-256.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct LogFieldChange {
+    pub field: String,
+    pub old: String,
+    pub new: String,
+}
+
+/// The authorization a signing step records: the protected action, its
+/// request, who signed and the certificate the signature was checked with.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct LogAuthorization {
+    pub action: String,
+    pub code: String,
+    pub signer: String,
+    pub certificate_subject: String,
+    pub certificate_serial: String,
+    pub certificate_fingerprint: String,
+}
+
+/// What an entry's signed details say beyond its head: the object and
+/// fields an administrative change changed, or a signing step's
+/// authorization.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EntryDetails {
+    pub object: String,
+    pub changes: Vec<LogFieldChange>,
+    pub authorization: Option<LogAuthorization>,
+}
+
+fn json_text(value: &serde_json::Value, key: &str) -> String {
+    match &value[key] {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// A changed field's value as printed: absent is empty, a text as is.
+fn change_value(change: &serde_json::Value, side: &str) -> String {
+    if change["secret"].as_bool() == Some(true) {
+        return "(secret)".to_string();
+    }
+    let digest = json_text(change, &format!("{side}_sha256"));
+    if !digest.is_empty() {
+        return format!("sha256:{digest}");
+    }
+    json_text(change, side)
+}
+
+impl EntryDetails {
+    /// The details of `message`, an entry of `username`.
+    pub fn of(message: &Message, username: Option<&str>) -> Self {
+        let read = |details_json: &str| {
+            serde_json::from_str::<serde_json::Value>(details_json).unwrap_or_default()
+        };
+        match &message.statement.body {
+            StatementBody::Audit(entry) => {
+                let details = read(&entry.details_json);
+                let object = &details["object"];
+                let name = Some(json_text(object, "name"))
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| json_text(object, "id"));
+                let kind = json_text(object, "type");
+                let changes = details["changes"]
+                    .as_array()
+                    .map(|changes| {
+                        changes
+                            .iter()
+                            .map(|change| LogFieldChange {
+                                field: json_text(change, "path"),
+                                old: change_value(change, "old"),
+                                new: change_value(change, "new"),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                EntryDetails {
+                    object: format!("{kind} {name}").trim().to_string(),
+                    changes,
+                    authorization: None,
+                }
+            }
+            StatementBody::Signing(entry) => {
+                let details = read(&entry.details_json);
+                let certificate = &details["certificate"];
+                let signer = username
+                    .filter(|username| !username.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| json_text(&details, "final_signer"));
+                EntryDetails {
+                    authorization: Some(LogAuthorization {
+                        action: json_text(&details, "action"),
+                        code: json_text(&details, "code"),
+                        signer,
+                        certificate_subject: json_text(certificate, "subject"),
+                        certificate_serial: json_text(certificate, "serial"),
+                        certificate_fingerprint: json_text(certificate, "fingerprint"),
+                    }),
+                    ..Default::default()
+                }
+            }
+            _ => EntryDetails::default(),
+        }
+    }
+
+    /// The changed fields, their old and their new values as three JSON
+    /// lists in the same order; empty when nothing changed.
+    fn change_columns(&self) -> (String, String, String) {
+        if self.changes.is_empty() {
+            return Default::default();
+        }
+        let list = |pick: fn(&LogFieldChange) -> &String| {
+            serde_json::to_string(&self.changes.iter().map(pick).collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        (
+            list(|change| &change.field),
+            list(|change| &change.old),
+            list(|change| &change.new),
+        )
+    }
+}
+
 /// A row of the PDF. The template prints `created_label` and
 /// `statement_timestamp_label` (the time in the row's zone with the zone's
 /// label), their UTC instants and the IANA name. `created` and
@@ -202,6 +473,19 @@ pub struct ActivityLogRow {
     #[serde(default)]
     username: String,
     time_zone: String,
+    /// The Post and the country of the entry, empty when it has none.
+    #[serde(default)]
+    election_id: String,
+    #[serde(default)]
+    area_id: String,
+    /// What an administrative change changed, each field from old to new.
+    #[serde(default)]
+    object: String,
+    #[serde(default)]
+    changes: Vec<LogFieldChange>,
+    /// The signature that authorized a signing step's action.
+    #[serde(default)]
+    authorization: Option<LogAuthorization>,
 }
 
 /// A row of the CSV export: the board row, then the head's event type and
@@ -224,11 +508,46 @@ pub struct ElectoralLogCsvRow {
     pub created_utc: String,
     pub created_local: String,
     pub time_zone: String,
+    #[serde(default)]
+    pub election_id: String,
+    #[serde(default)]
+    pub area_id: String,
+    /// The object an administrative change is about.
+    #[serde(default)]
+    pub object: String,
+    /// The changed fields, their old and their new values: JSON lists in
+    /// the same order.
+    #[serde(default)]
+    pub changed_fields: String,
+    #[serde(default)]
+    pub old_values: String,
+    #[serde(default)]
+    pub new_values: String,
+    /// A signing step's action, request code, signer and certificate.
+    #[serde(default)]
+    pub signing_action: String,
+    #[serde(default)]
+    pub signing_code: String,
+    #[serde(default)]
+    pub signer: String,
+    #[serde(default)]
+    pub certificate_subject: String,
+    #[serde(default)]
+    pub certificate_serial: String,
+    #[serde(default)]
+    pub certificate_fingerprint: String,
 }
 
 impl ElectoralLogCsvRow {
     pub fn new(entry: ElectoralLogMessage, zones: &LogZones) -> Result<Self> {
         let zone = zones.zone_of(entry.election_id.as_deref());
+        let election_id = entry.election_id.clone().unwrap_or_default();
+        let area_id = entry.area_id.clone().unwrap_or_default();
+        let details = Message::record_deserialize(&entry.message)
+            .map(|message| EntryDetails::of(&message, entry.username.as_deref()))
+            .map_err(|e| anyhow!("Error deserializing message: {e:?}"))?;
+        let (changed_fields, old_values, new_values) = details.change_columns();
+        let authorization = details.authorization.clone().unwrap_or_default();
         let row = ElectoralLogRow::try_from(entry)?;
         let head = row
             .statement_head_data()
@@ -248,6 +567,18 @@ impl ElectoralLogCsvRow {
                 .to_rfc3339_opts(SecondsFormat::Secs, true),
             created_local: rfc3339_in(row.created, zone, "created")?,
             time_zone: zone.name().to_string(),
+            election_id,
+            area_id,
+            object: details.object,
+            changed_fields,
+            old_values,
+            new_values,
+            signing_action: authorization.action,
+            signing_code: authorization.code,
+            signer: authorization.signer,
+            certificate_subject: authorization.certificate_subject,
+            certificate_serial: authorization.certificate_serial,
+            certificate_fingerprint: authorization.certificate_fingerprint,
         })
     }
 }
@@ -328,6 +659,32 @@ pub struct ActivityLogsTemplate {
     formats: Vec<OutputFormat>,
     options: ActivityLogExportOptions,
     zones: OnceCell<LogZones>,
+    /// The ids of the accounts of the kind the export keeps, read once.
+    accounts: OnceCell<Option<Vec<String>>>,
+}
+
+/// The ids of the members of `group` (any case) in `realm`.
+#[instrument(err, skip(keycloak_transaction))]
+pub async fn group_member_ids(
+    keycloak_transaction: &Transaction<'_>,
+    realm: &str,
+    group: &str,
+) -> Result<Vec<String>> {
+    let rows = keycloak_transaction
+        .query(
+            "SELECT DISTINCT u.id
+             FROM user_entity u
+             JOIN realm r ON r.id = u.realm_id
+             JOIN user_group_membership m ON m.user_id = u.id
+             JOIN keycloak_group g ON g.id = m.group_id AND g.realm_id = u.realm_id
+             WHERE r.name = $1 AND lower(g.name) = lower($2)",
+            &[&realm, &group],
+        )
+        .await
+        .context("Error reading the members of a group")?;
+    rows.iter()
+        .map(|row| row.try_get::<_, String>(0).map_err(Into::into))
+        .collect()
 }
 
 impl ActivityLogsTemplate {
@@ -342,15 +699,53 @@ impl ActivityLogsTemplate {
             }],
             options: ActivityLogExportOptions::default(),
             zones: OnceCell::new(),
+            accounts: OnceCell::new(),
         }
     }
 
     /// The report in the formats its definition asks for.
+    /// A report of a Post keeps the Post's entries.
     pub fn in_formats(ids: ReportOrigins, formats: Vec<OutputFormat>) -> Self {
+        let options = ActivityLogExportOptions {
+            election_id: ids.election_id.clone(),
+            ..Default::default()
+        };
         ActivityLogsTemplate {
             formats,
             ..Self::new(ids, ReportFormat::PDF)
         }
+        .with_options(options)
+    }
+
+    /// The ids of the accounts of the kind the export keeps (SBEI or OFOV),
+    /// read once from the tenant's realm.
+    async fn accounts(&self, keycloak_transaction: &Transaction<'_>) -> Result<Option<&[String]>> {
+        let ids = self
+            .accounts
+            .get_or_try_init(|| async {
+                match self.options.account_kind.and_then(LogAccountKind::group) {
+                    Some(group) => group_member_ids(
+                        keycloak_transaction,
+                        &get_tenant_realm(&self.ids.tenant_id),
+                        group,
+                    )
+                    .await
+                    .map(Some),
+                    None => Ok(None),
+                }
+            })
+            .await?;
+        Ok(ids.as_deref())
+    }
+
+    /// The query of the export's rows, the accounts read before.
+    fn scoped_query(&self) -> Result<LogQuery> {
+        let accounts = self.accounts.get().and_then(|ids| ids.as_deref());
+        Ok(LogQuery {
+            filters: self.options.filters(accounts)?,
+            order: vec![(OrderColumn::Id, SortDirection::Asc)],
+            ..LogQuery::default()
+        })
     }
 
     fn export_name(&self) -> String {
@@ -494,7 +889,7 @@ impl ActivityLogsTemplate {
         zones: &LogZones,
         mut write: impl FnMut(ElectoralLogCsvRow) -> Result<()>,
     ) -> Result<()> {
-        let range = self.options.range()?;
+        let scoped = self.scoped_query()?;
         let limit = ELECTORAL_LOG_ROWS_LIMIT as i64;
         let mut last_id: i64 = 0;
         let slug = std::env::var("ENV_SLUG").with_context(|| "missing env var ENV_SLUG")?;
@@ -514,7 +909,7 @@ impl ActivityLogsTemplate {
                     NumberComparison::GreaterThan,
                     last_id,
                 ))
-                .chain(range.filters(NumberColumn::Created))
+                .chain(scoped.filters.iter().cloned())
                 .collect(),
                 order: vec![(OrderColumn::Id, SortDirection::Asc)],
                 limit,
@@ -535,6 +930,9 @@ impl ActivityLogsTemplate {
 
             for entry in msgs {
                 last_id = entry.id;
+                if !self.options.keeps(&entry) {
+                    continue;
+                }
                 let row = ElectoralLogCsvRow::new(entry, zones)
                     .map_err(|e| anyhow!("Error converting log entry to row: {e:?}"))?;
                 write(row)?;
@@ -595,7 +993,19 @@ pub fn sql_header(stamp: Option<&ConfigurationStamp>) -> String {
          log_type TEXT NOT NULL,\n  \
          created_utc TIMESTAMPTZ NOT NULL,\n  \
          created_local TEXT NOT NULL,\n  \
-         time_zone TEXT NOT NULL\n\
+         time_zone TEXT NOT NULL,\n  \
+         election_id TEXT NOT NULL,\n  \
+         area_id TEXT NOT NULL,\n  \
+         object TEXT NOT NULL,\n  \
+         changed_fields TEXT NOT NULL,\n  \
+         old_values TEXT NOT NULL,\n  \
+         new_values TEXT NOT NULL,\n  \
+         signing_action TEXT NOT NULL,\n  \
+         signing_code TEXT NOT NULL,\n  \
+         signer TEXT NOT NULL,\n  \
+         certificate_subject TEXT NOT NULL,\n  \
+         certificate_serial TEXT NOT NULL,\n  \
+         certificate_fingerprint TEXT NOT NULL\n\
          );\n"
     )
 }
@@ -603,7 +1013,8 @@ pub fn sql_header(stamp: Option<&ConfigurationStamp>) -> String {
 /// A row of the log as its `INSERT`, on one line.
 pub fn sql_insert(row: &ElectoralLogCsvRow) -> String {
     format!(
-        "INSERT INTO {SQL_TABLE} VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {});\n",
+        "INSERT INTO {SQL_TABLE} VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, \
+         {}, {}, {}, {}, {}, {}, {}, {}, {}, {});\n",
         row.id,
         row.created,
         row.statement_timestamp,
@@ -617,6 +1028,18 @@ pub fn sql_insert(row: &ElectoralLogCsvRow) -> String {
         sql_text(&row.created_utc),
         sql_text(&row.created_local),
         sql_text(&row.time_zone),
+        sql_text(&row.election_id),
+        sql_text(&row.area_id),
+        sql_text(&row.object),
+        sql_text(&row.changed_fields),
+        sql_text(&row.old_values),
+        sql_text(&row.new_values),
+        sql_text(&row.signing_action),
+        sql_text(&row.signing_code),
+        sql_text(&row.signer),
+        sql_text(&row.certificate_subject),
+        sql_text(&row.certificate_serial),
+        sql_text(&row.certificate_fingerprint),
     )
 }
 
@@ -650,6 +1073,7 @@ impl ActivityLogRow {
         let deserialized_message = Message::record_deserialize(&electoral_log.message)
             .map_err(|e| anyhow!("Error deserializing message: {e:?}"))?;
 
+        let details = EntryDetails::of(&deserialized_message, electoral_log.username.as_deref());
         let head_data = deserialized_message.statement.head.clone();
         let event_type = head_data.event_type.to_string();
         let log_type = head_data.log_type.to_string();
@@ -671,6 +1095,11 @@ impl ActivityLogRow {
             description,
             message: deserialized_message.to_string(),
             time_zone: zone.name().to_string(),
+            election_id: electoral_log.election_id.unwrap_or_default(),
+            area_id: electoral_log.area_id.unwrap_or_default(),
+            object: details.object,
+            changes: details.changes,
+            authorization: details.authorization,
         })
     }
 }
@@ -715,8 +1144,24 @@ impl TemplateRenderer for ActivityLogsTemplate {
     async fn count_items(
         &self,
         _hasura_transaction: &Transaction<'_>,
-        _keycloak_transaction: &Transaction<'_>,
+        keycloak_transaction: &Transaction<'_>,
     ) -> Result<Option<i64>> {
+        // A scoped export counts the rows its filters keep.
+        if self.options.is_scoped() {
+            self.accounts(keycloak_transaction).await?;
+            let slug = std::env::var("ENV_SLUG").with_context(|| "missing env var ENV_SLUG")?;
+            let board_name = get_event_board(
+                self.ids.tenant_id.as_str(),
+                self.ids.election_event_id.as_str(),
+                &slug,
+            );
+            let total = get_board_client()
+                .await?
+                .count(&board_name, &self.scoped_query()?)
+                .await
+                .map_err(|e| anyhow!("Error counting the export's log entries: {e:?}"))?;
+            return Ok(Some(total));
+        }
         // A ranged export counts the rows in its range, so each batch has rows.
         if let Some(filter) = self.range_filter() {
             let total = count_electoral_log(GetElectoralLogBody {
@@ -765,7 +1210,16 @@ impl TemplateRenderer for ActivityLogsTemplate {
         // Uses offset-based pagination because the caller framework pre-computes
         // `offset = batch_index * limit` and processes batches in parallel (rayon),
         // which is incompatible with cursor-based pagination.
-        let msgs = if range.is_unbounded() {
+        let msgs = if self.options.is_scoped() {
+            // The batch's rows that the export's filters keep (the count
+            // was of those too).
+            let query = LogQuery {
+                limit,
+                offset: *offset,
+                ..self.scoped_query()?
+            };
+            client.query(&board_name, &query).await
+        } else if range.is_unbounded() {
             client
                 .get_electoral_log_messages_at_offset(&board_name, limit, *offset)
                 .await
@@ -786,7 +1240,7 @@ impl TemplateRenderer for ActivityLogsTemplate {
         .map_err(|e| anyhow!("Failed to get electoral log messages batch: {e:?}"))?;
         info!("Format: {:#?}", self.report_format);
         for entry in msgs {
-            if !range.contains(entry.created) {
+            if !range.contains(entry.created) || !self.options.keeps(&entry) {
                 continue;
             }
             match self.report_format {
@@ -858,12 +1312,13 @@ impl TemplateRenderer for ActivityLogsTemplate {
         &self,
         format: OutputFormat,
         hasura_transaction: &Transaction<'_>,
-        _keycloak_transaction: &Transaction<'_>,
+        keycloak_transaction: &Transaction<'_>,
         stamp: Option<&ConfigurationStamp>,
         directory: &Path,
     ) -> Result<Option<GeneratedFile>> {
         let name = self.export_name();
         let zones = self.log_zones(hasura_transaction).await?;
+        self.accounts(keycloak_transaction).await?;
         let temp_file = match format {
             OutputFormat::Csv => self.generate_export_csv_data_in(&name, zones, stamp).await,
             OutputFormat::Sql => self.generate_export_sql_data_in(&name, zones, stamp).await,
@@ -900,6 +1355,7 @@ impl TemplateRenderer for ActivityLogsTemplate {
             // Read the zones now: the batches render on a worker pool that
             // must not wait on this transaction.
             self.log_zones(hasura_transaction).await?;
+            self.accounts(keycloak_transaction).await?;
             // Call the default implementation for PDF
             self.execute_report_inner(
                 document_id,
@@ -920,6 +1376,7 @@ impl TemplateRenderer for ActivityLogsTemplate {
             let name = format!("export-election-event-logs-{}", election_event_id);
             let full_name = format!("{}.csv", name);
             let zones = self.log_zones(hasura_transaction).await?;
+            self.accounts(keycloak_transaction).await?;
             let stamp = configuration_stamp_without_template(
                 hasura_transaction,
                 tenant_id,
@@ -1371,6 +1828,7 @@ mod tests {
                 created_from: Some("2028-04-01T00:00:00+08:00".to_string()),
                 created_to: Some(" ".to_string()),
                 time_zone: None,
+                ..Default::default()
             },
         );
         assert_eq!(
@@ -1479,6 +1937,7 @@ mod tests {
             created_from: Some("2028-04-01T00:00:00+08:00".to_string()),
             created_to: Some("2028-04-09T23:59:00+08:00".to_string()),
             time_zone: Some("Asia/Manila".to_string()),
+            ..Default::default()
         };
         let range = options.range().unwrap();
         let at = |rfc3339: &str| DateTime::parse_from_rfc3339(rfc3339).unwrap().timestamp();

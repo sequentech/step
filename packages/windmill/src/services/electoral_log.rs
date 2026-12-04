@@ -3452,7 +3452,7 @@ mod range_filter_tests {
                 Filter::Number(column, comparison, value) => {
                     Some((column.to_string(), comparison.to_string(), value))
                 }
-                Filter::Text(..) | Filter::ElectionScope(..) => None,
+                Filter::Text(..) | Filter::TextIn(..) | Filter::ElectionScope(..) => None,
             })
             .collect();
         filters.sort();
@@ -3809,7 +3809,7 @@ mod permitted_election_tests {
             .into_iter()
             .filter_map(|filter| match filter {
                 Filter::ElectionScope(elections) => Some(elections),
-                Filter::Text(..) | Filter::Number(..) => None,
+                Filter::Text(..) | Filter::TextIn(..) | Filter::Number(..) => None,
             })
             .collect()
     }

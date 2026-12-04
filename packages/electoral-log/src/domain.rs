@@ -109,6 +109,8 @@ pub enum NumberComparison {
 pub enum Filter {
     Text(TextColumn, SqlCompOperators, String),
     Number(NumberColumn, NumberComparison, i64),
+    /// Entries whose column is one of these values; none when empty.
+    TextIn(TextColumn, Vec<String>),
     /// Entries of no election or of one of these elections.
     ElectionScope(Vec<String>),
 }
