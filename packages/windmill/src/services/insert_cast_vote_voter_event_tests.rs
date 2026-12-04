@@ -112,6 +112,8 @@ async fn cast_as(
         &None,
         &None,
         &None,
+        // No ciphertext fingerprints: these tests cast synthetic ballots.
+        &[],
         false,
         status,
         &audit,
