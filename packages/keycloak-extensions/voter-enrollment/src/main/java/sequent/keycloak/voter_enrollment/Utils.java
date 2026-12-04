@@ -149,7 +149,7 @@ public class Utils {
     storedFields.forEach(
         key -> {
           String values = Utils.serializeUserdataKeys(formData.get(key));
-          log.debug("storeUserDataInAuthSessionNotes: setAuthNote(" + key + ", " + values + ")");
+          log.debug("storeUserDataInAuthSessionNotes: setAuthNote(" + key + ")");
           sessionModel.setAuthNote(key, values);
         });
     if (!ignoredFields.isEmpty()) {
