@@ -545,7 +545,11 @@ fn display_deadline_override_uses_authority_and_known_null() {
 #[test]
 fn lockdown_keeps_only_the_voting_window_editable() {
     use EventProcessors::*;
-    for processor in [START_VOTING_PERIOD, END_VOTING_PERIOD, ALLOW_VOTING_PERIOD_END] {
+    for processor in [
+        START_VOTING_PERIOD,
+        END_VOTING_PERIOD,
+        ALLOW_VOTING_PERIOD_END,
+    ] {
         assert!(is_voting_window_processor(&processor), "{processor}");
     }
     for processor in [

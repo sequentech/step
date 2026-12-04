@@ -588,7 +588,10 @@ async fn direct_schedule_writes_check_both_events_and_allow_ordinary_unlocked_ro
         )
         .await
         .unwrap_err();
-    assert_eq!(error.code(), Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE));
+    assert_eq!(
+        error.code(),
+        Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE)
+    );
     tx.batch_execute("ROLLBACK TO denied").await.unwrap();
     assert_eq!(
         tx.execute(
