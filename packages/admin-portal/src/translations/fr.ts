@@ -77,6 +77,28 @@ const frenchTranslation: TranslationType = {
         },
         configurationPackage: {
             ...englishTranslation.translations.configurationPackage,
+            importChoice: {
+                title: "Importer depuis ce paquet",
+                help: "Ce que l'aperçu et l'application importent réellement. Une partie décochée n'est ni prévisualisée ni modifiée sur ce locataire, même si le paquet la contient, et le résultat l'indique comme ignorée. Les modifier annule l'aperçu en cours.",
+                section: "Importer {{section}}",
+                trusteesHelp:
+                    "Décoché par défaut. Tant qu'il l'est, aucun dépositaire ni aucune clé de dépositaire n'est enregistré ou modifié, et les administrateurs que le paquet associe à un dépositaire bloquent l'aperçu.",
+                needsEvent:
+                    "Nécessite l'événement électoral : sélectionnez d'abord son importation.",
+                census: "Importer le recensement de l'événement électoral",
+                censusHelp:
+                    "Fourni avec l'événement électoral : l'événement signé est importé en entier, son recensement ne peut donc être ni importé ni exclu séparément.",
+                summary: "{{selected}} sections sur {{available}} importées",
+                summarySkipped: "Ignorées : {{sections}}",
+                summaryAll: "Toutes les sections du paquet sont importées",
+            },
+            hub: {
+                ...englishTranslation.translations.configurationPackage.hub,
+                badge: {
+                    ...englishTranslation.translations.configurationPackage.hub.badge,
+                    skipped: "Ignorée",
+                },
+            },
             reset: {
                 title: "Zone de danger",
                 explain:
@@ -1061,7 +1083,8 @@ const frenchTranslation: TranslationType = {
                     all: "Tous",
                     countries: "Pays",
                     accountKind: "Type de compte",
-                    tallyAuthorization: "Uniquement les autorisations de dépouillement et de clôture (signatures SBEI)",
+                    tallyAuthorization:
+                        "Uniquement les autorisations de dépouillement et de clôture (signatures SBEI)",
                     kind: {
                         SBEI: "SBEI",
                         OFOV: "OFOV",
@@ -1787,12 +1810,16 @@ const frenchTranslation: TranslationType = {
                     now: {
                         start: "Verrouiller maintenant",
                         end: "Lever le verrouillage maintenant",
-                        startConfirm: "Verrouiller maintenant cet événement électoral ? Sa configuration (bulletins, zones, scrutins, candidats, configuration et règles de signature) est gelée en quelques secondes. Les approbations, les électeurs, les dates de vote, les clés et le dépouillement restent disponibles.",
-                        endConfirm: "Lever maintenant le verrouillage de cet événement électoral ? Sa configuration redevient modifiable en quelques secondes.",
+                        startConfirm:
+                            "Verrouiller maintenant cet événement électoral ? Sa configuration (bulletins, zones, scrutins, candidats, configuration et règles de signature) est gelée en quelques secondes. Les approbations, les électeurs, les dates de vote, les clés et le dépouillement restent disponibles.",
+                        endConfirm:
+                            "Lever maintenant le verrouillage de cet événement électoral ? Sa configuration redevient modifiable en quelques secondes.",
                         startOk: "Verrouiller",
                         endOk: "Lever le verrouillage",
-                        startScheduled: "Verrouillage programmé pour maintenant ; il s'applique en quelques secondes.",
-                        endScheduled: "Fin du verrouillage programmée pour maintenant ; elle s'applique en quelques secondes.",
+                        startScheduled:
+                            "Verrouillage programmé pour maintenant ; il s'applique en quelques secondes.",
+                        endScheduled:
+                            "Fin du verrouillage programmée pour maintenant ; elle s'applique en quelques secondes.",
                     },
                     scheduleEnd: "Planifier la fin du verrouillage",
                     replaceEnd: "Modifier la fin programmée",
@@ -6400,7 +6427,8 @@ const frenchTranslation: TranslationType = {
                 loadError: "Les demandes en attente de signatures n'ont pas pu être chargées.",
                 signedByYou: "Signée par vous",
                 dismiss: "Masquer",
-                dismissHint: "Masquer de ma liste. La demande, ses signatures et les listes des autres signataires ne changent pas.",
+                dismissHint:
+                    "Masquer de ma liste. La demande, ses signatures et les listes des autres signataires ne changent pas.",
                 showDismissed: "Afficher les masquées ({{count}})",
                 hideDismissed: "Cacher les masquées",
                 restore: "Remettre dans ma liste",

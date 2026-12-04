@@ -76,6 +76,27 @@ const dutchTranslation: TranslationType = {
         },
         configurationPackage: {
             ...englishTranslation.translations.configurationPackage,
+            importChoice: {
+                title: "Importeren uit dit pakket",
+                help: "Wat de voorvertoning en de toepassing werkelijk importeren. Een uitgevinkt onderdeel wordt op deze tenant niet voorvertoond of gewijzigd, ook als het pakket het bevat, en het resultaat meldt het als overgeslagen. Wijzigen wist de huidige voorvertoning.",
+                section: "{{section}} importeren",
+                trusteesHelp:
+                    "Standaard uit. Zolang dit uit staat, wordt geen trustee of trusteesleutel geregistreerd of gewijzigd, en blokkeren beheerders die het pakket aan een trustee koppelt de voorvertoning.",
+                needsEvent: "Vereist het verkiezingsevenement: selecteer eerst de import daarvan.",
+                census: "Het kiesregister van het verkiezingsevenement importeren",
+                censusHelp:
+                    "Hoort bij het verkiezingsevenement: het ondertekende evenement wordt in zijn geheel geïmporteerd, dus het kiesregister kan niet apart worden geïmporteerd of weggelaten.",
+                summary: "{{selected}} van {{available}} onderdelen worden geïmporteerd",
+                summarySkipped: "Overgeslagen: {{sections}}",
+                summaryAll: "Alle onderdelen in het pakket worden geïmporteerd",
+            },
+            hub: {
+                ...englishTranslation.translations.configurationPackage.hub,
+                badge: {
+                    ...englishTranslation.translations.configurationPackage.hub.badge,
+                    skipped: "Overgeslagen",
+                },
+            },
             reset: {
                 title: "Gevarenzone",
                 explain:
@@ -1063,7 +1084,8 @@ const dutchTranslation: TranslationType = {
                     all: "Alle",
                     countries: "Landen",
                     accountKind: "Accounttype",
-                    tallyAuthorization: "Alleen telling- en sluitingsautorisaties (SBEI-handtekeningen)",
+                    tallyAuthorization:
+                        "Alleen telling- en sluitingsautorisaties (SBEI-handtekeningen)",
                     kind: {
                         SBEI: "SBEI",
                         OFOV: "OFOV",
@@ -1785,12 +1807,16 @@ const dutchTranslation: TranslationType = {
                     now: {
                         start: "Nu vergrendelen",
                         end: "Vergrendeling nu beëindigen",
-                        startConfirm: "Dit verkiezingsevenement nu vergrendelen? De opzet (stembiljetten, gebieden, contests, kandidaten, configuratie en ondertekeningsregels) wordt binnen enkele seconden bevroren. Goedkeuringen, kiezers, stemdata, sleutels en telling blijven beschikbaar.",
-                        endConfirm: "De vergrendeling van dit verkiezingsevenement nu beëindigen? De opzet is binnen enkele seconden weer bewerkbaar.",
+                        startConfirm:
+                            "Dit verkiezingsevenement nu vergrendelen? De opzet (stembiljetten, gebieden, contests, kandidaten, configuratie en ondertekeningsregels) wordt binnen enkele seconden bevroren. Goedkeuringen, kiezers, stemdata, sleutels en telling blijven beschikbaar.",
+                        endConfirm:
+                            "De vergrendeling van dit verkiezingsevenement nu beëindigen? De opzet is binnen enkele seconden weer bewerkbaar.",
                         startOk: "Vergrendelen",
                         endOk: "Vergrendeling beëindigen",
-                        startScheduled: "Vergrendeling gepland voor nu; wordt binnen enkele seconden toegepast.",
-                        endScheduled: "Einde vergrendeling gepland voor nu; wordt binnen enkele seconden toegepast.",
+                        startScheduled:
+                            "Vergrendeling gepland voor nu; wordt binnen enkele seconden toegepast.",
+                        endScheduled:
+                            "Einde vergrendeling gepland voor nu; wordt binnen enkele seconden toegepast.",
                     },
                     scheduleEnd: "Einde van de lockdown plannen",
                     replaceEnd: "Gepland einde wijzigen",
@@ -6380,7 +6406,8 @@ const dutchTranslation: TranslationType = {
                     "De verzoeken die op handtekeningen wachten, konden niet worden geladen.",
                 signedByYou: "Door u ondertekend",
                 dismiss: "Verbergen",
-                dismissHint: "Uit mijn lijst verbergen. Het verzoek, de handtekeningen en de lijsten van andere ondertekenaars veranderen niet.",
+                dismissHint:
+                    "Uit mijn lijst verbergen. Het verzoek, de handtekeningen en de lijsten van andere ondertekenaars veranderen niet.",
                 showDismissed: "Verborgen tonen ({{count}})",
                 hideDismissed: "Verborgen niet tonen",
                 restore: "Terugzetten in mijn lijst",

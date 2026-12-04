@@ -83,7 +83,7 @@ const englishTranslation = {
             reset: {
                 title: "Danger zone",
                 explain:
-                    "Reset returns this tenant to what it was before its first configuration package: its election events, voters, imported settings, staff accounts and the files they use are deleted, so the package and its roster can be imported again. The tenant's own log and the record of this reset are kept.",
+                    "Reset returns this tenant to what it was before its first configuration package: its election events, voters, imported settings, staff accounts and the files they use are deleted, its Projects plan is cleared and Projects is turned off, so the package and its roster can be imported again. The tenant's own log and the record of this reset are kept.",
                 unfinished:
                     "A reset of this tenant did not finish. The tenant takes no changes until it does: run the reset again to finish it.",
                 noBaseline:
@@ -143,6 +143,51 @@ const englishTranslation = {
                 },
             },
             sectionResults: "Section results",
+            projects: {
+                title: "Projects (Gantt)",
+                import: "Import the package's schedule into Projects",
+                help: "Not a requirement: this decides whether Projects is touched at all. When the signed package has a schedule, applying turns Projects on for this tenant and creates or updates its plan from it; an unchanged plan is left as it is, with your edits. A package without a schedule creates nothing and turns nothing on. No one gets new permissions.",
+                notPermitted:
+                    "Importing into Projects needs the tenant-write and projects-manage permissions on this tenant. The import does not grant them, so Projects is left as it is.",
+                summaryImport: "Projects imported",
+                summarySkip: "Projects not imported",
+                newProject: "New project: {{name}}",
+                existingProject: "Project: {{name}}",
+                counts: "Tasks: {{create}} new, {{update}} changed, {{unchanged}} unchanged, {{delete}} removed, {{kept}} added by people kept",
+                willEnable: "Applying turns Projects on for this tenant.",
+                enabled: "Projects was turned on for this tenant.",
+                retry: "The package's sections were applied, but its Projects import did not finish. Preview and apply the same package again with Projects selected: only the Projects import runs again.",
+                timezoneNeeded:
+                    "The signed schedule does not name a single timezone for the new project. Choose one and preview again; nothing is guessed from this browser.",
+                timezone: "Project timezone",
+                timezoneNone: "Choose a timezone",
+                state: {
+                    "not-selected": "not imported",
+                    "needs-timezone": "needs a timezone",
+                    "pending": "not reached",
+                    "no-schedule": "nothing to import",
+                    "blocked": "cannot be imported",
+                    "previewed": "will be imported",
+                    "unchanged": "already up to date",
+                    "applied": "imported",
+                    "failed": "failed, nothing changed",
+                    "unknown": "not known whether it was imported",
+                },
+            },
+            importChoice: {
+                title: "Import from this package",
+                help: "What the preview and the application actually import. A cleared part is not previewed or changed on this tenant, even if the package carries it, and the result reports it as skipped. Changing these clears the current preview.",
+                section: "Import {{section}}",
+                trusteesHelp:
+                    "Off by default. While off, no trustee or trustee key is registered or changed, and administrators the package assigns to a trustee block the preview.",
+                needsEvent: "Needs the election event: select Import Election event first.",
+                census: "Import the election event's census",
+                censusHelp:
+                    "Comes with the election event: the signed event is imported whole, so its census cannot be imported or left out on its own.",
+                summary: "Importing {{selected}} of {{available}} sections",
+                summarySkipped: "Skipped: {{sections}}",
+                summaryAll: "Importing every section the package carries",
+            },
             hub: {
                 recovery: {
                     title: "This import stopped partway and can be continued",
@@ -181,7 +226,7 @@ const englishTranslation = {
                 sectionOf: "Section {{n}} of {{total}}",
                 sectionNotInRun: "The run being shown has no record for this section.",
                 requirementsHelp:
-                    "What this package must carry. A required section that is missing blocks the preview; an optional one is applied if present. Changing these clears the current preview.",
+                    "A strictness check only: what this package must carry. A required section that is missing blocks the preview. These do not decide what is imported; Import from this package does. Changing these clears the current preview.",
                 signerRoster: "Signer roster",
                 rosterBinding: "Generation {{generation}} · {{approvals}} approvals",
                 confirmOrder: "These sections change, one at a time, in this order:",
@@ -213,6 +258,7 @@ const englishTranslation = {
                     blocked: "Blocked",
                     missing: "Missing",
                     notInPackage: "Not in package",
+                    skipped: "Skipped",
                     failed: "Failed",
                     notConfirmed: "Not confirmed",
                     applying: "Applying",
@@ -403,7 +449,7 @@ const englishTranslation = {
             tenant: "Tenant: {{tenantId}}",
             notPermitted:
                 "Importing a configuration package needs tenant-write, user-write, role-write, trustee-create, trustee-write and election-event-create on this tenant.",
-            requirements: "The package must carry",
+            requirements: "Required in the package (strictness check)",
             censusRequired: "The election event's census",
             sections: {
                 "tenant-configuration": "Tenant configuration",
@@ -2296,12 +2342,15 @@ const englishTranslation = {
                     now: {
                         start: "Lock down now",
                         end: "End lockdown now",
-                        startConfirm: "Lock down this election event now? Its setup (ballots, areas, contests, candidates, configuration and signing rules) is frozen within seconds. Approvals, voters, voting dates, keys and tally stay available.",
-                        endConfirm: "End the lockdown of this election event now? Its setup becomes editable again within seconds.",
+                        startConfirm:
+                            "Lock down this election event now? Its setup (ballots, areas, contests, candidates, configuration and signing rules) is frozen within seconds. Approvals, voters, voting dates, keys and tally stay available.",
+                        endConfirm:
+                            "End the lockdown of this election event now? Its setup becomes editable again within seconds.",
                         startOk: "Lock down",
                         endOk: "End lockdown",
                         startScheduled: "Lockdown scheduled for now; it applies within seconds.",
-                        endScheduled: "End of lockdown scheduled for now; it applies within seconds.",
+                        endScheduled:
+                            "End of lockdown scheduled for now; it applies within seconds.",
                     },
                     since: "Locked down since {{date}}.",
                     scheduledEnd: "End of lockdown scheduled for {{date}}.",
@@ -6848,7 +6897,8 @@ const englishTranslation = {
                 loadError: "The requests waiting for signatures couldn't be loaded.",
                 signedByYou: "Signed by you",
                 dismiss: "Dismiss",
-                dismissHint: "Hide from my list. The request, its signatures and other signers' lists don't change.",
+                dismissHint:
+                    "Hide from my list. The request, its signatures and other signers' lists don't change.",
                 showDismissed: "Show dismissed ({{count}})",
                 hideDismissed: "Hide dismissed",
                 restore: "Bring back to my list",

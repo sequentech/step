@@ -73,6 +73,27 @@ const tagalogTranslation: TranslationType = {
         },
         configurationPackage: {
             ...englishTranslation.translations.configurationPackage,
+            importChoice: {
+                title: "I-import mula sa package na ito",
+                help: "Ang talagang ini-import ng preview at ng paglalapat. Ang bahaging walang check ay hindi ipi-preview o babaguhin sa tenant na ito, kahit dala ito ng package, at iuulat ito ng resulta bilang nilaktawan. Kapag binago ang mga ito, mabubura ang kasalukuyang preview.",
+                section: "I-import ang {{section}}",
+                trusteesHelp:
+                    "Naka-off bilang default. Habang naka-off, walang trustee o susi ng trustee na irerehistro o babaguhin, at haharangin ng mga administrator na itinatalaga ng package sa isang trustee ang preview.",
+                needsEvent: "Kailangan ang election event: piliin muna ang pag-import nito.",
+                census: "I-import ang census ng election event",
+                censusHelp:
+                    "Kasama ito ng election event: buo ang pag-import sa nilagdaang event, kaya hindi maaaring i-import o iwanan nang hiwalay ang census nito.",
+                summary: "Ini-import ang {{selected}} sa {{available}} na seksyon",
+                summarySkipped: "Nilaktawan: {{sections}}",
+                summaryAll: "Ini-import ang lahat ng seksyong dala ng package",
+            },
+            hub: {
+                ...englishTranslation.translations.configurationPackage.hub,
+                badge: {
+                    ...englishTranslation.translations.configurationPackage.hub.badge,
+                    skipped: "Nilaktawan",
+                },
+            },
             reset: {
                 title: "Mapanganib na bahagi",
                 explain:
@@ -1062,7 +1083,8 @@ const tagalogTranslation: TranslationType = {
                     all: "Lahat",
                     countries: "Mga Bansa",
                     accountKind: "Uri ng account",
-                    tallyAuthorization: "Mga awtorisasyon lamang sa pagbilang at pagsasara (mga lagda ng SBEI)",
+                    tallyAuthorization:
+                        "Mga awtorisasyon lamang sa pagbilang at pagsasara (mga lagda ng SBEI)",
                     kind: {
                         SBEI: "SBEI",
                         OFOV: "OFOV",
@@ -1794,12 +1816,16 @@ const tagalogTranslation: TranslationType = {
                     now: {
                         start: "I-lockdown ngayon",
                         end: "Tapusin ang lockdown ngayon",
-                        startConfirm: "I-lockdown ngayon ang election event na ito? Ang setup nito (mga balota, area, contest, kandidato, configuration at signing rules) ay mafi-freeze sa loob ng ilang segundo. Mananatiling magagamit ang mga approval, botante, petsa ng botohan, keys at tally.",
-                        endConfirm: "Tapusin ngayon ang lockdown ng election event na ito? Mae-edit muli ang setup nito sa loob ng ilang segundo.",
+                        startConfirm:
+                            "I-lockdown ngayon ang election event na ito? Ang setup nito (mga balota, area, contest, kandidato, configuration at signing rules) ay mafi-freeze sa loob ng ilang segundo. Mananatiling magagamit ang mga approval, botante, petsa ng botohan, keys at tally.",
+                        endConfirm:
+                            "Tapusin ngayon ang lockdown ng election event na ito? Mae-edit muli ang setup nito sa loob ng ilang segundo.",
                         startOk: "I-lockdown",
                         endOk: "Tapusin ang lockdown",
-                        startScheduled: "Naka-iskedyul ang lockdown ngayon; ilalapat ito sa loob ng ilang segundo.",
-                        endScheduled: "Naka-iskedyul ngayon ang pagtatapos ng lockdown; ilalapat ito sa loob ng ilang segundo.",
+                        startScheduled:
+                            "Naka-iskedyul ang lockdown ngayon; ilalapat ito sa loob ng ilang segundo.",
+                        endScheduled:
+                            "Naka-iskedyul ngayon ang pagtatapos ng lockdown; ilalapat ito sa loob ng ilang segundo.",
                     },
                     scheduleEnd: "Itakda ang pagtatapos ng lockdown",
                     replaceEnd: "Baguhin ang nakatakdang pagtatapos",
@@ -6455,7 +6481,8 @@ const tagalogTranslation: TranslationType = {
                 loadError: "Hindi ma-load ang mga kahilingang naghihintay ng mga pirma.",
                 signedByYou: "Pinirmahan mo",
                 dismiss: "Itago",
-                dismissHint: "Itago sa aking listahan. Hindi nagbabago ang kahilingan, ang mga pirma nito at ang listahan ng ibang pipirma.",
+                dismissHint:
+                    "Itago sa aking listahan. Hindi nagbabago ang kahilingan, ang mga pirma nito at ang listahan ng ibang pipirma.",
                 showDismissed: "Ipakita ang mga itinago ({{count}})",
                 hideDismissed: "Itago ang mga itinago",
                 restore: "Ibalik sa aking listahan",

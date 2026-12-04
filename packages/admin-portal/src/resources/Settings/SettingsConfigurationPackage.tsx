@@ -47,6 +47,7 @@ import {useTenantStore} from "@/providers/TenantContextProvider"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import type {AuthContextValues} from "@/providers/AuthContextProvider"
 import {IPermissions} from "@/types/keycloak"
+import {usePlugins} from "@/plugins/PluginProvider"
 import {
     APPLY_CONFIGURATION_PACKAGE,
     APPLY_MANAGED_CONFIGURATION_PACKAGE,
@@ -67,8 +68,12 @@ import {ConfigurationSigningSettings} from "./ConfigurationSigningSettings"
 import {packageImportPhase} from "./PackageImportWorkflow"
 import {
     type HubTab,
+    ImportPicker,
+    ImportSummary,
     PackageRail,
     PackageStatusHeader,
+    ProjectsPicker,
+    ProjectsResult,
     RequirementsPicker,
     RequirementsSummary,
     RunStages,
@@ -98,8 +103,19 @@ import {
     ActiveSubmission,
     ApplicationView,
     ApplyMode,
-    COMPLETE_DELIVERY,
+    DEFAULT_IMPORT,
+    DEFAULT_PROJECTS,
+    DEFAULT_REQUIREMENTS,
+    ImportSelection,
     PACKAGE_SECTIONS,
+    importSectionNames,
+    sameImport,
+    toggleImport,
+    ProjectsChoice,
+    mayImportProjects,
+    needsProjectsTimezone,
+    projectsBecameAvailable,
+    projectsPreviewTaskId,
     PackageRequirements,
     PackageSection,
     PreviewedPackage,
@@ -149,6 +165,17 @@ export const SettingsConfigurationPackage: React.FC = () => {
     )
 }
 
+/** The IANA zones the runtime knows, for an explicit choice; none is preselected. */
+const IANA_ZONES: string[] = (() => {
+    const supported = (Intl as unknown as {supportedValuesOf?: (key: string) => string[]})
+        .supportedValuesOf
+    try {
+        return supported ? supported("timeZone") : ["UTC"]
+    } catch {
+        return ["UTC"]
+    }
+})()
+
 const SettingsConfigurationPackageForScope: React.FC<{
     tenantId: string | null
     authContext: AuthContextValues
@@ -174,8 +201,30 @@ const SettingsConfigurationPackageForScope: React.FC<{
         recalledSubmission(tenantId)
     )
     const [requirements, setRequirements] = useState<PackageRequirements>(
-        () => submitted?.requirements ?? COMPLETE_DELIVERY
+        () => submitted?.requirements ?? DEFAULT_REQUIREMENTS
     )
+    // What is actually imported: separate from the requirements above, which
+    // only say what the package must carry.
+    const [importSections, setImportSections] = useState<ImportSelection>(
+        () => submitted?.importSections ?? DEFAULT_IMPORT
+    )
+    const eventSelected = importSections.includes("election-event")
+    // Importing Projects is offered only to an operator who already manages
+    // Projects on the tenant: it is never a way to gain that right.
+    const projectsPermitted = mayImportProjects(tenantId, authContext.isAuthorized)
+    const defaultProjects: ProjectsChoice = projectsPermitted ? DEFAULT_PROJECTS : "skip"
+    const [projectsChoice, setProjectsChoice] = useState<ProjectsChoice>(() =>
+        submitted ? (submitted.projects ?? "skip") : defaultProjects
+    )
+    // The schedule lives in the election event: without it there is nothing to plan.
+    const projects: ProjectsChoice = projectsPermitted && eventSelected ? projectsChoice : "skip"
+    // The operator's explicit timezone for a new project whose signed
+    // schedule names none or several; only offered when the Preview asks.
+    const [projectsTimezone, setProjectsTimezone] = useState<string | null>(
+        () => submitted?.projectsTimezone ?? null
+    )
+    const plugins = usePlugins()
+    const refreshedProjectsTask = useRef<string | null>(null)
     const [documentId, setDocumentId] = useState<string | null>(() => submitted?.documentId ?? null)
     const [expectedSha, setExpectedSha] = useState<string | null>(
         () => submitted?.expectedSha ?? null
@@ -212,6 +261,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
         taskId: string
         packageSha256: string
         requirements: PackageRequirements
+        importSections: ImportSelection
     } | null>(null)
     // "Change requirements" and the document-ID menu item open the options in place.
     const [openAdvanced, setOpenAdvanced] = useState(false)
@@ -256,7 +306,10 @@ const SettingsConfigurationPackageForScope: React.FC<{
         setError(null)
         const recalled = recalledSubmission(tenantId)
         setSubmitted(recalled)
-        setRequirements(recalled?.requirements ?? COMPLETE_DELIVERY)
+        setRequirements(recalled?.requirements ?? DEFAULT_REQUIREMENTS)
+        setImportSections(recalled?.importSections ?? DEFAULT_IMPORT)
+        setProjectsChoice(recalled ? (recalled.projects ?? "skip") : defaultProjects)
+        setProjectsTimezone(recalled?.projectsTimezone ?? null)
         setDocumentId(recalled?.documentId ?? null)
         setExpectedSha(recalled?.expectedSha ?? null)
     }, [tenantId, authContext.userId])
@@ -313,6 +366,19 @@ const SettingsConfigurationPackageForScope: React.FC<{
         }
         stopPolling()
         refreshHistory()
+        // The Gantt is visible without a reload: a fresh token carries the
+        // operator's current claims (the import grants none) and the plugin
+        // list drives navigation. Once per finished task.
+        if (
+            submitted.mode === "apply" &&
+            task?.id === submitted.taskId &&
+            refreshedProjectsTask.current !== submitted.taskId &&
+            projectsBecameAvailable(view, task?.execution_status)
+        ) {
+            refreshedProjectsTask.current = submitted.taskId
+            authContext.updateTokenAndPermissionLabels?.()
+            void plugins.refresh().catch(() => undefined)
+        }
         if (
             allowed &&
             submitted.mode === "apply" &&
@@ -340,6 +406,9 @@ const SettingsConfigurationPackageForScope: React.FC<{
                 tenantId,
                 documentId: submitted.documentId,
                 requirements: submitted.requirements,
+                projects: submitted.projects ?? "skip",
+                projectsTimezone: submitted.projectsTimezone ?? null,
+                ...(submitted.importSections ? {importSections: submitted.importSections} : {}),
                 view,
                 taskId: submitted.taskId,
                 encryptedPayloadSha256: submitted.encryptedPayloadSha256,
@@ -392,10 +461,21 @@ const SettingsConfigurationPackageForScope: React.FC<{
     const confirmedInputs = useRef({
         documentId,
         requirements,
+        projects,
+        projectsTimezone,
+        importSections,
         expectedSha,
         allowed,
     })
-    confirmedInputs.current = {documentId, requirements, expectedSha, allowed}
+    confirmedInputs.current = {
+        documentId,
+        requirements,
+        projects,
+        projectsTimezone,
+        importSections,
+        expectedSha,
+        allowed,
+    }
 
     if (!allowed || !tenantId) {
         const missing = authContext.userId
@@ -430,7 +510,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
         sha: string | null,
         encryptedPayloadSha256?: string,
         restoredRequirements?: PackageRequirements,
-        recoveryOf?: string
+        recoveryOf?: string,
+        restoredImport?: ImportSelection
     ) => {
         if (packageRequest.current) return
         setError(null)
@@ -441,15 +522,34 @@ const SettingsConfigurationPackageForScope: React.FC<{
         const forTenant = tenantId
         const submittedRequirements =
             mode === "preview" && restoredRequirements ? restoredRequirements : requirements
+        const forPreview = previewed
+        // Apply sends exactly the previewed selection (mayApply checks it is
+        // still the one ticked); a Preview sends the ticked one, or a run's own.
+        const submittedImport: ImportSelection | undefined =
+            mode === "apply" ? forPreview?.importSections : (restoredImport ?? importSections)
+        const submittedProjects: ProjectsChoice =
+            mayImportProjects(forTenant, authContext.isAuthorized) &&
+            (!submittedImport || submittedImport.includes("election-event"))
+                ? projects
+                : "skip"
+        const submittedTimezone = submittedProjects === "import" ? projectsTimezone : null
         if (!permitsImport) {
             setError(t("configurationPackage.roster.importUnavailable"))
             return
         }
-        const forPreview = previewed
         const requestScope = scope.current
         if (
             mode === "apply" &&
-            (!mayApply(forPreview, forTenant, document, requirements, sha) ||
+            (!mayApply(
+                forPreview,
+                forTenant,
+                document,
+                requirements,
+                sha,
+                submittedProjects,
+                submittedTimezone,
+                importSections
+            ) ||
                 !matchesTrust(roster.status, forPreview) ||
                 !providerChoicesConfirmed)
         )
@@ -479,7 +579,10 @@ const SettingsConfigurationPackageForScope: React.FC<{
                         forTenant,
                         latest.documentId,
                         latest.requirements,
-                        latest.expectedSha
+                        latest.expectedSha,
+                        latest.projects,
+                        latest.projects === "import" ? latest.projectsTimezone : null,
+                        latest.importSections
                     ) ||
                     read?.mode !== "portal_managed" ||
                     !matchesTrust(read, forPreview)
@@ -495,6 +598,28 @@ const SettingsConfigurationPackageForScope: React.FC<{
                 previewTaskId = forPreview.taskId
                 if (!previewTaskId) return
             }
+            // Importing Projects is always bound to this operator's exact
+            // successful Preview (choice, timezone and plugin state), even
+            // when the package needs no managed or messaging proof.
+            const projectsPreview = previewTaskId
+                ? undefined
+                : projectsPreviewTaskId(mode, submittedProjects, forPreview)
+            if (mode === "apply" && submittedProjects === "import" && !previewTaskId) {
+                if (!projectsPreview) return
+            }
+            // The platform binds an explicit selection to this operator's own
+            // Preview too: Apply names it, whatever the trust mode.
+            const selectionPreview =
+                mode === "apply" && !previewTaskId && submittedImport
+                    ? forPreview?.taskId
+                    : undefined
+            if (mode === "apply" && !previewTaskId && submittedImport && !selectionPreview) return
+            // Both name the same Preview: the one this Apply confirms.
+            const confirmedPreview = projectsPreview ?? selectionPreview
+            const timezoneVariable = submittedTimezone ? {projectsTimezone: submittedTimezone} : {}
+            const importVariables = submittedImport
+                ? {importSections: importSectionNames(submittedImport)}
+                : {}
             operatorPreview.current = null
             const {data, errors} = previewTaskId
                 ? await applyManagedConfigurationPackage({
@@ -503,6 +628,9 @@ const SettingsConfigurationPackageForScope: React.FC<{
                           documentId: document,
                           requirements: submittedRequirements,
                           previewTaskId,
+                          projects: submittedProjects,
+                          ...timezoneVariable,
+                          ...importVariables,
                           ...(requiredProviderKeeps.length
                               ? {keepMessagingProviders: requiredProviderKeeps}
                               : {}),
@@ -515,6 +643,10 @@ const SettingsConfigurationPackageForScope: React.FC<{
                           documentId: document,
                           mode,
                           requirements: submittedRequirements,
+                          projects: submittedProjects,
+                          ...timezoneVariable,
+                          ...importVariables,
+                          ...(confirmedPreview ? {previewTaskId: confirmedPreview} : {}),
                           ...(encryptedPayloadSha256 ? {encryptedPayloadSha256} : {}),
                       },
                   })
@@ -544,6 +676,9 @@ const SettingsConfigurationPackageForScope: React.FC<{
                 mode,
                 documentId: document,
                 requirements: submittedRequirements,
+                projects: submittedProjects,
+                ...(submittedTimezone ? {projectsTimezone: submittedTimezone} : {}),
+                ...(submittedImport ? {importSections: submittedImport} : {}),
                 expectedSha: sha,
                 ...(encryptedPayloadSha256 ? {encryptedPayloadSha256} : {}),
                 ...(recoveryOf && mode === "preview" ? {recoveryOf} : {}),
@@ -620,9 +755,31 @@ const SettingsConfigurationPackageForScope: React.FC<{
         )
     }
 
+    // Another Projects choice is not what was previewed either.
+    const toggleProjects = () => {
+        if (requirementsLocked || !projectsPermitted) return
+        setPreviewed(null)
+        setProjectsTimezone(null)
+        setProjectsChoice(projects === "import" ? "skip" : "import")
+    }
+
+    // An explicit timezone decision is a new Preview, never applied unseen.
+    const chooseProjectsTimezone = (zone: string) => {
+        if (requirementsLocked || !projectsPermitted) return
+        setPreviewed(null)
+        setProjectsTimezone(zone || null)
+    }
+
     const setCensus = (census: PackageRequirements["census"]) => {
         if (requirementsLocked) return
         changeRequirements({...requirements, census})
+    }
+
+    // Another import selection is not what was previewed either.
+    const toggleImportSection = (section: PackageSection) => {
+        if (requirementsLocked) return
+        setPreviewed(null)
+        setImportSections(toggleImport(importSections, section))
     }
 
     const toggleSection = (section: PackageSection) =>
@@ -657,7 +814,16 @@ const SettingsConfigurationPackageForScope: React.FC<{
         !running &&
         !refusal &&
         !previouslyApplied &&
-        mayApply(previewed, tenantId, documentId, requirements, expectedSha) &&
+        mayApply(
+            previewed,
+            tenantId,
+            documentId,
+            requirements,
+            expectedSha,
+            projects,
+            projectsTimezone,
+            importSections
+        ) &&
         matchesTrust(roster.status, previewed)
     const shaMismatch = previouslyApplied
         ? !!receiptMismatch
@@ -670,7 +836,9 @@ const SettingsConfigurationPackageForScope: React.FC<{
         submitted.mode === "preview" &&
         finished &&
         !!view &&
-        !sameRequirements(submitted.requirements, requirements)
+        (!sameRequirements(submitted.requirements, requirements) ||
+            (submitted.projects ?? "skip") !== projects ||
+            (!!submitted.importSections && !sameImport(submitted.importSections, importSections)))
     const phase = packageImportPhase({
         permitsImport,
         rosterLoading: roster.loading,
@@ -695,7 +863,16 @@ const SettingsConfigurationPackageForScope: React.FC<{
     const showApply = !previouslyApplied && (canApply || phase === "previewAgain")
     const previewTrustChanged =
         !!previewed &&
-        mayApply(previewed, tenantId, documentId, requirements, expectedSha) &&
+        mayApply(
+            previewed,
+            tenantId,
+            documentId,
+            requirements,
+            expectedSha,
+            projects,
+            projectsTimezone,
+            importSections
+        ) &&
         !matchesTrust(roster.status, previewed)
     const applyDisabledReason =
         phase === "previewBlocked"
@@ -751,7 +928,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
             pinnedSha,
             submitted.encryptedPayloadSha256,
             submitted.recoveryOf ? submitted.requirements : undefined,
-            submitted.recoveryOf
+            submitted.recoveryOf,
+            submitted.recoveryOf ? submitted.importSections : undefined
         )
     }
     const actionFor = (wanted: HeaderAction, primary: boolean) => {
@@ -882,7 +1060,11 @@ const SettingsConfigurationPackageForScope: React.FC<{
         if (!canStartRecovery || recovery.kind !== "recoverable" || packageRequest.current) return
         setConfirming(false)
         setPreviewed(null)
+        // The run's own selection; a run that recorded none imported
+        // everything the package carried, so its continuation does too.
+        const continued = recovery.importSections ?? [...PACKAGE_SECTIONS]
         if (recovery.documentId) {
+            setImportSections(continued)
             setRequirements(recovery.requirements)
             setDocumentId(recovery.documentId)
             setExpectedSha(recovery.packageSha256)
@@ -892,7 +1074,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
                 recovery.packageSha256,
                 undefined,
                 recovery.requirements,
-                recovery.taskId
+                recovery.taskId,
+                continued
             )
             return
         }
@@ -900,6 +1083,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
             taskId: recovery.taskId,
             packageSha256: recovery.packageSha256,
             requirements: recovery.requirements,
+            importSections: continued,
         })
         setDrawerRequirements(false)
         setOpenUpload(true)
@@ -961,6 +1145,46 @@ const SettingsConfigurationPackageForScope: React.FC<{
                     )}
                 </Stack>
                 <RunStages stages={stages} />
+                {shownView?.projects?.choice === "import" && (
+                    <ProjectsResult projects={shownView.projects} />
+                )}
+                {(needsProjectsTimezone(shownView) || projectsTimezone) &&
+                    projects === "import" && (
+                        <Alert severity="info" data-testid="package-projects-timezone">
+                            <Typography variant="body2" sx={{mb: 1}}>
+                                {t("configurationPackage.projects.timezoneNeeded")}
+                            </Typography>
+                            <TextField
+                                select
+                                size="small"
+                                label={t("configurationPackage.projects.timezone")}
+                                value={projectsTimezone ?? ""}
+                                onChange={(event) => chooseProjectsTimezone(event.target.value)}
+                                disabled={requirementsLocked}
+                                SelectProps={{native: true}}
+                                inputProps={{"data-testid": "package-projects-timezone-select"}}
+                            >
+                                {/* No default and never the browser's zone. */}
+                                <option value="">
+                                    {t("configurationPackage.projects.timezoneNone")}
+                                </option>
+                                {IANA_ZONES.map((zone) => (
+                                    <option key={zone} value={zone}>
+                                        {zone}
+                                    </option>
+                                ))}
+                            </TextField>
+                        </Alert>
+                    )}
+                {shownView?.projects?.choice === "import" &&
+                    submitted?.mode === "apply" &&
+                    finished &&
+                    (shownView.projects.state === "failed" ||
+                        shownView.projects.state === "unknown") && (
+                        <Alert severity="warning" data-testid="package-projects-retry">
+                            {t("configurationPackage.projects.retry")}
+                        </Alert>
+                    )}
                 {!submitted && (
                     <Typography variant="body2" color="text.secondary">
                         {t("configurationPackage.hub.noRun")}
@@ -1303,6 +1527,12 @@ const SettingsConfigurationPackageForScope: React.FC<{
                             </Typography>
                         )}
                         {view && (
+                            // As the platform recorded it, not as this browser sent it.
+                            <Typography variant="body2" data-testid="package-run-import">
+                                <ImportSummary selection={view.importSections} />
+                            </Typography>
+                        )}
+                        {view && (
                             <Box sx={{my: 1.5}}>
                                 <ApplicationTable
                                     view={view}
@@ -1356,16 +1586,32 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                 color="text.secondary"
                                 sx={{display: "block"}}
                             >
+                                <ImportSummary selection={importSections} />
+                                {" · "}
                                 <RequirementsSummary requirements={requirements} />
                             </Typography>
                         </Box>
                         <Box sx={{my: 2}}>
-                            <RequirementsPicker
-                                requirements={requirements}
-                                onToggleSection={toggleSection}
-                                onCensus={setCensus}
+                            <ImportPicker
+                                selection={importSections}
+                                onToggle={toggleImportSection}
                                 disabled={requirementsLocked}
                             />
+                            <ProjectsPicker
+                                choice={projects}
+                                permitted={projectsPermitted}
+                                onToggle={toggleProjects}
+                                disabled={requirementsLocked}
+                                eventSkipped={!eventSelected}
+                            />
+                            <Box sx={{mt: 2}}>
+                                <RequirementsPicker
+                                    requirements={requirements}
+                                    onToggleSection={toggleSection}
+                                    onCensus={setCensus}
+                                    disabled={requirementsLocked}
+                                />
+                            </Box>
                         </Box>
                         {showManualEntry && (
                             <Box
@@ -1679,6 +1925,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                 {recoveryDraft.packageSha256}
                             </Typography>
                             <Typography variant="body2">
+                                <ImportSummary selection={recoveryDraft.importSections} />
+                                {" · "}
                                 <RequirementsSummary requirements={recoveryDraft.requirements} />
                                 {" · "}
                                 {t("configurationPackage.hub.recovery.locked")}
@@ -1696,6 +1944,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
                             sx={{alignItems: "center", justifyContent: "space-between"}}
                         >
                             <Typography variant="body2">
+                                <ImportSummary selection={importSections} />
+                                {" · "}
                                 <RequirementsSummary requirements={requirements} />
                             </Typography>
                             <Button
@@ -1713,13 +1963,29 @@ const SettingsConfigurationPackageForScope: React.FC<{
                         </Stack>
                         {drawerRequirements && (
                             <Box sx={{mt: 1}}>
-                                <RequirementsPicker
-                                    requirements={requirements}
-                                    onToggleSection={toggleSection}
-                                    onCensus={setCensus}
+                                <ImportPicker
+                                    selection={importSections}
+                                    onToggle={toggleImportSection}
                                     disabled={running || requirementsLocked}
-                                    testId="package-requirements-picker"
+                                    testId="package-drawer-import-picker"
                                 />
+                                <ProjectsPicker
+                                    choice={projects}
+                                    permitted={projectsPermitted}
+                                    onToggle={toggleProjects}
+                                    disabled={running || requirementsLocked}
+                                    testId="package-drawer-projects-picker"
+                                    eventSkipped={!eventSelected}
+                                />
+                                <Box sx={{mt: 2}}>
+                                    <RequirementsPicker
+                                        requirements={requirements}
+                                        onToggleSection={toggleSection}
+                                        onCensus={setCensus}
+                                        disabled={running || requirementsLocked}
+                                        testId="package-requirements-picker"
+                                    />
+                                </Box>
                                 {canPreviewAgain && (
                                     <Button
                                         variant="contained"
@@ -1785,6 +2051,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                         return
                                     }
                                     setRequirements(draft.requirements)
+                                    setImportSections(draft.importSections)
                                     setDocumentId(document)
                                     setTypedDocumentId(document)
                                     // The Preview must read exactly the run's package.
@@ -1795,7 +2062,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                         draft.packageSha256,
                                         encryptedPayloadSha256,
                                         draft.requirements,
-                                        draft.taskId
+                                        draft.taskId,
+                                        draft.importSections
                                     )
                                     return
                                 }
@@ -1851,10 +2119,23 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                     {previewed.view.packageSha256 ?? "?"}
                                 </Box>
                                 <Box component="dt" sx={{color: "text.secondary"}}>
+                                    {t("configurationPackage.importChoice.title")}
+                                </Box>
+                                <Box
+                                    component="dd"
+                                    sx={{m: 0}}
+                                    data-testid="package-confirm-import"
+                                >
+                                    <ImportSummary selection={previewed.importSections} />
+                                </Box>
+                                <Box component="dt" sx={{color: "text.secondary"}}>
                                     {t("configurationPackage.requirements")}
                                 </Box>
                                 <Box component="dd" sx={{m: 0}}>
-                                    <RequirementsSummary requirements={previewed.requirements} />
+                                    <RequirementsSummary
+                                        requirements={previewed.requirements}
+                                        projects={previewed.projects ?? "skip"}
+                                    />
                                 </Box>
                                 {previewed.managedBinding && (
                                     <>
@@ -1888,6 +2169,14 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                         ))}
                                     </Box>
                                 </>
+                            )}
+                            {previewed.view.projects?.choice === "import" && (
+                                <Box sx={{mb: 1}}>
+                                    <ProjectsResult
+                                        projects={previewed.view.projects}
+                                        testId="package-confirm-projects"
+                                    />
+                                </Box>
                             )}
                             <Typography variant="body2" color="text.secondary">
                                 {t("configurationPackage.hub.confirmPartial")}
@@ -2469,6 +2758,14 @@ const ApplicationHistory: React.FC<{
                                     )
                                 )}
                             </List>
+                        )}
+                        {record?.projects && (
+                            <Box sx={{mt: 1}}>
+                                <ProjectsResult
+                                    projects={record.projects}
+                                    testId="package-history-projects"
+                                />
+                            </Box>
                         )}
                     </Paper>
                 )}

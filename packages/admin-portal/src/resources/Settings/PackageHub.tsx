@@ -30,9 +30,13 @@ import type {ChipProps} from "@mui/material"
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz"
 import {useTranslation} from "react-i18next"
 import {
+    NEEDS_EVENT,
     PACKAGE_SECTIONS,
+    type ImportSelection,
     type PackageRequirements,
     type PackageSection,
+    type ProjectsChoice,
+    type ProjectsView,
 } from "./configurationPackage"
 import type {PackageImportPhase} from "./PackageImportWorkflow"
 import type {AppliedReceipt, RunStage, SectionBadge, SectionRow} from "./packageOverview"
@@ -49,6 +53,7 @@ const BADGE_COLOR: Record<SectionBadge, ChipProps["color"]> = {
     blocked: "warning",
     missing: "warning",
     notInPackage: "default",
+    skipped: "default",
     failed: "error",
     notConfirmed: "warning",
     applying: "info",
@@ -534,10 +539,12 @@ export const TenantReceipt: React.FC<{
     )
 }
 
-/** One line summary of the requirements, e.g. "6 of 7 sections required · Census required". */
-export const RequirementsSummary: React.FC<{requirements: PackageRequirements}> = ({
-    requirements,
-}) => {
+/** One line summary of the requirements, e.g. "6 of 7 sections required · Census required",
+ * and the Projects choice when one is given. */
+export const RequirementsSummary: React.FC<{
+    requirements: PackageRequirements
+    projects?: ProjectsChoice
+}> = ({requirements, projects}) => {
     const {t} = useTranslation()
     return (
         <>
@@ -551,7 +558,227 @@ export const RequirementsSummary: React.FC<{requirements: PackageRequirements}> 
                     ? "configurationPackage.workflow.censusRequired"
                     : "configurationPackage.workflow.censusOptional"
             )}
+            {projects && (
+                <>
+                    {" · "}
+                    {t(
+                        projects === "import"
+                            ? "configurationPackage.projects.summaryImport"
+                            : "configurationPackage.projects.summarySkip"
+                    )}
+                </>
+            )}
         </>
+    )
+}
+
+/**
+ * The choice to import the package's signed schedule into Projects (the
+ * Gantt). It is not a requirement: it decides whether Projects is touched at
+ * all. Offered only to an operator who already manages Projects.
+ */
+export const ProjectsPicker: React.FC<{
+    choice: ProjectsChoice
+    permitted: boolean
+    onToggle: () => void
+    disabled?: boolean
+    testId?: string
+    /** The election event is not selected for import: nothing to plan from. */
+    eventSkipped?: boolean
+}> = ({choice, permitted, onToggle, disabled, testId, eventSkipped}) => {
+    const {t} = useTranslation()
+    const headingId = useId()
+    return (
+        <Box
+            role="group"
+            aria-labelledby={headingId}
+            data-testid={testId ?? "package-projects-picker"}
+            sx={{display: "grid", mt: 1.5}}
+        >
+            <Typography id={headingId} variant="subtitle1" component="h4">
+                {t("configurationPackage.projects.title")}
+            </Typography>
+            <FormControlLabel
+                disabled={disabled || !permitted || eventSkipped}
+                control={
+                    <Checkbox
+                        checked={permitted && !eventSkipped && choice === "import"}
+                        onChange={onToggle}
+                        inputProps={{"aria-label": "projects"}}
+                    />
+                }
+                label={String(t("configurationPackage.projects.import"))}
+            />
+            <Typography variant="body2" color="text.secondary">
+                {t(
+                    !permitted
+                        ? "configurationPackage.projects.notPermitted"
+                        : eventSkipped
+                          ? "configurationPackage.importChoice.needsEvent"
+                          : "configurationPackage.projects.help"
+                )}
+            </Typography>
+        </Box>
+    )
+}
+
+/**
+ * What to import from the package: the actual choice the platform honors.
+ * A cleared section is neither previewed nor changed and is reported as
+ * skipped. The census follows the election event (the signed event is
+ * imported whole), and messaging accounts need the event: both are shown
+ * with their prerequisite rather than silently changed.
+ */
+export const ImportPicker: React.FC<{
+    selection: ImportSelection
+    onToggle: (section: PackageSection) => void
+    disabled?: boolean
+    testId?: string
+}> = ({selection, onToggle, disabled, testId}) => {
+    const {t} = useTranslation()
+    const headingId = useId()
+    const withEvent = selection.includes("election-event")
+    return (
+        <Box
+            role="group"
+            aria-labelledby={headingId}
+            data-testid={testId ?? "package-import-picker"}
+            sx={{display: "grid", mb: 1.5}}
+        >
+            <Typography id={headingId} variant="subtitle1" component="h4">
+                {t("configurationPackage.importChoice.title")}
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{mb: 0.5}}>
+                {t("configurationPackage.importChoice.help")}
+            </Typography>
+            {PACKAGE_SECTIONS.map((section) => {
+                const blocked = NEEDS_EVENT.includes(section) && !withEvent
+                return (
+                    <React.Fragment key={section}>
+                        <FormControlLabel
+                            disabled={disabled || blocked}
+                            control={
+                                <Checkbox
+                                    checked={selection.includes(section)}
+                                    onChange={() => onToggle(section)}
+                                    inputProps={{"aria-label": `import ${section}`}}
+                                />
+                            }
+                            label={String(
+                                t("configurationPackage.importChoice.section", {
+                                    section: t(`configurationPackage.sections.${section}`),
+                                })
+                            )}
+                        />
+                        {section === "trustees" && (
+                            <Typography variant="caption" color="text.secondary" sx={{ml: 4}}>
+                                {t("configurationPackage.importChoice.trusteesHelp")}
+                            </Typography>
+                        )}
+                        {blocked && (
+                            <Typography variant="caption" color="text.secondary" sx={{ml: 4}}>
+                                {t("configurationPackage.importChoice.needsEvent")}
+                            </Typography>
+                        )}
+                    </React.Fragment>
+                )
+            })}
+            <FormControlLabel
+                disabled
+                control={
+                    <Checkbox checked={withEvent} inputProps={{"aria-label": "import census"}} />
+                }
+                label={String(t("configurationPackage.importChoice.census"))}
+            />
+            <Typography variant="caption" color="text.secondary" sx={{ml: 4}}>
+                {t("configurationPackage.importChoice.censusHelp")}
+            </Typography>
+        </Box>
+    )
+}
+
+/** One line: how many sections are imported and which are skipped. */
+export const ImportSummary: React.FC<{selection: ImportSelection | undefined}> = ({selection}) => {
+    const {t} = useTranslation()
+    if (!selection) return <>{t("configurationPackage.importChoice.summaryAll")}</>
+    const skipped = PACKAGE_SECTIONS.filter((section) => !selection.includes(section))
+    return (
+        <>
+            {t("configurationPackage.importChoice.summary", {
+                selected: selection.length,
+                available: PACKAGE_SECTIONS.length,
+            })}
+            {skipped.length > 0 && (
+                <>
+                    {" · "}
+                    {t("configurationPackage.importChoice.summarySkipped", {
+                        sections: skipped
+                            .map((section) => t(`configurationPackage.sections.${section}`))
+                            .join(", "),
+                    })}
+                </>
+            )}
+        </>
+    )
+}
+
+/** What the run did, or would do, to Projects: honest about what is not known. */
+export const ProjectsResult: React.FC<{projects: ProjectsView; testId?: string}> = ({
+    projects,
+    testId,
+}) => {
+    const {t} = useTranslation()
+    const counts = projects.counts
+    // Uncertain/pending states use text.primary: warning.main is below 4.5:1 for normal-size
+    // text. The state wording itself carries the warning.
+    const severity =
+        projects.state === "blocked" || projects.state === "failed" ? "error.main" : "text.primary"
+    return (
+        <Box data-testid={testId ?? "package-projects-result"} data-state={projects.state}>
+            <Typography variant="body2" sx={{fontWeight: 500, color: severity}}>
+                {t("configurationPackage.projects.title")}
+                {": "}
+                {t(`configurationPackage.projects.state.${projects.state}`, {
+                    defaultValue: projects.state,
+                })}
+            </Typography>
+            {projects.name && (
+                <Typography variant="body2">
+                    {t(
+                        projects.projectExists === false
+                            ? "configurationPackage.projects.newProject"
+                            : "configurationPackage.projects.existingProject",
+                        {name: projects.name}
+                    )}
+                </Typography>
+            )}
+            {counts && (
+                <Typography variant="body2" data-testid="package-projects-counts">
+                    {t("configurationPackage.projects.counts", {
+                        create: counts.create,
+                        update: counts.update,
+                        unchanged: counts.unchanged,
+                        delete: counts.delete,
+                        kept: counts.kept,
+                    })}
+                </Typography>
+            )}
+            {projects.enablesPlugin && (
+                <Typography variant="body2">
+                    {t(
+                        projects.state === "applied"
+                            ? "configurationPackage.projects.enabled"
+                            : "configurationPackage.projects.willEnable"
+                    )}
+                </Typography>
+            )}
+            {projects.reason && <Typography variant="body2">{projects.reason}</Typography>}
+            {projects.errors.map((error, index) => (
+                <Typography key={index} variant="body2" color="text.secondary">
+                    {error}
+                </Typography>
+            ))}
+        </Box>
     )
 }
 

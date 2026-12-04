@@ -90,7 +90,7 @@ const spanishTranslation: TranslationType = {
             reset: {
                 title: "Zona de peligro",
                 explain:
-                    "Restablecer devuelve este inquilino a como estaba antes de su primer paquete de configuración: se eliminan sus eventos electorales, votantes, ajustes importados, cuentas de personal y los archivos que usan, para poder importar de nuevo el paquete y su lista de firmantes. Se conservan el registro propio del inquilino y la constancia de este restablecimiento.",
+                    "Restablecer devuelve este inquilino a como estaba antes de su primer paquete de configuración: se eliminan sus eventos electorales, votantes, ajustes importados, cuentas de personal y los archivos que usan, se vacía su plan de Proyectos y se desactiva Proyectos, para poder importar de nuevo el paquete y su lista de firmantes. Se conservan el registro propio del inquilino y la constancia de este restablecimiento.",
                 unfinished:
                     "Un restablecimiento de este inquilino no terminó. El inquilino no admite cambios hasta que termine: vuelva a ejecutarlo para terminarlo.",
                 noBaseline:
@@ -151,6 +151,51 @@ const spanishTranslation: TranslationType = {
                 },
             },
             sectionResults: "Resultados por sección",
+            projects: {
+                title: "Proyectos (Gantt)",
+                import: "Importar el calendario del paquete en Proyectos",
+                help: "No es un requisito: decide si se toca Proyectos. Si el paquete firmado trae un calendario, al aplicarlo se activa Proyectos en este inquilino y se crea o actualiza su plan a partir de él; un plan sin cambios se deja como está, con sus ediciones. Un paquete sin calendario no crea ni activa nada. Nadie recibe permisos nuevos.",
+                notPermitted:
+                    "Importar en Proyectos requiere los permisos tenant-write y projects-manage en este inquilino. La importación no los concede, así que Proyectos se deja como está.",
+                summaryImport: "Proyectos importado",
+                summarySkip: "Proyectos no importado",
+                newProject: "Proyecto nuevo: {{name}}",
+                existingProject: "Proyecto: {{name}}",
+                counts: "Tareas: {{create}} nuevas, {{update}} cambiadas, {{unchanged}} sin cambios, {{delete}} eliminadas, {{kept}} añadidas por personas conservadas",
+                willEnable: "Al aplicar se activa Proyectos en este inquilino.",
+                enabled: "Se activó Proyectos en este inquilino.",
+                retry: "Las secciones del paquete se aplicaron, pero su importación en Proyectos no terminó. Previsualice y aplique de nuevo el mismo paquete con Proyectos seleccionado: solo se repite la importación en Proyectos.",
+                timezoneNeeded:
+                    "El calendario firmado no indica una única zona horaria para el proyecto nuevo. Elija una y previsualice de nuevo; no se toma la de este navegador.",
+                timezone: "Zona horaria del proyecto",
+                timezoneNone: "Elija una zona horaria",
+                state: {
+                    "not-selected": "no se importa",
+                    "needs-timezone": "necesita una zona horaria",
+                    "pending": "no se llegó",
+                    "no-schedule": "nada que importar",
+                    "blocked": "no se puede importar",
+                    "previewed": "se importará",
+                    "unchanged": "ya está al día",
+                    "applied": "importado",
+                    "failed": "falló, sin cambios",
+                    "unknown": "no se sabe si se importó",
+                },
+            },
+            importChoice: {
+                title: "Importar de este paquete",
+                help: "Lo que la previsualización y la aplicación importan de verdad. Una parte desmarcada no se previsualiza ni se cambia en este cliente, aunque el paquete la traiga, y el resultado la indica como omitida. Cambiar esto descarta la previsualización actual.",
+                section: "Importar {{section}}",
+                trusteesHelp:
+                    "Desmarcado por defecto. Mientras lo esté, no se registra ni se cambia ninguna autoridad ni clave de autoridad, y los administradores que el paquete asigna a una autoridad bloquean la previsualización.",
+                needsEvent: "Requiere el evento electoral: marque antes Importar Evento electoral.",
+                census: "Importar el censo del evento electoral",
+                censusHelp:
+                    "Va con el evento electoral: el evento firmado se importa completo, así que su censo no se puede importar ni dejar fuera por separado.",
+                summary: "Se importan {{selected}} de {{available}} secciones",
+                summarySkipped: "Omitidas: {{sections}}",
+                summaryAll: "Se importan todas las secciones que trae el paquete",
+            },
             hub: {
                 recovery: {
                     title: "Esta importación se detuvo a mitad y se puede continuar",
@@ -191,7 +236,7 @@ const spanishTranslation: TranslationType = {
                 sectionOf: "Sección {{n}} de {{total}}",
                 sectionNotInRun: "La ejecución mostrada no tiene registro de esta sección.",
                 requirementsHelp:
-                    "Lo que debe contener este paquete. Una sección obligatoria que falte bloquea la previsualización; una opcional se aplica si está presente. Cambiar esto descarta la previsualización actual.",
+                    "Solo una comprobación de rigor: lo que debe contener este paquete. Una sección obligatoria que falte bloquea la previsualización. Esto no decide qué se importa; eso lo decide Importar de este paquete. Cambiar esto descarta la previsualización actual.",
                 signerRoster: "Lista de firmantes",
                 rosterBinding: "Generación {{generation}} · {{approvals}} aprobaciones",
                 confirmOrder: "Estas secciones cambian, una a una, en este orden:",
@@ -224,6 +269,7 @@ const spanishTranslation: TranslationType = {
                     blocked: "Bloqueada",
                     missing: "Falta",
                     notInPackage: "No está en el paquete",
+                    skipped: "Omitida",
                     failed: "Falló",
                     notConfirmed: "Sin confirmar",
                     applying: "Aplicando",
@@ -421,7 +467,7 @@ const spanishTranslation: TranslationType = {
             tenant: "Cliente: {{tenantId}}",
             notPermitted:
                 "Importar un paquete de configuración requiere tenant-write, user-write, role-write, trustee-create, trustee-write y election-event-create en este cliente.",
-            requirements: "El paquete debe incluir",
+            requirements: "Obligatorio en el paquete (comprobación de rigor)",
             censusRequired: "El censo del evento electoral",
             sections: {
                 "tenant-configuration": "Configuración del cliente",
@@ -2169,12 +2215,15 @@ const spanishTranslation: TranslationType = {
                     now: {
                         start: "Bloquear ahora",
                         end: "Terminar bloqueo ahora",
-                        startConfirm: "¿Bloquear ahora este evento electoral? Su configuración (papeletas, áreas, contiendas, candidatos, configuración y reglas de firma) se congela en segundos. Las aprobaciones, los votantes, las fechas de votación, las claves y el recuento siguen disponibles.",
-                        endConfirm: "¿Terminar ahora el bloqueo de este evento electoral? Su configuración vuelve a ser editable en segundos.",
+                        startConfirm:
+                            "¿Bloquear ahora este evento electoral? Su configuración (papeletas, áreas, contiendas, candidatos, configuración y reglas de firma) se congela en segundos. Las aprobaciones, los votantes, las fechas de votación, las claves y el recuento siguen disponibles.",
+                        endConfirm:
+                            "¿Terminar ahora el bloqueo de este evento electoral? Su configuración vuelve a ser editable en segundos.",
                         startOk: "Bloquear",
                         endOk: "Terminar bloqueo",
                         startScheduled: "Bloqueo programado para ahora; se aplica en segundos.",
-                        endScheduled: "Fin del bloqueo programado para ahora; se aplica en segundos.",
+                        endScheduled:
+                            "Fin del bloqueo programado para ahora; se aplica en segundos.",
                     },
                     scheduleEnd: "Programar el fin del bloqueo",
                     replaceEnd: "Cambiar el fin programado",
@@ -6801,7 +6850,8 @@ const spanishTranslation: TranslationType = {
                 loadError: "No se pudieron cargar las solicitudes que esperan firmas.",
                 signedByYou: "Firmada por usted",
                 dismiss: "Descartar",
-                dismissHint: "Ocultar de mi lista. La solicitud, sus firmas y las listas de los demás firmantes no cambian.",
+                dismissHint:
+                    "Ocultar de mi lista. La solicitud, sus firmas y las listas de los demás firmantes no cambian.",
                 showDismissed: "Mostrar descartadas ({{count}})",
                 hideDismissed: "Ocultar descartadas",
                 restore: "Volver a mostrar en mi lista",

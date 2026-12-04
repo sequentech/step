@@ -94,6 +94,31 @@ pub const NOT_RESTORED_TABLES: &[(&str, &str)] = &[
     ),
 ];
 
+/// Plugin tables: never captured into a baseline nor restored from one (an
+/// older baseline that holds plugin rows is ignored for them), and not
+/// emptied wholesale. A reset returns each plugin a package can configure
+/// (Projects) to its never-used state: its records go and it is turned off,
+/// even when the baseline was captured with it on. Every other plugin's rows
+/// and every plugin's own history are kept. Deleting a whole tenant still
+/// deletes them all.
+pub const PLUGIN_TABLES: &[(&str, &str)] = &[
+    (
+        "plugin_tenant",
+        "plugin on/off state: Projects is turned off; other plugins are kept",
+    ),
+    (
+        "plugin_record",
+        "plugin data: Projects' projects and tasks go; other plugins' are kept",
+    ),
+    (
+        "plugin_record_event",
+        "append-only plugin history, kept with an entry for the reset",
+    ),
+];
+
+/// The actor a reset's plugin changes are recorded under.
+pub const RESET_ACTOR: &str = "tenant-reset";
+
 /// Documents and secrets created by staging a package are not part of the
 /// tenant before its first import, even when the baseline is taken after
 /// the upload.
@@ -105,12 +130,15 @@ pub enum TableRole {
     TenantLog,
     NotRestored,
     Restored,
+    Plugin,
 }
 
 pub fn table_role(name: &str) -> TableRole {
     let listed = |list: &[(&str, &str)]| list.iter().any(|(table, _)| *table == name);
     if listed(PRESERVED_TABLES) {
         TableRole::Preserved
+    } else if listed(PLUGIN_TABLES) {
+        TableRole::Plugin
     } else if listed(TENANT_LOG_TABLES) {
         TableRole::TenantLog
     } else if listed(NOT_RESTORED_TABLES) {
@@ -762,7 +790,7 @@ pub async fn purge_tenant_rows(
     for table in tables {
         let name = quote_ident(&table.name);
         let deleted = match table.role {
-            TableRole::Preserved => continue,
+            TableRole::Preserved | TableRole::Plugin => continue,
             _ if DELETED_WITH_THEIR_EVENT.contains(&table.name.as_str()) => continue,
             TableRole::TenantLog if !table.has_event => continue,
             TableRole::TenantLog => {
@@ -790,7 +818,29 @@ pub async fn purge_tenant_rows(
             counts.insert(table.name, deleted);
         }
     }
+    let projects = reset_projects(tx, tenant).await?;
+    if projects.records_deleted > 0 {
+        counts.insert("plugin_record".into(), projects.records_deleted);
+    }
     Ok(counts)
+}
+
+/// Returns the tenant's Projects to their never-used state: projects,
+/// tasks and the schedule source each import linked them to are deleted, and
+/// the plugin is turned off. Its history is kept. Needs
+/// `allow_tenant_reset` in the same transaction; changes nothing twice.
+pub async fn reset_projects(
+    tx: &Transaction<'_>,
+    tenant: Uuid,
+) -> Result<sequent_plugin_host::postgres::PluginReset> {
+    sequent_plugin_host::postgres::reset_tenant_plugin(
+        tx,
+        tenant,
+        &sequent_plugin_projects::application::MANIFEST,
+        RESET_ACTOR,
+    )
+    .await
+    .map_err(|error| anyhow!("Error resetting the tenant's Projects: {error}"))
 }
 
 /// Inserts the baseline's rows again, parents first. Rows of tables that
@@ -943,6 +993,11 @@ mod tests {
         assert_eq!(table_role("audit_log_outbox"), TableRole::TenantLog);
         assert_eq!(table_role("tenant_reset_baseline"), TableRole::Preserved);
         assert_eq!(table_role("trustee"), TableRole::Restored);
+        // Never captured into a baseline or restored from one, and not
+        // operator-provisioned: deleting the whole tenant still deletes them.
+        for plugin in ["plugin_tenant", "plugin_record", "plugin_record_event"] {
+            assert_eq!(table_role(plugin), TableRole::Plugin, "{plugin}");
+        }
     }
 
     #[test]
@@ -952,6 +1007,7 @@ mod tests {
             .iter()
             .chain(TENANT_LOG_TABLES)
             .chain(NOT_RESTORED_TABLES)
+            .chain(PLUGIN_TABLES)
         {
             assert!(seen.insert(*name), "{name} is listed twice");
         }

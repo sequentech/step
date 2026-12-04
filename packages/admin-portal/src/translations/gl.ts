@@ -73,6 +73,27 @@ const galegoTranslation: TranslationType = {
         },
         configurationPackage: {
             ...englishTranslation.translations.configurationPackage,
+            importChoice: {
+                title: "Importar deste paquete",
+                help: "O que a previsualización e a aplicación importan de verdade. Unha parte desmarcada non se previsualiza nin se cambia neste cliente, aínda que o paquete a traia, e o resultado indícaa como omitida. Cambiar isto descarta a previsualización actual.",
+                section: "Importar {{section}}",
+                trusteesHelp:
+                    "Desmarcado por defecto. Mentres o estea, non se rexistra nin se cambia ningunha autoridade nin chave de autoridade, e os administradores que o paquete asigna a unha autoridade bloquean a previsualización.",
+                needsEvent: "Require o evento electoral: seleccione antes a súa importación.",
+                census: "Importar o censo do evento electoral",
+                censusHelp:
+                    "Vai co evento electoral: o evento asinado impórtase completo, así que o seu censo non se pode importar nin deixar fóra por separado.",
+                summary: "Impórtanse {{selected}} de {{available}} seccións",
+                summarySkipped: "Omitidas: {{sections}}",
+                summaryAll: "Impórtanse todas as seccións que trae o paquete",
+            },
+            hub: {
+                ...englishTranslation.translations.configurationPackage.hub,
+                badge: {
+                    ...englishTranslation.translations.configurationPackage.hub.badge,
+                    skipped: "Omitida",
+                },
+            },
             reset: {
                 title: "Zona de perigo",
                 explain:
@@ -1773,8 +1794,10 @@ const galegoTranslation: TranslationType = {
                     now: {
                         start: "Bloquear agora",
                         end: "Rematar o bloqueo agora",
-                        startConfirm: "Bloquear agora este evento electoral? A súa configuración (papeletas, áreas, contendas, candidatos, configuración e regras de sinatura) conxélase en segundos. As aprobacións, os votantes, as datas de votación, as claves e o reconto seguen dispoñibles.",
-                        endConfirm: "Rematar agora o bloqueo deste evento electoral? A súa configuración volve ser editable en segundos.",
+                        startConfirm:
+                            "Bloquear agora este evento electoral? A súa configuración (papeletas, áreas, contendas, candidatos, configuración e regras de sinatura) conxélase en segundos. As aprobacións, os votantes, as datas de votación, as claves e o reconto seguen dispoñibles.",
+                        endConfirm:
+                            "Rematar agora o bloqueo deste evento electoral? A súa configuración volve ser editable en segundos.",
                         startOk: "Bloquear",
                         endOk: "Rematar o bloqueo",
                         startScheduled: "Bloqueo programado para agora; aplícase en segundos.",
@@ -6331,7 +6354,8 @@ const galegoTranslation: TranslationType = {
                 loadError: "Non se puideron cargar as solicitudes que agardan sinaturas.",
                 signedByYou: "Asinada por vostede",
                 dismiss: "Descartar",
-                dismissHint: "Agochala da miña lista. A solicitude, as súas sinaturas e as listas dos demais asinantes non cambian.",
+                dismissHint:
+                    "Agochala da miña lista. A solicitude, as súas sinaturas e as listas dos demais asinantes non cambian.",
                 showDismissed: "Amosar as descartadas ({{count}})",
                 hideDismissed: "Agochar as descartadas",
                 restore: "Volver poñela na miña lista",
