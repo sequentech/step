@@ -248,6 +248,116 @@ impl Registry {
         .await
     }
 
+    /// The tenant's lifecycle state of plugin `id`, read without a lock, and
+    /// whether its stored data matches the bundled plugin. A plugin the
+    /// tenant never turned on is disabled and compatible.
+    pub async fn state(
+        &self,
+        tx: &Transaction<'_>,
+        identity: &Identity,
+        id: &str,
+    ) -> Result<(PluginState, Compatibility), PluginError> {
+        identity.require(ADMIN_USER)?;
+        let manifest = self.plugin(id)?.manifest();
+        let row = tx
+            .query_opt(
+                "SELECT state, data_version FROM sequent_backend.plugin_tenant \
+                 WHERE tenant_id=$1 AND plugin_id=$2",
+                &[&identity.tenant_id, &manifest.id],
+            )
+            .await
+            .map_err(storage)?;
+        Ok(match row {
+            None => (PluginState::Disabled, Compatibility::Compatible),
+            Some(row) => (
+                PluginState::from_stored(&row.get::<_, String>("state")),
+                if row.get::<_, i32>("data_version") == manifest.data_version {
+                    Compatibility::Compatible
+                } else {
+                    Compatibility::Incompatible
+                },
+            ),
+        })
+    }
+
+    /// Turns plugin `id` on so that trusted host code can run its host-only
+    /// `operation` in the same transaction (a verified configuration
+    /// package's schedule import). Returns whether the state changed.
+    ///
+    /// Unlike [`Registry::set_state`] this never provisions roles or group
+    /// mappings: the caller must already hold `tenant-write` and the
+    /// operation's own permission, so the plugin's roles already exist and
+    /// nobody gains a permission by it. The row lock serializes it with
+    /// `set_state` and every execution; the caller commits only on success,
+    /// so a failure afterwards leaves the plugin as it was.
+    pub async fn enable_for_host_operation(
+        &self,
+        tx: &Transaction<'_>,
+        identity: &Identity,
+        id: &str,
+        operation: &str,
+        reason: &str,
+    ) -> Result<bool, PluginError> {
+        identity.require(TENANT_WRITE)?;
+        let manifest = self.plugin(id)?.manifest();
+        authorize_host(manifest, operation, identity)?;
+        tx.execute(
+            "INSERT INTO sequent_backend.plugin_tenant \
+             (tenant_id, plugin_id, data_version, updated_by) \
+             VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+            &[
+                &identity.tenant_id,
+                &id,
+                &manifest.data_version,
+                &identity.user_id,
+            ],
+        )
+        .await
+        .map_err(storage)?;
+        let row = tx
+            .query_one(
+                "SELECT state, data_version FROM sequent_backend.plugin_tenant \
+                 WHERE tenant_id=$1 AND plugin_id=$2 FOR UPDATE",
+                &[&identity.tenant_id, &id],
+            )
+            .await
+            .map_err(storage)?;
+        if row.get::<_, i32>("data_version") != manifest.data_version {
+            return Err(PluginError::Incompatible);
+        }
+        let previous = row.get::<_, String>("state");
+        if PluginState::from_stored(&previous) == PluginState::Enabled {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE sequent_backend.plugin_tenant \
+             SET state=$3, version=version+1, updated_at=now(), updated_by=$4 \
+             WHERE tenant_id=$1 AND plugin_id=$2",
+            &[
+                &identity.tenant_id,
+                &id,
+                &PluginState::Enabled.as_str(),
+                &identity.user_id,
+            ],
+        )
+        .await
+        .map_err(storage)?;
+        ScopedStore {
+            tx,
+            identity,
+            manifest,
+        }
+        .event(
+            PluginState::Enabled.as_str(),
+            None,
+            None,
+            Some(json!({ "state": previous })),
+            Some(json!({ "state": PluginState::Enabled, "reason": reason })),
+        )
+        .await?;
+        Ok(true)
+    }
+
     /// Checks that `identity` may run `operation` of plugin `id`. Transports
     /// call it before contacting any backend; `execute` checks it again.
     pub fn authorize(
@@ -301,6 +411,95 @@ impl Registry {
         authorize_host(plugin.manifest(), operation, identity)?;
         run(plugin, tx, identity, operation, input).await
     }
+}
+
+/// What [`reset_tenant_plugin`] changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct PluginReset {
+    /// Records (for Projects: projects and tasks, with the schedule source
+    /// each import linked them to) deleted.
+    pub records_deleted: u64,
+    /// Whether the plugin was on before the reset.
+    pub was_enabled: bool,
+}
+
+/// The history action a tenant reset leaves in the plugin's own history.
+pub const ACTION_TENANT_RESET: &str = "tenant-reset";
+
+/// Returns one tenant's use of plugin `manifest` to its never-used state for
+/// a tenant reset: deletes the tenant's records of that plugin and turns it
+/// off. Its history (`plugin_record_event`) is kept and gains an entry for
+/// the reset; other plugins and other tenants are not touched.
+///
+/// Only the reset's own transaction calls it, after it allowed the reset.
+/// Idempotent: a second call changes nothing and records nothing.
+pub async fn reset_tenant_plugin(
+    tx: &Transaction<'_>,
+    tenant: Uuid,
+    manifest: &'static Manifest,
+    actor: &str,
+) -> Result<PluginReset, PluginError> {
+    let Some(row) = tx
+        .query_opt(
+            "SELECT state FROM sequent_backend.plugin_tenant \
+             WHERE tenant_id=$1 AND plugin_id=$2 FOR UPDATE",
+            &[&tenant, &manifest.id],
+        )
+        .await
+        .map_err(storage)?
+    else {
+        // Never turned on: it can have no record (they reference this row).
+        return Ok(PluginReset::default());
+    };
+    let previous = row.get::<_, String>("state");
+    // One statement, so tasks and the projects they belong to go together.
+    let records_deleted = tx
+        .execute(
+            "DELETE FROM sequent_backend.plugin_record WHERE tenant_id=$1 AND plugin_id=$2",
+            &[&tenant, &manifest.id],
+        )
+        .await
+        .map_err(storage)?;
+    let was_enabled = PluginState::from_stored(&previous) == PluginState::Enabled;
+    if records_deleted == 0 && !was_enabled {
+        return Ok(PluginReset::default());
+    }
+    tx.execute(
+        "UPDATE sequent_backend.plugin_tenant \
+         SET state=$3, version=version+1, updated_at=now(), updated_by=$4 \
+         WHERE tenant_id=$1 AND plugin_id=$2",
+        &[
+            &tenant,
+            &manifest.id,
+            &PluginState::Disabled.as_str(),
+            &actor,
+        ],
+    )
+    .await
+    .map_err(storage)?;
+    let identity = Identity {
+        tenant_id: tenant,
+        user_id: actor.to_owned(),
+        username: actor.to_owned(),
+        roles: Vec::new(),
+    };
+    ScopedStore {
+        tx,
+        identity: &identity,
+        manifest,
+    }
+    .event(
+        ACTION_TENANT_RESET,
+        None,
+        None,
+        Some(json!({ "state": previous, "records": records_deleted })),
+        Some(json!({ "state": PluginState::Disabled, "records": 0 })),
+    )
+    .await?;
+    Ok(PluginReset {
+        records_deleted,
+        was_enabled,
+    })
 }
 
 /// Runs an authorized operation for an enabled, compatible plugin.
