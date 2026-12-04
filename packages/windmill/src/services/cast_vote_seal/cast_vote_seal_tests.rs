@@ -576,3 +576,53 @@ fn the_pin_entry_is_the_signed_one_as_stored() {
     let other = pin_entry(&event_key(vec![6; 65]), &system, TENANT, EVENT);
     assert!(single_pin_entry(&[pinned, other], &system_pk).is_err());
 }
+
+/// An opener that answers every batch with a fixed outcome, for the
+/// publication self-test's failure paths.
+struct FixedOpener(fn(usize) -> Result<OpenResults>);
+
+impl CastVoteOpener for FixedOpener {
+    fn open_batch<'a>(
+        &'a self,
+        _key_id: &'a str,
+        _key_version: u32,
+        items: Vec<OpenItem>,
+    ) -> OpenFuture<'a> {
+        let answer = (self.0)(items.len());
+        Box::pin(async move { answer })
+    }
+}
+
+#[tokio::test]
+async fn the_publication_self_test_opens_its_probe_through_the_device() {
+    let (opener, point) = SoftwareOpener::generate();
+    let key = event_key(point);
+    self_test_with(&opener, &key).await.unwrap();
+    assert_eq!(opener.calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn the_publication_self_test_fails_when_the_device_cannot_open() {
+    // Another device's key: the key was created, but this device can't open.
+    let (other, _) = SoftwareOpener::generate();
+    let (_, point) = SoftwareOpener::generate();
+    let key = event_key(point);
+    let error = self_test_with(&other, &key).await.unwrap_err();
+    assert!(error.is::<SelfTestFailed>(), "{error:#}");
+    assert!(format!("{error}").contains("did not open"), "{error}");
+
+    let unavailable = FixedOpener(|_| Err(anyhow!("the HSM does not answer")));
+    let error = self_test_with(&unavailable, &key).await.unwrap_err();
+    assert!(
+        format!("{error}").contains("the HSM does not answer"),
+        "{error}"
+    );
+
+    let wrong_bytes = FixedOpener(|n| Ok(vec![Ok(vec![0; 32]); n]));
+    let error = self_test_with(&wrong_bytes, &key).await.unwrap_err();
+    assert!(format!("{error}").contains("other bytes"), "{error}");
+
+    let too_many = FixedOpener(|_| Ok(vec![Ok(vec![]), Ok(vec![])]));
+    let error = self_test_with(&too_many, &key).await.unwrap_err();
+    assert!(format!("{error}").contains("2 results for 1"), "{error}");
+}
