@@ -59,9 +59,12 @@ pub fn unzip_file(src_file: &Path, dst_dir: &Path) -> Result<()> {
         let mut file = archive
             .by_index(i)
             .with_context(|| format!("Failed to access file in archive at index: {}", i))?;
-        let out_path = dst_dir.join(file.sanitized_name());
+        let mangled_name = file
+            .mangled_name()
+            .with_context(|| format!("Invalid file name in archive at index: {}", i))?;
+        let out_path = dst_dir.join(mangled_name);
 
-        if file.name().ends_with('/') {
+        if file.is_dir() {
             fs::create_dir_all(&out_path)
                 .with_context(|| format!("Failed to create directory: {:?}", out_path))?;
         } else {
@@ -88,4 +91,49 @@ pub fn unzip_file(src_file: &Path, dst_dir: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn compress_then_unzip_round_trips_files_and_directories() -> Result<()> {
+        let src = tempdir()?;
+        fs::create_dir_all(src.path().join("nested/empty"))?;
+        fs::write(src.path().join("top.txt"), b"top level")?;
+        fs::write(src.path().join("nested/inner.txt"), b"inner file")?;
+
+        let work = tempdir()?;
+        let archive = work.path().join("out.zip");
+        compress_folder_to_zip(src.path(), &archive)?;
+
+        let dst = work.path().join("extracted");
+        fs::create_dir_all(&dst)?;
+        unzip_file(&archive, &dst)?;
+
+        assert_eq!(fs::read(dst.join("top.txt"))?, b"top level");
+        assert_eq!(fs::read(dst.join("nested/inner.txt"))?, b"inner file");
+        assert!(dst.join("nested/empty").is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn unzip_keeps_entries_inside_the_destination() -> Result<()> {
+        let work = tempdir()?;
+        let archive = work.path().join("traversal.zip");
+        let mut writer = zip::ZipWriter::new(File::create(&archive)?);
+        writer.start_file("../escaped.txt", SimpleFileOptions::default())?;
+        writer.write_all(b"contained")?;
+        writer.finish()?;
+
+        let dst = work.path().join("extracted");
+        fs::create_dir_all(&dst)?;
+        unzip_file(&archive, &dst)?;
+
+        assert!(!work.path().join("escaped.txt").exists());
+        assert_eq!(fs::read(dst.join("escaped.txt"))?, b"contained");
+        Ok(())
+    }
 }
