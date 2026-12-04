@@ -16,7 +16,9 @@ import {
     storeFacing,
     storedFacing,
     touchesFrameCamera,
+    unmirrorRearCamera,
     watchFrame,
+    watchRearCamera,
     withFacing,
 } from "./camera"
 
@@ -543,6 +545,77 @@ describe("watchFrame", () => {
         expect(second.getUserMedia).toHaveBeenLastCalledWith({
             video: {width: 1280, height: 720, facingMode: {ideal: "user"}},
         })
+        frame.contentWindow = null
+        expect(() => tick()).not.toThrow()
+        stop()
+        expect(cancel).toHaveBeenCalledOnce()
+    })
+})
+
+describe("unmirrorRearCamera", () => {
+    // What Scanovate's page puts on its video where it thinks it is on a laptop.
+    const laptopMirror = "rotate(0deg) scaleX(-1)"
+
+    it("shows a rear camera as it sees, over the page's laptop mirror", async () => {
+        for (const camera of [{facingMode: "environment"}, {label: "camera2 0, facing back"}]) {
+            const page = framePage(camera)
+            const {video, canvas, card} = scanovateView(page)
+            video.srcObject = await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
+            const before = [video, canvas, card].map(where)
+            video.style.transform = laptopMirror
+            expect(turned(video)).toBe(true)
+            unmirrorRearCamera(page.target)
+            expect(turned(video)).toBe(false)
+            expect(turned(card)).toBe(false)
+            expect(turned(canvas)).toBe(false)
+            expect([video, canvas, card].map(where)).toEqual(before)
+            expect(page.target.document.querySelectorAll("style")).toHaveLength(1)
+        }
+    })
+
+    it("keeps the page's mirror on a webcam of no side and on a front camera", async () => {
+        for (const camera of [{label: "FaceTime HD Camera"}, {facingMode: "user"}]) {
+            const page = framePage(camera)
+            const {video} = scanovateView(page)
+            video.srcObject = await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
+            video.style.transform = laptopMirror
+            unmirrorRearCamera(page.target)
+            expect(turned(video)).toBe(true)
+        }
+    })
+
+    it("leaves the page's camera access as it is", async () => {
+        const page = framePage({facingMode: "environment"})
+        const open = page.target.navigator.mediaDevices.getUserMedia
+        const {video} = scanovateView(page)
+        video.srcObject = await open(scanovateOpen)
+        unmirrorRearCamera(page.target)
+        expect(page.target.navigator.mediaDevices.getUserMedia).toBe(open)
+    })
+
+    it("does nothing in a frame out of reach or with none", () => {
+        expect(() => unmirrorRearCamera(outOfReach)).not.toThrow()
+        expect(() => unmirrorRearCamera(null)).not.toThrow()
+    })
+})
+
+describe("watchRearCamera", () => {
+    it("unmirrors the rear camera in every document the frame loads, until stopped", async () => {
+        const first = framePage({facingMode: "environment"})
+        const second = framePage({facingMode: "environment"})
+        const frame = {contentWindow: first.target as Window | null}
+        let tick = () => {}
+        const cancel = vi.fn()
+        const stop = watchRearCamera(frame, (callback) => {
+            tick = callback
+            return cancel
+        })
+        const {video} = scanovateView(second)
+        video.srcObject = await second.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
+        video.style.transform = "rotate(0deg) scaleX(-1)"
+        frame.contentWindow = second.target
+        tick()
+        expect(turned(video)).toBe(false)
         frame.contentWindow = null
         expect(() => tick()).not.toThrow()
         stop()

@@ -356,6 +356,7 @@ const MIRROR_BOX = "data-sequent-mirror-box"
 const MIRROR_VIDEO = "data-sequent-mirror-video"
 const MIRROR_BACK = "data-sequent-mirror-back"
 const MIRROR_SELF = "data-sequent-mirrored"
+const UNMIRRORED = "data-sequent-unmirrored"
 const MIRROR_SHIFT = "--sequent-mirror-shift"
 const MIRROR_STYLE = "sequent-front-camera-mirror"
 const MIRROR_RULES = [
@@ -363,6 +364,7 @@ const MIRROR_RULES = [
     `[${MIRROR_VIDEO}] { transform: none !important; translate: var(${MIRROR_SHIFT}, 0px) 0 !important; }`,
     `[${MIRROR_BACK}] { scale: -1 1 !important; translate: var(${MIRROR_SHIFT}, 0px) 0 !important; }`,
     `[${MIRROR_SELF}] { transform: scaleX(-1) !important; }`,
+    `[${UNMIRRORED}] { transform: none !important; }`,
 ].join("\n")
 
 function mark(element: Element, name: string, on: boolean): void {
@@ -457,12 +459,41 @@ export function mirrorFrontCamera(target: Window | null | undefined): void {
             shiftBack(part, line, !video)
         }
     }
-    const any = boxes.size > 0 || shown.querySelector(`[${MIRROR_SELF}]`) !== null
-    if (!any || shown.getElementById(MIRROR_STYLE) !== null || shown.head === null) return
+    if (boxes.size > 0 || shown.querySelector(`[${MIRROR_SELF}]`) !== null) addMirrorStyle(shown)
+}
+
+/** Gives the page the mirror's style, once. */
+function addMirrorStyle(shown: Document): void {
+    if (shown.getElementById(MIRROR_STYLE) !== null || shown.head === null) return
     const style = shown.createElement("style")
     style.id = MIRROR_STYLE
     style.textContent = MIRROR_RULES
     shown.head.append(style)
+}
+
+/**
+ * Shows a rear camera as it sees, over Scanovate's own laptop mirror
+ * (sequent_video.json desktop.mirror_view, chosen by user agent; Chrome on a
+ * large Android tablet asks for desktop sites). Only a camera that says it is
+ * a rear one is set straight; a webcam of no side keeps the page's mirror.
+ * Only what is shown changes. `transform: none` also drops the page's
+ * `rotate_view`, which stays 0 (step#4548).
+ */
+export function unmirrorRearCamera(target: Window | null | undefined): void {
+    let shown: Document | undefined
+    try {
+        shown = target?.document
+    } catch {
+        return
+    }
+    if (shown === undefined) return
+    let any = false
+    for (const video of shown.querySelectorAll("video")) {
+        const rear = trackFacing(shownTrack(video)) === CameraFacing.Rear
+        mark(video, UNMIRRORED, rear)
+        any = any || rear
+    }
+    if (any) addMirrorStyle(shown)
 }
 
 /** Calls back again and again; returns how to stop. */
@@ -493,6 +524,19 @@ export function watchFrame(
         chooseCamera(frame.contentWindow, facing, report)
         mirrorFrontCamera(frame.contentWindow)
     }
+    apply()
+    return repeat(apply)
+}
+
+/**
+ * Keeps a rear camera unmirrored in whatever document the frame shows; its
+ * camera access is left as the page has it. Returns how to stop.
+ */
+export function watchRearCamera(
+    frame: Pick<HTMLIFrameElement, "contentWindow">,
+    repeat: Repeat = everyFrame
+): () => void {
+    const apply = () => unmirrorRearCamera(frame.contentWindow)
     apply()
     return repeat(apply)
 }
