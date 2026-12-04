@@ -2565,8 +2565,8 @@ async fn a_released_election_return_downloads_from_its_request_task_and_log() {
     // The task succeeded and downloads the released document.
     let task = client
         .query_one(
-            "SELECT execution_status, annotations FROM sequent_backend.tasks_execution
-             WHERE id = $1",
+            "SELECT execution_status, annotations, election_id
+             FROM sequent_backend.tasks_execution WHERE id = $1",
             &[&s.task.task_execution_id],
         )
         .await
@@ -2574,6 +2574,9 @@ async fn a_released_election_return_downloads_from_its_request_task_and_log() {
     assert_eq!(task.get::<_, String>(0), "SUCCESS");
     let annotations: Value = task.get(1);
     assert_eq!(annotations["document_id"], json!(released.to_string()));
+    // The task is of the request's Post, which Hasura's task list filters by
+    // the caller's permission labels (meta#15628).
+    assert_eq!(task.get::<_, Option<Uuid>>(2), Some(s.w.post));
 
     // The log names the release, its final signer and the document.
     let logged = client
