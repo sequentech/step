@@ -183,6 +183,12 @@ pub struct UserLocation {
     pub country_code: Option<String>,
     pub user_agent: Option<String>,
 }
+
+fn is_cf_country_code(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    value == "T1"
+        || (bytes.len() == 2 && bytes.iter().all(u8::is_ascii_alphabetic))
+}
 impl std::fmt::Debug for UserLocation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("UserLocation(<redacted>)")
@@ -205,6 +211,7 @@ impl<'r> FromRequest<'r> for UserLocation {
         let country_code = request
             .headers()
             .get_one("CF-IPCountry")
+            .filter(|value| is_cf_country_code(value))
             .map(|s| s.to_string());
 
         let user_agent = request
