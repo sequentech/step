@@ -194,11 +194,17 @@ function ChannelDetails(props: {
         () => restoreSubmittedConsent && submitted(kcContext, CONSENT_FIELD) === consentValue
     )
     const channelLabel = msgStr(`messageChannel.${channel}`)
+    const effectiveConsentLabel = msgStr("messaging.consent", organization, channelLabel)
     // Moves only into a slot the form has, and only with an approved notice for this channel.
     const notice =
         consentSlot === null
             ? undefined
-            : consentNoticeFor(kcContext, i18n.currentLanguage.languageTag, channel)
+            : consentNoticeFor(
+                  kcContext,
+                  i18n.currentLanguage.languageTag,
+                  channel,
+                  effectiveConsentLabel
+              )
     const consentDescription =
         [
             notice !== undefined && "message-consent-notice",
@@ -213,10 +219,8 @@ function ChannelDetails(props: {
             data-consent-placement={notice === undefined ? "inline" : "before-submit"}
         >
             <FormControlLabel
-                lang={notice?.lang ?? messageLanguage(kcContext, i18n, "messaging.consent")}
-                label={
-                    notice?.consentLabel ?? msgStr("messaging.consent", organization, channelLabel)
-                }
+                lang={messageLanguage(kcContext, i18n, "messaging.consent")}
+                label={effectiveConsentLabel}
                 control={
                     <Checkbox
                         id={`message-consent-${channel}`}

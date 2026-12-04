@@ -117,6 +117,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
   public static final String HIDDEN_PROFILE_ATTRIBUTES_DEFAULT = UserModel.LOCALE;
   public static final String CHANNEL_CHOICE_POLICY = "channel-choice-policy";
   public static final String POST_ELECTION_ATTRIBUTE = "post-election-attribute";
+  public static final String MESSAGING_CONSENT_PLACEMENT = "messaging-consent-placement";
 
   /**
    * Event details that the event listener reads to classify an event. They are set by
@@ -166,6 +167,22 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
             EnrollmentChannels.ChannelChoicePolicy.NONE.name());
     channelChoicePolicy.setOptions(
         Stream.of(EnrollmentChannels.ChannelChoicePolicy.values()).map(Enum::name).toList());
+
+    ProviderConfigProperty consentPlacement =
+        new ProviderConfigProperty(
+            MESSAGING_CONSENT_PLACEMENT,
+            "Messaging Consent Placement",
+            "BEFORE_SUBMIT shows the Email channel's consent just before the submit button, with"
+                + " the approved notice of the realm attribute "
+                + ConsentPlacement.REALM_ATTRIBUTE
+                + ". Only with OTP_CHANNELS in REGISTRATION mode, without terms of service on the"
+                + " form, and when that attribute is valid for the current consent version;"
+                + " the configured label must also exactly match the active wording. Otherwise"
+                + " the consent stays with the channel choice.",
+            ProviderConfigProperty.LIST_TYPE,
+            ConsentPlacement.Placement.INLINE.name());
+    consentPlacement.setOptions(
+        Stream.of(ConsentPlacement.Placement.values()).map(Enum::name).toList());
 
     // Define configuration properties
     return List.of(
@@ -219,6 +236,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
             ProviderConfigProperty.STRING_TYPE,
             ""),
         channelChoicePolicy,
+        consentPlacement,
         prefillPolicy,
         formMode);
   }
@@ -918,6 +936,9 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     form.setAttribute(
         "messagingOrganization", sequent.keycloak.authenticator.Utils.getRealmName(realm));
     form.setAttribute("messagingConsentVersion", EnrollmentChannels.consentVersion(realm));
+    // Only where the approved opt-in holds; the consent's field, value and checks stay the same.
+    ConsentPlacement.forPage(context, configMap, anyPost)
+        .ifPresent(json -> form.setAttribute(ConsentPlacement.FORM_ATTRIBUTE, json));
     if (offered.contains(MessageChannel.MESSENGER)) {
       PublicMessagingChannels.fromRealm(realm)
           .flatMap(PublicMessagingChannels::messengerPage)

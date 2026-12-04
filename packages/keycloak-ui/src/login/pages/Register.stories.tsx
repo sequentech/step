@@ -573,7 +573,9 @@ const CONSENT_OPT_IN: MessagingConsentPlacement = {
     beforeSubmit: true,
     scope: MessagingConsentScope.Transactional,
     consentVersion: "1",
-    consentLabel: {en: "Send me synthetic enrollment codes by Email."},
+    consentLabel: {
+        en: "I agree that Synthetic Commission sends me codes and election notices by Email.",
+    },
     notice: {en: "Synthetic notice about codes sent by email."},
 }
 const CHANNEL_CHOICE_OPT_IN = {...CHANNEL_CHOICE, messagingConsentPlacement: CONSENT_OPT_IN}

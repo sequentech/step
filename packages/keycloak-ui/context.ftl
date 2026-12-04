@@ -33,6 +33,16 @@ window.kcContext.messagingFormData = {
 </#list>
 };
 </#if>
+<#-- The approved opt-in to show Email's consent before the submit button. deferred-registration-
+     user-creation sends it only when every server-side condition holds; anything unreadable leaves
+     it out, so the consent stays with the channel choice. -->
+<#if messagingConsentPlacementJson?? && messagingConsentPlacementJson?is_string>
+try {
+    window.kcContext.messagingConsentPlacement = JSON.parse(decodeHtmlEntities("${messagingConsentPlacementJson?js_string}"));
+} catch (error) {
+    delete window.kcContext.messagingConsentPlacement;
+}
+</#if>
 <#-- Fields without a value are listed too. -->
 <#if (rejectReason?? && rejectReason?is_string) || mismatchedFields??>
 window.kcContext.enrollmentOutcome = {

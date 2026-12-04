@@ -183,8 +183,11 @@ export enum MessagingConsentScope {
 
 /**
  * An explicit opt-in to show the Email channel's messaging consent, with its separate notice,
- * just before the submit button instead of under the channel choice. Draft plumbing: nothing
- * sends it yet, and without it (or with any part missing or wrong) the consent stays in place.
+ * just before the submit button instead of under the channel choice. deferred-registration-user-
+ * creation sends it (context.ftl bridges its messagingConsentPlacementJson) only when its
+ * messaging-consent-placement is BEFORE_SUBMIT, the form has no terms of service, and the realm's
+ * sequent.message-consent-placement holds approved text for the current consent version. Without
+ * it (or with any part missing or wrong) the consent stays in place.
  */
 export type MessagingConsentPlacement = {
     // Only the literal true moves the consent.

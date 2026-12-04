@@ -79,9 +79,13 @@ export function approvedConsentNotice(
 export function consentNoticeFor(
     kcContext: Register,
     languageTag: string,
-    channel: MessageChannel
+    channel: MessageChannel,
+    effectiveConsentLabel: string
 ): ConsentNotice | undefined {
-    return channel === MessageChannel.Email
-        ? approvedConsentNotice(kcContext, languageTag)
-        : undefined
+    if (channel !== MessageChannel.Email) {
+        return undefined
+    }
+    const notice = approvedConsentNotice(kcContext, languageTag)
+    // Placement is not new consent wording. The same recorded version must mean the same text.
+    return notice?.consentLabel === effectiveConsentLabel ? notice : undefined
 }

@@ -91,8 +91,15 @@ describe("approvedConsentNotice", () => {
 })
 
 describe("consentNoticeFor", () => {
+    it("refuses alternate wording under the same recorded consent version", () => {
+        expect(
+            consentNoticeFor(page(), "en", MessageChannel.Email, "Different deployed label.")
+        ).toBe(undefined)
+    })
     it("moves only Email's consent", () => {
-        expect(consentNoticeFor(page(), "en", MessageChannel.Email)).toEqual({
+        expect(
+            consentNoticeFor(page(), "en", MessageChannel.Email, OPT_IN.consentLabel.en)
+        ).toEqual({
             text: "Synthetic notice.",
             lang: "en",
             consentLabel: "Receive synthetic codes.",
@@ -103,7 +110,7 @@ describe("consentNoticeFor", () => {
             MessageChannel.Viber,
             MessageChannel.Messenger,
         ]) {
-            expect(consentNoticeFor(page(), "en", channel)).toBe(undefined)
+            expect(consentNoticeFor(page(), "en", channel, OPT_IN.consentLabel.en)).toBe(undefined)
         }
     })
 })
