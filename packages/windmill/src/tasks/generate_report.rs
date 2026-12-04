@@ -11,7 +11,8 @@ use crate::services::reports::template_renderer::{
 };
 use crate::services::reports::{
     activity_log::ActivityLogsTemplate, ballot_images::BallotImagesTemplate,
-    ballot_receipt::BallotTemplate, electoral_results::ElectoralResults,
+    ballot_receipt::BallotTemplate, configuration_report::ConfigurationReportTemplate,
+    electoral_results::ElectoralResults, enrollment_status::EnrollmentStatusTemplate,
     initialization::InitializationTemplate, manual_verification::ManualVerificationTemplate,
     ov_who_voted::OVUsersWhoVotedTemplate, participation::ParticipationReportTemplate,
     transmission_report::TransmissionReport,
@@ -204,11 +205,13 @@ pub async fn generate_report(
             let report = OVUsersWhoVotedTemplate::new(ids);
             execute_report!(report)
         }
-        // Scaffolding for meta#15660: their renderers land next.
-        Ok(ReportType::ENROLLMENT_STATUS) | Ok(ReportType::CONFIGURATION_REPORT) => {
-            return Err(anyhow!(
-                "The {report_type_str} report is not implemented yet (meta#15660)"
-            ));
+        Ok(ReportType::ENROLLMENT_STATUS) => {
+            let report = EnrollmentStatusTemplate::new(ids);
+            execute_report!(report)
+        }
+        Ok(ReportType::CONFIGURATION_REPORT) => {
+            let report = ConfigurationReportTemplate::new(ids);
+            execute_report!(report)
         }
         Ok(ReportType::CREDENTIALS) => {
             if report_mode != GenerateReportMode::PREVIEW {
