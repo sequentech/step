@@ -15,6 +15,7 @@ use crate::postgres::election::{get_election_by_id, get_elections};
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::reports::ReportType;
 use crate::services::ballot_box_reads::get_event_ballot_box;
+use crate::services::consolidation::eml_generator::ValidateAnnotations;
 use crate::services::users::{
     count_keycloak_enabled_users, count_keycloak_enabled_voters_of_areas, count_keycloak_users,
     ListUsersFilter,
