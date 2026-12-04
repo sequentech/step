@@ -13,13 +13,12 @@ below are synthetic (fake names and hashes, no voter data).
 import hashlib
 import json
 import pathlib
-import re
 import subprocess
 
 SOURCE_COMMIT = "5fe8a90822f940985052679d1351fe34edddf689"
 # The VVPAT default template (sequentech/meta#15669): the velvet ballot-images
 # pipe's second template, wrapped in the ballot images' system template.
-VVPAT_COMMIT = "29febae200814aec0ad3b0ebba8107ead60312f5"
+VVPAT_COMMIT = "a0dee4a899c83525cc9befc7d02dcc6f9bb9f9d1"
 ASSETS = ".devcontainer/minio/public-assets"
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
@@ -201,20 +200,27 @@ def vvpat_ballots(prefix):
         # NO VOTE in one contest.
         ballot(f"{prefix}-0002", [(PRESIDENT, []), (SENATOR, ["s-2"])]),
         ballot(f"{prefix}-0003", [(PRESIDENT, []), (SENATOR, [])], blank=True),
+        ballot(f"{prefix}-0004", [(PRESIDENT, ["p-1", "p-2"]), (SENATOR, [])], invalid=True),
     ]
 
 
-def vvpat(election_name, area_name, country, prefix, precinct):
+def vvpat(election_name, area_name, country, prefix, precinct, post):
     return {
         "extra_data": {"title": "VVPAT", "file_qrcode_lib": "/assets/qrcode.min.js"},
         "report_options": {"country": country},
         "data": {
             "election_name": election_name, "election_alias": election_name,
             "area": area_name,
-            "election_annotations": {"pollcenter_code": precinct + "A", "precinct_code": precinct},
+            "election_annotations": {
+                "clustered_precint_id": precinct + "A", "pollcenter_code": "PP-" + precinct,
+                "geographical_region": "Example Region", "post": post,
+            },
             "execution_annotations": {
                 **{k: v for k, v in ANNOTATIONS.items() if v is not None},
                 "app_version": "0.0.0-synthetic",
+                "software_version": "0.0.0-synthetic",
+                "app_hash": "be" * 20,
+                "configuration_revision": "7",
                 "report_hash": "ad" * 32,
                 "configuration_manifest_sha256": "6f" * 32,
             },
@@ -230,9 +236,11 @@ VVPAT_SCHEMA = schema({
     "report_options": O({"country": {"type": ["string", "null"]}}),
     "data": O({
         "election_name": S, "election_alias": S, "area": S,
-        "election_annotations": O({"pollcenter_code": S, "precinct_code": S}),
-        "execution_annotations": O({"date_printed": S, "app_version": S, "report_hash": S,
-                                    "configuration_manifest_sha256": S}),
+        "election_annotations": O({"clustered_precint_id": S, "pollcenter_code": S,
+                                   "geographical_region": S, "post": S}),
+        "execution_annotations": O({"date_printed": S, "software_version": S, "app_version": S,
+                                    "app_hash": S, "configuration_revision": S,
+                                    "report_hash": S, "configuration_manifest_sha256": S}),
         "ballot_data": A(O({
             "id": S, "encoded_vote": S, "is_invalid": B, "is_blank": B,
             "contest_choices": A(O({
@@ -249,8 +257,11 @@ VVPAT_SCHEMA = schema({
 VVPAT_VARIABLES = [
     "extra_data.title", "extra_data.file_qrcode_lib", "report_options.country",
     "data.election_name", "data.area",
-    "data.election_annotations.pollcenter_code", "data.election_annotations.precinct_code",
-    "data.execution_annotations.date_printed", "data.execution_annotations.app_version",
+    "data.election_annotations.clustered_precint_id", "data.election_annotations.pollcenter_code",
+    "data.election_annotations.geographical_region", "data.election_annotations.post",
+    "data.execution_annotations.date_printed", "data.execution_annotations.software_version",
+    "data.execution_annotations.app_version", "data.execution_annotations.app_hash",
+    "data.execution_annotations.configuration_revision",
     "data.execution_annotations.report_hash",
     "data.execution_annotations.configuration_manifest_sha256",
     "data.ballot_data[].id", "data.ballot_data[].encoded_vote",
@@ -267,25 +278,16 @@ VVPAT_VARIABLES = [
     "data.ballot_data[].contest_choices[].sign_data",
 ]
 
-def studio_compatible(source):
-    """Studio renders and exports with the STEP 10.0 helpers: the event-zone
-    `datetime_zone` becomes the 10.0 `datetime` in UTC."""
-    return re.sub(
-        r"{{datetime_zone (\S+)((?: \S+)*?) output_format=(\"[^\"]*\")}}",
-        r'{{datetime from_rfc3339=\1 output_format=\3 with_timezone="UTC"}}',
-        source,
-    )
-
-
 VVPAT_PATHS = {
     "user": "packages/velvet/src/resources/vvpat_user.hbs",
     "system": f"{ASSETS}/ballot_images_system.hbs",
     "extraConfig": f"{ASSETS}/ballot_images_extra_config.json",
 }
-# 80 mm thermal slips, one record per page.
-VVPAT_PDF = {"paper_width": 3.15, "margin_top": 0, "margin_bottom": 0,
-             "margin_left": 0, "margin_right": 0, "prefer_css_page_size": True,
-             "print_background": True}
+# Condensed A4, six slips a page: velvet's default_vvpat_pdf_options.
+VVPAT_PDF = {"paper_width": 8.27, "paper_height": 11.69, "margin_top": 0.6,
+             "margin_bottom": 0.6, "margin_left": 0.5, "margin_right": 0.5,
+             "display_header_footer": True, "print_background": True, "scale": 1,
+             "landscape": False, "prefer_css_page_size": False}
 
 FAMILIES = [
     ("enrollment_status", "Enrollment status list (OVCS)",
@@ -307,10 +309,10 @@ FAMILIES = [
      "Per Post, All Posts (no election) or per country (report_options.country). "
      "RFP: Annex A D.5 5.2; TOR 6.6.2.",
      VVPAT_SCHEMA,
-     [("One Post", vvpat("Example Post A", "Region North", None, "PA-RN", "APTH0001")),
-      ("All Posts", vvpat("All Posts", "All areas", None, "ALL", "-")),
+     [("One Post", vvpat("Example Post A", "Region North", None, "PA-RN", "APTH0001", "Example Post A")),
+      ("All Posts", vvpat("All Posts", "All areas", None, "ALL", "-", "All Posts")),
       ("Per country", vvpat("Example Post B", "Region East", "Example Country", "PB-RE",
-                            "APTH0002"))]),
+                            "APTH0002", "Example Post B"))]),
 ]
 
 
@@ -327,13 +329,7 @@ def main():
             "extraConfig": f"{ASSETS}/{report_id}_extra_config.json",
         }
         source, wrapper = show(paths["user"], commit), show(paths["system"], commit)
-        exact = True
-        if report_id == "vvpat":
-            source_sha = sha(source)
-            source = studio_compatible(source)
-            exact = source_sha == sha(source)
-        else:
-            source_sha = sha(source)
+        source_sha = sha(source)
         # VVPAT has no step sample file: its scenarios are the samples.
         sample = show(paths["data"], commit) if "data" in paths else json.dumps(scenarios[0][1])
         extra = json.loads(show(paths["extraConfig"], commit))
@@ -347,11 +343,9 @@ def main():
             "exportTarget": "database", "templateType": report_id.upper(),
             "sourcePaths": paths,
             "sourceSha256": source_sha, "wrapperSha256": sha(wrapper), "sampleSha256": sha(sample),
-            "sourceExact": exact, "wrapperExact": True, "sampleExact": False,
+            "sourceExact": True, "wrapperExact": True, "sampleExact": False,
             "compatibilityNotes": ["Synthetic Studio scenarios replace the step sample data."]
-            + (["Variables: " + ", ".join(VVPAT_VARIABLES)] if report_id == "vvpat" else [])
-            + ([] if exact else ["datetime_zone (event time zone at STEP runtime) is shown "
-                                 "as the 10.0 datetime helper in UTC in Studio."]),
+            + (["Variables: " + ", ".join(VVPAT_VARIABLES)] if report_id == "vvpat" else []),
             "source": source, "wrapper": wrapper,
             "systemData": shared["systemData"], "communicationData": shared["communicationData"],
             "previewAssets": shared["previewAssets"],

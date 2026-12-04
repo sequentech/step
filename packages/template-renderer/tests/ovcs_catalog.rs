@@ -64,8 +64,10 @@ fn ovcs_section_has_enrollment_status_configuration_report_and_vvpat() {
         .map(|s| s["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["One Post", "All Posts", "Per country"]);
-    // 80 mm slips.
-    assert_eq!(vvpat["configuration"]["pdf_options"]["paper_width"], 3.15);
+    // Condensed A4.
+    assert_eq!(vvpat["configuration"]["pdf_options"]["paper_width"], 8.27);
+    assert_eq!(vvpat["configuration"]["pdf_options"]["paper_height"], 11.69);
+    assert_eq!(vvpat["sourceExact"], true);
 }
 
 #[test]
@@ -122,6 +124,8 @@ fn ovcs_samples_render() {
                 assert!(html.contains("VOTER VERIFIED PAPER AUDIT TRAIL"));
                 assert!(html.contains("SAMPLE, ALEX"));
                 assert!(html.contains("ABSTENTION"));
+                assert!(html.contains("NO VOTE"));
+                assert!(html.contains("NULL BALLOT"));
                 assert!(!html.to_lowercase().contains("tracker"));
             } else {
                 assert!(html.contains("EMS-OV Configuration Report"));
