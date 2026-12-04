@@ -31,7 +31,7 @@ const SETTINGS: &[&str] = &[
 ];
 
 fn catalog() -> Result<Value, String> {
-    serde_json::from_str(crate::CATALOG).map_err(|e| e.to_string())
+    crate::lookup_catalog()
 }
 fn report<'a>(catalog: &'a Value, input: &Value) -> Result<&'a Value, String> {
     catalog["reports"]
