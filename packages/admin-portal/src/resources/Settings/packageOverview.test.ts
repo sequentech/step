@@ -58,6 +58,8 @@ describe("sectionBadge reads only the recorded section state", () => {
         ["blocked", {}, false, "blocked"],
         ["missing", {}, false, "missing"],
         ["not-included", {}, false, "notInPackage"],
+        // Carried by the package and intentionally not imported: never "not in package".
+        ["skipped", {}, false, "skipped"],
         ["failed", {}, false, "failed"],
         ["unknown", {}, false, "notConfirmed"],
         ["submitting", {}, true, "applying"],
@@ -376,6 +378,43 @@ describe("readRecovery: continuing the same signed import", () => {
             // No document is assumed retained: the same file is chosen again.
             documentId: null,
         })
+    })
+
+    it("continues with the run's own selection and never counts a skipped section as left", () => {
+        const {application} = partialApply()
+        const sections = application.sections.map((section) =>
+            section.section === "trustees" ? {...section, status: {state: "skipped"}} : section
+        )
+        const selection = [
+            "tenant-configuration",
+            "tenant-settings",
+            "role-permissions",
+            "admin-accounts",
+            "messaging-accounts",
+            "election-event",
+            "census",
+        ]
+        expect(
+            readRecovery(
+                [row({application: {...application, sections, selection}})],
+                "t1",
+                legacy,
+                null
+            )
+        ).toMatchObject({
+            kind: "recoverable",
+            remaining: ["election-event"],
+            importSections: selection.filter((name) => name !== "census"),
+        })
+        // A selection this portal cannot read is never widened to everything.
+        expect(
+            readRecovery(
+                [row({application: {...application, sections, selection: ["trustee"]}})],
+                "t1",
+                legacy,
+                null
+            )
+        ).toMatchObject({kind: "blocked", reason: "requirementsUnknown"})
     })
 
     it("includes the latest failed section even if an earlier run applied it", () => {

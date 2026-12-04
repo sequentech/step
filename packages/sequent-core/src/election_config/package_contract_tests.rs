@@ -161,6 +161,34 @@ fn unknown_members_are_shown_not_dropped_or_applied() {
     assert!(coverage.members.iter().all(|m| m.path != "inner.json"));
 }
 
+/// The delivery project plan is a signed root record. It configures no
+/// section (no election event, no scheduled event), so it neither satisfies
+/// nor fails a requirement, and it is never applied — until a Projects
+/// consumer exists, which would add its own disposition.
+#[test]
+fn the_project_tasks_member_is_record_only_at_the_root_and_unknown_elsewhere() {
+    let member = crate::election_config::project_tasks::MEMBER;
+    assert_eq!(member, "projects_tasks.json");
+    assert_eq!(root_disposition(member), Disposition::RecordOnly);
+    assert_eq!(
+        nested_disposition(IMPORTABLE_MEMBER, member),
+        Disposition::Unknown
+    );
+    assert_eq!(
+        nested_disposition(ADMIN_PORTAL_MEMBER, member),
+        Disposition::Unknown
+    );
+
+    let without =
+        coverage(&complete_delivery(), &sections(&Section::APPLY_ORDER));
+    let mut delivery = complete_delivery();
+    delivery.push(leaf(member));
+    let with = coverage(&delivery, &sections(&Section::APPLY_ORDER));
+    assert_eq!(disposition_of(&with, member), Disposition::RecordOnly);
+    assert_eq!(with.sections, without.sections);
+    assert_eq!(with.census, without.census);
+}
+
 #[test]
 fn a_realm_patch_is_never_mistaken_for_tenant_settings() {
     // `keycloak_admin_realm_patch.json` shares a prefix with the importer's

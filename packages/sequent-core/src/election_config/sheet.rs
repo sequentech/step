@@ -102,6 +102,7 @@ pub const KNOWN_SHEETS: &[&str] = &[
     super::signing_sheet::SHEET_SIGNING_CHECKS,
     super::signing_sheet::SHEET_APPROVAL_MATRIX,
     super::signing_sheet::SHEET_SIGNING_NOTICES,
+    super::project_tasks::SHEET_PROJECT_TASKS,
 ];
 
 /// Columns whose cells hold `||`-separated lists, for one sheet.
@@ -385,6 +386,16 @@ impl Sheet {
 
         let (headers, continues) = read_headers(&name, header_cells)?;
         let multi_value = multi_value_columns(&key);
+        let project_text = key == super::project_tasks::SHEET_PROJECT_TASKS;
+        if project_text && continues.iter().any(Option::is_some) {
+            let origin = Origin::sheet(&name);
+            return Err(Problem::error(
+                Code::InvalidValue,
+                origin.to_string(),
+                "ProjectTasks does not support continuation columns",
+            )
+            .at(&origin));
+        }
 
         // A historical portrait may continue across adjacent image_data_url+
         // columns. Each physical Excel cell, including a hand-written XLSX,
@@ -408,6 +419,48 @@ impl Sheet {
         for (offset, cells) in grid.iter().skip(1).enumerate() {
             // +1 for the header row, +1 because spreadsheets count from one.
             let number = offset + 2;
+            // A planning task's identifiers and timestamps are author-supplied
+            // text. The general workbook coercion would trim a title, collapse
+            // a numeric-looking id, or invent UTC for a native Excel date.
+            if project_text {
+                for (index, cell) in cells.iter().enumerate() {
+                    let header =
+                        headers.get(index).filter(|header| !header.is_empty());
+                    let Some(header) = header else {
+                        if !matches!(cell, Cell::Blank)
+                            && !matches!(cell, Cell::Text(text) if text.is_empty())
+                        {
+                            let origin = Origin {
+                                sheet: name.clone(),
+                                row: number,
+                                column: None,
+                            };
+                            return Err(Problem::error(
+                                Code::InvalidValue,
+                                origin.to_string(),
+                                format!("ProjectTasks contains data without a header in column {}", index + 1),
+                            )
+                            .at(&origin)
+                            .id("project-tasks.unheaded-data"));
+                        }
+                        continue;
+                    };
+                    if !matches!(cell, Cell::Text(_) | Cell::Blank) {
+                        let origin = Origin {
+                            sheet: name.clone(),
+                            row: number,
+                            column: Some(header.clone()),
+                        };
+                        return Err(Problem::error(
+                            Code::InvalidValue,
+                            origin.to_string(),
+                            "ProjectTasks values must be text; write dates as ISO timestamps with offsets",
+                        )
+                        .at(&origin)
+                        .id("project-tasks.text-required"));
+                    }
+                }
+            }
             let mut joined_photo_bytes = 0usize;
             for &i in &photo_columns {
                 if let Some(Cell::Text(s)) = cells.get(i) {
@@ -441,6 +494,7 @@ impl Sheet {
                 &continues,
                 cells,
                 multi_value,
+                project_text,
             ) {
                 rows.push(row);
             }
@@ -547,6 +601,7 @@ fn read_row(
     continues: &[Option<usize>],
     cells: &[Cell],
     multi_value: &[&str],
+    project_text: bool,
 ) -> Option<Row> {
     let mut values: Vec<(String, Value)> = Vec::new();
 
@@ -575,9 +630,15 @@ fn read_row(
         if header.is_empty() || cell.is_blank() {
             continue;
         }
-        if let Some(value) =
+        let value = if project_text {
+            match cell {
+                Cell::Text(text) => Some(Value::String(text.clone())),
+                _ => None,
+            }
+        } else {
             coerce_cell(cell, multi_value.contains(&header.as_str()))
-        {
+        };
+        if let Some(value) = value {
             values.push((header.clone(), value));
         }
     }

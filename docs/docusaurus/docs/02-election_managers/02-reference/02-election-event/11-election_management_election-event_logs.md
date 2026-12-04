@@ -52,9 +52,14 @@ minute, in the chosen timezone. **Add filter** offers **User Id**, **Username**,
 Timestamp from** and **to**, **Statement kind**, **Event Type** (`USER` or `SYSTEM`), **Log Type**
 (`INFO` or `ERROR`) and, for the messages sent to voters, **Channel** and **Status**.
 
-**Statement kind** lists each kind by name. The list prints the raw kind, so a signed approval is
-listed as **Approval signed (SigningRequestSigned)** and can be found under either. The filter
-matches the raw kind.
+**Statement kind** lists each kind by name, in alphabetical order. The filter matches the raw kind
+that the list prints.
+
+To find signed approvals, select **Add filter** > **Statement kind**, open the **Statement kind**
+list and choose **Signing request signed (SigningRequestSigned)**. It sits with the other signing
+request kinds, such as **Signing request created**. The option shows both its name and the raw kind
+the list prints, so you can find it by either. The list then shows only the event's
+`SigningRequestSigned` entries.
 
 ### The entry popup
 

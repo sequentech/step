@@ -86,10 +86,12 @@ fn the_schedule_and_election_names_are_read_as_the_importer_finds_them() {
 
 #[test]
 fn a_missing_ambiguous_or_unreadable_schedule_is_refused() {
-    let missing = refusal(from_event(&[member(
-        "export_election_event-e1.json",
-        event_document(),
-    )]));
+    // Absence (an older signed package) is reported apart from a present
+    // member that cannot be read: the caller decides skip or refusal.
+    let missing = match from_event(&[member("export_election_event-e1.json", event_document())]) {
+        Err(PackageScheduleError::Absent(message)) => message,
+        other => panic!("expected an absence, got {other:?}"),
+    };
     assert!(missing.contains("no scheduled-events file"), "{missing}");
 
     let mut two = event(HEADER);

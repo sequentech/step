@@ -58,6 +58,12 @@ pub enum PackageScheduleError {
     /// carries no readable schedule. The message is for the operator.
     #[error("{0}")]
     Refused(String),
+    /// The verified event carries no scheduled-events member at all (an
+    /// older signed package). Distinct from a present member that is not
+    /// UTF-8, ambiguous or malformed, which is `Refused`: an optional import
+    /// reports this as a skip, a caller that needs a schedule refuses it.
+    #[error("{0}")]
+    Absent(String),
     /// Storage or the database failed; details are logged, never returned.
     #[error("the configuration package could not be read")]
     Unavailable(#[source] anyhow::Error),
@@ -82,12 +88,17 @@ pub fn schedule_from_event_zip(
         .iter()
         .filter(|member| member.name.contains(prefix))
         .collect();
-    // Architect always writes the member, with its header even when there is
-    // no scheduled event, so a missing one is a malformed package rather than
-    // an empty schedule.
+    // Current Architect always writes the member, with its header even when
+    // there is no scheduled event; older signed packages have none. A
+    // missing member is reported as such (the caller decides whether that
+    // is a skip or a refusal); two, or a non-CSV one, is malformed.
     let schedule = match schedules.as_slice() {
         [one] if one.name.ends_with(".csv") => one,
-        [] => return Err(refused("The package's event has no scheduled-events file")),
+        [] => {
+            return Err(PackageScheduleError::Absent(
+                "The package's event has no scheduled-events file".into(),
+            ))
+        }
         _ => {
             return Err(refused(format!(
             "The package's event has {} scheduled-events files ({}); exactly one CSV is expected",

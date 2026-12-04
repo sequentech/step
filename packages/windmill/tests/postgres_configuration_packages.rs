@@ -1080,9 +1080,15 @@ async fn an_init_report_drawn_with_a_design_signed_as_a_json_cell_is_stamped() {
         ])
         .unwrap();
     let templates = package_templates::read(&writer.into_inner().unwrap()).unwrap();
-    apply(&tx, &Uuid::parse_str(&tenant).unwrap(), &templates, &[], None)
-        .await
-        .unwrap();
+    apply(
+        &tx,
+        &Uuid::parse_str(&tenant).unwrap(),
+        &templates,
+        &[],
+        None,
+    )
+    .await
+    .unwrap();
     let document: String = tx
         .query_one(
             "SELECT template->>'document' FROM sequent_backend.template
@@ -1234,7 +1240,9 @@ async fn a_template_edited_after_the_package_passes_under_a_signed_approval() {
     let templates = package_templates::read(&writer.into_inner().unwrap()).unwrap();
     let tenant_uuid = Uuid::parse_str(&tenant).unwrap();
     let event_uuid = Uuid::parse_str(&event).unwrap();
-    apply(&tx, &tenant_uuid, &templates, &[], None).await.unwrap();
+    apply(&tx, &tenant_uuid, &templates, &[], None)
+        .await
+        .unwrap();
 
     let edit = |document: &'static str| {
         let tx = &tx;
@@ -1548,6 +1556,11 @@ async fn managed_section_readmits_its_sealed_package_but_stops_after_replay_or_r
                 demo_login: None,
                 package_messaging: None,
                 verified: Some(Arc::new(*verified)),
+                projects: Default::default(),
+                projects_operator: None,
+                projects_timezone: None,
+                projects_confirmed: None,
+                selection: None,
             },
             event_imported_by_this_run: AtomicBool::new(false),
         };
@@ -2091,4 +2104,328 @@ async fn a_planned_schedule_is_bound_to_verified_bytes_and_the_tenant_chain() {
         Err(PackageScheduleError::Refused(_))
     ));
     tx.rollback().await.unwrap();
+}
+
+async fn projects_fixture_snapshot(
+    client: &deadpool_postgres::Client,
+    tenant: Uuid,
+) -> serde_json::Value {
+    client
+        .query_one(
+            "SELECT jsonb_build_array(
+                ARRAY(SELECT to_jsonb(t) FROM sequent_backend.plugin_tenant t
+                      WHERE tenant_id=$1 AND plugin_id='projects' ORDER BY plugin_id),
+                ARRAY(SELECT to_jsonb(r) FROM sequent_backend.plugin_record r
+                      WHERE tenant_id=$1 AND plugin_id='projects' ORDER BY id),
+                ARRAY(SELECT to_jsonb(e) FROM sequent_backend.plugin_record_event e
+                      WHERE tenant_id=$1 AND plugin_id='projects' ORDER BY id))",
+            &[&tenant],
+        )
+        .await
+        .unwrap()
+        .get(0)
+}
+
+#[tokio::test]
+async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
+    use windmill::services::import::configuration_package_projects::{
+        apply_in, availability, preview_in, registry, Availability, ConfirmedProjects,
+        ProjectsOperator, ProjectsStatus,
+    };
+
+    // Private migrated database. Commit actual plugin writes; a rolled-back
+    // preview must leave nothing visible to another database transaction.
+    let mut client = schema::isolated_pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let owner = tenant(&tx, "required").await;
+    let other = tenant(&tx, "required").await;
+    let owner_id = Uuid::parse_str(&owner).unwrap();
+    let other_id = Uuid::parse_str(&other).unwrap();
+    let header = "id,tenant_id,election_event_id,created_at,stopped_at,archived_at,labels,annotations,event_processor,cron_config,event_payload,task_id\n";
+    let row = |id, processor, at| {
+        let quoted =
+            |value: serde_json::Value| format!("\"{}\"", value.to_string().replace('"', "\"\""));
+        format!(
+            "{},null,null,null,null,null,null,null,{},{},null,null\n",
+            quoted(json!(id)),
+            quoted(json!(processor)),
+            quoted(json!({"cron": null, "scheduled_date": at, "timezone": "Asia/Manila"})),
+        )
+    };
+    let csv = format!(
+        "{header}{}{}",
+        row("begin", "START_VOTING_PERIOD", "2028-04-10T08:00:00+08:00"),
+        row("end", "END_VOTING_PERIOD", "2028-05-09T18:00:00+08:00")
+    );
+    let delivery = scheduled_package(1, &csv);
+    let (_, verified) = admit_document(&tx, &owner, file_of(&delivery))
+        .await
+        .unwrap();
+    let verified = verified.expect("the test delivery must be signed and admitted");
+    let schedule = verified_schedule(&tx, &owner, &delivery).await.unwrap();
+    // The signed schedule names its zone (Asia/Manila): no operator choice.
+    let Availability::Ready(input) = availability(Some(&verified), true, None) else {
+        panic!("the verified delivery must offer a Projects schedule");
+    };
+    assert_eq!(input["schedule"], json!(csv));
+    let source = json!({"key": "ov-2028", "revision": 1, "sha256": schedule.manifest_sha256});
+    assert_eq!(input["source"], source);
+    tx.commit().await.unwrap();
+
+    let operator = ProjectsOperator {
+        tenant_id: owner.clone(),
+        user_id: "fixture-admin".into(),
+        username: "fixture.admin".into(),
+        roles: [
+            "admin-user",
+            "tenant-write",
+            "projects-read",
+            "projects-write",
+            "projects-manage",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    };
+    let identity = operator.identity(&owner).unwrap();
+    assert!(operator.identity(&other).is_err());
+    let registry = registry().unwrap();
+    let empty = json!([[], [], []]);
+
+    let mut unauthorized = operator.clone();
+    unauthorized.tenant_id = other.clone();
+    unauthorized.roles.retain(|role| role != "projects-manage");
+    let tx = client.transaction().await.unwrap();
+    let (status, _) = preview_in(
+        &tx,
+        &registry,
+        &unauthorized.identity(&other).unwrap(),
+        input.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(status, ProjectsStatus::Blocked { .. }));
+    tx.rollback().await.unwrap();
+    assert_eq!(projects_fixture_snapshot(&client, other_id).await, empty);
+
+    let tx = client.transaction().await.unwrap();
+    let (status, _) = preview_in(&tx, &registry, &identity, input.clone())
+        .await
+        .unwrap();
+    let ProjectsStatus::Previewed { preview } = status else {
+        panic!("expected a Projects preview, got {status:?}");
+    };
+    assert!(preview.enables_plugin());
+    assert_eq!(preview.counts["create"], json!(1));
+    assert_eq!(preview.source, source);
+    tx.rollback().await.unwrap();
+    assert_eq!(projects_fixture_snapshot(&client, owner_id).await, empty);
+    assert_eq!(projects_fixture_snapshot(&client, other_id).await, empty);
+
+    // The Apply is bound to the lifecycle its Preview saw (never enabled,
+    // version 0); the tenant has no row yet, and the import locks it anyway.
+    let confirmed = ConfirmedProjects::Planned(preview.plugin());
+    let tx = client.transaction().await.unwrap();
+    let status = apply_in(&tx, &registry, &identity, input.clone(), &confirmed)
+        .await
+        .unwrap();
+    let ProjectsStatus::Applied { result } = status else {
+        panic!("expected a Projects import, got {status:?}");
+    };
+    assert!(result.enabled_plugin);
+    assert_eq!(result.project_id, preview.project_id);
+    assert_eq!(result.source, source);
+    assert_eq!(result.counts["create"], json!(1));
+    tx.commit().await.unwrap();
+
+    // Make an operator edit through the normal Projects API and compare full
+    // row snapshots (including versions and history) across the retry.
+    let project_id = Uuid::parse_str(&result.project_id).unwrap();
+    let row = client
+        .query_one(
+            "SELECT id, version, data FROM sequent_backend.plugin_record
+             WHERE tenant_id=$1 AND plugin_id='projects' AND kind='task' AND parent_id=$2",
+            &[&owner_id, &project_id],
+        )
+        .await
+        .unwrap();
+    let task_id: Uuid = row.get(0);
+    let version: i32 = row.get(1);
+    let mut task: serde_json::Value = row.get(2);
+    task["status"] = json!("in_progress");
+    task["notes"] = json!("Operator booked the venue");
+    task.as_object_mut().unwrap().remove("source");
+    let tx = client.transaction().await.unwrap();
+    registry
+        .execute(
+            &tx,
+            &identity,
+            "projects",
+            "save-task",
+            json!({"project_id": project_id, "id": task_id, "expected_version": version, "task": task}),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let before = projects_fixture_snapshot(&client, owner_id).await;
+    assert!(before[1]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["data"]["notes"] == "Operator booked the venue"));
+
+    // A redelivery bound to the same, now stale, Preview (the import turned
+    // the plugin on since): the plan already matches, so nothing is written
+    // and the plugin's state is not judged or changed.
+    let tx = client.transaction().await.unwrap();
+    let status = apply_in(&tx, &registry, &identity, input.clone(), &confirmed)
+        .await
+        .unwrap();
+    let ProjectsStatus::Unchanged { preview } = status else {
+        panic!("expected the unchanged Projects receipt, got {status:?}");
+    };
+    assert!(preview.identical);
+    assert_eq!(preview.project_id, result.project_id);
+    assert_eq!(preview.source, source);
+    tx.rollback().await.unwrap();
+    assert_eq!(projects_fixture_snapshot(&client, owner_id).await, before);
+    assert_eq!(projects_fixture_snapshot(&client, other_id).await, empty);
+}
+
+/// The Projects lifecycle is locked even before its row exists, and shared
+/// with the host's explicit enable/disable: an explicit change waits for the
+/// import's transaction, and an Apply whose Preview saw another lifecycle
+/// never re-enables the plugin.
+#[tokio::test]
+async fn the_projects_lifecycle_lock_covers_an_absent_row_and_a_later_disable() {
+    use windmill::services::import::configuration_package_projects::{
+        apply_in, availability, lock_plugin, registry, Availability, ConfirmedProjects,
+        PluginSnapshot, ProjectsOperator, ProjectsStatus,
+    };
+    let data_version = sequent_plugin_projects::application::MANIFEST.data_version;
+    let pool = schema::isolated_pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let owner = tenant(&tx, "required").await;
+    let owner_id = Uuid::parse_str(&owner).unwrap();
+    // A real signed schedule (one zone), so the Apply reaches its lifecycle
+    // check rather than stopping at an unplannable input.
+    let header = "id,tenant_id,election_event_id,created_at,stopped_at,archived_at,labels,annotations,event_processor,cron_config,event_payload,task_id\n";
+    let quoted =
+        |value: serde_json::Value| format!("\"{}\"", value.to_string().replace('"', "\"\""));
+    let csv = format!(
+        "{header}{},null,null,null,null,null,null,null,{},{},null,null\n",
+        quoted(json!("begin")),
+        quoted(json!("START_VOTING_PERIOD")),
+        quoted(
+            json!({"cron": null, "scheduled_date": "2028-04-10T08:00:00+08:00", "timezone": "Asia/Manila"})
+        ),
+    );
+    let delivery = scheduled_package(1, &csv);
+    let (_, verified) = admit_document(&tx, &owner, file_of(&delivery))
+        .await
+        .unwrap();
+    let verified = verified.expect("the test delivery must be signed and admitted");
+    let Availability::Ready(input) = availability(Some(&verified), true, None) else {
+        panic!("the verified delivery must offer a Projects schedule");
+    };
+    tx.commit().await.unwrap();
+    let identity = ProjectsOperator {
+        tenant_id: owner.clone(),
+        user_id: "fixture-admin".into(),
+        username: "fixture.admin".into(),
+        roles: [
+            "admin-user",
+            "tenant-write",
+            "projects-read",
+            "projects-write",
+            "projects-manage",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    }
+    .identity(&owner)
+    .unwrap();
+
+    // No row: the lock still holds a key another transaction must wait on.
+    let tx = client.transaction().await.unwrap();
+    let locked = lock_plugin(&tx, &identity).await.unwrap();
+    assert_eq!(
+        locked,
+        PluginSnapshot {
+            enabled: false,
+            version: 0
+        }
+    );
+    let mut other = pool.get().await.unwrap();
+    let other_tx = other.transaction().await.unwrap();
+    other_tx
+        .execute("SET LOCAL lock_timeout = '200ms'", &[])
+        .await
+        .unwrap();
+    // What the host's set_state does first: it cannot get past the import.
+    assert!(other_tx
+        .execute(
+            "INSERT INTO sequent_backend.plugin_tenant (tenant_id, plugin_id, data_version, updated_by) \
+             VALUES ($1, 'projects', $2, 'someone') ON CONFLICT DO NOTHING",
+            &[&owner_id, &data_version],
+        )
+        .await
+        .is_err());
+    other_tx.rollback().await.ok();
+    // Rolled back with the import's transaction: absence is restored.
+    tx.rollback().await.unwrap();
+    assert!(client
+        .query_opt(
+            "SELECT 1 FROM sequent_backend.plugin_tenant WHERE tenant_id=$1 AND plugin_id='projects'",
+            &[&owner_id],
+        )
+        .await
+        .unwrap()
+        .is_none());
+
+    // Enabled then explicitly disabled after the Preview: the Apply bound to
+    // the never-used lifecycle is refused and nothing is turned back on.
+    client
+        .execute(
+            "INSERT INTO sequent_backend.plugin_tenant (tenant_id, plugin_id, state, data_version, version, updated_by) \
+             VALUES ($1, 'projects', 'disabled', $2, 2, 'someone')",
+            &[&owner_id, &data_version],
+        )
+        .await
+        .unwrap();
+    let tx = client.transaction().await.unwrap();
+    let status = apply_in(
+        &tx,
+        &registry().unwrap(),
+        &identity,
+        input,
+        &ConfirmedProjects::Planned(PluginSnapshot {
+            enabled: false,
+            version: 0,
+        }),
+    )
+    .await
+    .unwrap();
+    tx.rollback().await.unwrap();
+    let ProjectsStatus::Blocked { errors } = &status else {
+        panic!("expected the lifecycle refusal, got {status:?}");
+    };
+    assert!(errors[0].contains("turned on or off"), "{errors:?}");
+    assert!(client
+        .query_opt(
+            "SELECT 1 FROM sequent_backend.plugin_record WHERE tenant_id=$1 AND plugin_id='projects'",
+            &[&owner_id],
+        )
+        .await
+        .unwrap()
+        .is_none());
+    let state: String = client
+        .query_one(
+            "SELECT state FROM sequent_backend.plugin_tenant WHERE tenant_id=$1 AND plugin_id='projects'",
+            &[&owner_id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(state, "disabled");
 }
