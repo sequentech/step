@@ -210,6 +210,133 @@ fn qr_content_lists_selected_names_and_distinguishes_abstention() {
     assert_eq!(qr_encode_choices(&vec![], "Receipt"), "Receipt:ABSTENTION");
 }
 
+/// Two contests whose names sort against their ballot positions: "Zeta
+/// Council" is first on the ballot, "Alpha Board" second, and the ballot
+/// data lists them the other way round.
+fn two_contest_election() -> (Vec<Contest>, InputElectionConfig, DecodedBallotChoices) {
+    let positioned = |n: u128, name: &str, position: i64, candidate_id: &str| {
+        let mut contest = Contest {
+            id: Uuid::from_u128(n).to_string(),
+            name: Some(name.into()),
+            max_votes: 1,
+            candidates: vec![candidate(candidate_id, &candidate_id.to_uppercase())],
+            ..Default::default()
+        };
+        let mut presentation = contest.presentation.clone().unwrap_or_default();
+        presentation.sort_order = Some(position);
+        contest.presentation = Some(presentation);
+        contest
+    };
+    let alpha = positioned(1, "Alpha Board", 2, "ann");
+    let zeta = positioned(3, "Zeta Council", 1, "zoe");
+    let mut election = election();
+    election.annotations = HashMap::from([("miru:precinct-code".into(), "P1".into())]);
+    election.contest_list = [&alpha, &zeta]
+        .iter()
+        .map(|contest| InputContestConfig {
+            id: Uuid::parse_str(&contest.id).unwrap(),
+            election_id: election.id,
+            contest: (*contest).clone(),
+            area_list: vec![],
+            path: PathBuf::new(),
+        })
+        .collect();
+    let marked = DecodedBallotChoices {
+        is_explicit_invalid: false,
+        is_blank_ballot: false,
+        serial_number: Some("000000001".into()),
+        choices: [(&alpha, "ann"), (&zeta, "zoe")]
+            .iter()
+            .map(|(contest, id)| DecodedContestChoices {
+                contest_id: contest.id.clone(),
+                is_explicit_invalid: false,
+                choices: vec![DecodedContestChoice((*id).into())],
+                invalid_errors: vec![],
+                invalid_alerts: vec![],
+            })
+            .collect(),
+    };
+    (vec![alpha, zeta], election, marked)
+}
+
+#[test]
+fn each_contest_carries_its_own_signature_in_ballot_order() {
+    let (contests, election, marked) = two_contest_election();
+    let ballots = convert_ballots(&election, vec![marked]).unwrap();
+    let mut config = PipeConfigBallotImages::mcballot();
+    config.enable_pdfs = false;
+    config.extra_data = json!({"title":"Receipt"});
+    config.acm_key = Some(sequent_core::signatures::ecies_encrypt::EciesKeyPair {
+        private_key_pem: "test key".into(),
+        public_key_pem: "test key".into(),
+    });
+    config.template = "{{#each data.ballot_data}}{{encoded_vote}}\n\
+        {{#each contest_choices}}{{contest.name}}|{{page_number}}|{{sign_data}}|{{digital_signature}}\n\
+        {{/each}}{{/each}}"
+        .into();
+    config.system_template = "{{{rendered_user_template}}}".into();
+    // Signs each request's own data, so a signature tells whose it is.
+    let signer = |_: &sequent_core::signatures::ecies_encrypt::EciesKeyPair,
+                  requests: &[SignRequest]| {
+        Ok(requests
+            .iter()
+            .map(|request| (request.id.clone(), format!("sig({})", request.data)))
+            .collect::<HashMap<String, String>>())
+    };
+    let (_, html) = image_pipe()
+        .print_ballot_images_signed_by(&ballots, &contests, &election, &config, "North", signer)
+        .unwrap();
+    let html = String::from_utf8(html).unwrap();
+    let lines: Vec<&str> = html.lines().collect();
+
+    // The QR lists the contests in ballot order, not Z to A nor as stored.
+    assert_eq!(lines[0], "Receipt:Zeta Council:ZOE:Alpha Board:ANN");
+    // Pages follow the ballot, and every contest's signature is over its
+    // own sign data, which names its own page.
+    let rows: Vec<Vec<&str>> = lines[1..3].iter().map(|line| line.split('|').collect()).collect();
+    assert_eq!(rows[0][0], "Zeta Council");
+    assert_eq!(rows[1][0], "Alpha Board");
+    for (row, page) in rows.iter().zip(["1", "2"]) {
+        assert_eq!(row[1], page);
+        assert!(row[2].ends_with(&format!(":{page}")), "{}", row[2]);
+        assert_eq!(row[3], format!("sig({})", row[2]));
+    }
+}
+
+#[test]
+fn contests_without_a_position_follow_the_positioned_ones_by_name() {
+    let (mut contests, _, _) = two_contest_election();
+    contests.push(Contest {
+        id: Uuid::from_u128(4).to_string(),
+        name: Some("Beta Panel".into()),
+        ..Default::default()
+    });
+    contests.push(Contest {
+        id: Uuid::from_u128(5).to_string(),
+        name: Some("Aster Panel".into()),
+        ..Default::default()
+    });
+    let map: HashMap<String, Contest> =
+        contests.iter().map(|c| (c.id.clone(), c.clone())).collect();
+    let choices: Vec<DecodedVoteContest> = contests
+        .iter()
+        .map(|contest| DecodedVoteContest {
+            contest_id: contest.id.clone(),
+            is_explicit_invalid: false,
+            is_decline_to_vote: false,
+            is_blank_ballot: false,
+            invalid_errors: vec![],
+            invalid_alerts: vec![],
+            choices: vec![],
+        })
+        .collect();
+    let names: Vec<String> = contests_in_ballot_order(&choices, &map)
+        .iter()
+        .map(|choice| map[&choice.contest_id].name.clone().unwrap())
+        .collect();
+    assert_eq!(names, ["Zeta Council", "Alpha Board", "Aster Panel", "Beta Panel"]);
+}
+
 #[test]
 fn html_receipts_escape_names_and_can_disable_pdf_rendering() {
     let mut contest = contest();
