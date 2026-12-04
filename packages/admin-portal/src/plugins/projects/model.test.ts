@@ -4,12 +4,15 @@ import {
     LocalTimeError,
     TaskKind,
     TaskStatus,
+    adjustTask,
+    clampDays,
     duration,
     formatDate,
     fromLocalInput,
     isDirty,
     moveTask,
     newTask,
+    nextOrder,
     taskErrors,
     toLocalInput,
 } from "./model"
@@ -105,6 +108,78 @@ test("resizing cannot invert a task; milestones move without an end", () => {
     expect(
         moveTask({...task, type: TaskKind.Milestone, end: null}, 1, false, "Asia/Manila").end
     ).toBeNull()
+})
+
+test("resizing the start keeps the end and the rest of the task", () => {
+    const earlier = adjustTask({...task, title: "Unsaved"}, "start", -2, "Asia/Manila")
+    expect(earlier.start).toBe("2026-10-15T08:00:00+08:00")
+    expect(earlier.end).toBe(task.end)
+    expect(earlier.title).toBe("Unsaved")
+    expect(earlier.notes).toBe("keep me")
+    const later = adjustTask({...task, end: "2026-10-20T08:00:00+08:00"}, "start", 2, "Asia/Manila")
+    expect(later.start).toBe("2026-10-19T08:00:00+08:00")
+})
+
+test("a resize is clamped toward zero at the minimum span, from either end", () => {
+    const threeDays = {...task, end: "2026-10-20T08:00:00+08:00"}
+    // Three days long: the start can move two days later, never three or more.
+    expect(clampDays(threeDays, "start", 5)).toBe(2)
+    expect(adjustTask(threeDays, "start", 5, "Asia/Manila").start).toBe("2026-10-19T08:00:00+08:00")
+    expect(clampDays(threeDays, "end", -5)).toBe(-2)
+    expect(adjustTask(threeDays, "end", -5, "Asia/Manila").end).toBe("2026-10-18T08:00:00+08:00")
+    // Growing is never clamped, nor is moving.
+    expect(clampDays(threeDays, "start", -5)).toBe(-5)
+    expect(clampDays(threeDays, "move", 40)).toBe(40)
+    // A one-day task cannot shrink by a whole day from either end.
+    expect(clampDays(task, "start", 1)).toBe(0)
+    expect(clampDays(task, "end", -1)).toBe(0)
+    // A 25-hour task can lose one day and keep an hour.
+    const long = {...task, end: "2026-10-18T09:00:00+08:00"}
+    expect(adjustTask(long, "end", -1, "Asia/Manila").end).toBe("2026-10-17T09:00:00+08:00")
+})
+
+test("a no-op adjustment returns the same task object", () => {
+    expect(adjustTask(task, "move", 0, "Asia/Manila")).toBe(task)
+    expect(adjustTask(task, "start", 1, "Asia/Manila")).toBe(task)
+    expect(adjustTask(task, "end", -3, "Asia/Manila")).toBe(task)
+    const broken = {...task, start: "2026-10-17T08:00"}
+    expect(adjustTask(broken, "move", 1, "Asia/Manila")).toBe(broken)
+})
+
+test("milestones only move, whichever edge is asked for", () => {
+    const milestone = {...task, type: TaskKind.Milestone, end: null}
+    for (const edge of ["start", "end", "move"] as const) {
+        const moved = adjustTask(milestone, edge, 1, "Asia/Manila")
+        expect(moved.start).toBe("2026-10-18T08:00:00+08:00")
+        expect(moved.end).toBeNull()
+    }
+    expect(clampDays(milestone, "end", -9)).toBe(-9)
+})
+
+test("resizing across a daylight-saving change is 24 elapsed hours per day", () => {
+    const madrid = {...task, start: "2026-10-23T12:00:00+02:00", end: "2026-10-26T12:00:00+01:00"}
+    expect(adjustTask(madrid, "start", 2, "Europe/Madrid").start).toBe("2026-10-25T11:00:00+01:00")
+    expect(adjustTask(madrid, "end", -2, "Europe/Madrid").end).toBe("2026-10-24T13:00:00+02:00")
+})
+
+test("a blank draft title does not stop its dates from moving", () => {
+    const blank = {...task, title: ""}
+    expect(adjustTask(blank, "move", 1, "Asia/Manila").start).toBe("2026-10-18T08:00:00+08:00")
+})
+
+test("new tasks and milestones go after every existing order", () => {
+    expect(nextOrder([])).toBe(0)
+    expect(nextOrder([{data: {...task, order: 10}}, {data: {...task, order: 30}}])).toBe(31)
+    expect(nextOrder([{data: {...task, order: 1000000}}])).toBe(1000000)
+    const milestone = newTask("Asia/Manila", 4, TaskKind.Milestone, "2026-10-17T08:00:00+08:00")
+    expect(milestone).toMatchObject({
+        type: TaskKind.Milestone,
+        start: "2026-10-17T08:00:00+08:00",
+        end: null,
+        order: 4,
+    })
+    expect(taskErrors({...milestone, title: "Go live"})).toEqual([])
+    expect(taskErrors({...newTask("Asia/Manila", 0), title: "Plan"})).toEqual([])
 })
 
 test("invalid dates, absent offsets and mismatched milestone ends are rejected", () => {
