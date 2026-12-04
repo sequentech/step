@@ -23,6 +23,21 @@ pub struct SystemData {
     pub file_qrcode_lib: String,
 }
 
+/// The execution annotation the template takes its title from.
+pub const REPORT_TITLE: &str = "report_title";
+
+/// Names the report with the template's `report_options.report_title`, e.g.
+/// "Election Return"; the template keeps its own title when unset.
+pub fn with_report_title(data: &mut TemplateData, report_title: Option<&str>) {
+    if let Some(title) = report_title
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+    {
+        data.execution_annotations
+            .insert(REPORT_TITLE.to_string(), title.to_string());
+    }
+}
+
 #[derive(Debug)]
 pub struct ElectoralResults {
     ids: ReportOrigins,
@@ -86,14 +101,22 @@ impl TemplateRenderer for ElectoralResults {
         keycloak_transaction: &Transaction<'_>,
     ) -> Result<Self::UserData> {
         // The data the tally rendered the report from (meta#15611).
-        tally_report_template_data(
+        let mut data = tally_report_template_data(
             hasura_transaction,
             &self.ids.tenant_id,
             &self.ids.election_event_id,
             self.ids.election_id.as_deref(),
             Self::TALLY_TYPE,
         )
-        .await
+        .await?;
+        let report_title = self
+            .user_tpl_and_extra_cfg_provider(hasura_transaction)
+            .await?
+            .1
+            .report_options
+            .report_title;
+        with_report_title(&mut data, report_title.as_deref());
+        Ok(data)
     }
 
     #[instrument(err, skip_all)]
@@ -176,5 +199,39 @@ mod tests {
             rendered,
             format!("today|tally-hash|{}|{}", get_app_version(), get_app_hash())
         );
+    }
+
+    fn titled(report_title: Option<&str>) -> String {
+        let template = include_str!(
+            "../../../../../.devcontainer/minio/public-assets/electoral_results_user.hbs"
+        );
+        let title_line = template
+            .lines()
+            .find(|line| line.contains("class=\"title\""))
+            .unwrap();
+        let mut data = template_data_from_tally_reports(vec![StoredTallyReport {
+            results_hash: Some("hash".into()),
+            json: r#"{"execution_annotations":{},"reports":[]}"#.into(),
+        }])
+        .unwrap();
+        with_report_title(&mut data, report_title);
+        let mut map = data.to_map().unwrap();
+        map.insert(
+            "reports".into(),
+            serde_json::json!([{"election_name": "Overseas 2028"}]),
+        );
+        render_template_text(title_line, map).unwrap()
+    }
+
+    #[test]
+    fn the_title_is_election_results_unless_the_report_names_another() {
+        assert!(titled(None).contains(r#"Election Results "Overseas 2028""#));
+        assert!(titled(Some("  ")).contains(r#"Election Results "Overseas 2028""#));
+        let titled = titled(Some("Election Return"));
+        assert!(
+            titled.contains(r#"Election Return "Overseas 2028""#),
+            "{titled}"
+        );
+        assert!(!titled.contains("Election Results"));
     }
 }
