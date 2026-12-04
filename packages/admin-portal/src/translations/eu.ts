@@ -4324,6 +4324,8 @@ const basqueTranslation: TranslationType = {
                 document: "Dokumentua",
                 pdfOptions: "PDF Aukerak",
                 reportOptions: "Txosten Aukerak",
+                activityLogsReportOptionsHint:
+                    'Jarduera-erregistroak: "country"-k herrialde bateko sarrerak soilik gordetzen ditu (bere izena edo eremuaren id-a) eta "account_kind"-ek "SBEI", "OFOV" edo "VOTER" sarrerak soilik. Utzi kanpoan txostenaren sarrera guztiak gordetzeko.',
                 name: "Txantiloi Izena",
                 alias: "Txantiloi Ezizena",
                 type: "Mota",
