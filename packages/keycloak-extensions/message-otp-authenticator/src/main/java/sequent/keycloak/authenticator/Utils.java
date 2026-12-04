@@ -4,8 +4,6 @@
 
 package sequent.keycloak.authenticator;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Maps;
@@ -132,7 +130,6 @@ public class Utils {
 
   public static final String ID_NUMBER = "ID_number";
   public static final String PHONE_NUMBER = "Phone_number";
-  public static final String USER_PROFILE_ATTRIBUTES = "user_profile_attributes";
   public static final String AUTHENTICATOR_CLASS_NAME = "authenticator_class_name";
 
   public static final String EVENT_TYPE_COMMUNICATIONS = "communications";
@@ -1222,34 +1219,14 @@ public class Utils {
   }
 
   public void buildEventDetails(AuthenticationFlowContext context, String className) {
-    AuthenticationSessionModel authSession = context.getAuthenticationSession();
     UserModel user = context.getUser();
-    List<UPAttribute> realmsAttributesList = getRealmUserProfileAttributes(context.getSession());
-    for (UPAttribute attribute : realmsAttributesList) {
-      String authNoteValue = authSession.getAuthNote(attribute.getName());
-      context.getEvent().detail(attribute.getName(), authNoteValue);
-    }
     if (user != null) {
-      context.getEvent().detail(USER_PROFILE_ATTRIBUTES, getUserAttributesString(user));
       context.getEvent().user(user.getId());
     } else {
       String userId = context.getAuthenticationSession().getAuthNote(USER_ID);
       context.getEvent().user(userId);
     }
     context.getEvent().detail(AUTHENTICATOR_CLASS_NAME, className);
-  }
-
-  public String getUserAttributesString(UserModel user) {
-    Map<String, List<String>> attributes = user.getAttributes();
-    ObjectMapper mapper = new ObjectMapper();
-    ObjectNode attributesJson = mapper.createObjectNode();
-
-    for (String attributeName : attributes.keySet()) {
-      String value = attributes.get(attributeName).get(0);
-      attributesJson.put(attributeName, value);
-    }
-
-    return attributesJson.toString();
   }
 
   public List<UPAttribute> getRealmUserProfileAttributes(KeycloakSession session) {
