@@ -3,8 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package sequent:notifier@0.1.0;
 
-/// What the notifier does for a plugin. A plugin has no network, file or
-/// database access; signing is the only capability it is given.
+/// What the notifier does for a plugin: signing is the only function of the
+/// notifier a plugin can call. A plugin can also read the clock and get
+/// random numbers through WASI, which the notifier provides. It has no
+/// network, file, environment or database access.
 interface signing {
     /// Signs `payload`, a JSON object, as a compact JWS (RFC 7515) with the
     /// active key configured for the plugin. The notifier sets `alg` and

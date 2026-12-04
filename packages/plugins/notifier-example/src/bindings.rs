@@ -684,8 +684,10 @@ pub mod sequent {
                 }
             }
         }
-        /// What the notifier does for a plugin. A plugin has no network, file or
-        /// database access; signing is the only capability it is given.
+        /// What the notifier does for a plugin: signing is the only function of the
+        /// notifier a plugin can call. A plugin can also read the clock and get
+        /// random numbers through WASI, which the notifier provides. It has no
+        /// network, file, environment or database access.
         #[allow(dead_code, async_fn_in_trait, unused_imports, clippy::all)]
         pub mod signing {
             #[used]
