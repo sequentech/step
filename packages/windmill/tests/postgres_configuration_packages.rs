@@ -39,7 +39,7 @@ use windmill::postgres::document::get_event_or_tenant_document_names;
 use windmill::postgres::reports::ReportType;
 use windmill::services::import::configuration_package::{admit_document, record};
 use windmill::services::import::configuration_package_schedule::{
-    verified_schedule, PackageSchedule, PackageScheduleError,
+    verified_schedule, PackageScheduleError,
 };
 use windmill::services::import::rejection::problems_of;
 use windmill::services::reports::report_variables::{
@@ -1791,7 +1791,7 @@ fn scheduled_package(revision: u64, schedule: &str) -> Vec<u8> {
     )
 }
 
-fn refused(result: Result<PackageSchedule, PackageScheduleError>) -> String {
+fn refused<T: std::fmt::Debug>(result: Result<T, PackageScheduleError>) -> String {
     match result {
         Err(PackageScheduleError::Refused(message)) => message,
         other => panic!("expected a refusal, got {other:?}"),
