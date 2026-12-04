@@ -1783,6 +1783,73 @@ pub async fn execute_tally_session_wrapped(
     .await
 }
 
+/// Before an unfinished initialization report reads ballots, finish the
+/// event's legitimately staged verified cast vote key (the opening path's
+/// checks, HSM self-test, signed pin and completion) in `transaction`.
+/// Any other tally, or an event without a verified job, is untouched, and
+/// no voting status changes. [`transactions_wrapper`] commits it before the
+/// tally's own transaction and its per-area reads start, so they see the
+/// published key; on an error nothing is committed.
+#[instrument(err, skip(transaction))]
+pub async fn complete_cast_vote_key_before_initialization(
+    transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+) -> AnyhowResult<()> {
+    use crate::postgres::tally_session::get_tally_session_by_id_if_exist;
+    use crate::services::cast_vote_seal::verified_publication::complete_before_initialization_report;
+    use crate::services::signing::actions::initialize::is_initialization;
+
+    // A session that isn't found is skipped by the tally itself, as before.
+    let Some(tally_session) = get_tally_session_by_id_if_exist(
+        transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    let initialization = tally_session
+        .tally_type
+        .as_deref()
+        .is_some_and(is_initialization);
+    if !initialization || tally_session.is_execution_completed {
+        return Ok(());
+    }
+    let election_event =
+        get_election_event_by_id(transaction, tenant_id, election_event_id).await?;
+    complete_before_initialization_report(transaction, &election_event).await
+}
+
+/// [`complete_cast_vote_key_before_initialization`] in a transaction of its
+/// own, committed only when it succeeds.
+async fn commit_cast_vote_key_before_initialization(
+    hasura_db_client: &mut DbClient,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+) -> AnyhowResult<()> {
+    let transaction = hasura_db_client
+        .transaction()
+        .await
+        .with_context(|| "Error acquiring hasura transaction")?;
+    // On an error the transaction is dropped, rolling back any completion.
+    complete_cast_vote_key_before_initialization(
+        &transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+    )
+    .await?;
+    transaction
+        .commit()
+        .await
+        .with_context(|| "Error committing the cast vote key publication")
+}
+
 /// Runs one execution of the tally session in a transaction of its own.
 /// On success it commits, then starts the held tally reports and stages the
 /// initialization log entries. On an error it rolls back and logs the error
@@ -1802,6 +1869,21 @@ pub async fn transactions_wrapper(
         .get()
         .await
         .with_context(|| "Error acquiring hasura connection pool")?;
+    if let Err(error) = commit_cast_vote_key_before_initialization(
+        &mut hasura_db_client,
+        &tenant_id,
+        &election_event_id,
+        &tally_session_id,
+    )
+    .await
+    {
+        drop(hasura_db_client);
+        let message = format!("{error:#}");
+        tracing::error!("Cast vote key not ready for the initialization report: {message}");
+        handle_tally_session_error(&message, &tenant_id, &election_event_id, &tally_session_id)
+            .await?;
+        return Err(error.into());
+    }
     let hasura_transaction = hasura_db_client
         .transaction()
         .await
