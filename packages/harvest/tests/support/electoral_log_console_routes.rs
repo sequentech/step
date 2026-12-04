@@ -318,6 +318,112 @@ fn the_console_asks_to_choose_an_election_the_labels_reach() {
     })
 }
 
+/// A Post's official election and its TEST twin, which carries the Post's
+/// own label (meta#15602), on one area: the shape of the event that rc.48
+/// refused event-wide (meta#15631).
+async fn post_with_test_twin(
+    services: &Services,
+    event: &Event,
+    label: &str,
+) -> (String, String) {
+    let pool = &services.hasura;
+    let area = event.area(pool, label).await;
+    let official = event.labelled_election(pool, label).await;
+    let twin = event.labelled_election(pool, label).await;
+    rows::execute(
+        pool,
+        "UPDATE sequent_backend.election
+            SET annotations = jsonb_build_object('test_copy_of', $2::text)
+          WHERE id = $1::text::uuid",
+        &[&twin, &official],
+    )
+    .await;
+    for election in [&official, &twin] {
+        let contest = event.contest(pool, election, "plurality-at-large").await;
+        event.area_contest(pool, &area, &contest).await;
+    }
+    (official, twin)
+}
+
+/// An admin whose labels name every Post browses the whole event's log
+/// without choosing an election, TEST elections included, since those carry
+/// their Post's label. An admin of one Post is asked for an election and
+/// reads that Post's official and TEST elections alone (meta#15631).
+#[test]
+fn an_admin_of_every_post_browses_the_whole_event_with_its_test_elections() {
+    rows::run(async {
+        let services = Services::on_test_database().await;
+        let client = services.client().await;
+        let event = rows::event(&services.hasura).await;
+        let (bangkok, bangkok_test) =
+            post_with_test_twin(&services, &event, "BANGKOK").await;
+        let (canberra, canberra_test) =
+            post_with_test_twin(&services, &event, "CANBERRA").await;
+        let area = event.area(&services.hasura, "Votes").await;
+        let ballot_box = event.ballot_box(&services.hasura).await;
+        for (election, voter) in [
+            (&bangkok, "voter-bangkok"),
+            (&bangkok_test, "voter-bangkok-test"),
+            (&canberra, "voter-canberra"),
+            (&canberra_test, "voter-canberra-test"),
+        ] {
+            event.cast_vote(&ballot_box, election, &area, voter).await;
+        }
+        event
+            .cast_vote_record(
+                &ballot_box,
+                &event.board(),
+                &bangkok,
+                "voter-bangkok",
+            )
+            .await;
+
+        let every_post = reader(&event.tenant_id)
+            .permission_labels(&["BANGKOK", "CANBERRA"]);
+        for table in ["records", "ballots", "voters", "queue"] {
+            let (status, body) =
+                page(&client, &every_post, &event, table).await;
+            assert_eq!(status, Status::Ok, "{table}: {body}");
+        }
+        let (_, body) = page(&client, &every_post, &event, "ballots").await;
+        assert_eq!(row_count(&body), 4, "{body}");
+        let (status, body) =
+            page(&client, &every_post, &event, "records").await;
+        assert_eq!(status, Status::Ok, "{body}");
+        assert_eq!(row_count(&body), 1, "{body}");
+
+        let one_post = reader(&event.tenant_id).permission_labels(&["BANGKOK"]);
+        let (status, body) = page(&client, &one_post, &event, "records").await;
+        assert_refused(status, &body);
+        let message = body["message"].as_str().unwrap_or_default();
+        assert!(message.contains(&canberra), "{body}");
+        assert!(message.contains(&canberra_test), "{body}");
+        assert!(!message.contains(&bangkok), "{body}");
+        assert!(message.contains("Choose an election"), "{body}");
+        for election in [&bangkok, &bangkok_test] {
+            let (status, body) = election_page(
+                &client,
+                &one_post,
+                &event,
+                "ballots",
+                Some(election.as_str()),
+            )
+            .await;
+            assert_eq!(status, Status::Ok, "{body}");
+            assert_eq!(row_count(&body), 1, "{body}");
+        }
+        let (status, body) = election_page(
+            &client,
+            &one_post,
+            &event,
+            "ballots",
+            Some(canberra_test.as_str()),
+        )
+        .await;
+        assert_refused(status, &body);
+    })
+}
+
 /// Labels name elections of the user's own tenant, so users of the
 /// super-admin tenant browse other tenants' events whatever their labels.
 #[test]
