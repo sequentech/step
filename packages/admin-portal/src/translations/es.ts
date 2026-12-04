@@ -599,6 +599,15 @@ const spanishTranslation: TranslationType = {
                 css: "CSS personalizado",
                 skipElectionList: "Saltar pantalla para escoger elección",
                 showUserProfile: "Mostrar perfil de usuario",
+                publicBallotLookupPolicy: {
+                    policyLabel: "Consulta pública de papeletas",
+                    helperText:
+                        "Con Activada, cualquier persona con un ID de papeleta puede comprobar sin iniciar sesión si esa papeleta está en la urna. La respuesta es solo encontrada o no encontrada. El enlace y el código QR del justificante llevan entonces a esa página pública. Después de cambiarlo, genere y publique de nuevo las papeletas para que la página pública lo tenga en cuenta.",
+                    options: {
+                        disabled: "Desactivada",
+                        enabled: "Activada",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Mostrar logs de votación",
                     options: {

@@ -50,6 +50,7 @@ import {
     EVotingPortalCountdownPolicy,
     EElectionEventLockedDown,
     EPlatformBrandingPolicy,
+    EPublicBallotLookupPolicy,
     EElectionEventEnrollment,
     EElectionEventOTP,
     EElectionEventContestEncryptionPolicy,
@@ -470,6 +471,7 @@ export const EditElectionEventDataForm: React.FC<{
             temp.presentation.elections_order ??= ElectionsOrder.ALPHABETICAL
             temp.presentation.number_format_policy ??= DEFAULT_NUMBER_FORMAT_POLICY
             temp.presentation.platform_branding_policy ??= EPlatformBrandingPolicy.SHOW
+            temp.presentation.public_ballot_lookup_policy ??= EPublicBallotLookupPolicy.DISABLED
 
             if (!temp.presentation.voting_portal_countdown_policy) {
                 temp.presentation.voting_portal_countdown_policy = {
@@ -794,6 +796,13 @@ export const EditElectionEventDataForm: React.FC<{
         return Object.values(EPlatformBrandingPolicy).map((value) => ({
             id: value,
             name: t(`electionEventScreen.field.platformBrandingPolicy.options.${value}`),
+        }))
+    }
+
+    const publicBallotLookupPolicyChoices = () => {
+        return Object.values(EPublicBallotLookupPolicy).map((value) => ({
+            id: value,
+            name: t(`electionEventScreen.field.publicBallotLookupPolicy.options.${value}`),
         }))
     }
 
@@ -1365,6 +1374,18 @@ export const EditElectionEventDataForm: React.FC<{
                             label={String(
                                 t("electionEventScreen.field.showCastVoteLogs.policyLabel")
                             )}
+                        />
+                        <SelectInput
+                            source={"presentation.public_ballot_lookup_policy"}
+                            choices={publicBallotLookupPolicyChoices()}
+                            label={String(
+                                t("electionEventScreen.field.publicBallotLookupPolicy.policyLabel")
+                            )}
+                            helperText={String(
+                                t("electionEventScreen.field.publicBallotLookupPolicy.helperText")
+                            )}
+                            emptyText={undefined}
+                            validate={required()}
                         />
                         <FormDataConsumer>
                             {({formData, ...rest}) => {

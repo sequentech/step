@@ -548,6 +548,24 @@ const frenchTranslation: TranslationType = {
                 cleared: "Sélections effacées pour {{contest}}.",
             },
         },
+        publicBallotLocator: {
+            title: "Vérifiez que votre bulletin est dans l'urne",
+            description:
+                "Saisissez l'identifiant de bulletin indiqué sur votre reçu pour vérifier que votre bulletin est enregistré dans l'urne. Vous n'avez pas besoin de vous connecter.",
+            note: "Cette vérification indique seulement si le bulletin est enregistré. Elle ne montre rien de son contenu.",
+            placeholder: "Identifiant de bulletin de 64 caractères",
+            check: "Vérifier",
+            checking: "Vérification en cours…",
+            invalidBallotId:
+                "Un identifiant de bulletin comporte 64 caractères : les chiffres de 0 à 9 et les lettres de a à f. Vérifiez que vous l'avez copié en entier.",
+            found: "Votre bulletin est enregistré dans l'urne. Identifiant de bulletin : {{ballotId}}",
+            notFound:
+                "Aucun bulletin portant l'identifiant {{ballotId}} n'est enregistré dans l'urne.",
+            notFoundReasons:
+                "Vérifiez que l'identifiant de bulletin est correctement saisi. Notez aussi qu'un bulletin audité n'est jamais dans l'urne : auditer un bulletin l'annule au lieu de le déposer, de sorte que seul l'identifiant du bulletin déposé ensuite peut être trouvé.",
+            error: "Votre bulletin n'a pas pu être vérifié pour le moment. Veuillez réessayer plus tard.",
+            unavailable: "Cette vérification n'est pas disponible pour cette élection.",
+        },
         ballotLocator: {
             title: "Localisez votre bulletin de vote",
             titleResult: "Résultat de la recherche de votre Bulletin",

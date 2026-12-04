@@ -548,6 +548,23 @@ const tagalogTranslation: TranslationType = {
                 cleared: "Na-clear ang mga pinili para sa {{contest}}.",
             },
         },
+        publicBallotLocator: {
+            title: "Tiyaking nasa ballot box ang iyong balota",
+            description:
+                "Ilagay ang Ballot ID na nasa iyong resibo para matiyak na nakatala ang iyong balota sa ballot box. Hindi mo kailangang mag-log in.",
+            note: "Ipinapakita lamang ng pagsusuring ito kung nakatala ang balota. Wala itong ipinapakita tungkol sa nilalaman nito.",
+            placeholder: "Ang 64-character na Ballot ID",
+            check: "Suriin",
+            checking: "Sinusuri…",
+            invalidBallotId:
+                "Ang Ballot ID ay may 64 na character: mga numero mula 0 hanggang 9 at mga titik mula a hanggang f. Tiyaking nakopya mo ito nang buo.",
+            found: "Nakatala ang iyong balota sa ballot box. Ballot ID: {{ballotId}}",
+            notFound: "Walang balotang may Ballot ID na {{ballotId}} na nakatala sa ballot box.",
+            notFoundReasons:
+                "Tiyaking tama ang pagkakasulat ng Ballot ID. Tandaan din na hindi kailanman napupunta sa ballot box ang balotang na-audit: kapag in-audit ang balota, napapawalang-bisa ito sa halip na maihulog, kaya ang Ballot ID lamang ng balotang inihulog mo pagkatapos ang matatagpuan.",
+            error: "Hindi masuri ang iyong balota sa ngayon. Pakisubukang muli mamaya.",
+            unavailable: "Hindi available ang pagsusuring ito para sa halalang ito.",
+        },
         ballotLocator: {
             title: "Hanapin ang Iyong Balota",
             titleResult: "Resulta ng Iyong Paghahanap ng Balota",
