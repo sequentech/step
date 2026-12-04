@@ -58,7 +58,11 @@ import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {IPermissions} from "@/types/keycloak"
 import {Clear} from "@mui/icons-material"
 import {CreateKeysError} from "@/types/ceremonies"
-import {electionSearchFilter} from "@/services/ElectionSearch"
+import {
+    type ElectionSearchQuery,
+    electionSearchFilter,
+    electionSearchText,
+} from "@/services/ElectionSearch"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {canChooseAllElections, defaultTrusteeNames, needsMoreTrustees} from "./configureStepRules"
 
@@ -83,6 +87,25 @@ const TRUSTEE_CHECKBOXES_SX = {
 }
 
 const SELECTION_KEY = "keysGeneration.configureStep.trusteeSelection"
+
+/**
+ * The record of this form, which creates a new ceremony and so has none.
+ * react-admin's form otherwise takes the ambient record (the election event
+ * being edited) as its own, merges it into the defaults and resets the form
+ * whenever that record is refreshed, undoing the user's choices. It is one
+ * stable object, so no re-render ever looks like a new record. A different
+ * tenant or event still mounts a fresh form (see `ConfigureStep`'s key).
+ */
+const CREATE_FORM_RECORD = {}
+
+/**
+ * Elections are only searched once at least this many characters are typed.
+ * The autocomplete's filter values are what `electionSearchFilter` returns,
+ * `{_or: {format, value, text}}`, so the typed text is read from `_or`.
+ */
+const MIN_ELECTION_SEARCH_LENGTH = 3
+const enableElectionSearch = (filterValues?: {_or?: ElectionSearchQuery | null}): boolean =>
+    electionSearchText(filterValues?._or).length >= MIN_ELECTION_SEARCH_LENGTH
 
 /**
  * How many trustees are selected, and what to do when they are too few. It is
@@ -495,6 +518,7 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
         <>
             <WizardStyles.ContentBox>
                 <SimpleForm
+                    record={CREATE_FORM_RECORD}
                     defaultValues={defaultValues}
                     onSubmit={onSubmit}
                     toolbar={
@@ -613,7 +637,7 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
                             source="electionId"
                             id="searchable-elections"
                             reference="sequent_backend_election"
-                            enableGetChoices={({q}) => q && q.length >= 3}
+                            enableGetChoices={enableElectionSearch}
                             filter={{
                                 tenant_id: electionEvent.tenant_id,
                                 election_event_id: electionEvent.id,
