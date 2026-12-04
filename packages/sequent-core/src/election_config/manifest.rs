@@ -388,6 +388,7 @@ pub fn report_stamp(
         report_type,
         template,
         &[],
+        &[],
     )
 }
 
@@ -398,18 +399,39 @@ pub fn template_sha256(cell: &str) -> String {
     sha256_hex(cell.as_bytes())
 }
 
+/// The digest a configuration approval signs for a stored template (its
+/// `template` column): that of the whole stored template as compact JSON
+/// with sorted keys, which is one of its [`signed_cells`] forms and holds
+/// its document and page setup, so a template edited after the approval
+/// matches it no longer. `None` for a template without a text `document`.
+///
+/// [`signed_cells`]: super::package_templates::signed_cells
+pub fn approved_template_sha256(stored: &serde_json::Value) -> Option<String> {
+    stored.get("document")?.as_str()?;
+    super::canonical::compact(stored)
+        .ok()
+        .map(|cell| template_sha256(&cell))
+}
+
 /// [`report_stamp`], given also the stored templates the configuration
 /// names for the report (the platform's `template` column). A template read
 /// from a stored-template JSON cell keeps only its inner document as the
 /// one it is drawn with, so the cell the configuration signed is rebuilt
 /// from the stored template whose document `template` is
 /// (`package_templates::signed_cells`).
+///
+/// `also_approved` are the digests the newest executed configuration
+/// approval covering the report signed for its templates
+/// ([`approved_template_sha256`], meta#15657): a template passes when one of
+/// its forms is a digest the package names, or one of those. With none, the
+/// package alone decides, as before.
 pub fn report_stamp_of_stored(
     manifest: &Manifest,
     manifest_sha256: &str,
     report_type: &str,
     template: &str,
     stored: &[serde_json::Value],
+    also_approved: &[String],
 ) -> Result<ConfigurationStamp, Problem> {
     let drawn_sha256 = template_sha256(template);
     let designs: Vec<Option<&String>> = manifest
@@ -419,11 +441,13 @@ pub fn report_stamp_of_stored(
         .filter(|setting| setting.report_type == report_type)
         .map(|setting| setting.template_sha256.as_ref())
         .collect();
-    let approved: Vec<&str> = designs
+    let packaged: Vec<&str> = designs
         .iter()
         .flatten()
         .map(|digest| digest.as_str())
         .collect();
+    let mut approved = packaged.clone();
+    approved.extend(also_approved.iter().map(String::as_str));
     let mut forms = vec![drawn_sha256.clone()];
     for cell in stored
         .iter()
@@ -442,19 +466,31 @@ pub fn report_stamp_of_stored(
         .iter()
         .find(|digest| approved.contains(&digest.as_str()))
         .cloned();
-    if !approved.is_empty()
-        && approved.len() == designs.len()
+    if !packaged.is_empty()
+        && packaged.len() == designs.len()
         && matched.is_none()
     {
         let template_sha256 = drawn_sha256;
-        let approved = approved.join(", ");
+        let packaged = packaged.join(", ");
+        let signed_approval = if also_approved.is_empty() {
+            "none".to_string()
+        } else {
+            also_approved.join(", ")
+        };
+        let approved = if also_approved.is_empty() {
+            packaged.clone()
+        } else {
+            format!("{packaged}, {signed_approval}")
+        };
         return Err(Problem::error(
             Code::IntegrityMismatch,
             "reports",
             format!(
                 "the {report_type} report's template is not the one the \
                  signed configuration approved: its digest is \
-                 {template_sha256}, and the configuration says {approved}"
+                 {template_sha256}, the configuration package says \
+                 {packaged}, and the newest executed configuration \
+                 approval says {signed_approval}"
             ),
         )
         .id("package.report-template-changed")

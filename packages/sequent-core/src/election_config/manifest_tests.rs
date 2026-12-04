@@ -1318,6 +1318,7 @@ fn a_design_signed_as_a_json_cell_is_drawn_with_its_inner_document() {
         "INITIALIZATION_REPORT",
         &document,
         &[stored],
+        &[],
     )
     .unwrap();
     assert_eq!(stamp.template_sha256, template_sha256(STUDIO_CELL));
@@ -1336,6 +1337,7 @@ fn a_json_cell_design_edited_after_it_was_applied_is_refused() {
         "INITIALIZATION_REPORT",
         "<h1>Edited</h1>",
         &[edited],
+        &[],
     )
     .unwrap_err();
     assert_eq!(
@@ -1352,6 +1354,7 @@ fn a_json_cell_design_edited_after_it_was_applied_is_refused() {
         "INITIALIZATION_REPORT",
         &document,
         &[repaged],
+        &[],
     )
     .is_err());
 
@@ -1362,6 +1365,7 @@ fn a_json_cell_design_edited_after_it_was_applied_is_refused() {
         "INITIALIZATION_REPORT",
         "<h1>Edited</h1>",
         &[stored],
+        &[],
     )
     .is_err());
 }
@@ -1379,7 +1383,112 @@ fn a_design_signed_as_plain_html_is_still_drawn_as_it_is() {
         "INITIALIZATION_REPORT",
         cell,
         &[stored],
+        &[],
     )
     .unwrap();
     assert_eq!(stamp.template_sha256, template_sha256(cell));
+}
+
+/// meta#15657: a configuration approval covering the report's template.
+#[test]
+fn a_template_the_newest_approval_signed_passes_without_a_new_package() {
+    let signed = init_report_signed(STUDIO_CELL);
+    let mut edited = stored_from_cell(STUDIO_CELL);
+    edited["document"] = "<h1>Edited</h1>".into();
+    let approval =
+        super::approved_template_sha256(&edited).expect("a document template");
+    // The approval's digest is one of the forms the runtime rebuilds.
+    assert!(super::super::package_templates::signed_cells(&edited)
+        .iter()
+        .any(|cell| template_sha256(cell) == approval));
+
+    // Without the approval the package alone decides: refused.
+    let refused = report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        "<h1>Edited</h1>",
+        &[edited.clone()],
+        &[],
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused.id.as_deref(),
+        Some("package.report-template-changed")
+    );
+
+    // With it, accepted, and the stamp names the approved digest.
+    let stamp = report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        "<h1>Edited</h1>",
+        &[edited.clone()],
+        &[approval.clone()],
+    )
+    .unwrap();
+    assert_eq!(stamp.template_sha256, approval);
+
+    // The package's own template still passes beside the approval.
+    let original = stored_from_cell(STUDIO_CELL);
+    let document = original["document"].as_str().unwrap().to_string();
+    assert!(report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        &document,
+        &[original],
+        &[approval],
+    )
+    .is_ok());
+}
+
+#[test]
+fn a_template_edited_after_the_approval_is_refused() {
+    let signed = init_report_signed(STUDIO_CELL);
+    let mut approved = stored_from_cell(STUDIO_CELL);
+    approved["document"] = "<h1>Approved</h1>".into();
+    let approval = super::approved_template_sha256(&approved).unwrap();
+
+    let mut edited = approved.clone();
+    edited["document"] = "<h1>Edited again</h1>".into();
+    let problem = report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        "<h1>Edited again</h1>",
+        &[edited],
+        &[approval.clone()],
+    )
+    .unwrap_err();
+    assert_eq!(
+        problem.id.as_deref(),
+        Some("package.report-template-changed")
+    );
+    assert!(problem.message.contains(&approval));
+
+    // A page setup edited after the approval is refused too.
+    let mut repaged = approved.clone();
+    repaged["pdf_options"]["landscape"] = true.into();
+    assert!(report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        "<h1>Approved</h1>",
+        &[repaged],
+        &[approval],
+    )
+    .is_err());
+}
+
+#[test]
+fn a_template_without_a_document_has_no_approval_digest() {
+    assert_eq!(
+        super::approved_template_sha256(&serde_json::json!({"x": 1})),
+        None
+    );
+    assert_eq!(
+        super::approved_template_sha256(&serde_json::json!("<p>x</p>")),
+        None
+    );
 }
