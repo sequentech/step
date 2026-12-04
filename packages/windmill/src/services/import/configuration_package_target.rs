@@ -1999,7 +1999,7 @@ fn portable_blocker(error: &anyhow::Error) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -2012,7 +2012,9 @@ mod tests {
         }
     }
 
-    fn verified(
+    /// A legacy signed V1 package (`configuration-manifest/1`, no portable
+    /// messaging member); reused by the apply task's recovery tests.
+    pub(crate) fn verified(
         companions: serde_json::Value,
     ) -> sequent_core::election_config::package_verify::VerifiedPackage {
         use sequent_core::election_config::package_verify::{

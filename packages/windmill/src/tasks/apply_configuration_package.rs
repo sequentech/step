@@ -622,14 +622,11 @@ async fn committed_by_unfinished_application(
     event: &str,
 ) -> anyhow::Result<bool> {
     let ctx = &target.context;
-    let Some(verified) = ctx.verified.as_deref() else {
+    let Some(verified) =
+        seeks_interrupted_event(ctx.verified.as_deref(), &ctx.tenant_id, plan, event)
+    else {
         return Ok(false);
     };
-    if event != derived_event_id(&ctx.tenant_id, &plan.package_sha256)
-        || !plan.payloads.contains_key(&Section::ElectionEvent)
-    {
-        return Ok(false);
-    }
     let rows = get_tasks_by_annotation(
         tx,
         &ctx.tenant_id,
@@ -657,21 +654,51 @@ async fn committed_by_unfinished_application(
     {
         return Ok(false);
     }
-    // The proof is that application's: a request with other sections, census
-    // or Projects never inherits it (it would apply what was never part of
-    // the interrupted application, or skip what was). Refused before any
-    // section is previewed or submitted; that record stays the newest.
-    if !same_recovery_scope(
+    require_recovery_scope(
         &interrupted,
+        &event_task,
         plan,
         ctx.projects,
         ctx.projects_timezone.as_deref(),
-    ) {
+    )?;
+    Ok(true)
+}
+
+/// The signed package when the committed `event` is this package's derived
+/// event on the tenant, so an interrupted application that committed it must
+/// be looked for. Deliberately NOT conditioned on this request selecting the
+/// event: a
+/// request that drops it (classic signed V1 admits the committed event
+/// without the browser anti-replay rule) must still meet the interrupted
+/// application and be refused by [`require_recovery_scope`], never pass as
+/// a fresh subset whose Projects step reads "no event" as no schedule.
+fn seeks_interrupted_event<'a>(
+    verified: Option<&'a sequent_core::election_config::package_verify::VerifiedPackage>,
+    tenant_id: &str,
+    plan: &PackagePlan,
+    event: &str,
+) -> Option<&'a sequent_core::election_config::package_verify::VerifiedPackage> {
+    verified.filter(|_| event == derived_event_id(tenant_id, &plan.package_sha256))
+}
+
+/// The proof is that application's: a request with other sections (the
+/// event dropped included), census or Projects never inherits it (it would
+/// apply what was never part of the interrupted application, or skip what
+/// was). Refused before any section is previewed or submitted; that record
+/// stays the newest.
+fn require_recovery_scope(
+    interrupted: &ApplicationRecord,
+    event_task: &str,
+    plan: &PackagePlan,
+    projects: ProjectsChoice,
+    timezone: Option<&str>,
+) -> anyhow::Result<()> {
+    if !same_recovery_scope(interrupted, plan, projects, timezone) {
         return Err(anyhow!(
             "this package's earlier application on this tenant was interrupted after its election event was imported (event import task {event_task}), with different selected sections, census, Projects choice or timezone than this request. Nothing was submitted. Preview and apply again with exactly that application's selection, Projects choice and timezone to finish it"
         ));
     }
-    Ok(true)
+    Ok(())
 }
 
 fn historical_outcome(mode: ApplyMode, format: ManifestFormat, browser_signed: bool) -> Outcome {
@@ -3254,6 +3281,117 @@ mod tests {
             ProjectsChoice::Skip,
             None
         ));
+    }
+
+    #[test]
+    fn a_legacy_signed_v1_subset_dropping_the_committed_event_still_meets_its_interrupted_application(
+    ) {
+        use crate::services::import::configuration_package_apply::SectionRecord;
+        use crate::services::import::configuration_package_target::tests::verified;
+        use sequent_core::election_config::archive::Artifact;
+        // Classic signed V1, no portable messaging member: admitted without
+        // the browser anti-replay rule.
+        let v1 = verified(json!([]));
+        assert!(v1.members.is_empty());
+        let carried = [
+            (Section::Trustees, "trustees_public.json"),
+            (Section::ElectionEvent, "official_election_setup.zip"),
+        ];
+        let coverage = record(Outcome::Running).coverage;
+        let request = |sections: &[Section]| PackagePlan {
+            package_sha256: "p".into(),
+            requirements: Requirements::default(),
+            coverage: coverage.clone(),
+            payloads: carried
+                .iter()
+                .filter(|(section, _)| sections.contains(section))
+                .map(|(section, member)| {
+                    (
+                        *section,
+                        vec![Artifact {
+                            name: (*member).into(),
+                            bytes: vec![],
+                        }],
+                    )
+                })
+                .collect(),
+        };
+        let whole = request(&[Section::Trustees, Section::ElectionEvent]);
+        let subset = request(&[Section::Trustees]);
+        let zone = Some("Asia/Manila");
+        // A whole Apply (Projects chosen) committed the event, then stopped:
+        // before its Projects write began, and after it began.
+        let interrupted = |projects_in_flight: bool| {
+            let mut stopped = record(Outcome::Running);
+            stopped.coverage = coverage.clone();
+            stopped.sections = Section::APPLY_ORDER
+                .iter()
+                .map(|section| SectionRecord {
+                    section: *section,
+                    members: whole
+                        .payloads
+                        .get(section)
+                        .map(|files| files.iter().map(|f| f.name.clone()).collect())
+                        .unwrap_or_default(),
+                    status: match section {
+                        Section::Trustees | Section::ElectionEvent => applied_status(),
+                        _ => SectionStatus::NotIncluded,
+                    },
+                    history: if *section == Section::ElectionEvent {
+                        event_submitted(false)
+                    } else {
+                        Default::default()
+                    },
+                })
+                .collect();
+            stopped.projects = Some(ProjectsRecord {
+                choice: ProjectsChoice::Import,
+                status: ProjectsStatus::Pending,
+                history: ProjectsHistory {
+                    in_flight: projects_in_flight,
+                    ..Default::default()
+                },
+                timezone: zone.map(str::to_owned),
+                operator: Some("ada".into()),
+            });
+            let mut row = row("abandoned", Some(&stopped));
+            row.execution_status = "IN_PROGRESS".into();
+            row
+        };
+        let event = derived_event_id("t", "p");
+        // The gate's own steps in its order (the task-type and chain reads
+        // between them are database lookups), with Projects still requested.
+        let gate = |rows: &[TasksExecution], plan: &PackagePlan| -> anyhow::Result<bool> {
+            if seeks_interrupted_event(Some(&v1), "t", plan, &event).is_none() {
+                return Ok(false);
+            }
+            let Some((task, stopped)) = unfinished_event_application(rows, "new-task", "t", "p")?
+            else {
+                return Ok(false);
+            };
+            require_recovery_scope(&stopped, &task, plan, ProjectsChoice::Import, zone)?;
+            Ok(true)
+        };
+
+        // The fresh request's lack of the event no longer short-circuits.
+        assert!(seeks_interrupted_event(Some(&v1), "t", &subset, &event).is_some());
+        for projects_in_flight in [false, true] {
+            let rows = [interrupted(projects_in_flight)];
+            // Dropping the event is refused, never a fresh subset whose
+            // Projects step could settle the marker as no schedule.
+            let refused = gate(&rows, &subset).unwrap_err().to_string();
+            assert!(refused.contains("interrupted after its election event was imported"));
+            assert!(refused.contains("event-import"));
+            // The consistent V1 request resumes it.
+            assert!(gate(&rows, &whole).unwrap());
+        }
+        // Without an interrupted application, a request without the event
+        // proceeds as before (nothing adopted, nothing refused here).
+        assert!(!gate(&[], &subset).unwrap());
+        // Unsigned deliveries never look.
+        assert!(seeks_interrupted_event(None, "t", &whole, &event).is_none());
+        // Nor for another event.
+        assert!(seeks_interrupted_event(Some(&v1), "t", &whole, "other").is_none());
     }
 
     #[test]
