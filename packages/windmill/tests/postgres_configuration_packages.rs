@@ -2129,8 +2129,8 @@ async fn projects_fixture_snapshot(
 #[tokio::test]
 async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
     use windmill::services::import::configuration_package_projects::{
-        apply_in, availability, preview_in, registry, Availability, ProjectsOperator,
-        ProjectsStatus,
+        apply_in, availability, preview_in, registry, Availability, ConfirmedProjects,
+        ProjectsOperator, ProjectsStatus,
     };
 
     // Private migrated database. Commit actual plugin writes; a rolled-back
@@ -2163,7 +2163,7 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
         .unwrap();
     let verified = verified.expect("the test delivery must be signed and admitted");
     let schedule = verified_schedule(&tx, &owner, &delivery).await.unwrap();
-    let Availability::Ready(input) = availability(Some(&verified), true) else {
+    let Availability::Ready(input) = availability(Some(&verified), true, None) else {
         panic!("the verified delivery must offer a Projects schedule");
     };
     assert_eq!(input["schedule"], json!(csv));
@@ -2214,6 +2214,9 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
         panic!("expected a Projects preview, got {status:?}");
     };
     assert!(preview.enables_plugin());
+    let initial_snapshot = preview.plugin();
+    assert!(!initial_snapshot.enabled);
+    let initial_confirmation = ConfirmedProjects::Planned(initial_snapshot);
     assert_eq!(preview.counts["create"], json!(1));
     assert_eq!(preview.source, source);
     tx.rollback().await.unwrap();
@@ -2221,9 +2224,15 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
     assert_eq!(projects_fixture_snapshot(&client, other_id).await, empty);
 
     let tx = client.transaction().await.unwrap();
-    let status = apply_in(&tx, &registry, &identity, input.clone())
-        .await
-        .unwrap();
+    let status = apply_in(
+        &tx,
+        &registry,
+        &identity,
+        input.clone(),
+        &initial_confirmation,
+    )
+    .await
+    .unwrap();
     let ProjectsStatus::Applied { result } = status else {
         panic!("expected a Projects import, got {status:?}");
     };
@@ -2269,8 +2278,38 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
         .iter()
         .any(|row| row["data"]["notes"] == "Operator booked the venue"));
 
+    // Enabling Projects changed its lifecycle: the original confirmation is stale.
     let tx = client.transaction().await.unwrap();
-    let status = apply_in(&tx, &registry, &identity, input).await.unwrap();
+    let stale = apply_in(
+        &tx,
+        &registry,
+        &identity,
+        input.clone(),
+        &initial_confirmation,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(stale, ProjectsStatus::Blocked { .. }), "{stale:?}");
+    tx.rollback().await.unwrap();
+    assert_eq!(projects_fixture_snapshot(&client, owner_id).await, before);
+
+    let tx = client.transaction().await.unwrap();
+    let (status, _) = preview_in(&tx, &registry, &identity, input.clone())
+        .await
+        .unwrap();
+    let ProjectsStatus::Previewed { preview: repreview } = status else {
+        panic!("expected a fresh Projects preview, got {status:?}");
+    };
+    assert!(repreview.identical);
+    let refreshed_snapshot = repreview.plugin();
+    assert!(refreshed_snapshot.enabled);
+    assert!(refreshed_snapshot.version > initial_snapshot.version);
+    let fresh_confirmation = ConfirmedProjects::Planned(refreshed_snapshot);
+    tx.rollback().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let status = apply_in(&tx, &registry, &identity, input, &fresh_confirmation)
+        .await
+        .unwrap();
     let ProjectsStatus::Unchanged { preview } = status else {
         panic!("expected the unchanged Projects receipt, got {status:?}");
     };
