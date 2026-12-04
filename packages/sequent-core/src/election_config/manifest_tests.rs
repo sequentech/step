@@ -1261,3 +1261,125 @@ fn an_ert_companion_is_bound_to_the_revisions_own_ert_census_member() {
         ));
     }
 }
+
+/// A Template Studio design as the Election Architect writes its
+/// `template.document` cell: compact JSON with sorted keys (`canonicalJson`
+/// in `reports/design.ts`), its strings escaped as `JSON.stringify` does.
+const STUDIO_CELL: &str = r##"{"document":"<h1>Initialization — {{election.name}}</h1>\n<p>\"ok\"</p>","pdf_options":{"landscape":false,"margin_top":0.4,"paper_height":11.69,"paper_width":8.27,"print_background":true,"scale":1},"system_template":"<html>\n<body class=\"x\">{{{content}}}</body>\u0001 ñ € 😀 / \\ \t</html>"}"##;
+
+/// The stored template a templates-file row is applied as, with its keys in
+/// the order Postgres `jsonb` gives them back (shortest first).
+fn stored_from_cell(cell: &str) -> serde_json::Value {
+    let mut writer = csv::Writer::from_writer(vec![]);
+    writer
+        .write_record(super::super::package_templates::COLUMNS)
+        .unwrap();
+    writer
+        .write_record(["init", "", "INITIALIZATION_REPORT", "", cell, ""])
+        .unwrap();
+    let read =
+        super::super::package_templates::read(&writer.into_inner().unwrap())
+            .unwrap();
+    let serde_json::Value::Object(stored) = read[0].template.clone() else {
+        panic!("a stored template is an object");
+    };
+    let mut keys: Vec<_> = stored.keys().cloned().collect();
+    keys.sort_by(|a, b| a.len().cmp(&b.len()).then(a.cmp(b)));
+    serde_json::Value::Object(
+        keys.into_iter()
+            .map(|key| (key.clone(), stored[&key].clone()))
+            .collect(),
+    )
+}
+
+fn init_report_signed(cell: &str) -> Manifest {
+    let mut signed = manifest();
+    signed.content.reports[0].report_type = "INITIALIZATION_REPORT".into();
+    signed.content.reports[0].template = Some("init".into());
+    signed.content.reports[0].template_sha256 = Some(template_sha256(cell));
+    signed
+}
+
+#[test]
+fn a_design_signed_as_a_json_cell_is_drawn_with_its_inner_document() {
+    let signed = init_report_signed(STUDIO_CELL);
+    let stored = stored_from_cell(STUDIO_CELL);
+    let document = stored["document"].as_str().unwrap().to_string();
+    // The inner document alone isn't what was signed (meta#15656) ...
+    assert!(
+        report_stamp(&signed, "m", "INITIALIZATION_REPORT", &document).is_err()
+    );
+    // ... the cell rebuilt from the stored template is, byte for byte.
+    assert!(super::super::package_templates::signed_cells(&stored)
+        .contains(&STUDIO_CELL.to_string()));
+    let stamp = report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        &document,
+        &[stored],
+    )
+    .unwrap();
+    assert_eq!(stamp.template_sha256, template_sha256(STUDIO_CELL));
+}
+
+#[test]
+fn a_json_cell_design_edited_after_it_was_applied_is_refused() {
+    let signed = init_report_signed(STUDIO_CELL);
+    let stored = stored_from_cell(STUDIO_CELL);
+
+    let mut edited = stored.clone();
+    edited["document"] = "<h1>Edited</h1>".into();
+    let problem = report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        "<h1>Edited</h1>",
+        &[edited],
+    )
+    .unwrap_err();
+    assert_eq!(
+        problem.id.as_deref(),
+        Some("package.report-template-changed")
+    );
+
+    let mut repaged = stored.clone();
+    repaged["pdf_options"]["landscape"] = true.into();
+    let document = stored["document"].as_str().unwrap().to_string();
+    assert!(report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        &document,
+        &[repaged],
+    )
+    .is_err());
+
+    // A stored template other than the one drawn proves nothing.
+    assert!(report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        "<h1>Edited</h1>",
+        &[stored],
+    )
+    .is_err());
+}
+
+#[test]
+fn a_design_signed_as_plain_html_is_still_drawn_as_it_is() {
+    let cell = "<h1>Initialization {{election.name}}</h1>";
+    let signed = init_report_signed(cell);
+    let stored = stored_from_cell(cell);
+    assert_eq!(stored["document"], cell);
+    assert!(report_stamp(&signed, "m", "INITIALIZATION_REPORT", cell).is_ok());
+    let stamp = report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        cell,
+        &[stored],
+    )
+    .unwrap();
+    assert_eq!(stamp.template_sha256, template_sha256(cell));
+}

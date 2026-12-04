@@ -196,6 +196,53 @@ pub fn read(csv_bytes: &[u8]) -> Result<Vec<PackageTemplate>, String> {
     Ok(templates)
 }
 
+/// Keys [`read`] adds to a stored template when the cell doesn't carry
+/// them.
+const ADDED_KEYS: [&str; 3] = ["selected_methods", "alias", "name"];
+
+/// The `template.document` cells a stored document template can have been
+/// read from: the inverse of [`read`], so the template a report is drawn
+/// with is checked against the digest the configuration signed, the digest
+/// of the cell (`manifest::template_sha256`).
+///
+/// - A plain cell, such as Handlebars, is the template's `document`.
+/// - A stored-template JSON cell (`{"document":…,"pdf_options":…}`, as the
+///   Election Architect writes it) is that object as compact JSON with
+///   sorted keys, without the keys `read` added to it. Which of those the
+///   cell carried can't be told from the stored template, so each choice is
+///   a form; every form holds the whole stored document and page setup, so
+///   a template edited after it was read matches none.
+///
+/// A template without a text `document` has no form.
+pub fn signed_cells(stored: &Value) -> Vec<String> {
+    let Some(object) = stored.as_object() else {
+        return vec![];
+    };
+    let Some(document) = object.get("document").and_then(Value::as_str) else {
+        return vec![];
+    };
+    let mut cells = vec![document.to_string()];
+    let added: Vec<&str> = ADDED_KEYS
+        .iter()
+        .copied()
+        .filter(|key| object.contains_key(*key))
+        .collect();
+    for kept in 0..(1u32 << added.len()) {
+        let mut cell = object.clone();
+        for (index, key) in added.iter().enumerate() {
+            if kept & (1 << index) == 0 {
+                cell.remove(*key);
+            }
+        }
+        if let Ok(json) = super::canonical::compact(&Value::Object(cell)) {
+            if !cells.contains(&json) {
+                cells.push(json);
+            }
+        }
+    }
+    cells
+}
+
 /// The channel and provider language of each approved template the
 /// templates name for their WhatsApp, Viber and Messenger parts: the
 /// languages a package's accounts on those channels send notices in.
@@ -348,5 +395,25 @@ mod tests {
         assert!(read(&repeated).unwrap_err().contains("'a'"));
         let unnamed = csv(&[["", "", "CREDENTIALS", "EMAIL", "{}", ""]]);
         assert!(read(&unnamed).unwrap_err().contains("no alias"));
+    }
+
+    /// The signed cell is rebuilt byte for byte from the stored row, however
+    /// the row's keys come back (jsonb orders them by length) and whatever
+    /// the order of `pdf_options`' keys: `document`, `pdf_options`,
+    /// `system_template`, sorted all the way down, compact, numbers as
+    /// written (meta#15656).
+    #[test]
+    fn the_signed_cell_is_rebuilt_byte_for_byte_from_the_stored_row() {
+        let row: Value = serde_json::from_str(
+            r#"{"name":"Init","alias":"init","document":"<p>a</p>","pdf_options":{"scale":1,"landscape":false,"margin_top":0.4,"paper_width":8.27,"paper_height":11.69,"print_background":true},"selected_methods":{},"system_template":"<b>{{{content}}}</b>"}"#,
+        )
+        .unwrap();
+        let cells = signed_cells(&row);
+        assert_eq!(cells[0], "<p>a</p>");
+        assert!(cells.contains(
+            &r#"{"document":"<p>a</p>","pdf_options":{"landscape":false,"margin_top":0.4,"paper_height":11.69,"paper_width":8.27,"print_background":true,"scale":1},"system_template":"<b>{{{content}}}</b>"}"#
+                .to_string()
+        ));
+        assert!(signed_cells(&json!({"email": {}})).is_empty());
     }
 }

@@ -382,7 +382,36 @@ pub fn report_stamp(
     report_type: &str,
     template: &str,
 ) -> Result<ConfigurationStamp, Problem> {
-    let template_sha256 = sha256_hex(template.as_bytes());
+    report_stamp_of_stored(
+        manifest,
+        manifest_sha256,
+        report_type,
+        template,
+        &[],
+    )
+}
+
+/// The digest a configuration signs for a report's design: that of its
+/// templates-file cell (`template.document`), as it was written. Signing
+/// and the check of the template a report is drawn with both use it.
+pub fn template_sha256(cell: &str) -> String {
+    sha256_hex(cell.as_bytes())
+}
+
+/// [`report_stamp`], given also the stored templates the configuration
+/// names for the report (the platform's `template` column). A template read
+/// from a stored-template JSON cell keeps only its inner document as the
+/// one it is drawn with, so the cell the configuration signed is rebuilt
+/// from the stored template whose document `template` is
+/// (`package_templates::signed_cells`).
+pub fn report_stamp_of_stored(
+    manifest: &Manifest,
+    manifest_sha256: &str,
+    report_type: &str,
+    template: &str,
+    stored: &[serde_json::Value],
+) -> Result<ConfigurationStamp, Problem> {
+    let drawn_sha256 = template_sha256(template);
     let designs: Vec<Option<&String>> = manifest
         .content
         .reports
@@ -395,10 +424,29 @@ pub fn report_stamp(
         .flatten()
         .map(|digest| digest.as_str())
         .collect();
+    let mut forms = vec![drawn_sha256.clone()];
+    for cell in stored
+        .iter()
+        .filter(|stored| {
+            stored.get("document").and_then(serde_json::Value::as_str)
+                == Some(template)
+        })
+        .flat_map(super::package_templates::signed_cells)
+    {
+        let digest = template_sha256(&cell);
+        if !forms.contains(&digest) {
+            forms.push(digest);
+        }
+    }
+    let matched = forms
+        .iter()
+        .find(|digest| approved.contains(&digest.as_str()))
+        .cloned();
     if !approved.is_empty()
         && approved.len() == designs.len()
-        && !approved.contains(&template_sha256.as_str())
+        && matched.is_none()
     {
+        let template_sha256 = drawn_sha256;
         let approved = approved.join(", ");
         return Err(Problem::error(
             Code::IntegrityMismatch,
@@ -418,7 +466,7 @@ pub fn report_stamp(
         external_id: manifest.configuration.external_id.clone(),
         revision: manifest.configuration.revision,
         manifest_sha256: manifest_sha256.to_string(),
-        template_sha256,
+        template_sha256: matched.unwrap_or(drawn_sha256),
     })
 }
 
@@ -662,7 +710,7 @@ fn report_settings(
                     );
                     continue;
                 }
-                found.map(|template| sha256_hex(template.document.as_bytes()))
+                found.map(|template| template_sha256(&template.document))
             }
         };
 
