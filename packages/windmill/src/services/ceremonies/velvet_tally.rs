@@ -17,6 +17,7 @@ use crate::services::consolidation::acm_json::get_acm_key_pair;
 use crate::services::database::get_hasura_pool;
 use crate::services::election_dates::{apply_display_voting_close, get_election_dates};
 use crate::services::reports::ballot_images::BallotImagesTemplate;
+use crate::services::reports::electoral_results::insert_report_title;
 use crate::services::reports::report_variables::{
     configuration_annotations, configuration_stamp, get_report_hash, platform_annotations,
 };
@@ -714,6 +715,7 @@ async fn build_reports_pipe_config(
         serde_json::Map<String, serde_json::Value>,
         HashMap<String, String>,
     ),
+    report_title: Option<&str>,
 ) -> Result<PipeConfigGenerateReports> {
     let extra_data = VelvetTemplateData {
         title: String::new(),
@@ -743,15 +745,13 @@ async fn build_reports_pipe_config(
 
     let report_hash = get_report_hash(&tally_type.to_string()).await?;
 
-    let mut execution_annotations = HashMap::from([
-        ("date_printed".to_string(), get_date_and_time()),
-        ("report_hash".to_string(), report_hash),
-        ("executer_username".to_string(), tally_executer_username),
-    ]);
-    execution_annotations.extend(platform_execution_annotations());
-    if let Some(stamp) = stamp {
-        execution_annotations.extend(stamp_annotations(stamp));
-    }
+    let execution_annotations = results_execution_annotations(
+        get_date_and_time(),
+        report_hash,
+        tally_executer_username,
+        stamp,
+        report_title,
+    );
 
     Ok(PipeConfigGenerateReports {
         enable_pdfs: false,
@@ -769,6 +769,30 @@ async fn build_reports_pipe_config(
     })
 }
 
+/// The annotations the tally's results report renders with. The report
+/// title (`report_options.report_title`, e.g. "Election Return") is added
+/// only when set: velvet hashes the report data, annotations included, so
+/// an unset title keeps the default output and its hashes unchanged.
+fn results_execution_annotations(
+    date_printed: String,
+    report_hash: String,
+    executer_username: String,
+    stamp: Option<&ConfigurationStamp>,
+    report_title: Option<&str>,
+) -> HashMap<String, String> {
+    let mut execution_annotations = HashMap::from([
+        ("date_printed".to_string(), date_printed),
+        ("report_hash".to_string(), report_hash),
+        ("executer_username".to_string(), executer_username),
+    ]);
+    execution_annotations.extend(platform_execution_annotations());
+    if let Some(stamp) = stamp {
+        execution_annotations.extend(stamp_annotations(stamp));
+    }
+    insert_report_title(&mut execution_annotations, report_title);
+    execution_annotations
+}
+
 #[instrument(skip_all, err)]
 pub async fn create_config_file(
     base_tally_path: PathBuf,
@@ -783,6 +807,7 @@ pub async fn create_config_file(
         serde_json::Map<String, serde_json::Value>,
         HashMap<String, String>,
     ),
+    report_title: Option<&str>,
 ) -> Result<()> {
     let contest_encryption_policy = tally_session
         .configuration
@@ -809,6 +834,7 @@ pub async fn create_config_file(
         stamp,
         copies,
         time_zones,
+        report_title,
     )
     .await?;
 
@@ -1037,6 +1063,7 @@ pub async fn run_velvet_tally(
     tally_session: &TallySession,
     tally_type: TallyType,
     tie_resolutions: HashMap<String, Vec<TallySessionResolutionData>>,
+    report_title: Option<&str>,
 ) -> Result<State> {
     // Before anything is tallied: an event imported from a signed
     // configuration reports its results only with the template that
@@ -1109,6 +1136,7 @@ pub async fn run_velvet_tally(
         stamp.as_ref(),
         copies,
         report_time_zones(election_event, &elections, &*load_i18n_defaults().await),
+        report_title,
     )
     .await?;
     call_velvet(base_tally_path.clone(), "decode-ballots").await
@@ -1133,6 +1161,39 @@ mod tests {
             lines,
             vec!["5".to_string(), MALFORMED_PLAINTEXT_LINE.to_string()]
         );
+    }
+
+    /// An unset (or blank) report title leaves the results annotations, and
+    /// so the hashed report data, exactly as before; a set one is added.
+    #[test]
+    fn unset_report_title_leaves_results_annotations_unchanged() {
+        let annotations = |title: Option<&str>| {
+            results_execution_annotations(
+                "2026-12-04".to_string(),
+                "hash".to_string(),
+                "admin".to_string(),
+                None,
+                title,
+            )
+        };
+        let mut expected = HashMap::from([
+            ("date_printed".to_string(), "2026-12-04".to_string()),
+            ("report_hash".to_string(), "hash".to_string()),
+            ("executer_username".to_string(), "admin".to_string()),
+        ]);
+        expected.extend(platform_execution_annotations());
+
+        assert_eq!(annotations(None), expected);
+        assert_eq!(annotations(Some("   ")), expected);
+
+        let titled = annotations(Some(" Election Return "));
+        assert_eq!(
+            titled.get("report_title").map(String::as_str),
+            Some("Election Return")
+        );
+        let mut untitled = titled.clone();
+        untitled.remove("report_title");
+        assert_eq!(untitled, expected);
     }
 
     /// Ballot images resolve candidate photo urls against the public bucket.
