@@ -3500,6 +3500,8 @@ const frenchTranslation: TranslationType = {
                 filterTrustees: "Filtre des Autorités",
                 errorPermisionLabels:
                     "Impossible de créer la cérémonie de clés : une ou plusieurs étiquettes d’autorisations sont manquantes.",
+                errorAllElectionsPermissionLabels:
+                    "Choisissez une élection : les utilisateurs avec des étiquettes d’autorisations ne peuvent pas créer de cérémonie de clés pour toutes les élections.",
                 automaticCeremonyToggle: "Cérémonie automatique",
             },
             // Native custody instructions use the English fallback until translated.

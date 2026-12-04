@@ -3481,6 +3481,8 @@ const dutchTranslation: TranslationType = {
                 filterTrustees: "Trustees filteren",
                 errorPermisionLabels:
                     "Sleutelceremonie kan niet worden aangemaakt: een of meer toestemmingslabels ontbreken.",
+                errorAllElectionsPermissionLabels:
+                    "Kies een verkiezing: gebruikers met toestemmingslabels kunnen geen sleutelceremonie voor alle verkiezingen aanmaken.",
                 automaticCeremonyToggle: "Automatische ceremonie",
             },
             // Native custody instructions use the English fallback until translated.

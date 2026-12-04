@@ -4,12 +4,14 @@
 
 use crate::adapters::keys_ceremony::{ElectoralLogKeysCeremonyAudit, PgKeysCeremonyStore};
 use crate::adapters::system::{RandomIds, SystemClock};
-pub use crate::domain::keys_ceremony::CustodyRequestDownloadUnavailable;
 use crate::domain::keys_ceremony::{
     ceremony_policy, ceremony_settings, covers_permission_labels, parse_user_permission_labels,
     unique_permission_labels, validate_election_without_ceremony,
     validate_event_without_ceremonies, validate_new_ceremony_trustees,
     validate_no_default_ceremony, KeygenAuditEntry, NewKeysCeremony,
+};
+pub use crate::domain::keys_ceremony::{
+    may_create_all_elections_ceremony, CustodyRequestDownloadUnavailable,
 };
 use crate::domain::keys_ceremony::{next_board_step, KeysBoardStep};
 use crate::ports::clock::{Clock, IdGenerator};

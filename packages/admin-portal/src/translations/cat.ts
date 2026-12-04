@@ -3486,6 +3486,8 @@ const catalanTranslation: TranslationType = {
                 filterTrustees: "Filtrar Autoritats",
                 errorPermisionLabels:
                     "No es pot crear la cerimònia de claus: falta almenys una etiqueta de permís.",
+                errorAllElectionsPermissionLabels:
+                    "Tria una elecció: els usuaris amb etiquetes de permís no poden crear una cerimònia de claus per a totes les eleccions.",
                 automaticCeremonyToggle: "Cerimònia automàtica",
             },
             // Native custody instructions use the English fallback until translated.
