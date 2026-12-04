@@ -12,6 +12,7 @@ export const APPLY_CONFIGURATION_PACKAGE = gql`
         $mode: String!
         $requirements: jsonb
         $encryptedPayloadSha256: String
+        $projects: String
     ) {
         apply_configuration_package(
             tenant_id: $tenantId
@@ -19,6 +20,7 @@ export const APPLY_CONFIGURATION_PACKAGE = gql`
             mode: $mode
             requirements: $requirements
             encrypted_payload_sha256: $encryptedPayloadSha256
+            projects: $projects
         ) {
             task_execution {
                 id
@@ -39,6 +41,7 @@ export const APPLY_MANAGED_CONFIGURATION_PACKAGE = gql`
         $encryptedPayloadSha256: String
         $previewTaskId: uuid!
         $keepMessagingProviders: [String!]
+        $projects: String
     ) {
         apply_configuration_package(
             tenant_id: $tenantId
@@ -48,6 +51,7 @@ export const APPLY_MANAGED_CONFIGURATION_PACKAGE = gql`
             encrypted_payload_sha256: $encryptedPayloadSha256
             preview_task_id: $previewTaskId
             keep_messaging_providers: $keepMessagingProviders
+            projects: $projects
         ) {
             task_execution {
                 id

@@ -39,6 +39,35 @@ export const COMPLETE_DELIVERY: PackageRequirements = {
     census: "required",
 }
 
+/**
+ * What the Settings import starts with: every section required except
+ * Trustees. Requirements say what a package must carry, not what is imported:
+ * a present section that is not required is still applied, Trustees included.
+ */
+export const DEFAULT_REQUIREMENTS: PackageRequirements = {
+    sections: COMPLETE_DELIVERY.sections.filter((section) => section !== "trustees"),
+    census: COMPLETE_DELIVERY.census,
+}
+
+/**
+ * Whether the application also plans the package's signed schedule in
+ * Projects (the Gantt). Unlike a requirement this is a choice to import:
+ * "skip" reads and changes nothing in Projects.
+ */
+export type ProjectsChoice = "import" | "skip"
+
+export const DEFAULT_PROJECTS: ProjectsChoice = "import"
+
+/** Importing Projects also needs the operator to manage Projects already;
+ * the import never grants it. */
+export const mayImportProjects = (
+    tenantId: string | null | undefined,
+    isAuthorized: (checkSuperAdmin: boolean, tenantId: string | null, role: IPermissions) => boolean
+): boolean =>
+    !!tenantId &&
+    isAuthorized(false, tenantId, IPermissions.TENANT_WRITE) &&
+    isAuthorized(false, tenantId, IPermissions.PROJECTS_MANAGE)
+
 /** Every permission the platform's route requires, for preview as for apply. */
 export const PACKAGE_PERMISSIONS: IPermissions[] = [
     IPermissions.TENANT_WRITE,
@@ -94,6 +123,31 @@ export interface MemberView {
     section?: string
 }
 
+export interface ProjectsCounts {
+    create: number
+    update: number
+    unchanged: number
+    delete: number
+    kept: number
+}
+
+/** The record's Projects result (annotations.application.projects). */
+export interface ProjectsView {
+    choice: ProjectsChoice
+    /** not-selected, pending, no-schedule, blocked, previewed, unchanged,
+     * applied, failed or unknown. */
+    state: string
+    projectId?: string
+    projectExists?: boolean
+    name?: string
+    counts?: ProjectsCounts
+    /** Preview: whether applying turns Projects on. Applied: whether it did. */
+    enablesPlugin?: boolean
+    reason?: string
+    errors: string[]
+    earlierApplied: boolean
+}
+
 export interface ApplicationView {
     outcome: Outcome | "unknown"
     packageSha256?: string
@@ -101,6 +155,57 @@ export interface ApplicationView {
     members: MemberView[]
     sections: SectionView[]
     blockers: string[]
+    /** Absent for a record from before the Projects choice existed. */
+    projects?: ProjectsView
+    /** The application this run finished the Projects import of. */
+    resumedFrom?: string
+}
+
+const readCounts = (value: unknown): ProjectsCounts | undefined => {
+    const counts = asObject(value)
+    const number = (key: string) => (Number.isSafeInteger(counts[key]) ? counts[key] : 0)
+    return value && typeof value === "object"
+        ? {
+              create: number("create"),
+              update: number("update"),
+              unchanged: number("unchanged"),
+              delete: number("delete"),
+              kept: number("kept"),
+          }
+        : undefined
+}
+
+/** The Projects part of a record, or undefined when it has none. */
+export const readProjects = (raw: unknown): ProjectsView | undefined => {
+    const record = asObject(raw)
+    if (record.choice !== "import" && record.choice !== "skip") return undefined
+    const status = asObject(record.status)
+    const state = typeof status.state === "string" ? status.state : "unknown"
+    const preview = asObject(status.preview)
+    const result = asObject(status.result)
+    const detail = state === "applied" ? result : preview
+    const history = asObject(record.history)
+    return {
+        choice: record.choice,
+        state,
+        projectId: typeof detail.projectId === "string" ? detail.projectId : undefined,
+        projectExists:
+            typeof preview.projectExists === "boolean" ? preview.projectExists : undefined,
+        name: typeof preview.name === "string" ? preview.name : undefined,
+        counts: readCounts(detail.counts),
+        enablesPlugin:
+            state === "applied"
+                ? result.enabledPlugin === true
+                : state === "previewed"
+                  ? preview.pluginEnabled === false && preview.identical !== true
+                  : undefined,
+        reason: typeof status.reason === "string" ? status.reason : undefined,
+        errors: [
+            ...(Array.isArray(status.errors) ? status.errors.map(String) : []),
+            ...(typeof status.error === "string" ? [status.error] : []),
+        ],
+        earlierApplied: history.applied === true,
+    }
 }
 
 const asObject = (value: unknown): Record<string, any> =>
@@ -199,15 +304,24 @@ export const readApplication = (annotations: unknown): ApplicationView | null =>
             section: disposition.section ? String(disposition.section) : undefined,
         }
     })
+    const projects = readProjects(record.projects)
     return {
         outcome: record.outcome,
         packageSha256: record.packageSha256,
         mode: record.mode,
         members,
         sections,
-        blockers: sections.flatMap((s) =>
-            (s.preview?.blockers ?? []).map((b) => `${s.section}: ${b}`)
-        ),
+        blockers: [
+            ...sections.flatMap((s) =>
+                (s.preview?.blockers ?? []).map((b) => `${s.section}: ${b}`)
+            ),
+            // A chosen Projects import that cannot be planned refuses the run.
+            ...(projects?.state === "blocked"
+                ? projects.errors.map((error) => `projects: ${error}`)
+                : []),
+        ],
+        ...(projects ? {projects} : {}),
+        ...(typeof record.resumedFrom === "string" ? {resumedFrom: record.resumedFrom} : {}),
     }
 }
 
@@ -304,6 +418,8 @@ export interface PreviewedPackage {
     encryptedPayloadSha256?: string
     managedBinding?: ManagedPreviewBinding | null
     portablePreview?: PortablePreviewState
+    /** The Projects choice this preview was made with; absent is "skip". */
+    projects?: ProjectsChoice
 }
 
 export const sameRequirements = (a: PackageRequirements, b: PackageRequirements): boolean =>
@@ -331,12 +447,15 @@ export const mayApply = (
     tenantId: string | null | undefined,
     documentId: string | null,
     requirements: PackageRequirements,
-    expectedSha?: string | null
+    expectedSha?: string | null,
+    projects?: ProjectsChoice
 ): boolean =>
     !!previewed &&
     previewed.tenantId === tenantId &&
     previewed.documentId === documentId &&
     sameRequirements(previewed.requirements, requirements) &&
+    // Another Projects choice is not what was previewed.
+    (projects === undefined || (previewed.projects ?? "skip") === projects) &&
     previewed.view.outcome === "previewed" &&
     previewed.view.blockers.length === 0 &&
     shaMatches(previewed.view, expectedSha)
@@ -365,6 +484,8 @@ export interface ActiveSubmission {
     mode: ApplyMode
     documentId: string
     requirements: PackageRequirements
+    /** Whether Projects was chosen; absent (an older entry) is "skip". */
+    projects?: ProjectsChoice
     /** The SHA-256 the operator entered for the upload, if any. */
     expectedSha?: string | null
     /** Whether the exact SHA is from authenticated encrypted delivery. */

@@ -843,6 +843,7 @@ type Mutation {
         document_id: String!
         mode: String!
         requirements: jsonb
+        projects: String
     ): ApplyConfigurationPackageOutput
 }
 

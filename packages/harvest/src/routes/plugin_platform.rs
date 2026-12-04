@@ -91,7 +91,9 @@ fn unavailable(error: impl ToString) -> ApiError {
     api_error(PluginError::Storage(error.to_string()))
 }
 
-fn identity(claims: &JwtClaims) -> Result<Identity, ApiError> {
+/// The plugin host identity of a tenant administrator's own token: its
+/// tenant, subject and roles, as verified; nothing is added to them.
+pub(crate) fn identity(claims: &JwtClaims) -> Result<Identity, ApiError> {
     let forbidden = || api_error(PluginError::Forbidden);
     let tenant_id = Uuid::parse_str(&claims.hasura_claims.tenant_id)
         .map_err(|_| forbidden())?;

@@ -97,6 +97,11 @@ pub struct ApplyContext {
         Option<std::sync::Arc<sequent_core::election_config::package_verify::VerifiedPackage>>,
     /// In-process only and constructed from the verified signed account member.
     pub package_messaging: Option<std::sync::Arc<PackageMessaging>>,
+    /// Whether the operator chose to import the schedule into Projects.
+    pub projects: super::configuration_package_projects::ProjectsChoice,
+    /// Who imports Projects, stamped by Harvest from the verified token when
+    /// it holds the rights to; `None` otherwise.
+    pub projects_operator: Option<super::configuration_package_projects::ProjectsOperator>,
 }
 
 /// The event's id on this tenant: derived from the tenant and the package, so
@@ -442,10 +447,14 @@ impl PlatformTarget {
     /// event.
     fn own_events_and_configuration(&self) -> (Vec<String>, Option<String>) {
         let verified = self.context.verified.as_deref();
-        let events = event_members(&self.context.tenant_id, &self.context.package_sha256, verified)
-            .into_iter()
-            .map(|member| member.event_id)
-            .collect();
+        let events = event_members(
+            &self.context.tenant_id,
+            &self.context.package_sha256,
+            verified,
+        )
+        .into_iter()
+        .map(|member| member.event_id)
+        .collect();
         let configuration =
             verified.map(|package| package.manifest.configuration.external_id.clone());
         (events, configuration)
@@ -1012,6 +1021,89 @@ impl PlatformTarget {
     }
 }
 
+impl PlatformTarget {
+    /// Previews (`apply` false) or applies the Projects import of the
+    /// verified package for the application's own tenant. A preview's
+    /// transaction is always rolled back; an application's commits only a
+    /// whole successful import, so the plugin's state and records change
+    /// together or not at all.
+    async fn projects_step(
+        &self,
+        carries_event: bool,
+        apply: bool,
+    ) -> Result<super::configuration_package_projects::ProjectsStatus> {
+        use super::configuration_package_projects::{
+            apply_in, availability, preview_in, registry, Availability, ProjectsChoice,
+            ProjectsStatus,
+        };
+        let context = &self.context;
+        if context.projects != ProjectsChoice::Import {
+            return Ok(ProjectsStatus::NotSelected);
+        }
+        let input = match availability(context.verified.as_deref(), carries_event) {
+            Availability::Absent(reason) => return Ok(ProjectsStatus::NoSchedule { reason }),
+            Availability::Invalid(reason) => {
+                return Ok(ProjectsStatus::Blocked {
+                    errors: vec![reason],
+                })
+            }
+            Availability::Ready(input) => input,
+        };
+        // Never fabricated: without the operator Harvest stamped from a token
+        // that holds the rights, there is no one to import as.
+        let Some(operator) = context.projects_operator.as_ref() else {
+            return Ok(ProjectsStatus::Blocked {
+                errors: vec![
+                    "Importing Projects needs tenant-write and projects-manage on this tenant. Ask for them, or clear Import Projects".into(),
+                ],
+            });
+        };
+        let identity = operator.identity(&context.tenant_id)?;
+        let registry = registry()?;
+        let mut db: DbClient = get_hasura_pool().await.get().await?;
+        let transaction = db.transaction().await?;
+        if let Some(actor) = &context.audit_actor {
+            audit_log::act_for_tenant(
+                &transaction,
+                actor,
+                AuditOrigin::Windmill,
+                &context.tenant_id,
+            )
+            .await?;
+        }
+        if !apply {
+            let (status, _) = preview_in(&transaction, &registry, &identity, input).await?;
+            transaction.rollback().await?;
+            return Ok(status);
+        }
+        let status = match apply_in(&transaction, &registry, &identity, input).await {
+            Ok(status) => status,
+            Err(error) => {
+                // Nothing committed: the transaction is rolled back.
+                transaction.rollback().await.ok();
+                return Ok(ProjectsStatus::Failed {
+                    error: format!("{error:#}"),
+                });
+            }
+        };
+        if !matches!(status, ProjectsStatus::Applied { .. }) {
+            transaction.rollback().await?;
+            return Ok(status);
+        }
+        match transaction.commit().await {
+            Ok(()) => {
+                crate::tasks::audit_log_outbox::kick_audit_log_outbox();
+                Ok(status)
+            }
+            // The commit's reply was lost: it may or may not have landed. The
+            // next run's preview finds out (the same package is `identical`).
+            Err(error) => Ok(ProjectsStatus::Unknown {
+                error: format!("committing the Projects import: {error}"),
+            }),
+        }
+    }
+}
+
 #[async_trait]
 impl PackageTarget for PlatformTarget {
     fn managed_roster_binding(&self) -> Option<&crate::services::managed_webauthn_roster::Binding> {
@@ -1101,6 +1193,24 @@ impl PackageTarget for PlatformTarget {
             }
         }
         Ok(())
+    }
+
+    fn projects_choice(&self) -> super::configuration_package_projects::ProjectsChoice {
+        self.context.projects
+    }
+
+    async fn preview_projects(
+        &self,
+        carries_event: bool,
+    ) -> Result<super::configuration_package_projects::ProjectsStatus> {
+        self.projects_step(carries_event, false).await
+    }
+
+    async fn apply_projects(
+        &self,
+        carries_event: bool,
+    ) -> Result<super::configuration_package_projects::ProjectsStatus> {
+        self.projects_step(carries_event, true).await
     }
 
     async fn apply(

@@ -24,6 +24,9 @@ use std::collections::BTreeSet;
 use tracing::instrument;
 use windmill::services::celery_app::get_celery_app;
 use windmill::services::import::configuration_package_apply::ApplyMode;
+use windmill::services::import::configuration_package_projects::{
+    ProjectsChoice, ProjectsOperator,
+};
 use windmill::services::tasks_execution::{post, update_fail};
 use windmill::tasks::apply_configuration_package::{
     self, ApplyConfigurationPackageBody,
@@ -47,6 +50,11 @@ pub struct ApplyConfigurationPackageInput {
     /// Digest of the authenticated inner ZIP; also requests signed-only admission.
     #[serde(default)]
     encrypted_payload_sha256: Option<String>,
+    /// Whether to import the package's schedule into Projects. Absent and
+    /// null mean not chosen. Unrelated to `requirements`, which say what the
+    /// package must carry.
+    #[serde(default)]
+    projects: Option<ProjectsChoice>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -75,6 +83,40 @@ fn authorize_apply(
         Some(tenant_id.to_string()),
         PACKAGE_PERMISSIONS.to_vec(),
     )
+}
+
+/// The operator a chosen Projects import runs as: the verified tenant
+/// administrator's own token (its tenant realm, subject and roles), which
+/// must already hold tenant-write and projects-manage on the request's
+/// tenant. Nothing is granted or provisioned for it; without the rights the
+/// request is refused before a task exists.
+fn projects_operator(
+    claims: &JwtClaims,
+    tenant_id: &str,
+) -> Result<ProjectsOperator, (Status, String)> {
+    let forbidden = || {
+        (
+            Status::Forbidden,
+            "Importing Projects needs tenant-write and projects-manage on this tenant. Clear Import Projects, or ask for those permissions".to_string(),
+        )
+    };
+    let identity = crate::routes::plugin_platform::identity(claims)
+        .map_err(|_| forbidden())?;
+    if parse_uuid_v4(tenant_id).ok() != Some(identity.tenant_id) {
+        return Err(forbidden());
+    }
+    for permission in [Permissions::TENANT_WRITE, Permissions::PROJECTS_MANAGE]
+    {
+        identity
+            .require(&permission.to_string())
+            .map_err(|_| forbidden())?;
+    }
+    Ok(ProjectsOperator {
+        tenant_id: identity.tenant_id.to_string(),
+        user_id: identity.user_id,
+        username: identity.username,
+        roles: identity.roles,
+    })
 }
 
 /// Bind the selected Preview to the verified actor without returning their
@@ -143,6 +185,15 @@ pub async fn apply_configuration_package_route(
             "Invalid encrypted package digest".into(),
         ));
     }
+    let projects = input.projects.unwrap_or_default();
+    // Checked for a preview as for an application: a preview reads the
+    // tenant's Projects as the import would.
+    let projects_operator = match projects {
+        ProjectsChoice::Import => {
+            Some(projects_operator(&claims, &input.tenant_id)?)
+        }
+        ProjectsChoice::Skip => None,
+    };
     let mut event_import = ImportElectionEventBody {
         tenant_id: input.tenant_id.clone(),
         document_id: input.document_id.clone(),
@@ -206,6 +257,8 @@ pub async fn apply_configuration_package_route(
         event_import,
         audit_actor: Some(audit::actor(&claims)),
         executed_by,
+        projects,
+        projects_operator,
     };
     let sent = get_celery_app()
         .await
@@ -301,6 +354,74 @@ mod tests {
                 Requirements::default()
             );
         }
+    }
+
+    fn portal_claims(roles: &[&str]) -> JwtClaims {
+        let mut claims = admin_claims(CALLER_TENANT_ID, roles);
+        claims.iss =
+            format!("https://login.example/realms/tenant-{CALLER_TENANT_ID}");
+        claims.sub = claims.hasura_claims.user_id.clone();
+        claims
+    }
+
+    #[test]
+    fn projects_are_imported_only_as_an_operator_who_already_holds_the_rights()
+    {
+        let operator = projects_operator(
+            &portal_claims(&["admin-user", "tenant-write", "projects-manage"]),
+            CALLER_TENANT_ID,
+        )
+        .unwrap();
+        assert_eq!(operator.tenant_id, CALLER_TENANT_ID);
+        // The token's roles, never more.
+        assert_eq!(
+            operator.roles,
+            ["admin-user", "tenant-write", "projects-manage"]
+        );
+        for roles in [
+            &["admin-user", "tenant-write"][..],
+            &["admin-user", "projects-manage"],
+            &["tenant-write", "projects-manage"],
+        ] {
+            let error =
+                projects_operator(&portal_claims(roles), CALLER_TENANT_ID)
+                    .unwrap_err();
+            assert_eq!(error.0, Status::Forbidden, "{roles:?}");
+        }
+        // Another tenant, an event-realm token or a mismatched subject.
+        let all = ["admin-user", "tenant-write", "projects-manage"];
+        assert!(
+            projects_operator(&portal_claims(&all), OTHER_TENANT_ID).is_err()
+        );
+        let mut event_token = portal_claims(&all);
+        event_token.iss.push_str("-event-sample");
+        assert!(projects_operator(&event_token, CALLER_TENANT_ID).is_err());
+        let mut other_subject = portal_claims(&all);
+        other_subject.sub = "someone-else".into();
+        assert!(projects_operator(&other_subject, CALLER_TENANT_ID).is_err());
+    }
+
+    #[test]
+    fn a_projects_choice_may_be_absent_null_or_named_but_nothing_else() {
+        for (value, expected) in [
+            (None, ProjectsChoice::Skip),
+            (Some(json!(null)), ProjectsChoice::Skip),
+            (Some(json!("skip")), ProjectsChoice::Skip),
+            (Some(json!("import")), ProjectsChoice::Import),
+        ] {
+            let mut body =
+                json!({"tenant_id": "t", "document_id": "d", "mode": "apply"});
+            if let Some(value) = value {
+                body["projects"] = value;
+            }
+            let input: ApplyConfigurationPackageInput =
+                serde_json::from_value(body).unwrap();
+            assert_eq!(input.projects.unwrap_or_default(), expected);
+        }
+        assert!(serde_json::from_value::<ApplyConfigurationPackageInput>(
+            json!({"tenant_id": "t", "document_id": "d", "mode": "apply", "projects": true})
+        )
+        .is_err());
     }
 
     #[test]

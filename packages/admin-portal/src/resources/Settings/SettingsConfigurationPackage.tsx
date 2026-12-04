@@ -69,6 +69,8 @@ import {
     type HubTab,
     PackageRail,
     PackageStatusHeader,
+    ProjectsPicker,
+    ProjectsResult,
     RequirementsPicker,
     RequirementsSummary,
     RunStages,
@@ -98,8 +100,11 @@ import {
     ActiveSubmission,
     ApplicationView,
     ApplyMode,
-    COMPLETE_DELIVERY,
+    DEFAULT_PROJECTS,
+    DEFAULT_REQUIREMENTS,
     PACKAGE_SECTIONS,
+    ProjectsChoice,
+    mayImportProjects,
     PackageRequirements,
     PackageSection,
     PreviewedPackage,
@@ -174,8 +179,16 @@ const SettingsConfigurationPackageForScope: React.FC<{
         recalledSubmission(tenantId)
     )
     const [requirements, setRequirements] = useState<PackageRequirements>(
-        () => submitted?.requirements ?? COMPLETE_DELIVERY
+        () => submitted?.requirements ?? DEFAULT_REQUIREMENTS
     )
+    // Importing Projects is offered only to an operator who already manages
+    // Projects on the tenant: it is never a way to gain that right.
+    const projectsPermitted = mayImportProjects(tenantId, authContext.isAuthorized)
+    const defaultProjects: ProjectsChoice = projectsPermitted ? DEFAULT_PROJECTS : "skip"
+    const [projectsChoice, setProjectsChoice] = useState<ProjectsChoice>(() =>
+        submitted ? (submitted.projects ?? "skip") : defaultProjects
+    )
+    const projects: ProjectsChoice = projectsPermitted ? projectsChoice : "skip"
     const [documentId, setDocumentId] = useState<string | null>(() => submitted?.documentId ?? null)
     const [expectedSha, setExpectedSha] = useState<string | null>(
         () => submitted?.expectedSha ?? null
@@ -256,7 +269,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
         setError(null)
         const recalled = recalledSubmission(tenantId)
         setSubmitted(recalled)
-        setRequirements(recalled?.requirements ?? COMPLETE_DELIVERY)
+        setRequirements(recalled?.requirements ?? DEFAULT_REQUIREMENTS)
+        setProjectsChoice(recalled ? (recalled.projects ?? "skip") : defaultProjects)
         setDocumentId(recalled?.documentId ?? null)
         setExpectedSha(recalled?.expectedSha ?? null)
     }, [tenantId, authContext.userId])
@@ -340,6 +354,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
                 tenantId,
                 documentId: submitted.documentId,
                 requirements: submitted.requirements,
+                projects: submitted.projects ?? "skip",
                 view,
                 taskId: submitted.taskId,
                 encryptedPayloadSha256: submitted.encryptedPayloadSha256,
@@ -392,10 +407,11 @@ const SettingsConfigurationPackageForScope: React.FC<{
     const confirmedInputs = useRef({
         documentId,
         requirements,
+        projects,
         expectedSha,
         allowed,
     })
-    confirmedInputs.current = {documentId, requirements, expectedSha, allowed}
+    confirmedInputs.current = {documentId, requirements, projects, expectedSha, allowed}
 
     if (!allowed || !tenantId) {
         const missing = authContext.userId
@@ -441,6 +457,12 @@ const SettingsConfigurationPackageForScope: React.FC<{
         const forTenant = tenantId
         const submittedRequirements =
             mode === "preview" && restoredRequirements ? restoredRequirements : requirements
+        const submittedProjects: ProjectsChoice = mayImportProjects(
+            forTenant,
+            authContext.isAuthorized
+        )
+            ? projects
+            : "skip"
         if (!permitsImport) {
             setError(t("configurationPackage.roster.importUnavailable"))
             return
@@ -449,7 +471,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
         const requestScope = scope.current
         if (
             mode === "apply" &&
-            (!mayApply(forPreview, forTenant, document, requirements, sha) ||
+            (!mayApply(forPreview, forTenant, document, requirements, sha, submittedProjects) ||
                 !matchesTrust(roster.status, forPreview) ||
                 !providerChoicesConfirmed)
         )
@@ -479,7 +501,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
                         forTenant,
                         latest.documentId,
                         latest.requirements,
-                        latest.expectedSha
+                        latest.expectedSha,
+                        latest.projects
                     ) ||
                     read?.mode !== "portal_managed" ||
                     !matchesTrust(read, forPreview)
@@ -503,6 +526,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
                           documentId: document,
                           requirements: submittedRequirements,
                           previewTaskId,
+                          projects: submittedProjects,
                           ...(requiredProviderKeeps.length
                               ? {keepMessagingProviders: requiredProviderKeeps}
                               : {}),
@@ -515,6 +539,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
                           documentId: document,
                           mode,
                           requirements: submittedRequirements,
+                          projects: submittedProjects,
                           ...(encryptedPayloadSha256 ? {encryptedPayloadSha256} : {}),
                       },
                   })
@@ -544,6 +569,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
                 mode,
                 documentId: document,
                 requirements: submittedRequirements,
+                projects: submittedProjects,
                 expectedSha: sha,
                 ...(encryptedPayloadSha256 ? {encryptedPayloadSha256} : {}),
                 ...(recoveryOf && mode === "preview" ? {recoveryOf} : {}),
@@ -620,6 +646,13 @@ const SettingsConfigurationPackageForScope: React.FC<{
         )
     }
 
+    // Another Projects choice is not what was previewed either.
+    const toggleProjects = () => {
+        if (requirementsLocked || !projectsPermitted) return
+        setPreviewed(null)
+        setProjectsChoice(projects === "import" ? "skip" : "import")
+    }
+
     const setCensus = (census: PackageRequirements["census"]) => {
         if (requirementsLocked) return
         changeRequirements({...requirements, census})
@@ -657,7 +690,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
         !running &&
         !refusal &&
         !previouslyApplied &&
-        mayApply(previewed, tenantId, documentId, requirements, expectedSha) &&
+        mayApply(previewed, tenantId, documentId, requirements, expectedSha, projects) &&
         matchesTrust(roster.status, previewed)
     const shaMismatch = previouslyApplied
         ? !!receiptMismatch
@@ -670,7 +703,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
         submitted.mode === "preview" &&
         finished &&
         !!view &&
-        !sameRequirements(submitted.requirements, requirements)
+        (!sameRequirements(submitted.requirements, requirements) ||
+            (submitted.projects ?? "skip") !== projects)
     const phase = packageImportPhase({
         permitsImport,
         rosterLoading: roster.loading,
@@ -695,7 +729,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
     const showApply = !previouslyApplied && (canApply || phase === "previewAgain")
     const previewTrustChanged =
         !!previewed &&
-        mayApply(previewed, tenantId, documentId, requirements, expectedSha) &&
+        mayApply(previewed, tenantId, documentId, requirements, expectedSha, projects) &&
         !matchesTrust(roster.status, previewed)
     const applyDisabledReason =
         phase === "previewBlocked"
@@ -961,6 +995,18 @@ const SettingsConfigurationPackageForScope: React.FC<{
                     )}
                 </Stack>
                 <RunStages stages={stages} />
+                {shownView?.projects?.choice === "import" && (
+                    <ProjectsResult projects={shownView.projects} />
+                )}
+                {shownView?.projects?.choice === "import" &&
+                    submitted?.mode === "apply" &&
+                    finished &&
+                    (shownView.projects.state === "failed" ||
+                        shownView.projects.state === "unknown") && (
+                        <Alert severity="warning" data-testid="package-projects-retry">
+                            {t("configurationPackage.projects.retry")}
+                        </Alert>
+                    )}
                 {!submitted && (
                     <Typography variant="body2" color="text.secondary">
                         {t("configurationPackage.hub.noRun")}
@@ -1366,6 +1412,12 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                 onCensus={setCensus}
                                 disabled={requirementsLocked}
                             />
+                            <ProjectsPicker
+                                choice={projects}
+                                permitted={projectsPermitted}
+                                onToggle={toggleProjects}
+                                disabled={requirementsLocked}
+                            />
                         </Box>
                         {showManualEntry && (
                             <Box
@@ -1720,6 +1772,13 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                     disabled={running || requirementsLocked}
                                     testId="package-requirements-picker"
                                 />
+                                <ProjectsPicker
+                                    choice={projects}
+                                    permitted={projectsPermitted}
+                                    onToggle={toggleProjects}
+                                    disabled={running || requirementsLocked}
+                                    testId="package-drawer-projects-picker"
+                                />
                                 {canPreviewAgain && (
                                     <Button
                                         variant="contained"
@@ -1854,7 +1913,10 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                     {t("configurationPackage.requirements")}
                                 </Box>
                                 <Box component="dd" sx={{m: 0}}>
-                                    <RequirementsSummary requirements={previewed.requirements} />
+                                    <RequirementsSummary
+                                        requirements={previewed.requirements}
+                                        projects={previewed.projects ?? "skip"}
+                                    />
                                 </Box>
                                 {previewed.managedBinding && (
                                     <>
@@ -1888,6 +1950,14 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                         ))}
                                     </Box>
                                 </>
+                            )}
+                            {previewed.view.projects?.choice === "import" && (
+                                <Box sx={{mb: 1}}>
+                                    <ProjectsResult
+                                        projects={previewed.view.projects}
+                                        testId="package-confirm-projects"
+                                    />
+                                </Box>
                             )}
                             <Typography variant="body2" color="text.secondary">
                                 {t("configurationPackage.hub.confirmPartial")}
@@ -2469,6 +2539,14 @@ const ApplicationHistory: React.FC<{
                                     )
                                 )}
                             </List>
+                        )}
+                        {record?.projects && (
+                            <Box sx={{mt: 1}}>
+                                <ProjectsResult
+                                    projects={record.projects}
+                                    testId="package-history-projects"
+                                />
+                            </Box>
                         )}
                     </Paper>
                 )}

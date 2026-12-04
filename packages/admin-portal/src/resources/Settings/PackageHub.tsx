@@ -33,6 +33,8 @@ import {
     PACKAGE_SECTIONS,
     type PackageRequirements,
     type PackageSection,
+    type ProjectsChoice,
+    type ProjectsView,
 } from "./configurationPackage"
 import type {PackageImportPhase} from "./PackageImportWorkflow"
 import type {AppliedReceipt, RunStage, SectionBadge, SectionRow} from "./packageOverview"
@@ -534,10 +536,12 @@ export const TenantReceipt: React.FC<{
     )
 }
 
-/** One line summary of the requirements, e.g. "6 of 7 sections required · Census required". */
-export const RequirementsSummary: React.FC<{requirements: PackageRequirements}> = ({
-    requirements,
-}) => {
+/** One line summary of the requirements, e.g. "6 of 7 sections required · Census required",
+ * and the Projects choice when one is given. */
+export const RequirementsSummary: React.FC<{
+    requirements: PackageRequirements
+    projects?: ProjectsChoice
+}> = ({requirements, projects}) => {
     const {t} = useTranslation()
     return (
         <>
@@ -551,7 +555,125 @@ export const RequirementsSummary: React.FC<{requirements: PackageRequirements}> 
                     ? "configurationPackage.workflow.censusRequired"
                     : "configurationPackage.workflow.censusOptional"
             )}
+            {projects && (
+                <>
+                    {" · "}
+                    {t(
+                        projects === "import"
+                            ? "configurationPackage.projects.summaryImport"
+                            : "configurationPackage.projects.summarySkip"
+                    )}
+                </>
+            )}
         </>
+    )
+}
+
+/**
+ * The choice to import the package's signed schedule into Projects (the
+ * Gantt). It is not a requirement: it decides whether Projects is touched at
+ * all. Offered only to an operator who already manages Projects.
+ */
+export const ProjectsPicker: React.FC<{
+    choice: ProjectsChoice
+    permitted: boolean
+    onToggle: () => void
+    disabled?: boolean
+    testId?: string
+}> = ({choice, permitted, onToggle, disabled, testId}) => {
+    const {t} = useTranslation()
+    const headingId = useId()
+    return (
+        <Box
+            role="group"
+            aria-labelledby={headingId}
+            data-testid={testId ?? "package-projects-picker"}
+            sx={{display: "grid", mt: 1.5}}
+        >
+            <Typography id={headingId} variant="subtitle1" component="h4">
+                {t("configurationPackage.projects.title")}
+            </Typography>
+            <FormControlLabel
+                disabled={disabled || !permitted}
+                control={
+                    <Checkbox
+                        checked={permitted && choice === "import"}
+                        onChange={onToggle}
+                        inputProps={{"aria-label": "projects"}}
+                    />
+                }
+                label={String(t("configurationPackage.projects.import"))}
+            />
+            <Typography variant="body2" color="text.secondary">
+                {t(
+                    permitted
+                        ? "configurationPackage.projects.help"
+                        : "configurationPackage.projects.notPermitted"
+                )}
+            </Typography>
+        </Box>
+    )
+}
+
+/** What the run did, or would do, to Projects: honest about what is not known. */
+export const ProjectsResult: React.FC<{projects: ProjectsView; testId?: string}> = ({
+    projects,
+    testId,
+}) => {
+    const {t} = useTranslation()
+    const counts = projects.counts
+    const severity =
+        projects.state === "blocked" || projects.state === "failed"
+            ? "error.main"
+            : projects.state === "unknown" || projects.state === "pending"
+              ? "warning.main"
+              : "text.primary"
+    return (
+        <Box data-testid={testId ?? "package-projects-result"} data-state={projects.state}>
+            <Typography variant="body2" sx={{fontWeight: 500, color: severity}}>
+                {t("configurationPackage.projects.title")}
+                {": "}
+                {t(`configurationPackage.projects.state.${projects.state}`, {
+                    defaultValue: projects.state,
+                })}
+            </Typography>
+            {projects.name && (
+                <Typography variant="body2">
+                    {t(
+                        projects.projectExists === false
+                            ? "configurationPackage.projects.newProject"
+                            : "configurationPackage.projects.existingProject",
+                        {name: projects.name}
+                    )}
+                </Typography>
+            )}
+            {counts && (
+                <Typography variant="body2" data-testid="package-projects-counts">
+                    {t("configurationPackage.projects.counts", {
+                        create: counts.create,
+                        update: counts.update,
+                        unchanged: counts.unchanged,
+                        delete: counts.delete,
+                        kept: counts.kept,
+                    })}
+                </Typography>
+            )}
+            {projects.enablesPlugin && (
+                <Typography variant="body2">
+                    {t(
+                        projects.state === "applied"
+                            ? "configurationPackage.projects.enabled"
+                            : "configurationPackage.projects.willEnable"
+                    )}
+                </Typography>
+            )}
+            {projects.reason && <Typography variant="body2">{projects.reason}</Typography>}
+            {projects.errors.map((error, index) => (
+                <Typography key={index} variant="body2" color="text.secondary">
+                    {error}
+                </Typography>
+            ))}
+        </Box>
     )
 }
 

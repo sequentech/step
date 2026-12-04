@@ -4,6 +4,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
     COMPLETE_DELIVERY,
+    DEFAULT_PROJECTS,
+    DEFAULT_REQUIREMENTS,
     PACKAGE_PERMISSIONS,
     PACKAGE_SECTIONS,
     changeLines,
@@ -12,7 +14,9 @@ import {
     lastLogLine,
     mayApply,
     mayApplyPackages,
+    mayImportProjects,
     readApplication,
+    readProjects,
     readRefusedPreview,
     recalledSubmission,
     rememberSubmission,
@@ -349,6 +353,120 @@ describe("proposed changes", () => {
         expect(lines).toEqual(["settings · update · keys: gapi_key"])
         expect(lines.join()).not.toContain("hunter2")
         expect(lines.join()).not.toContain("PRIVATE")
+    })
+})
+
+describe("the Settings defaults and the Projects choice", () => {
+    it("requires every non-optional section except Trustees, and imports Projects", () => {
+        expect(DEFAULT_REQUIREMENTS.sections).toEqual(
+            COMPLETE_DELIVERY.sections.filter((section) => section !== "trustees")
+        )
+        expect(DEFAULT_REQUIREMENTS.census).toBe("required")
+        expect(COMPLETE_DELIVERY.sections).toContain("trustees")
+        expect(DEFAULT_PROJECTS).toBe("import")
+    })
+
+    it("is offered only with tenant-write and projects-manage, which it never grants", () => {
+        const holding =
+            (...held: string[]) =>
+            (_: boolean, tenant: string | null, permission: string) =>
+                tenant === "t1" && held.includes(permission)
+        expect(mayImportProjects("t1", holding("tenant-write", "projects-manage") as any)).toBe(
+            true
+        )
+        expect(mayImportProjects("t1", holding("tenant-write") as any)).toBe(false)
+        expect(mayImportProjects("t1", holding("projects-manage") as any)).toBe(false)
+        expect(mayImportProjects("t2", holding("tenant-write", "projects-manage") as any)).toBe(
+            false
+        )
+        expect(mayImportProjects(null, () => true)).toBe(false)
+    })
+
+    it("applies only with the Projects choice that was previewed", () => {
+        const view = readApplication(record("previewed"))!
+        const previewed = {
+            tenantId: "t1",
+            documentId: "doc-1",
+            requirements: DEFAULT_REQUIREMENTS,
+            projects: "import" as const,
+            view,
+        }
+        expect(mayApply(previewed, "t1", "doc-1", DEFAULT_REQUIREMENTS, null, "import")).toBe(true)
+        expect(mayApply(previewed, "t1", "doc-1", DEFAULT_REQUIREMENTS, null, "skip")).toBe(false)
+        // A preview from before the choice existed chose none.
+        const legacy = {...previewed, projects: undefined}
+        expect(mayApply(legacy, "t1", "doc-1", DEFAULT_REQUIREMENTS, null, "import")).toBe(false)
+        expect(mayApply(legacy, "t1", "doc-1", DEFAULT_REQUIREMENTS, null, "skip")).toBe(true)
+    })
+
+    it("reads each recorded Projects result honestly", () => {
+        expect(readProjects(undefined)).toBeUndefined()
+        expect(readProjects({choice: "maybe"})).toBeUndefined()
+        expect(readProjects({choice: "skip", status: {state: "not-selected"}})).toMatchObject({
+            choice: "skip",
+            state: "not-selected",
+            errors: [],
+            earlierApplied: false,
+        })
+        const preview = {
+            projectId: "p-1",
+            projectExists: true,
+            name: "General",
+            source: {},
+            counts: {create: 1, update: 2, unchanged: 3, delete: 0, kept: 1},
+            pluginEnabled: true,
+            identical: false,
+        }
+        expect(
+            readProjects({choice: "import", status: {state: "previewed", preview}})
+        ).toMatchObject({
+            state: "previewed",
+            projectId: "p-1",
+            projectExists: true,
+            counts: {create: 1, update: 2, unchanged: 3, delete: 0, kept: 1},
+            enablesPlugin: false,
+        })
+        expect(
+            readProjects({
+                choice: "import",
+                status: {state: "previewed", preview: {...preview, pluginEnabled: false}},
+            })?.enablesPlugin
+        ).toBe(true)
+        expect(
+            readProjects({
+                choice: "import",
+                status: {
+                    state: "applied",
+                    result: {projectId: "p-1", enabledPlugin: true, source: {}, counts: {}},
+                },
+                history: {applied: true, projectId: "p-1"},
+            })
+        ).toMatchObject({state: "applied", enablesPlugin: true, earlierApplied: true})
+        expect(
+            readProjects({choice: "import", status: {state: "no-schedule", reason: "none"}})
+        ).toMatchObject({state: "no-schedule", reason: "none", enablesPlugin: undefined})
+        expect(
+            readProjects({choice: "import", status: {state: "unknown", error: "lost"}})?.errors
+        ).toEqual(["lost"])
+    })
+
+    it("counts a blocked Projects import as a blocker of the run, and nothing else", () => {
+        const blocked = record("previewed") as any
+        blocked.application.projects = {
+            choice: "import",
+            status: {state: "blocked", errors: ["unsigned"]},
+        }
+        expect(readApplication(blocked)!.blockers).toEqual(["projects: unsigned"])
+        const none = record("previewed") as any
+        none.application.projects = {
+            choice: "import",
+            status: {state: "no-schedule", reason: "no event"},
+        }
+        expect(readApplication(none)!.blockers).toEqual([])
+        expect(readApplication(record("previewed"))!.projects).toBeUndefined()
+        const resumed = record("applied") as any
+        resumed.application.resumedFrom = "task-a"
+        expect(readApplication(resumed)!.resumedFrom).toBe("task-a")
     })
 })
 

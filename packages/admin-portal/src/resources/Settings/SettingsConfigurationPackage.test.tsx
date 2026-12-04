@@ -13,7 +13,7 @@ import {
     refusedPreview,
     remainingPreview,
 } from "./configurationPackage.fixture"
-import {COMPLETE_DELIVERY} from "./configurationPackage"
+import {DEFAULT_REQUIREMENTS} from "./configurationPackage"
 import {
     notifyConfigurationPackageElectionImported,
     useConfigurationPackageElectionRefresh,
@@ -319,11 +319,11 @@ it("shows the recorded FAILED/refused preview blocker without allowing Apply", a
                 "tenant-settings",
                 "role-permissions",
                 "admin-accounts",
-                "trustees",
                 "election-event",
             ],
             census: "required",
         },
+        projects: "import",
     })
     expect(applyButton().disabled).toBe(true)
 
@@ -669,7 +669,7 @@ it("previews the original six requirements with the same protected upload only o
     mockEncryptedSha = retryNotice.packageSha256
     mockApply.mockResolvedValueOnce(accepted("changed-options"))
     const {rerender} = render(<SettingsConfigurationPackage />)
-    for (const section of COMPLETE_DELIVERY.sections.filter(
+    for (const section of DEFAULT_REQUIREMENTS.sections.filter(
         (value) => value !== "election-event"
     )) {
         fireEvent.click(screen.getByRole("checkbox", {name: section}))
@@ -694,6 +694,7 @@ it("previews the original six requirements with the same protected upload only o
         documentId: "doc-1",
         mode: "preview",
         requirements: originalRetryRequirements,
+        projects: "import",
         encryptedPayloadSha256: retryNotice.packageSha256,
     })
     expect(mockManagedApply).not.toHaveBeenCalled()
@@ -883,6 +884,161 @@ it("restores the remembered requirements after a reload", () => {
     expect((screen.getByLabelText("census") as HTMLInputElement).checked).toBe(false)
     expect((screen.getByLabelText("trustees") as HTMLInputElement).checked).toBe(true)
     expect((screen.getByLabelText("election-event") as HTMLInputElement).checked).toBe(false)
+    // An entry from before the Projects choice existed chose none.
+    expect((screen.getByLabelText("projects") as HTMLInputElement).checked).toBe(false)
+})
+
+describe("the Projects (Gantt) choice", () => {
+    const projectsBox = () => screen.getByRole("checkbox", {name: "projects"}) as HTMLInputElement
+    const box = (name: string) => screen.getByRole("checkbox", {name}) as HTMLInputElement
+
+    it("starts with every import checkbox on except Trustees", () => {
+        render(<SettingsConfigurationPackage />)
+        showAdvanced()
+        for (const section of [
+            "tenant-configuration",
+            "tenant-settings",
+            "role-permissions",
+            "admin-accounts",
+            "election-event",
+        ]) {
+            expect(box(section).checked).toBe(true)
+        }
+        expect(box("trustees").checked).toBe(false)
+        expect(box("census").checked).toBe(true)
+        expect(projectsBox().checked).toBe(true)
+        expect(projectsBox().disabled).toBe(false)
+        // Unticked requirements are not skipped: the help says present data still applies.
+        expect(
+            screen.getAllByText("configurationPackage.hub.requirementsHelp").length
+        ).toBeGreaterThan(0)
+        expect(mockApply).not.toHaveBeenCalled()
+    })
+
+    it("sends the choice with the preview, and a deselected one as skip", async () => {
+        mockApply.mockResolvedValue(accepted("task-p"))
+        render(<SettingsConfigurationPackage />)
+        showAdvanced()
+        fireEvent.click(projectsBox())
+        expect(projectsBox().checked).toBe(false)
+        await upload()
+        expect(mockApply.mock.calls[0][0].variables).toMatchObject({
+            mode: "preview",
+            projects: "skip",
+            requirements: DEFAULT_REQUIREMENTS,
+        })
+        expect(JSON.parse(sessionStorage.getItem("configurationPackage.active.t1")!).projects).toBe(
+            "skip"
+        )
+    })
+
+    it("needs a fresh preview after the choice changes, and applies with the previewed choice", async () => {
+        const view = await previewed()
+        expect(mockApply.mock.calls[0][0].variables.projects).toBe("import")
+        expect(applyButton().disabled).toBe(false)
+        showAdvanced()
+        fireEvent.click(projectsBox())
+        // Another choice is not what was previewed.
+        expect(applyButton().disabled).toBe(true)
+        expect(screen.getByTestId("package-stale-reason")).toBeTruthy()
+        mockApply.mockResolvedValueOnce(accepted("task-p2"))
+        await act(async () => {
+            fireEvent.click(screen.getByTestId("package-preview-again"))
+        })
+        expect(mockApply.mock.calls[1][0].variables).toMatchObject({
+            mode: "preview",
+            projects: "skip",
+        })
+        mockTask = task("task-p2", "SUCCESS", record("previewed"))
+        view.rerender(<SettingsConfigurationPackage />)
+        expect(applyButton().disabled).toBe(false)
+        mockApply.mockResolvedValueOnce(accepted("task-a"))
+        await apply()
+        expect(mockApply.mock.calls[2][0].variables).toMatchObject({
+            mode: "apply",
+            projects: "skip",
+        })
+    })
+
+    it("is not offered, and never sent, without projects-manage", async () => {
+        mockAllowed = (permission: string) => permission !== "projects-manage"
+        mockApply.mockResolvedValue(accepted("task-p"))
+        render(<SettingsConfigurationPackage />)
+        showAdvanced()
+        expect(projectsBox().checked).toBe(false)
+        expect(projectsBox().disabled).toBe(true)
+        expect(
+            screen.getAllByText("configurationPackage.projects.notPermitted").length
+        ).toBeGreaterThan(0)
+        await upload()
+        expect(mockApply.mock.calls[0][0].variables.projects).toBe("skip")
+    })
+
+    it("shows the honest Projects result of a preview and of an apply", async () => {
+        const preview = record("previewed") as any
+        preview.application.projects = {
+            choice: "import",
+            status: {
+                state: "previewed",
+                preview: {
+                    projectId: "p-1",
+                    projectExists: false,
+                    name: "General election",
+                    source: {},
+                    counts: {create: 4, update: 0, unchanged: 0, delete: 0, kept: 0},
+                    pluginEnabled: false,
+                    identical: false,
+                },
+            },
+            history: {applied: false},
+        }
+        mockApply.mockResolvedValueOnce(accepted("task-p"))
+        const view = render(<SettingsConfigurationPackage />)
+        await upload()
+        mockTask = task("task-p", "SUCCESS", preview)
+        view.rerender(<SettingsConfigurationPackage />)
+        const result = screen.getByTestId("package-projects-result")
+        expect(result.getAttribute("data-state")).toBe("previewed")
+        expect(result.textContent).toContain("configurationPackage.projects.willEnable")
+        expect(result.textContent).toContain('"create":4')
+        fireEvent.click(applyButton())
+        expect(screen.getByTestId("package-confirm-projects").textContent).toContain(
+            "configurationPackage.projects.state.previewed"
+        )
+        mockApply.mockResolvedValueOnce(accepted("task-a"))
+        await act(async () => {
+            fireEvent.click(screen.getByTestId("package-apply-confirm"))
+        })
+        const failed = record("applied") as any
+        failed.application.projects = {
+            choice: "import",
+            status: {state: "failed", error: "Projects storage failed; nothing was imported"},
+            history: {applied: false},
+        }
+        mockTask = task("task-a", "FAILED", failed)
+        view.rerender(<SettingsConfigurationPackage />)
+        expect(screen.getByTestId("package-projects-result").getAttribute("data-state")).toBe(
+            "failed"
+        )
+        expect(screen.getByTestId("package-projects-retry")).toBeTruthy()
+    })
+
+    it("refuses Apply when the chosen Projects import is blocked", async () => {
+        const preview = record("previewed") as any
+        preview.application.projects = {
+            choice: "import",
+            status: {state: "blocked", errors: ["line 3: unknown election"]},
+        }
+        mockApply.mockResolvedValueOnce(accepted("task-p"))
+        const view = render(<SettingsConfigurationPackage />)
+        await upload()
+        mockTask = task("task-p", "SUCCESS", preview)
+        view.rerender(<SettingsConfigurationPackage />)
+        expect(applyButton().disabled).toBe(true)
+        expect(screen.getByTestId("package-projects-result").textContent).toContain(
+            "line 3: unknown election"
+        )
+    })
 })
 
 it("names a nested member's container", async () => {
@@ -1011,7 +1167,7 @@ const finishManagedPreview = (overrides: Record<string, unknown> = {}) => {
             generation: 1,
             requiredApprovals: 2,
         },
-        managedRequirements: COMPLETE_DELIVERY,
+        managedRequirements: DEFAULT_REQUIREMENTS,
         ...overrides,
     })
     mockTask = task("task-p", "SUCCESS", annotated)
@@ -1037,8 +1193,9 @@ it("uses the exact successful server-bound Preview only after managed Apply conf
         variables: {
             tenantId: "t1",
             documentId: "doc-1",
-            requirements: COMPLETE_DELIVERY,
+            requirements: DEFAULT_REQUIREMENTS,
             previewTaskId: "task-p",
+            projects: "import",
         },
     })
     expect(mockApply).toHaveBeenCalledTimes(1)
@@ -1059,7 +1216,7 @@ const finishPortablePreview = (sha: string | null = "a5".repeat(32), changes?: u
         },
     }
     Object.assign(annotated.application, {
-        managedRequirements: COMPLETE_DELIVERY,
+        managedRequirements: DEFAULT_REQUIREMENTS,
         ...(sha === null ? {} : {messagingPlanSha256: sha}),
     })
     if (changes) {
@@ -1090,8 +1247,9 @@ it.each(["not_enabled", "site_pinned"] as const)(
             variables: {
                 tenantId: "t1",
                 documentId: "doc-1",
-                requirements: COMPLETE_DELIVERY,
+                requirements: DEFAULT_REQUIREMENTS,
                 previewTaskId: "task-p",
+                projects: "import",
             },
         })
         expect(mockManagedApply).toHaveBeenCalledTimes(1)
@@ -1258,7 +1416,8 @@ it("keeps managed trust roster-only and unlocks ZIP/document selection only afte
             tenantId: "t1",
             documentId: "existing-zip",
             mode: "preview",
-            requirements: COMPLETE_DELIVERY,
+            requirements: DEFAULT_REQUIREMENTS,
+            projects: "import",
         },
     })
     expect(mockManagedApply).not.toHaveBeenCalled()
@@ -1618,7 +1777,7 @@ describe("configuration package hub layout", () => {
             expect.objectContaining({
                 documentId: "doc-1",
                 mode: "preview",
-                requirements: {...COMPLETE_DELIVERY, census: "optional"},
+                requirements: {...DEFAULT_REQUIREMENTS, census: "optional"},
             }),
         ])
         expect(mockManagedApply).not.toHaveBeenCalled()
@@ -1745,7 +1904,7 @@ describe("configuration package hub layout", () => {
         fireEvent.click(screen.getByTestId("package-change-requirements"))
         // The drawer is modal: its own controls are reachable, the page behind it is not.
         const drawer = screen.getByTestId("package-upload-drawer")
-        fireEvent.click(within(drawer).getByRole("checkbox", {name: "trustees"}))
+        fireEvent.click(within(drawer).getByRole("checkbox", {name: "census"}))
         expect(
             within(drawer).getByRole("button", {
                 name: "configurationPackage.hub.actions.previewAgainSame",
@@ -1785,10 +1944,7 @@ describe("configuration package hub layout", () => {
             expect.objectContaining({
                 documentId: "doc-1",
                 mode: "preview",
-                requirements: {
-                    sections: COMPLETE_DELIVERY.sections.filter((s) => s !== "trustees"),
-                    census: "required",
-                },
+                requirements: {...DEFAULT_REQUIREMENTS, census: "optional"},
             }),
         ])
         expect(applyButton().disabled).toBe(true)
@@ -1817,7 +1973,7 @@ describe("configuration package hub layout", () => {
                 name: "configurationPackage.hub.actions.previewAgainSame",
             })
         ).toBeNull()
-        fireEvent.click(within(drawer).getByRole("checkbox", {name: "trustees"}))
+        fireEvent.click(within(drawer).getByRole("checkbox", {name: "census"}))
         mockApply.mockResolvedValueOnce(accepted("task-p2"))
         await act(async () => {
             fireEvent.click(
@@ -1832,10 +1988,7 @@ describe("configuration package hub layout", () => {
             expect.objectContaining({
                 documentId: "doc-1",
                 mode: "preview",
-                requirements: {
-                    sections: COMPLETE_DELIVERY.sections.filter((s) => s !== "trustees"),
-                    census: "required",
-                },
+                requirements: {...DEFAULT_REQUIREMENTS, census: "optional"},
             }),
         ])
         expect(applyButton().disabled).toBe(true)
@@ -2010,9 +2163,8 @@ describe("configuration package hub layout", () => {
         it("previews only what is left of the same import, then applies it after confirmation", async () => {
             mockApply.mockResolvedValueOnce(accepted("task-p"))
             const view = render(<SettingsConfigurationPackage />)
-            // Everything except Trustees: Trustees optional, Messaging accounts required.
+            // The default leaves Trustees optional; Messaging accounts made required.
             showAdvanced()
-            fireEvent.click(screen.getByRole("checkbox", {name: "trustees"}))
             fireEvent.click(screen.getByRole("checkbox", {name: "messaging-accounts"}))
             await upload()
             const first = record("previewed")
@@ -2051,6 +2203,7 @@ describe("configuration package hub layout", () => {
                 documentId: "doc-1",
                 mode: "preview",
                 requirements: ORIGINAL_REQUIREMENTS,
+                projects: "import",
             })
             // The signed subset is preserved in the actual Preview request above.
             // Nothing to apply until that new Preview succeeds.
@@ -2070,6 +2223,7 @@ describe("configuration package hub layout", () => {
                 documentId: "doc-1",
                 mode: "preview",
                 requirements: ORIGINAL_REQUIREMENTS,
+                projects: "import",
             })
             mockTask = task("task-r2", "SUCCESS", remainingPreview())
             view.rerender(<SettingsConfigurationPackage />)
@@ -2092,6 +2246,7 @@ describe("configuration package hub layout", () => {
                 documentId: "doc-1",
                 mode: "apply",
                 requirements: ORIGINAL_REQUIREMENTS,
+                projects: "import",
             })
             expect(mockManagedApply).not.toHaveBeenCalled()
         })
@@ -2101,12 +2256,12 @@ describe("configuration package hub layout", () => {
             render(<SettingsConfigurationPackage />)
             showAdvanced()
             const trustees = screen.getByRole("checkbox", {name: "trustees"}) as HTMLInputElement
-            expect(trustees.checked).toBe(true)
+            expect(trustees.checked).toBe(false)
             fireEvent.click(screen.getByTestId("package-preview-remaining"))
             expect(screen.getByTestId("package-recovery-identity")).toBeTruthy()
             fireEvent.click(screen.getByTestId("drawer-cancel"))
             expect(screen.queryByTestId("package-recovery-identity")).toBeNull()
-            expect(trustees.checked).toBe(true)
+            expect(trustees.checked).toBe(false)
             expect(trustees.disabled).toBe(false)
             expect(mockApply).not.toHaveBeenCalled()
         })
@@ -2152,6 +2307,7 @@ describe("configuration package hub layout", () => {
                     documentId: "doc-1",
                     mode: "preview",
                     requirements: ORIGINAL_REQUIREMENTS,
+                    projects: "import",
                     encryptedPayloadSha256: ORIGINAL_SHA,
                 },
             ])

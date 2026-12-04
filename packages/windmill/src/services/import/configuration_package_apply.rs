@@ -19,6 +19,7 @@
 //! from `sequent_core`'s shared [`package_contract`], the same table the
 //! wizard's review shows.
 
+use super::configuration_package_projects::{ProjectsChoice, ProjectsRecord, ProjectsStatus};
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use sequent_core::election_config::archive::{Artifact, ADMIN_PORTAL_MEMBER, IMPORTABLE_MEMBER};
@@ -264,6 +265,22 @@ pub trait PackageTarget: Send + Sync {
     async fn settle(&self, _task_id: &str, _succeeded: bool) -> Result<()> {
         Ok(())
     }
+    /// Whether the operator chose to import the package's schedule into
+    /// Projects. Not a section requirement: see
+    /// [`super::configuration_package_projects`].
+    fn projects_choice(&self) -> ProjectsChoice {
+        ProjectsChoice::Skip
+    }
+    /// What importing Projects would do; changes nothing. `carries_event`
+    /// is whether the delivery has an applicable election event.
+    async fn preview_projects(&self, _carries_event: bool) -> Result<ProjectsStatus> {
+        Ok(ProjectsStatus::NotSelected)
+    }
+    /// Turns Projects on and imports the plan in one transaction, or does
+    /// nothing. An `Err` is a step whose effect is not known.
+    async fn apply_projects(&self, _carries_event: bool) -> Result<ProjectsStatus> {
+        Ok(ProjectsStatus::NotSelected)
+    }
 }
 
 /// Where progress is saved: the task row of the application.
@@ -369,6 +386,14 @@ pub struct ApplicationRecord {
     pub coverage: Coverage,
     pub sections: Vec<SectionRecord>,
     pub outcome: Outcome,
+    /// The operator's Projects choice and what became of it. Absent in
+    /// records written before Projects could be imported with a package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects: Option<ProjectsRecord>,
+    /// The application whose applied sections this run took as they were,
+    /// importing only Projects (see [`run_projects_only`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed_from: Option<String>,
 }
 
 /// How the run ended.
@@ -422,6 +447,207 @@ impl ApplicationRecord {
             .map(|r| r.history.clone())
             .unwrap_or_default()
     }
+
+    /// Every section of an Apply run converged (applied, unchanged or not
+    /// included) with nothing in flight.
+    pub fn sections_converged(&self) -> bool {
+        self.mode == ApplyMode::Apply
+            && self.sections.iter().all(|section| {
+                section.history.in_flight.is_none()
+                    && matches!(
+                        section.status,
+                        SectionStatus::Applied { .. }
+                            | SectionStatus::Unchanged { .. }
+                            | SectionStatus::NotIncluded
+                    )
+            })
+    }
+
+    /// Whether the run chose Projects and left them unsettled.
+    pub fn projects_pending(&self) -> bool {
+        self.projects.as_ref().is_some_and(ProjectsRecord::pending)
+    }
+
+    /// An Apply whose every section converged and that stopped only at its
+    /// Projects step: what [`run_projects_only`] resumes.
+    pub fn stopped_at_projects(&self) -> bool {
+        self.sections_converged()
+            && self.projects_pending()
+            && matches!(self.outcome, Outcome::Failed | Outcome::Unknown)
+    }
+
+    /// Whether this record settled Projects for a run choosing `choice`: a
+    /// run that does not choose them asks nothing of it.
+    pub fn projects_settled_for(&self, choice: ProjectsChoice) -> bool {
+        match choice {
+            ProjectsChoice::Skip => true,
+            ProjectsChoice::Import => self.projects.as_ref().is_some_and(|projects| {
+                projects.choice == ProjectsChoice::Import && projects.status.settled()
+            }),
+        }
+    }
+
+    fn projects_history(&self) -> super::configuration_package_projects::ProjectsHistory {
+        self.projects
+            .as_ref()
+            .map(|projects| projects.history.clone())
+            .unwrap_or_default()
+    }
+}
+
+/// Previews Projects into `record` (preview phase). Returns whether the
+/// preview refuses the application, or `None` when its state is unknown.
+async fn preview_projects_into(
+    record: &mut ApplicationRecord,
+    plan: &PackagePlan,
+    target: &dyn PackageTarget,
+) -> Option<bool> {
+    let Some(projects) = record.projects.as_mut() else {
+        return Some(false);
+    };
+    if projects.choice != ProjectsChoice::Import {
+        projects.status = ProjectsStatus::NotSelected;
+        return Some(false);
+    }
+    let carries_event = plan.payloads.contains_key(&Section::ElectionEvent);
+    match target.preview_projects(carries_event).await {
+        Ok(status) => {
+            let refuses = matches!(status, ProjectsStatus::Blocked { .. });
+            projects.status = status;
+            Some(refuses)
+        }
+        Err(error) => {
+            projects.status = ProjectsStatus::Unknown {
+                error: format!("{error:#}"),
+            };
+            None
+        }
+    }
+}
+
+/// Runs the Projects step of an Apply whose sections converged, records it,
+/// and returns the outcome it stops the run with, if any.
+async fn apply_projects_into(
+    record: &mut ApplicationRecord,
+    plan: &PackagePlan,
+    target: &dyn PackageTarget,
+    store: &dyn ProgressStore,
+    changed: bool,
+) -> Result<Option<Outcome>> {
+    if !record
+        .projects
+        .as_ref()
+        .is_some_and(|projects| projects.choice == ProjectsChoice::Import)
+    {
+        return Ok(None);
+    }
+    store.hold().await?;
+    let carries_event = plan.payloads.contains_key(&Section::ElectionEvent);
+    let status = match target.apply_projects(carries_event).await {
+        Ok(status) => status,
+        Err(error) => ProjectsStatus::Unknown {
+            error: format!("{error:#}"),
+        },
+    };
+    let stop_with = match &status {
+        status if status.settled() => None,
+        ProjectsStatus::Unknown { .. } => Some(Outcome::Unknown),
+        ProjectsStatus::Blocked { .. } => Some(failed_or_refused(changed)),
+        _ => Some(Outcome::Failed),
+    };
+    let projects = record.projects.as_mut().expect("checked above");
+    match &status {
+        ProjectsStatus::Applied { result } => {
+            projects.history.applied = true;
+            projects.history.project_id = Some(result.project_id.clone());
+        }
+        ProjectsStatus::Unchanged { preview } => {
+            projects.history.project_id = Some(preview.project_id.clone());
+        }
+        _ => {}
+    }
+    projects.status = status;
+    store.save(record).await?;
+    Ok(stop_with)
+}
+
+/// Imports only Projects for a package whose sections an earlier Apply of
+/// it on this tenant (`original`) already converged, without submitting or
+/// replaying any section: the retry of a Projects step that failed, or
+/// Projects chosen after the package was applied without them. The package
+/// was verified again by the caller, for the same tenant and digest.
+///
+/// The record carries the original's sections as they were and names it
+/// in `resumed_from`, so its receipt is as complete as a full run's.
+pub async fn run_projects_only(
+    plan: &PackagePlan,
+    tenant_id: &str,
+    mode: ApplyMode,
+    original_task: &str,
+    original: &ApplicationRecord,
+    target: &dyn PackageTarget,
+    store: &dyn ProgressStore,
+) -> Result<ApplicationRecord> {
+    if original.package_sha256 != plan.package_sha256
+        || original.tenant_id != tenant_id
+        || !original.sections_converged()
+    {
+        return Err(anyhow!(
+            "the earlier application of this package did not converge on this tenant; it cannot be resumed at Projects"
+        ));
+    }
+    if target.projects_choice() != ProjectsChoice::Import {
+        return Err(anyhow!("Projects were not chosen; nothing to resume"));
+    }
+    let mut record = ApplicationRecord {
+        format: APPLICATION_FORMAT.to_string(),
+        tenant_id: tenant_id.to_string(),
+        package_sha256: plan.package_sha256.clone(),
+        managed_roster_binding: target.managed_roster_binding().cloned(),
+        managed_preview_operator_binding: target
+            .managed_preview_operator_binding()
+            .map(str::to_owned),
+        managed_requirements: (target.managed_preview_operator_binding().is_some()
+            || target.managed_roster_binding().is_some())
+        .then(|| plan.requirements.clone()),
+        messaging_plan_sha256: original.messaging_plan_sha256.clone(),
+        mode,
+        coverage: plan.coverage.clone(),
+        sections: original.sections.clone(),
+        outcome: Outcome::Running,
+        projects: Some(ProjectsRecord::new(
+            ProjectsChoice::Import,
+            original.projects_history(),
+        )),
+        resumed_from: Some(original_task.to_owned()),
+    };
+    match preview_projects_into(&mut record, plan, target).await {
+        None => {
+            record.outcome = Outcome::Unknown;
+            store.save(&record).await?;
+            return Ok(record);
+        }
+        Some(true) => {
+            record.outcome = Outcome::Refused;
+            store.save(&record).await?;
+            return Ok(record);
+        }
+        Some(false) => {}
+    }
+    if mode == ApplyMode::Preview {
+        record.outcome = Outcome::Previewed;
+        store.save(&record).await?;
+        return Ok(record);
+    }
+    store.save(&record).await?;
+    if let Some(outcome) = apply_projects_into(&mut record, plan, target, store, false).await? {
+        record.outcome = outcome;
+        store.save(&record).await?;
+        return Ok(record);
+    }
+    record.outcome = Outcome::Applied;
+    store.save(&record).await?;
+    Ok(record)
 }
 
 /// The target matches the package: nothing left to apply and nothing that
@@ -547,6 +773,13 @@ pub async fn run(
             })
             .collect(),
         outcome: Outcome::Running,
+        projects: Some(ProjectsRecord::new(
+            target.projects_choice(),
+            prior
+                .map(ApplicationRecord::projects_history)
+                .unwrap_or_default(),
+        )),
+        resumed_from: None,
     };
 
     // Every section is previewed before anything is applied, so the operator
@@ -585,6 +818,17 @@ pub async fn run(
                 store.save(&record).await?;
                 return Ok(record);
             }
+        }
+    }
+    // Projects, when chosen, are previewed with the sections: a schedule
+    // that cannot be planned refuses the application before any change,
+    // while a package without one says so and applies the rest.
+    match preview_projects_into(&mut record, plan, target).await {
+        Some(refuses) => refused |= refuses,
+        None => {
+            record.outcome = Outcome::Unknown;
+            store.save(&record).await?;
+            return Ok(record);
         }
     }
     record.messaging_plan_sha256 = target.messaging_plan_sha256();
@@ -829,6 +1073,14 @@ pub async fn run(
             return Ok(record);
         }
     }
+    // Last, once every section matches the package: the plan is imported
+    // from the event the run just applied, and a failure here leaves every
+    // section applied and the run resumable at Projects alone.
+    if let Some(outcome) = apply_projects_into(&mut record, plan, target, store, changed).await? {
+        record.outcome = outcome;
+        store.save(&record).await?;
+        return Ok(record);
+    }
     record.outcome = Outcome::Applied;
     store.save(&record).await?;
     Ok(record)
@@ -867,6 +1119,10 @@ async fn stop(
 mod tests;
 
 #[cfg(test)]
+#[path = "configuration_package_apply_projects_tests.rs"]
+mod projects_tests;
+
+#[cfg(test)]
 mod managed_roster_binding_tests {
     use super::*;
     use crate::services::managed_webauthn_roster::Binding;
@@ -897,6 +1153,8 @@ mod managed_roster_binding_tests {
             },
             sections: vec![],
             outcome: Outcome::Previewed,
+            projects: None,
+            resumed_from: None,
         }
     }
 
