@@ -4374,7 +4374,7 @@ const frenchTranslation: TranslationType = {
                 pdfOptions: "Options PDF",
                 reportOptions: "Options de Rapport",
                 activityLogsReportOptionsHint:
-                    "Journaux d'activité : \"country\" ne garde que les entrées d'un pays (son nom ou l'id de zone) et \"account_kind\" que celles de \"SBEI\", \"OFOV\" ou \"VOTER\". Omettez-les pour garder toutes les entrées du rapport.",
+                    'Journaux d\'activité : "country" ne garde que les entrées d\'un pays (son nom ou l\'id de zone) et "account_kind" que celles de "SBEI", "OFOV" ou "VOTER". Omettez-les pour garder toutes les entrées du rapport.',
                 name: "Nom du Modèle",
                 alias: "Alias du Modèle",
                 type: "Type",

@@ -4842,7 +4842,7 @@ const englishTranslation = {
                 pdfOptions: "PDF Options",
                 reportOptions: "Report Options",
                 activityLogsReportOptionsHint:
-                    "Activity Logs: \"country\" keeps only one country's entries (its name or area id) and \"account_kind\" keeps only \"SBEI\", \"OFOV\" or \"VOTER\" entries. Leave them out to keep every entry the report keeps without them.",
+                    'Activity Logs: "country" keeps only one country\'s entries (its name or area id) and "account_kind" keeps only "SBEI", "OFOV" or "VOTER" entries. Leave them out to keep every entry the report keeps without them.',
                 name: "Template Name",
                 alias: "Template Alias",
                 type: "Type",

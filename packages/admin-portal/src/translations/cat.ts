@@ -4353,7 +4353,7 @@ const catalanTranslation: TranslationType = {
                 pdfOptions: "Opcions PDF",
                 reportOptions: "Opcions Report",
                 activityLogsReportOptionsHint:
-                    "Registres d'activitat: \"country\" conserva només les entrades d'un país (el seu nom o id d'àrea) i \"account_kind\" només les de \"SBEI\", \"OFOV\" o \"VOTER\". Omet-los per conservar totes les entrades de l'informe.",
+                    'Registres d\'activitat: "country" conserva només les entrades d\'un país (el seu nom o id d\'àrea) i "account_kind" només les de "SBEI", "OFOV" o "VOTER". Omet-los per conservar totes les entrades de l\'informe.',
                 name: "Nom de la Plantilla",
                 alias: "Àlies de la Plantilla",
                 type: "Tipus",
