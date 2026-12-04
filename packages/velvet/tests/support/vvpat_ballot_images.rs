@@ -43,6 +43,11 @@ fn vvpat_renders_one_record_per_ballot_in_ballot_order() {
         .collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
     assert!(html.contains("VOTER VERIFIED PAPER AUDIT TRAIL"));
+    // A blank ballot is an abstention; every slip carries its QR.
+    assert!(html[second..].contains("ABSTENTION"));
+    assert_eq!(html.matches("data-qr=").count(), 2);
+    // Nothing links a voter: no tracker.
+    assert!(!html.to_lowercase().contains("tracker"));
     assert!(html.contains(DEFAULT_VVPAT_TITLE));
 }
 

@@ -176,6 +176,10 @@ pub async fn generate_report(
             let report = BallotImagesTemplate::new(ids);
             execute_report!(report)
         }
+        Ok(ReportType::VVPAT) => {
+            let report = crate::services::reports::vvpat::VvpatTemplate::new(ids);
+            execute_report!(report)
+        }
         Ok(ReportType::BALLOT_RECEIPT) => {
             let report = BallotTemplate::new(ids, None);
             execute_report!(report)

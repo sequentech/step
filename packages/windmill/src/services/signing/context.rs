@@ -312,6 +312,7 @@ pub fn action_title(action: SigningAction) -> &'static str {
         SigningAction::CloseVoting => "Close voting",
         SigningAction::GenerateElectionReturns => "Generate election returns",
         SigningAction::GenerateReports => "Generate reports",
+        SigningAction::GenerateVvpat => "Generate VVPAT",
         SigningAction::TransmitResults => "Transmit results",
         SigningAction::ApproveVoter => "Approve or reject an enrollment application",
         SigningAction::AuthorizeManualVerification => "Authorize manual identity verification",

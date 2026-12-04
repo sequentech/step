@@ -102,6 +102,7 @@ pub const MIGRATED_PERMISSIONS: [(Permissions, &str); 31] = [
         Permissions::SIGN_GENERATE_REPORTS,
         "Sign: generate other election reports",
     ),
+    (Permissions::SIGN_GENERATE_VVPAT, "Sign: generate VVPAT"),
     (Permissions::SIGN_TRANSMIT_RESULTS, "Sign: transmit results"),
     (
         Permissions::SIGN_APPROVE_VOTER,

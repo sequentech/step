@@ -3,26 +3,32 @@
 
 SPDX-License-Identifier: AGPL-3.0-only
 --}}
-{{!-- Voter Verified Paper Audit Trail (sequentech/meta#15669): one paper
-trail record per ballot, in ballot order, with the contests in the same order
-as the ballot images. --}}
+{{!-- Voter Verified Paper Audit Trail (sequentech/meta#15669, Annex A D.5
+5.2 / TOR 6.6.2): one 80 mm slip per ballot, in ballot order, with the voted
+choices in the ballot images' contest order, NO VOTE / ABSTENTION where
+applicable, a QR of the choices and the ballot images' per-contest digital
+signatures as security markings. No tracker and nothing that links a voter. --}}
 <style>
   .vvpat-record {
-    width: 3.2in;
-    margin: 0 auto 0.3in auto;
-    padding: 0.15in 0.2in;
-    border: 1px dashed #000;
+    width: 72mm;
+    box-sizing: border-box;
+    margin: 0 auto;
+    padding: 3mm 2mm;
+    border-top: 1px dashed #000;
+    border-bottom: 1px dashed #000;
     font-family: "Courier New", Courier, monospace;
     font-size: 9pt;
     page-break-after: always;
     break-after: page;
   }
-  .vvpat-record h1 { font-size: 10pt; text-align: center; margin: 0 0 4px 0; }
-  .vvpat-record .vvpat-meta { border-bottom: 1px dashed #000; padding-bottom: 4px; margin-bottom: 4px; }
-  .vvpat-record .vvpat-contest { margin: 4px 0; }
-  .vvpat-record .vvpat-contest-name { font-weight: bold; text-transform: uppercase; }
-  .vvpat-record .vvpat-choice { padding-left: 8px; }
-  .vvpat-record .vvpat-footer { border-top: 1px dashed #000; padding-top: 4px; margin-top: 4px; text-align: center; }
+  .vvpat-record h1 { font-size: 10pt; text-align: center; margin: 0 0 2mm 0; }
+  .vvpat-meta { border-bottom: 1px dashed #000; padding-bottom: 1mm; margin-bottom: 1mm; }
+  .vvpat-contest { margin: 1mm 0; }
+  .vvpat-contest-name { font-weight: bold; text-transform: uppercase; }
+  .vvpat-choice { padding-left: 3mm; }
+  .vvpat-qr { display: flex; justify-content: center; margin: 2mm 0; }
+  .vvpat-security { font-size: 6pt; word-break: break-all; border-top: 1px dashed #000; padding-top: 1mm; }
+  .vvpat-footer { text-align: center; font-size: 7pt; margin-top: 1mm; }
 </style>
 {{#with data}}
 {{#each ballot_data}}
@@ -33,27 +39,36 @@ as the ballot images. --}}
     <div>Area: {{sanitize_html (expr ../area)}}</div>
     {{#if ../election_annotations.pollcenter_code}}<div>Clustered Precinct ID: {{sanitize_html (expr ../election_annotations.pollcenter_code)}}</div>{{/if}}
     {{#if ../election_annotations.precinct_code}}<div>Precinct: {{sanitize_html (expr ../election_annotations.precinct_code)}}</div>{{/if}}
-    <div>Record: {{id}}</div>
+    <div>Slip: {{id}}</div>
   </div>
   {{#if is_invalid}}
   <div class="vvpat-contest"><strong>INVALID BALLOT</strong></div>
   {{/if}}
+  {{#if is_blank}}
+  <div class="vvpat-contest"><strong>ABSTENTION</strong></div>
+  {{else}}
   {{#each contest_choices}}
   <div class="vvpat-contest">
     <div class="vvpat-contest-name">{{contest.name}}</div>
-    {{#if ../is_blank}}
-    <div class="vvpat-choice">ABSTENTION</div>
+    {{#if (eq undervotes contest.max_votes)}}
+    <div class="vvpat-choice">NO VOTE</div>
     {{else}}
     {{#each decoded_choices}}
     {{#if (gte this.choice.selected 0)}}
     <div class="vvpat-choice">&#10003; {{this.candidate.name}}</div>
     {{/if}}
     {{/each}}
-    {{#if is_overvote}}<div class="vvpat-choice">OVERVOTE</div>{{/if}}
-    {{#if is_undervote}}<div class="vvpat-choice">UNDERVOTE</div>{{/if}}
+    {{#if overvotes}}<div class="vvpat-choice">OVERVOTE</div>{{/if}}
     {{/if}}
   </div>
   {{/each}}
+  {{/if}}
+  <div class="vvpat-qr"><div class="qrcode" id="vvpat-qrcode-{{@index}}" data-qr="{{encoded_vote}}"></div></div>
+  <div class="vvpat-security">
+    {{#each contest_choices}}{{#if digital_signature}}<div>SIG {{@index}}: {{digital_signature}}</div>{{/if}}{{/each}}
+    {{#if ../execution_annotations.report_hash}}<div>Report hash: {{sanitize_html (expr ../execution_annotations.report_hash)}}</div>{{/if}}
+    {{#if ../execution_annotations.configuration_manifest_sha256}}<div>Configuration manifest SHA-256: {{sanitize_html ../execution_annotations.configuration_manifest_sha256}}</div>{{/if}}
+  </div>
   <div class="vvpat-footer">
     {{datetime_zone ../execution_annotations.date_printed output_format="%B %d, %Y %H:%M"}}
     {{#if ../execution_annotations.app_version}}<div>Version {{sanitize_html (expr ../execution_annotations.app_version)}}</div>{{/if}}
@@ -61,3 +76,18 @@ as the ballot images. --}}
 </div>
 {{/each}}
 {{/with}}
+<script>
+  window.addEventListener("load", function () {
+    document.querySelectorAll(".vvpat-record .qrcode").forEach(function (div) {
+      if (typeof QRCode === "undefined") return;
+      new QRCode(div, {
+        text: div.getAttribute("data-qr") || "",
+        width: 120,
+        height: 120,
+        colorDark: "#000000",
+        colorLight: "#ffffff",
+        correctLevel: QRCode.CorrectLevel.M,
+      });
+    });
+  });
+</script>

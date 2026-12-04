@@ -591,10 +591,46 @@ pub async fn build_ballot_images_pipe_config(
     minio_endpoint_base: String,
     public_asset_path: String,
 ) -> Result<PipeConfigBallotImages> {
+    build_images_pipe_config(
+        tally_session,
+        hasura_transaction,
+        minio_endpoint_base,
+        public_asset_path,
+        false,
+    )
+    .await
+}
+
+/// The ballot images' pipe config with the VVPAT template: the second type
+/// of ballot images (meta#15669).
+#[instrument(skip_all, err)]
+pub async fn build_vvpat_pipe_config(
+    tally_session: &TallySession,
+    hasura_transaction: &Transaction<'_>,
+    minio_endpoint_base: String,
+    public_asset_path: String,
+) -> Result<PipeConfigBallotImages> {
+    build_images_pipe_config(
+        tally_session,
+        hasura_transaction,
+        minio_endpoint_base,
+        public_asset_path,
+        true,
+    )
+    .await
+}
+
+async fn build_images_pipe_config(
+    tally_session: &TallySession,
+    hasura_transaction: &Transaction<'_>,
+    minio_endpoint_base: String,
+    public_asset_path: String,
+    vvpat: bool,
+) -> Result<PipeConfigBallotImages> {
     let tenant_id = &tally_session.tenant_id;
     let election_event_id = &tally_session.election_event_id;
 
-    let ballot_images_renderer = BallotImagesTemplate::new(ReportOrigins {
+    let origins = ReportOrigins {
         tenant_id: tenant_id.to_string(),
         election_event_id: election_event_id.to_string(),
         election_id: None,
@@ -603,19 +639,31 @@ pub async fn build_ballot_images_pipe_config(
         report_origin: ReportOriginatedFrom::ExportFunction,
         executer_username: None,
         tally_session_id: None,
-    });
+    };
+    let ballot_images_renderer = BallotImagesTemplate::new(origins.clone());
+    let report_type = if vvpat {
+        ReportType::VVPAT
+    } else {
+        ReportType::BALLOT_IMAGES
+    };
 
-    let (user_tpl_document, ext_cfg, _) = ballot_images_renderer
-        .user_tpl_and_extra_cfg_provider(hasura_transaction)
-        .await
-        .map_err(|e| anyhow!("Error providing the user template and extra config: {e:?}"))?;
+    let (user_tpl_document, ext_cfg, _) = if vvpat {
+        crate::services::reports::vvpat::VvpatTemplate::new(origins)
+            .user_tpl_and_extra_cfg_provider(hasura_transaction)
+            .await
+    } else {
+        ballot_images_renderer
+            .user_tpl_and_extra_cfg_provider(hasura_transaction)
+            .await
+    }
+    .map_err(|e| anyhow!("Error providing the user template and extra config: {e:?}"))?;
     let stamp = configuration_stamp(
         hasura_transaction,
         tenant_id,
         election_event_id,
         // The ballot images span the event.
         None,
-        &ReportType::BALLOT_IMAGES,
+        &report_type,
         &user_tpl_document,
     )
     .await?;
@@ -626,7 +674,11 @@ pub async fn build_ballot_images_pipe_config(
         .map_err(|e| anyhow!("Error getting the system template: {e:?}"))?;
 
     let ballot_images_extra_data = VelvetTemplateData {
-        title: VELVET_BALLOT_IMAGES_TEMPLATE_TITLE.to_string(),
+        title: if vvpat {
+            velvet::config::ballot_images_config::DEFAULT_VVPAT_TITLE.to_string()
+        } else {
+            VELVET_BALLOT_IMAGES_TEMPLATE_TITLE.to_string()
+        },
         file_logo: format!(
             "{}/{}/{}",
             minio_endpoint_base, public_asset_path, PUBLIC_ASSETS_LOGO_IMG

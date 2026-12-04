@@ -6,7 +6,11 @@ use crate::postgres::reports::get_reports_by_election_id;
 use crate::postgres::reports::ReportType;
 use crate::postgres::tally_session::get_tally_session_by_id;
 use crate::services::ceremonies::encrypter::encrypt_file;
+use crate::postgres::area::get_event_areas;
 use crate::services::ceremonies::velvet_tally::build_ballot_images_pipe_config;
+use crate::services::ceremonies::velvet_tally::build_vvpat_pipe_config;
+use crate::services::consolidation::eml_generator::ValidateAnnotations;
+use crate::services::reports::transmission_report::area_is_country;
 use crate::services::ceremonies::velvet_tally::call_velvet;
 use crate::services::ceremonies::velvet_tally::generate_initial_state;
 use crate::services::compress::extract_archive_to_temp_dir;
@@ -37,7 +41,22 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Copies a folder's files and subfolders.
+fn copy_dir(from: &Path, to: &Path) -> AnyhowResult<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
 use tempfile::tempdir;
 use tracing::{info, instrument};
 use velvet::config::ballot_images_config::PipeConfigBallotImages;
@@ -53,6 +72,51 @@ pub enum EGenerateTemplate {
         election_id: String,
         tally_session_id: String,
     },
+    /// VVPAT, the second type of ballot images (meta#15669): the same pipe
+    /// with the VVPAT template. An empty `election_id` is All Posts; a
+    /// `country` (else the template's `report_options.country`) keeps that
+    /// country's areas only.
+    Vvpat {
+        election_event_id: String,
+        election_id: String,
+        tally_session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        country: Option<String>,
+    },
+}
+
+impl EGenerateTemplate {
+    pub fn election_event_id(&self) -> &str {
+        match self {
+            EGenerateTemplate::BallotImages {
+                election_event_id, ..
+            }
+            | EGenerateTemplate::Vvpat {
+                election_event_id, ..
+            } => election_event_id,
+        }
+    }
+
+    pub fn is_vvpat(&self) -> bool {
+        matches!(self, EGenerateTemplate::Vvpat { .. })
+    }
+}
+
+/// The folders a run zips: one Post's (`election__<id>`), or every Post's
+/// when no Post is given (All Posts).
+pub fn election_folders(step_path: &Path, election_id: &str) -> Vec<PathBuf> {
+    if election_id.trim().is_empty() {
+        let mut folders: Vec<PathBuf> = list_subfolders(step_path)
+            .into_iter()
+            .filter(|folder| {
+                get_folder_name(folder).is_some_and(|name| name.starts_with("election__"))
+            })
+            .collect();
+        folders.sort();
+        folders
+    } else {
+        vec![step_path.join(format!("election__{election_id}"))]
+    }
 }
 
 #[instrument(err, skip(hasura_transaction, tally_session))]
@@ -61,7 +125,8 @@ async fn create_config(
     tally_session: &TallySession,
     tally_path: &PathBuf,
     contest_encryption_policy: &ContestEncryptionPolicy,
-) -> AnyhowResult<String> {
+    vvpat: bool,
+) -> AnyhowResult<(String, PipeConfigBallotImages)> {
     let config_path = tally_path.join("velvet-config.json");
 
     if fs::metadata(&config_path).is_ok() {
@@ -72,14 +137,24 @@ async fn create_config(
 
     let minio_endpoint_base = s3::get_minio_url()?;
 
-    let ballot_images_pipe_config: PipeConfigBallotImages = build_ballot_images_pipe_config(
-        &tally_session,
-        &hasura_transaction,
-        minio_endpoint_base.clone(),
-        public_asset_path.clone(),
-    )
-    .await?;
-    let pipe_config = serde_json::to_value(ballot_images_pipe_config)?;
+    let ballot_images_pipe_config: PipeConfigBallotImages = if vvpat {
+        build_vvpat_pipe_config(
+            &tally_session,
+            &hasura_transaction,
+            minio_endpoint_base.clone(),
+            public_asset_path.clone(),
+        )
+        .await?
+    } else {
+        build_ballot_images_pipe_config(
+            &tally_session,
+            &hasura_transaction,
+            minio_endpoint_base.clone(),
+            public_asset_path.clone(),
+        )
+        .await?
+    };
+    let pipe_config = serde_json::to_value(&ballot_images_pipe_config)?;
 
     let first_pipe_id = "ballot-images";
 
@@ -118,21 +193,30 @@ async fn create_config(
     writeln!(file, "{}", serde_json::to_string(&velvet_config)?)?;
     file.flush()?;
 
-    Ok(first_pipe_id.to_string())
+    Ok((first_pipe_id.to_string(), ballot_images_pipe_config))
 }
 
 #[instrument(err, skip(hasura_transaction))]
-async fn generate_template_document(
+pub async fn generate_template_document(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     document_id: &str,
     input: &EGenerateTemplate,
 ) -> AnyhowResult<()> {
-    let EGenerateTemplate::BallotImages {
-        election_event_id,
-        election_id,
-        tally_session_id,
-    } = input.clone();
+    let vvpat = input.is_vvpat();
+    let (election_event_id, election_id, tally_session_id, input_country) = match input.clone() {
+        EGenerateTemplate::BallotImages {
+            election_event_id,
+            election_id,
+            tally_session_id,
+        } => (election_event_id, election_id, tally_session_id, None),
+        EGenerateTemplate::Vvpat {
+            election_event_id,
+            election_id,
+            tally_session_id,
+            country,
+        } => (election_event_id, election_id, tally_session_id, country),
+    };
 
     let tally_session = get_tally_session_by_id(
         hasura_transaction,
@@ -173,7 +257,11 @@ async fn generate_template_document(
     .as_ref()
     .to_string();
 
-    let report_type = ReportType::BALLOT_IMAGES;
+    let report_type = if vvpat {
+        ReportType::VVPAT
+    } else {
+        ReportType::BALLOT_IMAGES
+    };
 
     let step_path = tally_path_path.join("output").join(&pipe_name);
 
@@ -181,23 +269,88 @@ async fn generate_template_document(
         fs::remove_dir_all(&step_path)?;
     }
 
-    let first_pipe_id = create_config(
+    let (first_pipe_id, pipe_config) = create_config(
         hasura_transaction,
         &tally_session,
         &tally_path_path,
         &contest_encryption_policy,
+        vvpat,
     )
     .await?;
 
     call_velvet(tally_path_path.clone(), &first_pipe_id).await?;
 
-    let election_path = step_path.join(format!("election__{election_id}"));
+    // Ballot images keep their one-Post output; VVPAT also has All Posts
+    // and a country (meta#15669, the transmission report's scopes).
+    let country = input_country.or_else(|| {
+        pipe_config
+            .report_options
+            .as_ref()
+            .and_then(|options| options.country.clone())
+    });
+    let election_path = if vvpat {
+        let scoped = tally_path_path.join("output").join(format!("{pipe_name}-vvpat"));
+        if fs::metadata(&scoped).is_ok() {
+            fs::remove_dir_all(&scoped)?;
+        }
+        fs::create_dir_all(&scoped)?;
+        let areas = match country.as_deref() {
+            Some(_) => Some(
+                get_event_areas(hasura_transaction, tenant_id, &election_event_id).await?,
+            ),
+            None => None,
+        };
+        for folder in election_folders(&step_path, &election_id) {
+            let Some(name) = get_folder_name(&folder) else {
+                continue;
+            };
+            for area_folder in list_subfolders(&folder) {
+                let Some(area_name) = get_folder_name(&area_folder) else {
+                    continue;
+                };
+                if let Some(areas) = &areas {
+                    let area_id = area_name.trim_start_matches("area__");
+                    let keep = areas.iter().any(|area| {
+                        area.id == area_id
+                            && area
+                                .get_annotations_or_empty_values()
+                                .map(|annotations| {
+                                    area_is_country(
+                                        country.as_deref(),
+                                        &area.id,
+                                        area.name.as_deref(),
+                                        &annotations,
+                                    )
+                                })
+                                .unwrap_or(false)
+                    });
+                    if !keep {
+                        continue;
+                    }
+                }
+                copy_dir(&area_folder, &scoped.join(&name).join(&area_name))?;
+            }
+        }
+        if election_id.trim().is_empty() {
+            scoped
+        } else {
+            scoped.join(format!("election__{election_id}"))
+        }
+    } else {
+        step_path.join(format!("election__{election_id}"))
+    };
 
     let output_zip_tempfile = generate_temp_file(&pipe_name, "zip")?;
     let output_zip_path = output_zip_tempfile.path();
 
     // clear the path
-    let subfolders = list_subfolders(&election_path);
+    let mut subfolders = list_subfolders(&election_path);
+    if vvpat && election_id.trim().is_empty() {
+        subfolders = subfolders
+            .iter()
+            .flat_map(|post| list_subfolders(post))
+            .collect();
+    }
     for subfolder in subfolders {
         let entries = fs::read_dir(subfolder)?;
         for entry in entries {
@@ -251,7 +404,11 @@ async fn generate_template_document(
     let file_size =
         get_file_size(&final_zipped_file).with_context(|| "Error obtaining file size")?;
 
-    let otuput_doc_name = format!("election-{election_id}-ballot-images.{file_extension}");
+    let otuput_doc_name = match (vvpat, election_id.trim().is_empty()) {
+        (true, true) => format!("election-event-{election_event_id}-vvpat.{file_extension}"),
+        (true, false) => format!("election-{election_id}-vvpat.{file_extension}"),
+        (false, _) => format!("election-{election_id}-ballot-images.{file_extension}"),
+    };
 
     let _document = upload_and_return_document(
         &hasura_transaction,

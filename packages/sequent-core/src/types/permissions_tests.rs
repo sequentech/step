@@ -115,7 +115,7 @@ fn every_realm_grants_the_approval_matrix_to_its_administrators_only() {
 
 /// The permissions of Election Event > Signatures and of signing each
 /// protected action, with their realm role names.
-const SIGNING_PERMISSIONS: [(&str, Permissions); 23] = [
+const SIGNING_PERMISSIONS: [(&str, Permissions); 24] = [
     (
         "election-event-signatures-tab",
         Permissions::ELECTION_EVENT_SIGNATURES_TAB,
@@ -156,6 +156,7 @@ const SIGNING_PERMISSIONS: [(&str, Permissions); 23] = [
         Permissions::SIGN_GENERATE_ELECTION_RETURNS,
     ),
     ("sign-generate-reports", Permissions::SIGN_GENERATE_REPORTS),
+    ("sign-generate-vvpat", Permissions::SIGN_GENERATE_VVPAT),
     ("sign-transmit-results", Permissions::SIGN_TRANSMIT_RESULTS),
     ("sign-approve-voter", Permissions::SIGN_APPROVE_VOTER),
     (
@@ -222,6 +223,8 @@ fn signing_presets(
         "sign-close-voting",
         "sign-generate-election-returns",
         "sign-generate-reports",
+        // VVPAT: one inspector signs (meta#15669).
+        "sign-generate-vvpat",
         "sign-transmit-results",
         "sign-approve-voter",
         // A configuration version is co-signed by an election's own members.
