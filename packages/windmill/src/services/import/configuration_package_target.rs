@@ -437,6 +437,20 @@ impl PlatformTarget {
         Ok(None)
     }
 
+    /// The events this package creates and the configuration it is a
+    /// revision of: neither shares the package's templates with another
+    /// event.
+    fn own_events_and_configuration(&self) -> (Vec<String>, Option<String>) {
+        let verified = self.context.verified.as_deref();
+        let events = event_members(&self.context.tenant_id, &self.context.package_sha256, verified)
+            .into_iter()
+            .map(|member| member.event_id)
+            .collect();
+        let configuration =
+            verified.map(|package| package.manifest.configuration.external_id.clone());
+        (events, configuration)
+    }
+
     async fn tenant(&self) -> Result<sequent_core::types::hasura::core::Tenant> {
         let mut db: DbClient = get_hasura_pool().await.get().await?;
         let transaction = db.transaction().await?;
@@ -739,7 +753,16 @@ impl PlatformTarget {
                 let mut db: DbClient = get_hasura_pool().await.get().await?;
                 let transaction = db.transaction().await?;
                 let stored = templates::stored(&transaction, &tenant, &wanted).await?;
-                Ok(templates::preview(&wanted, &stored))
+                let (own_events, own_configuration) = self.own_events_and_configuration();
+                let shared = templates::shared(
+                    &transaction,
+                    &tenant,
+                    &wanted,
+                    &own_events,
+                    own_configuration.as_deref(),
+                )
+                .await?;
+                Ok(templates::preview(&wanted, &stored, &shared))
             }
             Section::Trustees => {
                 let wanted: Vec<TrusteePublic> =
@@ -1333,8 +1356,15 @@ impl PackageTarget for PlatformTarget {
                 let tenant = uuid::Uuid::parse_str(&self.context.tenant_id)?;
                 let mut db: DbClient = get_hasura_pool().await.get().await?;
                 let tx = db.transaction().await?;
-                let changes =
-                    super::configuration_package_templates::apply(&tx, &tenant, &wanted).await?;
+                let (own_events, own_configuration) = self.own_events_and_configuration();
+                let changes = super::configuration_package_templates::apply(
+                    &tx,
+                    &tenant,
+                    &wanted,
+                    &own_events,
+                    own_configuration.as_deref(),
+                )
+                .await?;
                 let audit = task_audit::tenant_config(
                     self.context.audit_actor.clone(),
                     &self.context.tenant_id,

@@ -22,6 +22,9 @@ export enum EReportType {
     PARTICIPATION_REPORT = ETemplateType.PARTICIPATION_REPORT,
     CREDENTIALS = ETemplateType.CREDENTIALS,
     OV_WHO_VOTED = ETemplateType.OV_WHO_VOTED,
+    ENROLLMENT_STATUS = ETemplateType.ENROLLMENT_STATUS,
+    CONFIGURATION_REPORT = ETemplateType.CONFIGURATION_REPORT,
+    TRANSMISSION_REPORT = ETemplateType.TRANSMISSION_REPORT,
 }
 
 export enum EReportElectionPolicy {
@@ -117,6 +120,44 @@ export const reportTypeConfig: {
         templateRequired: false,
         electionPolicy: EReportElectionPolicy.ELECTION_ALLOWED,
         associatedTemplateType: ETemplateType.OV_WHO_VOTED,
+    },
+    // The enrollment status list: every application of the Post it names,
+    // or of every Post. Never scheduled: a list of named voters is not mailed.
+    [EReportType.ENROLLMENT_STATUS]: {
+        actions: [
+            ReportActions.EDIT,
+            ReportActions.DELETE,
+            ReportActions.PREVIEW,
+            ReportActions.GENERATE,
+        ],
+        templateRequired: false,
+        electionPolicy: EReportElectionPolicy.ELECTION_ALLOWED,
+        associatedTemplateType: ETemplateType.ENROLLMENT_STATUS,
+    },
+    // The print of the EMS-OV configuration the event was imported from.
+    // The Transmission Report: one Post, or every Post when the report names
+    // none. The template's report_options.country keeps one country.
+    [EReportType.TRANSMISSION_REPORT]: {
+        actions: [
+            ReportActions.EDIT,
+            ReportActions.DELETE,
+            ReportActions.PREVIEW,
+            ReportActions.GENERATE,
+        ],
+        templateRequired: false,
+        electionPolicy: EReportElectionPolicy.ELECTION_ALLOWED,
+        associatedTemplateType: ETemplateType.TRANSMISSION_REPORT,
+    },
+    [EReportType.CONFIGURATION_REPORT]: {
+        actions: [
+            ReportActions.EDIT,
+            ReportActions.DELETE,
+            ReportActions.PREVIEW,
+            ReportActions.GENERATE,
+        ],
+        templateRequired: false,
+        electionPolicy: EReportElectionPolicy.ELECTION_NOT_ALLOWED,
+        associatedTemplateType: ETemplateType.CONFIGURATION_REPORT,
     },
     default: {
         actions: [ReportActions.EDIT, ReportActions.DELETE, ReportActions.PREVIEW],

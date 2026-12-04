@@ -26,7 +26,7 @@ use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::ballot::StringifiedPeriodDates;
 use sequent_core::election_config::manifest::{
-    report_stamp_of_stored, sha256_hex, ConfigurationStamp,
+    report_settings_for, report_stamp_for_election, sha256_hex, ConfigurationStamp,
 };
 use sequent_core::services::translations::{Alias, Name};
 use sequent_core::types::hasura::core::{Area, Election, ElectionEvent};
@@ -87,14 +87,24 @@ pub async fn configuration_stamp(
         return Ok(None);
     };
     let report_type = report_type.to_string();
+    // The configuration names a report's election by its external id: the
+    // import gave the election the id the platform knows it by. An election
+    // without one is checked as a report of the event, against every design
+    // the configuration sets for the type when it sets none event-wide.
+    let election_external_id = match election_id {
+        Some(election_id) => {
+            get_election_by_id(hasura_transaction, tenant_id, election_event_id, election_id)
+                .await?
+                .and_then(|election| election.external_id)
+        }
+        None => None,
+    };
+    let settings = report_settings_for(&manifest, &report_type, election_external_id.as_deref());
     // The templates the configuration names for this report, as stored: a
     // design signed as a stored-template JSON cell is checked against that
     // cell, rebuilt from the stored template (meta#15656).
-    let aliases: HashSet<&str> = manifest
-        .content
-        .reports
+    let aliases: HashSet<&str> = settings
         .iter()
-        .filter(|setting| setting.report_type == report_type)
         .filter_map(|setting| setting.template.as_deref())
         .collect();
     let mut stored = Vec::new();
@@ -119,10 +129,11 @@ pub async fn configuration_stamp(
         .flatten()
         .cloned()
         .collect();
-    report_stamp_of_stored(
+    report_stamp_for_election(
         &manifest,
         &manifest_sha256,
         &report_type,
+        election_external_id.as_deref(),
         template,
         &stored,
         &also_approved,

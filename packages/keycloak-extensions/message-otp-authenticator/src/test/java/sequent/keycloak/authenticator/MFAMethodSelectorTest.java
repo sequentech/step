@@ -90,6 +90,24 @@ class MFAMethodSelectorTest {
   }
 
   @Test
+  void anAccountWithASecondFactorIsNotAskedAgain() {
+    // meta#15664: the EMS's flow made it register its passkey before the selector ran.
+    Chooser chooser = new Chooser(tenantRealm());
+    org.keycloak.models.UserModel user = chooser.context.getUser();
+    when(user.credentialManager().getStoredCredentialsByTypeStream(anyString()))
+        .thenAnswer(
+            i ->
+                "webauthn-passwordless".equals(i.getArgument(0))
+                    ? java.util.stream.Stream.of(new org.keycloak.credential.CredentialModel())
+                    : java.util.stream.Stream.empty());
+    new MFAMethodSelector().requiredActionChallenge(chooser.context);
+    verify(chooser.context).success();
+    verify(user).removeRequiredAction(MFAMethodSelector.PROVIDER_ID);
+    verify(chooser.authSession).removeRequiredAction(MFAMethodSelector.PROVIDER_ID);
+    verify(chooser.context, never()).challenge(any());
+  }
+
+  @Test
   void theFormOffersTheEnabledSetUpsOnly() {
     Chooser chooser = new Chooser(tenantRealm());
     new MFAMethodSelector().requiredActionChallenge(chooser.context);
