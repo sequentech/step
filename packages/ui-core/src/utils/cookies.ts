@@ -3,9 +3,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {getDomain} from "tldts"
 
+const USER_LANGUAGE = "USER_LANGUAGE"
+const LOCALE_SHAPE = /^[A-Za-z][A-Za-z0-9_-]*$/
+
 export function getValueFromCookie(cookieName: string) {
     const cookies = Object.fromEntries(document.cookie.split("; ").map((c) => c.split("=")))
     const value = cookies[cookieName]
+
+    if (cookieName === USER_LANGUAGE && value) {
+        let decoded: string
+        try {
+            decoded = decodeURIComponent(value)
+        } catch {
+            return undefined
+        }
+        return LOCALE_SHAPE.test(decoded) ? decoded : undefined
+    }
 
     return value || undefined
 }
