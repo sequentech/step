@@ -6685,14 +6685,15 @@ fn a_plan_declaring_its_final_test_is_written_as_a_version_a_v5_build_refuses()
 }
 
 #[test]
-fn a_version_five_plan_opens_as_version_six_without_companions() {
+fn a_version_five_plan_opens_as_the_current_version_without_companions() {
     use crate::election_config::companion::CompanionEventsPolicy;
 
     let mut document = serde_json::to_value(sound()).unwrap();
     document["version"] = serde_json::json!(5);
     let read = read_plan_value(document).expect("a v5 plan still opens");
-    assert_eq!(read.plan.version, 6);
+    assert_eq!(read.plan.version, BLUEPRINT_VERSION);
     assert_eq!(read.plan.companion_events, CompanionEventsPolicy::None);
+    assert_eq!(read.plan.project_tasks, None);
 }
 
 #[test]
@@ -8671,4 +8672,323 @@ fn a_planned_close_is_shown_on_every_election_and_schedules_nothing() {
         without.rows(crate::election_config::sheet::SHEET_SCHEDULED_EVENTS),
         "a planned close adds no scheduled event"
     );
+}
+
+// -- the delivery project plan (ProjectTasks) ---------------------------------
+
+fn project_tasks() -> Vec<crate::election_config::project_tasks::ProjectTask> {
+    use crate::election_config::project_tasks::{ProjectTask, ProjectTaskKind};
+    vec![
+        ProjectTask {
+            id: "proof-ballots".into(),
+            kind: ProjectTaskKind::Task,
+            title: "Proof the ballots".into(),
+            start: "2027-03-01T09:00:00+01:00".into(),
+            end: Some("2027-03-05T17:00:00+01:00".into()),
+        },
+        ProjectTask {
+            id: "sign-off".into(),
+            kind: ProjectTaskKind::Milestone,
+            title: "Client sign-off".into(),
+            start: "2027-03-08T12:00:00Z".into(),
+            end: None,
+        },
+    ]
+}
+
+fn compiled_layout(
+    plan: &Blueprint,
+) -> crate::election_config::archive::Layout {
+    let templates = TemplateSet::builtin().unwrap();
+    compile_plan(Compile {
+        plan,
+        templates: &templates,
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: None,
+    })
+    .expect("the plan compiles")
+    .layout
+}
+
+fn project_member(
+    layout: &crate::election_config::archive::Layout,
+) -> Option<Vec<u8>> {
+    assert!(
+        layout
+            .importable
+            .iter()
+            .all(|a| a.name != crate::election_config::project_tasks::MEMBER),
+        "never inside the importable archive"
+    );
+    layout
+        .auxiliary
+        .iter()
+        .find(|a| a.name == crate::election_config::project_tasks::MEMBER)
+        .map(|a| a.bytes.clone())
+}
+
+/// The version contract: a plan that never states a project plan keeps its
+/// version 5 (or, with companions, 6) label and bytes; one that does, an
+/// empty list included, is written as 7, which a v6-only build refuses as
+/// newer instead of dropping the field and signing without it.
+#[test]
+fn only_a_plan_stating_project_tasks_is_written_as_version_seven() {
+    use crate::election_config::companion::CompanionEventsPolicy;
+
+    let mut plan = sound();
+    let written = |plan: &Blueprint| -> serde_json::Value {
+        serde_json::from_str(&written_plan(plan)).unwrap()
+    };
+    assert_eq!(written(&plan)["version"], serde_json::json!(5));
+    assert!(written(&plan).get("project_tasks").is_none());
+
+    plan.companion_events = CompanionEventsPolicy::FinalTest;
+    assert_eq!(
+        written(&plan)["version"],
+        serde_json::json!(BLUEPRINT_VERSION_WITH_COMPANIONS)
+    );
+
+    for (companions, tasks) in [
+        (CompanionEventsPolicy::None, Vec::new()),
+        (CompanionEventsPolicy::None, project_tasks()),
+        (CompanionEventsPolicy::FinalTest, project_tasks()),
+    ] {
+        plan.companion_events = companions;
+        plan.project_tasks = Some(tasks.clone());
+        let value = written(&plan);
+        assert_eq!(value["version"], serde_json::json!(7));
+        assert_eq!(BLUEPRINT_VERSION, 7);
+        assert_eq!(
+            value["project_tasks"],
+            serde_json::to_value(&tasks).unwrap()
+        );
+        let read = read_plan_value(value).unwrap();
+        assert_eq!(read.plan.version, BLUEPRINT_VERSION);
+        assert_eq!(read.plan.project_tasks, Some(tasks));
+    }
+}
+
+#[test]
+fn a_version_six_plan_opens_as_seven_with_no_project_plan() {
+    let mut document = serde_json::to_value(sound()).unwrap();
+    document["version"] = serde_json::json!(6);
+    let read = read_plan_value(document).expect("a v6 plan still opens");
+    assert_eq!(read.plan.version, 7);
+    assert_eq!(read.plan.project_tasks, None);
+}
+
+/// Opened as Blueprint JSON, a plan's `project_tasks` follows exactly the
+/// policy of the `ProjectTasks` tab: absent and `null` are none, `[]` is an
+/// explicit empty list, and an invalid list is refused, not dropped.
+#[test]
+fn a_plan_opened_as_json_follows_the_tabs_policy() {
+    let mut document = serde_json::to_value(sound()).unwrap();
+    document["version"] = serde_json::json!(BLUEPRINT_VERSION);
+    let open = |tasks: serde_json::Value| {
+        let mut document = document.clone();
+        document["project_tasks"] = tasks;
+        read_plan_value(document)
+    };
+    assert_eq!(
+        open(serde_json::Value::Null).unwrap().plan.project_tasks,
+        None
+    );
+    assert_eq!(
+        open(serde_json::json!([])).unwrap().plan.project_tasks,
+        Some(vec![])
+    );
+    for bad in [
+        serde_json::json!([{"id": "Upper", "kind": "milestone", "title": "x", "start": "2027-03-01T00:00:00Z"}]),
+        serde_json::json!([{"id": "a", "kind": "task", "title": "x", "start": "2027-03-01T00:00:00Z"}]),
+        serde_json::json!([{"id": "a", "kind": "milestone", "title": "x", "start": "2027-03-01T00:00:00"}]),
+        serde_json::json!([{"id": "a", "kind": "milestone", "title": "x", "start": "2027-03-01T00:00:00Z", "end": "2027-03-02T00:00:00Z"}]),
+        serde_json::json!([{"id": "a", "kind": "milestone", "title": "x", "start": "2027-03-01T00:00:00Z", "owner": "me"}]),
+    ] {
+        let refused = open(bad.clone()).map(|_| ()).unwrap_err();
+        assert!(
+            refused
+                .id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("project-tasks.")),
+            "{bad}: {refused:?}"
+        );
+    }
+}
+
+/// An in-memory edit the doors would refuse is refused before a build.
+#[test]
+fn validate_plan_applies_the_same_rules_to_an_edited_list() {
+    let mut plan = sound();
+    let mut tasks = project_tasks();
+    tasks[1].id = tasks[0].id.clone();
+    plan.project_tasks = Some(tasks);
+    let report = checked(&plan);
+    assert!(report.has_errors());
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.id.as_deref() == Some("project-tasks.duplicate-id")
+            && p.path == "project_tasks[1].id"));
+}
+
+/// The wizard round trip: plan → workbook → plan, and plan → JSON → plan,
+/// with absent, empty and filled lists each coming back as they went.
+#[test]
+fn project_tasks_round_trip_through_the_workbook_and_the_saved_plan() {
+    use crate::election_config::plan_from_workbook::plan_from_workbook;
+    for stated in [None, Some(Vec::new()), Some(project_tasks())] {
+        let mut plan = sound();
+        plan.project_tasks = stated.clone();
+
+        let workbook = workbook_of(&plan).unwrap();
+        assert_eq!(
+            workbook.has(
+                crate::election_config::project_tasks::SHEET_PROJECT_TASKS
+            ),
+            stated.is_some()
+        );
+        assert_eq!(
+            plan_from_workbook(&workbook).unwrap().plan.project_tasks,
+            stated
+        );
+
+        let saved = written_plan(&plan);
+        assert_eq!(read_plan(&saved).unwrap().plan.project_tasks, stated);
+    }
+}
+
+/// The Milestones handout and the election's schedule are untouched by a
+/// project plan: same Milestones rows, same ScheduledEvents rows, same
+/// ceremony_schedule.json, same event document.
+#[test]
+fn project_tasks_change_no_milestone_or_election_schedule() {
+    let plain = sound();
+    let mut planned = sound();
+    planned.project_tasks = Some(project_tasks());
+
+    let (a, b) = (workbook_of(&plain).unwrap(), workbook_of(&planned).unwrap());
+    for key in [sheet::SHEET_MILESTONES, sheet::SHEET_SCHEDULED_EVENTS] {
+        assert_eq!(a.rows(key), b.rows(key), "{key}");
+    }
+    let ceremony = |plan: &Blueprint| {
+        side_files(plan)
+            .into_iter()
+            .find(|(name, _)| name == "ceremony_schedule.json")
+    };
+    assert_eq!(ceremony(&plain), ceremony(&planned));
+    assert_eq!(compiled(&plain).export, compiled(&planned).export);
+}
+
+/// What a build hands over: no member without a project plan, the typed
+/// document (an empty list included) with one, loose beside the importable
+/// archive.
+#[test]
+fn a_compiled_plan_carries_projects_tasks_json_only_when_it_states_one() {
+    use crate::election_config::project_tasks::{member_bytes, parse_member};
+    let mut plan = sound();
+    assert_eq!(project_member(&compiled_layout(&plan)), None);
+
+    for tasks in [Vec::new(), project_tasks()] {
+        plan.project_tasks = Some(tasks.clone());
+        let bytes =
+            project_member(&compiled_layout(&plan)).expect("the member");
+        assert_eq!(bytes, member_bytes(&tasks));
+        assert_eq!(parse_member(&bytes).unwrap().tasks, tasks);
+    }
+}
+
+/// The package shape a signer and a verifier see: `projects_tasks.json` is a
+/// loose root member of the delivery (not in either nested zip), so the
+/// manifest lists it with the SHA-256 of its exact bytes, and the package
+/// contract reports it as record-only. Signing a delivery therefore
+/// authenticates it with no change to the manifest format.
+#[cfg(feature = "election_config_archive")]
+#[test]
+fn the_delivery_lists_projects_tasks_json_as_a_signed_record_only_root_member()
+{
+    use crate::election_config::archive::{
+        delivery, ADMIN_PORTAL_MEMBER, IMPORTABLE_MEMBER,
+    };
+    use crate::election_config::manifest::{
+        file_entries, read_zip, sha256_hex,
+    };
+    use crate::election_config::package_contract::{
+        coverage, Disposition, Requirements,
+    };
+    use crate::election_config::project_tasks::{member_bytes, MEMBER};
+
+    for tasks in [Vec::new(), project_tasks()] {
+        let mut plan = sound();
+        plan.project_tasks = Some(tasks.clone());
+        let delivered = delivery(&compiled_layout(&plan)).unwrap();
+        let entries =
+            file_entries(&read_zip(&delivered.bytes, "delivery").unwrap())
+                .unwrap();
+        let bytes = member_bytes(&tasks);
+        let entry = entries
+            .iter()
+            .find(|e| e.path == MEMBER)
+            .expect("a root member");
+        assert_eq!(entry.sha256, sha256_hex(&bytes));
+        assert_eq!(entry.size, bytes.len() as u64);
+        assert!(entry.members.is_empty());
+        for nested in entries.iter().filter(|e| {
+            e.path == IMPORTABLE_MEMBER || e.path == ADMIN_PORTAL_MEMBER
+        }) {
+            assert!(nested.members.iter().all(|m| m.path != MEMBER));
+        }
+        let covered = coverage(&entries, &Requirements::default());
+        let record = covered
+            .members
+            .iter()
+            .find(|m| m.path == MEMBER && m.container.is_none())
+            .unwrap();
+        assert_eq!(record.disposition, Disposition::RecordOnly);
+    }
+
+    let delivered = delivery(&compiled_layout(&sound())).unwrap();
+    let entries =
+        file_entries(&read_zip(&delivered.bytes, "delivery").unwrap()).unwrap();
+    assert!(
+        entries.iter().all(|e| e.path != MEMBER),
+        "none stated, none carried"
+    );
+}
+
+/// How the member gets signed: a revision's signed content is every delivery
+/// member's entry, so `projects_tasks.json` is in `content.files` with its
+/// digest, and its presence (even as an empty list) changes the content
+/// digest the approvers and the final signer sign.
+#[cfg(feature = "election_config_archive")]
+#[test]
+fn a_revisions_signed_content_binds_projects_tasks_json() {
+    use crate::election_config::manifest::{revision_content, sha256_hex};
+    use crate::election_config::project_tasks::{member_bytes, MEMBER};
+    let templates = TemplateSet::builtin().unwrap();
+    let content = |plan: &Blueprint| {
+        let compiled = compile_plan(Compile {
+            plan,
+            templates: &templates,
+            options: &BuildOptions::default(),
+            profile: None,
+            sources: None,
+        })
+        .unwrap();
+        revision_content(&compiled, &[]).unwrap().content
+    };
+    let mut plan = sound();
+    let none = content(&plan);
+    assert!(none.files.iter().all(|e| e.path != MEMBER));
+
+    plan.project_tasks = Some(Vec::new());
+    let empty = content(&plan);
+    let entry = empty.files.iter().find(|e| e.path == MEMBER).unwrap();
+    assert_eq!(entry.sha256, sha256_hex(&member_bytes(&[])));
+    assert_ne!(empty.files, none.files);
+
+    plan.project_tasks = Some(project_tasks());
+    let filled = content(&plan);
+    let entry = filled.files.iter().find(|e| e.path == MEMBER).unwrap();
+    assert_eq!(entry.sha256, sha256_hex(&member_bytes(&project_tasks())));
 }

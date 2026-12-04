@@ -186,9 +186,10 @@ pub fn root_disposition(path: &str) -> Disposition {
         | "points_of_contact.json"
         | "trustees_list.json"
         | "voter_messaging.json"
-        | "admin_portal/communication_templates.json" => {
-            Disposition::RecordOnly
-        }
+        | "admin_portal/communication_templates.json"
+        // The delivery project plan. Record-only until a Projects consumer
+        // exists; never an election-event or scheduled section.
+        | super::project_tasks::MEMBER => Disposition::RecordOnly,
         _ => Disposition::Unknown,
     }
 }
