@@ -43,6 +43,7 @@ import {
 } from "../scanovate/camera"
 import {
     ACTION_PARAM,
+    CAMERA_DETAIL_PARAM,
     CAMERA_FACING_PARAM,
     CAMERA_LABEL_PARAM,
     CAMERA_REQUESTED_PARAM,
@@ -190,6 +191,11 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                             type="hidden"
                             name={CAMERA_ZOOM_PARAM}
                             value={String(camera?.zoomed ?? false)}
+                        />
+                        <input
+                            type="hidden"
+                            name={CAMERA_DETAIL_PARAM}
+                            value={camera?.detail ?? ""}
                         />
                     </form>
                 )}

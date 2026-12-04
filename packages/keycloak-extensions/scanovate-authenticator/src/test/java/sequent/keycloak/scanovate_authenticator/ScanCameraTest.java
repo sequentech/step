@@ -27,4 +27,26 @@ class ScanCameraTest {
     assertEquals("a?b?c?", ScanCamera.label("a\nb\"cé"));
     assertEquals(ScanCamera.LABEL_MAX, ScanCamera.label("x".repeat(500)).length());
   }
+
+  @Test
+  void describesTheCameraSizeZoomAndFocus() {
+    assertEquals(
+        "requested=front, facing=front, zoom=true, label=\"camera2 1, facing front\","
+            + " detail=\"1920x1080 zoom=2 zooms=1-8 focus=fixed\"",
+        ScanCamera.describe(
+            "front",
+            "front",
+            "camera2 1, facing front",
+            "true",
+            "1920x1080 zoom=2 zooms=1-8 focus=fixed"));
+    assertEquals(
+        "requested=back, facing=unknown, zoom=false, label=\"\"",
+        ScanCamera.describe("back", null, null, null, null));
+  }
+
+  @Test
+  void capsAndCleansTheDetail() {
+    assertEquals("a?b?c?", ScanCamera.detail("a\nb\"c\u00e9"));
+    assertEquals(ScanCamera.DETAIL_MAX, ScanCamera.detail("x".repeat(500)).length());
+  }
 }

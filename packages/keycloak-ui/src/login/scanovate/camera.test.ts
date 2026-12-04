@@ -3,9 +3,11 @@
 import {afterEach, describe, expect, it, vi} from "vitest"
 import {CaptureStage} from "./types"
 import {
+    CAMERA_DETAIL_MAX,
     CameraChoice,
     CameraFacing,
     cameraCount,
+    cameraUsed,
     canChooseCamera,
     chooseCamera,
     frameDevices,
@@ -49,10 +51,12 @@ describe("withFacing", () => {
         expect(withFacing(scanovateProbe, CameraFacing.Rear)).toBe(scanovateProbe)
     })
 
-    it("asks for the front camera in place of the rear one, at the same size", () => {
+    it("asks for the front camera in place of the rear one, sharper at the same shape", () => {
         expect(withFacing(scanovateOpen, CameraFacing.Front)).toEqual({
-            video: {width: 1280, height: 720, facingMode: {ideal: "user"}},
+            video: {width: {ideal: 1920}, height: {ideal: 1080}, facingMode: {ideal: "user"}},
         })
+        // The rear camera is asked for as Scanovate asks.
+        expect(withFacing(scanovateOpen, CameraFacing.Rear)).toEqual(scanovateOpen)
         // The page's own request is not changed.
         expect(scanovateOpen.video.deviceId).toEqual({exact: "rear-autofocus"})
     })
@@ -349,7 +353,7 @@ describe("chooseCamera", () => {
         expect(chooseCamera(target, CameraFacing.Front)).toBe(true)
         await mediaDevices.getUserMedia(scanovateOpen)
         expect(getUserMedia).toHaveBeenLastCalledWith({
-            video: {width: 1280, height: 720, facingMode: {ideal: "user"}},
+            video: {width: {ideal: 1920}, height: {ideal: 1080}, facingMode: {ideal: "user"}},
         })
         await mediaDevices.getUserMedia(scanovateProbe)
         expect(getUserMedia).toHaveBeenLastCalledWith(scanovateProbe)
@@ -370,8 +374,12 @@ describe("chooseCamera", () => {
         const applyConstraints = vi.fn(async (_constraints: MediaTrackConstraints) => {})
         const track = {
             label: "Front Ultra Wide Camera",
-            getSettings: () => ({zoom: 1}),
-            getCapabilities: () => ({zoom: {min: 1, max: 5}}),
+            getSettings: () => ({zoom: 1, width: 1280, height: 720}),
+            getCapabilities: () => ({
+                zoom: {min: 1, max: 5},
+                focusMode: ["continuous", "manual"],
+                focusDistance: {min: 0.1, max: 1},
+            }),
             getConstraints: () => ({}),
             applyConstraints,
         }
@@ -389,6 +397,7 @@ describe("chooseCamera", () => {
             facing: "front",
             label: "Front Ultra Wide Camera",
             zoomed: true,
+            detail: "1280x720 zoom=1 zooms=1-5 focus=continuous,manual focusDistance=0.1-1",
         })
     })
 
@@ -402,7 +411,12 @@ describe("chooseCamera", () => {
         const report = vi.fn()
         chooseCamera({navigator: {mediaDevices}} as unknown as Window, CameraFacing.Rear, report)
         await mediaDevices.getUserMedia(scanovateOpen)
-        expect(report).toHaveBeenCalledWith({facing: "back", label: "x".repeat(100), zoomed: false})
+        expect(report).toHaveBeenCalledWith({
+            facing: "back",
+            label: "x".repeat(100),
+            zoomed: false,
+            detail: "",
+        })
     })
 
     it("says so when the frame cannot be reached or has no camera access", () => {
@@ -503,7 +517,7 @@ describe("mirrorFrontCamera", () => {
 })
 
 describe("the front camera's field in the frame's page", () => {
-    it("zooms an ultra wide front camera in to a normal field, and no other", async () => {
+    it("zooms a front camera that can zoom in to a normal field", async () => {
         const wide = framePage({
             facingMode: "user",
             label: "Front Ultra Wide Camera",
@@ -513,8 +527,10 @@ describe("the front camera's field in the frame's page", () => {
         for (const page of [wide, phone]) chooseCamera(page.target, CameraFacing.Front)
         await wide.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
         await phone.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
+        // The document scan zooms any front camera that can: an ultra wide one,
+        // and a phone's or Samsung's, whose names don't tell their field.
         expect(wide.zoomed).toEqual([{advanced: [{zoom: 2}]}])
-        expect(phone.zoomed).toEqual([])
+        expect(phone.zoomed).toEqual([{advanced: [{zoom: 2}]}])
         for (const page of [wide, phone]) {
             page.opened.forEach((stream) => stream.getTracks().forEach((t) => t.stop()))
             page.frame.remove()
@@ -536,19 +552,34 @@ describe("watchFrame", () => {
         // The document that is there now, at once.
         await first.mediaDevices.getUserMedia(scanovateOpen)
         expect(first.getUserMedia).toHaveBeenLastCalledWith({
-            video: {width: 1280, height: 720, facingMode: {ideal: "user"}},
+            video: {width: {ideal: 1920}, height: {ideal: 1080}, facingMode: {ideal: "user"}},
         })
         // The page the frame then loads has a window of its own.
         frame.contentWindow = second.target
         tick()
         await second.mediaDevices.getUserMedia(scanovateOpen)
         expect(second.getUserMedia).toHaveBeenLastCalledWith({
-            video: {width: 1280, height: 720, facingMode: {ideal: "user"}},
+            video: {width: {ideal: 1920}, height: {ideal: 1080}, facingMode: {ideal: "user"}},
         })
         frame.contentWindow = null
         expect(() => tick()).not.toThrow()
         stop()
         expect(cancel).toHaveBeenCalledOnce()
+    })
+})
+
+describe("cameraUsed", () => {
+    it("tells only the camera's size, zoom and focus, capped", () => {
+        const track = {
+            label: "camera2 1, facing front",
+            getSettings: () => ({facingMode: "user", width: 1920, height: 1080, deviceId: "x"}),
+            getCapabilities: () =>
+                ({focusMode: Array(100).fill("continuous")}) as unknown as MediaTrackCapabilities,
+        }
+        const {detail} = cameraUsed(track, false)
+        expect(detail.startsWith("1920x1080 focus=continuous,")).toBe(true)
+        expect(detail.length).toBeLessThanOrEqual(CAMERA_DETAIL_MAX)
+        expect(detail).toMatch(/^[\w .,=:-]*$/)
     })
 })
 
