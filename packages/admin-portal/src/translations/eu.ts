@@ -2603,6 +2603,7 @@ const basqueTranslation: TranslationType = {
                 "sign-close-voting": "Sinatu: bozketa itxi",
                 "sign-generate-election-returns": "Sinatu: hauteskunde-aktak sortu",
                 "sign-generate-reports": "Sinatu: beste hauteskunde-txosten batzuk sortu",
+                "sign-generate-vvpat": "Sinatu: VVPAT sortu",
                 "sign-transmit-results": "Sinatu: emaitzak transmititu",
                 "sign-approve-voter": "Sinatu: inskripzio-eskaera bat onartu",
                 "sign-authorize-manual-verification":
@@ -5688,6 +5689,15 @@ const basqueTranslation: TranslationType = {
                     description:
                         "Zenbaketak hasten du Hasieratze Txostenerako, eta Txostenak atalak parte-hartze txostenerako. Sinatutako txostena askatzen du.",
                 },
+                "generate-vvpat": {
+                    label: "VVPAT sortu",
+                    short: "VVPAT",
+                    permissionName: "VVPAT sortu",
+                    object: "VVPAT",
+                    appliesTo: "Hauteskunde-gertaera bakoitza",
+                    description:
+                        "Emaitzak > Ekintzak > Deskargatu VVPAT atalean hasten da. VVPAT sortzen du (paperezko egiaztagiri bat buletin bakoitzeko) deskargatzeko.",
+                },
                 "transmit-results": {
                     label: "Emaitzak transmititu",
                     short: "Transmisioa",
@@ -6237,6 +6247,7 @@ const basqueTranslation: TranslationType = {
                     "generate-election-returns":
                         "$t(signing.actions.generate-election-returns.label)",
                     "generate-reports": "$t(signing.actions.generate-reports.label)",
+                    "generate-vvpat": "$t(signing.actions.generate-vvpat.label)",
                     "transmit-results": "$t(signing.actions.transmit-results.label)",
                     "approve-voter": "$t(signing.actions.approve-voter.label)",
                     "authorize-manual-verification":

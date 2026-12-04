@@ -20,6 +20,14 @@ class SbeiPermissionsTest(unittest.TestCase):
         self.assertIn("election-event-tally-back-button", group_roles("sbei"))
         self.assertIn("election-event-tally-back-button", group_roles("admin"))
 
+    def test_only_inspectors_sign_the_vvpat(self):
+        # meta#15669: the VVPAT is signed by the inspectors (SBEI).
+        self.assertIn("sign-generate-vvpat", group_roles("sbei"))
+        with open(TEMPLATE) as handle:
+            groups = json.load(handle)["groups"]
+        signers = [g["name"] for g in groups if "sign-generate-vvpat" in g["realmRoles"]]
+        self.assertEqual(signers, ["sbei"])
+
 
 if __name__ == "__main__":
     unittest.main()

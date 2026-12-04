@@ -14,6 +14,8 @@ export enum SigningAction {
     CloseVoting = "close-voting",
     GenerateElectionReturns = "generate-election-returns",
     GenerateReports = "generate-reports",
+    /** The VVPAT, the second type of ballot images (meta#15669). */
+    GenerateVvpat = "generate-vvpat",
     TransmitResults = "transmit-results",
     ApproveVoter = "approve-voter",
     AuthorizeManualVerification = "authorize-manual-verification",
@@ -199,6 +201,13 @@ export const SIGNING_ACTIONS: Record<SigningAction, ISigningActionInfo> = {
         mode: ExecutionMode.Deferred,
         document: DocumentKind.Pdf,
         signPermission: IPermissions.SIGN_GENERATE_REPORTS,
+    },
+    [SigningAction.GenerateVvpat]: {
+        group: SigningActionGroup.ResultsAndReports,
+        scope: SigningScope.Event,
+        mode: ExecutionMode.Deferred,
+        document: DocumentKind.NoDocument,
+        signPermission: IPermissions.SIGN_GENERATE_VVPAT,
     },
     [SigningAction.TransmitResults]: {
         group: SigningActionGroup.ResultsAndReports,

@@ -3122,6 +3122,7 @@ const englishTranslation = {
                 "sign-close-voting": "Sign: close voting",
                 "sign-generate-election-returns": "Sign: generate election returns",
                 "sign-generate-reports": "Sign: generate other election reports",
+                "sign-generate-vvpat": "Sign: generate the VVPAT",
                 "sign-transmit-results": "Sign: transmit results",
                 "sign-approve-voter": "Sign: approve an enrollment application",
                 "sign-authorize-manual-verification":
@@ -6245,6 +6246,15 @@ const englishTranslation = {
                     description:
                         "Started by the tally for the Initialization Report and in Reports for the participation report. Releases the signed report.",
                 },
+                "generate-vvpat": {
+                    label: "Generate the VVPAT",
+                    short: "VVPAT",
+                    permissionName: "generate the VVPAT",
+                    object: "VVPAT",
+                    appliesTo: "Each election event",
+                    description:
+                        "Started from Results > Actions > Download VVPAT. Generates the VVPAT (one paper audit trail slip per ballot) for download.",
+                },
                 "transmit-results": {
                     label: "Transmit results",
                     short: "Transmission",
@@ -6783,6 +6793,7 @@ const englishTranslation = {
                     "generate-election-returns":
                         "$t(signing.actions.generate-election-returns.label)",
                     "generate-reports": "$t(signing.actions.generate-reports.label)",
+                    "generate-vvpat": "$t(signing.actions.generate-vvpat.label)",
                     "transmit-results": "$t(signing.actions.transmit-results.label)",
                     "approve-voter": "$t(signing.actions.approve-voter.label)",
                     "authorize-manual-verification":

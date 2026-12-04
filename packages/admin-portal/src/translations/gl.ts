@@ -2610,6 +2610,7 @@ const galegoTranslation: TranslationType = {
                 "sign-close-voting": "Asinar: pechar a votación",
                 "sign-generate-election-returns": "Asinar: xerar actas electorais",
                 "sign-generate-reports": "Asinar: xerar outros informes electorais",
+                "sign-generate-vvpat": "Asinar: xerar o VVPAT",
                 "sign-transmit-results": "Asinar: transmitir resultados",
                 "sign-approve-voter": "Asinar: aprobar unha solicitude de inscrición",
                 "sign-authorize-manual-verification":
@@ -5687,6 +5688,15 @@ const galegoTranslation: TranslationType = {
                     description:
                         "Iníciao o escrutinio para o Informe de Inicialización e Informes para o informe de participación. Libera o informe asinado.",
                 },
+                "generate-vvpat": {
+                    label: "Xerar o VVPAT",
+                    short: "VVPAT",
+                    permissionName: "xerar o VVPAT",
+                    object: "VVPAT",
+                    appliesTo: "Cada evento electoral",
+                    description:
+                        "Iníciase en Resultados > Accións > Descargar VVPAT. Xera o VVPAT (un comprobante en papel por papeleta) para descargalo.",
+                },
                 "transmit-results": {
                     label: "Transmitir resultados",
                     short: "Transmisión",
@@ -6231,6 +6241,7 @@ const galegoTranslation: TranslationType = {
                     "generate-election-returns":
                         "$t(signing.actions.generate-election-returns.label)",
                     "generate-reports": "$t(signing.actions.generate-reports.label)",
+                    "generate-vvpat": "$t(signing.actions.generate-vvpat.label)",
                     "transmit-results": "$t(signing.actions.transmit-results.label)",
                     "approve-voter": "$t(signing.actions.approve-voter.label)",
                     "authorize-manual-verification":

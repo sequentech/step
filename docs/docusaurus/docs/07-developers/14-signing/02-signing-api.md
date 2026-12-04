@@ -216,7 +216,7 @@ Values are kebab-case strings in JSON and in the database.
 
 | Enum | Values |
 |---|---|
-| Action | `initialize-voting`, `open-voting`, `close-voting`, `generate-election-returns`, `generate-reports`, `transmit-results`, `approve-voter`, `authorize-manual-verification`, `approve-configuration`, `key-ceremony`, `tally-key` |
+| Action | `initialize-voting`, `open-voting`, `close-voting`, `generate-election-returns`, `generate-reports`, `generate-vvpat`, `transmit-results`, `approve-voter`, `authorize-manual-verification`, `approve-configuration`, `key-ceremony`, `tally-key` |
 | Requirement | `not-required`, `required` |
 | Requester signing | `allowed`, `not-allowed` |
 | Request status | `waiting`, `completed`, `executed`, `cancelled`, `expired`, `failed` |

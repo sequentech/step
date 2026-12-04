@@ -2624,6 +2624,7 @@ const dutchTranslation: TranslationType = {
                 "sign-close-voting": "Ondertekenen: stemming sluiten",
                 "sign-generate-election-returns": "Ondertekenen: processen-verbaal genereren",
                 "sign-generate-reports": "Ondertekenen: andere verkiezingsrapporten genereren",
+                "sign-generate-vvpat": "Ondertekenen: de VVPAT genereren",
                 "sign-transmit-results": "Ondertekenen: resultaten verzenden",
                 "sign-approve-voter": "Ondertekenen: een inschrijvingsaanvraag goedkeuren",
                 "sign-authorize-manual-verification":
@@ -5726,6 +5727,15 @@ const dutchTranslation: TranslationType = {
                     description:
                         "Gestart door de telling voor het Initialisatierapport en in Rapporten voor het deelnamerapport. Geeft het ondertekende rapport vrij.",
                 },
+                "generate-vvpat": {
+                    label: "De VVPAT genereren",
+                    short: "VVPAT",
+                    permissionName: "de VVPAT genereren",
+                    object: "VVPAT",
+                    appliesTo: "Elk verkiezingsevenement",
+                    description:
+                        "Gestart via Resultaten > Acties > VVPAT downloaden. Genereert de VVPAT (één papieren controlebewijs per stembiljet) om te downloaden.",
+                },
                 "transmit-results": {
                     label: "Resultaten verzenden",
                     short: "Verzending",
@@ -6278,6 +6288,7 @@ const dutchTranslation: TranslationType = {
                     "generate-election-returns":
                         "$t(signing.actions.generate-election-returns.label)",
                     "generate-reports": "$t(signing.actions.generate-reports.label)",
+                    "generate-vvpat": "$t(signing.actions.generate-vvpat.label)",
                     "transmit-results": "$t(signing.actions.transmit-results.label)",
                     "approve-voter": "$t(signing.actions.approve-voter.label)",
                     "authorize-manual-verification":

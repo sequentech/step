@@ -2620,6 +2620,7 @@ const catalanTranslation: TranslationType = {
                 "sign-close-voting": "Signar: tancar la votació",
                 "sign-generate-election-returns": "Signar: generar actes electorals",
                 "sign-generate-reports": "Signar: generar altres informes electorals",
+                "sign-generate-vvpat": "Signar: generar el VVPAT",
                 "sign-transmit-results": "Signar: transmetre resultats",
                 "sign-approve-voter": "Signar: aprovar una sol·licitud d’inscripció",
                 "sign-authorize-manual-verification":
@@ -5716,6 +5717,15 @@ const catalanTranslation: TranslationType = {
                     description:
                         "L'inicia el recompte per a l'Informe d'Inicialització i Informes per a l'informe de participació. Allibera l'informe signat.",
                 },
+                "generate-vvpat": {
+                    label: "Generar el VVPAT",
+                    short: "VVPAT",
+                    permissionName: "generar el VVPAT",
+                    object: "VVPAT",
+                    appliesTo: "Cada esdeveniment electoral",
+                    description:
+                        "S'inicia a Resultats > Accions > Descarregar VVPAT. Genera el VVPAT (un comprovant en paper per papereta) per descarregar-lo.",
+                },
                 "transmit-results": {
                     label: "Transmetre resultats",
                     short: "Transmissió",
@@ -6261,6 +6271,7 @@ const catalanTranslation: TranslationType = {
                     "generate-election-returns":
                         "$t(signing.actions.generate-election-returns.label)",
                     "generate-reports": "$t(signing.actions.generate-reports.label)",
+                    "generate-vvpat": "$t(signing.actions.generate-vvpat.label)",
                     "transmit-results": "$t(signing.actions.transmit-results.label)",
                     "approve-voter": "$t(signing.actions.approve-voter.label)",
                     "authorize-manual-verification":

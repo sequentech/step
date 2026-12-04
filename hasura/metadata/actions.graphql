@@ -2393,6 +2393,7 @@ type ExportElectionEventOutput {
 type GenerateTemplateOutput {
     document_id: String!
     task_execution: tasks_execution_type
+    signing_request: SigningRequestSummary
 }
 
 type ApplicationChangeStatusOutput {

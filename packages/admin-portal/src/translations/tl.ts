@@ -2632,6 +2632,7 @@ const tagalogTranslation: TranslationType = {
                 "sign-close-voting": "Pirmahan: isara ang pagboto",
                 "sign-generate-election-returns": "Pirmahan: bumuo ng election returns",
                 "sign-generate-reports": "Pirmahan: bumuo ng iba pang ulat ng halalan",
+                "sign-generate-vvpat": "Pirmahan: bumuo ng VVPAT",
                 "sign-transmit-results": "Pirmahan: i-transmit ang mga resulta",
                 "sign-approve-voter": "Pirmahan: aprubahan ang aplikasyon sa pagpaparehistro",
                 "sign-authorize-manual-verification":
@@ -5803,6 +5804,15 @@ const tagalogTranslation: TranslationType = {
                     description:
                         "Sinisimulan ng tally para sa Initialization Report at sa Mga Ulat para sa ulat ng partisipasyon. Inilalabas ang pinirmahang ulat.",
                 },
+                "generate-vvpat": {
+                    label: "Bumuo ng VVPAT",
+                    short: "VVPAT",
+                    permissionName: "bumuo ng VVPAT",
+                    object: "VVPAT",
+                    appliesTo: "Bawat election event",
+                    description:
+                        "Sinisimulan sa Results > Actions > I-download ang VVPAT. Bumubuo ng VVPAT (isang paper audit trail slip bawat balota) para i-download.",
+                },
                 "transmit-results": {
                     label: "I-transmit ang mga resulta",
                     short: "Transmisyon",
@@ -6355,6 +6365,7 @@ const tagalogTranslation: TranslationType = {
                     "generate-election-returns":
                         "$t(signing.actions.generate-election-returns.label)",
                     "generate-reports": "$t(signing.actions.generate-reports.label)",
+                    "generate-vvpat": "$t(signing.actions.generate-vvpat.label)",
                     "transmit-results": "$t(signing.actions.transmit-results.label)",
                     "approve-voter": "$t(signing.actions.approve-voter.label)",
                     "authorize-manual-verification":
