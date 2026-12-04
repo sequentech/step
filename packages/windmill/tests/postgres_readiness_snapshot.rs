@@ -1568,7 +1568,9 @@ async fn a_post_publication_after_each_scheduled_change_is_still_the_approved_de
             .get_or_insert_with(Default::default)
     }
     fn election(style: &mut BallotStyle) -> &mut ElectionPresentation {
-        style.election_presentation.get_or_insert_with(Default::default)
+        style
+            .election_presentation
+            .get_or_insert_with(Default::default)
     }
     // What each scheduled task writes (the voting start, pause, stop and
     // close, init report, allow tally and test windows write only statuses
@@ -1671,10 +1673,7 @@ async fn a_post_publication_after_each_scheduled_change_is_still_the_approved_de
                         "{algorithm:?} {name}: {:?}",
                         checked.mismatches
                     );
-                    let restored = checked
-                        .restored
-                        .clone()
-                        .expect("scheduled values put back");
+                    let restored = checked.restored.clone().expect("scheduled values put back");
                     assert_eq!(restored.enrollment, None, "{name}");
                     assert_eq!(restored.locked_down, None, "{name}");
                     assert_eq!(restored.voting_period_end, None, "{name}");
