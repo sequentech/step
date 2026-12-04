@@ -107,6 +107,15 @@ pub(super) fn build_public_ballot_tracker_url(
     ))
 }
 
+/// Whether the deployment publishes harvest's public routes, which the public
+/// check needs. `harvest_public_url` is the `HARVEST_PUBLIC_URL` setting, the
+/// same address the voting portal receives as `HARVEST_URL`. Without it the
+/// portal does not offer the public check, so the receipt keeps the link that
+/// needs a login.
+pub(super) fn is_public_check_published(harvest_public_url: Option<&str>) -> bool {
+    harvest_public_url.is_some_and(|url| !url.trim().is_empty())
+}
+
 fn script_literal_safe(url: &str) -> Result<String> {
     let mut safe_url = String::new();
     for byte in url.bytes() {
@@ -241,6 +250,14 @@ mod tests {
                 ballot_id,
             },
         )
+    }
+
+    #[test]
+    fn public_check_needs_a_harvest_public_url() {
+        assert!(is_public_check_published(Some("https://harvest.example")));
+        assert!(!is_public_check_published(Some("  ")));
+        assert!(!is_public_check_published(Some("")));
+        assert!(!is_public_check_published(None));
     }
 
     #[test]

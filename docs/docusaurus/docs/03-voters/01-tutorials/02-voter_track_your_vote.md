@@ -70,7 +70,7 @@ Because a four-character locator is shorter than the full Ballot ID, two or more
 
 ## Checking without logging in
 
-Some elections also offer a public check. When it is enabled, the Ballot ID link
+Some elections also offer a public check. Where it is available, the Ballot ID link
 and the QR code on the Confirmation screen, and the link on the printed receipt,
 open a page that needs no login. Anyone holding the Ballot ID can use it to check
 whether the ballot is recorded in the ballot box; the page answers only "found"

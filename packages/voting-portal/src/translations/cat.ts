@@ -556,7 +556,7 @@ const catalanTranslation: TranslationType = {
                 "Introduïu l'ID de papereta que apareix al vostre justificant per comprovar que la vostra papereta està registrada a l'urna. No cal que inicieu la sessió.",
             note: "Aquesta comprovació només indica si la papereta està registrada. No mostra res sobre el seu contingut.",
             placeholder: "ID de papereta de 64 caràcters",
-            check: "Comprova",
+            check: "Comproveu",
             checking: "S'està comprovant…",
             invalidBallotId:
                 "Un ID de papereta té 64 caràcters: xifres del 0 al 9 i lletres de la a a la f. Comproveu que l'heu copiat sencer.",

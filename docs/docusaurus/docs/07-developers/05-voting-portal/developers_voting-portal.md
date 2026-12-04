@@ -15,14 +15,20 @@ stays in the URL fragment, so it is never sent in a request path or query.
 The page and the receipt links to it are used only when the event's **Public
 ballot lookup** policy is enabled and `HARVEST_URL` is set. Without
 `HARVEST_URL`, the page says the check is not available and receipts keep
-linking to the Ballot Locator that needs a login.
+linking to the Ballot Locator that needs a login. Windmill, which renders the
+printed receipt, reads the same address from its `HARVEST_PUBLIC_URL` setting,
+so set both or neither.
 
 The page reads the policy from the event's `election_event_config.json` in the
 public bucket, which is rewritten only when a ballot publication is generated.
 Harvest reads the policy from the database on every request, so a disabled
 policy answers `not-found` at once, while enabling it reaches the page only
-after the next publication. The printed receipt, rendered by windmill, follows
-the same rule and links to the same public URL.
+after the next publication. The Confirmation screen takes the policy from the
+published ballot, so its link changes with the page. The printed receipt is
+different: windmill reads the policy from the database, so receipts link to the
+public URL as soon as the policy is enabled. Publish right after enabling the
+policy; until then a receipt's link opens a page that says the check is not
+available.
 
 ## Dedicated kiosk URLs
 

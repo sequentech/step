@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::ballot_tracker_url::{
-    build_ballot_tracker_url, build_public_ballot_tracker_url, BallotTrackerPath,
+    build_ballot_tracker_url, build_public_ballot_tracker_url, is_public_check_published,
+    BallotTrackerPath,
 };
 use super::template_renderer::*;
 use crate::postgres::election_event::get_election_event_by_id;
@@ -182,8 +183,13 @@ impl TemplateRenderer for BallotTemplate {
         )
         .await
         .context("Error reading the election event of the receipt")?;
+        // The voting portal offers the public check only where harvest's
+        // public routes are published, so the receipt follows the same setting.
+        let harvest_public_url = std::env::var("HARVEST_PUBLIC_URL").ok();
         let ballot_tracker_url =
-            if is_public_ballot_lookup_enabled(election_event.presentation.as_ref()) {
+            if is_public_ballot_lookup_enabled(election_event.presentation.as_ref())
+                && is_public_check_published(harvest_public_url.as_deref())
+            {
                 build_public_ballot_tracker_url(&portal_base, tracker_path)?
             } else {
                 build_ballot_tracker_url(
