@@ -488,7 +488,8 @@ it("never refreshes for a refused Projects import or a run without projects-mana
     mockApply.mockResolvedValueOnce(accepted("task-b"))
     await apply()
     expect(mockApply.mock.calls[1][0].variables.projects).toBe("skip")
-    expect(mockApply.mock.calls[1][0].variables).not.toHaveProperty("previewTaskId")
+    // The separate explicit section selection is still bound to this exact Preview.
+    expect(mockApply.mock.calls[1][0].variables.previewTaskId).toBe("task-p")
     mockTask = task("task-b", "SUCCESS", record("applied"))
     second.rerender(<SettingsConfigurationPackage />)
     expect(mockPluginRefresh).not.toHaveBeenCalled()

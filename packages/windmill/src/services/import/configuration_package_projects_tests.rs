@@ -141,19 +141,21 @@ fn mixed() -> String {
             quoted(json!({"election_id": POST})),
         )
     };
-    HEADER.to_owned()
-        + &row_in(
+    format!(
+        "{HEADER}{}{}",
+        row_in(
             "e1",
             "START_VOTING_PERIOD",
             "2028-04-10T08:00:00+08:00",
             "Asia/Manila",
-        )
-        + &row_in(
+        ),
+        row_in(
             "e2",
             "END_VOTING_PERIOD",
             "2028-05-09T18:00:00+02:00",
             "Europe/Madrid",
-        )
+        ),
+    )
 }
 
 #[test]
