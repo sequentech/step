@@ -87,11 +87,23 @@ export interface ICommTemplates {
     sms_config?: ISmsConfig
 }
 
+/** The kinds of account the Activity Logs can be filtered by. */
+export enum ELogAccountKind {
+    SBEI = "SBEI",
+    OFOV = "OFOV",
+    VOTER = "VOTER",
+}
+
 export interface IReportOptions {
     max_items_per_report: number
     max_threads: number
-    /** Transmission Report: keep only this country's page of each Post. */
+    /**
+     * Transmission Report: keep only this country's page of each Post.
+     * Activity Logs: keep only the entries of this country's areas.
+     */
     country?: string
+    /** Activity Logs: keep only the entries of this kind of account. */
+    account_kind?: ELogAccountKind
     /** Statistical Report: add each Post's per-country turnout. */
     by_country?: boolean
     /** Results report title, e.g. "Election Return". */

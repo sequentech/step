@@ -4338,6 +4338,8 @@ const galegoTranslation: TranslationType = {
                 type: "Tipo",
                 communicationMethod: "Método",
                 reportOptions: "Opciones de Informe",
+                activityLogsReportOptionsHint:
+                    "Rexistros de actividade: \"country\" conserva só as entradas dun país (o seu nome ou id de área) e \"account_kind\" só as de \"SBEI\", \"OFOV\" ou \"VOTER\". Omíteos para conservar todas as entradas do informe.",
             },
             type: {
                 CREDENTIALS: "Credenciales",

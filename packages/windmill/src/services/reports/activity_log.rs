@@ -144,7 +144,9 @@ pub fn report_options_filters(
                 .map(|(id, _, _)| id.clone())
                 .collect();
             if ids.is_empty() {
-                return Err(anyhow!("No area of country {country} in the election event"));
+                return Err(anyhow!(
+                    "No area of country {country} in the election event"
+                ));
             }
             ids
         }
@@ -812,7 +814,10 @@ impl ActivityLogsTemplate {
     /// A Reports-tab row also keeps the country and the kind of account its
     /// template's `report_options` name; unset, the export is unchanged.
     #[instrument(err, skip_all)]
-    pub async fn with_report_options(mut self, hasura_transaction: &Transaction<'_>) -> Result<Self> {
+    pub async fn with_report_options(
+        mut self,
+        hasura_transaction: &Transaction<'_>,
+    ) -> Result<Self> {
         let report_options = self
             .user_tpl_and_extra_cfg_provider(hasura_transaction)
             .await?
@@ -1690,7 +1695,10 @@ mod tests {
             account_kind: Some("".into()),
             ..Default::default()
         };
-        assert_eq!(report_options_filters(&blank, &areas).unwrap(), (vec![], None));
+        assert_eq!(
+            report_options_filters(&blank, &areas).unwrap(),
+            (vec![], None)
+        );
     }
 
     #[test]
@@ -1706,7 +1714,10 @@ mod tests {
             ..Default::default()
         };
         let (area_ids, kind) = report_options_filters(&options, &areas).unwrap();
-        assert_eq!(area_ids, vec!["jp-tokyo".to_string(), "jp-osaka".to_string()]);
+        assert_eq!(
+            area_ids,
+            vec!["jp-tokyo".to_string(), "jp-osaka".to_string()]
+        );
         assert_eq!(kind, Some(LogAccountKind::SBEI));
         let scoped = ActivityLogExportOptions {
             area_ids,

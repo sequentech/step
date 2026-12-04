@@ -4346,6 +4346,8 @@ const dutchTranslation: TranslationType = {
                 document: "Document",
                 pdfOptions: "PDF Opties",
                 reportOptions: "Rapport Opties",
+                activityLogsReportOptionsHint:
+                    "Activiteitenlogboeken: \"country\" bewaart alleen de items van één land (de naam of gebieds-id) en \"account_kind\" alleen die van \"SBEI\", \"OFOV\" of \"VOTER\". Laat ze weg om alle items van het rapport te bewaren.",
                 name: "Naam Sjabloon",
                 alias: "Alias Sjabloon",
                 type: "Type",
