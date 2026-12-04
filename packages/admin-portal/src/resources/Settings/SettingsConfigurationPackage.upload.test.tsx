@@ -157,6 +157,7 @@ jest.mock(
 
 import {SettingsConfigurationPackage} from "./SettingsConfigurationPackage"
 import {record} from "./configurationPackage.fixture"
+import {DEFAULT_IMPORT, importSectionNames} from "./configurationPackage"
 
 const DOCUMENT_ID = "11111111-1111-4111-8111-111111111111"
 const SHA = "ab".repeat(32)
@@ -423,6 +424,13 @@ describe("password-encrypted signed delivery in the real upload drawer", () => {
             const oldPreview = record("previewed")
             if (!oldPreview) throw new Error("Missing successful preview fixture")
             oldPreview.application.packageSha256 = oldSha
+            const matchedPreview = {
+                ...oldPreview,
+                application: {
+                    ...oldPreview.application,
+                    importSections: importSectionNames(DEFAULT_IMPORT),
+                },
+            }
             sessionStorage.setItem(
                 "configurationPackage.active.t1",
                 JSON.stringify({
@@ -431,13 +439,14 @@ describe("password-encrypted signed delivery in the real upload drawer", () => {
                     documentId: oldDocument,
                     actor: "operator",
                     requirements: {sections: ["election-event"], census: "required"},
+                    importSections: DEFAULT_IMPORT,
                     expectedSha: oldSha,
                     encryptedPayloadSha256: oldSha,
                 })
             )
             mockStatus.mockReturnValue({
                 sequent_backend_tasks_execution: [
-                    {id: "task-old", execution_status: "SUCCESS", annotations: oldPreview},
+                    {id: "task-old", execution_status: "SUCCESS", annotations: matchedPreview},
                 ],
             })
             const view = render(<SettingsConfigurationPackage />)

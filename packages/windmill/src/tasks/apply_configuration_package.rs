@@ -28,7 +28,7 @@ use crate::services::import::configuration_package_projects::{
 use crate::services::import::configuration_package_sections::{read_admin_rows, read_group_roles};
 use crate::services::import::configuration_package_selection::Selection;
 use crate::services::import::configuration_package_target::{
-    derived_event_id, ApplyContext, PlatformTarget,
+    derived_event_id, event_chains_problem, ApplyContext, PlatformTarget,
 };
 use crate::services::managed_webauthn_roster::Binding;
 use crate::services::tasks_execution::update_with_annotations;
@@ -279,7 +279,11 @@ fn choose_prior(
 
 /// Only called for a verified package at the current import-chain head, under
 /// both tenant locks. A committed event alone says nothing about completion
-/// of the other sections. A more recent unfinished Apply takes precedence.
+/// of the other sections. A more recent unfinished Apply that submitted
+/// anything takes precedence; one refused or stopped before it submitted
+/// does not. A `Skipped` section counts only where the selection the receipt
+/// was applied under (stored, see [`applied_selection`]) opted out of a
+/// section the package carries.
 fn completed_application(
     rows: &[TasksExecution],
     tenant_id: &str,
@@ -306,6 +310,14 @@ fn completed_application(
         if record.mode == ApplyMode::Preview {
             continue;
         }
+        // A later Apply that was refused, or stopped before it submitted,
+        // settled or began anything, changed nothing: it never hides (or
+        // poisons) an earlier successful receipt. One that submitted
+        // anything, finished or not, does: the tenant may differ from the
+        // receipt since.
+        if record.outcome != Outcome::Applied && record.submitted_nothing() {
+            continue;
+        }
         // A Projects-only supplement that did not finish (refused at apply
         // after its rights, the plugin's state or the source changed, failed
         // or was stopped) applied no section: it never hides the original
@@ -318,6 +330,11 @@ fn completed_application(
             continue;
         }
         let messaging = plan.payloads.contains_key(&Section::MessagingAccounts);
+        // The selector the receipt's sections were applied under: its own,
+        // or for a Projects-only supplement (whose sections are copied from
+        // the application it resumed) that original's, as stored. Never this
+        // request's selection or today's UI defaults.
+        let applied_under = applied_selection(rows, &record, tenant_id);
         // Every section converged: a run that then stopped at its Projects
         // step counts, so that step can be resumed alone (never by
         // submitting or replaying a section).
@@ -350,6 +367,12 @@ fn completed_application(
                 // settled: not carried, opted out then, or converged. A
                 // section this run selects is checked below.
                 section.history.in_flight.is_none()
+                    && (section.status != SectionStatus::Skipped
+                        || explicitly_deselected(
+                            applied_under.as_ref(),
+                            &record.coverage,
+                            section.section,
+                        ))
                     && (plan.payloads.contains_key(&section.section)
                         || matches!(
                             section.status,
@@ -377,6 +400,201 @@ fn completed_application(
         return Ok(complete.then(|| row.id.clone()));
     }
     Ok(None)
+}
+
+/// The selection a record's sections were applied under, as stored: its own
+/// for a whole application; for a Projects-only supplement (which copies the
+/// sections of the application it resumed and records the new request's
+/// selection only to bind its Preview) the stored selection of that
+/// original, followed through earlier supplements. `None` when it cannot be
+/// read from this tenant's rows: nothing is then taken as opted out.
+/// `Some(None)` is an application that did not choose (it imported every
+/// section carried).
+fn applied_selection(
+    rows: &[TasksExecution],
+    record: &ApplicationRecord,
+    tenant_id: &str,
+) -> Option<Option<Selection>> {
+    let mut current = record.clone();
+    // A supplement names a receipt that existed before it: a short chain.
+    for _ in 0..8 {
+        let Some(original) = current.resumed_from.clone() else {
+            return Some(current.selection);
+        };
+        let row = rows
+            .iter()
+            .find(|row| row.id == original && row.tenant_id == tenant_id)?;
+        let earlier = row_record(row).ok().flatten()?;
+        if earlier.mode != ApplyMode::Apply
+            || earlier.tenant_id != record.tenant_id
+            || earlier.package_sha256 != record.package_sha256
+        {
+            return None;
+        }
+        current = earlier;
+    }
+    None
+}
+
+/// A receipt's `Skipped` section is legitimate only when the selection it
+/// was applied under explicitly left out a section the package carries.
+fn explicitly_deselected(
+    applied_under: Option<&Option<Selection>>,
+    coverage: &sequent_core::election_config::package_contract::Coverage,
+    section: Section,
+) -> bool {
+    applied_under
+        .and_then(Option::as_ref)
+        .is_some_and(|selection| !selection.includes(section))
+        && matches!(
+            coverage.sections.get(&section),
+            Some(sequent_core::election_config::package_contract::SectionState::Present { .. })
+        )
+}
+
+/// The election-event import task an unfinished application of this package
+/// on this tenant began, when that application is the work to resume: the
+/// run's own record (a redelivery of the same task) or else the newest
+/// whole Apply that submitted anything (a later run recovering work its
+/// stopped run abandoned; the caller holds the application claim, so that
+/// run is not running). It qualifies only while it never finished: still
+/// in progress, or with its event submission unsettled. Any finished
+/// successful receipt of the package on the tenant means the event import
+/// is settled history and nothing is adopted: a replay stays refused.
+fn unfinished_event_submission(
+    rows: &[TasksExecution],
+    own_task: &str,
+    tenant_id: &str,
+    package_sha256: &str,
+) -> anyhow::Result<Option<String>> {
+    let success = TasksExecutionStatus::SUCCESS.to_string();
+    for row in rows {
+        let Some(annotations) = row.annotations.as_ref() else {
+            continue;
+        };
+        let applied = annotations
+            .pointer("/application/mode")
+            .and_then(|mode| mode.as_str())
+            == Some("apply")
+            && annotations
+                .pointer("/application/outcome")
+                .and_then(|outcome| outcome.as_str())
+                == Some("applied");
+        let reported = annotations
+            .pointer("/previouslyApplied/mode")
+            .and_then(|mode| mode.as_str())
+            == Some("apply");
+        if row.execution_status == success && (applied || reported) {
+            return Ok(None);
+        }
+    }
+    // A Preview's own record is not work to resume: it falls back to the
+    // application it previews.
+    let own = rows
+        .iter()
+        .find(|row| row.id == own_task)
+        .map(row_record)
+        .transpose()?
+        .flatten()
+        .filter(|record| record.mode == ApplyMode::Apply);
+    let candidate = match own {
+        Some(own) => Some(own),
+        None => {
+            let mut newest = None;
+            for row in rows {
+                let Some(record) = row_record(row)? else {
+                    continue;
+                };
+                if record.mode == ApplyMode::Apply && !record.submitted_nothing() {
+                    newest = Some(record);
+                    break;
+                }
+            }
+            newest
+        }
+    };
+    let Some(record) = candidate else {
+        return Ok(None);
+    };
+    if record.format != APPLICATION_FORMAT
+        || record.mode != ApplyMode::Apply
+        || record.tenant_id != tenant_id
+        || record.package_sha256 != package_sha256
+        || record.resumed_from.is_some()
+    {
+        return Ok(None);
+    }
+    let Some(event) = record
+        .sections
+        .iter()
+        .find(|section| section.section == Section::ElectionEvent)
+    else {
+        return Ok(None);
+    };
+    if record.outcome != Outcome::Running && event.history.in_flight.is_none() {
+        return Ok(None);
+    }
+    Ok(event.history.in_flight.clone().or_else(|| {
+        event
+            .history
+            .submissions
+            .last()
+            .and_then(|s| s.task_id.clone())
+    }))
+}
+
+/// Durable proof, read under the application claim and the tenant's import
+/// lock, that this package's official and companion events were committed by
+/// the same unfinished application this run resumes (a redelivery killed
+/// after the event import committed, or abandoned work recovered later): its
+/// record names the event import task it began, that task is this tenant's
+/// election-event import, and every chain the verified manifest's event
+/// members were recorded on ends exactly at this package's revision, digest
+/// and derived event, all of which exist. Then the run may converge that
+/// application's sections by re-preview; nothing is submitted again for an
+/// event whose preview has converged, and nothing is taken as succeeded.
+async fn committed_by_unfinished_application(
+    tx: &deadpool_postgres::Transaction<'_>,
+    target: &PlatformTarget,
+    plan: &PackagePlan,
+    own_task: &str,
+    event: &str,
+) -> anyhow::Result<bool> {
+    let ctx = &target.context;
+    let Some(verified) = ctx.verified.as_deref() else {
+        return Ok(false);
+    };
+    if event != derived_event_id(&ctx.tenant_id, &plan.package_sha256)
+        || !plan.payloads.contains_key(&Section::ElectionEvent)
+    {
+        return Ok(false);
+    }
+    let rows = get_tasks_by_annotation(
+        tx,
+        &ctx.tenant_id,
+        &ETasksExecution::APPLY_CONFIGURATION_PACKAGE.to_string(),
+        PACKAGE_SHA256_KEY,
+        &plan.package_sha256,
+    )
+    .await?;
+    let Some(event_task) =
+        unfinished_event_submission(&rows, own_task, &ctx.tenant_id, &plan.package_sha256)?
+    else {
+        return Ok(false);
+    };
+    let Ok(task) = get_task_by_id_with_transaction(tx, &ctx.tenant_id, &event_task).await else {
+        return Ok(false);
+    };
+    if task.tenant_id != ctx.tenant_id
+        || task.task_type != ETasksExecution::IMPORT_ELECTION_EVENT.to_string()
+    {
+        return Ok(false);
+    }
+    Ok(
+        event_chains_problem(tx, &ctx.tenant_id, &plan.package_sha256, verified)
+            .await?
+            .is_none(),
+    )
 }
 
 fn historical_outcome(mode: ApplyMode, format: ManifestFormat, browser_signed: bool) -> Outcome {
@@ -799,6 +1017,19 @@ async fn fail_delivery(
     ).await?)
 }
 
+/// The signed administrator roster the verified package carries, read from
+/// the plan of everything it carries (before the operator's selection), so
+/// demo verifiers are admitted against the authenticated roster even when
+/// Administrators are not imported.
+fn carried_admin_roster(carried: &PackagePlan) -> anyhow::Result<&[u8]> {
+    carried
+        .payloads
+        .get(&Section::AdminAccounts)
+        .and_then(|files| files.first())
+        .map(|file| file.bytes.as_slice())
+        .ok_or_else(|| anyhow!("signed demo verifiers require the signed administrator roster"))
+}
+
 /// A staged document ID is not a password-handling channel. Detect the actual
 /// transfer bytes (not a caller filename) before ZIP parsing for both modes.
 fn require_unwrapped_package(bytes: &[u8]) -> anyhow::Result<()> {
@@ -973,22 +1204,20 @@ async fn execute(
         body.event_import.privileges,
     )?
     .map(std::sync::Arc::new);
-    // Unselected sections leave the plan here, before anything (trustee
-    // names, messaging, demo verifiers) is derived from it.
-    let plan = select(
-        plan_members(&members, package_sha256.clone(), &body.requirements)?,
-        body.selection.as_ref(),
-    );
+    let carried = plan_members(&members, package_sha256.clone(), &body.requirements)?;
+    // Signed demo verifiers are checked against the signed, authenticated
+    // administrator roster the package carries, whether or not the operator
+    // imports Administrators: deselecting that section skips its mutation,
+    // never this admission check.
     if let Some(admitted) = &demo_login {
-        let roster = plan
-            .payloads
-            .get(&Section::AdminAccounts)
-            .and_then(|files| files.first())
-            .ok_or_else(|| {
-                anyhow!("signed demo verifiers require the signed administrator roster")
-            })?;
-        admitted.verify_roster(&read_admin_rows(&roster.bytes)?)?;
+        admitted.verify_roster(&read_admin_rows(carried_admin_roster(&carried)?)?)?;
     }
+    // Unselected sections leave the plan here, before anything (trustee
+    // names, messaging) is derived from it.
+    let plan = select(carried, body.selection.as_ref());
+    // Seeding demo logins is part of applying Administrators alone: a run
+    // that skips them keeps no verifier to write with.
+    let demo_login = demo_login.filter(|_| plan.payloads.contains_key(&Section::AdminAccounts));
     let portable_accounts = plan.payloads.get(&Section::MessagingAccounts).map(|files| {
         if verified.as_ref().is_none_or(|package| {
             package.manifest.content.ballot_design_digest_algorithm
@@ -1078,20 +1307,39 @@ async fn execute(
         },
     };
     let mut resume = None;
-    if let Some(event) = imported_event {
+    if let Some(event) = &imported_event {
         match report_completed_application(
             &transaction,
             &target,
             &plan,
             &task_execution,
-            &event,
+            event,
             body.mode,
         )
         .await?
         {
             Some(Completed::Historical(outcome)) => return Ok(outcome),
             Some(Completed::Resume { task, record }) => resume = Some((task, record)),
-            None => {}
+            None => {
+                // Not a finished receipt. If the event was committed by
+                // this same unfinished application (killed after the event
+                // import, or after Projects, before its receipt), its own
+                // run converges by re-preview instead of being refused as
+                // a replay; otherwise the replay refusal stands.
+                if committed_by_unfinished_application(
+                    &transaction,
+                    &target,
+                    &plan,
+                    &task_execution.id,
+                    event,
+                )
+                .await?
+                {
+                    target
+                        .event_imported_by_this_run
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
         }
     }
     let mut confirmed_messaging = None;
@@ -1346,6 +1594,39 @@ mod tests {
         let unlocked = decrypt_signed_delivery(&wire, "synthetic test passphrase").unwrap();
         assert_eq!(unlocked, inner);
         require_unwrapped_package(&unlocked).unwrap(); // normal admission performs the signature check
+    }
+
+    #[test]
+    fn demo_verifiers_see_the_signed_roster_even_when_administrators_are_not_imported() {
+        use sequent_core::election_config::archive::{zip, Artifact, ADMIN_PORTAL_MEMBER};
+        let roster = b"username,group\nada,admins\n".to_vec();
+        let portal = zip(&[
+            Artifact {
+                name: sequent_core::election_config::package_contract::ADMIN_USERS_MEMBER.into(),
+                bytes: roster.clone(),
+            },
+            Artifact {
+                name: "trustees_public.json".into(),
+                bytes: b"[]".to_vec(),
+            },
+        ])
+        .unwrap();
+        let members = [Artifact {
+            name: ADMIN_PORTAL_MEMBER.into(),
+            bytes: portal,
+        }];
+        let carried = plan_members(&members, "p".into(), &Requirements::default()).unwrap();
+        let selection = Selection::parse(&["trustees"]).unwrap();
+        let imported = select(carried.clone(), Some(&selection));
+        // Not imported: the mutation leaves the plan...
+        assert!(!imported.payloads.contains_key(&Section::AdminAccounts));
+        assert!(carried_admin_roster(&imported).is_err());
+        // ...while admission still reads the exact signed roster bytes.
+        assert_eq!(carried_admin_roster(&carried).unwrap(), roster.as_slice());
+        // A package without a roster still refuses signed verifiers.
+        let mut without = carried.clone();
+        without.payloads.remove(&Section::AdminAccounts);
+        assert!(carried_admin_roster(&without).is_err());
     }
 
     fn row(id: &str, record: Option<&ApplicationRecord>) -> TasksExecution {
@@ -1924,12 +2205,21 @@ mod tests {
     fn a_selected_receipt_resumes_at_projects_without_replaying_a_section() {
         use crate::services::import::configuration_package_apply::{SectionHistory, SectionRecord};
         use crate::services::import::configuration_package_projects::ProjectsStatus;
-        let (mut stopped, plan, event) = converged_with_projects(
+        let (mut stopped, mut plan, event) = converged_with_projects(
             Outcome::Failed,
             ProjectsStatus::Failed {
                 error: "rolled back".into(),
             },
         );
+        // The package carries Trustees.
+        let carried = sequent_core::election_config::package_contract::SectionState::Present {
+            members: vec!["trustees_public.json".into()],
+        };
+        stopped
+            .coverage
+            .sections
+            .insert(Section::Trustees, carried.clone());
+        plan.coverage.sections.insert(Section::Trustees, carried);
         // The original opted out of the Trustees it carried and applied its
         // templates; Projects then failed.
         stopped.selection =
@@ -1964,6 +2254,19 @@ mod tests {
                 .as_deref(),
             Some("original")
         );
+        // `Skipped` is proof of an explicit opt-out only under the selector
+        // the receipt stored: one that did not choose (or chose Trustees)
+        // never skipped them, whatever this request selects now.
+        for selector in [None, Some(Selection::all())] {
+            let mut inconsistent = stopped.clone();
+            inconsistent.selection = selector;
+            let mut inconsistent_row = row("original", Some(&inconsistent));
+            inconsistent_row.execution_status = "FAILED".into();
+            assert_eq!(
+                completed_application(&[inconsistent_row], "t", &plan, None, &event).unwrap(),
+                None
+            );
+        }
         // Selecting a section the receipt skipped is new work, not a receipt.
         let mut wider = plan.clone();
         wider.payloads.insert(Section::Trustees, vec![]);
@@ -2366,34 +2669,422 @@ mod tests {
         }
     }
 
+    /// A whole Apply of a package carrying Trustees and an event, with each
+    /// section in `statuses` (Trustees first, then the event).
+    fn with_sections(
+        outcome: Outcome,
+        selection: Option<Selection>,
+        trustees: SectionStatus,
+        event: SectionStatus,
+        event_history: crate::services::import::configuration_package_apply::SectionHistory,
+    ) -> ApplicationRecord {
+        use crate::services::import::configuration_package_apply::{SectionHistory, SectionRecord};
+        let mut record = record(outcome);
+        record.selection = selection;
+        record.coverage.sections.insert(
+            Section::Trustees,
+            sequent_core::election_config::package_contract::SectionState::Present {
+                members: vec!["trustees_public.json".into()],
+            },
+        );
+        let applied = matches!(trustees, SectionStatus::Applied { .. });
+        record.sections.push(SectionRecord {
+            section: Section::Trustees,
+            members: vec![],
+            status: trustees,
+            history: SectionHistory {
+                applied,
+                ..Default::default()
+            },
+        });
+        record.sections.push(SectionRecord {
+            section: Section::ElectionEvent,
+            members: vec![],
+            status: event,
+            history: event_history,
+        });
+        record
+    }
+
+    fn applied_status() -> SectionStatus {
+        SectionStatus::Applied {
+            submission: None,
+            reconciled: false,
+        }
+    }
+
+    fn event_submitted(
+        in_flight: bool,
+    ) -> crate::services::import::configuration_package_apply::SectionHistory {
+        crate::services::import::configuration_package_apply::SectionHistory {
+            submissions: vec![
+                crate::services::import::configuration_package_apply::SectionSubmission {
+                    task_id: Some("event-import".into()),
+                    detail: json!({}),
+                },
+            ],
+            in_flight: in_flight.then(|| "event-import".to_owned()),
+            applied: !in_flight,
+        }
+    }
+
+    fn event_only_plan(record: &ApplicationRecord) -> (PackagePlan, String) {
+        let plan = PackagePlan {
+            package_sha256: record.package_sha256.clone(),
+            requirements: Requirements::default(),
+            coverage: record.coverage.clone(),
+            payloads: BTreeMap::from([(Section::ElectionEvent, vec![])]),
+        };
+        let event = derived_event_id("t", &plan.package_sha256);
+        (plan, event)
+    }
+
+    fn without_trustees() -> Selection {
+        Selection::parse(&[
+            "tenant-configuration",
+            "tenant-settings",
+            "role-permissions",
+            "admin-accounts",
+            "message-templates",
+            "messaging-accounts",
+            "election-event",
+            "census",
+        ])
+        .unwrap()
+    }
+
     #[test]
-    fn the_projects_write_rechecks_the_exact_source_and_its_events_under_the_lock() {
-        use crate::services::import::configuration_package_target::projects_source_drift;
+    fn a_legacy_all_sections_receipt_takes_a_default_projects_supplement_without_replaying() {
+        // Applied before selections existed: every section, Trustees too.
+        let mut legacy = with_sections(
+            Outcome::Applied,
+            None,
+            applied_status(),
+            applied_status(),
+            event_submitted(false),
+        );
+        legacy.projects = None;
+        let original = row("original", Some(&legacy));
+        // Today's default request leaves Trustees out: they leave the plan,
+        // and the legacy receipt is still the proof, so the event is never
+        // submitted again and only Projects are resumed.
+        let (plan, event) = event_only_plan(&legacy);
+        assert_eq!(
+            completed_application(std::slice::from_ref(&original), "t", &plan, None, &event)
+                .unwrap()
+                .as_deref(),
+            Some("original")
+        );
+        // The supplement copies the legacy sections and stores the request's
+        // selection for its Preview binding; its sections were applied under
+        // the legacy selector, which is what a later reader judges.
+        let mut supplement = legacy.clone();
+        supplement.selection = Some(without_trustees());
+        supplement.resumed_from = Some("original".into());
+        supplement.projects = Some(ProjectsRecord {
+            choice: ProjectsChoice::Import,
+            status: ProjectsStatus::NoSchedule {
+                reason: "none".into(),
+            },
+            history: ProjectsHistory::default(),
+            timezone: None,
+            operator: Some("ada".into()),
+        });
+        let rows = [row("supplement", Some(&supplement)), original.clone()];
+        assert_eq!(applied_selection(&rows, &supplement, "t"), Some(None));
+        assert_eq!(
+            completed_application(&rows, "t", &plan, None, &event)
+                .unwrap()
+                .as_deref(),
+            Some("supplement")
+        );
+    }
+
+    #[test]
+    fn an_old_receipt_that_skipped_present_trustees_is_judged_by_its_own_selector() {
+        let skipped = with_sections(
+            Outcome::Applied,
+            Some(without_trustees()),
+            SectionStatus::Skipped,
+            applied_status(),
+            event_submitted(false),
+        );
+        let original = row("original", Some(&skipped));
+        let (plan, event) = event_only_plan(&skipped);
+        assert_eq!(
+            completed_application(std::slice::from_ref(&original), "t", &plan, None, &event)
+                .unwrap()
+                .as_deref(),
+            Some("original")
+        );
+        // A finished supplement of it, whose request happened to select
+        // Trustees for its Preview binding, is judged by the original's
+        // stored selector, not its own...
+        let mut supplement = skipped.clone();
+        supplement.selection = Some(Selection::all());
+        supplement.resumed_from = Some("original".into());
+        let rows = [row("supplement", Some(&supplement)), original];
+        assert_eq!(
+            applied_selection(&rows, &supplement, "t"),
+            Some(Some(without_trustees()))
+        );
+        assert_eq!(
+            completed_application(&rows, "t", &plan, None, &event)
+                .unwrap()
+                .as_deref(),
+            Some("supplement")
+        );
+        // ...and without that original on record the opt-out is unproven.
+        assert_eq!(
+            completed_application(&rows[..1], "t", &plan, None, &event).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn refused_or_pending_attempts_never_poison_the_original_receipt() {
+        let original = with_sections(
+            Outcome::Applied,
+            None,
+            applied_status(),
+            applied_status(),
+            event_submitted(false),
+        );
+        let (plan, event) = event_only_plan(&original);
+        let original_row = row("original", Some(&original));
+        let preview = || SectionStatus::Previewed {
+            preview: crate::services::import::configuration_package_apply::SectionPreview {
+                needs_apply: true,
+                changes: json!([]),
+                blockers: vec![],
+            },
+        };
+        // Refused at its Preview phase, or stopped before submitting: newer,
+        // carrying the original's history, and still no reason to doubt it.
+        let mut refused = with_sections(
+            Outcome::Refused,
+            Some(without_trustees()),
+            SectionStatus::Skipped,
+            SectionStatus::Blocked {
+                preview: match preview() {
+                    SectionStatus::Previewed { preview } => preview,
+                    _ => unreachable!(),
+                },
+            },
+            event_submitted(false),
+        );
+        refused.mode = ApplyMode::Apply;
+        let mut refused_row = row("refused", Some(&refused));
+        refused_row.execution_status = "FAILED".into();
+        let pending = with_sections(
+            Outcome::Running,
+            None,
+            SectionStatus::Pending,
+            preview(),
+            event_submitted(false),
+        );
+        let mut pending_row = row("pending", Some(&pending));
+        pending_row.execution_status = "IN_PROGRESS".into();
+        assert!(refused.submitted_nothing() && pending.submitted_nothing());
+        let rows = [pending_row, refused_row, original_row.clone()];
+        assert_eq!(
+            completed_application(&rows, "t", &plan, None, &event)
+                .unwrap()
+                .as_deref(),
+            Some("original")
+        );
+        // A later attempt that submitted anything does hide it: the tenant
+        // may differ from the receipt now.
+        let submitting = with_sections(
+            Outcome::Running,
+            None,
+            SectionStatus::Submitting {
+                task_id: Some("trustees".into()),
+            },
+            preview(),
+            event_submitted(false),
+        );
+        assert!(!submitting.submitted_nothing());
+        assert_eq!(
+            completed_application(
+                &[row("submitting", Some(&submitting)), original_row],
+                "t",
+                &plan,
+                None,
+                &event
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn only_an_unfinished_application_that_began_the_event_import_is_resumed_past_it() {
+        let running = |history| {
+            with_sections(
+                Outcome::Running,
+                None,
+                applied_status(),
+                SectionStatus::Submitting {
+                    task_id: Some("event-import".into()),
+                },
+                history,
+            )
+        };
+        let in_progress = |id: &str, record: &ApplicationRecord| {
+            let mut row = row(id, Some(record));
+            row.execution_status = "IN_PROGRESS".into();
+            row
+        };
+        let find = |rows: &[TasksExecution], own: &str| {
+            unfinished_event_submission(rows, own, "t", "p").unwrap()
+        };
+        // Killed after the event import committed: the same task redelivered.
+        let killed = running(event_submitted(true));
+        let rows = [in_progress("own", &killed)];
+        assert_eq!(find(&rows, "own").as_deref(), Some("event-import"));
+        // Killed after the event section was recorded applied, before the
+        // Projects step or the final receipt.
+        let mut after_event = running(event_submitted(false));
+        after_event.sections[1].status = applied_status();
+        assert_eq!(
+            find(&[in_progress("own", &after_event)], "own").as_deref(),
+            Some("event-import")
+        );
+        // Abandoned, then recovered by a later Preview and Apply: a newer
+        // Preview record (carrying the history) or a refused attempt does
+        // not hide the abandoned work.
+        let mut preview = killed.clone();
+        preview.mode = ApplyMode::Preview;
+        preview.outcome = Outcome::Previewed;
+        let rows = [
+            row("preview", Some(&preview)),
+            in_progress("abandoned", &killed),
+        ];
+        assert_eq!(find(&rows, "new-task").as_deref(), Some("event-import"));
+        assert_eq!(find(&rows, "preview").as_deref(), Some("event-import"));
+        // Never once a receipt finished, nor for an application that ended
+        // with its event settled, nor a supplement, nor another package.
+        let mut finished = after_event.clone();
+        finished.outcome = Outcome::Applied;
+        let rows = [
+            row("done", Some(&finished)),
+            in_progress("abandoned", &killed),
+        ];
+        assert_eq!(find(&rows, "new-task"), None);
+        let mut reported = row("report", None);
+        reported.annotations = Some(historical_annotations("p", "done", "e", ApplyMode::Apply));
+        assert_eq!(
+            find(&[reported, in_progress("abandoned", &killed)], "new-task"),
+            None
+        );
+        let mut ended = after_event.clone();
+        ended.outcome = Outcome::Failed;
+        let mut ended_row = row("ended", Some(&ended));
+        ended_row.execution_status = "FAILED".into();
+        assert_eq!(find(&[ended_row], "new-task"), None);
+        let mut supplement = after_event.clone();
+        supplement.resumed_from = Some("done".into());
+        assert_eq!(find(&[in_progress("own", &supplement)], "own"), None);
+        assert_eq!(
+            unfinished_event_submission(&[in_progress("own", &killed)], "own", "t", "other")
+                .unwrap(),
+            None
+        );
+        // A run killed before it began the event import has nothing to adopt.
+        let mut early = running(Default::default());
+        early.sections[1].status = SectionStatus::Pending;
+        assert_eq!(find(&[in_progress("own", &early)], "own"), None);
+    }
+
+    #[test]
+    fn the_projects_write_rechecks_the_exact_source_and_every_chain_under_the_lock() {
+        use crate::services::import::configuration_package_target::{
+            derived_companion_event_id, projects_source_drift, ChainHead,
+        };
+        use sequent_core::election_config::companion::CompanionRole;
         use sequent_core::election_config::package_verify::LastImport;
         let manifest = "ab".repeat(32);
-        let event = derived_event_id("t", "pkg");
-        let head = LastImport {
-            revision: 7,
-            manifest_sha256: manifest.clone(),
+        let official = derived_event_id("t", "pkg");
+        let rehearsal = derived_companion_event_id("t", "pkg", CompanionRole::Rehearsal);
+        let at = |revision: u64, digest: &str, event: &str| {
+            Some((
+                LastImport {
+                    revision,
+                    manifest_sha256: digest.to_owned(),
+                },
+                event.to_owned(),
+            ))
         };
-        let ok = |readmitted: Option<&str>, head: Option<(&LastImport, &str)>, found: usize| {
-            projects_source_drift("t", "pkg", &manifest, 7, readmitted, head, 2, found)
+        let chains = |official_head, companion_head| {
+            vec![
+                ChainHead {
+                    expected_event_id: official.clone(),
+                    head: official_head,
+                },
+                ChainHead {
+                    expected_event_id: rehearsal.clone(),
+                    head: companion_head,
+                },
+            ]
         };
-        assert_eq!(ok(Some(&manifest), Some((&head, &event)), 2), None);
+        let exact = chains(at(7, &manifest, &official), at(7, &manifest, &rehearsal));
+        let drift = |readmitted: Option<&str>, chains: &[ChainHead], found: usize| {
+            projects_source_drift(&manifest, 7, readmitted, chains, found)
+        };
+        assert_eq!(drift(Some(&manifest), &exact, 2), None);
         // Trust changed (no longer verifies) or other bytes.
-        assert!(ok(None, Some((&head, &event)), 2).is_some());
-        assert!(ok(Some(&"cd".repeat(32)), Some((&head, &event)), 2).is_some());
-        // A newer import committed meanwhile, or the chain row is gone.
-        let newer = LastImport {
-            revision: 8,
-            manifest_sha256: "ef".repeat(32),
-        };
-        assert!(ok(Some(&manifest), Some((&newer, &event)), 2).is_some());
-        assert!(ok(Some(&manifest), None, 2).is_some());
-        // The chain row names another event: history is not proof.
-        assert!(ok(Some(&manifest), Some((&head, "another-event")), 2).is_some());
-        // An official or companion election was deleted.
-        assert!(ok(Some(&manifest), Some((&head, &event)), 1).is_some());
+        assert!(drift(None, &exact, 2).is_some());
+        assert!(drift(Some(&"cd".repeat(32)), &exact, 2).is_some());
+        // A newer import of the configuration committed meanwhile, or its
+        // chain row is gone.
+        let newer = "ef".repeat(32);
+        assert!(drift(
+            Some(&manifest),
+            &chains(at(8, &newer, &official), at(7, &manifest, &rehearsal)),
+            2
+        )
+        .is_some());
+        assert!(drift(
+            Some(&manifest),
+            &chains(None, at(7, &manifest, &rehearsal)),
+            2
+        )
+        .is_some());
+        // A newer companion-only revision: the official head is unchanged,
+        // and still the plan's source is not current.
+        assert!(drift(
+            Some(&manifest),
+            &chains(at(7, &manifest, &official), at(8, &newer, &rehearsal)),
+            2
+        )
+        .is_some());
+        assert!(drift(
+            Some(&manifest),
+            &chains(at(7, &manifest, &official), None),
+            2
+        )
+        .is_some());
+        // A chain row names another event (even the official one for the
+        // companion's chain): history is not proof.
+        assert!(drift(
+            Some(&manifest),
+            &chains(at(7, &manifest, &official), at(7, &manifest, &official)),
+            2
+        )
+        .is_some());
+        assert!(drift(
+            Some(&manifest),
+            &chains(
+                at(7, &manifest, "another-event"),
+                at(7, &manifest, &rehearsal)
+            ),
+            2
+        )
+        .is_some());
+        // An official or companion election was deleted; no chain at all.
+        assert!(drift(Some(&manifest), &exact, 1).is_some());
+        assert!(drift(Some(&manifest), &[], 0).is_some());
     }
 
     #[test]

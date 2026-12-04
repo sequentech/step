@@ -20,7 +20,7 @@
 //! wizard's review shows.
 
 use super::configuration_package_projects::{
-    ProjectsApplied, ProjectsChoice, ProjectsRecord, ProjectsRequest, ProjectsStatus,
+    ProjectsChoice, ProjectsRecord, ProjectsRequest, ProjectsStatus,
 };
 pub use super::configuration_package_selection::Selection;
 use anyhow::{anyhow, Result};
@@ -142,37 +142,13 @@ fn intentionally_skipped(
         )
 }
 
-/// What a selection forbids a selected section to do: administrators that
-/// would be assigned a trustee while Trustees is not imported. Skipping
-/// Trustees never grants or updates a trustee account, even for a trustee
-/// the tenant already has.
-fn selection_blockers(
-    section: Section,
-    files: &[Artifact],
-    selection: Option<&Selection>,
-) -> Result<Vec<String>> {
-    if section != Section::AdminAccounts
-        || selection.is_none_or(|selection| selection.includes(Section::Trustees))
-    {
-        return Ok(vec![]);
-    }
-    let mut blockers = vec![];
-    for file in files {
-        for row in super::configuration_package_sections::read_admin_rows(&file.bytes)? {
-            if row
-                .fields
-                .get("trustee")
-                .is_some_and(|value| !value.is_empty())
-            {
-                blockers.push(format!(
-                    "administrator '{}' is assigned a trustee, but Trustees is not selected for import; select Trustees or clear Administrators",
-                    row.username
-                ));
-            }
-        }
-    }
-    Ok(blockers)
-}
+// Skipping Trustees never imports, registers or replaces a trustee or its
+// keys: the deselected member leaves the plan in `select`, before any name is
+// derived from it. A selected administrator roster's trustee links are not
+// refused here wholesale; the target checks each against the tenant's live
+// registered trustees (`admin_trustee_authority`, `admin_detail_problems`),
+// with the same scoped-permission and immutable-link checks as without a
+// selection.
 
 /// The verified receiver removes the one canonical verifier document before
 /// planning. Elsewhere, do not silently ignore a verifier document or allow
@@ -543,6 +519,35 @@ impl ApplicationRecord {
             })
     }
 
+    /// Whether this run (not an earlier one whose history it carries)
+    /// submitted, settled or began nothing: every section stopped at or
+    /// before its preview and no Projects write began. A refused, previewed
+    /// or pending attempt; never proof of anything about the tenant, and
+    /// never a reason to doubt an earlier receipt.
+    pub fn submitted_nothing(&self) -> bool {
+        self.sections.iter().all(|section| {
+            matches!(
+                section.status,
+                SectionStatus::Pending
+                    | SectionStatus::NotIncluded
+                    | SectionStatus::Skipped
+                    | SectionStatus::Missing
+                    | SectionStatus::Previewed { .. }
+                    | SectionStatus::Blocked { .. }
+                    | SectionStatus::Unchanged { .. }
+                    | SectionStatus::Unknown { task_id: None, .. }
+            )
+        }) && !(self.mode == ApplyMode::Apply
+            && self.projects.as_ref().is_some_and(|projects| {
+                matches!(
+                    projects.status,
+                    ProjectsStatus::Applied { .. }
+                        | ProjectsStatus::Failed { .. }
+                        | ProjectsStatus::Unknown { .. }
+                ) || (self.outcome == Outcome::Running && projects.history.in_flight)
+            }))
+    }
+
     /// Whether the run chose Projects and left them unsettled.
     pub fn projects_pending(&self) -> bool {
         self.projects.as_ref().is_some_and(ProjectsRecord::pending)
@@ -636,9 +641,12 @@ async fn apply_projects_into(
     }
     store.hold().await?;
     // A write an earlier run began and never settled (it was killed before
-    // or after its Projects commit): this run's re-preview inside the write
-    // says which, so a project already planning exactly this package is
-    // that run's import, not an unrelated "unchanged".
+    // or after its Projects commit). This run's write settles it: a project
+    // already planning exactly this package is reported as it is, unchanged
+    // and already present. It is not claimed as this application's import:
+    // the marker says only that a write began, and a standalone schedule
+    // import of the same package may have committed in between, so who
+    // wrote it is not known. Nothing is written or cleaned up twice.
     let resumed_in_flight = record
         .projects
         .as_ref()
@@ -654,15 +662,6 @@ async fn apply_projects_into(
     store.hold().await?;
     let carries_event = plan.payloads.contains_key(&Section::ElectionEvent);
     let status = match target.apply_projects(carries_event).await {
-        Ok(ProjectsStatus::Unchanged { preview }) if resumed_in_flight => ProjectsStatus::Applied {
-            result: ProjectsApplied {
-                project_id: preview.project_id,
-                enabled_plugin: false,
-                source: preview.source,
-                counts: preview.counts,
-                reconciled: true,
-            },
-        },
         Ok(status) => status,
         Err(error) => ProjectsStatus::Unknown {
             error: format!("{error:#}"),
@@ -933,12 +932,7 @@ pub async fn run(
             );
             continue;
         };
-        let held_back = selection_blockers(section, files, target.selection())
-            .unwrap_or_else(|error| vec![format!("{error:#}")]);
-        match target.preview(section, files).await.map(|mut preview| {
-            preview.blockers.extend(held_back);
-            preview
-        }) {
+        match target.preview(section, files).await {
             Ok(preview) if !preview.blockers.is_empty() => {
                 refused = true;
                 record.set(section, SectionStatus::Blocked { preview });
