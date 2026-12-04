@@ -97,17 +97,24 @@ public final class ConsentPlacement {
    * @param configMap the authenticator's configuration
    */
   static Optional<String> forPage(FormContext context, Map<String, String> configMap) {
-    return applies(context, configMap)
+    return expresslyOptedIn(context, configMap) && termsAvailability(context) == Terms.ABSENT
         ? approvedForPage(context).flatMap(ConsentPlacement::toJson)
         : Optional.empty();
   }
 
   /** An explicitly opted-in registration cannot proceed without its replacement disclosure. */
   static boolean missingRequiredNotice(FormContext context, Map<String, String> configMap) {
-    return applies(context, configMap) && approvedForPage(context).isEmpty();
+    if (!expresslyOptedIn(context, configMap)) {
+      return false;
+    }
+    return switch (termsAvailability(context)) {
+      case PRESENT -> false;
+      case ABSENT -> approvedForPage(context).isEmpty();
+      case UNKNOWN -> true;
+    };
   }
 
-  private static boolean applies(FormContext context, Map<String, String> configMap) {
+  private static boolean expresslyOptedIn(FormContext context, Map<String, String> configMap) {
     return Placement.BEFORE_SUBMIT
             .name()
             .equals(configMap.get(DeferredRegistrationUserCreation.MESSAGING_CONSENT_PLACEMENT))
@@ -116,8 +123,7 @@ public final class ConsentPlacement {
             .equals(configMap.get(DeferredRegistrationUserCreation.FORM_MODE))
         && DeferredRegistrationUserCreation.formChannelChoice(configMap)
             == EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS
-        && EnrollmentDocumentPolicy.isRegistrationRoute(context.getUriInfo())
-        && !termsMayBeOnForm(context);
+        && EnrollmentDocumentPolicy.isRegistrationRoute(context.getUriInfo());
   }
 
   private static Optional<Approved> approvedForPage(FormContext context) {
@@ -173,13 +179,20 @@ public final class ConsentPlacement {
    * Whether the form may carry terms of service: Keycloak's terms acceptance in the same form flow
    * (unless disabled) or a termsOfService profile field. Those terms stay as they are, checked by
    * the server, and the consent stays beside the channel choice so the form never shows two
-   * competing statements before its submit button. When it can't tell, it assumes they are there.
+   * competing statements before its submit button. When it cannot tell, an explicitly opted-in form
+   * must fail closed.
    */
-  static boolean termsMayBeOnForm(FormContext context) {
+  private enum Terms {
+    PRESENT,
+    ABSENT,
+    UNKNOWN
+  }
+
+  private static Terms termsAvailability(FormContext context) {
     RealmModel realm = context.getRealm();
     AuthenticationExecutionModel execution = context.getExecution();
     if (realm == null || execution == null || execution.getParentFlow() == null) {
-      return true;
+      return Terms.UNKNOWN;
     }
     boolean termsAction =
         realm
@@ -190,17 +203,22 @@ public final class ConsentPlacement {
                         && step.getRequirement()
                             != AuthenticationExecutionModel.Requirement.DISABLED);
     if (termsAction) {
-      return true;
+      return Terms.PRESENT;
     }
     UserProfileProvider profiles =
         context.getSession() == null
             ? null
             : context.getSession().getProvider(UserProfileProvider.class);
     var profileConfig = profiles == null ? null : profiles.getConfiguration();
-    return profileConfig == null
-        || profileConfig.getAttributes() == null
-        || profileConfig.getAttributes().stream()
-            .anyMatch(field -> field == null || TERMS_PROFILE_ATTRIBUTE.equals(field.getName()));
+    if (profileConfig == null || profileConfig.getAttributes() == null) {
+      return Terms.UNKNOWN;
+    }
+    var fields = profileConfig.getAttributes();
+    if (fields.stream()
+        .anyMatch(field -> field != null && TERMS_PROFILE_ATTRIBUTE.equals(field.getName()))) {
+      return Terms.PRESENT;
+    }
+    return fields.stream().anyMatch(field -> field == null) ? Terms.UNKNOWN : Terms.ABSENT;
   }
 
   /**

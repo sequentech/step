@@ -277,6 +277,17 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     MultivaluedMap<String, String> formData = context.getHttpRequest().getDecodedFormParameters();
     context.getEvent().detail(Details.REGISTER_METHOD, "form");
 
+    // Before any success path, including the existing already-verified roster shortcut.
+    if (ConsentPlacement.missingRequiredNotice(context, configMap)) {
+      context.error(Errors.INVALID_REGISTRATION);
+      reportValidationError(
+          context,
+          formData,
+          List.of(new FormMessage(FormMessage.GLOBAL, Messages.UNEXPECTED_ERROR_HANDLING_REQUEST)),
+          structuredCredentialLogin);
+      return;
+    }
+
     if (rejectModifiedLoginHints(context, configMap, formData)) {
       return;
     }
@@ -482,9 +493,6 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     }
 
     if (!loginMode && asksForChannel(configMap)) {
-      if (ConsentPlacement.missingRequiredNotice(context, configMap)) {
-        errors.add(new FormMessage(FormMessage.GLOBAL, Messages.UNEXPECTED_ERROR_HANDLING_REQUEST));
-      }
       errors.addAll(
           EnrollmentChannels.validate(
               offeredChannels(context, configMap, formData),

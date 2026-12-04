@@ -221,8 +221,9 @@ class ConsentPlacementTest {
   void indeterminateProfileCannotOptIn() {
     Page page = new Page();
     page.profile.setAttributes(null);
-    assertTrue(ConsentPlacement.termsMayBeOnForm(page.context));
     assertTrue(page.placement(optedIn()).isEmpty());
+    assertTrue(ConsentPlacement.missingRequiredNotice(page.context, optedIn()));
+    assertFalse(ConsentPlacement.missingRequiredNotice(page.context, Map.of()));
   }
 
   @Test
