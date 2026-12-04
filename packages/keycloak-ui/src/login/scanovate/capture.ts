@@ -62,6 +62,9 @@ export type CaptureEvent =
     | {type: "error"; code: number | null}
     | {type: "problem"; problem: CaptureProblem}
     | {type: "tryAgain"}
+    // Keycloak already has a failed face check: straight to its verdict, without
+    // the photo holding the document, which could not change it.
+    | {type: "faceFailed"}
 
 export function initialCaptureState(holding = false): CaptureState {
     return {stage: CaptureStage.Document, problem: null, attempt: 0, holding}
@@ -93,6 +96,9 @@ export function captureReducer(state: CaptureState, event: CaptureEvent): Captur
         case "tryAgain":
             if (state.problem === null) return state
             return {...state, problem: null, attempt: state.attempt + 1}
+        case "faceFailed":
+            if (state.problem !== null || state.stage !== CaptureStage.Face) return state
+            return {...state, stage: CaptureStage.Checking}
     }
 }
 
@@ -123,4 +129,55 @@ export function acceptsMessage(
     } catch {
         return false
     }
+}
+
+// What Keycloak says of the face check: whether it passed, or null when it
+// can't tell yet (or can't be asked), and the page goes on as before.
+export type FaceVerdict = boolean | null
+
+export type VerdictFetch = (
+    url: string,
+    init: {headers: Record<string, string>; cache: "no-store"; credentials: "same-origin"}
+) => Promise<{ok: boolean; json: () => Promise<unknown>}>
+
+/**
+ * Asks Keycloak whether the face check that just ended passed, waiting a little
+ * for Liveness Plus's result to reach it (it may come after the page says done).
+ * Asking uses nothing up: the attempt is only counted when the form is sent, as
+ * before. Any failure to ask is null, and the voter goes on to the next step.
+ */
+export async function askFaceVerdict(
+    fetcher: VerdictFetch,
+    url: string,
+    token: string,
+    {
+        tries = 8,
+        intervalMs = 500,
+        wait = sleep,
+    }: {tries?: number; intervalMs?: number; wait?: (ms: number) => Promise<void>} = {}
+): Promise<FaceVerdict> {
+    for (let attempt = 0; attempt < tries; attempt++) {
+        if (attempt > 0) await wait(intervalMs)
+        try {
+            const response = await fetcher(url, {
+                headers: {"X-Capture-Token": token},
+                cache: "no-store",
+                credentials: "same-origin",
+            })
+            if (!response.ok) return null
+            const body = await response.json()
+            const result =
+                typeof body === "object" && body !== null && "result" in body ? body.result : null
+            if (result === "passed") return true
+            if (result === "failed") return false
+            if (result !== "pending") return null
+        } catch {
+            return null
+        }
+    }
+    return null
+}
+
+function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms))
 }

@@ -102,6 +102,7 @@ public class ScanovateAuthenticator implements Authenticator {
   static final String FTL_PAGE_URL = "url";
   static final String FTL_UPLOAD_TOKEN = "token";
   static final String FTL_HOLDING_SECONDS = "seconds";
+  static final String FTL_LIVENESS_RESULT = "livenessResult";
   static final String EVENT_ERROR = "scanovate_verification_failed";
   static final String EVENT_DETAIL_ERROR = "scanovate_error";
   static final String EVENT_DETAIL_CASE_ID = "scanovate_case_id";
@@ -330,7 +331,13 @@ public class ScanovateAuthenticator implements Authenticator {
               FTL_UPLOAD_TOKEN,
               token,
               FTL_HOLDING_SECONDS,
-              services.holdingSeconds()));
+              services.holdingSeconds(),
+              FTL_LIVENESS_RESULT,
+              Map.of(
+                  FTL_PAGE_URL,
+                  resourceUrl(context, IdentityVerificationResource.LIVENESS_RESULT_PATH),
+                  FTL_UPLOAD_TOKEN,
+                  authSession.getAuthNote(LIVENESS_TOKEN_NOTE))));
     }
 
     // Keycloak only lets its pages embed its own origin: the services' pages may be on another
@@ -354,6 +361,11 @@ public class ScanovateAuthenticator implements Authenticator {
    * whatever reverse proxy serves it.
    */
   private static String holdingUrl(AuthenticationFlowContext context) {
+    return resourceUrl(context, IdentityVerificationResource.HOLDING_PATH);
+  }
+
+  /** Root-relative URL of an endpoint of {@link IdentityVerificationResource}. */
+  private static String resourceUrl(AuthenticationFlowContext context, String path) {
     String base = context.getUriInfo().getBaseUri().getRawPath();
     return (base.endsWith("/") ? base : base + "/")
         + "realms/"
@@ -362,7 +374,7 @@ public class ScanovateAuthenticator implements Authenticator {
         + "/"
         + IdentityVerificationResourceFactory.PROVIDER_ID
         + "/"
-        + IdentityVerificationResource.HOLDING_PATH;
+        + path;
   }
 
   /** The capture page of a service, with a new token for the case. */

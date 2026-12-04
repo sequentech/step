@@ -662,7 +662,13 @@ class ScanovateAuthenticatorTest {
             ScanovateAuthenticator.FTL_UPLOAD_TOKEN,
             authNotes.get(ScanovateAuthenticator.HOLDING_TOKEN_NOTE),
             ScanovateAuthenticator.FTL_HOLDING_SECONDS,
-            5),
+            5,
+            ScanovateAuthenticator.FTL_LIVENESS_RESULT,
+            Map.of(
+                ScanovateAuthenticator.FTL_PAGE_URL,
+                "/realms/r/identity-verification/capture/liveness",
+                ScanovateAuthenticator.FTL_UPLOAD_TOKEN,
+                authNotes.get(ScanovateAuthenticator.LIVENESS_TOKEN_NOTE))),
         page.get(ScanovateAuthenticator.FTL_HOLDING));
   }
 

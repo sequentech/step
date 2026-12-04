@@ -122,6 +122,9 @@ export type ScanovateCaptureSettings = {
 // the voter holds still before the page takes it.
 export type ScanovateHolding = ScanovateUpload & {
     seconds: number
+    // Where the page asks whether the face check passed, with the Liveness Plus
+    // token of its page, before the photo. Absent from an older authenticator.
+    livenessResult?: ScanovateUpload
 }
 
 export type ScanovateStoredAttribute = {

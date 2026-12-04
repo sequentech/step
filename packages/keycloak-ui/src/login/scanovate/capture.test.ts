@@ -3,11 +3,13 @@
 import {describe, expect, it} from "vitest"
 import {
     acceptsMessage,
+    askFaceVerdict,
     captureReducer,
     initialCaptureState,
     parseScanovateMessage,
     problemFor,
     type CaptureState,
+    type VerdictFetch,
 } from "./capture"
 import {CaptureProblem, CaptureStage, ScanovateErrorCode, ScanovateMessageKind} from "./types"
 
@@ -214,5 +216,78 @@ describe("acceptsMessage", () => {
         expect(
             acceptsMessage({source: frame, origin: "https://scan.example"}, frame, page, "http://[")
         ).toBe(false)
+    })
+})
+
+describe("fail fast after a failed face check", () => {
+    const face: CaptureState = {...initialCaptureState(true), stage: CaptureStage.Face}
+
+    it("goes straight to Keycloak's verdict, never to the holding step", () => {
+        const failed = captureReducer(face, {type: "faceFailed"})
+        expect(failed.stage).toBe(CaptureStage.Checking)
+        // The same single submit as before: no try again, no new attempt here.
+        expect(failed.attempt).toBe(face.attempt)
+        expect(failed.problem).toBeNull()
+    })
+
+    it("still reaches the holding step after a passing face check", () => {
+        expect(captureReducer(face, {type: "done"}).stage).toBe(CaptureStage.Holding)
+    })
+
+    it("only applies to the face check", () => {
+        const document = initialCaptureState(true)
+        expect(captureReducer(document, {type: "faceFailed"})).toBe(document)
+        const holding: CaptureState = {...face, stage: CaptureStage.Holding}
+        expect(captureReducer(holding, {type: "faceFailed"})).toBe(holding)
+        const problem: CaptureState = {...face, problem: CaptureProblem.Generic}
+        expect(captureReducer(problem, {type: "faceFailed"})).toBe(problem)
+    })
+})
+
+describe("askFaceVerdict", () => {
+    const answers = (...results: (string | Error | number)[]) => {
+        const calls: {url: string; token: string}[] = []
+        const fetcher: VerdictFetch = async (url, init) => {
+            calls.push({url, token: init.headers["X-Capture-Token"]})
+            const next = results.shift()
+            if (next instanceof Error) throw next
+            if (typeof next === "number") return {ok: false, json: async () => ({})}
+            return {ok: true, json: async () => ({result: next})}
+        }
+        return {fetcher, calls}
+    }
+    const noWait = {wait: async () => {}}
+
+    it("tells a failed face check", async () => {
+        const {fetcher, calls} = answers("failed")
+        expect(await askFaceVerdict(fetcher, "/r/liveness", "tok", noWait)).toBe(false)
+        expect(calls).toEqual([{url: "/r/liveness", token: "tok"}])
+    })
+
+    it("tells a passing face check", async () => {
+        const {fetcher} = answers("passed")
+        expect(await askFaceVerdict(fetcher, "/r/liveness", "tok", noWait)).toBe(true)
+    })
+
+    it("waits for a result still on its way", async () => {
+        const {fetcher, calls} = answers("pending", "pending", "failed")
+        expect(await askFaceVerdict(fetcher, "/r/liveness", "tok", noWait)).toBe(false)
+        expect(calls).toHaveLength(3)
+    })
+
+    it("gives up, and the voter goes on, when no result comes", async () => {
+        const {fetcher, calls} = answers("pending", "pending", "pending")
+        expect(
+            await askFaceVerdict(fetcher, "/r/liveness", "tok", {...noWait, tries: 3})
+        ).toBeNull()
+        expect(calls).toHaveLength(3)
+    })
+
+    it("goes on as before when Keycloak can't be asked", async () => {
+        expect(
+            await askFaceVerdict(answers(new Error("offline")).fetcher, "/u", "t", noWait)
+        ).toBeNull()
+        expect(await askFaceVerdict(answers(500).fetcher, "/u", "t", noWait)).toBeNull()
+        expect(await askFaceVerdict(answers("weird").fetcher, "/u", "t", noWait)).toBeNull()
     })
 })
