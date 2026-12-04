@@ -3348,6 +3348,8 @@ const spanishTranslation: TranslationType = {
                 MANUAL_VERIFICATION: "Verificación Manual",
                 PARTICIPATION_REPORT: "Informe de Participación",
                 OV_WHO_VOTED: "Lista de votantes que votaron",
+                ENROLLMENT_STATUS: "Lista de estado de inscripción",
+                CONFIGURATION_REPORT: "Informe de configuración EMS-OV",
                 STATISTICAL_REPORT: "Informe Estadístico",
                 OVCS_EVENTS: "Monitoreo de Votación en el Extranjero - Eventos OVCS",
                 AUDIT_LOGS: "Registros de Auditoría",
@@ -4733,6 +4735,8 @@ const spanishTranslation: TranslationType = {
                 MANUAL_VERIFICATION: "Verificación Manual",
                 PARTICIPATION_REPORT: "Informe de Participación",
                 OV_WHO_VOTED: "Lista de votantes que votaron",
+                ENROLLMENT_STATUS: "Lista de estado de inscripción",
+                CONFIGURATION_REPORT: "Informe de configuración EMS-OV",
             },
             method: {
                 email: "Email",

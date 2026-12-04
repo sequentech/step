@@ -2940,6 +2940,8 @@ const basqueTranslation: TranslationType = {
                 MANUAL_VERIFICATION: "Eskuzko Egiaztapena",
                 PARTICIPATION_REPORT: "Parte-hartze Txostena",
                 OV_WHO_VOTED: "Bozkatu duten hautesleen zerrenda",
+                ENROLLMENT_STATUS: "Izen-ematearen egoeraren zerrenda",
+                CONFIGURATION_REPORT: "EMS-OV konfigurazio-txostena",
                 STATISTICAL_REPORT: "Txosten Estatistikoa",
                 OVCS_EVENTS: "Atzerriko Bozketa Monitorizazioa - OVCS Gertaerak",
                 AUDIT_LOGS: "Auditoria Egunkariak",
@@ -4322,6 +4324,8 @@ const basqueTranslation: TranslationType = {
                 MANUAL_VERIFICATION: "Eskuzko Egiaztapena",
                 PARTICIPATION_REPORT: "Parte-hartze Txostena",
                 OV_WHO_VOTED: "Bozkatu duten hautesleen zerrenda",
+                ENROLLMENT_STATUS: "Izen-ematearen egoeraren zerrenda",
+                CONFIGURATION_REPORT: "EMS-OV konfigurazio-txostena",
             },
             method: {
                 email: "Emaila",
