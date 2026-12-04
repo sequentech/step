@@ -6336,6 +6336,11 @@ const basqueTranslation: TranslationType = {
                 empty: "Ez dago ezer zure sinaduraren zain.",
                 loadError: "Ezin izan dira kargatu sinaduren zain dauden eskaerak.",
                 signedByYou: "Zuk sinatua",
+                dismiss: "Baztertu",
+                dismissHint: "Ezkutatu nire zerrendatik. Eskaera, bere sinadurak eta beste sinatzaileen zerrendak ez dira aldatzen.",
+                showDismissed: "Erakutsi baztertutakoak ({{count}})",
+                hideDismissed: "Ezkutatu baztertutakoak",
+                restore: "Itzuli nire zerrendara",
                 open: "Ireki",
                 postNotice: "{{action}} sinaduren zain dago ({{count}}/{{total}}, kodea {{code}}).",
                 postNoticeSigned:

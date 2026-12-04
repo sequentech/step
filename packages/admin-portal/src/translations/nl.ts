@@ -6379,6 +6379,11 @@ const dutchTranslation: TranslationType = {
                 loadError:
                     "De verzoeken die op handtekeningen wachten, konden niet worden geladen.",
                 signedByYou: "Door u ondertekend",
+                dismiss: "Verbergen",
+                dismissHint: "Uit mijn lijst verbergen. Het verzoek, de handtekeningen en de lijsten van andere ondertekenaars veranderen niet.",
+                showDismissed: "Verborgen tonen ({{count}})",
+                hideDismissed: "Verborgen niet tonen",
+                restore: "Terugzetten in mijn lijst",
                 open: "Openen",
                 postNotice:
                     "{{action}} wacht op handtekeningen ({{count}} van {{total}}, code {{code}}).",

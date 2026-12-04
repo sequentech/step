@@ -6847,6 +6847,11 @@ const englishTranslation = {
                 empty: "Nothing is waiting for your signature.",
                 loadError: "The requests waiting for signatures couldn't be loaded.",
                 signedByYou: "Signed by you",
+                dismiss: "Dismiss",
+                dismissHint: "Hide from my list. The request, its signatures and other signers' lists don't change.",
+                showDismissed: "Show dismissed ({{count}})",
+                hideDismissed: "Hide dismissed",
+                restore: "Bring back to my list",
                 open: "Open",
                 postNotice:
                     "{{action}} is waiting for signatures ({{count}} of {{total}}, code {{code}}).",
