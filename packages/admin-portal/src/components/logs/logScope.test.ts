@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+import cat from "@/translations/cat"
 import en from "@/translations/en"
+import es from "@/translations/es"
+import eu from "@/translations/eu"
+import fr from "@/translations/fr"
+import gl from "@/translations/gl"
+import nl from "@/translations/nl"
 import tl from "@/translations/tl"
 import {
     ELogListLayout,
@@ -37,17 +43,23 @@ it("names the statement kinds of the tenant log once each", () => {
 })
 
 describe("the Statement kind filter's option names", () => {
-    const names = (language: typeof en) =>
+    const names = (language: {translations: object}) =>
         (
-            language.translations.logsScreen as unknown as {
-                statementKind: Record<string, string>
+            language.translations as unknown as {
+                logsScreen: {statementKind: Record<string, string>}
             }
-        ).statementKind
+        ).logsScreen.statementKind
 
     it.each([
-        ["en", en, "Approval signed (SigningRequestSigned)"],
-        ["tl", tl, "Nilagdaan ang pag-apruba (SigningRequestSigned)"],
-    ])("show the signing approval's kind as the list prints it, in %s", (_, language, shown) => {
+        ["en", en, "Signing request signed (SigningRequestSigned)"],
+        ["cat", cat, "Sol·licitud de signatura signada (SigningRequestSigned)"],
+        ["es", es, "Solicitud de firma firmada (SigningRequestSigned)"],
+        ["eu", eu, "Sinadura-eskaera sinatuta (SigningRequestSigned)"],
+        ["fr", fr, "Demande de signature signée (SigningRequestSigned)"],
+        ["gl", gl, "Solicitude de sinatura asinada (SigningRequestSigned)"],
+        ["nl", nl, "Ondertekeningsverzoek ondertekend (SigningRequestSigned)"],
+        ["tl", tl, "Nilagdaan ang kahilingan sa paglagda (SigningRequestSigned)"],
+    ])("show the signing request's kind as the list prints it, in %s", (_, language, shown) => {
         const kind = "SigningRequestSigned"
         expect(statementKindOptionName(kind, names(language)[kind])).toBe(shown)
     })

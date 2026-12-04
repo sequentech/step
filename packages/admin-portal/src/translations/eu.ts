@@ -1120,7 +1120,7 @@ const basqueTranslation: TranslationType = {
                 MonitoringConfigChanged: "Monitorizazio-ezarpenak aldatuta",
                 SigningRequestCreated: "Sinadura-eskaera sortuta",
                 SigningCertificateOpenFailed: "Ezin izan da sinadura-ziurtagiria ireki",
-                SigningRequestSigned: "Onespena sinatuta",
+                SigningRequestSigned: "Sinadura-eskaera sinatuta",
                 SigningSignatureRefused: "Sinadura ukatuta",
                 SigningCertificateRegistered: "Sinadura-ziurtagiria erregistratuta",
                 SigningHandover: "Sinadura eskualdatuta",

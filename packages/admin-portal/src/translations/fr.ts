@@ -1126,7 +1126,7 @@ const frenchTranslation: TranslationType = {
                 MonitoringConfigChanged: "Paramètres de surveillance modifiés",
                 SigningRequestCreated: "Demande de signature créée",
                 SigningCertificateOpenFailed: "Impossible d'ouvrir le certificat de signature",
-                SigningRequestSigned: "Approbation signée",
+                SigningRequestSigned: "Demande de signature signée",
                 SigningSignatureRefused: "Signature refusée",
                 SigningCertificateRegistered: "Certificat de signature enregistré",
                 SigningHandover: "Signature transmise",

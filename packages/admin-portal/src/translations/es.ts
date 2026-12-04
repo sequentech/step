@@ -1519,7 +1519,7 @@ const spanishTranslation: TranslationType = {
                 MonitoringConfigChanged: "Configuración de monitorización cambiada",
                 SigningRequestCreated: "Solicitud de firma creada",
                 SigningCertificateOpenFailed: "No se pudo abrir el certificado de firma",
-                SigningRequestSigned: "Aprobación firmada",
+                SigningRequestSigned: "Solicitud de firma firmada",
                 SigningSignatureRefused: "Firma rechazada",
                 SigningCertificateRegistered: "Certificado de firma registrado",
                 SigningHandover: "Firma traspasada",

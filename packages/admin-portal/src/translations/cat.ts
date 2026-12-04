@@ -1200,7 +1200,7 @@ const catalanTranslation: TranslationType = {
                 MonitoringConfigChanged: "Configuració de monitoratge canviada",
                 SigningRequestCreated: "Sol·licitud de signatura creada",
                 SigningCertificateOpenFailed: "No s'ha pogut obrir el certificat de signatura",
-                SigningRequestSigned: "Aprovació signada",
+                SigningRequestSigned: "Sol·licitud de signatura signada",
                 SigningSignatureRefused: "Signatura rebutjada",
                 SigningCertificateRegistered: "Certificat de signatura registrat",
                 SigningHandover: "Signatura traspassada",
