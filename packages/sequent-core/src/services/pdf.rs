@@ -897,8 +897,8 @@ pub const A4_PAPER_WIDTH_IN: f64 = 210.0 / 25.4;
 pub const A4_PAPER_HEIGHT_IN: f64 = 297.0 / 25.4;
 
 /// The options a PDF is printed with: missing options print backgrounds on
-/// A4, and a missing paper width or height is A4's. A paper size the
-/// template sets is kept. Applied at render time only, so template cells and
+/// A4 when both paper width and height are missing. A paper size the
+/// template sets, even just one dimension, is left untouched. Applied at render time only, so template cells and
 /// their digests don't change.
 pub fn with_default_paper_size(
     options: Option<PrintToPdfOptions>,
@@ -923,8 +923,10 @@ pub fn with_default_paper_size(
         generate_tagged_pdf: None,
         transfer_mode: None,
     });
-    options.paper_width.get_or_insert(A4_PAPER_WIDTH_IN);
-    options.paper_height.get_or_insert(A4_PAPER_HEIGHT_IN);
+    if options.paper_width.is_none() && options.paper_height.is_none() {
+        options.paper_width = Some(A4_PAPER_WIDTH_IN);
+        options.paper_height = Some(A4_PAPER_HEIGHT_IN);
+    }
     options
 }
 
@@ -1181,6 +1183,30 @@ mod tests {
             (kept.paper_width, kept.paper_height),
             (Some(9.375), Some(15.625))
         );
+    }
+
+    #[test]
+    fn a_single_paper_dimension_is_left_untouched() {
+        let width_only = crate::types::templates::PrintToPdfOptionsLocal {
+            paper_width: Some(8.5),
+            ..Default::default()
+        };
+        let kept = with_default_paper_size(Some(
+            width_only.to_print_to_pdf_options(),
+        ));
+        assert_eq!((kept.paper_width, kept.paper_height), (Some(8.5), None));
+    }
+
+    #[test]
+    fn a_height_only_paper_size_is_left_untouched() {
+        let height_only = crate::types::templates::PrintToPdfOptionsLocal {
+            paper_height: Some(11.0),
+            ..Default::default()
+        };
+        let kept = with_default_paper_size(Some(
+            height_only.to_print_to_pdf_options(),
+        ));
+        assert_eq!((kept.paper_width, kept.paper_height), (None, Some(11.0)));
     }
 
     #[test]
