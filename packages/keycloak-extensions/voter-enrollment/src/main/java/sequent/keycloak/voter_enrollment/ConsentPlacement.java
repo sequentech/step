@@ -9,9 +9,10 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.util.Collection;
+import java.io.IOException;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -21,9 +22,9 @@ import lombok.extern.jbosslog.JBossLog;
 import org.keycloak.authentication.FormContext;
 import org.keycloak.models.AuthenticationExecutionModel;
 import org.keycloak.models.RealmModel;
+import org.keycloak.theme.Theme;
 import org.keycloak.userprofile.UserProfileProvider;
 import sequent.keycloak.authenticator.EnrollmentDocumentPolicy;
-import sequent.keycloak.authenticator.messaging.MessageChannel;
 
 /**
  * The opt-in that shows the Email channel's enrollment consent, with an approved notice, just
@@ -32,9 +33,10 @@ import sequent.keycloak.authenticator.messaging.MessageChannel;
  * <p>Off unless every condition holds: the authenticator's {@link
  * DeferredRegistrationUserCreation#MESSAGING_CONSENT_PLACEMENT} is {@link Placement#BEFORE_SUBMIT};
  * the form is an enrollment (REGISTRATION mode with the channel choice, on a registration route);
- * some Post offers Email; the form carries no terms of service in any form; and the realm attribute
- * {@link #REALM_ATTRIBUTE} holds approved text, in the exact shape {@link #approved} reads, for the
- * current enrollment consent version. Anything else keeps the consent where it is.
+ * the form carries no terms of service in any form; and the realm attribute {@link
+ * #REALM_ATTRIBUTE} holds approved text, in the exact shape {@link #approved} reads, for the
+ * current enrollment consent version, in every configured language. Non-Email channels keep their
+ * consent in place.
  *
  * <p>Only the presentation changes. The consent keeps its field, value and version, the server
  * still requires it, and it is recorded as before. Nothing here checks it for the voter.
@@ -65,6 +67,9 @@ public final class ConsentPlacement {
 
   // Keycloak's terms acceptance on the registration form, and the profile field some realms use.
   static final String TERMS_FORM_ACTION = "registration-terms-and-conditions";
+  private static final Set<String> LEGACY_CAPTCHA_ACTIONS =
+      Set.of("registration-recaptcha-action", "registration-recaptcha-enterprise");
+  static final String VOTING_THEME = "sequent-ui-voting";
   static final String TERMS_PROFILE_ATTRIBUTE = "termsOfService";
 
   static final int MAX_ATTRIBUTE_LENGTH = 16_384;
@@ -90,27 +95,78 @@ public final class ConsentPlacement {
    *
    * @param context the registration form being built
    * @param configMap the authenticator's configuration
-   * @param eventChannels every channel some Post offers for codes
    */
-  static Optional<String> forPage(
-      FormContext context, Map<String, String> configMap, Collection<String> eventChannels) {
-    if (!Placement.BEFORE_SUBMIT
+  static Optional<String> forPage(FormContext context, Map<String, String> configMap) {
+    return applies(context, configMap)
+        ? approvedForPage(context).flatMap(ConsentPlacement::toJson)
+        : Optional.empty();
+  }
+
+  /** An explicitly opted-in registration cannot proceed without its replacement disclosure. */
+  static boolean missingRequiredNotice(FormContext context, Map<String, String> configMap) {
+    return applies(context, configMap) && approvedForPage(context).isEmpty();
+  }
+
+  private static boolean applies(FormContext context, Map<String, String> configMap) {
+    return Placement.BEFORE_SUBMIT
             .name()
             .equals(configMap.get(DeferredRegistrationUserCreation.MESSAGING_CONSENT_PLACEMENT))
-        || !DeferredRegistrationUserCreation.FormMode.REGISTRATION
+        && DeferredRegistrationUserCreation.FormMode.REGISTRATION
             .getValue()
             .equals(configMap.get(DeferredRegistrationUserCreation.FORM_MODE))
-        || DeferredRegistrationUserCreation.formChannelChoice(configMap)
-            != EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS
-        || eventChannels == null
-        || !eventChannels.contains(MessageChannel.EMAIL.name())
-        || !EnrollmentDocumentPolicy.isRegistrationRoute(context.getUriInfo())
-        || termsMayBeOnForm(context)) {
+        && DeferredRegistrationUserCreation.formChannelChoice(configMap)
+            == EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS
+        && EnrollmentDocumentPolicy.isRegistrationRoute(context.getUriInfo())
+        && !termsMayBeOnForm(context);
+  }
+
+  private static Optional<Approved> approvedForPage(FormContext context) {
+    RealmModel realm = context.getRealm();
+    Optional<Approved> approved =
+        approved(realm.getAttribute(REALM_ATTRIBUTE), EnrollmentChannels.consentVersion(realm));
+    if (approved.isEmpty()
+        || !supportsNoticeRenderer(context)
+        || context.getSession().getContext() == null) {
       return Optional.empty();
     }
-    RealmModel realm = context.getRealm();
-    return approved(realm.getAttribute(REALM_ATTRIBUTE), EnrollmentChannels.consentVersion(realm))
-        .flatMap(ConsentPlacement::toJson);
+    Locale current = context.getSession().getContext().resolveLocale(context.getUser());
+    Set<String> available = approved.get().notice().keySet();
+    if (current == null || !available.contains(current.toLanguageTag())) {
+      return Optional.empty();
+    }
+    String defaultLocale = realm.getDefaultLocale();
+    if (!available.contains(defaultLocale == null || defaultLocale.isBlank() ? "en" : defaultLocale)
+        || (realm.isInternationalizationEnabled()
+            && !realm.getSupportedLocalesStream().allMatch(available::contains))) {
+      return Optional.empty();
+    }
+    return approved;
+  }
+
+  // The React registration renderer alone displays this notice. It falls back to the old theme
+  // on CAPTCHA, so an explicit notice-only opt-in must refuse that unsupported configuration.
+  private static boolean supportsNoticeRenderer(FormContext context) {
+    var session = context.getSession();
+    if (session == null || session.theme() == null) {
+      return false;
+    }
+    try {
+      var theme = session.theme().getTheme(Theme.Type.LOGIN);
+      if (theme == null || !VOTING_THEME.equals(theme.getName())) {
+        return false;
+      }
+    } catch (IOException e) {
+      return false;
+    }
+    String flow = context.getExecution().getParentFlow();
+    return context
+        .getRealm()
+        .getAuthenticationExecutionsStream(flow)
+        .noneMatch(
+            step ->
+                step.getAuthenticator() != null
+                    && LEGACY_CAPTCHA_ACTIONS.contains(step.getAuthenticator())
+                    && step.getRequirement() != AuthenticationExecutionModel.Requirement.DISABLED);
   }
 
   /**
@@ -141,7 +197,10 @@ public final class ConsentPlacement {
             ? null
             : context.getSession().getProvider(UserProfileProvider.class);
     var profileConfig = profiles == null ? null : profiles.getConfiguration();
-    return profileConfig == null || profileConfig.getAttribute(TERMS_PROFILE_ATTRIBUTE) != null;
+    return profileConfig == null
+        || profileConfig.getAttributes() == null
+        || profileConfig.getAttributes().stream()
+            .anyMatch(field -> field == null || TERMS_PROFILE_ATTRIBUTE.equals(field.getName()));
   }
 
   /**

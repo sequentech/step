@@ -482,6 +482,9 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     }
 
     if (!loginMode && asksForChannel(configMap)) {
+      if (ConsentPlacement.missingRequiredNotice(context, configMap)) {
+        errors.add(new FormMessage(FormMessage.GLOBAL, Messages.UNEXPECTED_ERROR_HANDLING_REQUEST));
+      }
       errors.addAll(
           EnrollmentChannels.validate(
               offeredChannels(context, configMap, formData),
@@ -937,7 +940,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
         "messagingOrganization", sequent.keycloak.authenticator.Utils.getRealmName(realm));
     form.setAttribute("messagingConsentVersion", EnrollmentChannels.consentVersion(realm));
     // Only where the approved opt-in holds; the consent's field, value and checks stay the same.
-    ConsentPlacement.forPage(context, configMap, anyPost)
+    ConsentPlacement.forPage(context, configMap)
         .ifPresent(json -> form.setAttribute(ConsentPlacement.FORM_ATTRIBUTE, json));
     if (offered.contains(MessageChannel.MESSENGER)) {
       PublicMessagingChannels.fromRealm(realm)

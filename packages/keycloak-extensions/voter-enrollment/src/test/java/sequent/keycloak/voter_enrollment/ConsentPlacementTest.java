@@ -4,6 +4,7 @@
 package sequent.keycloak.voter_enrollment;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -14,24 +15,28 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.ws.rs.core.PathSegment;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.keycloak.authentication.FormContext;
 import org.keycloak.models.AuthenticationExecutionModel;
+import org.keycloak.models.KeycloakContext;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakUriInfo;
 import org.keycloak.models.RealmModel;
+import org.keycloak.models.ThemeManager;
 import org.keycloak.provider.ProviderConfigProperty;
 import org.keycloak.representations.userprofile.config.UPAttribute;
 import org.keycloak.representations.userprofile.config.UPConfig;
+import org.keycloak.theme.Theme;
 import org.keycloak.userprofile.UserProfileProvider;
 import sequent.keycloak.authenticator.messaging.MessagingAttributes;
 
@@ -43,7 +48,6 @@ class ConsentPlacementTest {
           + "\"notice\":{\"en\":\"Synthetic notice.\",\"tl\":\"Synthetic TL notice.\"},"
           + "\"consentLabel\":{\"en\":\"Synthetic label.\",\"tl\":\"Synthetic TL label.\"}}";
   private static final String FORM_FLOW = "synthetic-registration-form";
-  private static final Set<String> WITH_EMAIL = Set.of("SMS", "EMAIL");
 
   private static Map<String, String> optedIn() {
     Map<String, String> config = new HashMap<>();
@@ -61,6 +65,8 @@ class ConsentPlacementTest {
   private static final class Page {
     final FormContext context = mock(FormContext.class);
     final RealmModel realm = mock(RealmModel.class);
+    final KeycloakContext keycloakContext = mock(KeycloakContext.class);
+    final Theme theme = mock(Theme.class);
     final UPConfig profile = new UPConfig();
     final List<AuthenticationExecutionModel> steps = new ArrayList<>();
 
@@ -78,6 +84,17 @@ class ConsentPlacementTest {
 
       when(context.getRealm()).thenReturn(realm);
       when(context.getSession()).thenReturn(session);
+      when(session.getContext()).thenReturn(keycloakContext);
+      ThemeManager themeManager = mock(ThemeManager.class);
+      when(session.theme()).thenReturn(themeManager);
+      try {
+        when(themeManager.getTheme(Theme.Type.LOGIN)).thenReturn(theme);
+      } catch (IOException e) {
+        throw new AssertionError(e);
+      }
+      when(theme.getName()).thenReturn(ConsentPlacement.VOTING_THEME);
+
+      when(keycloakContext.resolveLocale(null)).thenReturn(Locale.ENGLISH);
       when(context.getExecution()).thenReturn(execution);
       when(context.getUriInfo()).thenReturn(route);
       when(session.getProvider(UserProfileProvider.class)).thenReturn(profiles);
@@ -96,7 +113,7 @@ class ConsentPlacementTest {
     }
 
     Optional<String> placement(Map<String, String> config) {
-      return ConsentPlacement.forPage(context, config, WITH_EMAIL);
+      return ConsentPlacement.forPage(context, config);
     }
   }
 
@@ -151,13 +168,61 @@ class ConsentPlacementTest {
     noChoice.remove(DeferredRegistrationUserCreation.CHANNEL_CHOICE_POLICY);
     assertEquals(Optional.empty(), page.placement(noChoice));
 
-    // Only Email's consent ever moves: no Post offering Email, nothing to send.
-    assertEquals(
-        Optional.empty(), ConsentPlacement.forPage(page.context, optedIn(), Set.of("SMS")));
-
     KeycloakUriInfo reset = uriAt("realms", "test", "login-actions", "reset-credentials");
     when(page.context.getUriInfo()).thenReturn(reset);
     assertEquals(Optional.empty(), page.placement(optedIn()));
+  }
+
+  @Test
+  void failsClosedForOptedInLanguagesWithoutNotice() {
+    Page page = new Page();
+    when(page.realm.isInternationalizationEnabled()).thenReturn(true);
+    when(page.realm.getSupportedLocalesStream()).thenAnswer(invocation -> Stream.of("en", "tl"));
+    assertTrue(page.placement(optedIn()).isPresent());
+    assertFalse(ConsentPlacement.missingRequiredNotice(page.context, optedIn()));
+    when(page.realm.getSupportedLocalesStream())
+        .thenAnswer(invocation -> Stream.of("en", "es", "tl"));
+    assertTrue(page.placement(optedIn()).isEmpty());
+    assertTrue(ConsentPlacement.missingRequiredNotice(page.context, optedIn()));
+    assertFalse(ConsentPlacement.missingRequiredNotice(page.context, Map.of()));
+    page.addStep(
+        ConsentPlacement.TERMS_FORM_ACTION, AuthenticationExecutionModel.Requirement.REQUIRED);
+    assertFalse(ConsentPlacement.missingRequiredNotice(page.context, optedIn()));
+  }
+
+  @Test
+  void failsClosedForCurrentLocaleOutsideTheApprovedSet() {
+    Page page = new Page();
+    when(page.keycloakContext.resolveLocale(null)).thenReturn(Locale.forLanguageTag("es"));
+    assertTrue(page.placement(optedIn()).isEmpty());
+    assertTrue(ConsentPlacement.missingRequiredNotice(page.context, optedIn()));
+  }
+
+  @Test
+  void unsupportedLoginRendererCannotCollectNoticeOnlyEnrollment() {
+    Page theme = new Page();
+    when(theme.theme.getName()).thenReturn("sequent.legacy");
+    assertTrue(theme.placement(optedIn()).isEmpty());
+    assertTrue(ConsentPlacement.missingRequiredNotice(theme.context, optedIn()));
+    assertFalse(ConsentPlacement.missingRequiredNotice(theme.context, Map.of()));
+
+    for (String captcha :
+        List.of("registration-recaptcha-action", "registration-recaptcha-enterprise")) {
+      Page page = new Page();
+      page.addStep(captcha, AuthenticationExecutionModel.Requirement.DISABLED);
+      assertTrue(page.placement(optedIn()).isPresent());
+      page.addStep(captcha, AuthenticationExecutionModel.Requirement.REQUIRED);
+      assertTrue(page.placement(optedIn()).isEmpty());
+      assertTrue(ConsentPlacement.missingRequiredNotice(page.context, optedIn()));
+    }
+  }
+
+  @Test
+  void indeterminateProfileCannotOptIn() {
+    Page page = new Page();
+    page.profile.setAttributes(null);
+    assertTrue(ConsentPlacement.termsMayBeOnForm(page.context));
+    assertTrue(page.placement(optedIn()).isEmpty());
   }
 
   @Test

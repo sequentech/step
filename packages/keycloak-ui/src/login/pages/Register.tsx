@@ -11,7 +11,7 @@ import {
     type SequentRegistration,
 } from "../KcContext"
 import ChannelChoice, {asksForChannel} from "../enrollment/ChannelChoice"
-import {consentNoticeFor} from "../enrollment/consentPlacement"
+import {approvedConsentNotice, consentNoticeFor} from "../enrollment/consentPlacement"
 import CredentialFields from "../enrollment/CredentialFields"
 import type {EnrollmentPageProps} from "../enrollment/pageProps"
 import ProfileFields, {useProfileForm} from "../enrollment/ProfileFields"
@@ -69,6 +69,10 @@ export default function Register(props: EnrollmentPageProps<"register.ftl">) {
         kcContext.messagingOrganization ?? realm.displayName ?? "",
         i18n.msgStr("messageChannel.EMAIL")
     )
+    const privacyNotice =
+        channelAnchor === undefined
+            ? undefined
+            : approvedConsentNotice(kcContext, i18n.currentLanguage.languageTag)
     const consentNotice =
         channelAnchor === undefined
             ? undefined
@@ -137,16 +141,18 @@ export default function Register(props: EnrollmentPageProps<"register.ftl">) {
                     )}
                 />
                 {channelAnchor === null && channelChoice}
-                {consentNotice !== undefined && (
+                {privacyNotice !== undefined && (
                     <div>
                         <p
                             id="message-consent-notice"
                             className="auth-helper"
-                            lang={consentNotice.lang}
+                            lang={privacyNotice.lang}
                         >
-                            {consentNotice.text}
+                            {privacyNotice.text}
                         </p>
-                        <div id="messaging-consent-before-submit" ref={setConsentSlot} />
+                        {consentNotice !== undefined && (
+                            <div id="messaging-consent-before-submit" ref={setConsentSlot} />
+                        )}
                     </div>
                 )}
                 <div id="kc-form-buttons" className="auth-actions">

@@ -728,6 +728,29 @@ export const ConsentBeforeSubmitDoesNotRestoreAfterChannelChange: Story = {
     },
 }
 
+/** A wording mismatch falls back without dropping the separately approved privacy notice. */
+export const ConsentWordingMismatchKeepsPrivacyNotice: Story = {
+    args: {
+        kcContext: {
+            ...CHANNEL_CHOICE_OPT_IN,
+            messagingChannels: [MessageChannel.Email],
+            messagingChannelsByPost: {},
+            messagingOrganization: "Another synthetic commission",
+        },
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        await expect(canvasElement.querySelector("#messaging-consent-before-submit")).toBeNull()
+        await expectConsentInPlace(
+            canvasElement,
+            "I agree that Another synthetic commission sends me codes and election notices by Email.",
+            true
+        )
+        await expect(canvasElement.querySelector("#message-consent-notice")).toBeVisible()
+    },
+}
+
 /** Without the opt-in, Email's consent stays with the channel choice, as before. */
 export const ConsentInPlaceWithoutOptIn: Story = {
     args: {
