@@ -309,7 +309,7 @@ impl CountingAlgorithm for PluralityAtLarge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipes::do_tally::tally::{Tally, TallyType};
+    use crate::pipes::do_tally::tally::TallyType;
     use sequent_core::ballot::{Candidate, CandidatePresentation};
     use sequent_core::ballot_codec::BigUIntCodec;
     use sequent_core::plaintext::DecodedVoteChoice;
