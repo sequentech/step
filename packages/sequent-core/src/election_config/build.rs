@@ -453,6 +453,10 @@ pub struct Bundle {
     #[cfg(feature = "election_config_archive")]
     pub(super) workbook_tenant_artifacts: Vec<super::archive::Artifact>,
 
+    /// The `ProjectTasks` tab, validated: `None` without the tab, `Some([])`
+    /// for a header-only one. Written as the root `projects_tasks.json`.
+    pub project_tasks: Option<Vec<super::project_tasks::ProjectTask>>,
+
     /// The preset that was applied, if any.
     pub auth_preset: Option<&'static str>,
 
@@ -913,6 +917,21 @@ impl<'a> Builder<'a> {
                 }
             };
 
+        // The delivery project plan. Not part of the event: it reaches the
+        // delivery root as `projects_tasks.json` through `archive::layout`,
+        // and a bad row refuses the build here, with its cell, rather than
+        // signing a member a reader would refuse.
+        let project_tasks =
+            match super::project_tasks::from_workbook(self.workbook) {
+                Ok(tasks) => tasks,
+                Err(problems) => {
+                    for problem in problems {
+                        self.report.push(problem);
+                    }
+                    None
+                }
+            };
+
         #[cfg(not(feature = "election_config_archive"))]
         if self.parameter(WORKBOOK_TENANT_PARAMETER).is_some() {
             self.warn(
@@ -945,6 +964,7 @@ impl<'a> Builder<'a> {
             admin_realm_patch,
             #[cfg(feature = "election_config_archive")]
             workbook_tenant_artifacts,
+            project_tasks,
             auth_preset: self.auth_preset.map(|preset| preset.name),
             warnings: self.report,
         })
