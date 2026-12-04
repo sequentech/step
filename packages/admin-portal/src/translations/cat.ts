@@ -2972,6 +2972,7 @@ const catalanTranslation: TranslationType = {
                 OV_WHO_VOTED: "Llista de votants que han votat",
                 ENROLLMENT_STATUS: "Llista d'estat d'inscripció",
                 CONFIGURATION_REPORT: "Informe de configuració EMS-OV",
+                TRANSMISSION_REPORT: "Informe de transmissió",
                 STATISTICAL_REPORT: "Informe Estadístic",
                 OVCS_EVENTS: "Seguiment del Vot a l'Estranger - Esdeveniments OVCS",
                 AUDIT_LOGS: "Registres d'Auditoria",
@@ -4356,6 +4357,7 @@ const catalanTranslation: TranslationType = {
                 OV_WHO_VOTED: "Llista de votants que han votat",
                 ENROLLMENT_STATUS: "Llista d'estat d'inscripció",
                 CONFIGURATION_REPORT: "Informe de configuració EMS-OV",
+                TRANSMISSION_REPORT: "Informe de transmissió",
             },
             method: {
                 email: "Email",
