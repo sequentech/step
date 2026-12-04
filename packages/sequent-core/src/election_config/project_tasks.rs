@@ -50,7 +50,7 @@
 use super::paths::{cell_text, Cell};
 use super::problem::{Code, Problem};
 use super::sheet::{Origin, Row, Sheet, Workbook};
-use chrono::DateTime;
+use chrono::{DateTime, Datelike};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -181,7 +181,9 @@ pub fn is_valid_id(id: &str) -> bool {
 /// RFC 3339 with an explicit offset. `chrono`'s RFC 3339 parser already
 /// refuses a value without one.
 fn instant(text: &str) -> Option<DateTime<chrono::FixedOffset>> {
-    DateTime::parse_from_rfc3339(text).ok()
+    DateTime::parse_from_rfc3339(text)
+        .ok()
+        .filter(|date| (1900..=2200).contains(&date.year()))
 }
 
 /// The rules one entry breaks, on its own.
@@ -233,7 +235,7 @@ fn entry_breaches(task: &ProjectTask) -> Vec<Breach> {
             },
             "project-tasks.bad-start",
             format!(
-                "'{}' is not an RFC 3339 date-time with an offset, such as 2027-03-01T09:00:00+01:00",
+                "'{}' is not an RFC 3339 date-time with an offset in years 1900 through 2200, such as 2027-03-01T09:00:00+01:00",
                 task.start
             ),
         ));
@@ -258,7 +260,7 @@ fn entry_breaches(task: &ProjectTask) -> Vec<Breach> {
                 Code::InvalidValue,
                 "project-tasks.bad-end",
                 format!(
-                    "'{end}' is not an RFC 3339 date-time with an offset"
+                    "'{end}' is not an RFC 3339 date-time with an offset in years 1900 through 2200"
                 ),
             )),
             Some(end) => {
