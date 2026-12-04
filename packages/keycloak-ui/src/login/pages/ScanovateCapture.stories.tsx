@@ -22,7 +22,26 @@ const FAKE_ERRORS = [
     ScanovateErrorCode.InvalidToken,
 ]
 
-function fakeScanovatePage(service: string): string {
+// Where Scanovate's pages draw their own text. OCR: the title centred at the
+// top (20px; 60px only for a mobile user agent, and iPadOS Safari sends a
+// desktop one), the close button across from it and the tips at the bottom.
+// Liveness Plus: the title at 10% of the height and the instruction at
+// calc(77.5% + 20px).
+const FAKE_LAYOUT = {
+    OCR: {title: "top: 20px", instruction: "bottom: 24px", instructionText: "Place Card Here"},
+    "Liveness Plus": {
+        title: "top: 10%",
+        instruction: "top: calc(77.5% + 20px)",
+        instructionText: "Move your face closer",
+    },
+}
+const FAKE_TITLES = {OCR: "Scan Your Passport", "Liveness Plus": "Center Your Face"}
+
+function fakeScanovatePage(
+    service: keyof typeof FAKE_LAYOUT,
+    title: string = FAKE_TITLES[service]
+): string {
+    const layout = FAKE_LAYOUT[service]
     const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -32,6 +51,9 @@ function fakeScanovatePage(service: string): string {
 </head>
 <body style="font-family: sans-serif; margin: 16px">
 <h1>Fake Scanovate ${service}</h1>
+<div class="title" style="position: absolute; ${layout.title}; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 120px); font: 700 22px/1.3 sans-serif; text-align: center">${title}</div>
+<button type="button" class="close" aria-label="Close" style="position: absolute; top: 20px; right: 20px; width: 32px; height: 32px">X</button>
+<div class="instruction" style="position: absolute; ${layout.instruction}; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); font: 400 16px/1.3 sans-serif; text-align: center">${layout.instructionText}</div>
 <button type="button" data-message="done">Finish</button>
 <button type="button" data-message="hide-iframe">Hide</button>
 ${FAKE_ERRORS.map((code) => `<button type="button" data-code="${code}">Fail ${code}</button>`).join("\n")}
@@ -78,6 +100,8 @@ ${FAKE_ERRORS.map((code) => `<button type="button" data-code="${code}">Fail ${co
 
 const FAKE_OCR = fakeScanovatePage("OCR")
 const FAKE_LIVENESS = fakeScanovatePage("Liveness Plus")
+// Tagalog's title is longer than English's.
+const FAKE_OCR_TAGALOG = fakeScanovatePage("OCR", "I-scan ang Pasaporte")
 
 type Args = {
     locale?: "en" | "es"
@@ -191,6 +215,29 @@ async function heading(canvasElement: HTMLElement, name: string) {
  * ID R&D's face capture also needs it: it takes a frame much smaller than the
  * window for open DevTools and refuses to start.
  */
+/**
+ * The document scan's frame spans the window's width, between the mark and
+ * the switch (when there is one) and the other edge: Scanovate's page draws
+ * its text at the frame's top and bottom, and nothing of ours is over it.
+ */
+async function expectFrameClearOfOverlays(canvasElement: HTMLElement) {
+    await waitFor(() => {
+        const document = canvasElement.ownerDocument
+        const frame = document.querySelector(".scanovate-window iframe")!.getBoundingClientRect()
+        expect([frame.left, frame.width]).toEqual([0, window.innerWidth])
+        const mark = document.querySelector(".auth-fullscreen-brand")!.getBoundingClientRect()
+        if ((mark.top + mark.bottom) / 2 < window.innerHeight / 2) {
+            expect(frame.top).toBeGreaterThanOrEqual(mark.bottom)
+        } else {
+            expect(frame.bottom).toBeLessThanOrEqual(mark.top)
+        }
+        const switchButton = document.querySelector(".scanovate-camera-switch")
+        if (switchButton !== null) {
+            expect(frame.top).toBeGreaterThanOrEqual(switchButton.getBoundingClientRect().bottom)
+        }
+    })
+}
+
 async function expectFillsWindow(canvasElement: HTMLElement, selector: string) {
     await waitFor(() => {
         const element = canvasElement.querySelector(selector)
@@ -217,7 +264,7 @@ export const DocumentStep: Story = {
         await expect(canvas.queryByText(/more time/)).not.toBeInTheDocument()
         const frame = await scanovateFrame(canvasElement, FAKE_OCR)
         await expectFillsWindow(canvasElement, ".scanovate-window")
-        await expectFillsWindow(canvasElement, ".scanovate-window iframe")
+        await expectFrameClearOfOverlays(canvasElement)
         // Nothing of the card is left around the camera.
         await expect(canvasElement.querySelector(".auth-card")).toBeNull()
         await expect(frame).toHaveAttribute("allow", "camera *; microphone *")
@@ -419,6 +466,11 @@ export const FaceStep: Story = {
         await expect(frame).toHaveAccessibleName("Face check")
         await expectFillsWindow(canvasElement, ".scanovate-window")
         await expectFillsWindow(canvasElement, ".scanovate-window iframe")
+        // Nothing of ours over Liveness Plus's text, which takes the whole window.
+        await expect(
+            canvasElement.ownerDocument.querySelector(".auth-fullscreen-brand")
+        ).not.toBeVisible()
+        await expect(canvasElement.ownerDocument.querySelector(".scanovate-window-note")).toBeNull()
     },
 }
 
@@ -1440,15 +1492,64 @@ export const HoldingRealmMarkPhoneLandscape = holdingRealmMarkHeld(915, 412)
 export const HoldingRealmMarkTabletPortrait = holdingRealmMarkHeld(739, 1184)
 export const HoldingRealmMarkTabletLandscape = holdingRealmMarkHeld(1184, 739)
 
-/** The document scan's switch stays clear of a realm's tall mark too. */
-function documentRealmMarkHeld(width: number, height: number): Story {
+/**
+ * The document scan's switch stays clear of a realm's tall mark too, and
+ * nothing of ours (the mark, the switch, the note of the attempts left) is
+ * over Scanovate's text: its title, its instructions and its close button.
+ */
+function documentRealmMarkHeld(
+    width: number,
+    height: number,
+    {tagalog = false, retry = false}: {tagalog?: boolean; retry?: boolean} = {}
+): Story {
+    const url = tagalog ? FAKE_OCR_TAGALOG : FAKE_OCR
     return {
         ...held(width, height),
-        args: {kcContext: withRealmMark},
+        args: {
+            kcContext: {
+                ...withRealmMark,
+                ...(retry
+                    ? {
+                          message: {
+                              type: "error" as const,
+                              summary:
+                                  "We couldn’t use the photos or the video. Please take them again.",
+                          },
+                      }
+                    : {}),
+                scanovate: {ocr: {url}, ...(retry ? {attemptsLeft: 2} : {})},
+            },
+        },
         beforeEach: DocumentStepOtherCamera.beforeEach,
         play: async ({canvasElement}) => {
             await expect([window.innerWidth, window.innerHeight]).toEqual([width, height])
-            await scanovateFrame(canvasElement, FAKE_OCR)
+            const frame = await scanovateFrame(canvasElement, url)
+            await expectFrameClearOfOverlays(canvasElement)
+            const document = canvasElement.ownerDocument
+            const ours = Object.fromEntries(
+                [".auth-fullscreen-brand", ".scanovate-camera-switch", ".scanovate-window-note"]
+                    .map((selector) => [selector, document.querySelector(selector)] as const)
+                    .filter(([, element]) => element !== null)
+                    .map(([selector, element]) => [selector, element!.getBoundingClientRect()])
+            )
+            await expect(".scanovate-window-note" in ours).toBe(retry)
+            const offset = frame.getBoundingClientRect()
+            for (const selector of [".title", ".instruction", ".close"]) {
+                const inner = frame
+                    .contentDocument!.querySelector(selector)!
+                    .getBoundingClientRect()
+                const theirs = new DOMRect(
+                    inner.left + offset.left,
+                    inner.top + offset.top,
+                    inner.width,
+                    inner.height
+                )
+                for (const [name, other] of Object.entries(ours)) {
+                    await expect(overlaps(theirs, other), `${name} clear of ${selector}`).toBe(
+                        false
+                    )
+                }
+            }
             const switchButton = await within(canvasElement).findByRole("button", {
                 name: "Use the front camera",
             })
@@ -1466,6 +1567,120 @@ function documentRealmMarkHeld(width: number, height: number): Story {
 export const DocumentRealmMarkIpadMiniPortrait = documentRealmMarkHeld(744, 1133)
 export const DocumentRealmMarkIpadMiniLandscape = documentRealmMarkHeld(1133, 744)
 export const DocumentRealmMarkTabletPortrait = documentRealmMarkHeld(739, 1184)
+// Phones, tablets and computers, held both ways, in English and in Tagalog,
+// before and after a try that failed.
+export const DocumentOverlap744x1133 = documentRealmMarkHeld(744, 1133)
+export const DocumentOverlap744x1133AfterRetry = documentRealmMarkHeld(744, 1133, {retry: true})
+export const DocumentOverlap744x1133Tagalog = documentRealmMarkHeld(744, 1133, {tagalog: true})
+export const DocumentOverlap744x1133TagalogAfterRetry = documentRealmMarkHeld(744, 1133, {
+    tagalog: true,
+    retry: true,
+})
+export const DocumentOverlap1133x744 = documentRealmMarkHeld(1133, 744)
+export const DocumentOverlap1133x744AfterRetry = documentRealmMarkHeld(1133, 744, {retry: true})
+export const DocumentOverlap1133x744Tagalog = documentRealmMarkHeld(1133, 744, {tagalog: true})
+export const DocumentOverlap1133x744TagalogAfterRetry = documentRealmMarkHeld(1133, 744, {
+    tagalog: true,
+    retry: true,
+})
+export const DocumentOverlap820x1180 = documentRealmMarkHeld(820, 1180)
+export const DocumentOverlap820x1180AfterRetry = documentRealmMarkHeld(820, 1180, {retry: true})
+export const DocumentOverlap820x1180Tagalog = documentRealmMarkHeld(820, 1180, {tagalog: true})
+export const DocumentOverlap820x1180TagalogAfterRetry = documentRealmMarkHeld(820, 1180, {
+    tagalog: true,
+    retry: true,
+})
+export const DocumentOverlap1180x820 = documentRealmMarkHeld(1180, 820)
+export const DocumentOverlap1180x820AfterRetry = documentRealmMarkHeld(1180, 820, {retry: true})
+export const DocumentOverlap1180x820Tagalog = documentRealmMarkHeld(1180, 820, {tagalog: true})
+export const DocumentOverlap1180x820TagalogAfterRetry = documentRealmMarkHeld(1180, 820, {
+    tagalog: true,
+    retry: true,
+})
+export const DocumentOverlap375x667 = documentRealmMarkHeld(375, 667)
+export const DocumentOverlap375x667AfterRetry = documentRealmMarkHeld(375, 667, {retry: true})
+export const DocumentOverlap375x667Tagalog = documentRealmMarkHeld(375, 667, {tagalog: true})
+export const DocumentOverlap375x667TagalogAfterRetry = documentRealmMarkHeld(375, 667, {
+    tagalog: true,
+    retry: true,
+})
+export const DocumentOverlap667x375 = documentRealmMarkHeld(667, 375)
+export const DocumentOverlap667x375AfterRetry = documentRealmMarkHeld(667, 375, {retry: true})
+export const DocumentOverlap667x375Tagalog = documentRealmMarkHeld(667, 375, {tagalog: true})
+export const DocumentOverlap667x375TagalogAfterRetry = documentRealmMarkHeld(667, 375, {
+    tagalog: true,
+    retry: true,
+})
+export const DocumentOverlap393x852 = documentRealmMarkHeld(393, 852)
+export const DocumentOverlap393x852AfterRetry = documentRealmMarkHeld(393, 852, {retry: true})
+export const DocumentOverlap393x852Tagalog = documentRealmMarkHeld(393, 852, {tagalog: true})
+export const DocumentOverlap393x852TagalogAfterRetry = documentRealmMarkHeld(393, 852, {
+    tagalog: true,
+    retry: true,
+})
+export const DocumentOverlap852x393 = documentRealmMarkHeld(852, 393)
+export const DocumentOverlap852x393AfterRetry = documentRealmMarkHeld(852, 393, {retry: true})
+export const DocumentOverlap852x393Tagalog = documentRealmMarkHeld(852, 393, {tagalog: true})
+export const DocumentOverlap852x393TagalogAfterRetry = documentRealmMarkHeld(852, 393, {
+    tagalog: true,
+    retry: true,
+})
+export const DocumentOverlap412x915 = documentRealmMarkHeld(412, 915)
+export const DocumentOverlap412x915AfterRetry = documentRealmMarkHeld(412, 915, {retry: true})
+export const DocumentOverlap412x915Tagalog = documentRealmMarkHeld(412, 915, {tagalog: true})
+export const DocumentOverlap412x915TagalogAfterRetry = documentRealmMarkHeld(412, 915, {
+    tagalog: true,
+    retry: true,
+})
+export const DocumentOverlap915x412 = documentRealmMarkHeld(915, 412)
+export const DocumentOverlap915x412AfterRetry = documentRealmMarkHeld(915, 412, {retry: true})
+export const DocumentOverlap915x412Tagalog = documentRealmMarkHeld(915, 412, {tagalog: true})
+export const DocumentOverlap915x412TagalogAfterRetry = documentRealmMarkHeld(915, 412, {
+    tagalog: true,
+    retry: true,
+})
+export const DocumentOverlap360x800 = documentRealmMarkHeld(360, 800)
+export const DocumentOverlap360x800AfterRetry = documentRealmMarkHeld(360, 800, {retry: true})
+export const DocumentOverlap360x800Tagalog = documentRealmMarkHeld(360, 800, {tagalog: true})
+export const DocumentOverlap360x800TagalogAfterRetry = documentRealmMarkHeld(360, 800, {
+    tagalog: true,
+    retry: true,
+})
+export const DocumentOverlap800x360 = documentRealmMarkHeld(800, 360)
+export const DocumentOverlap800x360AfterRetry = documentRealmMarkHeld(800, 360, {retry: true})
+export const DocumentOverlap800x360Tagalog = documentRealmMarkHeld(800, 360, {tagalog: true})
+export const DocumentOverlap800x360TagalogAfterRetry = documentRealmMarkHeld(800, 360, {
+    tagalog: true,
+    retry: true,
+})
+export const DocumentOverlap1366x768 = documentRealmMarkHeld(1366, 768)
+export const DocumentOverlap1366x768AfterRetry = documentRealmMarkHeld(1366, 768, {retry: true})
+export const DocumentOverlap1366x768Tagalog = documentRealmMarkHeld(1366, 768, {tagalog: true})
+export const DocumentOverlap1366x768TagalogAfterRetry = documentRealmMarkHeld(1366, 768, {
+    tagalog: true,
+    retry: true,
+})
+export const DocumentOverlap768x1366 = documentRealmMarkHeld(768, 1366)
+export const DocumentOverlap768x1366AfterRetry = documentRealmMarkHeld(768, 1366, {retry: true})
+export const DocumentOverlap768x1366Tagalog = documentRealmMarkHeld(768, 1366, {tagalog: true})
+export const DocumentOverlap768x1366TagalogAfterRetry = documentRealmMarkHeld(768, 1366, {
+    tagalog: true,
+    retry: true,
+})
+export const DocumentOverlap1920x1080 = documentRealmMarkHeld(1920, 1080)
+export const DocumentOverlap1920x1080AfterRetry = documentRealmMarkHeld(1920, 1080, {retry: true})
+export const DocumentOverlap1920x1080Tagalog = documentRealmMarkHeld(1920, 1080, {tagalog: true})
+export const DocumentOverlap1920x1080TagalogAfterRetry = documentRealmMarkHeld(1920, 1080, {
+    tagalog: true,
+    retry: true,
+})
+export const DocumentOverlap1080x1920 = documentRealmMarkHeld(1080, 1920)
+export const DocumentOverlap1080x1920AfterRetry = documentRealmMarkHeld(1080, 1920, {retry: true})
+export const DocumentOverlap1080x1920Tagalog = documentRealmMarkHeld(1080, 1920, {tagalog: true})
+export const DocumentOverlap1080x1920TagalogAfterRetry = documentRealmMarkHeld(1080, 1920, {
+    tagalog: true,
+    retry: true,
+})
 
 /**
  * The front camera is taken by another app, or doesn't answer: the page opens

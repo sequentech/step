@@ -912,6 +912,61 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     border: 0;
 }
 /*
+ * The document scan: Scanovate's page draws its title, close button and
+ * instructions at the top and bottom of its frame, so the frame starts under
+ * the mark and the camera switch and ends over the mark, and the note goes
+ * under it, in the window's flow. Nothing of ours is drawn over its text.
+ */
+.sequent-auth .scanovate-window-document {
+    --scanovate-switch-top: max(10px, env(safe-area-inset-top));
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    padding-top: max(
+        calc(var(--auth-fullscreen-brand-top, 0px) + 8px),
+        calc(var(--scanovate-switch-top) + 56px + 8px)
+    );
+    padding-bottom: calc(
+        var(--auth-fullscreen-brand-bottom, 0px) +
+            min(8px, var(--auth-fullscreen-brand-bottom, 0px))
+    );
+}
+.sequent-auth .scanovate-window-document .scanovate-frame {
+    flex: 1 1 0;
+    min-height: 0;
+    height: auto;
+}
+.sequent-auth .scanovate-window-document .scanovate-camera-switch {
+    top: var(--scanovate-switch-top);
+}
+.sequent-auth .scanovate-window-document .scanovate-window-note {
+    position: static;
+    flex: none;
+    margin: 8px auto 0;
+    transform: none;
+}
+@media (min-width: 721px) {
+    .sequent-auth .scanovate-window-document {
+        --scanovate-switch-top: max(16px, env(safe-area-inset-top));
+    }
+    /* Beside the mark, at the top of the window. */
+    .sequent-auth .scanovate-window-document .scanovate-camera-switch {
+        left: max(
+            16px,
+            env(safe-area-inset-left),
+            calc(var(--auth-fullscreen-brand-right, 0px) + 12px)
+        );
+    }
+}
+/*
+ * The face check keeps the whole window (ID R&D needs it): nothing of ours over
+ * it. Hidden but still laid out, so that what Template measured of the mark
+ * holds for the next step without waiting for it to be measured again.
+ */
+.sequent-auth .scanovate-window-face ~ .auth-fullscreen-brand {
+    visibility: hidden;
+}
+/*
  * Whose page this is, over a corner of the camera (Template, fullscreen layout).
  * As wide as what a realm's CSS puts in it, short of the close button across
  * the top; Template measures it as drawn (fullscreenBrand.ts), and the

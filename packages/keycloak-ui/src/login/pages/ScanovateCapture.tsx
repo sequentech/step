@@ -198,6 +198,13 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
     return (
         <CaptureWindow
             {...page}
+            // The document scan leaves room for the page's own controls around
+            // Scanovate's page; the face check keeps the whole window (auth.css).
+            className={
+                state.stage === CaptureStage.Document
+                    ? "scanovate-window-document"
+                    : "scanovate-window-face"
+            }
             title={text(frame.title)}
             lead={text(frame.lead, documentName(kcContext, i18n, scanovate.documentType).text)}
         >
@@ -224,7 +231,9 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                     }}
                 />
             )}
-            {(message !== undefined || attemptsUsed) && (
+            {/* Under the document scan, clear of its text. The face check's page
+                takes the whole window, with nothing of ours over its text. */}
+            {state.stage === CaptureStage.Document && (message !== undefined || attemptsUsed) && (
                 <div className="scanovate-window-note">
                     {message !== undefined && (
                         <p
@@ -289,10 +298,12 @@ function CaptureWindow(
         lead: TemplateLabel
         // Scanovate's pages show their own title: only the page's own camera shows this one.
         headingShown?: boolean
+        // Which camera step this is, for its layout (auth.css).
+        className?: string
         children: ReactNode
     }
 ) {
-    const {Template, title, lead, headingShown = false, children, ...template} = props
+    const {Template, title, lead, headingShown = false, className, children, ...template} = props
     return (
         <Template
             {...template}
@@ -300,7 +311,7 @@ function CaptureWindow(
             displayMessage={false}
             headerNode={title.text}
         >
-            <div className="scanovate-window">
+            <div className={className ? `scanovate-window ${className}` : "scanovate-window"}>
                 {children}
                 <div className={headingShown ? "scanovate-window-heading" : "auth-visually-hidden"}>
                     <h1 id="kc-page-title" lang={title.lang}>
