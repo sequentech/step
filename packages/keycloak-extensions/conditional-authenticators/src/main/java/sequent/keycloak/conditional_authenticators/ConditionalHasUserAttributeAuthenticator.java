@@ -26,12 +26,9 @@ public class ConditionalHasUserAttributeAuthenticator implements ConditionalAuth
     log.info("matchCondition()");
     AuthenticatorConfigModel authConfig = context.getAuthenticatorConfig();
     if (authConfig == null) {
-      log.infov("matchCondition(): NULL found authConfig={0}", authConfig);
       return false;
     }
-    log.infov("matchCondition(): alias={0}", authConfig.getAlias());
     if (authConfig.getConfig() == null) {
-      log.infov("matchCondition(): NULL found authConfig.getConfig()={0}", authConfig.getConfig());
       return false;
     }
 
@@ -47,14 +44,13 @@ public class ConditionalHasUserAttributeAuthenticator implements ConditionalAuth
 
     UserModel user = context.getUser();
     if (user == null) {
-      log.infov("matchCondition(): NULL found user={0}", user);
       return false;
     }
     String userAttributeValue = user.getFirstAttribute(requiredUserAttributeKey);
     boolean userAttributePresent = (userAttributeValue != null && !userAttributeValue.isBlank());
     log.infov(
-        "matchCondition(): requiredUserAttributeKey={0}, userAttributeValue={1}, negateOutput[{2}] != userAttributePresent[{3}]",
-        requiredUserAttributeKey, userAttributeValue, negateOutput, userAttributePresent);
+        "matchCondition(): negateOutput[{0}] != userAttributePresent[{1}]",
+        negateOutput, userAttributePresent);
 
     return negateOutput != userAttributePresent;
   }
