@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 import {afterEach, describe, expect, it, vi} from "vitest"
+import {CaptureStage} from "./types"
 import {
     CameraChoice,
     CameraFacing,
@@ -8,15 +9,14 @@ import {
     canChooseCamera,
     chooseCamera,
     frameDevices,
-    keepFrameField,
     mirrorFrontCamera,
     mostCameras,
     otherFacing,
     startingFacing,
     storeFacing,
     storedFacing,
+    touchesFrameCamera,
     watchFrame,
-    watchFrameField,
     withFacing,
 } from "./camera"
 
@@ -511,82 +511,17 @@ describe("watchFrame", () => {
     })
 })
 
-describe("keepFrameField", () => {
-    const wide = {facingMode: "user", label: "Front Ultra Wide Camera", zoom: {max: 10}}
+describe("touchesFrameCamera", () => {
+    const page = "https://login.example/realms/r/login-actions/authenticate"
 
-    it("zooms in the ultra wide front camera the page opened itself, inside its elements too, once", async () => {
-        const page = framePage(wide)
-        const opens = page.target.navigator.mediaDevices.getUserMedia
-        const host = page.target.document.createElement("div")
-        page.target.document.body.append(host)
-        const video = page.target.document.createElement("video")
-        host.attachShadow({mode: "open"}).append(video)
-        video.srcObject = await opens({video: {facingMode: "user"}})
-        keepFrameField(page.target)
-        keepFrameField(page.target)
-        expect(page.zoomed).toEqual([{advanced: [{zoom: 2}]}])
-        // How the page opens its camera is left as it is.
-        expect(page.target.navigator.mediaDevices.getUserMedia).toBe(opens)
+    it("touches only the document scan's camera, on a page of this origin", () => {
+        expect(touchesFrameCamera(CaptureStage.Document, "/scanovate/ocr/", page)).toBe(true)
+        expect(touchesFrameCamera(CaptureStage.Document, "https://ocr.example/", page)).toBe(false)
     })
 
-    it("asks once the camera tells it can zoom", async () => {
-        const camera: FakeCameraTrack = {facingMode: "user", label: "Front Ultra Wide Camera"}
-        const page = framePage(camera)
-        page.show(await page.target.navigator.mediaDevices.getUserMedia({video: true}))
-        keepFrameField(page.target)
-        expect(page.zoomed).toEqual([])
-        camera.zoom = {max: 10}
-        keepFrameField(page.target)
-        expect(page.zoomed).toEqual([{advanced: [{zoom: 2}]}])
-    })
-
-    it("leaves any other camera, a video it cannot see, and a frame out of reach", async () => {
-        const phone = framePage({facingMode: "user", label: "Front Camera", zoom: {max: 10}})
-        phone.show(await phone.target.navigator.mediaDevices.getUserMedia({video: true}))
-        keepFrameField(phone.target)
-        expect(phone.zoomed).toEqual([])
-        const closed = framePage(wide)
-        const host = closed.target.document.createElement("div")
-        closed.target.document.body.append(host)
-        const video = closed.target.document.createElement("video")
-        host.attachShadow({mode: "closed"}).append(video)
-        video.srcObject = await closed.target.navigator.mediaDevices.getUserMedia({video: true})
-        keepFrameField(closed.target)
-        expect(closed.zoomed).toEqual([])
-        expect(() => keepFrameField(outOfReach)).not.toThrow()
-        expect(() => keepFrameField(null)).not.toThrow()
-    })
-})
-
-describe("watchFrameField", () => {
-    it("looks at every document the frame loads, until stopped", async () => {
-        const first = framePage({
-            facingMode: "user",
-            label: "Front Ultra Wide Camera",
-            zoom: {max: 10},
-        })
-        const second = framePage({
-            facingMode: "user",
-            label: "Front Ultra Wide Camera",
-            zoom: {max: 10},
-        })
-        for (const page of [first, second]) {
-            page.show(await page.target.navigator.mediaDevices.getUserMedia({video: true}))
-        }
-        const frame = {contentWindow: first.target as Window | null}
-        let tick = () => {}
-        const cancel = vi.fn()
-        const stop = watchFrameField(frame, (callback) => {
-            tick = callback
-            return cancel
-        })
-        expect(first.zoomed).toHaveLength(1)
-        frame.contentWindow = second.target
-        tick()
-        expect(second.zoomed).toHaveLength(1)
-        frame.contentWindow = null
-        expect(() => tick()).not.toThrow()
-        stop()
-        expect(cancel).toHaveBeenCalledOnce()
+    it("never touches the face check's camera: Liveness Plus's IAD looks for changes", () => {
+        expect(touchesFrameCamera(CaptureStage.Face, "/scanovate/liveness/", page)).toBe(false)
+        expect(touchesFrameCamera(CaptureStage.Face, "https://liveness.example/", page)).toBe(false)
+        expect(touchesFrameCamera(CaptureStage.Holding, "/scanovate/liveness/", page)).toBe(false)
     })
 })

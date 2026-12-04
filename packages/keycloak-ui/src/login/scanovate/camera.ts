@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {CaptureStage} from "./types"
+
 // Which camera Scanovate's document page opens.
 //
 // On a phone or tablet that page opens the rear camera and offers no other:
@@ -129,6 +131,25 @@ export function canChooseCamera(frameUrl: string, pageUrl: string): boolean {
     } catch {
         return false
     }
+}
+
+/**
+ * Whether this page may touch the camera of the Scanovate page a step embeds:
+ * choose its side, mirror it, zoom it. Only the document scan's, and only on
+ * a page of this origin.
+ *
+ * Never the face check's. Liveness Plus runs injection attack detection
+ * (IAD), which checks that its frames come from the camera untouched: any
+ * change from outside, even a zoom asked of its open camera, can make it fail
+ * genuine voters (sequentech/meta#15653: an iPad's ultra wide front camera,
+ * zoomed 2x, failed IAD every time).
+ */
+export function touchesFrameCamera(
+    stage: CaptureStage,
+    frameUrl: string,
+    pageUrl: string
+): boolean {
+    return stage === CaptureStage.Document && canChooseCamera(frameUrl, pageUrl)
 }
 
 /**
@@ -403,47 +424,6 @@ export function mirrorFrontCamera(target: Window | null | undefined): void {
     shown.head.append(style)
 }
 
-/** Every video in a document, the open insides of its elements included. */
-function allVideos(
-    root: Document | ShadowRoot,
-    found: HTMLVideoElement[] = []
-): HTMLVideoElement[] {
-    for (const element of root.querySelectorAll("*")) {
-        if (element.localName === "video") found.push(element as HTMLVideoElement)
-        if (element.shadowRoot !== null) allVideos(element.shadowRoot, found)
-    }
-    return found
-}
-
-// The cameras already asked for the zoom: each is asked once.
-const fieldKept = new WeakSet<MediaStreamTrack>()
-
-/**
- * Zooms an ultra wide front camera the page in `target` shows in to a normal
- * field, as the document scan does. For the face check, which opens the
- * front camera by itself and looks for changes to how it is opened: that is
- * left as it is, and its camera only gets the zoom any page may ask of a
- * camera it shows. A video the page keeps out of reach is left at the whole
- * field, as before.
- */
-export function keepFrameField(target: Window | null | undefined): void {
-    let shown: Document | undefined
-    try {
-        shown = target?.document
-    } catch {
-        return
-    }
-    if (shown === undefined) return
-    for (const video of allVideos(shown)) {
-        const track = shownTrack(video)
-        if (track === undefined || fieldKept.has(track) || normalFieldZoom(track) === null) {
-            continue
-        }
-        fieldKept.add(track)
-        void keepNormalField(track)
-    }
-}
-
 /** Calls back again and again; returns how to stop. */
 export type Repeat = (callback: () => void) => () => void
 
@@ -471,25 +451,6 @@ export function watchFrame(
         chooseCamera(frame.contentWindow, facing)
         mirrorFrontCamera(frame.contentWindow)
     }
-    apply()
-    return repeat(apply)
-}
-
-const everyTenth: Repeat = (callback) => {
-    const timer = window.setInterval(callback, 100)
-    return () => window.clearInterval(timer)
-}
-
-/**
- * Keeps an ultra wide front camera at a normal field in whatever document
- * the frame shows; the page opens its camera when it is ready, so the frame
- * is looked at again and again. Returns how to stop.
- */
-export function watchFrameField(
-    frame: Pick<HTMLIFrameElement, "contentWindow">,
-    repeat: Repeat = everyTenth
-): () => void {
-    const apply = () => keepFrameField(frame.contentWindow)
     apply()
     return repeat(apply)
 }

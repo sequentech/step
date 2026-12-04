@@ -889,12 +889,12 @@ is zoomed in to 2× (`NORMAL_FIELD_ZOOM`), about the field of a phone's front
 camera, for the photo holding the document and for the document scan alike:
 the preview and the photo show the same. Any other camera keeps its field.
 
-The face check's camera is zoomed in the same way. Liveness Plus opens it by
-itself, and how it does is left as it is (see below): the login page finds
-the camera in the video the page shows, inside the page's own elements too
-where they are open (open shadow roots), and asks it for the zoom once
-(`keepFrameField`). Where it can't find the video, the face check keeps the
-whole field, as before.
+The face check's camera is not zoomed, nor touched in any other way: the
+login page leaves the camera Liveness Plus opens exactly as it opens it. Even
+a zoom asked of that open camera from outside makes injection attack detection
+fail genuine voters: on an iPad mini's ultra wide front camera, zoomed 2×,
+IAD scored 0.0 in every session (sequentech/meta#15653). On such a tablet the
+voter looks smaller in the face check than in the document scan.
 
 The OCR and Liveness Plus pages are Scanovate's, served from their images, and
 open the camera themselves inside the iframe. Their configuration
@@ -912,8 +912,8 @@ genuine voters fail or weaken the check. A camera choice for the face check
 has to come from Scanovate, as a supported setting (a `video_config` key or a
 page URL parameter for the side or the device) or a switch in their page,
 that keeps IAD's checks as they are. Until then, a tablet that opens its rear
-camera for the face check can't be corrected from our page. Only the zoom of
-the camera it opened is set, as any page may set it for a camera it shows.
+camera for the face check can't be corrected from our page, and neither can
+the field of an ultra wide front camera.
 
 #### The document page after the device is turned
 
