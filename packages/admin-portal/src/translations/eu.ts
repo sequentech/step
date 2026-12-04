@@ -1767,6 +1767,16 @@ const basqueTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    now: {
+                        start: "Blokeatu orain",
+                        end: "Amaitu blokeoa orain",
+                        startConfirm: "Hauteskunde-gertaera hau orain blokeatu? Bere konfigurazioa (txartelak, eremuak, lehiaketak, hautagaiak, konfigurazioa eta sinadura-arauak) segundotan izozten da. Onarpenak, hautesleak, bozketa-datak, gakoak eta zenbaketa erabilgarri jarraitzen dute.",
+                        endConfirm: "Hauteskunde-gertaera honen blokeoa orain amaitu? Bere konfigurazioa segundotan editagarria izango da berriro.",
+                        startOk: "Blokeatu",
+                        endOk: "Amaitu blokeoa",
+                        startScheduled: "Blokeoa orain programatuta; segundotan aplikatzen da.",
+                        endScheduled: "Blokeoaren amaiera orain programatuta; segundotan aplikatzen da.",
+                    },
                     scheduleEnd: "Programatu blokeoaren amaiera",
                     replaceEnd: "Ordeztu programatutako amaiera",
                     cancelEnd: "Utzi bertan behera programatutako amaiera",

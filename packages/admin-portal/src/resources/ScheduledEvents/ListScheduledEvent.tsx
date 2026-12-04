@@ -59,7 +59,7 @@ import {
     type GetScheduledOutcomesData,
 } from "@/queries/Lifecycle"
 import {DownloadDocument} from "@/resources/User/DownloadDocument"
-import {isVotingTransition} from "./CreateScheduledEvent"
+import {isVotingTransition, isVotingWindowProcessor} from "./CreateScheduledEvent"
 import {ACTIVE_SCHEDULED_EVENTS} from "@/services/ScheduledEvent"
 import {
     ScheduleBanners,
@@ -134,9 +134,12 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
     )
     const locked = event?.presentation?.locked_down === EElectionEventLockedDown.LOCKED_DOWN
     const permissions = useScheduledEventPermissions()
+    // Lockdown freezes the event's setup only: the voting window rows stay
+    // editable (meta#15671); imports and the other rows stay read-only.
     const canWriteScheduledEvent = !locked && permissions.canWriteScheduledEvent
-    const canCreateScheduledEvent = !locked && permissions.canCreateScheduledEvent
-    const canDeleteScheduledEvent = !locked && permissions.canDeleteScheduledEvent
+    const canCreateScheduledEvent = permissions.canCreateScheduledEvent
+    const canEditVotingWindow = permissions.canWriteScheduledEvent
+    const canDeleteScheduledEvent = permissions.canDeleteScheduledEvent
 
     const [manageElectionDates] = useMutation<ManageElectionDatesMutation>(MANAGE_ELECTION_DATES, {
         context: {
@@ -342,7 +345,7 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
         {
             icon: <EditIcon className="edit-voter-icon" />,
             action: (id) => editAction(id),
-            showAction: () => canWriteScheduledEvent,
+            showAction: () => (locked ? canEditVotingWindow : canWriteScheduledEvent),
         },
         {
             icon: <DeleteIcon className="delete-voter-icon" />,
@@ -482,7 +485,7 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
                         withExport={permissions.canWriteScheduledEvent}
                         doExport={doExport}
                         isExportDisabled={exporting}
-                        open={!locked && openCreateEvent}
+                        open={openCreateEvent}
                         setOpen={onOpenDrawer}
                         withAction={canCreateScheduledEvent}
                         doAction={onOpenDrawer}
@@ -573,7 +576,9 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
                     <FunctionField
                         label={String(t("common.label.actions"))}
                         render={(row: Sequent_Backend_Scheduled_Event) =>
-                            locked ||
+                            (locked &&
+                                (row.stopped_at ||
+                                    !isVotingWindowProcessor(row.event_processor))) ||
                             (row.stopped_at &&
                                 (row.event_processor === EventProcessors.START_LOCKDOWN_PERIOD ||
                                     row.event_processor ===
@@ -586,7 +591,7 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
             </List>
             <ResourceListStyles.Drawer
                 anchor="right"
-                open={!locked && openCreateEvent}
+                open={openCreateEvent}
                 onClose={handleClose}
                 sx={{"& .MuiDrawer-paper": {width: {xs: "100%", md: "50%"}}}}
             >
@@ -595,6 +600,7 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
                     setIsOpenDrawer={setOpenCreateEvent}
                     isEditEvent={isEditEvent}
                     selectedEventId={selectedEventId}
+                    lockedDown={locked}
                     getElectionName={getElectionName}
                 />
             </ResourceListStyles.Drawer>
@@ -619,7 +625,7 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
             ) : null}
             <Dialog
                 variant="warning"
-                open={!locked && isDeleteModalOpen}
+                open={isDeleteModalOpen}
                 ok={String(t("common.label.delete"))}
                 cancel={String(t("common.label.cancel"))}
                 title={String(t("common.label.warning"))}

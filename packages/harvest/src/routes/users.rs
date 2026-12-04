@@ -57,7 +57,6 @@ use windmill::services::ballot_box::get_voter_ballot_state;
 use windmill::services::cast_votes::get_users_with_vote_info;
 use windmill::services::celery_app::get_celery_app;
 use windmill::services::database::{get_hasura_pool, get_keycloak_pool};
-use windmill::services::election::is_election_event_locked_down;
 use windmill::services::electoral_log::{
     post_voter_password_change, ElectoralLogAdminContext,
     VoterPasswordChangeSource,
@@ -94,23 +93,6 @@ pub struct DeleteUserBody {
     tenant_id: String,
     election_event_id: Option<String>,
     user_id: String,
-}
-
-async fn ensure_election_event_not_locked(
-    tenant_id: &str,
-    election_event_id: &str,
-) -> Result<(), (Status, String)> {
-    match is_election_event_locked_down(tenant_id, election_event_id).await {
-        Ok(false) => Ok(()),
-        Ok(true) => Err((
-            Status::Forbidden,
-            "Election event is locked down".to_string(),
-        )),
-        Err(err) => Err((
-            Status::InternalServerError,
-            format!("Failed to check election event lockdown: {err}"),
-        )),
-    }
 }
 
 /// Why checking a voter's ballots failed, not that the voter has one.
@@ -369,8 +351,7 @@ pub async fn delete_user(
         ))],
     )?;
     if let Some(election_event_id) = input.election_event_id.as_deref() {
-        ensure_election_event_not_locked(&input.tenant_id, election_event_id)
-            .await?;
+        // Lockdown freezes the event's setup only; voters stay editable.
         ensure_voter_has_no_active_ballot(
             services.databases.as_ref(),
             &input.tenant_id,
@@ -493,10 +474,6 @@ pub async fn delete_users(
             Status::BadRequest,
             "select_all requires an election event".to_string(),
         ));
-    }
-    if let Some(election_event_id) = input.election_event_id.as_deref() {
-        ensure_election_event_not_locked(&input.tenant_id, election_event_id)
-            .await?;
     }
 
     let realm = match input.election_event_id.as_ref() {

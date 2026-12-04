@@ -1784,6 +1784,16 @@ const frenchTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    now: {
+                        start: "Verrouiller maintenant",
+                        end: "Lever le verrouillage maintenant",
+                        startConfirm: "Verrouiller maintenant cet événement électoral ? Sa configuration (bulletins, zones, scrutins, candidats, configuration et règles de signature) est gelée en quelques secondes. Les approbations, les électeurs, les dates de vote, les clés et le dépouillement restent disponibles.",
+                        endConfirm: "Lever maintenant le verrouillage de cet événement électoral ? Sa configuration redevient modifiable en quelques secondes.",
+                        startOk: "Verrouiller",
+                        endOk: "Lever le verrouillage",
+                        startScheduled: "Verrouillage programmé pour maintenant ; il s'applique en quelques secondes.",
+                        endScheduled: "Fin du verrouillage programmée pour maintenant ; elle s'applique en quelques secondes.",
+                    },
                     scheduleEnd: "Planifier la fin du verrouillage",
                     replaceEnd: "Modifier la fin programmée",
                     cancelEnd: "Annuler la fin programmée",

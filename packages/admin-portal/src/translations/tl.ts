@@ -1791,6 +1791,16 @@ const tagalogTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    now: {
+                        start: "I-lockdown ngayon",
+                        end: "Tapusin ang lockdown ngayon",
+                        startConfirm: "I-lockdown ngayon ang election event na ito? Ang setup nito (mga balota, area, contest, kandidato, configuration at signing rules) ay mafi-freeze sa loob ng ilang segundo. Mananatiling magagamit ang mga approval, botante, petsa ng botohan, keys at tally.",
+                        endConfirm: "Tapusin ngayon ang lockdown ng election event na ito? Mae-edit muli ang setup nito sa loob ng ilang segundo.",
+                        startOk: "I-lockdown",
+                        endOk: "Tapusin ang lockdown",
+                        startScheduled: "Naka-iskedyul ang lockdown ngayon; ilalapat ito sa loob ng ilang segundo.",
+                        endScheduled: "Naka-iskedyul ngayon ang pagtatapos ng lockdown; ilalapat ito sa loob ng ilang segundo.",
+                    },
                     scheduleEnd: "Itakda ang pagtatapos ng lockdown",
                     replaceEnd: "Baguhin ang nakatakdang pagtatapos",
                     cancelEnd: "Kanselahin ang nakatakdang pagtatapos",

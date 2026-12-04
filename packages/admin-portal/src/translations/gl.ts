@@ -1770,6 +1770,16 @@ const galegoTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    now: {
+                        start: "Bloquear agora",
+                        end: "Rematar o bloqueo agora",
+                        startConfirm: "Bloquear agora este evento electoral? A súa configuración (papeletas, áreas, contendas, candidatos, configuración e regras de sinatura) conxélase en segundos. As aprobacións, os votantes, as datas de votación, as claves e o reconto seguen dispoñibles.",
+                        endConfirm: "Rematar agora o bloqueo deste evento electoral? A súa configuración volve ser editable en segundos.",
+                        startOk: "Bloquear",
+                        endOk: "Rematar o bloqueo",
+                        startScheduled: "Bloqueo programado para agora; aplícase en segundos.",
+                        endScheduled: "Fin do bloqueo programado para agora; aplícase en segundos.",
+                    },
                     scheduleEnd: "Programar o fin do bloqueo",
                     replaceEnd: "Cambiar o fin programado",
                     cancelEnd: "Cancelar o fin programado",

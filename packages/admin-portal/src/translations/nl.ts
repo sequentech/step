@@ -1782,6 +1782,16 @@ const dutchTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    now: {
+                        start: "Nu vergrendelen",
+                        end: "Vergrendeling nu beëindigen",
+                        startConfirm: "Dit verkiezingsevenement nu vergrendelen? De opzet (stembiljetten, gebieden, contests, kandidaten, configuratie en ondertekeningsregels) wordt binnen enkele seconden bevroren. Goedkeuringen, kiezers, stemdata, sleutels en telling blijven beschikbaar.",
+                        endConfirm: "De vergrendeling van dit verkiezingsevenement nu beëindigen? De opzet is binnen enkele seconden weer bewerkbaar.",
+                        startOk: "Vergrendelen",
+                        endOk: "Vergrendeling beëindigen",
+                        startScheduled: "Vergrendeling gepland voor nu; wordt binnen enkele seconden toegepast.",
+                        endScheduled: "Einde vergrendeling gepland voor nu; wordt binnen enkele seconden toegepast.",
+                    },
                     scheduleEnd: "Einde van de lockdown plannen",
                     replaceEnd: "Gepland einde wijzigen",
                     cancelEnd: "Gepland einde annuleren",

@@ -2166,6 +2166,16 @@ const spanishTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    now: {
+                        start: "Bloquear ahora",
+                        end: "Terminar bloqueo ahora",
+                        startConfirm: "¿Bloquear ahora este evento electoral? Su configuración (papeletas, áreas, contiendas, candidatos, configuración y reglas de firma) se congela en segundos. Las aprobaciones, los votantes, las fechas de votación, las claves y el recuento siguen disponibles.",
+                        endConfirm: "¿Terminar ahora el bloqueo de este evento electoral? Su configuración vuelve a ser editable en segundos.",
+                        startOk: "Bloquear",
+                        endOk: "Terminar bloqueo",
+                        startScheduled: "Bloqueo programado para ahora; se aplica en segundos.",
+                        endScheduled: "Fin del bloqueo programado para ahora; se aplica en segundos.",
+                    },
                     scheduleEnd: "Programar el fin del bloqueo",
                     replaceEnd: "Cambiar el fin programado",
                     cancelEnd: "Cancelar el fin programado",
