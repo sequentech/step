@@ -393,8 +393,8 @@ pub fn classify(
 /// semantics: a malformed one cannot be planned; one with no scheduled-events
 /// member (an older signed package) or no scheduled event instructs nothing,
 /// so an automatic import leaves the tasks earlier schedules planned as they
-/// are (even for a newer signed revision that is empty). Only the standalone
-/// dialog reconciles a newer empty schedule explicitly.
+/// are (even for a newer signed revision that is empty). The standalone dialog
+/// reconciles a newer empty schedule explicitly only for schedule-only packages.
 ///
 /// The workbook task list is independent: absent, it instructs nothing; a
 /// malformed one cannot be planned; present (even empty) it is forwarded,

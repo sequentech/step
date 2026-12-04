@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
+use windmill::services::import::configuration_package_projects::{classify_plan, Availability};
 use windmill::services::import::configuration_package_schedule::{
     applied_package_schedule, package_schedule, plan_input, PackagePlan,
     PackageScheduleError, ScheduleMember,
@@ -368,28 +369,32 @@ impl PackageScheduleImport {
     }
 }
 
-/// The host-only operation's input: only the name and timezone come from the
-/// request; everything that binds the plan to the package comes from it,
-/// including its workbook task list, forwarded exactly when the verified
-/// package carries one. The dialog reconciles the schedule as carried (an
-/// empty one clears earlier schedule tasks, as before); a package without a
-/// schedule member plans only its task list, and one with neither is
-/// refused, as before.
+/// The host-only operation's input. A package carrying workbook tasks uses
+/// the same source instructions as Settings: an empty schedule does not
+/// revoke earlier schedule rows. Keep explicit empty-schedule clearing for
+/// older schedule-only packages imported through this standalone dialog.
 fn package_schedule_input(
     plan: PackagePlan,
     request: &PackageScheduleImport,
 ) -> Result<Value, PluginError> {
+    if plan.tasks.is_some() {
+        return match classify_plan(Ok(plan), &request.name, request.timezone.as_deref()) {
+            Availability::Ready(input) => Ok(input),
+            Availability::Absent(message) | Availability::Invalid(message) => {
+                Err(PluginError::InvalidInput(message))
+            }
+        };
+    }
     let with_schedule = match &plan.schedule {
         ScheduleMember::Carried(_) => true,
-        ScheduleMember::Absent(message) if plan.tasks.is_none() => {
+        ScheduleMember::Absent(message) => {
             return Err(PluginError::InvalidInput(message.clone()))
         }
-        ScheduleMember::NoEvent if plan.tasks.is_none() => {
+        ScheduleMember::NoEvent => {
             return Err(PluginError::InvalidInput(
                 "The package carries no election event, so it has no schedule to plan".into(),
             ))
         }
-        ScheduleMember::Absent(_) | ScheduleMember::NoEvent => false,
     };
     Ok(plan_input(
         &plan,
@@ -663,19 +668,26 @@ mod tests {
             start: "2028-03-01T09:00:00+08:00".into(),
             end: None,
         };
-        // Carried: forwarded as is, beside the schedule.
+        // A header-only schedule and workbook rows must not clear earlier schedule rows.
         let input = package_schedule_input(
             verified_plan(Some(vec![kickoff.clone()])),
             &request,
         )
         .unwrap();
         assert_eq!(input["tasks"][0]["id"], "kickoff");
-        assert!(input.get("schedule").is_some());
+        assert!(input.get("schedule").is_none());
+        let Availability::Ready(settings) =
+            classify_plan(Ok(verified_plan(Some(vec![kickoff.clone()]))), "P", None)
+        else {
+            panic!("Settings must accept these signed workbook rows")
+        };
+        assert_eq!(input, settings, "Stand-alone and Settings agree before either commits");
         // Explicitly empty is forwarded as empty, never dropped.
         let input =
             package_schedule_input(verified_plan(Some(vec![])), &request)
                 .unwrap();
         assert_eq!(input["tasks"], json!([]));
+        assert!(input.get("schedule").is_none());
         // An older package without a schedule member plans its task list
         // only, and is refused as before when it has none.
         let mut extras = verified_plan(Some(vec![kickoff]));
