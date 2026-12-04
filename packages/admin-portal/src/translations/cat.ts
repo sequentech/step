@@ -427,13 +427,17 @@ const catalanTranslation: TranslationType = {
                 deleted: "S'ha suprimit «{{title}}».",
                 archived: "Projecte arxivat.",
                 restored: "Projecte restaurat.",
+                minSpan:
+                    "Una tasca no pot durar menys d'un minut. El final continua després de l'inici.",
+                moveConflict:
+                    "«{{title}}» no s'ha mogut: {{actor}} l'ha canviada mentrestant. La línia de temps ara mostra la seva versió.",
             },
             panel: {
                 details: "Detalls de la tasca",
                 edit: "Edita la tasca",
                 add: "Afegeix una tasca",
                 close: "Tanca els detalls de la tasca",
-                hint: "Seleccioneu una tasca a la línia de temps per veure'n aquí els detalls.",
+                hint: "Seleccioneu una tasca a la línia de temps per veure'n els detalls sota la seva fila.",
                 noTasks: "Aquest projecte encara no té tasques.",
             },
             conflict: {
@@ -499,6 +503,8 @@ const catalanTranslation: TranslationType = {
                 toFix_other: "{{count}} camps per corregir",
                 save: "Desa",
                 delete: "Suprimeix",
+                scheduleNote:
+                    "Aquesta tasca prové de la programació d'un paquet. La propera importació de la programació en restableix el títol, el tipus i les dates.",
             },
             validation: {
                 title: "Introduïu un títol de com a màxim 200 caràcters.",
@@ -531,16 +537,26 @@ const catalanTranslation: TranslationType = {
                 tasks_other: "{{count}} tasques",
                 empty: "Encara no hi ha tasques.",
                 editHelp:
-                    "Assenyaleu o enfoqueu una tasca per veure'n un resum; seleccioneu-la per editar-la a sota. Arrossegueu una barra o feu servir ← → per moure-la 24 hores; afegiu Maj per canviar el final.",
+                    "Assenyaleu o enfoqueu una tasca per veure'n un resum; seleccioneu-la per editar-la sota la seva fila, o premeu F2 per canviar-ne el nom. Arrossegueu una barra o feu servir ← → per moure-la 24 hores; arrossegueu-ne la vora d'inici o de final, o afegiu Maj a les fletxes, per canviar un extrem.",
                 viewHelp:
                     "Assenyaleu o enfoqueu una tasca per veure'n un resum. Seleccioneu-la per veure'n els detalls a sota.",
                 touchEditHelp:
-                    "Toqueu una tasca per editar-la a sota, o arrossegueu una barra per moure-la dies sencers.",
+                    "Toqueu una tasca per editar-la sota la seva fila. Arrossegueu una barra per moure-la dies sencers, o la vora d'una barra seleccionada per canviar-ne l'inici o el final.",
                 touchViewHelp: "Toqueu una tasca per veure'n els detalls a sota.",
                 taskLabel: "{{title}}, de {{start}} a {{end}}, {{status}}",
                 milestoneLabel: "{{title}}, fita el {{at}}, {{status}}",
-                previewEdit: "Feu clic o premeu Retorn per editar",
+                previewEdit: "Feu clic o premeu Retorn per editar, F2 per canviar el nom",
                 previewView: "Feu clic o premeu Retorn per veure els detalls",
+                resizeStart: "Arrossegueu per canviar l'inici",
+                resizeEnd: "Arrossegueu per canviar el final",
+                renameLabel: "Canvia el nom de «{{title}}». Retorn desa, Escapada cancel·la.",
+                addTask: "Tasca nova",
+                addMilestone: "Fita nova",
+                untitled: "Sense títol",
+                unsaved: "sense desar",
+                unsavedLabel: "{{label}}; canvis sense desar, títol «{{title}}»",
+                fromSchedule: "De la programació",
+                dragReadout: "Deixeu anar per desar. Escapada cancel·la.",
             },
         },
         philippinePassport: "Passaport filipí",
@@ -1135,7 +1151,8 @@ const catalanTranslation: TranslationType = {
                     all: "Tots",
                     countries: "Països",
                     accountKind: "Tipus de compte",
-                    tallyAuthorization: "Només autoritzacions d'escrutini i tancament (signatures SBEI)",
+                    tallyAuthorization:
+                        "Només autoritzacions d'escrutini i tancament (signatures SBEI)",
                     kind: {
                         SBEI: "SBEI",
                         OFOV: "OFOV",
@@ -1780,8 +1797,10 @@ const catalanTranslation: TranslationType = {
                     now: {
                         start: "Bloquejar ara",
                         end: "Acabar el bloqueig ara",
-                        startConfirm: "Bloquejar ara aquest esdeveniment electoral? La seva configuració (paperetes, àrees, contesses, candidats, configuració i regles de signatura) es congela en segons. Les aprovacions, els votants, les dates de votació, les claus i el recompte continuen disponibles.",
-                        endConfirm: "Acabar ara el bloqueig d'aquest esdeveniment electoral? La seva configuració torna a ser editable en segons.",
+                        startConfirm:
+                            "Bloquejar ara aquest esdeveniment electoral? La seva configuració (paperetes, àrees, contesses, candidats, configuració i regles de signatura) es congela en segons. Les aprovacions, els votants, les dates de votació, les claus i el recompte continuen disponibles.",
+                        endConfirm:
+                            "Acabar ara el bloqueig d'aquest esdeveniment electoral? La seva configuració torna a ser editable en segons.",
                         startOk: "Bloquejar",
                         endOk: "Acabar el bloqueig",
                         startScheduled: "Bloqueig programat per ara; s'aplica en segons.",
@@ -6362,7 +6381,8 @@ const catalanTranslation: TranslationType = {
                 loadError: "No s'han pogut carregar les sol·licituds que esperen signatures.",
                 signedByYou: "Signada per vós",
                 dismiss: "Descarta",
-                dismissHint: "Amaga-la de la meva llista. La sol·licitud, les seves signatures i les llistes dels altres signants no canvien.",
+                dismissHint:
+                    "Amaga-la de la meva llista. La sol·licitud, les seves signatures i les llistes dels altres signants no canvien.",
                 showDismissed: "Mostra les descartades ({{count}})",
                 hideDismissed: "Amaga les descartades",
                 restore: "Torna-la a la meva llista",

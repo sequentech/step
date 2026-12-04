@@ -61,6 +61,53 @@ export const EditBelowTheTimeline: Story = {
     },
 }
 
+/** The editor is in the chart, under the selected row: there is no second editor elsewhere. */
+export const EditorAnchoredToRow: Story = {
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        const bar = await canvas.findByRole("button", {name: /^Test voting, /})
+        const before = bar.getBoundingClientRect().top
+        // The first click of a double-click focuses the details' heading; the row stays put.
+        await userEvent.dblClick(bar)
+        const input = await canvas.findByRole("textbox", {name: /Rename/})
+        await expect(input).toHaveFocus()
+        await expect(Math.abs(input.getBoundingClientRect().top - before)).toBeLessThan(40)
+        const row = input.closest('[role="listitem"]') as HTMLElement
+        await expect(within(row).getByRole("textbox", {name: "Title"})).toBeVisible()
+        await expect(canvas.getAllByRole("textbox", {name: "Title"})).toHaveLength(1)
+        await userEvent.keyboard("{Escape}")
+        await expect(canvas.getByRole("button", {name: /^Test voting, /})).toHaveFocus()
+    },
+}
+
+/** F2 renames on the chart; Enter saves with the version it read. */
+export const RenameInPlace: Story = {
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        ;(await canvas.findByRole("button", {name: /^Test voting, /})).focus()
+        await userEvent.keyboard("{F2}")
+        const input = await canvas.findByRole("textbox", {name: /Rename/})
+        await userEvent.clear(input)
+        await userEvent.type(input, "Mock polls{Enter}")
+        await expect(await canvas.findByText(/Saved “Mock polls”/)).toBeVisible()
+        await expect(canvas.getByRole("button", {name: /^Mock polls, /})).toHaveFocus()
+    },
+}
+
+/** A milestone added from the chart starts as a ghost row with its title on the bar. */
+export const AddMilestoneInChart: Story = {
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await userEvent.click(await canvas.findByRole("button", {name: "New milestone"}))
+        const input = await canvas.findByRole("textbox", {name: /Rename/})
+        await userEvent.type(input, "Results canvass{Enter}")
+        await expect(await canvas.findByText(/Saved “Results canvass”/)).toBeVisible()
+        await expect(
+            canvas.getByRole("button", {name: /^Results canvass, milestone/})
+        ).toBeVisible()
+    },
+}
+
 /** Leaving with unsaved changes asks first; keeping them stays on the task. */
 export const UnsavedChanges: Story = {
     play: async ({canvasElement, args}) => {

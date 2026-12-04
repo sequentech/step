@@ -818,13 +818,17 @@ const spanishTranslation: TranslationType = {
                 deleted: "Se ha eliminado «{{title}}».",
                 archived: "Proyecto archivado.",
                 restored: "Proyecto restaurado.",
+                minSpan:
+                    "Una tarea no puede durar menos de un minuto. Su fin sigue después de su inicio.",
+                moveConflict:
+                    "«{{title}}» no se ha movido: {{actor}} la cambió mientras tanto. La línea de tiempo muestra ahora su versión.",
             },
             panel: {
                 details: "Detalles de la tarea",
                 edit: "Editar tarea",
                 add: "Añadir tarea",
                 close: "Cerrar los detalles de la tarea",
-                hint: "Selecciona una tarea en la línea de tiempo para ver aquí sus detalles.",
+                hint: "Selecciona una tarea en la línea de tiempo para ver sus detalles bajo su fila.",
                 noTasks: "Este proyecto aún no tiene tareas.",
             },
             conflict: {
@@ -890,6 +894,8 @@ const spanishTranslation: TranslationType = {
                 toFix_other: "{{count}} campos por corregir",
                 save: "Guardar",
                 delete: "Eliminar",
+                scheduleNote:
+                    "Esta tarea viene de la programación de un paquete. La próxima importación de la programación restablece su título, tipo y fechas.",
             },
             validation: {
                 title: "Introduce un título de como máximo 200 caracteres.",
@@ -922,16 +928,26 @@ const spanishTranslation: TranslationType = {
                 tasks_other: "{{count}} tareas",
                 empty: "Aún no hay tareas.",
                 editHelp:
-                    "Señala o enfoca una tarea para ver un resumen; selecciónala para editarla abajo. Arrastra una barra o usa ← → para moverla 24 horas; añade Mayús para cambiar el fin.",
+                    "Señala o enfoca una tarea para ver un resumen; selecciónala para editarla bajo su fila, o pulsa F2 para renombrarla. Arrastra una barra o usa ← → para moverla 24 horas; arrastra su borde de inicio o de fin, o añade Mayús a las flechas, para cambiar un extremo.",
                 viewHelp:
                     "Señala o enfoca una tarea para ver un resumen. Selecciónala para ver sus detalles abajo.",
                 touchEditHelp:
-                    "Toca una tarea para editarla abajo, o arrastra una barra para moverla días completos.",
+                    "Toca una tarea para editarla bajo su fila. Arrastra una barra para moverla días completos, o el borde de una barra seleccionada para cambiar su inicio o su fin.",
                 touchViewHelp: "Toca una tarea para ver sus detalles abajo.",
                 taskLabel: "{{title}}, de {{start}} a {{end}}, {{status}}",
                 milestoneLabel: "{{title}}, hito el {{at}}, {{status}}",
-                previewEdit: "Haz clic o pulsa Intro para editar",
+                previewEdit: "Haz clic o pulsa Intro para editar, F2 para renombrar",
                 previewView: "Haz clic o pulsa Intro para ver los detalles",
+                resizeStart: "Arrastra para cambiar el inicio",
+                resizeEnd: "Arrastra para cambiar el fin",
+                renameLabel: "Renombrar «{{title}}». Intro guarda, Escape cancela.",
+                addTask: "Nueva tarea",
+                addMilestone: "Nuevo hito",
+                untitled: "Sin título",
+                unsaved: "sin guardar",
+                unsavedLabel: "{{label}}; cambios sin guardar, título «{{title}}»",
+                fromSchedule: "De la programación",
+                dragReadout: "Suelta para guardar. Escape cancela.",
             },
         },
         philippinePassport: "Pasaporte filipino",
@@ -2169,12 +2185,15 @@ const spanishTranslation: TranslationType = {
                     now: {
                         start: "Bloquear ahora",
                         end: "Terminar bloqueo ahora",
-                        startConfirm: "¿Bloquear ahora este evento electoral? Su configuración (papeletas, áreas, contiendas, candidatos, configuración y reglas de firma) se congela en segundos. Las aprobaciones, los votantes, las fechas de votación, las claves y el recuento siguen disponibles.",
-                        endConfirm: "¿Terminar ahora el bloqueo de este evento electoral? Su configuración vuelve a ser editable en segundos.",
+                        startConfirm:
+                            "¿Bloquear ahora este evento electoral? Su configuración (papeletas, áreas, contiendas, candidatos, configuración y reglas de firma) se congela en segundos. Las aprobaciones, los votantes, las fechas de votación, las claves y el recuento siguen disponibles.",
+                        endConfirm:
+                            "¿Terminar ahora el bloqueo de este evento electoral? Su configuración vuelve a ser editable en segundos.",
                         startOk: "Bloquear",
                         endOk: "Terminar bloqueo",
                         startScheduled: "Bloqueo programado para ahora; se aplica en segundos.",
-                        endScheduled: "Fin del bloqueo programado para ahora; se aplica en segundos.",
+                        endScheduled:
+                            "Fin del bloqueo programado para ahora; se aplica en segundos.",
                     },
                     scheduleEnd: "Programar el fin del bloqueo",
                     replaceEnd: "Cambiar el fin programado",
@@ -6801,7 +6820,8 @@ const spanishTranslation: TranslationType = {
                 loadError: "No se pudieron cargar las solicitudes que esperan firmas.",
                 signedByYou: "Firmada por usted",
                 dismiss: "Descartar",
-                dismissHint: "Ocultar de mi lista. La solicitud, sus firmas y las listas de los demás firmantes no cambian.",
+                dismissHint:
+                    "Ocultar de mi lista. La solicitud, sus firmas y las listas de los demás firmantes no cambian.",
                 showDismissed: "Mostrar descartadas ({{count}})",
                 hideDismissed: "Ocultar descartadas",
                 restore: "Volver a mostrar en mi lista",

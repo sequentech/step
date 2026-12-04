@@ -368,6 +368,26 @@ export const Timeline: React.FC<Props> = ({
                     )}
                 </Typography>
             </Stack>
+            {editable && onAdd && (
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{mb: 1}}>
+                    <Button
+                        size="small"
+                        startIcon={<AddIcon />}
+                        disabled={busy}
+                        onClick={() => onAdd(TaskKind.Task)}
+                    >
+                        {t("projects.timeline.addTask")}
+                    </Button>
+                    <Button
+                        size="small"
+                        startIcon={<FlagOutlinedIcon />}
+                        disabled={busy}
+                        onClick={() => onAdd(TaskKind.Milestone)}
+                    >
+                        {t("projects.timeline.addMilestone")}
+                    </Button>
+                </Stack>
+            )}
             <Box
                 ref={container}
                 sx={{
@@ -913,45 +933,30 @@ export const Timeline: React.FC<Props> = ({
                             )
                         })}
                     </Box>
-                    {!rows.length && (
-                        <Typography sx={{p: 3}} color="text.secondary">
-                            {t("projects.timeline.empty")}
-                        </Typography>
-                    )}
-                    {editable && onAdd && (
-                        // Outside the list: actions, not tasks. Sticky, so always in view.
-                        <Stack
-                            direction="row"
-                            spacing={1}
-                            flexWrap="wrap"
-                            useFlexGap
+                    {details && !rows.some((task) => task.id === selected) && (
+                        // The open task is gone (deleted elsewhere): its draft and any
+                        // guard stay visible here, still the one details section.
+                        <Box
+                            data-testid="projects-anchored-details"
                             sx={{
                                 position: "sticky",
                                 left: 0,
                                 width: width || "100%",
                                 maxWidth: "100%",
                                 boxSizing: "border-box",
-                                px: 1,
-                                py: 0.5,
+                                p: {xs: 1, md: 1.5},
+                                bgcolor: "background.default",
+                                borderBottom: 1,
+                                borderColor: "divider",
                             }}
                         >
-                            <Button
-                                size="small"
-                                startIcon={<AddIcon />}
-                                disabled={busy}
-                                onClick={() => onAdd(TaskKind.Task)}
-                            >
-                                {t("projects.timeline.addTask")}
-                            </Button>
-                            <Button
-                                size="small"
-                                startIcon={<FlagOutlinedIcon />}
-                                disabled={busy}
-                                onClick={() => onAdd(TaskKind.Milestone)}
-                            >
-                                {t("projects.timeline.addMilestone")}
-                            </Button>
-                        </Stack>
+                            {details}
+                        </Box>
+                    )}
+                    {!rows.length && (
+                        <Typography sx={{p: 3}} color="text.secondary">
+                            {t("projects.timeline.empty")}
+                        </Typography>
                     )}
                 </Box>
             </Box>

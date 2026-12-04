@@ -432,13 +432,17 @@ const frenchTranslation: TranslationType = {
                 deleted: "« {{title}} » supprimée.",
                 archived: "Projet archivé.",
                 restored: "Projet restauré.",
+                minSpan:
+                    "Une tâche ne peut pas durer moins d'une minute. Sa fin reste après son début.",
+                moveConflict:
+                    "« {{title}} » n'a pas été déplacée : {{actor}} l'a modifiée entre-temps. La frise affiche maintenant sa version.",
             },
             panel: {
                 details: "Détails de la tâche",
                 edit: "Modifier la tâche",
                 add: "Ajouter une tâche",
                 close: "Fermer les détails de la tâche",
-                hint: "Sélectionnez une tâche sur la frise pour voir ses détails ici.",
+                hint: "Sélectionnez une tâche sur la frise pour voir ses détails sous sa ligne.",
                 noTasks: "Ce projet n'a pas encore de tâches.",
             },
             conflict: {
@@ -504,6 +508,8 @@ const frenchTranslation: TranslationType = {
                 toFix_other: "{{count}} champs à corriger",
                 save: "Enregistrer",
                 delete: "Supprimer",
+                scheduleNote:
+                    "Cette tâche vient du calendrier d'un paquet. La prochaine importation du calendrier rétablit son titre, son type et ses dates.",
             },
             validation: {
                 title: "Saisissez un titre de 200 caractères au plus.",
@@ -536,16 +542,26 @@ const frenchTranslation: TranslationType = {
                 tasks_other: "{{count}} tâches",
                 empty: "Aucune tâche pour l'instant.",
                 editHelp:
-                    "Pointez ou ciblez une tâche pour un résumé ; sélectionnez-la pour la modifier en dessous. Faites glisser une barre ou utilisez ← → pour la déplacer de 24 heures ; ajoutez Maj pour changer la fin.",
+                    "Pointez ou ciblez une tâche pour un résumé ; sélectionnez-la pour la modifier sous sa ligne, ou appuyez sur F2 pour la renommer. Faites glisser une barre ou utilisez ← → pour la déplacer de 24 heures ; faites glisser son bord de début ou de fin, ou ajoutez Maj aux flèches, pour changer une extrémité.",
                 viewHelp:
                     "Pointez ou ciblez une tâche pour un résumé. Sélectionnez-la pour voir ses détails en dessous.",
                 touchEditHelp:
-                    "Touchez une tâche pour la modifier en dessous, ou faites glisser une barre pour la déplacer de jours entiers.",
+                    "Touchez une tâche pour la modifier sous sa ligne. Faites glisser une barre pour la déplacer de jours entiers, ou le bord d'une barre sélectionnée pour changer son début ou sa fin.",
                 touchViewHelp: "Touchez une tâche pour voir ses détails en dessous.",
                 taskLabel: "{{title}}, du {{start}} au {{end}}, {{status}}",
                 milestoneLabel: "{{title}}, jalon le {{at}}, {{status}}",
-                previewEdit: "Cliquez ou appuyez sur Entrée pour modifier",
+                previewEdit: "Cliquez ou appuyez sur Entrée pour modifier, F2 pour renommer",
                 previewView: "Cliquez ou appuyez sur Entrée pour voir les détails",
+                resizeStart: "Faites glisser pour changer le début",
+                resizeEnd: "Faites glisser pour changer la fin",
+                renameLabel: "Renommer « {{title}} ». Entrée enregistre, Échap annule.",
+                addTask: "Nouvelle tâche",
+                addMilestone: "Nouveau jalon",
+                untitled: "Sans titre",
+                unsaved: "non enregistrée",
+                unsavedLabel: "{{label}} ; modifications non enregistrées, titre « {{title}} »",
+                fromSchedule: "Du calendrier",
+                dragReadout: "Relâchez pour enregistrer. Échap annule.",
             },
         },
         philippinePassport: "Passeport philippin",
@@ -1061,7 +1077,8 @@ const frenchTranslation: TranslationType = {
                     all: "Tous",
                     countries: "Pays",
                     accountKind: "Type de compte",
-                    tallyAuthorization: "Uniquement les autorisations de dépouillement et de clôture (signatures SBEI)",
+                    tallyAuthorization:
+                        "Uniquement les autorisations de dépouillement et de clôture (signatures SBEI)",
                     kind: {
                         SBEI: "SBEI",
                         OFOV: "OFOV",
@@ -1787,12 +1804,16 @@ const frenchTranslation: TranslationType = {
                     now: {
                         start: "Verrouiller maintenant",
                         end: "Lever le verrouillage maintenant",
-                        startConfirm: "Verrouiller maintenant cet événement électoral ? Sa configuration (bulletins, zones, scrutins, candidats, configuration et règles de signature) est gelée en quelques secondes. Les approbations, les électeurs, les dates de vote, les clés et le dépouillement restent disponibles.",
-                        endConfirm: "Lever maintenant le verrouillage de cet événement électoral ? Sa configuration redevient modifiable en quelques secondes.",
+                        startConfirm:
+                            "Verrouiller maintenant cet événement électoral ? Sa configuration (bulletins, zones, scrutins, candidats, configuration et règles de signature) est gelée en quelques secondes. Les approbations, les électeurs, les dates de vote, les clés et le dépouillement restent disponibles.",
+                        endConfirm:
+                            "Lever maintenant le verrouillage de cet événement électoral ? Sa configuration redevient modifiable en quelques secondes.",
                         startOk: "Verrouiller",
                         endOk: "Lever le verrouillage",
-                        startScheduled: "Verrouillage programmé pour maintenant ; il s'applique en quelques secondes.",
-                        endScheduled: "Fin du verrouillage programmée pour maintenant ; elle s'applique en quelques secondes.",
+                        startScheduled:
+                            "Verrouillage programmé pour maintenant ; il s'applique en quelques secondes.",
+                        endScheduled:
+                            "Fin du verrouillage programmée pour maintenant ; elle s'applique en quelques secondes.",
                     },
                     scheduleEnd: "Planifier la fin du verrouillage",
                     replaceEnd: "Modifier la fin programmée",
@@ -6400,7 +6421,8 @@ const frenchTranslation: TranslationType = {
                 loadError: "Les demandes en attente de signatures n'ont pas pu être chargées.",
                 signedByYou: "Signée par vous",
                 dismiss: "Masquer",
-                dismissHint: "Masquer de ma liste. La demande, ses signatures et les listes des autres signataires ne changent pas.",
+                dismissHint:
+                    "Masquer de ma liste. La demande, ses signatures et les listes des autres signataires ne changent pas.",
                 showDismissed: "Afficher les masquées ({{count}})",
                 hideDismissed: "Cacher les masquées",
                 restore: "Remettre dans ma liste",

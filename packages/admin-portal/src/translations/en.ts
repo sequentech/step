@@ -952,13 +952,16 @@ const englishTranslation = {
                 deleted: "Deleted “{{title}}”.",
                 archived: "Project archived.",
                 restored: "Project restored.",
+                minSpan: "A task can't be shorter than a minute. Its end stays after its start.",
+                moveConflict:
+                    "“{{title}}” was not moved: {{actor}} changed it meanwhile. The timeline now shows their version.",
             },
             panel: {
                 details: "Task details",
                 edit: "Edit task",
                 add: "Add task",
                 close: "Close task details",
-                hint: "Select a task on the timeline to see its details here.",
+                hint: "Select a task on the timeline to see its details under its row.",
                 noTasks: "This project has no tasks yet.",
             },
             conflict: {
@@ -1023,6 +1026,8 @@ const englishTranslation = {
                 toFix_other: "{{count}} fields to fix",
                 save: "Save",
                 delete: "Delete",
+                scheduleNote:
+                    "This task comes from a package schedule. The next schedule import resets its title, type and dates.",
             },
             validation: {
                 title: "Enter a title of at most 200 characters.",
@@ -1055,16 +1060,26 @@ const englishTranslation = {
                 tasks_other: "{{count}} tasks",
                 empty: "No tasks yet.",
                 editHelp:
-                    "Point at or focus a task for a summary; select it to edit below. Drag a bar or use ← → to move it by 24 hours; add Shift to change the end.",
+                    "Point at or focus a task for a summary; select it to edit it under its row, or press F2 to rename it. Drag a bar or use ← → to move it by 24 hours; drag its start or end edge, or add Shift to the arrows, to change one end.",
                 viewHelp:
                     "Point at or focus a task for a summary. Select it to see its details below.",
                 touchEditHelp:
-                    "Tap a task to edit it below, or drag a bar to move it by whole days.",
+                    "Tap a task to edit it under its row. Drag a bar to move it by whole days, or a selected bar's edge to change its start or end.",
                 touchViewHelp: "Tap a task to see its details below.",
                 taskLabel: "{{title}}, {{start}} to {{end}}, {{status}}",
                 milestoneLabel: "{{title}}, milestone at {{at}}, {{status}}",
-                previewEdit: "Click or press Enter to edit",
+                previewEdit: "Click or press Enter to edit, F2 to rename",
                 previewView: "Click or press Enter for details",
+                resizeStart: "Drag to change the start",
+                resizeEnd: "Drag to change the end",
+                renameLabel: "Rename “{{title}}”. Enter saves, Escape cancels.",
+                addTask: "New task",
+                addMilestone: "New milestone",
+                untitled: "Untitled",
+                unsaved: "unsaved",
+                unsavedLabel: "{{label}}; unsaved changes, title “{{title}}”",
+                fromSchedule: "From schedule",
+                dragReadout: "Release to save. Escape cancels.",
             },
         },
         philippinePassport: "Passport",
@@ -2296,12 +2311,15 @@ const englishTranslation = {
                     now: {
                         start: "Lock down now",
                         end: "End lockdown now",
-                        startConfirm: "Lock down this election event now? Its setup (ballots, areas, contests, candidates, configuration and signing rules) is frozen within seconds. Approvals, voters, voting dates, keys and tally stay available.",
-                        endConfirm: "End the lockdown of this election event now? Its setup becomes editable again within seconds.",
+                        startConfirm:
+                            "Lock down this election event now? Its setup (ballots, areas, contests, candidates, configuration and signing rules) is frozen within seconds. Approvals, voters, voting dates, keys and tally stay available.",
+                        endConfirm:
+                            "End the lockdown of this election event now? Its setup becomes editable again within seconds.",
                         startOk: "Lock down",
                         endOk: "End lockdown",
                         startScheduled: "Lockdown scheduled for now; it applies within seconds.",
-                        endScheduled: "End of lockdown scheduled for now; it applies within seconds.",
+                        endScheduled:
+                            "End of lockdown scheduled for now; it applies within seconds.",
                     },
                     since: "Locked down since {{date}}.",
                     scheduledEnd: "End of lockdown scheduled for {{date}}.",
@@ -6848,7 +6866,8 @@ const englishTranslation = {
                 loadError: "The requests waiting for signatures couldn't be loaded.",
                 signedByYou: "Signed by you",
                 dismiss: "Dismiss",
-                dismissHint: "Hide from my list. The request, its signatures and other signers' lists don't change.",
+                dismissHint:
+                    "Hide from my list. The request, its signatures and other signers' lists don't change.",
                 showDismissed: "Show dismissed ({{count}})",
                 hideDismissed: "Hide dismissed",
                 restore: "Bring back to my list",
