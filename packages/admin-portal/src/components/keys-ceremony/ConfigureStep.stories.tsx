@@ -38,6 +38,10 @@ const electionEvent: Sequent_Backend_Election_Event = {
 }
 const OTHER_EVENT_ID = "77777777-7777-4777-8777-777777777777"
 const OTHER_TENANT_ID = "88888888-8888-4888-8888-888888888888"
+/**
+ * An election as Hasura stores it: no top-level alias or name, the translated
+ * alias and name in `presentation`, and the former alias in `external_id`.
+ */
 const asElection = (
     id: string,
     name: string,
@@ -47,9 +51,8 @@ const asElection = (
         id,
         tenant_id: TENANT_ID,
         election_event_id: EVENT_ID,
-        name,
-        alias: name,
         external_id: name,
+        presentation: {i18n: {en: {alias: name, name}}},
         keys_ceremony_id: null,
         ...scope,
     }) as unknown as Sequent_Backend_Election
@@ -104,15 +107,15 @@ function searchElections({filter}: ElectionSearchParams): Sequent_Backend_Electi
         return []
     }
     const text = (search.text ?? "").trim().toLowerCase()
+    // As `electionSearchQuery`'s `_or`: `external_id` ILIKE, or `presentation`
+    // cast to a string ILIKE (where the translated alias and name live).
     return ELECTIONS.filter(
         (candidate) =>
             candidate.tenant_id === filter.tenant_id &&
             candidate.election_event_id === filter.election_event_id &&
             candidate.keys_ceremony_id == null &&
-            [candidate.alias, candidate.external_id].some((value) =>
-                String(value ?? "")
-                    .toLowerCase()
-                    .includes(text)
+            [candidate.external_id ?? "", JSON.stringify(candidate.presentation ?? null)].some(
+                (value) => value.toLowerCase().includes(text)
             )
     )
 }
@@ -210,6 +213,8 @@ const ceremony: Sequent_Backend_Keys_Ceremony = {
 }
 // What a tenant's custom CSS may do: hide the trustees picker altogether.
 const HIDE_TRUSTEES_CSS = ".keys-ceremony-trustees { display: none !important }"
+/** The message of the GraphQL error the `graphql-error` outcome answers. */
+const GRAPHQL_ERROR = "Keys ceremony service unavailable"
 
 let boundary: ReturnType<typeof graphqlBoundary>
 let unexpectedReads: string[]
@@ -221,7 +226,7 @@ let trusteeRead: ReturnType<typeof fn>
 let electionRead: ReturnType<typeof fn>
 let dataProvider: ReturnType<typeof testDataProvider>
 type Props = React.ComponentProps<typeof ConfigureStep> & {
-    outcome: "success" | "permission-error"
+    outcome: "success" | "permission-error" | "graphql-error"
     /** Delays each answer of the trustees list. */
     trusteeDelayMs?: number
     /** How many reads of the trustees list fail before they succeed. */
@@ -257,15 +262,20 @@ const meta = {
         electionRead = fn()
         let failures = args.trusteeFailures ?? 0
         boundary = graphqlBoundary({
-            CreateKeysCeremony: () => ({
-                data: {
-                    create_keys_ceremony: {
-                        keys_ceremony_id: args.outcome === "success" ? CEREMONY_ID : null,
-                        error_message:
-                            args.outcome === "permission-error" ? "permission-labels" : null,
-                    },
-                },
-            }),
+            CreateKeysCeremony: () =>
+                args.outcome === "graphql-error"
+                    ? {errors: [{message: GRAPHQL_ERROR}]}
+                    : {
+                          data: {
+                              create_keys_ceremony: {
+                                  keys_ceremony_id: args.outcome === "success" ? CEREMONY_ID : null,
+                                  error_message:
+                                      args.outcome === "permission-error"
+                                          ? "permission-labels"
+                                          : null,
+                              },
+                          },
+                      },
         })
         dataProvider = testDataProvider({
             getList: async <RecordType extends RaRecord>(resource: string, params: unknown) => {
@@ -609,6 +619,41 @@ export const PermissionLabelsFailure: Story = {
         ).toBeVisible()
         expect(args.openCeremonyStep).not.toHaveBeenCalled()
         expect(boundary.calls).toHaveLength(1)
+        expect(boundary.unexpected).toEqual([])
+        expect(unexpectedReads).toEqual([])
+    },
+}
+/**
+ * The mutation answers a GraphQL error: the product's translated error is
+ * shown with the server's message, and nothing is reported as created.
+ */
+export const GraphqlErrorFailure: Story = {
+    args: {outcome: "graphql-error"},
+    play: async ({canvasElement, args}) => {
+        const canvas = within(canvasElement)
+        await selectTrustees(canvasElement)
+        const dialog = await openConfirmation(canvasElement)
+        await userEvent.click(dialog.getByRole("button", {name: "Yes, Create Key Ceremony"}))
+        await expect(
+            await canvas.findByText(new RegExp(`^Error creating Key Ceremony: .*${GRAPHQL_ERROR}`))
+        ).toBeVisible()
+        expect(args.openCeremonyStep).not.toHaveBeenCalled()
+        expect(args.setCurrentCeremony).not.toHaveBeenCalled()
+        expect(within(document.body).queryByText("Key Ceremony created")).not.toBeInTheDocument()
+        expect(boundary.calls).toEqual([
+            {
+                name: "CreateKeysCeremony",
+                variables: {
+                    electionEventId: EVENT_ID,
+                    threshold: 2,
+                    trusteeNames: ["Alice", "Bob"],
+                    electionId: null,
+                    name: "All Elections",
+                    isAutomaticCeremony: false,
+                },
+                headers: {"x-hasura-role": "admin-ceremony"},
+            },
+        ])
         expect(boundary.unexpected).toEqual([])
         expect(unexpectedReads).toEqual([])
     },
@@ -1034,8 +1079,9 @@ export const TooFewEligibleTrustees: Story = {
         ).toBeVisible()
         await expect(canvas.getByRole("button", {name: "Retry"})).toBeVisible()
         expect(canvas.queryByText(/lower the threshold/)).not.toBeInTheDocument()
-        await userEvent.click(canvas.getByRole("button", {name: "Create Key Ceremony"}))
-        await delay(200)
+        // Creating is intentionally disabled (MUI sets `pointer-events: none`,
+        // so it cannot be clicked): assert that instead of clicking.
+        await expect(canvas.getByRole("button", {name: "Create Key Ceremony"})).toBeDisabled()
         expect(within(document.body).queryByRole("dialog")).not.toBeInTheDocument()
         assertNoRequests()
     },
