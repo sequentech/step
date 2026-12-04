@@ -165,8 +165,13 @@ const spanishTranslation: TranslationType = {
                 willEnable: "Al aplicar se activa Proyectos en este inquilino.",
                 enabled: "Se activó Proyectos en este inquilino.",
                 retry: "Las secciones del paquete se aplicaron, pero su importación en Proyectos no terminó. Previsualice y aplique de nuevo el mismo paquete con Proyectos seleccionado: solo se repite la importación en Proyectos.",
+                timezoneNeeded:
+                    "El calendario firmado no indica una única zona horaria para el proyecto nuevo. Elija una y previsualice de nuevo; no se toma la de este navegador.",
+                timezone: "Zona horaria del proyecto",
+                timezoneNone: "Elija una zona horaria",
                 state: {
                     "not-selected": "no se importa",
+                    "needs-timezone": "necesita una zona horaria",
                     "pending": "no se llegó",
                     "no-schedule": "nada que importar",
                     "blocked": "no se puede importar",
@@ -176,6 +181,20 @@ const spanishTranslation: TranslationType = {
                     "failed": "falló, sin cambios",
                     "unknown": "no se sabe si se importó",
                 },
+            },
+            importChoice: {
+                title: "Importar de este paquete",
+                help: "Lo que la previsualización y la aplicación importan de verdad. Una parte desmarcada no se previsualiza ni se cambia en este cliente, aunque el paquete la traiga, y el resultado la indica como omitida. Cambiar esto descarta la previsualización actual.",
+                section: "Importar {{section}}",
+                trusteesHelp:
+                    "Desmarcado por defecto. Mientras lo esté, no se registra ni se cambia ninguna autoridad ni clave de autoridad, y los administradores que el paquete asigna a una autoridad bloquean la previsualización.",
+                needsEvent: "Requiere el evento electoral: marque antes Importar Evento electoral.",
+                census: "Importar el censo del evento electoral",
+                censusHelp:
+                    "Va con el evento electoral: el evento firmado se importa completo, así que su censo no se puede importar ni dejar fuera por separado.",
+                summary: "Se importan {{selected}} de {{available}} secciones",
+                summarySkipped: "Omitidas: {{sections}}",
+                summaryAll: "Se importan todas las secciones que trae el paquete",
             },
             hub: {
                 recovery: {
@@ -217,7 +236,7 @@ const spanishTranslation: TranslationType = {
                 sectionOf: "Sección {{n}} de {{total}}",
                 sectionNotInRun: "La ejecución mostrada no tiene registro de esta sección.",
                 requirementsHelp:
-                    "Lo que debe contener este paquete. Una sección obligatoria que falte bloquea la previsualización; una sin marcar no se omite: se aplica igualmente si el paquete la trae, Autoridades incluidas. Cambiar esto descarta la previsualización actual.",
+                    "Solo una comprobación de rigor: lo que debe contener este paquete. Una sección obligatoria que falte bloquea la previsualización. Esto no decide qué se importa; eso lo decide Importar de este paquete. Cambiar esto descarta la previsualización actual.",
                 signerRoster: "Lista de firmantes",
                 rosterBinding: "Generación {{generation}} · {{approvals}} aprobaciones",
                 confirmOrder: "Estas secciones cambian, una a una, en este orden:",
@@ -250,6 +269,7 @@ const spanishTranslation: TranslationType = {
                     blocked: "Bloqueada",
                     missing: "Falta",
                     notInPackage: "No está en el paquete",
+                    skipped: "Omitida",
                     failed: "Falló",
                     notConfirmed: "Sin confirmar",
                     applying: "Aplicando",
@@ -447,7 +467,7 @@ const spanishTranslation: TranslationType = {
             tenant: "Cliente: {{tenantId}}",
             notPermitted:
                 "Importar un paquete de configuración requiere tenant-write, user-write, role-write, trustee-create, trustee-write y election-event-create en este cliente.",
-            requirements: "El paquete debe incluir",
+            requirements: "Obligatorio en el paquete (comprobación de rigor)",
             censusRequired: "El censo del evento electoral",
             sections: {
                 "tenant-configuration": "Configuración del cliente",

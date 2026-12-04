@@ -102,6 +102,16 @@ pub struct ApplyContext {
     /// Who imports Projects, stamped by Harvest from the verified token when
     /// it holds the rights to; `None` otherwise.
     pub projects_operator: Option<super::configuration_package_projects::ProjectsOperator>,
+    /// The operator's explicit timezone for a new project, from the request
+    /// Harvest validated; bound to the Apply through its confirmed Preview.
+    pub projects_timezone: Option<String>,
+    /// What the confirmed Preview of an opt-in Apply saw, read by the task
+    /// from that Preview's record. `None` for a Preview, and for an Apply
+    /// without one (which then imports nothing).
+    pub projects_confirmed: Option<super::configuration_package_projects::ConfirmedProjects>,
+    /// The sections the operator chose to import, from the request; `None`
+    /// imports every section the package carries.
+    pub selection: Option<super::configuration_package_selection::Selection>,
 }
 
 /// The event's id on this tenant: derived from the tenant and the package, so
@@ -1021,7 +1031,122 @@ impl PlatformTarget {
     }
 }
 
+const PROJECTS_RIGHTS: &str = "Importing Projects needs a current Admin Portal administrator with tenant-write and projects-manage on this tenant. Ask for them, or clear Import Projects";
+
+/// Why the configuration a Projects import would plan is no longer exactly
+/// the one this run verified and applied, as read under the tenant's import
+/// lock. `None` when it still is.
+#[allow(clippy::too_many_arguments)]
+pub fn projects_source_drift(
+    tenant_id: &str,
+    package_sha256: &str,
+    verified_manifest_sha256: &str,
+    verified_revision: u64,
+    readmitted_manifest_sha256: Option<&str>,
+    head: Option<(
+        &sequent_core::election_config::package_verify::LastImport,
+        &str,
+    )>,
+    events_expected: usize,
+    events_found: usize,
+) -> Option<String> {
+    const STALE: &str = "The tenant's configuration changed since this package was applied (a newer import, a changed signing trust or a removed election event). Projects were not imported; apply the current package instead";
+    if readmitted_manifest_sha256 != Some(verified_manifest_sha256) {
+        return Some(STALE.into());
+    }
+    let Some((head, event)) = head else {
+        return Some(STALE.into());
+    };
+    if head.revision != verified_revision
+        || !head
+            .manifest_sha256
+            .eq_ignore_ascii_case(verified_manifest_sha256)
+        || event != derived_event_id(tenant_id, package_sha256)
+        || events_found != events_expected
+    {
+        return Some(STALE.into());
+    }
+    None
+}
+
 impl PlatformTarget {
+    /// Rechecks, inside the Projects transaction and under the tenant's
+    /// import lock that transaction holds, that the authenticated package
+    /// bytes still verify under the tenant's current signing trust as the
+    /// same manifest, that it is still the newest import of its
+    /// configuration with this application's official event, and that every
+    /// official and companion event it applied still exists for this tenant
+    /// (locked against deletion until the import commits). A configuration
+    /// history row alone is not proof the election exists.
+    async fn projects_source_problem(
+        &self,
+        tx: &deadpool_postgres::Transaction<'_>,
+    ) -> Result<Option<String>> {
+        use sequent_core::election_config::package_verify::Admission;
+        let context = &self.context;
+        let (Some(bytes), Some(verified)) = (
+            context.signed_package.as_deref(),
+            context.verified.as_deref(),
+        ) else {
+            return Ok(Some(
+                "Projects are imported only from a signed configuration package".into(),
+            ));
+        };
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        let policy = crate::services::browser_package_policy::BrowserPolicy::load_with_db(
+            tx,
+            &context.tenant_id,
+        )
+        .await;
+        let setting = super::configuration_package::tenant_setting(tx, &context.tenant_id).await?;
+        let lists =
+            crate::postgres::configuration_packages::revocation_lists(tx, &context.tenant_id)
+                .await?;
+        let readmitted = match crate::services::browser_package_policy::admit_with_policy(
+            bytes,
+            setting.as_ref(),
+            &context.tenant_id,
+            lists,
+            chrono::Utc::now(),
+            &policy,
+        ) {
+            Ok(Admission::Verified(current)) if digest == context.package_sha256 => {
+                Some(current.manifest_sha256.clone())
+            }
+            _ => None,
+        };
+        let configuration = &verified.manifest.configuration;
+        let head = crate::postgres::configuration_packages::last_import_with_event(
+            tx,
+            &context.tenant_id,
+            &configuration.external_id,
+        )
+        .await?;
+        let members = event_members(&context.tenant_id, &context.package_sha256, Some(verified));
+        let ids = members
+            .iter()
+            .map(|member| uuid::Uuid::parse_str(&member.event_id))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let found = tx
+            .query(
+                "SELECT id FROM sequent_backend.election_event \
+                 WHERE tenant_id = $1 AND id = ANY($2) FOR KEY SHARE",
+                &[&uuid::Uuid::parse_str(&context.tenant_id)?, &ids],
+            )
+            .await?
+            .len();
+        Ok(projects_source_drift(
+            &context.tenant_id,
+            &context.package_sha256,
+            &verified.manifest_sha256,
+            configuration.revision,
+            readmitted.as_deref(),
+            head.as_ref().map(|(head, event)| (head, event.as_str())),
+            ids.len(),
+            found,
+        ))
+    }
+
     /// Previews (`apply` false) or applies the Projects import of the
     /// verified package for the application's own tenant. A preview's
     /// transaction is always rolled back; an application's commits only a
@@ -1040,7 +1165,11 @@ impl PlatformTarget {
         if context.projects != ProjectsChoice::Import {
             return Ok(ProjectsStatus::NotSelected);
         }
-        let input = match availability(context.verified.as_deref(), carries_event) {
+        let input = match availability(
+            context.verified.as_deref(),
+            carries_event,
+            context.projects_timezone.as_deref(),
+        ) {
             Availability::Absent(reason) => return Ok(ProjectsStatus::NoSchedule { reason }),
             Availability::Invalid(reason) => {
                 return Ok(ProjectsStatus::Blocked {
@@ -1059,6 +1188,37 @@ impl PlatformTarget {
             });
         };
         let identity = operator.identity(&context.tenant_id)?;
+        // The stamped token roles are not enough on their own: the same
+        // operator (the audited actor) must still hold the rights now, in
+        // the tenant realm, as an enabled interactive user. Nothing is
+        // granted; the package's own role changes never count, since they
+        // are not the operator's until Keycloak says so.
+        if !context
+            .audit_actor
+            .as_ref()
+            .and_then(|actor| actor.user_id.as_deref())
+            .is_some_and(|actor| actor == operator.user_id)
+        {
+            return Ok(ProjectsStatus::Blocked {
+                errors: vec![PROJECTS_RIGHTS.into()],
+            });
+        }
+        if self
+            .require_live_permissions(
+                &[
+                    Permissions::ADMIN_USER,
+                    Permissions::TENANT_WRITE,
+                    Permissions::PROJECTS_MANAGE,
+                ],
+                PROJECTS_RIGHTS,
+            )
+            .await
+            .is_err()
+        {
+            return Ok(ProjectsStatus::Blocked {
+                errors: vec![PROJECTS_RIGHTS.into()],
+            });
+        }
         let registry = registry()?;
         let mut db: DbClient = get_hasura_pool().await.get().await?;
         let transaction = db.transaction().await?;
@@ -1076,7 +1236,27 @@ impl PlatformTarget {
             transaction.rollback().await?;
             return Ok(status);
         }
-        let status = match apply_in(&transaction, &registry, &identity, input).await {
+        // Every opt-in Apply is bound to its operator's confirmed Preview.
+        let Some(confirmed) = context.projects_confirmed.as_ref() else {
+            transaction.rollback().await?;
+            return Ok(ProjectsStatus::Blocked {
+                errors: vec![
+                    "Importing Projects needs your confirmed Preview of this package with Import Projects. Preview it again".into(),
+                ],
+            });
+        };
+        // The tenant's import lock, taken once by this transaction only (the
+        // run holds no other connection's lock now), so no newer signed
+        // import can commit between this check and the Projects write.
+        crate::postgres::configuration_packages::lock_imports(&transaction, &context.tenant_id)
+            .await?;
+        if let Some(problem) = self.projects_source_problem(&transaction).await? {
+            transaction.rollback().await?;
+            return Ok(ProjectsStatus::Blocked {
+                errors: vec![problem],
+            });
+        }
+        let status = match apply_in(&transaction, &registry, &identity, input, confirmed).await {
             Ok(status) => status,
             Err(error) => {
                 // Nothing committed: the transaction is rolled back.
@@ -1197,6 +1377,21 @@ impl PackageTarget for PlatformTarget {
 
     fn projects_choice(&self) -> super::configuration_package_projects::ProjectsChoice {
         self.context.projects
+    }
+
+    fn projects_request(&self) -> super::configuration_package_projects::ProjectsRequest {
+        super::configuration_package_projects::ProjectsRequest {
+            timezone: self.context.projects_timezone.clone(),
+            operator: self
+                .context
+                .projects_operator
+                .as_ref()
+                .map(|operator| operator.user_id.clone()),
+        }
+    }
+
+    fn selection(&self) -> Option<&super::configuration_package_selection::Selection> {
+        self.context.selection.as_ref()
     }
 
     async fn preview_projects(

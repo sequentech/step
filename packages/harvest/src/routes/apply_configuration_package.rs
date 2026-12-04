@@ -27,6 +27,7 @@ use windmill::services::import::configuration_package_apply::ApplyMode;
 use windmill::services::import::configuration_package_projects::{
     ProjectsChoice, ProjectsOperator,
 };
+use windmill::services::import::configuration_package_selection::Selection;
 use windmill::services::tasks_execution::{post, update_fail};
 use windmill::tasks::apply_configuration_package::{
     self, ApplyConfigurationPackageBody,
@@ -55,6 +56,43 @@ pub struct ApplyConfigurationPackageInput {
     /// package must carry.
     #[serde(default)]
     projects: Option<ProjectsChoice>,
+    /// The operator's explicit timezone for a new project whose schedule
+    /// names none or several. Shown in the Preview and bound to the Apply;
+    /// never guessed from the browser.
+    #[serde(default)]
+    projects_timezone: Option<String>,
+    /// The sections to import, plus "census" with "election-event". Absent
+    /// and null import every section carried (older clients). Unknown or
+    /// repeated names are refused. Unrelated to `requirements`. When given,
+    /// an Apply must confirm this operator's Preview with the same list.
+    #[serde(default)]
+    import_sections: Option<Selection>,
+}
+
+/// An IANA zone name, as the operator chose it: bounded and plain. The
+/// Projects plugin validates that the zone exists.
+fn projects_timezone(
+    choice: ProjectsChoice,
+    timezone: Option<String>,
+) -> Result<Option<String>, (Status, String)> {
+    let Some(timezone) = timezone.map(|zone| zone.trim().to_owned()) else {
+        return Ok(None);
+    };
+    if choice != ProjectsChoice::Import {
+        return Err((
+            Status::BadRequest,
+            "A Projects timezone is chosen only with Import Projects".into(),
+        ));
+    }
+    if timezone.is_empty()
+        || timezone.len() > 64
+        || !timezone
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/_+-".contains(&b))
+    {
+        return Err((Status::BadRequest, "Invalid Projects timezone".into()));
+    }
+    Ok(Some(timezone))
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -100,6 +138,11 @@ fn projects_operator(
             "Importing Projects needs tenant-write and projects-manage on this tenant. Clear Import Projects, or ask for those permissions".to_string(),
         )
     };
+    // An interactive Admin Portal session of the tenant's own realm, not a
+    // service account, event-realm or other client's token with the role.
+    if !is_tenant_portal_token(claims, tenant_id) {
+        return Err(forbidden());
+    }
     let identity = crate::routes::plugin_platform::identity(claims)
         .map_err(|_| forbidden())?;
     if parse_uuid_v4(tenant_id).ok() != Some(identity.tenant_id) {
@@ -194,6 +237,8 @@ pub async fn apply_configuration_package_route(
         }
         ProjectsChoice::Skip => None,
     };
+    let projects_timezone =
+        projects_timezone(projects, input.projects_timezone.clone())?;
     let mut event_import = ImportElectionEventBody {
         tenant_id: input.tenant_id.clone(),
         document_id: input.document_id.clone(),
@@ -259,6 +304,8 @@ pub async fn apply_configuration_package_route(
         executed_by,
         projects,
         projects_operator,
+        projects_timezone,
+        selection: input.import_sections,
     };
     let sent = get_celery_app()
         .await
@@ -356,6 +403,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn import_sections_are_optional_but_strict_when_given() {
+        let parse = |value: Option<serde_json::Value>| {
+            let mut body = json!({"tenant_id": "t", "document_id": "d", "mode": "preview"});
+            if let Some(value) = value {
+                body["import_sections"] = value;
+            }
+            serde_json::from_value::<ApplyConfigurationPackageInput>(body)
+        };
+        // Older clients: absent or null, everything carried is imported.
+        assert!(parse(None).unwrap().import_sections.is_none());
+        assert!(parse(Some(json!(null))).unwrap().import_sections.is_none());
+        let selected =
+            parse(Some(json!(["tenant-settings", "election-event", "census"])))
+                .unwrap()
+                .import_sections
+                .unwrap();
+        assert!(!selected.includes(
+            sequent_core::election_config::package_contract::Section::Trustees
+        ));
+        for invalid in [
+            json!(["trustee"]),
+            json!(["projects"]),
+            json!(["tenant-settings", "tenant-settings"]),
+            json!(["election-event"]),
+            json!("tenant-settings"),
+            json!([null]),
+        ] {
+            assert!(parse(Some(invalid.clone())).is_err(), "{invalid}");
+        }
+    }
+
     fn portal_claims(roles: &[&str]) -> JwtClaims {
         let mut claims = admin_claims(CALLER_TENANT_ID, roles);
         claims.iss =
@@ -399,6 +478,35 @@ mod tests {
         let mut other_subject = portal_claims(&all);
         other_subject.sub = "someone-else".into();
         assert!(projects_operator(&other_subject, CALLER_TENANT_ID).is_err());
+        // Holding the roles is not enough without an interactive Admin
+        // Portal session: another client's or a non-bearer token is refused.
+        let mut other_client = portal_claims(&all);
+        other_client.azp = "service-client".into();
+        assert!(projects_operator(&other_client, CALLER_TENANT_ID).is_err());
+        let mut not_bearer = portal_claims(&all);
+        not_bearer.typ = "ID".into();
+        assert!(projects_operator(&not_bearer, CALLER_TENANT_ID).is_err());
+    }
+
+    #[test]
+    fn a_projects_timezone_is_explicit_bounded_and_only_with_import() {
+        assert_eq!(projects_timezone(ProjectsChoice::Import, None), Ok(None));
+        assert_eq!(
+            projects_timezone(
+                ProjectsChoice::Import,
+                Some(" Asia/Manila ".into())
+            ),
+            Ok(Some("Asia/Manila".into()))
+        );
+        for bad in ["", "Asia/Manila; DROP", &"A".repeat(65), "Europe/../x y"] {
+            assert!(
+                projects_timezone(ProjectsChoice::Import, Some(bad.into()))
+                    .is_err(),
+                "{bad}"
+            );
+        }
+        assert!(projects_timezone(ProjectsChoice::Skip, Some("UTC".into()))
+            .is_err());
     }
 
     #[test]

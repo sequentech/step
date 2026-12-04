@@ -4,17 +4,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
     COMPLETE_DELIVERY,
+    DEFAULT_IMPORT,
     DEFAULT_PROJECTS,
     DEFAULT_REQUIREMENTS,
     PACKAGE_PERMISSIONS,
     PACKAGE_SECTIONS,
+    type PackageSection,
+    type PreviewedPackage,
     changeLines,
+    importSectionNames,
+    readImportSelection,
+    sameImport,
+    toggleImport,
     hasPortableReplacement,
     isFinished,
     lastLogLine,
     mayApply,
     mayApplyPackages,
     mayImportProjects,
+    needsProjectsTimezone,
+    projectsBecameAvailable,
+    projectsPreviewTaskId,
     readApplication,
     readProjects,
     readRefusedPreview,
@@ -397,6 +407,191 @@ describe("the Settings defaults and the Projects choice", () => {
         const legacy = {...previewed, projects: undefined}
         expect(mayApply(legacy, "t1", "doc-1", DEFAULT_REQUIREMENTS, null, "import")).toBe(false)
         expect(mayApply(legacy, "t1", "doc-1", DEFAULT_REQUIREMENTS, null, "skip")).toBe(true)
+    })
+
+    it("binds the explicit timezone decision of the Preview to the Apply", () => {
+        const view = readApplication(record("previewed"))!
+        const previewed = {
+            tenantId: "t1",
+            documentId: "doc-1",
+            requirements: DEFAULT_REQUIREMENTS,
+            projects: "import" as const,
+            projectsTimezone: "Asia/Manila",
+            view,
+            taskId: "preview-task",
+        }
+        const apply = (zone: string | null) =>
+            mayApply(previewed, "t1", "doc-1", DEFAULT_REQUIREMENTS, null, "import", zone)
+        expect(apply("Asia/Manila")).toBe(true)
+        expect(apply("Europe/Madrid")).toBe(false)
+        expect(apply(null)).toBe(false)
+        // Every Apply importing Projects names its Preview; a Skip does not.
+        expect(projectsPreviewTaskId("apply", "import", previewed)).toBe("preview-task")
+        expect(projectsPreviewTaskId("apply", "skip", previewed)).toBeUndefined()
+        expect(projectsPreviewTaskId("preview", "import", previewed)).toBeUndefined()
+        expect(projectsPreviewTaskId("apply", "import", null)).toBeUndefined()
+    })
+
+    it("asks for a timezone only when the Preview needs one, and that refuses the run", () => {
+        const needs = record("previewed") as any
+        needs.application.projects = {
+            choice: "import",
+            status: {state: "needs-timezone", errors: ["Choose the project's timezone"]},
+        }
+        const view = readApplication(needs)!
+        expect(needsProjectsTimezone(view)).toBe(true)
+        expect(view.blockers).toEqual(["projects: Choose the project's timezone"])
+        expect(needsProjectsTimezone(readApplication(record("previewed")))).toBe(false)
+        expect(needsProjectsTimezone(null)).toBe(false)
+    })
+
+    it("refreshes plugins and claims only after a successful Apply that imported Projects", () => {
+        const applied = record("applied") as any
+        applied.application.mode = "apply"
+        applied.application.projects = {
+            choice: "import",
+            status: {
+                state: "applied",
+                result: {projectId: "p", enabledPlugin: true, source: {}, counts: {}},
+            },
+        }
+        const view = readApplication(applied)
+        expect(projectsBecameAvailable(view, "SUCCESS")).toBe(true)
+        expect(projectsBecameAvailable(view, "FAILED")).toBe(false)
+        expect(projectsBecameAvailable(view, "IN_PROGRESS")).toBe(false)
+        // Opted out, refused for missing rights, or nothing to plan: no refresh.
+        for (const projects of [
+            {choice: "skip", status: {state: "not-selected"}},
+            {choice: "import", status: {state: "blocked", errors: ["needs projects-manage"]}},
+            {choice: "import", status: {state: "no-schedule", reason: "none"}},
+        ]) {
+            applied.application.projects = projects
+            expect(projectsBecameAvailable(readApplication(applied), "SUCCESS")).toBe(false)
+        }
+        // A Preview never refreshes.
+        const previewed = readApplication(record("previewed"))
+        expect(projectsBecameAvailable(previewed, "SUCCESS")).toBe(false)
+    })
+
+    it("reads a reconciled import and an unsettled write honestly", () => {
+        expect(
+            readProjects({
+                choice: "import",
+                status: {
+                    state: "applied",
+                    result: {projectId: "p", enabledPlugin: false, reconciled: true, counts: {}},
+                },
+                history: {applied: true, inFlight: false},
+                timezone: "UTC",
+            })
+        ).toMatchObject({reconciled: true, inFlight: false, timezone: "UTC", enablesPlugin: false})
+        expect(
+            readProjects({
+                choice: "import",
+                status: {state: "previewed", preview: {}},
+                history: {inFlight: true},
+            })
+        ).toMatchObject({inFlight: true, reconciled: false})
+    })
+
+    it("imports everything but Trustees by default, apart from the requirements", () => {
+        expect(DEFAULT_IMPORT).toEqual(PACKAGE_SECTIONS.filter((s) => s !== "trustees"))
+        // Optional messaging is imported, yet never required of older packages.
+        expect(DEFAULT_IMPORT).toContain("message-templates")
+        expect(DEFAULT_IMPORT).toContain("messaging-accounts")
+        expect(DEFAULT_REQUIREMENTS.sections).not.toContain("message-templates")
+        expect(DEFAULT_REQUIREMENTS.sections).not.toContain("messaging-accounts")
+        expect(importSectionNames(DEFAULT_IMPORT)).toEqual([
+            "tenant-configuration",
+            "tenant-settings",
+            "role-permissions",
+            "admin-accounts",
+            "message-templates",
+            "messaging-accounts",
+            "election-event",
+            "census",
+        ])
+    })
+
+    it("keeps prerequisites when a section is ticked or cleared", () => {
+        const withoutEvent = toggleImport(DEFAULT_IMPORT, "election-event")
+        expect(withoutEvent).not.toContain("election-event")
+        expect(withoutEvent).not.toContain("messaging-accounts")
+        expect(importSectionNames(withoutEvent)).not.toContain("census")
+        // Messaging accounts cannot be ticked without the event.
+        expect(toggleImport(withoutEvent, "messaging-accounts")).toEqual(withoutEvent)
+        // Ticking keeps apply order.
+        expect(toggleImport(DEFAULT_IMPORT, "trustees")).toEqual([...PACKAGE_SECTIONS])
+    })
+
+    it("reads a recorded selection strictly and never widens a malformed one", () => {
+        expect(readImportSelection(undefined)).toBeUndefined()
+        expect(readImportSelection(importSectionNames(DEFAULT_IMPORT))).toEqual(DEFAULT_IMPORT)
+        for (const bad of [
+            ["trustee"],
+            ["tenant-settings", "tenant-settings"],
+            ["election-event"],
+            ["census"],
+            "tenant-settings",
+        ]) {
+            expect(readImportSelection(bad)).toBeUndefined()
+        }
+        expect(readImportSelection([])).toEqual([])
+    })
+
+    it("applies only with the import selection that was previewed", () => {
+        const view = readApplication(record("previewed"))!
+        const previewed: PreviewedPackage = {
+            tenantId: "t1",
+            documentId: "doc-1",
+            requirements: DEFAULT_REQUIREMENTS,
+            importSections: DEFAULT_IMPORT,
+            view,
+        }
+        const may = (sections?: PackageSection[], from: PreviewedPackage = previewed) =>
+            mayApply(
+                from,
+                "t1",
+                "doc-1",
+                DEFAULT_REQUIREMENTS,
+                null,
+                undefined,
+                undefined,
+                sections
+            )
+        expect(may(DEFAULT_IMPORT)).toBe(true)
+        expect(may([...PACKAGE_SECTIONS])).toBe(false)
+        // A preview that sent no selection is not this one.
+        expect(may(DEFAULT_IMPORT, {...previewed, importSections: undefined})).toBe(false)
+        expect(sameImport(undefined, undefined)).toBe(true)
+        expect(sameImport(undefined, [])).toBe(false)
+    })
+
+    it("binds the selection, the Projects choice and the timezone together", () => {
+        const view = readApplication(record("previewed"))!
+        const previewed: PreviewedPackage = {
+            tenantId: "t1",
+            documentId: "doc-1",
+            requirements: DEFAULT_REQUIREMENTS,
+            projects: "import",
+            projectsTimezone: "Asia/Manila",
+            importSections: DEFAULT_IMPORT,
+            view,
+        }
+        const may = (
+            projects: "import" | "skip",
+            zone: string | null,
+            sections: PackageSection[]
+        ) =>
+            mayApply(previewed, "t1", "doc-1", DEFAULT_REQUIREMENTS, null, projects, zone, sections)
+        expect(may("import", "Asia/Manila", DEFAULT_IMPORT)).toBe(true)
+        // Any one of them changed since the Preview refuses the Apply.
+        expect(may("skip", "Asia/Manila", DEFAULT_IMPORT)).toBe(false)
+        expect(may("import", "UTC", DEFAULT_IMPORT)).toBe(false)
+        expect(may("import", "Asia/Manila", [...PACKAGE_SECTIONS])).toBe(false)
+        expect(may("import", "Asia/Manila", toggleImport(DEFAULT_IMPORT, "tenant-settings"))).toBe(
+            false
+        )
     })
 
     it("reads each recorded Projects result honestly", () => {

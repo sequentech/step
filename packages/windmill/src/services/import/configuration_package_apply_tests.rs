@@ -105,6 +105,8 @@ struct Fake {
     /// Whether the tenant's imports are held, and what each call saw.
     imports_held: Arc<AtomicBool>,
     calls: Mutex<Vec<(Section, &'static str, bool)>>,
+    /// The operator's import selection, when they made one.
+    selection: Option<Selection>,
 }
 
 /// Releases the fake's import hold when dropped.
@@ -124,6 +126,10 @@ impl PackageTarget for Fake {
 
     fn managed_preview_operator_binding(&self) -> Option<&str> {
         self.operator.as_deref()
+    }
+
+    fn selection(&self) -> Option<&Selection> {
+        self.selection.as_ref()
     }
 
     async fn preview(&self, section: Section, files: &[Artifact]) -> Result<SectionPreview> {
@@ -439,6 +445,203 @@ async fn a_missing_required_section_refuses_and_is_named() {
         *status(&record, Section::AdminAccounts),
         SectionStatus::Missing
     );
+}
+
+/// The Settings default: everything selected except Trustees.
+fn all_but_trustees() -> Selection {
+    let names: Vec<String> = Selection::all()
+        .names()
+        .into_iter()
+        .filter(|name| name != "trustees")
+        .collect();
+    Selection::parse(&names).unwrap()
+}
+
+#[tokio::test]
+async fn skipped_trustees_are_never_previewed_or_submitted_even_when_carried() {
+    // Control: the sample carries trustees, and an older client (no
+    // selection) imports them.
+    let carried = plan();
+    assert!(carried.payloads.contains_key(&Section::Trustees));
+    let selection = all_but_trustees();
+    let plan = select(plan(), Some(&selection));
+    assert!(!plan.payloads.contains_key(&Section::Trustees));
+    // The coverage still says what the source carries.
+    assert!(matches!(
+        plan.coverage.sections[&Section::Trustees],
+        SectionState::Present { .. }
+    ));
+    let target = Fake {
+        selection: Some(selection.clone()),
+        ..Fake::default()
+    };
+    let record = run(
+        &plan,
+        "t1",
+        ApplyMode::Apply,
+        None,
+        &target,
+        &Saved::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(record.outcome, Outcome::Applied);
+    assert_eq!(*status(&record, Section::Trustees), SectionStatus::Skipped);
+    assert_eq!(record.selection, Some(selection));
+    assert!(target
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|(section, _, _)| *section != Section::Trustees));
+    assert_eq!(
+        *target.submissions.lock().unwrap(),
+        [
+            Section::TenantConfiguration,
+            Section::TenantSettings,
+            Section::RolePermissions,
+            Section::AdminAccounts,
+            Section::MessageTemplates,
+            Section::ElectionEvent,
+        ]
+    );
+    assert!(record.sections_converged());
+}
+
+#[tokio::test]
+async fn a_selected_optional_section_an_older_package_lacks_is_reported_not_required() {
+    // The legacy sample has no portable messaging accounts.
+    let selection = Selection::all();
+    let mut requirements = legacy_requirements();
+    requirements.sections.retain(|s| *s != Section::Trustees);
+    let plan = select(
+        plan_package(&delivery(), &requirements).unwrap(),
+        Some(&selection),
+    );
+    assert!(plan.coverage.is_complete());
+    let target = Fake {
+        selection: Some(selection),
+        ..Fake::default()
+    };
+    let record = run(
+        &plan,
+        "t1",
+        ApplyMode::Preview,
+        None,
+        &target,
+        &Saved::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(record.outcome, Outcome::Previewed);
+    assert_eq!(
+        *status(&record, Section::MessagingAccounts),
+        SectionStatus::NotIncluded
+    );
+    assert!(matches!(
+        status(&record, Section::Trustees),
+        SectionStatus::Previewed { .. }
+    ));
+}
+
+#[tokio::test]
+async fn skipping_a_required_section_does_not_waive_the_requirement() {
+    // Strictness and selection are separate: an absent required section
+    // still refuses even though it was not selected.
+    let selection = Selection::parse(&["tenant-settings"]).unwrap();
+    let mut requirements = legacy_requirements();
+    requirements.sections.push(Section::MessagingAccounts);
+    let plan = select(
+        plan_package(&delivery(), &requirements).unwrap(),
+        Some(&selection),
+    );
+    let target = Fake {
+        selection: Some(selection),
+        ..Fake::default()
+    };
+    let record = run(
+        &plan,
+        "t1",
+        ApplyMode::Preview,
+        None,
+        &target,
+        &Saved::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(record.outcome, Outcome::Refused);
+    assert_eq!(
+        *status(&record, Section::MessagingAccounts),
+        SectionStatus::Missing
+    );
+    assert_eq!(
+        *status(&record, Section::ElectionEvent),
+        SectionStatus::Skipped
+    );
+}
+
+#[tokio::test]
+async fn administrators_cannot_be_assigned_trustees_while_trustees_are_skipped() {
+    let event = zip(&[("export_election_event-e1.json", b"{}")]);
+    let portal = zip(&[
+        (
+            "admin_users.csv",
+            b"username,group_name,trustee\nop,admin,\nkeyholder,admin,T1\n",
+        ),
+        ("trustees_public.json", b"[]"),
+    ]);
+    let bytes = zip(&[
+        ("official_election_setup.zip", &event),
+        ("admin_portal_settings.zip", &portal),
+    ]);
+    let selection = all_but_trustees();
+    let plan = select(
+        plan_package(&bytes, &Requirements::default()).unwrap(),
+        Some(&selection),
+    );
+    // Control: with Trustees selected the roster is not held back.
+    let selected = Fake {
+        selection: Some(Selection::all()),
+        ..Fake::default()
+    };
+    let full = select(
+        plan_package(&bytes, &Requirements::default()).unwrap(),
+        Some(&Selection::all()),
+    );
+    let record = run(
+        &full,
+        "t1",
+        ApplyMode::Preview,
+        None,
+        &selected,
+        &Saved::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(record.outcome, Outcome::Previewed);
+
+    let target = Fake {
+        selection: Some(selection),
+        ..Fake::default()
+    };
+    let record = run(
+        &plan,
+        "t1",
+        ApplyMode::Apply,
+        None,
+        &target,
+        &Saved::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(record.outcome, Outcome::Refused);
+    assert!(target.submissions.lock().unwrap().is_empty());
+    let SectionStatus::Blocked { preview } = status(&record, Section::AdminAccounts) else {
+        panic!("the roster is blocked");
+    };
+    assert_eq!(preview.blockers.len(), 1);
+    assert!(preview.blockers[0].contains("'keyholder'"));
+    assert!(preview.blockers[0].contains("Trustees is not selected"));
 }
 
 #[tokio::test]

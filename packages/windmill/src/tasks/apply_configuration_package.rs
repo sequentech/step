@@ -16,13 +16,17 @@ use crate::services::database::get_hasura_pool;
 use crate::services::documents::read_configuration_package;
 use crate::services::import::configuration_package::tenant_setting;
 use crate::services::import::configuration_package_apply::{
-    plan_members, run, run_projects_only, same_coverage, ApplicationRecord, ApplyMode, Outcome,
-    PackagePlan, ProgressStore, SectionStatus, APPLICATION_FORMAT,
+    plan_members, run, run_projects_only, same_coverage, select, ApplicationRecord, ApplyMode,
+    Outcome, PackagePlan, ProgressStore, SectionStatus, APPLICATION_FORMAT,
 };
 use crate::services::import::configuration_package_demo_credentials::VerifiedDemoLoginAdmission;
 use crate::services::import::configuration_package_messaging::PackageMessaging;
-use crate::services::import::configuration_package_projects::{ProjectsChoice, ProjectsOperator};
+use crate::services::import::configuration_package_projects::{
+    ConfirmedProjects, ProjectsChoice, ProjectsHistory, ProjectsOperator, ProjectsRecord,
+    ProjectsStatus,
+};
 use crate::services::import::configuration_package_sections::{read_admin_rows, read_group_roles};
+use crate::services::import::configuration_package_selection::Selection;
 use crate::services::import::configuration_package_target::{
     derived_event_id, ApplyContext, PlatformTarget,
 };
@@ -102,6 +106,15 @@ pub struct ApplyConfigurationPackageBody {
     /// chosen and the token holds tenant-write and projects-manage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projects_operator: Option<ProjectsOperator>,
+    /// The operator's explicit timezone for a new project, validated by
+    /// Harvest; only with Import Projects. Bound to Apply via the Preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects_timezone: Option<String>,
+    /// The sections the operator chose to import. `None` (an older client)
+    /// imports every section carried. When present, an Apply must confirm a
+    /// Preview by the same operator with exactly this selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<Selection>,
 }
 
 const STORE_RETRY_REQUIREMENTS: &str = "UPDATE sequent_backend.tasks_execution t
@@ -293,6 +306,17 @@ fn completed_application(
         if record.mode == ApplyMode::Preview {
             continue;
         }
+        // A Projects-only supplement that did not finish (refused at apply
+        // after its rights, the plugin's state or the source changed, failed
+        // or was stopped) applied no section: it never hides the original
+        // receipt, so a freshly authorized Preview and retry can resume from
+        // it, rather than being taken for an ordinary already-imported replay.
+        if record.resumed_from.is_some()
+            && !(row.execution_status == TasksExecutionStatus::SUCCESS.to_string()
+                && record.outcome == Outcome::Applied)
+        {
+            continue;
+        }
         let messaging = plan.payloads.contains_key(&Section::MessagingAccounts);
         // Every section converged: a run that then stopped at its Projects
         // step counts, so that step can be resumed alone (never by
@@ -321,9 +345,19 @@ fn completed_application(
                     .as_deref()
                     .is_some_and(valid_plan_digest))
             && record.sections.iter().all(|section| {
+                // A section this run does not import (not carried, or not
+                // selected) asks nothing more of the receipt than that it
+                // settled: not carried, opted out then, or converged. A
+                // section this run selects is checked below.
                 section.history.in_flight.is_none()
                     && (plan.payloads.contains_key(&section.section)
-                        || matches!(section.status, SectionStatus::NotIncluded))
+                        || matches!(
+                            section.status,
+                            SectionStatus::NotIncluded
+                                | SectionStatus::Skipped
+                                | SectionStatus::Applied { .. }
+                                | SectionStatus::Unchanged { .. }
+                        ))
             })
             && plan.payloads.iter().all(|(key, files)| {
                 let mut matching = record.sections.iter().filter(|s| s.section == *key);
@@ -377,7 +411,9 @@ fn finished_delivery(task: &TasksExecution) -> Option<Outcome> {
         ) {
             ("SUCCESS", "preview") => Some(Outcome::Previewed),
             ("SUCCESS", "apply") => Some(Outcome::Applied),
-            ("FAILED", "apply") => Some(Outcome::Refused),
+            // A replay refusal, or the report of an earlier application
+            // whose Projects step is incomplete, for either mode.
+            ("FAILED", "apply" | "preview") => Some(Outcome::Refused),
             _ => None,
         };
     }
@@ -412,6 +448,95 @@ fn row_record(row: &TasksExecution) -> anyhow::Result<Option<ApplicationRecord>>
         .transpose()
 }
 
+/// The Projects history of the newest Apply that supplemented `original`
+/// with Projects alone, if one did. Rows are newest first.
+fn supplement_history(
+    rows: &[TasksExecution],
+    original: &str,
+) -> anyhow::Result<Option<ProjectsHistory>> {
+    for row in rows {
+        let Some(record) = row_record(row)? else {
+            continue;
+        };
+        if record.mode == ApplyMode::Apply && record.resumed_from.as_deref() == Some(original) {
+            return Ok(record.projects.map(|projects| projects.history));
+        }
+    }
+    Ok(None)
+}
+
+/// How an application's Projects step is incomplete, in the operator's
+/// words, or `None` when it is settled or was never chosen. Records written
+/// before Projects existed (no `projects`) chose none and are complete.
+fn incomplete_projects(record: &ApplicationRecord) -> Option<&'static str> {
+    let projects = record.projects.as_ref()?;
+    if projects.history.in_flight {
+        return Some("unsettled: a run was stopped while importing it");
+    }
+    if projects.choice != ProjectsChoice::Import || projects.status.settled() {
+        return None;
+    }
+    Some(match projects.status {
+        ProjectsStatus::Failed { .. } => "failed and was rolled back",
+        ProjectsStatus::Unknown { .. } => "of unknown outcome",
+        ProjectsStatus::Blocked { .. } | ProjectsStatus::NeedsTimezone { .. } => "refused",
+        _ => "pending",
+    })
+}
+
+/// What a confirmed Preview binds an opt-in Projects Apply to: a
+/// successful Preview, written by the server, of exactly this tenant and
+/// package, by the same authenticated operator, with Import Projects and the
+/// same timezone decision, and of the same kind (a Projects-only supplement
+/// of the same original receipt, or a whole application). `None` refuses.
+fn confirmed_projects_preview(
+    row: &TasksExecution,
+    tenant_id: &str,
+    package_sha256: &str,
+    operator: Option<&str>,
+    timezone: Option<&str>,
+    resumed_from: Option<&str>,
+) -> Option<ConfirmedProjects> {
+    let operator = operator.filter(|operator| !operator.is_empty())?;
+    if row.tenant_id != tenant_id
+        || row.task_type != ETasksExecution::APPLY_CONFIGURATION_PACKAGE.to_string()
+        || row.execution_status != TasksExecutionStatus::SUCCESS.to_string()
+    {
+        return None;
+    }
+    let record = row_record(row).ok().flatten()?;
+    if record.format != APPLICATION_FORMAT
+        || record.tenant_id != tenant_id
+        || record.package_sha256 != package_sha256
+        || record.mode != ApplyMode::Preview
+        || record.outcome != Outcome::Previewed
+        || record.resumed_from.as_deref() != resumed_from
+    {
+        return None;
+    }
+    let projects = record.projects?;
+    if projects.choice != ProjectsChoice::Import
+        || projects.operator.as_deref() != Some(operator)
+        || projects.timezone.as_deref() != timezone
+    {
+        return None;
+    }
+    match projects.status {
+        ProjectsStatus::Previewed { preview } => Some(ConfirmedProjects::Planned(preview.plugin())),
+        ProjectsStatus::NoSchedule { .. } => Some(ConfirmedProjects::NoSchedule),
+        _ => None,
+    }
+}
+
+/// Whether the named Preview's server-written record chose Import Projects.
+fn previewed_projects_import(row: &TasksExecution) -> bool {
+    row_record(row)
+        .ok()
+        .flatten()
+        .and_then(|record| record.projects)
+        .is_some_and(|projects| projects.choice == ProjectsChoice::Import)
+}
+
 /// Whether a confirmed Preview chose Projects the way this Apply does: an
 /// Apply never imports Projects its operator did not preview, nor skips
 /// Projects they previewed. A record from before the choice existed chose
@@ -424,6 +549,26 @@ fn confirms_projects_choice(row: &TasksExecution, choice: ProjectsChoice) -> boo
             .map_or(ProjectsChoice::Skip, |projects| projects.choice)
             == choice
     })
+}
+
+/// Whether a confirmed Preview selected exactly the sections this Apply
+/// does: an explicit selection cannot change between Preview and Apply, and
+/// an Apply without one never confirms a Preview that made one.
+fn confirms_selection(row: &TasksExecution, selection: Option<&Selection>) -> bool {
+    row_record(row)
+        .ok()
+        .flatten()
+        .is_some_and(|record| record.selection.as_ref() == selection)
+}
+
+/// Whether the named Preview's server-written record made an explicit
+/// selection. An Apply without one may not confirm it: dropping the
+/// selection would import the sections its operator opted out of.
+fn previewed_selection(row: &TasksExecution) -> bool {
+    row_record(row)
+        .ok()
+        .flatten()
+        .is_some_and(|record| record.selection.is_some())
 }
 
 /// Report the historical result without publishing another usable Preview or
@@ -458,13 +603,24 @@ async fn report_completed_application(
         else {
             return Ok(None);
         };
-        let record = rows
+        let mut record = rows
             .iter()
             .find(|row| row.id == original && row.tenant_id == ctx.tenant_id)
             .map(row_record)
             .transpose()?
             .flatten()
             .context("the application this run resumed is no longer recorded")?;
+        // This task's own Projects history (a write it began before it was
+        // stopped) goes on, so the redelivery settles it rather than
+        // starting from the original's.
+        if let Some(history) = own.projects.map(|projects| projects.history) {
+            record
+                .projects
+                .get_or_insert_with(|| {
+                    ProjectsRecord::new(ProjectsChoice::Skip, Default::default())
+                })
+                .history = history;
+        }
         return Ok(Some(Completed::Resume {
             task: original,
             record: Box::new(record),
@@ -480,13 +636,21 @@ async fn report_completed_application(
     else {
         return Ok(None);
     };
-    let original_record = rows
+    let mut original_record = rows
         .iter()
         .find(|row| row.id == original)
         .map(row_record)
         .transpose()?
         .flatten()
         .context("the completed application's record is missing")?;
+    // What a later, unfinished Projects-only supplement of it did (a write
+    // it began and never settled is not lost with it).
+    if let Some(history) = supplement_history(&rows, &original)? {
+        original_record
+            .projects
+            .get_or_insert_with(|| ProjectsRecord::new(ProjectsChoice::Skip, Default::default()))
+            .history = history;
+    }
     if !original_record.projects_settled_for(ctx.projects) {
         return Ok(Some(Completed::Resume {
             task: original,
@@ -496,6 +660,26 @@ async fn report_completed_application(
     crate::postgres::election_event::get_election_event_by_id(tx, &ctx.tenant_id, event)
         .await
         .context("the committed package destination could not be confirmed")?;
+    // Opting out of Projects later never turns an application whose Projects
+    // step failed, is pending or was stopped mid-write into a successful
+    // receipt: the real, incomplete prior state is reported, and failed.
+    if let Some(state) = incomplete_projects(&original_record) {
+        let message = format!(
+            "Task {original} applied every section of this package to election event {event}, but its Projects import is {state}. It is not reported as a successful application, and nothing was submitted. Preview with Import Projects to finish it."
+        );
+        let logs = crate::services::serialize_tasks_logs::append_general_log(&task.logs, &message);
+        let mut annotations = historical_annotations(&plan.package_sha256, &original, event, mode);
+        annotations["previouslyApplied"]["projectsIncomplete"] = json!(state);
+        update_with_annotations(
+            &ctx.tenant_id,
+            &task.id,
+            TasksExecutionStatus::FAILED,
+            serde_json::to_value(logs)?,
+            annotations,
+        )
+        .await?;
+        return Ok(Some(Completed::Historical(Outcome::Refused)));
+    }
     if plan.payloads.contains_key(&Section::MessagingAccounts) {
         target.require_portable_messaging_permissions().await?;
     }
@@ -789,7 +973,12 @@ async fn execute(
         body.event_import.privileges,
     )?
     .map(std::sync::Arc::new);
-    let plan = plan_members(&members, package_sha256.clone(), &body.requirements)?;
+    // Unselected sections leave the plan here, before anything (trustee
+    // names, messaging, demo verifiers) is derived from it.
+    let plan = select(
+        plan_members(&members, package_sha256.clone(), &body.requirements)?,
+        body.selection.as_ref(),
+    );
     if let Some(admitted) = &demo_login {
         let roster = plan
             .payloads
@@ -815,7 +1004,10 @@ async fn execute(
         };
         portable_messaging::parse(&file.bytes).map_err(|_| anyhow!("invalid portable messaging accounts in the signed package"))
     }).transpose()?;
-    let needs_operator = policy.managed_binding().is_some() || portable_accounts.is_some();
+    // An explicit selection is bound to its operator's own Preview.
+    let needs_operator = policy.managed_binding().is_some()
+        || portable_accounts.is_some()
+        || body.selection.is_some();
     let operator_binding = needs_operator.then(|| {
         body.managed_preview_operator_binding.as_deref().filter(|stamp| {
             valid_plan_digest(stamp)
@@ -876,6 +1068,13 @@ async fn execute(
                 .projects_operator
                 .clone()
                 .filter(|_| body.projects == ProjectsChoice::Import),
+            projects_timezone: body
+                .projects_timezone
+                .clone()
+                .filter(|_| body.projects == ProjectsChoice::Import),
+            // Set below from the confirmed Preview, for an opt-in Apply.
+            projects_confirmed: None,
+            selection: body.selection.clone(),
         },
     };
     let mut resume = None;
@@ -914,11 +1113,69 @@ async fn execute(
             operator_binding,
             &plan,
         ) || !confirms_projects_choice(&preview, body.projects)
+            || !confirms_selection(&preview, body.selection.as_ref())
         {
             return Err(refuse());
         }
         if portable_accounts.is_some() {
             confirmed_messaging = Some(messaging_preview_digest(&preview).ok_or_else(refuse)?);
+        }
+    }
+    // An Apply naming a Preview that chose sections cannot quietly widen
+    // them by omitting its own selection (then no operator binding is
+    // required above). A legacy Preview without a record keeps working.
+    if let (ApplyMode::Apply, None, Some(preview_id)) = (
+        body.mode,
+        body.selection.as_ref(),
+        body.preview_task_id.as_deref(),
+    ) {
+        let preview =
+            get_task_by_id_with_transaction(&transaction, &body.tenant_id, preview_id).await;
+        if preview.as_ref().is_ok_and(previewed_selection) {
+            return Err(anyhow!(
+                "confirm your successful preview of this package with the same selected sections before applying"
+            ));
+        }
+    }
+    // Projects, for every Apply whatever the package's own proofs: an
+    // opt-in Apply (a whole one, a legacy-signed one or a Projects-only
+    // supplement) needs its operator's fresh successful Preview; an Apply
+    // naming a Preview that chose Import Projects cannot quietly skip them.
+    // An older or CLI client sending neither is untouched.
+    if body.mode == ApplyMode::Apply
+        && (body.projects == ProjectsChoice::Import || body.preview_task_id.is_some())
+    {
+        let refuse = || {
+            anyhow!("confirm your successful Preview of this package with the same Import Projects choice and timezone before applying")
+        };
+        let preview_id = body.preview_task_id.as_deref().ok_or_else(refuse)?;
+        let preview =
+            get_task_by_id_with_transaction(&transaction, &body.tenant_id, preview_id).await;
+        if body.projects == ProjectsChoice::Skip {
+            // Only a Preview that chose Import Projects refuses a Skip; a
+            // legacy or historical Preview without a record keeps working.
+            if preview.as_ref().is_ok_and(previewed_projects_import) {
+                return Err(refuse());
+            }
+        } else {
+            let preview = preview.map_err(|_| refuse())?;
+            let canonical_tenant =
+                sequent_core::services::uuid_validation::parse_uuid_v4(&body.tenant_id)?
+                    .to_string();
+            let context = &target.context;
+            let confirmed = confirmed_projects_preview(
+                &preview,
+                &canonical_tenant,
+                &package_sha256,
+                context
+                    .projects_operator
+                    .as_ref()
+                    .map(|operator| operator.user_id.as_str()),
+                context.projects_timezone.as_deref(),
+                resume.as_ref().map(|(original, _)| original.as_str()),
+            )
+            .ok_or_else(refuse)?;
+            target.context.projects_confirmed = Some(confirmed);
         }
     }
     target.context.package_messaging = portable_accounts
@@ -1120,6 +1377,7 @@ mod tests {
             managed_preview_operator_binding: None,
             managed_requirements: None,
             messaging_plan_sha256: None,
+            selection: None,
             mode: ApplyMode::Apply,
             coverage: Coverage {
                 members: vec![],
@@ -1626,6 +1884,8 @@ mod tests {
             choice: ProjectsChoice::Import,
             status,
             history: ProjectsHistory::default(),
+            timezone: None,
+            operator: None,
         });
         let plan = PackagePlan {
             package_sha256: record.package_sha256.clone(),
@@ -1635,6 +1895,116 @@ mod tests {
         };
         let event = derived_event_id("t", &plan.package_sha256);
         (record, plan, event)
+    }
+
+    #[test]
+    fn an_apply_binds_the_exact_selection_its_preview_made() {
+        let only_settings = Selection::parse(&["tenant-settings"]).unwrap();
+        let mut preview = record(Outcome::Previewed);
+        preview.mode = ApplyMode::Preview;
+        preview.selection = Some(only_settings.clone());
+        let chose = row("chose", Some(&preview));
+        assert!(confirms_selection(&chose, Some(&only_settings)));
+        // Widening, narrowing or dropping the selection is refused.
+        assert!(!confirms_selection(&chose, Some(&Selection::all())));
+        assert!(!confirms_selection(&chose, None));
+        assert!(previewed_selection(&chose));
+        // A Preview that did not choose binds only an Apply that does not.
+        preview.selection = None;
+        let all = row("all", Some(&preview));
+        assert!(confirms_selection(&all, None));
+        assert!(!confirms_selection(&all, Some(&only_settings)));
+        assert!(!previewed_selection(&all));
+        // A legacy row without a record neither chose nor confirms one.
+        assert!(!previewed_selection(&row("legacy", None)));
+        assert!(!confirms_selection(&row("legacy", None), None));
+    }
+
+    #[test]
+    fn a_selected_receipt_resumes_at_projects_without_replaying_a_section() {
+        use crate::services::import::configuration_package_apply::{SectionHistory, SectionRecord};
+        use crate::services::import::configuration_package_projects::ProjectsStatus;
+        let (mut stopped, plan, event) = converged_with_projects(
+            Outcome::Failed,
+            ProjectsStatus::Failed {
+                error: "rolled back".into(),
+            },
+        );
+        // The original opted out of the Trustees it carried and applied its
+        // templates; Projects then failed.
+        stopped.selection =
+            Some(Selection::parse(&["message-templates", "election-event", "census"]).unwrap());
+        stopped.sections.push(SectionRecord {
+            section: Section::Trustees,
+            members: vec![],
+            status: SectionStatus::Skipped,
+            history: SectionHistory::default(),
+        });
+        stopped.sections.push(SectionRecord {
+            section: Section::MessageTemplates,
+            members: vec![],
+            status: SectionStatus::Applied {
+                submission: None,
+                reconciled: false,
+            },
+            history: SectionHistory {
+                applied: true,
+                ..Default::default()
+            },
+        });
+        assert!(stopped.stopped_at_projects());
+        let mut failed_row = row("original", Some(&stopped));
+        failed_row.execution_status = "FAILED".into();
+        // A supplement selecting only the event (templates already applied,
+        // Trustees still opted out) resumes from the receipt: no section is
+        // submitted or replayed.
+        assert_eq!(
+            completed_application(std::slice::from_ref(&failed_row), "t", &plan, None, &event)
+                .unwrap()
+                .as_deref(),
+            Some("original")
+        );
+        // Selecting a section the receipt skipped is new work, not a receipt.
+        let mut wider = plan.clone();
+        wider.payloads.insert(Section::Trustees, vec![]);
+        assert_eq!(
+            completed_application(std::slice::from_ref(&failed_row), "t", &wider, None, &event)
+                .unwrap(),
+            None
+        );
+        // An unsettled submission of a section this run does not import still
+        // keeps the receipt from counting.
+        let mut unsettled = stopped.clone();
+        unsettled
+            .sections
+            .iter_mut()
+            .find(|section| section.section == Section::MessageTemplates)
+            .unwrap()
+            .history
+            .in_flight = Some("open".into());
+        let mut unsettled_row = row("unsettled", Some(&unsettled));
+        unsettled_row.execution_status = "FAILED".into();
+        assert_eq!(
+            completed_application(&[unsettled_row], "t", &plan, None, &event).unwrap(),
+            None
+        );
+        // A failed or pending section this run does not import is not settled.
+        let mut failed_section = stopped.clone();
+        failed_section
+            .sections
+            .iter_mut()
+            .find(|section| section.section == Section::MessageTemplates)
+            .unwrap()
+            .status = SectionStatus::Failed {
+            error: "import failed".into(),
+            task_id: None,
+        };
+        let mut failed_section_row = row("failed-section", Some(&failed_section));
+        failed_section_row.execution_status = "FAILED".into();
+        assert_eq!(
+            completed_application(&[failed_section_row], "t", &plan, None, &event).unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -1754,6 +2124,298 @@ mod tests {
         assert!(body.projects_operator.is_none());
         let serialized = serde_json::to_value(&body).unwrap();
         assert!(serialized.get("projects_operator").is_none());
+    }
+
+    fn projects_preview_row(
+        operator: Option<&str>,
+        timezone: Option<&str>,
+        resumed_from: Option<&str>,
+        status: ProjectsStatus,
+    ) -> TasksExecution {
+        let mut preview = record(Outcome::Previewed);
+        preview.mode = ApplyMode::Preview;
+        preview.resumed_from = resumed_from.map(str::to_owned);
+        preview.projects = Some(ProjectsRecord {
+            choice: ProjectsChoice::Import,
+            status,
+            history: ProjectsHistory::default(),
+            timezone: timezone.map(str::to_owned),
+            operator: operator.map(str::to_owned),
+        });
+        row("preview", Some(&preview))
+    }
+
+    fn planned(enabled: bool, version: i32) -> ProjectsStatus {
+        use crate::services::import::configuration_package_projects::ProjectsPreview;
+        ProjectsStatus::Previewed {
+            preview: ProjectsPreview {
+                project_id: "p".into(),
+                project_exists: false,
+                name: "Plan".into(),
+                timezone: Some("Asia/Manila".into()),
+                source: json!({}),
+                previous_source: None,
+                counts: json!({}),
+                plugin_enabled: enabled,
+                plugin_version: version,
+                identical: false,
+            },
+        }
+    }
+
+    #[test]
+    fn an_opt_in_apply_is_bound_to_its_operators_exact_successful_preview() {
+        use crate::services::import::configuration_package_projects::PluginSnapshot;
+        let good = projects_preview_row(Some("ada"), Some("UTC"), None, planned(false, 2));
+        assert_eq!(
+            confirmed_projects_preview(&good, "t", "p", Some("ada"), Some("UTC"), None),
+            Some(ConfirmedProjects::Planned(PluginSnapshot {
+                enabled: false,
+                version: 2
+            }))
+        );
+        // Another tenant, package, operator, timezone decision, kind of run
+        // (supplement vs whole) or no authenticated operator at all.
+        for (tenant, digest, operator, timezone, resumed) in [
+            ("other", "p", Some("ada"), Some("UTC"), None),
+            ("t", "other", Some("ada"), Some("UTC"), None),
+            ("t", "p", Some("eve"), Some("UTC"), None),
+            ("t", "p", None, Some("UTC"), None),
+            ("t", "p", Some(""), Some("UTC"), None),
+            ("t", "p", Some("ada"), None, None),
+            ("t", "p", Some("ada"), Some("Europe/Madrid"), None),
+            ("t", "p", Some("ada"), Some("UTC"), Some("original")),
+        ] {
+            assert_eq!(
+                confirmed_projects_preview(&good, tenant, digest, operator, timezone, resumed),
+                None,
+                "{tenant} {digest} {operator:?} {timezone:?} {resumed:?}"
+            );
+        }
+        // A supplement's Preview binds the same original receipt only.
+        let supplement =
+            projects_preview_row(Some("ada"), None, Some("original"), planned(true, 1));
+        assert!(confirmed_projects_preview(
+            &supplement,
+            "t",
+            "p",
+            Some("ada"),
+            None,
+            Some("original")
+        )
+        .is_some());
+        assert!(confirmed_projects_preview(
+            &supplement,
+            "t",
+            "p",
+            Some("ada"),
+            None,
+            Some("another")
+        )
+        .is_none());
+        // A refused Preview, one that needed a timezone, or a failed row.
+        for status in [
+            ProjectsStatus::Blocked { errors: vec![] },
+            ProjectsStatus::NeedsTimezone { errors: vec![] },
+            ProjectsStatus::Pending,
+        ] {
+            let row = projects_preview_row(Some("ada"), None, None, status);
+            assert!(confirmed_projects_preview(&row, "t", "p", Some("ada"), None, None).is_none());
+        }
+        let mut failed = projects_preview_row(Some("ada"), None, None, planned(false, 0));
+        failed.execution_status = "FAILED".into();
+        assert!(confirmed_projects_preview(&failed, "t", "p", Some("ada"), None, None).is_none());
+        // A Preview that found no schedule binds an Apply that writes nothing.
+        let none = projects_preview_row(
+            Some("ada"),
+            None,
+            None,
+            ProjectsStatus::NoSchedule {
+                reason: "none".into(),
+            },
+        );
+        assert_eq!(
+            confirmed_projects_preview(&none, "t", "p", Some("ada"), None, None),
+            Some(ConfirmedProjects::NoSchedule)
+        );
+        // Switching from an Import Preview to Skip is refused; a legacy
+        // Preview without the choice is not.
+        assert!(previewed_projects_import(&good));
+        assert!(!previewed_projects_import(&row(
+            "legacy",
+            Some(&record(Outcome::Previewed))
+        )));
+        assert!(!previewed_projects_import(&row("historical", None)));
+    }
+
+    #[test]
+    fn a_refused_supplement_never_hides_the_original_receipt() {
+        let (mut original, plan, event) =
+            converged_with_projects(Outcome::Applied, ProjectsStatus::NotSelected);
+        original.projects.as_mut().unwrap().choice = ProjectsChoice::Skip;
+        let original_row = row("original", Some(&original));
+        let mut supplement = original.clone();
+        supplement.outcome = Outcome::Refused;
+        supplement.resumed_from = Some("original".into());
+        supplement.projects = Some(ProjectsRecord {
+            choice: ProjectsChoice::Import,
+            status: ProjectsStatus::Blocked {
+                errors: vec!["rights changed".into()],
+            },
+            history: ProjectsHistory::default(),
+            timezone: None,
+            operator: Some("ada".into()),
+        });
+        let mut supplement_row = row("supplement", Some(&supplement));
+        supplement_row.execution_status = "FAILED".into();
+        let rows = [supplement_row.clone(), original_row.clone()];
+        assert_eq!(
+            completed_application(&rows, "t", &plan, None, &event)
+                .unwrap()
+                .as_deref(),
+            Some("original")
+        );
+        // A stopped (still running) supplement does not either, and its
+        // unsettled write is carried to the next run from the original.
+        supplement.outcome = Outcome::Running;
+        supplement.projects.as_mut().unwrap().history.in_flight = true;
+        let mut running = row("running", Some(&supplement));
+        running.execution_status = "IN_PROGRESS".into();
+        let rows = [running, original_row.clone()];
+        assert_eq!(
+            completed_application(&rows, "t", &plan, None, &event)
+                .unwrap()
+                .as_deref(),
+            Some("original")
+        );
+        assert!(
+            supplement_history(&rows, "original")
+                .unwrap()
+                .unwrap()
+                .in_flight
+        );
+        assert!(supplement_history(&[original_row], "original")
+            .unwrap()
+            .is_none());
+        // A finished supplement is itself a complete receipt.
+        supplement.outcome = Outcome::Applied;
+        supplement.projects.as_mut().unwrap().status = ProjectsStatus::NoSchedule {
+            reason: "none".into(),
+        };
+        supplement.projects.as_mut().unwrap().history.in_flight = false;
+        assert_eq!(
+            completed_application(&[row("done", Some(&supplement))], "t", &plan, None, &event)
+                .unwrap()
+                .as_deref(),
+            Some("done")
+        );
+    }
+
+    #[test]
+    fn opting_out_later_never_reports_an_incomplete_projects_step_as_success() {
+        for (status, words) in [
+            (
+                ProjectsStatus::Failed {
+                    error: "rolled back".into(),
+                },
+                "failed",
+            ),
+            (
+                ProjectsStatus::Unknown {
+                    error: "lost".into(),
+                },
+                "unknown",
+            ),
+            (ProjectsStatus::Pending, "pending"),
+            (ProjectsStatus::Blocked { errors: vec![] }, "refused"),
+        ] {
+            let (record, _, _) = converged_with_projects(Outcome::Failed, status);
+            assert!(incomplete_projects(&record).unwrap().contains(words));
+        }
+        // A write begun and never settled, even with a settled-looking state.
+        let (mut stopped, _, _) = converged_with_projects(
+            Outcome::Running,
+            ProjectsStatus::Previewed {
+                preview: match planned(false, 0) {
+                    ProjectsStatus::Previewed { preview } => preview,
+                    _ => unreachable!(),
+                },
+            },
+        );
+        stopped.projects.as_mut().unwrap().history.in_flight = true;
+        assert!(incomplete_projects(&stopped).unwrap().contains("unsettled"));
+        // Settled, unchosen, or written before Projects existed: complete.
+        let (settled, _, _) = converged_with_projects(
+            Outcome::Applied,
+            ProjectsStatus::NoSchedule {
+                reason: "none".into(),
+            },
+        );
+        assert_eq!(incomplete_projects(&settled), None);
+        let mut legacy = settled.clone();
+        legacy.projects = None;
+        assert_eq!(incomplete_projects(&legacy), None);
+        // The truthful report is a terminal failure for Preview and Apply.
+        for mode in [ApplyMode::Preview, ApplyMode::Apply] {
+            let mut task = row("repeat", None);
+            task.execution_status = "FAILED".into();
+            let mut annotations = historical_annotations("digest", "original", "event", mode);
+            annotations["previouslyApplied"]["projectsIncomplete"] = json!("failed");
+            task.annotations = Some(annotations);
+            assert_eq!(finished_delivery(&task), Some(Outcome::Refused));
+        }
+    }
+
+    #[test]
+    fn the_projects_write_rechecks_the_exact_source_and_its_events_under_the_lock() {
+        use crate::services::import::configuration_package_target::projects_source_drift;
+        use sequent_core::election_config::package_verify::LastImport;
+        let manifest = "ab".repeat(32);
+        let event = derived_event_id("t", "pkg");
+        let head = LastImport {
+            revision: 7,
+            manifest_sha256: manifest.clone(),
+        };
+        let ok = |readmitted: Option<&str>, head: Option<(&LastImport, &str)>, found: usize| {
+            projects_source_drift("t", "pkg", &manifest, 7, readmitted, head, 2, found)
+        };
+        assert_eq!(ok(Some(&manifest), Some((&head, &event)), 2), None);
+        // Trust changed (no longer verifies) or other bytes.
+        assert!(ok(None, Some((&head, &event)), 2).is_some());
+        assert!(ok(Some(&"cd".repeat(32)), Some((&head, &event)), 2).is_some());
+        // A newer import committed meanwhile, or the chain row is gone.
+        let newer = LastImport {
+            revision: 8,
+            manifest_sha256: "ef".repeat(32),
+        };
+        assert!(ok(Some(&manifest), Some((&newer, &event)), 2).is_some());
+        assert!(ok(Some(&manifest), None, 2).is_some());
+        // The chain row names another event: history is not proof.
+        assert!(ok(Some(&manifest), Some((&head, "another-event")), 2).is_some());
+        // An official or companion election was deleted.
+        assert!(ok(Some(&manifest), Some((&head, &event)), 1).is_some());
+    }
+
+    #[test]
+    fn a_request_timezone_is_carried_only_with_import() {
+        let body: ApplyConfigurationPackageBody = serde_json::from_value(json!({
+            "tenant_id": "t", "document_id": "d", "mode": "preview",
+            "event_import": {"tenant_id": "t", "document_id": "d"},
+            "executed_by": "ada", "projects": "import", "projects_timezone": "Asia/Manila",
+        }))
+        .unwrap();
+        assert_eq!(body.projects_timezone.as_deref(), Some("Asia/Manila"));
+        let older: ApplyConfigurationPackageBody = serde_json::from_value(json!({
+            "tenant_id": "t", "document_id": "d", "mode": "apply",
+            "event_import": {"tenant_id": "t", "document_id": "d"},
+            "executed_by": "ada",
+        }))
+        .unwrap();
+        assert!(older.projects_timezone.is_none());
+        assert!(serde_json::to_value(&older)
+            .unwrap()
+            .get("projects_timezone")
+            .is_none());
     }
 
     /// Whether another connection could take the tenant's import lock now.

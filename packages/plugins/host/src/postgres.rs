@@ -439,9 +439,10 @@ pub async fn reset_tenant_plugin(
     manifest: &'static Manifest,
     actor: &str,
 ) -> Result<PluginReset, PluginError> {
+    require_reset_transaction(tx, tenant).await?;
     let Some(row) = tx
         .query_opt(
-            "SELECT state FROM sequent_backend.plugin_tenant \
+            "SELECT state, settings, data_version FROM sequent_backend.plugin_tenant \
              WHERE tenant_id=$1 AND plugin_id=$2 FOR UPDATE",
             &[&tenant, &manifest.id],
         )
@@ -452,6 +453,8 @@ pub async fn reset_tenant_plugin(
         return Ok(PluginReset::default());
     };
     let previous = row.get::<_, String>("state");
+    let settings = row.get::<_, Value>("settings");
+    let data_version = row.get::<_, i32>("data_version");
     // One statement, so tasks and the projects they belong to go together.
     let records_deleted = tx
         .execute(
@@ -461,18 +464,25 @@ pub async fn reset_tenant_plugin(
         .await
         .map_err(storage)?;
     let was_enabled = PluginState::from_stored(&previous) == PluginState::Enabled;
-    if records_deleted == 0 && !was_enabled {
+    // The row itself, not only its on/off flag: settings or a stale data
+    // version left by an earlier use would survive into the next one (or
+    // refuse its re-enable as incompatible), so they return to the defaults
+    // a never-used tenant gets.
+    let stale_row = settings != json!({}) || data_version != manifest.data_version;
+    if records_deleted == 0 && !was_enabled && !stale_row {
         return Ok(PluginReset::default());
     }
     tx.execute(
         "UPDATE sequent_backend.plugin_tenant \
-         SET state=$3, version=version+1, updated_at=now(), updated_by=$4 \
+         SET state=$3, settings='{}'::jsonb, data_version=$5, version=version+1, \
+             updated_at=now(), updated_by=$4 \
          WHERE tenant_id=$1 AND plugin_id=$2",
         &[
             &tenant,
             &manifest.id,
             &PluginState::Disabled.as_str(),
             &actor,
+            &manifest.data_version,
         ],
     )
     .await
@@ -492,8 +502,17 @@ pub async fn reset_tenant_plugin(
         ACTION_TENANT_RESET,
         None,
         None,
-        Some(json!({ "state": previous, "records": records_deleted })),
-        Some(json!({ "state": PluginState::Disabled, "records": 0 })),
+        Some(json!({
+            "state": previous,
+            "records": records_deleted,
+            "settings_reset": settings != json!({}),
+            "data_version": data_version,
+        })),
+        Some(json!({
+            "state": PluginState::Disabled,
+            "records": 0,
+            "data_version": manifest.data_version,
+        })),
     )
     .await?;
     Ok(PluginReset {
@@ -501,6 +520,51 @@ pub async fn reset_tenant_plugin(
         was_enabled,
     })
 }
+
+/// Host-reserved history actions: a plugin's own audit entries can never
+/// impersonate a lifecycle change, a record's creation (a history boundary)
+/// or a reset.
+const RESERVED_ACTIONS: [&str; 6] = [
+    ACTION_CREATE,
+    ACTION_UPDATE,
+    ACTION_DELETE,
+    ACTION_TENANT_RESET,
+    "enabled",
+    "disabled",
+];
+
+/// The reset helper runs only inside the transaction a tenant reset approved
+/// for exactly this tenant (`allow_tenant_reset` sets this transaction-local
+/// setting after taking the reset claim); any other caller is refused before
+/// anything is read or changed.
+async fn require_reset_transaction(tx: &Transaction<'_>, tenant: Uuid) -> Result<(), PluginError> {
+    let allowed: bool = tx
+        .query_one(
+            "SELECT coalesce(current_setting('sequent.tenant_reset', true), '') = $1",
+            &[&tenant.to_string()],
+        )
+        .await
+        .map_err(storage)?
+        .get(0);
+    if allowed {
+        Ok(())
+    } else {
+        Err(PluginError::Forbidden)
+    }
+}
+
+/// The history a scope may show: only what happened since its record was
+/// (re)created and since the tenant's last reset of the plugin. Records keep
+/// stable ids (a project planned from a package is derived from its source),
+/// so a deleted or reset project created again must not show the history of
+/// its earlier life; that history stays in the table, append-only.
+const HISTORY_BOUNDARY: &str = "GREATEST( \
+     COALESCE((SELECT max(b.id) FROM sequent_backend.plugin_record_event b \
+               WHERE b.tenant_id=$1 AND b.plugin_id=$2 AND b.action='tenant-reset' \
+                 AND b.record_id IS NULL), 0), \
+     COALESCE((SELECT max(c.id) FROM sequent_backend.plugin_record_event c \
+               WHERE c.tenant_id=$1 AND c.plugin_id=$2 AND c.action='create' \
+                 AND c.record_id=$3), 0))";
 
 /// Runs an authorized operation for an enabled, compatible plugin.
 async fn run(
@@ -823,6 +887,9 @@ impl Audit for ScopedStore<'_, '_> {
         before: Option<Value>,
         after: Option<Value>,
     ) -> Result<(), PluginError> {
+        if RESERVED_ACTIONS.contains(&action) {
+            return Err(invalid("That audit action is reserved for the host"));
+        }
         let parent_id = match record_id {
             Some(id) => self
                 .tx
@@ -859,6 +926,7 @@ impl Audit for ScopedStore<'_, '_> {
         let query = format!(
             "SELECT * FROM sequent_backend.plugin_record_event \
              WHERE tenant_id=$1 AND plugin_id=$2 AND {condition} \
+             AND id >= {HISTORY_BOUNDARY} \
              AND ($5::bigint IS NULL OR id<$5) ORDER BY id DESC LIMIT $6"
         );
         let rows = self

@@ -41,13 +41,83 @@ export const COMPLETE_DELIVERY: PackageRequirements = {
 
 /**
  * What the Settings import starts with: every section required except
- * Trustees. Requirements say what a package must carry, not what is imported:
- * a present section that is not required is still applied, Trustees included.
+ * Trustees and the optional messaging sections. Requirements only say what a
+ * package must carry (a strictness check); what is imported is the separate
+ * import selection below. Requiring templates or accounts by default would
+ * refuse every older package that has none.
  */
 export const DEFAULT_REQUIREMENTS: PackageRequirements = {
     sections: COMPLETE_DELIVERY.sections.filter((section) => section !== "trustees"),
     census: COMPLETE_DELIVERY.census,
 }
+
+/** The census's name in an import selection: it is imported with the
+ * election event's signed zip, never separately. */
+export const CENSUS_IMPORT = "census"
+
+/**
+ * What the operator chose to import, in apply order. Sent to the platform as
+ * `import_sections`; a section left out is neither previewed nor changed and
+ * is reported as skipped. Unrelated to PackageRequirements.
+ */
+export type ImportSelection = PackageSection[]
+
+/** Everything importable except Trustees: registering trustees and their keys
+ * is an explicit choice. */
+export const DEFAULT_IMPORT: ImportSelection = PACKAGE_SECTIONS.filter(
+    (section) => section !== "trustees"
+)
+
+/** Sections that cannot be imported without the election event: portable
+ * messaging accounts are bound to it, as is the Projects schedule. */
+export const NEEDS_EVENT: readonly PackageSection[] = ["messaging-accounts"]
+
+/** Tick or clear one section, keeping apply order and never leaving a
+ * section selected without its prerequisite. */
+export const toggleImport = (
+    selection: ImportSelection,
+    section: PackageSection
+): ImportSelection => {
+    if (selection.includes(section)) {
+        const dropped = selection.filter((s) => s !== section)
+        return section === "election-event"
+            ? dropped.filter((s) => !NEEDS_EVENT.includes(s))
+            : dropped
+    }
+    if (NEEDS_EVENT.includes(section) && !selection.includes("election-event")) return selection
+    return PACKAGE_SECTIONS.filter((s) => s === section || selection.includes(s))
+}
+
+/** The wire list: section names in apply order, census right after the event. */
+export const importSectionNames = (selection: ImportSelection): string[] =>
+    PACKAGE_SECTIONS.flatMap((section) =>
+        selection.includes(section)
+            ? section === "election-event"
+                ? [section, CENSUS_IMPORT]
+                : [section]
+            : []
+    )
+
+/** A recorded selection (the wire list), or undefined when none was recorded
+ * or it is not one this portal accepts. */
+export const readImportSelection = (value: unknown): ImportSelection | undefined => {
+    if (!Array.isArray(value) || new Set(value).size !== value.length) return undefined
+    const known: readonly unknown[] = [...PACKAGE_SECTIONS, CENSUS_IMPORT]
+    if (!value.every((name) => known.includes(name))) return undefined
+    const sections = PACKAGE_SECTIONS.filter((section) => value.includes(section))
+    return value.includes(CENSUS_IMPORT) === sections.includes("election-event")
+        ? sections
+        : undefined
+}
+
+/** Both absent (an older client: everything carried), or the same sections. */
+export const sameImport = (
+    a: ImportSelection | undefined,
+    b: ImportSelection | undefined
+): boolean =>
+    a === undefined || b === undefined
+        ? a === b
+        : a.length === b.length && a.every((section) => b.includes(section))
 
 /**
  * Whether the application also plans the package's signed schedule in
@@ -146,6 +216,12 @@ export interface ProjectsView {
     reason?: string
     errors: string[]
     earlierApplied: boolean
+    /** Applied: confirmed from Projects by a later run after a stop. */
+    reconciled?: boolean
+    /** A Projects write was begun and is not settled yet. */
+    inFlight?: boolean
+    /** The operator's explicit timezone this run was made with. */
+    timezone?: string
 }
 
 export interface ApplicationView {
@@ -159,6 +235,8 @@ export interface ApplicationView {
     projects?: ProjectsView
     /** The application this run finished the Projects import of. */
     resumedFrom?: string
+    /** What the run was asked to import; absent when it imported everything carried. */
+    importSections?: ImportSelection
 }
 
 const readCounts = (value: unknown): ProjectsCounts | undefined => {
@@ -205,8 +283,37 @@ export const readProjects = (raw: unknown): ProjectsView | undefined => {
             ...(typeof status.error === "string" ? [status.error] : []),
         ],
         earlierApplied: history.applied === true,
+        reconciled: state === "applied" && result.reconciled === true,
+        inFlight: history.inFlight === true,
+        timezone: typeof record.timezone === "string" ? record.timezone : undefined,
     }
 }
+
+/** The Preview found a new project whose signed schedule names no single
+ * timezone: the operator chooses one explicitly (never the browser's). */
+export const needsProjectsTimezone = (view: ApplicationView | null | undefined): boolean =>
+    view?.projects?.choice === "import" && view.projects.state === "needs-timezone"
+
+/** Every Apply that imports Projects names the operator's exact successful
+ * Preview, whatever else the package requires. */
+export const projectsPreviewTaskId = (
+    mode: ApplyMode,
+    projects: ProjectsChoice,
+    previewed: PreviewedPackage | null
+): string | undefined => (mode === "apply" && projects === "import" ? previewed?.taskId : undefined)
+
+/** A finished Apply whose Projects import committed (or was confirmed
+ * committed): the plugin list, navigation and the operator's token must be
+ * refreshed so the Gantt is visible without a reload. */
+export const projectsBecameAvailable = (
+    view: ApplicationView | null | undefined,
+    executionStatus: string | null | undefined
+): boolean =>
+    executionStatus === "SUCCESS" &&
+    view?.mode === "apply" &&
+    view.outcome === "applied" &&
+    view.projects?.choice === "import" &&
+    (view.projects.state === "applied" || view.projects.state === "unchanged")
 
 const asObject = (value: unknown): Record<string, any> =>
     value && typeof value === "object" ? (value as Record<string, any>) : {}
@@ -305,6 +412,7 @@ export const readApplication = (annotations: unknown): ApplicationView | null =>
         }
     })
     const projects = readProjects(record.projects)
+    const importSections = readImportSelection(record.selection)
     return {
         outcome: record.outcome,
         packageSha256: record.packageSha256,
@@ -316,12 +424,13 @@ export const readApplication = (annotations: unknown): ApplicationView | null =>
                 (s.preview?.blockers ?? []).map((b) => `${s.section}: ${b}`)
             ),
             // A chosen Projects import that cannot be planned refuses the run.
-            ...(projects?.state === "blocked"
+            ...(projects?.state === "blocked" || projects?.state === "needs-timezone"
                 ? projects.errors.map((error) => `projects: ${error}`)
                 : []),
         ],
         ...(projects ? {projects} : {}),
         ...(typeof record.resumedFrom === "string" ? {resumedFrom: record.resumedFrom} : {}),
+        ...(importSections ? {importSections} : {}),
     }
 }
 
@@ -420,6 +529,10 @@ export interface PreviewedPackage {
     portablePreview?: PortablePreviewState
     /** The Projects choice this preview was made with; absent is "skip". */
     projects?: ProjectsChoice
+    /** The explicit Projects timezone this preview was made with, if any. */
+    projectsTimezone?: string | null
+    /** The import selection this preview was made with; absent is none sent. */
+    importSections?: ImportSelection
 }
 
 export const sameRequirements = (a: PackageRequirements, b: PackageRequirements): boolean =>
@@ -448,14 +561,22 @@ export const mayApply = (
     documentId: string | null,
     requirements: PackageRequirements,
     expectedSha?: string | null,
-    projects?: ProjectsChoice
+    projects?: ProjectsChoice,
+    projectsTimezone?: string | null,
+    importSections?: ImportSelection
 ): boolean =>
     !!previewed &&
     previewed.tenantId === tenantId &&
     previewed.documentId === documentId &&
     sameRequirements(previewed.requirements, requirements) &&
-    // Another Projects choice is not what was previewed.
+    // Another Projects choice, or another timezone decision, is not what was
+    // previewed.
     (projects === undefined || (previewed.projects ?? "skip") === projects) &&
+    (projects !== "import" ||
+        projectsTimezone === undefined ||
+        (previewed.projectsTimezone ?? null) === (projectsTimezone ?? null)) &&
+    // Nor another import selection: the platform refuses it too.
+    (importSections === undefined || sameImport(previewed.importSections, importSections)) &&
     previewed.view.outcome === "previewed" &&
     previewed.view.blockers.length === 0 &&
     shaMatches(previewed.view, expectedSha)
@@ -486,6 +607,11 @@ export interface ActiveSubmission {
     requirements: PackageRequirements
     /** Whether Projects was chosen; absent (an older entry) is "skip". */
     projects?: ProjectsChoice
+    /** The operator's explicit Projects timezone, if they chose one. */
+    projectsTimezone?: string | null
+    /** The import selection sent; absent when none was (an older entry, or a
+     * continuation of a run that recorded none). */
+    importSections?: ImportSelection
     /** The SHA-256 the operator entered for the upload, if any. */
     expectedSha?: string | null
     /** Whether the exact SHA is from authenticated encrypted delivery. */

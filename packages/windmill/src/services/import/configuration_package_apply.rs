@@ -19,7 +19,10 @@
 //! from `sequent_core`'s shared [`package_contract`], the same table the
 //! wizard's review shows.
 
-use super::configuration_package_projects::{ProjectsChoice, ProjectsRecord, ProjectsStatus};
+use super::configuration_package_projects::{
+    ProjectsApplied, ProjectsChoice, ProjectsRecord, ProjectsRequest, ProjectsStatus,
+};
+pub use super::configuration_package_selection::Selection;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use sequent_core::election_config::archive::{Artifact, ADMIN_PORTAL_MEMBER, IMPORTABLE_MEMBER};
@@ -111,6 +114,64 @@ pub fn plan_members(
         coverage,
         payloads,
     })
+}
+
+/// Keep only the sections the operator chose to import. The coverage still
+/// says what the package carries (and what is missing), so a skipped section
+/// is reported as skipped rather than absent; no file is rewritten, so the
+/// signed bytes stay exactly what was verified. `None` (an older client)
+/// imports everything the package carries.
+pub fn select(mut plan: PackagePlan, selection: Option<&Selection>) -> PackagePlan {
+    if let Some(selection) = selection {
+        plan.payloads
+            .retain(|section, _| selection.includes(*section));
+    }
+    plan
+}
+
+/// Whether the operator chose not to import a section the package carries.
+fn intentionally_skipped(
+    plan: &PackagePlan,
+    selection: Option<&Selection>,
+    section: Section,
+) -> bool {
+    selection.is_some_and(|selection| !selection.includes(section))
+        && matches!(
+            plan.coverage.sections.get(&section),
+            Some(SectionState::Present { .. })
+        )
+}
+
+/// What a selection forbids a selected section to do: administrators that
+/// would be assigned a trustee while Trustees is not imported. Skipping
+/// Trustees never grants or updates a trustee account, even for a trustee
+/// the tenant already has.
+fn selection_blockers(
+    section: Section,
+    files: &[Artifact],
+    selection: Option<&Selection>,
+) -> Result<Vec<String>> {
+    if section != Section::AdminAccounts
+        || selection.is_none_or(|selection| selection.includes(Section::Trustees))
+    {
+        return Ok(vec![]);
+    }
+    let mut blockers = vec![];
+    for file in files {
+        for row in super::configuration_package_sections::read_admin_rows(&file.bytes)? {
+            if row
+                .fields
+                .get("trustee")
+                .is_some_and(|value| !value.is_empty())
+            {
+                blockers.push(format!(
+                    "administrator '{}' is assigned a trustee, but Trustees is not selected for import; select Trustees or clear Administrators",
+                    row.username
+                ));
+            }
+        }
+    }
+    Ok(blockers)
 }
 
 /// The verified receiver removes the one canonical verifier document before
@@ -271,6 +332,17 @@ pub trait PackageTarget: Send + Sync {
     fn projects_choice(&self) -> ProjectsChoice {
         ProjectsChoice::Skip
     }
+    /// The operator's Projects request as the server stamped it (timezone
+    /// decision and operator), recorded with the run so an Apply can be
+    /// bound to the Preview that showed it.
+    fn projects_request(&self) -> ProjectsRequest {
+        ProjectsRequest::default()
+    }
+    /// The sections the operator chose to import, when they chose; `None`
+    /// imports every section the package carries.
+    fn selection(&self) -> Option<&Selection> {
+        None
+    }
     /// What importing Projects would do; changes nothing. `carries_event`
     /// is whether the delivery has an applicable election event.
     async fn preview_projects(&self, _carries_event: bool) -> Result<ProjectsStatus> {
@@ -311,6 +383,9 @@ pub enum SectionStatus {
     Pending,
     /// The package does not carry it and the profile does not require it.
     NotIncluded,
+    /// The package carries it and the operator chose not to import it:
+    /// nothing was previewed against or changed on the target.
+    Skipped,
     /// Required and absent from the package.
     Missing,
     /// Previewed and, if the run stopped earlier, never started.
@@ -382,6 +457,10 @@ pub struct ApplicationRecord {
     pub managed_requirements: Option<Requirements>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub messaging_plan_sha256: Option<String>,
+    /// The sections the operator chose to import. Absent for a client that
+    /// did not choose (it imports everything carried) and in older records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<Selection>,
     pub mode: ApplyMode,
     pub coverage: Coverage,
     pub sections: Vec<SectionRecord>,
@@ -459,6 +538,7 @@ impl ApplicationRecord {
                         SectionStatus::Applied { .. }
                             | SectionStatus::Unchanged { .. }
                             | SectionStatus::NotIncluded
+                            | SectionStatus::Skipped
                     )
             })
     }
@@ -473,7 +553,20 @@ impl ApplicationRecord {
     pub fn stopped_at_projects(&self) -> bool {
         self.sections_converged()
             && self.projects_pending()
-            && matches!(self.outcome, Outcome::Failed | Outcome::Unknown)
+            && matches!(
+                self.outcome,
+                Outcome::Failed | Outcome::Unknown | Outcome::Refused
+            )
+    }
+
+    /// Whether this record's Projects step is known to be incomplete: chosen
+    /// and unsettled, or a write begun and never settled. Never reported as
+    /// a successful receipt, whatever a later run chooses.
+    pub fn projects_incomplete(&self) -> bool {
+        self.projects.as_ref().is_some_and(|projects| {
+            projects.history.in_flight
+                || (projects.choice == ProjectsChoice::Import && !projects.status.settled())
+        })
     }
 
     /// Whether this record settled Projects for a run choosing `choice`: a
@@ -512,7 +605,7 @@ async fn preview_projects_into(
     let carries_event = plan.payloads.contains_key(&Section::ElectionEvent);
     match target.preview_projects(carries_event).await {
         Ok(status) => {
-            let refuses = matches!(status, ProjectsStatus::Blocked { .. });
+            let refuses = status.refuses();
             projects.status = status;
             Some(refuses)
         }
@@ -542,8 +635,34 @@ async fn apply_projects_into(
         return Ok(None);
     }
     store.hold().await?;
+    // A write an earlier run began and never settled (it was killed before
+    // or after its Projects commit): this run's re-preview inside the write
+    // says which, so a project already planning exactly this package is
+    // that run's import, not an unrelated "unchanged".
+    let resumed_in_flight = record
+        .projects
+        .as_ref()
+        .is_some_and(|projects| projects.history.in_flight);
+    // The phase marker, persisted before anything is written.
+    record
+        .projects
+        .as_mut()
+        .expect("checked above")
+        .history
+        .in_flight = true;
+    store.save(record).await?;
+    store.hold().await?;
     let carries_event = plan.payloads.contains_key(&Section::ElectionEvent);
     let status = match target.apply_projects(carries_event).await {
+        Ok(ProjectsStatus::Unchanged { preview }) if resumed_in_flight => ProjectsStatus::Applied {
+            result: ProjectsApplied {
+                project_id: preview.project_id,
+                enabled_plugin: false,
+                source: preview.source,
+                counts: preview.counts,
+                reconciled: true,
+            },
+        },
         Ok(status) => status,
         Err(error) => ProjectsStatus::Unknown {
             error: format!("{error:#}"),
@@ -552,7 +671,7 @@ async fn apply_projects_into(
     let stop_with = match &status {
         status if status.settled() => None,
         ProjectsStatus::Unknown { .. } => Some(Outcome::Unknown),
-        ProjectsStatus::Blocked { .. } => Some(failed_or_refused(changed)),
+        status if status.refuses() => Some(failed_or_refused(changed)),
         _ => Some(Outcome::Failed),
     };
     let projects = record.projects.as_mut().expect("checked above");
@@ -565,6 +684,14 @@ async fn apply_projects_into(
             projects.history.project_id = Some(preview.project_id.clone());
         }
         _ => {}
+    }
+    // Settled, or this run's own write definitely did not happen (rolled
+    // back or refused before it): the marker is cleared. Unknown keeps it,
+    // and so does a refusal while an earlier run's write is still unsettled:
+    // only a later re-preview inside a write can settle that one.
+    if status.settled() || (!resumed_in_flight && !matches!(status, ProjectsStatus::Unknown { .. }))
+    {
+        projects.history.in_flight = false;
     }
     projects.status = status;
     store.save(record).await?;
@@ -611,13 +738,15 @@ pub async fn run_projects_only(
             || target.managed_roster_binding().is_some())
         .then(|| plan.requirements.clone()),
         messaging_plan_sha256: original.messaging_plan_sha256.clone(),
+        selection: target.selection().cloned(),
         mode,
         coverage: plan.coverage.clone(),
         sections: original.sections.clone(),
         outcome: Outcome::Running,
-        projects: Some(ProjectsRecord::new(
+        projects: Some(ProjectsRecord::requested(
             ProjectsChoice::Import,
             original.projects_history(),
+            &target.projects_request(),
         )),
         resumed_from: Some(original_task.to_owned()),
     };
@@ -755,6 +884,7 @@ pub async fn run(
             || target.managed_roster_binding().is_some())
         .then(|| plan.requirements.clone()),
         messaging_plan_sha256: None,
+        selection: target.selection().cloned(),
         mode,
         coverage: plan.coverage.clone(),
         sections: Section::APPLY_ORDER
@@ -773,11 +903,12 @@ pub async fn run(
             })
             .collect(),
         outcome: Outcome::Running,
-        projects: Some(ProjectsRecord::new(
+        projects: Some(ProjectsRecord::requested(
             target.projects_choice(),
             prior
                 .map(ApplicationRecord::projects_history)
                 .unwrap_or_default(),
+            &target.projects_request(),
         )),
         resumed_from: None,
     };
@@ -794,13 +925,20 @@ pub async fn run(
                 section,
                 if missing {
                     SectionStatus::Missing
+                } else if intentionally_skipped(plan, target.selection(), section) {
+                    SectionStatus::Skipped
                 } else {
                     SectionStatus::NotIncluded
                 },
             );
             continue;
         };
-        match target.preview(section, files).await {
+        let held_back = selection_blockers(section, files, target.selection())
+            .unwrap_or_else(|error| vec![format!("{error:#}")]);
+        match target.preview(section, files).await.map(|mut preview| {
+            preview.blockers.extend(held_back);
+            preview
+        }) {
             Ok(preview) if !preview.blockers.is_empty() => {
                 refused = true;
                 record.set(section, SectionStatus::Blocked { preview });
@@ -1145,6 +1283,7 @@ mod managed_roster_binding_tests {
             managed_preview_operator_binding: None,
             managed_requirements: Some(Requirements::default()),
             messaging_plan_sha256: None,
+            selection: None,
             mode: ApplyMode::Preview,
             coverage: Coverage {
                 members: vec![],

@@ -1558,6 +1558,9 @@ async fn managed_section_readmits_its_sealed_package_but_stops_after_replay_or_r
                 verified: Some(Arc::new(*verified)),
                 projects: Default::default(),
                 projects_operator: None,
+                projects_timezone: None,
+                projects_confirmed: None,
+                selection: None,
             },
             event_imported_by_this_run: AtomicBool::new(false),
         };

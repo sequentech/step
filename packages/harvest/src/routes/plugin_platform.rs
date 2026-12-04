@@ -389,7 +389,10 @@ fn package_schedule_input(
 
 fn package_error(error: PackageScheduleError) -> ApiError {
     match error {
-        PackageScheduleError::Refused(message) => {
+        // The standalone dialog needs a schedule: a package without one is
+        // refused there, as before.
+        PackageScheduleError::Refused(message)
+        | PackageScheduleError::Absent(message) => {
             api_error(PluginError::InvalidInput(message))
         }
         PackageScheduleError::Unavailable(error) => {

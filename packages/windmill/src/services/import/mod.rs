@@ -11,6 +11,7 @@ pub mod configuration_package_messaging;
 pub mod configuration_package_projects;
 pub mod configuration_package_schedule;
 pub mod configuration_package_sections;
+pub mod configuration_package_selection;
 pub mod configuration_package_target;
 pub mod configuration_package_templates;
 pub mod event_realms;

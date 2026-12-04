@@ -844,6 +844,8 @@ type Mutation {
         mode: String!
         requirements: jsonb
         projects: String
+        projects_timezone: String
+        import_sections: [String!]
     ): ApplyConfigurationPackageOutput
 }
 

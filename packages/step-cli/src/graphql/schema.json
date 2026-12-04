@@ -18479,6 +18479,26 @@
                 "deprecationReason": null
               },
               {
+                "name": "import_sections",
+                "description": null,
+                "type": {
+                  "kind": "LIST",
+                  "name": null,
+                  "ofType": {
+                    "kind": "NON_NULL",
+                    "name": null,
+                    "ofType": {
+                      "kind": "SCALAR",
+                      "name": "String",
+                      "ofType": null
+                    }
+                  }
+                },
+                "defaultValue": null,
+                "isDeprecated": false,
+                "deprecationReason": null
+              },
+              {
                 "name": "keep_messaging_providers",
                 "description": null,
                 "type": {
@@ -18514,6 +18534,18 @@
               },
               {
                 "name": "projects",
+                "description": null,
+                "type": {
+                  "kind": "SCALAR",
+                  "name": "String",
+                  "ofType": null
+                },
+                "defaultValue": null,
+                "isDeprecated": false,
+                "deprecationReason": null
+              },
+              {
+                "name": "projects_timezone",
                 "description": null,
                 "type": {
                   "kind": "SCALAR",

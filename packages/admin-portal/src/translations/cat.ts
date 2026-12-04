@@ -73,6 +73,28 @@ const catalanTranslation: TranslationType = {
         },
         configurationPackage: {
             ...englishTranslation.translations.configurationPackage,
+            importChoice: {
+                title: "Importar d'aquest paquet",
+                help: "El que la previsualització i l'aplicació importen realment. Una part desmarcada no es previsualitza ni es canvia en aquest llogater, encara que el paquet la porti, i el resultat la indica com a omesa. Canviar-ho descarta la previsualització actual.",
+                section: "Importar {{section}}",
+                trusteesHelp:
+                    "Desmarcat per defecte. Mentre ho estigui, no es registra ni es canvia cap autoritat ni cap clau d'autoritat, i els administradors que el paquet assigna a una autoritat bloquegen la previsualització.",
+                needsEvent:
+                    "Requereix l'esdeveniment electoral: seleccioneu-ne primer la importació.",
+                census: "Importar el cens de l'esdeveniment electoral",
+                censusHelp:
+                    "Va amb l'esdeveniment electoral: l'esdeveniment signat s'importa sencer, de manera que el seu cens no es pot importar ni deixar fora per separat.",
+                summary: "S'importen {{selected}} de {{available}} seccions",
+                summarySkipped: "Omeses: {{sections}}",
+                summaryAll: "S'importen totes les seccions que porta el paquet",
+            },
+            hub: {
+                ...englishTranslation.translations.configurationPackage.hub,
+                badge: {
+                    ...englishTranslation.translations.configurationPackage.hub.badge,
+                    skipped: "Omesa",
+                },
+            },
             reset: {
                 title: "Zona de perill",
                 explain:
@@ -1135,7 +1157,8 @@ const catalanTranslation: TranslationType = {
                     all: "Tots",
                     countries: "Països",
                     accountKind: "Tipus de compte",
-                    tallyAuthorization: "Només autoritzacions d'escrutini i tancament (signatures SBEI)",
+                    tallyAuthorization:
+                        "Només autoritzacions d'escrutini i tancament (signatures SBEI)",
                     kind: {
                         SBEI: "SBEI",
                         OFOV: "OFOV",
@@ -1780,8 +1803,10 @@ const catalanTranslation: TranslationType = {
                     now: {
                         start: "Bloquejar ara",
                         end: "Acabar el bloqueig ara",
-                        startConfirm: "Bloquejar ara aquest esdeveniment electoral? La seva configuració (paperetes, àrees, contesses, candidats, configuració i regles de signatura) es congela en segons. Les aprovacions, els votants, les dates de votació, les claus i el recompte continuen disponibles.",
-                        endConfirm: "Acabar ara el bloqueig d'aquest esdeveniment electoral? La seva configuració torna a ser editable en segons.",
+                        startConfirm:
+                            "Bloquejar ara aquest esdeveniment electoral? La seva configuració (paperetes, àrees, contesses, candidats, configuració i regles de signatura) es congela en segons. Les aprovacions, els votants, les dates de votació, les claus i el recompte continuen disponibles.",
+                        endConfirm:
+                            "Acabar ara el bloqueig d'aquest esdeveniment electoral? La seva configuració torna a ser editable en segons.",
                         startOk: "Bloquejar",
                         endOk: "Acabar el bloqueig",
                         startScheduled: "Bloqueig programat per ara; s'aplica en segons.",
@@ -6362,7 +6387,8 @@ const catalanTranslation: TranslationType = {
                 loadError: "No s'han pogut carregar les sol·licituds que esperen signatures.",
                 signedByYou: "Signada per vós",
                 dismiss: "Descarta",
-                dismissHint: "Amaga-la de la meva llista. La sol·licitud, les seves signatures i les llistes dels altres signants no canvien.",
+                dismissHint:
+                    "Amaga-la de la meva llista. La sol·licitud, les seves signatures i les llistes dels altres signants no canvien.",
                 showDismissed: "Mostra les descartades ({{count}})",
                 hideDismissed: "Amaga les descartades",
                 restore: "Torna-la a la meva llista",

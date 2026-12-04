@@ -1509,6 +1509,40 @@ async fn plugin_rows(tx: &Transaction<'_>, tenant: Uuid, plugin: &str) -> (Strin
 }
 
 #[tokio::test]
+async fn the_projects_reset_helper_needs_the_approved_reset_of_exactly_that_tenant() {
+    use windmill::postgres::tenant_reset::reset_projects;
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let target = tenant(&tx, "projects-guard").await;
+    let other = tenant(&tx, "projects-guard-other").await;
+    plugin_with_project(&tx, target, "projects").await;
+    let before = plugin_rows(&tx, target, "projects").await;
+    // Not approved at all, then approved for another tenant: refused, and
+    // nothing read or changed.
+    tx.execute("SAVEPOINT unapproved", &[]).await.unwrap();
+    assert!(reset_projects(&tx, target).await.is_err());
+    tx.execute("ROLLBACK TO SAVEPOINT unapproved", &[])
+        .await
+        .unwrap();
+    allow_tenant_reset(&tx, &other.to_string()).await.unwrap();
+    tx.execute("SAVEPOINT other", &[]).await.unwrap();
+    assert!(reset_projects(&tx, target).await.is_err());
+    tx.execute("ROLLBACK TO SAVEPOINT other", &[])
+        .await
+        .unwrap();
+    assert_eq!(plugin_rows(&tx, target, "projects").await, before);
+    // The approved reset of this tenant runs it.
+    allow_tenant_reset(&tx, &target.to_string()).await.unwrap();
+    assert_eq!(
+        reset_projects(&tx, target).await.unwrap().records_deleted,
+        2
+    );
+    assert_eq!(plugin_rows(&tx, target, "projects").await.0, "disabled");
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_reset_clears_projects_even_from_a_baseline_taken_with_them_on() {
     let pool = schema::pool().await;
     let mut client = pool.get().await.unwrap();

@@ -157,8 +157,13 @@ const englishTranslation = {
                 willEnable: "Applying turns Projects on for this tenant.",
                 enabled: "Projects was turned on for this tenant.",
                 retry: "The package's sections were applied, but its Projects import did not finish. Preview and apply the same package again with Projects selected: only the Projects import runs again.",
+                timezoneNeeded:
+                    "The signed schedule does not name a single timezone for the new project. Choose one and preview again; nothing is guessed from this browser.",
+                timezone: "Project timezone",
+                timezoneNone: "Choose a timezone",
                 state: {
                     "not-selected": "not imported",
+                    "needs-timezone": "needs a timezone",
                     "pending": "not reached",
                     "no-schedule": "nothing to import",
                     "blocked": "cannot be imported",
@@ -168,6 +173,20 @@ const englishTranslation = {
                     "failed": "failed, nothing changed",
                     "unknown": "not known whether it was imported",
                 },
+            },
+            importChoice: {
+                title: "Import from this package",
+                help: "What the preview and the application actually import. A cleared part is not previewed or changed on this tenant, even if the package carries it, and the result reports it as skipped. Changing these clears the current preview.",
+                section: "Import {{section}}",
+                trusteesHelp:
+                    "Off by default. While off, no trustee or trustee key is registered or changed, and administrators the package assigns to a trustee block the preview.",
+                needsEvent: "Needs the election event: select Import Election event first.",
+                census: "Import the election event's census",
+                censusHelp:
+                    "Comes with the election event: the signed event is imported whole, so its census cannot be imported or left out on its own.",
+                summary: "Importing {{selected}} of {{available}} sections",
+                summarySkipped: "Skipped: {{sections}}",
+                summaryAll: "Importing every section the package carries",
             },
             hub: {
                 recovery: {
@@ -207,7 +226,7 @@ const englishTranslation = {
                 sectionOf: "Section {{n}} of {{total}}",
                 sectionNotInRun: "The run being shown has no record for this section.",
                 requirementsHelp:
-                    "What this package must carry. A required section that is missing blocks the preview; an unticked one is not skipped: it is still applied if the package has it, Trustees included. Changing these clears the current preview.",
+                    "A strictness check only: what this package must carry. A required section that is missing blocks the preview. These do not decide what is imported; Import from this package does. Changing these clears the current preview.",
                 signerRoster: "Signer roster",
                 rosterBinding: "Generation {{generation}} · {{approvals}} approvals",
                 confirmOrder: "These sections change, one at a time, in this order:",
@@ -239,6 +258,7 @@ const englishTranslation = {
                     blocked: "Blocked",
                     missing: "Missing",
                     notInPackage: "Not in package",
+                    skipped: "Skipped",
                     failed: "Failed",
                     notConfirmed: "Not confirmed",
                     applying: "Applying",
@@ -429,7 +449,7 @@ const englishTranslation = {
             tenant: "Tenant: {{tenantId}}",
             notPermitted:
                 "Importing a configuration package needs tenant-write, user-write, role-write, trustee-create, trustee-write and election-event-create on this tenant.",
-            requirements: "The package must carry",
+            requirements: "Required in the package (strictness check)",
             censusRequired: "The election event's census",
             sections: {
                 "tenant-configuration": "Tenant configuration",

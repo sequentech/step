@@ -72,6 +72,27 @@ const basqueTranslation: TranslationType = {
         },
         configurationPackage: {
             ...englishTranslation.translations.configurationPackage,
+            importChoice: {
+                title: "Inportatu pakete honetatik",
+                help: "Aurrebistak eta aplikazioak benetan inportatzen dutena. Markatu gabeko zati bat ez da aurreikusten ez aldatzen maizter honetan, paketeak ekarri arren, eta emaitzak saltatutzat jakinarazten du. Hauek aldatzeak uneko aurrebista baztertzen du.",
+                section: "Inportatu: {{section}}",
+                trusteesHelp:
+                    "Lehenespenez desaktibatuta. Desaktibatuta dagoen bitartean, ez da agintaririk edo agintari-gakorik erregistratzen edo aldatzen, eta paketeak agintari bati esleitzen dizkion administratzaileek aurrebista blokeatzen dute.",
+                needsEvent: "Hauteskunde-gertaera behar du: hautatu lehenik haren inportazioa.",
+                census: "Inportatu hauteskunde-gertaeraren errolda",
+                censusHelp:
+                    "Hauteskunde-gertaerarekin dator: sinatutako gertaera osorik inportatzen da, beraz bere errolda ezin da bereiz inportatu edo kanpoan utzi.",
+                summary: "{{available}} ataletatik {{selected}} inportatzen",
+                summarySkipped: "Saltatuak: {{sections}}",
+                summaryAll: "Paketeak dakartzan atal guztiak inportatzen",
+            },
+            hub: {
+                ...englishTranslation.translations.configurationPackage.hub,
+                badge: {
+                    ...englishTranslation.translations.configurationPackage.hub.badge,
+                    skipped: "Saltatua",
+                },
+            },
             reset: {
                 title: "Arrisku-eremua",
                 explain:
@@ -1770,12 +1791,15 @@ const basqueTranslation: TranslationType = {
                     now: {
                         start: "Blokeatu orain",
                         end: "Amaitu blokeoa orain",
-                        startConfirm: "Hauteskunde-gertaera hau orain blokeatu? Bere konfigurazioa (txartelak, eremuak, lehiaketak, hautagaiak, konfigurazioa eta sinadura-arauak) segundotan izozten da. Onarpenak, hautesleak, bozketa-datak, gakoak eta zenbaketa erabilgarri jarraitzen dute.",
-                        endConfirm: "Hauteskunde-gertaera honen blokeoa orain amaitu? Bere konfigurazioa segundotan editagarria izango da berriro.",
+                        startConfirm:
+                            "Hauteskunde-gertaera hau orain blokeatu? Bere konfigurazioa (txartelak, eremuak, lehiaketak, hautagaiak, konfigurazioa eta sinadura-arauak) segundotan izozten da. Onarpenak, hautesleak, bozketa-datak, gakoak eta zenbaketa erabilgarri jarraitzen dute.",
+                        endConfirm:
+                            "Hauteskunde-gertaera honen blokeoa orain amaitu? Bere konfigurazioa segundotan editagarria izango da berriro.",
                         startOk: "Blokeatu",
                         endOk: "Amaitu blokeoa",
                         startScheduled: "Blokeoa orain programatuta; segundotan aplikatzen da.",
-                        endScheduled: "Blokeoaren amaiera orain programatuta; segundotan aplikatzen da.",
+                        endScheduled:
+                            "Blokeoaren amaiera orain programatuta; segundotan aplikatzen da.",
                     },
                     scheduleEnd: "Programatu blokeoaren amaiera",
                     replaceEnd: "Ordeztu programatutako amaiera",
@@ -6337,7 +6361,8 @@ const basqueTranslation: TranslationType = {
                 loadError: "Ezin izan dira kargatu sinaduren zain dauden eskaerak.",
                 signedByYou: "Zuk sinatua",
                 dismiss: "Baztertu",
-                dismissHint: "Ezkutatu nire zerrendatik. Eskaera, bere sinadurak eta beste sinatzaileen zerrendak ez dira aldatzen.",
+                dismissHint:
+                    "Ezkutatu nire zerrendatik. Eskaera, bere sinadurak eta beste sinatzaileen zerrendak ez dira aldatzen.",
                 showDismissed: "Erakutsi baztertutakoak ({{count}})",
                 hideDismissed: "Ezkutatu baztertutakoak",
                 restore: "Itzuli nire zerrendara",

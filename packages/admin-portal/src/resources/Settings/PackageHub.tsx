@@ -30,7 +30,9 @@ import type {ChipProps} from "@mui/material"
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz"
 import {useTranslation} from "react-i18next"
 import {
+    NEEDS_EVENT,
     PACKAGE_SECTIONS,
+    type ImportSelection,
     type PackageRequirements,
     type PackageSection,
     type ProjectsChoice,
@@ -51,6 +53,7 @@ const BADGE_COLOR: Record<SectionBadge, ChipProps["color"]> = {
     blocked: "warning",
     missing: "warning",
     notInPackage: "default",
+    skipped: "default",
     failed: "error",
     notConfirmed: "warning",
     applying: "info",
@@ -580,7 +583,9 @@ export const ProjectsPicker: React.FC<{
     onToggle: () => void
     disabled?: boolean
     testId?: string
-}> = ({choice, permitted, onToggle, disabled, testId}) => {
+    /** The election event is not selected for import: nothing to plan from. */
+    eventSkipped?: boolean
+}> = ({choice, permitted, onToggle, disabled, testId, eventSkipped}) => {
     const {t} = useTranslation()
     const headingId = useId()
     return (
@@ -594,10 +599,10 @@ export const ProjectsPicker: React.FC<{
                 {t("configurationPackage.projects.title")}
             </Typography>
             <FormControlLabel
-                disabled={disabled || !permitted}
+                disabled={disabled || !permitted || eventSkipped}
                 control={
                     <Checkbox
-                        checked={permitted && choice === "import"}
+                        checked={permitted && !eventSkipped && choice === "import"}
                         onChange={onToggle}
                         inputProps={{"aria-label": "projects"}}
                     />
@@ -606,12 +611,114 @@ export const ProjectsPicker: React.FC<{
             />
             <Typography variant="body2" color="text.secondary">
                 {t(
-                    permitted
-                        ? "configurationPackage.projects.help"
-                        : "configurationPackage.projects.notPermitted"
+                    !permitted
+                        ? "configurationPackage.projects.notPermitted"
+                        : eventSkipped
+                          ? "configurationPackage.importChoice.needsEvent"
+                          : "configurationPackage.projects.help"
                 )}
             </Typography>
         </Box>
+    )
+}
+
+/**
+ * What to import from the package: the actual choice the platform honors.
+ * A cleared section is neither previewed nor changed and is reported as
+ * skipped. The census follows the election event (the signed event is
+ * imported whole), and messaging accounts need the event: both are shown
+ * with their prerequisite rather than silently changed.
+ */
+export const ImportPicker: React.FC<{
+    selection: ImportSelection
+    onToggle: (section: PackageSection) => void
+    disabled?: boolean
+    testId?: string
+}> = ({selection, onToggle, disabled, testId}) => {
+    const {t} = useTranslation()
+    const headingId = useId()
+    const withEvent = selection.includes("election-event")
+    return (
+        <Box
+            role="group"
+            aria-labelledby={headingId}
+            data-testid={testId ?? "package-import-picker"}
+            sx={{display: "grid", mb: 1.5}}
+        >
+            <Typography id={headingId} variant="subtitle1" component="h4">
+                {t("configurationPackage.importChoice.title")}
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{mb: 0.5}}>
+                {t("configurationPackage.importChoice.help")}
+            </Typography>
+            {PACKAGE_SECTIONS.map((section) => {
+                const blocked = NEEDS_EVENT.includes(section) && !withEvent
+                return (
+                    <React.Fragment key={section}>
+                        <FormControlLabel
+                            disabled={disabled || blocked}
+                            control={
+                                <Checkbox
+                                    checked={selection.includes(section)}
+                                    onChange={() => onToggle(section)}
+                                    inputProps={{"aria-label": `import ${section}`}}
+                                />
+                            }
+                            label={String(
+                                t("configurationPackage.importChoice.section", {
+                                    section: t(`configurationPackage.sections.${section}`),
+                                })
+                            )}
+                        />
+                        {section === "trustees" && (
+                            <Typography variant="caption" color="text.secondary" sx={{ml: 4}}>
+                                {t("configurationPackage.importChoice.trusteesHelp")}
+                            </Typography>
+                        )}
+                        {blocked && (
+                            <Typography variant="caption" color="text.secondary" sx={{ml: 4}}>
+                                {t("configurationPackage.importChoice.needsEvent")}
+                            </Typography>
+                        )}
+                    </React.Fragment>
+                )
+            })}
+            <FormControlLabel
+                disabled
+                control={
+                    <Checkbox checked={withEvent} inputProps={{"aria-label": "import census"}} />
+                }
+                label={String(t("configurationPackage.importChoice.census"))}
+            />
+            <Typography variant="caption" color="text.secondary" sx={{ml: 4}}>
+                {t("configurationPackage.importChoice.censusHelp")}
+            </Typography>
+        </Box>
+    )
+}
+
+/** One line: how many sections are imported and which are skipped. */
+export const ImportSummary: React.FC<{selection: ImportSelection | undefined}> = ({selection}) => {
+    const {t} = useTranslation()
+    if (!selection) return <>{t("configurationPackage.importChoice.summaryAll")}</>
+    const skipped = PACKAGE_SECTIONS.filter((section) => !selection.includes(section))
+    return (
+        <>
+            {t("configurationPackage.importChoice.summary", {
+                selected: selection.length,
+                available: PACKAGE_SECTIONS.length,
+            })}
+            {skipped.length > 0 && (
+                <>
+                    {" · "}
+                    {t("configurationPackage.importChoice.summarySkipped", {
+                        sections: skipped
+                            .map((section) => t(`configurationPackage.sections.${section}`))
+                            .join(", "),
+                    })}
+                </>
+            )}
+        </>
     )
 }
 

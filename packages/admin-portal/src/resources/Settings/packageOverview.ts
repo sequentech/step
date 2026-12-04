@@ -18,6 +18,7 @@ import {
     type ApplicationView,
     type ApplyMode,
     type CensusRequirement,
+    type ImportSelection,
     type PackageRequirements,
     type PackageSection,
     type SectionView,
@@ -31,6 +32,7 @@ export type SectionBadge =
     | "blocked"
     | "missing"
     | "notInPackage"
+    | "skipped"
     | "failed"
     | "notConfirmed"
     | "applying"
@@ -55,6 +57,9 @@ export const sectionBadge = (section: SectionView | undefined, running: boolean)
             return "missing"
         case "not-included":
             return "notInPackage"
+        case "skipped":
+            // Carried by the package and intentionally not imported.
+            return "skipped"
         case "failed":
             return "failed"
         case "submitting":
@@ -347,6 +352,9 @@ export type Recovery =
           packageSha256: string
           /** The original requirements, locked for the continuation. */
           requirements: PackageRequirements
+          /** The original import selection, locked too; absent when the run
+           * recorded none (it imported everything the package carried). */
+          importSections?: ImportSelection
           applied: PackageSection[]
           remaining: PackageSection[]
           /**
@@ -413,7 +421,7 @@ export const readRecovery = (
         view.sections.some(
             (section) =>
                 section.section === name &&
-                !["applied", "not-included", "unchanged"].includes(section.state)
+                !["applied", "not-included", "skipped", "unchanged"].includes(section.state)
         )
     )
     // A persisted submission proves Apply started even when no section completed.
@@ -444,11 +452,16 @@ export const readRecovery = (
     const requirements =
         readRunIdentity(latest.annotations)?.requirements ?? ownFollow?.requirements ?? null
     if (!requirements) return {kind: "blocked", taskId, reason: "requirementsUnknown", applied}
+    // A recorded selection this portal cannot read is never widened to "everything".
+    if (record.selection != null && !view.importSections) {
+        return {kind: "blocked", taskId, reason: "requirementsUnknown", applied}
+    }
     return {
         kind: "recoverable",
         taskId,
         packageSha256: sha,
         requirements,
+        ...(view.importSections ? {importSections: view.importSections} : {}),
         applied,
         remaining,
         documentId: ownFollow && !ownFollow.encryptedPayloadSha256 ? ownFollow.documentId : null,

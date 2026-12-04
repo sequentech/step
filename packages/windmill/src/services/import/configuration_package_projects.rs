@@ -99,6 +99,11 @@ pub struct ProjectsPreview {
     pub counts: Value,
     /// Whether Projects is on for the tenant now.
     pub plugin_enabled: bool,
+    /// The tenant's Projects lifecycle row version when previewed (0 when
+    /// the tenant never had one). With `plugin_enabled` it is what an Apply
+    /// is bound to: a later explicit enable or disable stops the Apply.
+    #[serde(default)]
+    pub plugin_version: i32,
     /// The project already plans exactly this package: an application
     /// writes nothing, so planners' edits stay as they are, and the plugin
     /// is left in whatever state the tenant chose for it.
@@ -110,6 +115,30 @@ impl ProjectsPreview {
     pub fn enables_plugin(&self) -> bool {
         !self.plugin_enabled && !self.identical
     }
+
+    pub fn plugin(&self) -> PluginSnapshot {
+        PluginSnapshot {
+            enabled: self.plugin_enabled,
+            version: self.plugin_version,
+        }
+    }
+}
+
+/// The tenant's Projects lifecycle as a confirmed Preview saw it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginSnapshot {
+    pub enabled: bool,
+    pub version: i32,
+}
+
+/// What an opt-in Apply's confirmed Preview bound it to, read by the task
+/// from that Preview's server-written record (never from the request).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConfirmedProjects {
+    /// The Preview found nothing to plan: the Apply writes nothing either.
+    NoSchedule,
+    /// The Preview planned an import with the plugin in this state.
+    Planned(PluginSnapshot),
 }
 
 /// What applying did.
@@ -121,6 +150,12 @@ pub struct ProjectsApplied {
     pub enabled_plugin: bool,
     pub source: Value,
     pub counts: Value,
+    /// Confirmed from the tenant's Projects by a later run, after a run was
+    /// stopped between its Projects commit and its receipt: the import is
+    /// this application's, but whether it turned the plugin on is not known
+    /// (`enabled_plugin` is then false).
+    #[serde(default)]
+    pub reconciled: bool,
 }
 
 /// Where the Projects import stands, as honestly as the run knows it.
@@ -140,6 +175,10 @@ pub enum ProjectsStatus {
     /// malformed, a timezone to choose, missing rights). Before any section
     /// is applied this refuses the application.
     Blocked { errors: Vec<String> },
+    /// Chosen, and the schedule names no single timezone for a new project:
+    /// the operator must choose one in the Preview (it is then bound to the
+    /// Apply). Nothing is guessed. Refuses like `Blocked`.
+    NeedsTimezone { errors: Vec<String> },
     /// Preview: what applying would do. Nothing was changed.
     Previewed { preview: ProjectsPreview },
     /// The tenant's project already plans exactly this package; nothing was
@@ -164,6 +203,14 @@ impl ProjectsStatus {
                 | ProjectsStatus::Applied { .. }
         )
     }
+
+    /// Refuses the application at Preview: the operator must act first.
+    pub fn refuses(&self) -> bool {
+        matches!(
+            self,
+            ProjectsStatus::Blocked { .. } | ProjectsStatus::NeedsTimezone { .. }
+        )
+    }
 }
 
 /// What every run of the package did to Projects.
@@ -173,6 +220,12 @@ pub struct ProjectsHistory {
     /// Whether a run's import committed.
     pub applied: bool,
     pub project_id: Option<String>,
+    /// Saved before a run's Projects write starts and cleared once its
+    /// outcome is recorded: a run killed in between (before or after the
+    /// Projects commit) leaves it set, so the next run settles it from the
+    /// tenant's Projects instead of taking the receipt as finished or as
+    /// never started.
+    pub in_flight: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -182,6 +235,13 @@ pub struct ProjectsRecord {
     pub status: ProjectsStatus,
     #[serde(default)]
     pub history: ProjectsHistory,
+    /// The operator's explicit timezone for a new project, as previewed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
+    /// The authenticated operator (user id) the run imports as: an Apply is
+    /// bound to a Preview by the same operator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator: Option<String>,
 }
 
 impl ProjectsRecord {
@@ -193,7 +253,23 @@ impl ProjectsRecord {
                 ProjectsChoice::Import => ProjectsStatus::Pending,
             },
             history,
+            timezone: None,
+            operator: None,
         }
+    }
+
+    /// The request a run makes, recorded with it.
+    pub fn requested(
+        choice: ProjectsChoice,
+        history: ProjectsHistory,
+        request: &ProjectsRequest,
+    ) -> Self {
+        let mut record = ProjectsRecord::new(choice, history);
+        if choice == ProjectsChoice::Import {
+            record.timezone = request.timezone.clone();
+            record.operator = request.operator.clone();
+        }
+        record
     }
 
     /// Whether a run that chose to import has nothing left to do for
@@ -201,6 +277,14 @@ impl ProjectsRecord {
     pub fn pending(&self) -> bool {
         self.choice == ProjectsChoice::Import && !self.status.settled()
     }
+}
+
+/// What the operator asked of Projects with this run, as the server stamped
+/// it: the timezone they chose in the Preview and who they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectsRequest {
+    pub timezone: Option<String>,
+    pub operator: Option<String>,
 }
 
 /// What the package holds for a plan.
@@ -231,8 +315,10 @@ pub fn project_name(verified: &VerifiedPackage) -> String {
 }
 
 /// The schedule import's input: everything that binds the plan comes from
-/// the verified package; the name of a new project from its configuration.
-pub fn import_input(schedule: &PackageSchedule, name: &str) -> Value {
+/// the verified package; the name of a new project from its configuration;
+/// the timezone only from the operator's explicit Preview decision (never a
+/// browser's), and only when the schedule does not name a single one.
+pub fn import_input(schedule: &PackageSchedule, name: &str, timezone: Option<&str>) -> Value {
     json!({
         "source": {
             "key": schedule.external_id,
@@ -240,15 +326,20 @@ pub fn import_input(schedule: &PackageSchedule, name: &str) -> Value {
             "sha256": schedule.manifest_sha256,
         },
         "name": name,
-        "timezone": null,
+        "timezone": timezone,
         "schedule": schedule.schedule,
         "elections": schedule.elections,
     })
 }
 
 /// Classifies what a delivery offers Projects. `carries_event` is whether
-/// the delivery has an applicable election event (its schedule lives there).
-pub fn availability(verified: Option<&VerifiedPackage>, carries_event: bool) -> Availability {
+/// the delivery has an applicable election event (its schedule lives there);
+/// `timezone` is the operator's explicit choice, if any.
+pub fn availability(
+    verified: Option<&VerifiedPackage>,
+    carries_event: bool,
+    timezone: Option<&str>,
+) -> Availability {
     if !carries_event {
         return Availability::Absent(
             "The package carries no election event, so it has no schedule to plan".into(),
@@ -259,18 +350,32 @@ pub fn availability(verified: Option<&VerifiedPackage>, carries_event: bool) -> 
             "Projects are imported only from a signed configuration package, whose revision and digest the plan is bound to. Apply a signed package, or clear Import Projects".into(),
         );
     };
-    classify(schedule_from_verified(verified), &project_name(verified))
+    classify(
+        schedule_from_verified(verified),
+        &project_name(verified),
+        timezone,
+    )
 }
 
 /// Classifies a verified package's schedule, as read from its event: a
-/// malformed one cannot be planned; one with no scheduled event has nothing
-/// to plan.
+/// malformed one cannot be planned; one with no scheduled-events member (an
+/// older signed package) or no scheduled event has nothing to plan, which
+/// an automatic import reports as a skip: it creates no project, enables
+/// nothing and leaves an existing plan as it is (even for a newer signed
+/// revision that is empty). Only the standalone dialog reconciles a newer
+/// empty revision explicitly.
 pub fn classify(
     schedule: Result<PackageSchedule, PackageScheduleError>,
     name: &str,
+    timezone: Option<&str>,
 ) -> Availability {
     let schedule = match schedule {
         Ok(schedule) => schedule,
+        Err(PackageScheduleError::Absent(message)) => {
+            return Availability::Absent(format!(
+                "{message}: this signed package predates schedules, so there is nothing to plan; no project is created and an existing plan is left as it is"
+            ))
+        }
         Err(PackageScheduleError::Refused(message)) => return Availability::Invalid(message),
         Err(PackageScheduleError::Unavailable(error)) => {
             return Availability::Invalid(format!("{error:#}"))
@@ -288,8 +393,55 @@ pub fn classify(
                 "The package's schedule has no scheduled events to plan; no project is created and an existing plan is left as it is".into(),
             )
         }
-        Ok(_) => Availability::Ready(import_input(&schedule, name)),
+        // A verified schedule that names one zone decides it; an operator's
+        // different choice would move its dates, so it is refused rather
+        // than silently preferred or ignored.
+        Ok(mapping) => match (mapping.timezone.as_deref(), timezone) {
+            (Some(named), Some(chosen)) if named != chosen => Availability::Invalid(format!(
+                "The signed schedule names the timezone {named}; clear the chosen timezone {chosen}"
+            )),
+            (Some(_), _) => Availability::Ready(import_input(&schedule, name, None)),
+            (None, chosen) => Availability::Ready(import_input(&schedule, name, chosen)),
+        },
     }
+}
+
+/// The tenant's Projects lifecycle row, locked for the rest of `tx` when
+/// `lock` (an Apply), so no enable or disable can commit between this check
+/// and the import. A tenant that never had it is disabled at version 0.
+pub async fn plugin_snapshot(
+    tx: &Transaction<'_>,
+    tenant: uuid::Uuid,
+    lock: bool,
+) -> Result<PluginSnapshot> {
+    let sql = if lock {
+        "SELECT state, version FROM sequent_backend.plugin_tenant \
+         WHERE tenant_id=$1 AND plugin_id=$2 FOR UPDATE"
+    } else {
+        "SELECT state, version FROM sequent_backend.plugin_tenant \
+         WHERE tenant_id=$1 AND plugin_id=$2"
+    };
+    let row = tx.query_opt(sql, &[&tenant, &PROJECTS.id]).await?;
+    Ok(match row {
+        None => PluginSnapshot {
+            enabled: false,
+            version: 0,
+        },
+        Some(row) => PluginSnapshot {
+            enabled: row.get::<_, String>(0) == "enabled",
+            version: row.get(1),
+        },
+    })
+}
+
+/// Whether an Apply may go on with the plugin as it is now, given what its
+/// confirmed Preview saw: any lifecycle change since (an explicit disable,
+/// an enable, a reset) needs a new Preview, so a later explicit disable is
+/// never overridden.
+pub fn plugin_drift(confirmed: PluginSnapshot, now: PluginSnapshot) -> Option<String> {
+    (confirmed != now).then(|| {
+        "Projects was turned on or off for this tenant since your Preview. Preview the package again before applying".to_string()
+    })
 }
 
 pub fn registry() -> Result<Registry> {
@@ -355,6 +507,8 @@ pub async fn preview_in(
     if compatibility == Compatibility::Incompatible {
         return refusal(PluginError::Incompatible).map(|status| (status, false));
     }
+    // Read before this transaction (rolled back for a Preview) turns it on.
+    let snapshot = plugin_snapshot(tx, identity.tenant_id, false).await?;
     let enabled_now = match registry
         .enable_for_host_operation(tx, identity, PROJECTS.id, IMPORT_SCHEDULE, ENABLE_REASON)
         .await
@@ -376,6 +530,9 @@ pub async fn preview_in(
     let identical =
         preview.project_exists && preview.previous_source.as_ref() == Some(&preview.source);
     if !preview.valid && !identical {
+        // A new project whose schedule names no single zone: the operator
+        // decides in the Preview, nothing is guessed.
+        let needs_timezone = !preview.project_exists && preview.timezone.is_none();
         let errors = preview
             .errors
             .into_iter()
@@ -387,13 +544,16 @@ pub async fn preview_in(
                 }
             })
             .collect::<Vec<_>>();
+        let errors = if errors.is_empty() {
+            vec!["The schedule can't be imported into Projects".into()]
+        } else {
+            errors
+        };
         return Ok((
-            ProjectsStatus::Blocked {
-                errors: if errors.is_empty() {
-                    vec!["The schedule can't be imported into Projects".into()]
-                } else {
-                    errors
-                },
+            if needs_timezone {
+                ProjectsStatus::NeedsTimezone { errors }
+            } else {
+                ProjectsStatus::Blocked { errors }
             },
             enabled_now,
         ));
@@ -409,6 +569,7 @@ pub async fn preview_in(
                 previous_source: preview.previous_source,
                 counts: preview.counts,
                 plugin_enabled: state == PluginState::Enabled,
+                plugin_version: snapshot.version,
                 identical,
             },
         },
@@ -426,7 +587,23 @@ pub async fn apply_in(
     registry: &Registry,
     identity: &Identity,
     input: Value,
+    confirmed: &ConfirmedProjects,
 ) -> Result<ProjectsStatus> {
+    // Locked first, for the rest of the transaction: the lifecycle the
+    // operator confirmed is the one the import runs under.
+    let now = plugin_snapshot(tx, identity.tenant_id, true).await?;
+    match confirmed {
+        ConfirmedProjects::Planned(seen) => {
+            if let Some(drift) = plugin_drift(*seen, now) {
+                return Ok(blocked(drift));
+            }
+        }
+        // The Preview said there was nothing to plan; the package has a plan
+        // now only if something changed since, so preview again.
+        ConfirmedProjects::NoSchedule => return Ok(blocked(
+            "Your Preview found no schedule to import. Preview the package again before applying",
+        )),
+    }
     let (status, enabled_now) = preview_in(tx, registry, identity, input.clone()).await?;
     let preview = match status {
         ProjectsStatus::Previewed { preview } => preview,
@@ -469,6 +646,7 @@ pub async fn apply_in(
                 .pointer("/import/counts")
                 .cloned()
                 .unwrap_or(preview.counts),
+            reconciled: false,
         },
     })
 }

@@ -82,6 +82,20 @@ struct Fake {
     failures: Mutex<u32>,
     /// The next import's outcome cannot be known.
     lost: Mutex<bool>,
+    /// The worker is killed during the next Projects write.
+    crash: Mutex<Option<Crash>>,
+    /// The next apply's recheck refuses (rights, plugin state or source
+    /// changed since the Preview): nothing is written.
+    refuse_apply: Mutex<bool>,
+}
+
+/// Where a hard kill lands in the Projects write.
+#[derive(Clone, Copy, PartialEq)]
+enum Crash {
+    /// Before the Projects transaction commits: nothing landed.
+    BeforeCommit,
+    /// After the Projects transaction committed, before its reply.
+    AfterCommit,
 }
 
 impl Fake {
@@ -97,7 +111,18 @@ impl Fake {
             project_previews: Mutex::new(0),
             failures: Mutex::new(0),
             lost: Mutex::new(false),
+            crash: Mutex::new(None),
+            refuse_apply: Mutex::new(false),
         }
+    }
+
+    fn sections_submitted(&self) -> usize {
+        self.submissions
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| *s != "Projects")
+            .count()
     }
 
     fn preview(&self) -> ProjectsPreview {
@@ -111,6 +136,7 @@ impl Fake {
             previous_source: self.planned.lock().unwrap().map(|source| json!(source)),
             counts: json!({"create": if identical { 0 } else { 2 }}),
             plugin_enabled: *self.enabled.lock().unwrap(),
+            plugin_version: 0,
             identical,
         }
     }
@@ -184,9 +210,26 @@ impl PackageTarget for Fake {
         if let Some(status) = self.status(carries_event) {
             return Ok(status);
         }
+        if std::mem::take(&mut *self.refuse_apply.lock().unwrap()) {
+            return Ok(ProjectsStatus::Blocked {
+                errors: vec!["Projects was turned on or off since your Preview".into()],
+            });
+        }
         let preview = self.preview();
         if preview.identical {
             return Ok(ProjectsStatus::Unchanged { preview });
+        }
+        let crash = self.crash.lock().unwrap().take();
+        if crash == Some(Crash::BeforeCommit) {
+            panic!("worker killed before the Projects commit");
+        }
+        if crash == Some(Crash::AfterCommit) {
+            // The transaction committed (plugin on, project planned) and the
+            // worker died before anything was returned or recorded.
+            *self.enabled.lock().unwrap() = true;
+            *self.planned.lock().unwrap() = Some(SOURCE);
+            *self.imports.lock().unwrap() += 1;
+            panic!("worker killed after the Projects commit");
         }
         if std::mem::take(&mut *self.lost.lock().unwrap()) {
             return Err(anyhow!("connection lost while committing"));
@@ -210,19 +253,72 @@ impl PackageTarget for Fake {
                 enabled_plugin,
                 source: preview.source,
                 counts: preview.counts,
+                reconciled: false,
             },
         })
     }
 }
 
 #[derive(Default)]
-struct Saved(Mutex<Vec<ApplicationRecord>>);
+struct Saved(Mutex<Vec<ApplicationRecord>>, Mutex<bool>);
+
+impl Saved {
+    /// The receipt a redelivery finds: the last record that reached storage.
+    fn last(&self) -> ApplicationRecord {
+        self.0.lock().unwrap().last().cloned().expect("saved")
+    }
+
+    /// Kill the worker right after the save that records a settled Projects
+    /// step on a run still in progress (before the run's final save).
+    fn kill_after_projects_saved(&self) {
+        *self.1.lock().unwrap() = true;
+    }
+}
 
 #[async_trait]
 impl ProgressStore for Saved {
     async fn save(&self, record: &ApplicationRecord) -> Result<()> {
         self.0.lock().unwrap().push(record.clone());
+        let kill = record.outcome == Outcome::Running
+            && record
+                .projects
+                .as_ref()
+                .is_some_and(|projects| projects.status.settled())
+            && std::mem::take(&mut *self.1.lock().unwrap());
+        if kill {
+            panic!("worker killed after the Projects receipt was saved");
+        }
         Ok(())
+    }
+}
+
+/// Runs a whole application on its own task, as a worker would, and returns
+/// whether it was killed (panicked) rather than finished.
+async fn killed(
+    target: &std::sync::Arc<Fake>,
+    store: &std::sync::Arc<Saved>,
+    prior: Option<ApplicationRecord>,
+) -> bool {
+    let (target, store) = (target.clone(), store.clone());
+    let joined = tokio::spawn(async move {
+        run(
+            &plan(true),
+            "t1",
+            ApplyMode::Apply,
+            prior.as_ref(),
+            &*target,
+            &*store,
+        )
+        .await
+        .map(|record| record.outcome)
+    })
+    .await;
+    match joined {
+        Err(error) => error.is_panic(),
+        Ok(outcome) => {
+            outcome.unwrap();
+            false
+        }
     }
 }
 
@@ -496,6 +592,198 @@ async fn an_import_whose_commit_is_unknown_stops_as_unknown_and_resumes() {
     // A resumed preview changes nothing either.
     assert_eq!(resumed.outcome, Outcome::Previewed);
     assert_eq!(*target.imports.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_kill_after_the_projects_commit_is_recovered_by_redelivery_without_replaying() {
+    let target = std::sync::Arc::new(Fake::new(ProjectsChoice::Import));
+    let store = std::sync::Arc::new(Saved::default());
+    *target.crash.lock().unwrap() = Some(Crash::AfterCommit);
+    assert!(killed(&target, &store, None).await, "the worker was killed");
+    // What reached storage: every section converged, the phase marker was
+    // saved before the write, and the run is still in progress.
+    let interrupted = store.last();
+    assert_eq!(interrupted.outcome, Outcome::Running);
+    assert!(interrupted.sections_converged());
+    assert!(projects(&interrupted).history.in_flight);
+    assert!(!projects(&interrupted).history.applied);
+    assert!(!matches!(
+        projects(&interrupted).status,
+        ProjectsStatus::Applied { .. } | ProjectsStatus::Unchanged { .. }
+    ));
+    // In progress is not success, and not a resumable failure either.
+    assert!(!interrupted.stopped_at_projects());
+    assert!(interrupted.projects_incomplete());
+    assert_eq!(*target.imports.lock().unwrap(), 1);
+    let sections = target.sections_submitted();
+
+    // The same task redelivered: nothing is submitted again, and the
+    // committed import is recognised as this application's.
+    assert!(!killed(&target, &store, Some(interrupted)).await);
+    let recovered = store.last();
+    assert_eq!(recovered.outcome, Outcome::Applied);
+    assert_eq!(target.sections_submitted(), sections);
+    assert_eq!(*target.imports.lock().unwrap(), 1);
+    let ProjectsStatus::Applied { result } = &projects(&recovered).status else {
+        panic!("{:?}", projects(&recovered).status);
+    };
+    assert!(result.reconciled);
+    assert!(projects(&recovered).history.applied);
+    assert!(!projects(&recovered).history.in_flight);
+    assert!(!recovered.projects_incomplete());
+}
+
+#[tokio::test]
+async fn a_kill_before_the_projects_commit_imports_once_on_the_next_run() {
+    let target = std::sync::Arc::new(Fake::new(ProjectsChoice::Import));
+    let store = std::sync::Arc::new(Saved::default());
+    *target.crash.lock().unwrap() = Some(Crash::BeforeCommit);
+    assert!(killed(&target, &store, None).await);
+    let interrupted = store.last();
+    assert_eq!(interrupted.outcome, Outcome::Running);
+    assert!(projects(&interrupted).history.in_flight);
+    // Nothing landed: the plugin is off, no project.
+    assert!(!*target.enabled.lock().unwrap());
+    assert_eq!(*target.imports.lock().unwrap(), 0);
+    let sections = target.sections_submitted();
+
+    assert!(!killed(&target, &store, Some(interrupted)).await);
+    let recovered = store.last();
+    assert_eq!(recovered.outcome, Outcome::Applied);
+    assert_eq!(target.sections_submitted(), sections);
+    assert_eq!(*target.imports.lock().unwrap(), 1);
+    let ProjectsStatus::Applied { result } = &projects(&recovered).status else {
+        panic!("{:?}", projects(&recovered).status);
+    };
+    // This run's own import: its reply says it turned the plugin on.
+    assert!(!result.reconciled);
+    assert!(result.enabled_plugin);
+}
+
+#[tokio::test]
+async fn a_kill_after_the_projects_receipt_but_before_finalizing_converges_on_redelivery() {
+    let target = std::sync::Arc::new(Fake::new(ProjectsChoice::Import));
+    let store = std::sync::Arc::new(Saved::default());
+    store.kill_after_projects_saved();
+    assert!(killed(&target, &store, None).await);
+    let interrupted = store.last();
+    // Projects Applied was saved, the run itself was not finalized.
+    assert_eq!(interrupted.outcome, Outcome::Running);
+    assert!(matches!(
+        projects(&interrupted).status,
+        ProjectsStatus::Applied { .. }
+    ));
+    assert!(!projects(&interrupted).history.in_flight);
+    let sections = target.sections_submitted();
+
+    assert!(!killed(&target, &store, Some(interrupted)).await);
+    let finished = store.last();
+    assert_eq!(finished.outcome, Outcome::Applied);
+    assert_eq!(target.sections_submitted(), sections);
+    assert_eq!(*target.imports.lock().unwrap(), 1);
+    assert!(projects(&finished).history.applied);
+    assert!(projects(&finished).status.settled());
+}
+
+#[tokio::test]
+async fn a_supplement_refused_at_apply_keeps_the_original_and_succeeds_after_correction() {
+    // The package was applied with Projects unchecked.
+    let target = Fake::new(ProjectsChoice::Skip);
+    let store = Saved::default();
+    let original = run(&plan(true), "t1", ApplyMode::Apply, None, &target, &store)
+        .await
+        .unwrap();
+    assert_eq!(original.outcome, Outcome::Applied);
+    assert!(!original.projects_settled_for(ProjectsChoice::Import));
+    let sections = target.sections_submitted();
+
+    // Later selected: the Preview of the supplement passes...
+    let mut chosen = Fake::new(ProjectsChoice::Import);
+    chosen.applied = Mutex::new(target.applied.lock().unwrap().clone());
+    let preview = run_projects_only(
+        &plan(true),
+        "t1",
+        ApplyMode::Preview,
+        "original-task",
+        &original,
+        &chosen,
+        &store,
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview.outcome, Outcome::Previewed);
+    // ...then the recheck at apply refuses (state changed after Preview).
+    *chosen.refuse_apply.lock().unwrap() = true;
+    let refused = run_projects_only(
+        &plan(true),
+        "t1",
+        ApplyMode::Apply,
+        "original-task",
+        &original,
+        &chosen,
+        &store,
+    )
+    .await
+    .unwrap();
+    assert_eq!(refused.outcome, Outcome::Refused);
+    assert!(matches!(
+        projects(&refused).status,
+        ProjectsStatus::Blocked { .. }
+    ));
+    // Refused before any write: nothing is left in flight to settle.
+    assert!(!projects(&refused).history.in_flight);
+    assert!(!*chosen.enabled.lock().unwrap());
+    assert_eq!(*chosen.imports.lock().unwrap(), 0);
+    // The original receipt is untouched and still the proof to resume from.
+    assert!(original.sections_converged());
+
+    // Corrected and previewed again: the retry from the same original
+    // imports Projects alone; no section is replayed.
+    let retried = run_projects_only(
+        &plan(true),
+        "t1",
+        ApplyMode::Apply,
+        "original-task",
+        &original,
+        &chosen,
+        &store,
+    )
+    .await
+    .unwrap();
+    assert_eq!(retried.outcome, Outcome::Applied);
+    assert_eq!(retried.resumed_from.as_deref(), Some("original-task"));
+    assert_eq!(retried.sections, original.sections);
+    assert_eq!(*chosen.imports.lock().unwrap(), 1);
+    assert_eq!(chosen.sections_submitted(), 0);
+    assert_eq!(target.sections_submitted(), sections);
+}
+
+#[tokio::test]
+async fn a_pre_feature_receipt_is_never_taken_as_having_a_project() {
+    let target = Fake::new(ProjectsChoice::Skip);
+    let store = Saved::default();
+    let mut original = run(&plan(true), "t1", ApplyMode::Apply, None, &target, &store)
+        .await
+        .unwrap();
+    // Written before Projects could be imported with a package.
+    original.projects = None;
+    assert!(!original.projects_settled_for(ProjectsChoice::Import));
+    assert!(!original.projects_incomplete());
+    let chosen = Fake::new(ProjectsChoice::Import);
+    let supplemented = run_projects_only(
+        &plan(true),
+        "t1",
+        ApplyMode::Apply,
+        "legacy-task",
+        &original,
+        &chosen,
+        &store,
+    )
+    .await
+    .unwrap();
+    assert_eq!(supplemented.outcome, Outcome::Applied);
+    assert!(projects(&supplemented).history.applied);
+    assert_eq!(*chosen.imports.lock().unwrap(), 1);
 }
 
 #[tokio::test]
