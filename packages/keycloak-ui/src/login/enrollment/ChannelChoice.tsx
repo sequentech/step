@@ -65,8 +65,9 @@ function submitted(kcContext: Register, field: string): string | undefined {
 export default function ChannelChoice(props: {
     form: ProfileForm
     consentSlot?: HTMLElement | null
+    freshConsentAfterChannelChange?: boolean
 }) {
-    const {form, consentSlot} = props
+    const {form, consentSlot, freshConsentAfterChannelChange = false} = props
     const {kcContext, i18n} = form
     const {msg, msgStr} = i18n
     const {messagesPerField} = kcContext
@@ -80,6 +81,11 @@ export default function ChannelChoice(props: {
     const current =
         channels.find((channel) => channel === selected) ??
         (channels.length === 1 ? channels[0] : undefined)
+    // Error rendering can restore the consent once, but never after changing channel.
+    const [channelHistory, setChannelHistory] = useState({current, changed: false})
+    if (freshConsentAfterChannelChange && current !== channelHistory.current) {
+        setChannelHistory({current, changed: true})
+    }
     const postDefinition =
         postAttribute === undefined
             ? undefined
@@ -155,6 +161,9 @@ export default function ChannelChoice(props: {
                     channel={current}
                     organization={organization}
                     consentSlot={consentSlot ?? null}
+                    restoreSubmittedConsent={
+                        !freshConsentAfterChannelChange || !channelHistory.changed
+                    }
                 />
             )}
         </div>
@@ -170,8 +179,9 @@ function ChannelDetails(props: {
     channel: MessageChannel
     organization: string
     consentSlot: HTMLElement | null
+    restoreSubmittedConsent: boolean
 }) {
-    const {form, channel, organization, consentSlot} = props
+    const {form, channel, organization, consentSlot, restoreSubmittedConsent} = props
     const {kcContext, i18n} = form
     const {msg, msgStr} = i18n
     const {messagesPerField} = kcContext
@@ -181,7 +191,7 @@ function ChannelDetails(props: {
     const consentVersion = kcContext.messagingConsentVersion ?? ""
     const consentValue = `${consentVersion}:${channel}`
     const [consent, setConsent] = useState(
-        () => submitted(kcContext, CONSENT_FIELD) === consentValue
+        () => restoreSubmittedConsent && submitted(kcContext, CONSENT_FIELD) === consentValue
     )
     const channelLabel = msgStr(`messageChannel.${channel}`)
     // Moves only into a slot the form has, and only with an approved notice for this channel.

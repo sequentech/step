@@ -65,7 +65,11 @@ export default function Register(props: EnrollmentPageProps<"register.ftl">) {
             : approvedConsentNotice(kcContext, i18n.currentLanguage.languageTag)
     const [consentSlot, setConsentSlot] = useState<HTMLDivElement | null>(null)
     const channelChoice = channelAnchor !== undefined && (
-        <ChannelChoice form={form} consentSlot={consentNotice === undefined ? null : consentSlot} />
+        <ChannelChoice
+            form={form}
+            consentSlot={consentNotice === undefined ? null : consentSlot}
+            freshConsentAfterChannelChange={consentNotice !== undefined}
+        />
     )
     // Keycloak's own registration form asks for the password once and is no step of an enrollment.
     const enrolling = registration.formMode === RegistrationFormMode.Registration

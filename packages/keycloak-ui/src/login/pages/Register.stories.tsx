@@ -700,6 +700,32 @@ export const ConsentBeforeSubmitErrors: Story = {
     },
 }
 
+/** Error rendering may restore consent once, never after switching away and back. */
+export const ConsentBeforeSubmitDoesNotRestoreAfterChannelChange: Story = {
+    args: {
+        kcContext: {
+            ...CHANNEL_CHOICE_OPT_IN,
+            messagingChannels: [MessageChannel.Email, MessageChannel.Sms],
+            messagingChannelsByPost: {},
+            messagingFormData: {
+                "sequent.otp-channel": "EMAIL",
+                "sequent.message-consent": "1:EMAIL",
+            },
+        },
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        const form = registerForm(canvasElement)
+        const consent = await canvas.findByRole("checkbox", {name: OPT_IN_EMAIL_CONSENT})
+        await expect(consent).toBeChecked()
+        await userEvent.click(canvas.getByRole("radio", {name: "SMS"}))
+        await userEvent.click(canvas.getByRole("radio", {name: "Email"}))
+        const replaced = await canvas.findByRole("checkbox", {name: OPT_IN_EMAIL_CONSENT})
+        await expect(replaced).not.toBeChecked()
+        await expect(new FormData(form).getAll("sequent.message-consent")).toEqual([])
+    },
+}
+
 /** Without the opt-in, Email's consent stays with the channel choice, as before. */
 export const ConsentInPlaceWithoutOptIn: Story = {
     args: {
