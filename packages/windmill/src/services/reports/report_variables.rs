@@ -2,6 +2,7 @@ use crate::postgres::area::{get_area_by_id, get_areas_by_election_id};
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use super::approved_templates::approved_templates_for;
 use super::generation::annotate_template_data;
 use crate::postgres::configuration_packages::manifest_of_event;
 use crate::postgres::election::get_election_by_id;
@@ -66,13 +67,17 @@ pub const CONFIGURATION_TEMPLATE_SHA256: &str = "configuration_template_sha256";
 
 /// The stamp of a `report_type` report drawn with `template`, for an event
 /// imported from a signed configuration package: `None` for any other event,
-/// and a refusal when the configuration approved another template for that
-/// report.
+/// and a refusal when neither the configuration package nor the newest
+/// executed configuration approval covering the report approved that
+/// template (meta#15657). `election_id` is the Post of a report of one Post,
+/// `None` for a report of the whole event, which only an event-level
+/// approval covers.
 #[instrument(err, skip(hasura_transaction, template))]
 pub async fn configuration_stamp(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
+    election_id: Option<&str>,
     report_type: &ReportType,
     template: &str,
 ) -> Result<Option<ConfigurationStamp>> {
@@ -85,22 +90,45 @@ pub async fn configuration_stamp(
     // The templates the configuration names for this report, as stored: a
     // design signed as a stored-template JSON cell is checked against that
     // cell, rebuilt from the stored template (meta#15656).
-    let mut stored = Vec::new();
-    for alias in manifest
+    let aliases: HashSet<&str> = manifest
         .content
         .reports
         .iter()
         .filter(|setting| setting.report_type == report_type)
         .filter_map(|setting| setting.template.as_deref())
-        .collect::<HashSet<_>>()
-    {
+        .collect();
+    let mut stored = Vec::new();
+    for alias in &aliases {
         if let Some(row) = get_template_by_alias(hasura_transaction, tenant_id, alias).await? {
             stored.push(row.template);
         }
     }
-    report_stamp_of_stored(&manifest, &manifest_sha256, &report_type, template, &stored)
-        .map(Some)
-        .map_err(|problem| anyhow!(problem.message))
+    // The digests the newest executed approvals covering this report signed
+    // for those templates: a template edited and approved since the package
+    // passes without a new one.
+    let approvals = approved_templates_for(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        election_id,
+    )
+    .await?;
+    let also_approved: Vec<String> = aliases
+        .iter()
+        .filter_map(|alias| approvals.get(*alias))
+        .flatten()
+        .cloned()
+        .collect();
+    report_stamp_of_stored(
+        &manifest,
+        &manifest_sha256,
+        &report_type,
+        template,
+        &stored,
+        &also_approved,
+    )
+    .map(Some)
+    .map_err(|problem| anyhow!(problem.message))
 }
 
 /// The stamp of a report generated without a template, such as a CSV

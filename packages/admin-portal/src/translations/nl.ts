@@ -6442,6 +6442,11 @@ const dutchTranslation: TranslationType = {
                     "Opslaan wijzigt de uitkomst bij {{count}} verkiezingen:",
             },
             authorizes: {
+                reportTemplates: "Rapportsjablonen",
+                reportTemplateOf: "{{alias}}: SHA-256 {{digest}}",
+                templateChanged: "sjabloon gewijzigd",
+                templatesComparedWith:
+                    "De sjablonen worden vergeleken met de vorige goedgekeurde configuratie, goedkeuring {{code}}.",
                 reportPolicyOf: "{{election}}: {{value}}",
                 initializationRetained:
                     "Een verplicht rapport in deze ondertekende configuratie blijft verplicht als de huidige instelling van de post wordt gewijzigd naar niet verplicht.",

@@ -6423,6 +6423,11 @@ const catalanTranslation: TranslationType = {
                 outcomeChangeElections_other: "Desar canvia el resultat a {{count}} eleccions:",
             },
             authorizes: {
+                reportTemplates: "Plantilles d'informes",
+                reportTemplateOf: "{{alias}}: SHA-256 {{digest}}",
+                templateChanged: "plantilla modificada",
+                templatesComparedWith:
+                    "Les plantilles es comparen amb la configuració aprovada anterior, aprovació {{code}}.",
                 reportPolicyOf: "{{election}}: {{value}}",
                 initializationRetained:
                     "Un informe obligatori en aquesta configuració signada continua sent obligatori si la configuració actual del lloc canvia a no obligatori.",

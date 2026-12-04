@@ -6391,6 +6391,11 @@ const galegoTranslation: TranslationType = {
                 outcomeChangeElections_other: "Gardar cambia o resultado en {{count}} eleccións:",
             },
             authorizes: {
+                reportTemplates: "Modelos de informes",
+                reportTemplateOf: "{{alias}}: SHA-256 {{digest}}",
+                templateChanged: "modelo modificado",
+                templatesComparedWith:
+                    "Os modelos compáranse coa configuración aprobada anterior, aprobación {{code}}.",
                 reportPolicyOf: "{{election}}: {{value}}",
                 initializationRetained:
                     "Un informe obrigatorio nesta configuración asinada segue sendo obrigatorio se a configuración actual do Posto cambia a non obrigatorio.",

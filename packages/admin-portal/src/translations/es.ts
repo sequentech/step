@@ -6862,6 +6862,11 @@ const spanishTranslation: TranslationType = {
                     "Guardar cambia el resultado en {{count}} elecciones:",
             },
             authorizes: {
+                reportTemplates: "Plantillas de informes",
+                reportTemplateOf: "{{alias}}: SHA-256 {{digest}}",
+                templateChanged: "plantilla modificada",
+                templatesComparedWith:
+                    "Las plantillas se comparan con la configuración aprobada anterior, aprobación {{code}}.",
                 reportPolicyOf: "{{election}}: {{value}}",
                 initializationRetained:
                     "Un informe obligatorio en esta configuración firmada sigue siendo obligatorio si la configuración actual del Puesto cambia a no obligatorio.",

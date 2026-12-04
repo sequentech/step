@@ -6398,6 +6398,11 @@ const basqueTranslation: TranslationType = {
                     "Gordetzeak emaitza aldatzen du {{count}} hauteskundetan:",
             },
             authorizes: {
+                reportTemplates: "Txostenen txantiloiak",
+                reportTemplateOf: "{{alias}}: SHA-256 {{digest}}",
+                templateChanged: "txantiloia aldatu da",
+                templatesComparedWith:
+                    "Txantiloiak aurreko konfigurazio onartuarekin alderatzen dira, {{code}} onarpena.",
                 reportPolicyOf: "{{election}}: {{value}}",
                 initializationRetained:
                     "Sinatutako konfigurazio honetan derrigorrezkoa den txostenak derrigorrezkoa izaten jarraitzen du, uneko postuaren ezarpena derrigorrezkoa ez izatera aldatzen bada.",

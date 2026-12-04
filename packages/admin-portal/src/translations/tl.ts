@@ -6519,6 +6519,11 @@ const tagalogTranslation: TranslationType = {
                     "Binabago ng pag-save ang kalalabasan sa {{count}} halalan:",
             },
             authorizes: {
+                reportTemplates: "Mga template ng ulat",
+                reportTemplateOf: "{{alias}}: SHA-256 {{digest}}",
+                templateChanged: "binago ang template",
+                templatesComparedWith:
+                    "Ikinukumpara ang mga template sa naunang inaprubahang configuration, apruba {{code}}.",
                 reportPolicyOf: "{{election}}: {{value}}",
                 initializationRetained:
                     "Nananatiling kailangan ang isang ulat na kailangan sa nilagdaang configuration na ito kahit gawing hindi kailangan sa kasalukuyang setting ng Post.",
