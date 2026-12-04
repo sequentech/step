@@ -10,6 +10,10 @@
 //! from the same verified bytes, so a plan built from them names the package
 //! it came from. An unsigned or encrypted delivery is refused: a schedule
 //! without a signature has no revision or digest to bind it to.
+//!
+//! The package's optional workbook task list (`projects_tasks.json`) is read
+//! the same way, only from the verified package's members: absent is told
+//! apart from an explicit empty list, and a malformed one is refused.
 
 use std::collections::BTreeMap;
 
@@ -20,9 +24,11 @@ use sequent_core::election_config::manifest::read_zip;
 use sequent_core::election_config::package_verify::{
     importable_member, Admission, ConfigurationSigning, Freshness, LastImport, VerifiedPackage,
 };
+use sequent_core::election_config::project_tasks::{self, MEMBER as PROJECT_TASKS};
 use sequent_core::election_config::Rejected;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
-use serde_json::Value;
+use serde::Serialize;
+use serde_json::{json, Value};
 
 use crate::postgres::configuration_packages;
 use crate::postgres::document::get_document;
@@ -176,6 +182,156 @@ pub fn schedule_from_verified(
     )
 }
 
+/// One task of a package's workbook task list (`projects_tasks.json`), as
+/// the Projects plugin's host-only import takes it. Narrow on purpose: the
+/// plugin does not depend on `sequent_core` and validates it again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PackageTask {
+    pub id: String,
+    /// `task` or `milestone`.
+    pub kind: String,
+    pub title: String,
+    /// RFC 3339 with an offset, as the package carries it.
+    pub start: String,
+    pub end: Option<String>,
+}
+
+/// Whether the package's official event carries a schedule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScheduleMember {
+    Carried(PackageSchedule),
+    /// The package has no applicable election event.
+    NoEvent,
+    /// The event has no scheduled-events member (an older package).
+    Absent(String),
+}
+
+/// Everything a plan may take from one verified package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackagePlan {
+    pub external_id: String,
+    pub revision: u64,
+    /// SHA-256 of the signed manifest, lowercase hex.
+    pub manifest_sha256: String,
+    pub schedule: ScheduleMember,
+    /// The workbook task list. `None`: the package carries none, so the
+    /// tasks earlier imports planned from one are left as they are.
+    /// `Some` (even empty): the authenticated list they now follow.
+    pub tasks: Option<Vec<PackageTask>>,
+}
+
+/// The workbook task list among a verified package's root members: exactly
+/// the member named `projects_tasks.json`, parsed by the producer's own
+/// parser. Absent is `None`; a malformed, duplicated or unsupported one is
+/// refused, never ignored.
+pub fn tasks_from_members<'a>(
+    members: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+) -> Result<Option<Vec<PackageTask>>, PackageScheduleError> {
+    let found: Vec<&[u8]> = members
+        .into_iter()
+        .filter(|(name, _)| *name == PROJECT_TASKS)
+        .map(|(_, bytes)| bytes)
+        .collect();
+    let bytes = match found.as_slice() {
+        [] => return Ok(None),
+        [bytes] => *bytes,
+        many => {
+            return Err(refused(format!(
+                "The package carries {} {PROJECT_TASKS} files; at most one is expected",
+                many.len()
+            )))
+        }
+    };
+    let document = project_tasks::parse_member(bytes)
+        .map_err(|error| refused(format!("The package's {PROJECT_TASKS} is malformed: {error}")))?;
+    if document.version != 1 {
+        return Err(refused(format!(
+            "The package's {PROJECT_TASKS} has an unsupported version"
+        )));
+    }
+    Ok(Some(
+        document
+            .tasks
+            .into_iter()
+            .map(|task| PackageTask {
+                id: task.id,
+                kind: task.kind.as_str().to_owned(),
+                title: task.title,
+                start: task.start,
+                end: task.end,
+            })
+            .collect(),
+    ))
+}
+
+/// The workbook task list of a verified package (its signed members only).
+pub fn tasks_from_verified(
+    verified: &VerifiedPackage,
+) -> Result<Option<Vec<PackageTask>>, PackageScheduleError> {
+    tasks_from_members(
+        verified
+            .members
+            .iter()
+            .map(|member| (member.name.as_str(), member.bytes.as_slice())),
+    )
+}
+
+/// Everything a plan takes from a verified package. `carries_event` is
+/// whether it has an applicable election event (where its schedule lives).
+pub fn plan_from_verified(
+    verified: &VerifiedPackage,
+    carries_event: bool,
+) -> Result<PackagePlan, PackageScheduleError> {
+    let tasks = tasks_from_verified(verified)?;
+    let schedule = if !carries_event {
+        ScheduleMember::NoEvent
+    } else {
+        match schedule_from_verified(verified) {
+            Ok(schedule) => ScheduleMember::Carried(schedule),
+            Err(PackageScheduleError::Absent(message)) => ScheduleMember::Absent(message),
+            Err(error) => return Err(error),
+        }
+    };
+    let configuration = &verified.manifest.configuration;
+    Ok(PackagePlan {
+        external_id: configuration.external_id.clone(),
+        revision: configuration.revision,
+        manifest_sha256: verified.manifest_sha256.clone(),
+        schedule,
+        tasks,
+    })
+}
+
+/// The host-only import's input, shared by the standalone dialog and the
+/// Settings application so both plan the same verified input the same way.
+/// `with_schedule` says whether this import instructs the schedule (else
+/// the tasks earlier imports planned from it are left as they are); the
+/// task list is forwarded exactly when the package carries one.
+pub fn plan_input(
+    plan: &PackagePlan,
+    with_schedule: bool,
+    name: &str,
+    timezone: Option<&str>,
+) -> Value {
+    let mut input = json!({
+        "source": {
+            "key": plan.external_id,
+            "revision": plan.revision,
+            "sha256": plan.manifest_sha256,
+        },
+        "name": name,
+        "timezone": timezone,
+    });
+    if let (true, ScheduleMember::Carried(schedule)) = (with_schedule, &plan.schedule) {
+        input["schedule"] = json!(schedule.schedule);
+        input["elections"] = json!(schedule.elections);
+    }
+    if let Some(tasks) = &plan.tasks {
+        input["tasks"] = json!(tasks);
+    }
+    input
+}
+
 /// Verifies `bytes` against the tenant's trust, as an import would. Only a
 /// verified signed package is accepted.
 fn admit_signed(
@@ -200,21 +356,22 @@ fn admit_signed(
     }
 }
 
-/// The schedule of a verified package that fits the tenant's import chain:
-/// the package imported last for its configuration, or one that may follow
-/// it. An older or off-chain revision is refused as an import would refuse
-/// it, so a plan never starts from a superseded schedule.
+/// The plan of a verified package that fits the tenant's import chain: the
+/// package imported last for its configuration, or one that may follow it.
+/// An older or off-chain revision is refused as an import would refuse it,
+/// so a plan never starts from a superseded schedule or task list. The
+/// standalone dialog plans an event's package, as before.
 fn fresh_schedule(
     verified: &VerifiedPackage,
     last: Option<&LastImport>,
-) -> Result<PackageSchedule, PackageScheduleError> {
+) -> Result<PackagePlan, PackageScheduleError> {
     match freshness(verified, last) {
-        Ok(Freshness::New | Freshness::AlreadyImported) => schedule_from_verified(verified),
+        Ok(Freshness::New | Freshness::AlreadyImported) => plan_from_verified(verified, true),
         Err(problem) => Err(refused(Rejected::one(WHAT, problem).to_string())),
     }
 }
 
-/// Verifies `bytes` and reads its schedule, given the tenant's last import of
+/// Verifies `bytes` and reads its plan, given the tenant's last import of
 /// the package's configuration (`None` if it has none).
 pub fn admit_schedule(
     bytes: &[u8],
@@ -224,7 +381,7 @@ pub fn admit_schedule(
     now: DateTime<Utc>,
     policy: &BrowserPolicy,
     last: Option<&LastImport>,
-) -> Result<PackageSchedule, PackageScheduleError> {
+) -> Result<PackagePlan, PackageScheduleError> {
     let verified = admit_signed(bytes, setting, tenant_id, revocation_lists, now, policy)?;
     fresh_schedule(&verified, last)
 }
@@ -240,7 +397,7 @@ pub async fn package_schedule(
     tx: &Transaction<'_>,
     tenant_id: &str,
     document_id: &str,
-) -> Result<PackageSchedule, PackageScheduleError> {
+) -> Result<PackagePlan, PackageScheduleError> {
     let unavailable = PackageScheduleError::Unavailable;
     if parse_uuid_v4(document_id).is_err() {
         return Err(refused("The document id is not a valid id"));
@@ -338,7 +495,7 @@ pub async fn applied_package_schedule(
     tx: &Transaction<'_>,
     tenant_id: &str,
     task_id: &str,
-) -> Result<PackageSchedule, PackageScheduleError> {
+) -> Result<PackagePlan, PackageScheduleError> {
     let unavailable = PackageScheduleError::Unavailable;
     let receipt = applied_receipt(tx, tenant_id, task_id)
         .await
@@ -399,7 +556,7 @@ pub async fn verified_schedule(
     tx: &Transaction<'_>,
     tenant_id: &str,
     bytes: &[u8],
-) -> Result<PackageSchedule, PackageScheduleError> {
+) -> Result<PackagePlan, PackageScheduleError> {
     let unavailable = PackageScheduleError::Unavailable;
     // The policy and the last import are read under the import lock, as an
     // import reads them, so a concurrent import or policy change can't

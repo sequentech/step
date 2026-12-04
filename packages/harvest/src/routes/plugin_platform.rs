@@ -25,9 +25,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
+use windmill::services::import::configuration_package_projects::{classify_plan, Availability};
 use windmill::services::import::configuration_package_schedule::{
-    applied_package_schedule, package_schedule, PackageSchedule,
-    PackageScheduleError,
+    applied_package_schedule, package_schedule, plan_input, PackagePlan,
+    PackageScheduleError, ScheduleMember,
 };
 use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
 
@@ -368,23 +369,39 @@ impl PackageScheduleImport {
     }
 }
 
-/// The host-only operation's input: only the name and timezone come from the
-/// request; everything that binds the plan to the package comes from it.
+/// The host-only operation's input. A package carrying workbook tasks uses
+/// the same source instructions as Settings: an empty schedule does not
+/// revoke earlier schedule rows. Keep explicit empty-schedule clearing for
+/// older schedule-only packages imported through this standalone dialog.
 fn package_schedule_input(
-    schedule: PackageSchedule,
+    plan: PackagePlan,
     request: &PackageScheduleImport,
-) -> Value {
-    json!({
-        "source": {
-            "key": schedule.external_id,
-            "revision": schedule.revision,
-            "sha256": schedule.manifest_sha256,
-        },
-        "name": request.name,
-        "timezone": request.timezone,
-        "schedule": schedule.schedule,
-        "elections": schedule.elections,
-    })
+) -> Result<Value, PluginError> {
+    if plan.tasks.is_some() {
+        return match classify_plan(Ok(plan), &request.name, request.timezone.as_deref()) {
+            Availability::Ready(input) => Ok(input),
+            Availability::Absent(message) | Availability::Invalid(message) => {
+                Err(PluginError::InvalidInput(message))
+            }
+        };
+    }
+    let with_schedule = match &plan.schedule {
+        ScheduleMember::Carried(_) => true,
+        ScheduleMember::Absent(message) => {
+            return Err(PluginError::InvalidInput(message.clone()))
+        }
+        ScheduleMember::NoEvent => {
+            return Err(PluginError::InvalidInput(
+                "The package carries no election event, so it has no schedule to plan".into(),
+            ))
+        }
+    };
+    Ok(plan_input(
+        &plan,
+        with_schedule,
+        &request.name,
+        request.timezone.as_deref(),
+    ))
 }
 
 fn package_error(error: PackageScheduleError) -> ApiError {
@@ -426,7 +443,7 @@ async fn package_schedule_operation(
         .await
         .map_err(|(_, message)| unavailable(message))?;
     let tenant_id = identity.tenant_id.to_string();
-    let schedule = match request.source().map_err(api_error)? {
+    let plan = match request.source().map_err(api_error)? {
         PackageSource::Upload(document) => {
             package_schedule(&tx, &tenant_id, document).await
         }
@@ -435,14 +452,9 @@ async fn package_schedule_operation(
         }
     }
     .map_err(package_error)?;
+    let input = package_schedule_input(plan, &request).map_err(api_error)?;
     let data = registry
-        .execute_host(
-            &tx,
-            &identity,
-            PROJECTS.id,
-            operation,
-            package_schedule_input(schedule, &request),
-        )
+        .execute_host(&tx, &identity, PROJECTS.id, operation, input)
         .await
         .map_err(api_error)?;
     if operation == IMPORT_SCHEDULE {
@@ -500,6 +512,9 @@ mod tests {
     use crate::services::authorization::test_claims::admin_claims;
     use chrono::Utc;
     use sequent_plugin_api::Record;
+    use windmill::services::import::configuration_package_schedule::{
+        PackageSchedule, PackageTask,
+    };
 
     const TENANT: &str = "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61";
 
@@ -611,15 +626,9 @@ mod tests {
             "document_id": "d", "name": "Plan", "timezone": "Asia/Manila",
         }))
         .unwrap();
-        let schedule = PackageSchedule {
-            external_id: "CFG-PH-2028".into(),
-            revision: 7,
-            manifest_sha256: "b".repeat(64),
-            schedule: "id,event_processor,cron_config,event_payload\n".into(),
-            elections: [("e1".to_string(), "Madrid".to_string())].into(),
-        };
+        let plan = verified_plan(None);
         assert_eq!(
-            package_schedule_input(schedule, &request),
+            package_schedule_input(plan, &request).unwrap(),
             json!({
                 "source": {"key": "CFG-PH-2028", "revision": 7, "sha256": "b".repeat(64)},
                 "name": "Plan",
@@ -627,6 +636,71 @@ mod tests {
                 "schedule": "id,event_processor,cron_config,event_payload\n",
                 "elections": {"e1": "Madrid"},
             })
+        );
+    }
+
+    fn verified_plan(tasks: Option<Vec<PackageTask>>) -> PackagePlan {
+        PackagePlan {
+            external_id: "CFG-PH-2028".into(),
+            revision: 7,
+            manifest_sha256: "b".repeat(64),
+            schedule: ScheduleMember::Carried(PackageSchedule {
+                external_id: "CFG-PH-2028".into(),
+                revision: 7,
+                manifest_sha256: "b".repeat(64),
+                schedule: "id,event_processor,cron_config,event_payload\n"
+                    .into(),
+                elections: [("e1".to_string(), "Madrid".to_string())].into(),
+            }),
+            tasks,
+        }
+    }
+
+    #[test]
+    fn the_verified_task_list_is_forwarded_and_never_requested() {
+        let request: PackageScheduleImport =
+            serde_json::from_value(json!({"document_id": "d", "name": "P"}))
+                .unwrap();
+        let kickoff = PackageTask {
+            id: "kickoff".into(),
+            kind: "milestone".into(),
+            title: "Kick-off".into(),
+            start: "2028-03-01T09:00:00+08:00".into(),
+            end: None,
+        };
+        // A header-only schedule and workbook rows must not clear earlier schedule rows.
+        let input = package_schedule_input(
+            verified_plan(Some(vec![kickoff.clone()])),
+            &request,
+        )
+        .unwrap();
+        assert_eq!(input["tasks"][0]["id"], "kickoff");
+        assert!(input.get("schedule").is_none());
+        let Availability::Ready(settings) =
+            classify_plan(Ok(verified_plan(Some(vec![kickoff.clone()]))), "P", None)
+        else {
+            panic!("Settings must accept these signed workbook rows")
+        };
+        assert_eq!(input, settings, "Stand-alone and Settings agree before either commits");
+        // Explicitly empty is forwarded as empty, never dropped.
+        let input =
+            package_schedule_input(verified_plan(Some(vec![])), &request)
+                .unwrap();
+        assert_eq!(input["tasks"], json!([]));
+        assert!(input.get("schedule").is_none());
+        // An older package without a schedule member plans its task list
+        // only, and is refused as before when it has none.
+        let mut extras = verified_plan(Some(vec![kickoff]));
+        extras.schedule = ScheduleMember::Absent("no scheduled-events".into());
+        let input = package_schedule_input(extras.clone(), &request).unwrap();
+        assert!(input.get("schedule").is_none());
+        assert_eq!(input["tasks"].as_array().unwrap().len(), 1);
+        extras.tasks = None;
+        assert!(package_schedule_input(extras, &request).is_err());
+        // A request can never carry a task list of its own.
+        let forged = json!({"document_id": "d", "name": "P", "tasks": []});
+        assert!(
+            serde_json::from_value::<PackageScheduleImport>(forged).is_err()
         );
     }
 

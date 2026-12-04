@@ -39,7 +39,7 @@ use windmill::postgres::document::get_event_or_tenant_document_names;
 use windmill::postgres::reports::ReportType;
 use windmill::services::import::configuration_package::{admit_document, record};
 use windmill::services::import::configuration_package_schedule::{
-    verified_schedule, PackageSchedule, PackageScheduleError,
+    verified_schedule, PackageScheduleError,
 };
 use windmill::services::import::rejection::problems_of;
 use windmill::services::reports::report_variables::{
@@ -1761,6 +1761,14 @@ async fn v2_design_algorithm_survives_verified_import_provenance() {
 /// A signed package whose event archive carries `schedule` as its
 /// scheduled-events member, as Architect writes it.
 fn scheduled_package(revision: u64, schedule: &str) -> Vec<u8> {
+    scheduled_package_with_tasks(revision, schedule, None)
+}
+
+fn scheduled_package_with_tasks(
+    revision: u64,
+    schedule: &str,
+    tasks: Option<serde_json::Value>,
+) -> Vec<u8> {
     let event = zip(&[
         Artifact {
             name: "export_election_event-1.json".to_string(),
@@ -1772,26 +1780,33 @@ fn scheduled_package(revision: u64, schedule: &str) -> Vec<u8> {
         },
     ])
     .unwrap();
+    let mut artifacts = vec![
+        Artifact {
+            name: "official_election_setup.zip".to_string(),
+            bytes: event,
+        },
+        Artifact {
+            name: "blueprint.json".to_string(),
+            bytes: b"{\"version\":4}".to_vec(),
+        },
+    ];
+    if let Some(tasks) = tasks {
+        artifacts.push(Artifact {
+            name: "projects_tasks.json".to_string(),
+            bytes: serde_json::to_vec(&json!({"version": 1, "tasks": tasks})).unwrap(),
+        });
+    }
     package_of_members(
         revision,
         Vec::new(),
         signing_key(),
         Vec::new(),
         Default::default(),
-        &[
-            Artifact {
-                name: "official_election_setup.zip".to_string(),
-                bytes: event,
-            },
-            Artifact {
-                name: "blueprint.json".to_string(),
-                bytes: b"{\"version\":4}".to_vec(),
-            },
-        ],
+        &artifacts,
     )
 }
 
-fn refused(result: Result<PackageSchedule, PackageScheduleError>) -> String {
+fn refused<T: std::fmt::Debug>(result: Result<T, PackageScheduleError>) -> String {
     match result {
         Err(PackageScheduleError::Refused(message)) => message,
         other => panic!("expected a refusal, got {other:?}"),
@@ -2010,7 +2025,13 @@ async fn a_planned_schedule_is_bound_to_verified_bytes_and_the_tenant_chain() {
     let read = verified_schedule(&tx, &tenant, &second).await.unwrap();
     assert_eq!(read.external_id, "ov-2028");
     assert_eq!(read.revision, 2);
-    assert_eq!(read.schedule, schedule);
+    let windmill::services::import::configuration_package_schedule::ScheduleMember::Carried(
+        imported,
+    ) = &read.schedule
+    else {
+        panic!("the verified package must carry its schedule")
+    };
+    assert_eq!(imported.schedule, schedule);
     assert_eq!(read.manifest_sha256.len(), 64);
 
     // The established unlock paths for an encrypted delivery (meta#15513),
@@ -2128,8 +2149,9 @@ async fn projects_fixture_snapshot(
 
 #[tokio::test]
 async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
+    use windmill::services::import::configuration_package_schedule::plan_input;
     use windmill::services::import::configuration_package_projects::{
-        apply_in, availability, preview_in, registry, Availability, ConfirmedProjects,
+        apply_in, availability, classify_plan, preview_in, registry, Availability, ConfirmedProjects,
         ProjectsOperator, ProjectsStatus,
     };
 
@@ -2157,7 +2179,14 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
         row("begin", "START_VOTING_PERIOD", "2028-04-10T08:00:00+08:00"),
         row("end", "END_VOTING_PERIOD", "2028-05-09T18:00:00+08:00")
     );
-    let delivery = scheduled_package(1, &csv);
+    let tasks = json!([{
+        "id": "print-pack",
+        "kind": "task",
+        "title": "Print training pack",
+        "start": "2028-05-05T09:00:00+08:00",
+        "end": "2028-05-05T14:00:00+08:00"
+    }]);
+    let delivery = scheduled_package_with_tasks(1, &csv, Some(tasks));
     let (_, verified) = admit_document(&tx, &owner, file_of(&delivery))
         .await
         .unwrap();
@@ -2215,7 +2244,7 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
         panic!("expected a Projects preview, got {status:?}");
     };
     assert!(preview.enables_plugin());
-    assert_eq!(preview.counts["create"], json!(1));
+    assert_eq!(preview.counts["create"], json!(2));
     assert_eq!(preview.source, source);
     tx.rollback().await.unwrap();
     assert_eq!(projects_fixture_snapshot(&client, owner_id).await, empty);
@@ -2234,37 +2263,42 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
     assert!(result.enabled_plugin);
     assert_eq!(result.project_id, preview.project_id);
     assert_eq!(result.source, source);
-    assert_eq!(result.counts["create"], json!(1));
+    assert_eq!(result.counts["create"], json!(2));
     tx.commit().await.unwrap();
 
     // Make an operator edit through the normal Projects API and compare full
     // row snapshots (including versions and history) across the retry.
     let project_id = Uuid::parse_str(&result.project_id).unwrap();
-    let row = client
-        .query_one(
+    let rows = client
+        .query(
             "SELECT id, version, data FROM sequent_backend.plugin_record
              WHERE tenant_id=$1 AND plugin_id='projects' AND kind='task' AND parent_id=$2",
             &[&owner_id, &project_id],
         )
         .await
         .unwrap();
-    let task_id: Uuid = row.get(0);
-    let version: i32 = row.get(1);
-    let mut task: serde_json::Value = row.get(2);
-    task["status"] = json!("in_progress");
-    task["notes"] = json!("Operator booked the venue");
-    task.as_object_mut().unwrap().remove("source");
+    assert_eq!(rows.len(), 2);
     let tx = client.transaction().await.unwrap();
-    registry
-        .execute(
-            &tx,
-            &identity,
-            "projects",
-            "save-task",
-            json!({"project_id": project_id, "id": task_id, "expected_version": version, "task": task}),
-        )
-        .await
-        .unwrap();
+    for row in rows {
+        let task_id: Uuid = row.get(0);
+        let version: i32 = row.get(1);
+        let mut task: serde_json::Value = row.get(2);
+        task["title"] = json!(format!("Edited: {}", task["title"].as_str().unwrap()));
+        task["end"] = json!("2028-05-10T22:00:00+08:00");
+        task["status"] = json!("in_progress");
+        task["notes"] = json!("Operator booked the venue");
+        task.as_object_mut().unwrap().remove("source");
+        registry
+            .execute(
+                &tx,
+                &identity,
+                "projects",
+                "save-task",
+                json!({"project_id": project_id, "id": task_id, "expected_version": version, "task": task}),
+            )
+            .await
+            .unwrap();
+    }
     tx.commit().await.unwrap();
     let before = projects_fixture_snapshot(&client, owner_id).await;
     assert!(before[1]
@@ -2289,6 +2323,91 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
     tx.rollback().await.unwrap();
     assert_eq!(projects_fixture_snapshot(&client, owner_id).await, before);
     assert_eq!(projects_fixture_snapshot(&client, other_id).await, empty);
+
+    // Replay the same cryptographically verified bytes through the standalone
+    // host operation, which always runs the Projects plugin's commit path.
+    let tx = client.transaction().await.unwrap();
+    let source_plan = verified_schedule(&tx, &owner, &delivery).await.unwrap();
+    let input = plan_input(&source_plan, true, "Overseas voting", None);
+    let preview = registry
+        .execute_host(&tx, &identity, "projects", "preview-schedule-import", input.clone())
+        .await
+        .unwrap();
+    assert_eq!(preview["counts"]["update"], 0);
+    registry
+        .execute_host(&tx, &identity, "projects", "import-schedule", input)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(projects_fixture_snapshot(&client, owner_id).await, before);
+
+    // Both orders give the same semantics for a newer workbook revision
+    // with zero schedule rows: preserve the operator's schedule, update
+    // workbook rows on the first import, and make the second a no-op.
+    for (revision, standalone_first) in [(2, false), (3, true)] {
+        let title = format!("Training pack revision {revision}");
+        let delivery = scheduled_package_with_tasks(
+            revision, header, Some(json!([{
+                "id": "print-pack",
+                "kind": "task",
+                "title": title,
+                "start": "2028-05-05T09:00:00+08:00",
+                "end": "2028-05-05T14:00:00+08:00"
+            }])),
+        );
+        let tx = client.transaction().await.unwrap();
+        let signed = verified_schedule(&tx, &owner, &delivery).await.unwrap();
+        let Availability::Ready(input) = classify_plan(Ok(signed), "Overseas voting", None)
+        else {
+            panic!("verified mixed package must offer workbook tasks")
+        };
+        // The same classifier is used by the standalone mixed-package path.
+        assert!(input.get("schedule").is_none());
+        tx.rollback().await.unwrap();
+        let mut first_snapshot = None;
+        for standalone in [standalone_first, !standalone_first] {
+            let tx = client.transaction().await.unwrap();
+            if standalone {
+                registry
+                    .execute_host(&tx, &identity, "projects", "import-schedule", input.clone())
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+            } else {
+                let (status, _) = preview_in(&tx, &registry, &identity, input.clone())
+                    .await
+                    .unwrap();
+                let ProjectsStatus::Previewed { preview } = status else {
+                    panic!("expected a Projects preview, got {status:?}")
+                };
+                let confirmed = ConfirmedProjects::Planned(preview.plugin());
+                let status = apply_in(&tx, &registry, &identity, input.clone(), &confirmed)
+                    .await
+                    .unwrap();
+                if first_snapshot.is_none() {
+                    assert!(matches!(status, ProjectsStatus::Applied { .. }), "{status:?}");
+                    tx.commit().await.unwrap();
+                } else {
+                    assert!(matches!(status, ProjectsStatus::Unchanged { .. }), "{status:?}");
+                    tx.rollback().await.unwrap();
+                }
+            }
+            let snapshot = projects_fixture_snapshot(&client, owner_id).await;
+            if let Some(first) = &first_snapshot {
+                assert_eq!(&snapshot, first, "replay must not touch records, versions or history");
+            } else {
+                let tasks = snapshot[1].as_array().unwrap();
+                assert_eq!(tasks.iter().filter(|row| row["kind"] == "task").count(), 2);
+                assert!(tasks.iter().any(|row| row["data"]["title"] == title));
+                assert!(tasks.iter().any(|row| {
+                    row["data"]["source"] == "voting-period/event"
+                        && row["data"]["end"] == "2028-05-10T22:00:00+08:00"
+                }));
+                first_snapshot = Some(snapshot);
+            }
+        }
+    }
+
 }
 
 /// The Projects lifecycle is locked even before its row exists, and shared

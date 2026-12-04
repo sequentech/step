@@ -18,6 +18,13 @@
 //! `tenant-write` and `projects-manage` and provisions no role, so nobody
 //! gains a permission by it. A package with no schedule to plan turns
 //! nothing on and creates no project.
+//!
+//! A package may also carry a workbook task list (`projects_tasks.json`),
+//! read only from its verified members. Absent, the tasks earlier packages
+//! planned from one are kept; present, they follow it (an empty list
+//! removes them, and only them, from an existing project with Projects on).
+//! Schedule tasks and people's own tasks are never affected by the list,
+//! and nothing here touches the election's executable scheduled events.
 
 use anyhow::{anyhow, Result};
 use sequent_core::election_config::package_verify::VerifiedPackage;
@@ -33,7 +40,8 @@ use std::collections::HashMap;
 use tokio_postgres::Transaction;
 
 use super::configuration_package_schedule::{
-    schedule_from_verified, PackageSchedule, PackageScheduleError,
+    plan_from_verified, plan_input, PackagePlan, PackageSchedule, PackageScheduleError,
+    ScheduleMember,
 };
 
 /// The reason a package application records when it turns Projects on.
@@ -167,9 +175,10 @@ pub enum ProjectsStatus {
     NotSelected,
     /// Chosen, and not previewed yet (the run stopped before it got there).
     Pending,
-    /// Chosen, and the package has no schedule to plan (no election event,
-    /// or a schedule with no scheduled events). Nothing was turned on and no
-    /// project was created or changed. Not an error.
+    /// Chosen, and the package has nothing to plan (no election event, or a
+    /// schedule with no scheduled events, and no task list; or an empty task
+    /// list with no earlier package tasks to remove). Nothing was turned on
+    /// and no project was created or changed. Not an error.
     NoSchedule { reason: String },
     /// Chosen, and the package or its schedule cannot be planned (unsigned,
     /// malformed, a timezone to choose, missing rights). Before any section
@@ -333,78 +342,135 @@ pub fn import_input(schedule: &PackageSchedule, name: &str, timezone: Option<&st
     })
 }
 
+const NO_EVENT: &str = "The package carries no election event, so it has no schedule to plan";
+const NOTHING_TO_CLEAR: &str = "The package's task list is empty and there are no earlier package tasks in Projects to remove; nothing is turned on and no project is created";
+
 /// Classifies what a delivery offers Projects. `carries_event` is whether
 /// the delivery has an applicable election event (its schedule lives there);
-/// `timezone` is the operator's explicit choice, if any.
+/// `timezone` is the operator's explicit choice, if any. The workbook task
+/// list is read only from a verified package's signed members.
 pub fn availability(
     verified: Option<&VerifiedPackage>,
     carries_event: bool,
     timezone: Option<&str>,
 ) -> Availability {
-    if !carries_event {
-        return Availability::Absent(
-            "The package carries no election event, so it has no schedule to plan".into(),
-        );
-    }
     let Some(verified) = verified else {
+        if !carries_event {
+            return Availability::Absent(NO_EVENT.into());
+        }
         return Availability::Invalid(
             "Projects are imported only from a signed configuration package, whose revision and digest the plan is bound to. Apply a signed package, or clear Import Projects".into(),
         );
     };
-    classify(
-        schedule_from_verified(verified),
+    classify_plan(
+        plan_from_verified(verified, carries_event),
         &project_name(verified),
         timezone,
     )
 }
 
-/// Classifies a verified package's schedule, as read from its event: a
-/// malformed one cannot be planned; one with no scheduled-events member (an
-/// older signed package) or no scheduled event has nothing to plan, which
-/// an automatic import reports as a skip: it creates no project, enables
-/// nothing and leaves an existing plan as it is (even for a newer signed
-/// revision that is empty). Only the standalone dialog reconciles a newer
-/// empty revision explicitly.
+/// Classifies a verified package's schedule alone (no task list), as read
+/// from its event.
 pub fn classify(
     schedule: Result<PackageSchedule, PackageScheduleError>,
     name: &str,
     timezone: Option<&str>,
 ) -> Availability {
-    let schedule = match schedule {
-        Ok(schedule) => schedule,
+    classify_plan(
+        schedule.map(|schedule| PackagePlan {
+            external_id: schedule.external_id.clone(),
+            revision: schedule.revision,
+            manifest_sha256: schedule.manifest_sha256.clone(),
+            schedule: ScheduleMember::Carried(schedule),
+            tasks: None,
+        }),
+        name,
+        timezone,
+    )
+}
+
+/// Classifies a verified package's plan. The schedule keeps its own
+/// semantics: a malformed one cannot be planned; one with no scheduled-events
+/// member (an older signed package) or no scheduled event instructs nothing,
+/// so an automatic import leaves the tasks earlier schedules planned as they
+/// are (even for a newer signed revision that is empty). The standalone dialog
+/// reconciles a newer empty schedule explicitly only for schedule-only packages.
+///
+/// The workbook task list is independent: absent, it instructs nothing; a
+/// malformed one cannot be planned; present (even empty) it is forwarded,
+/// so an extras-only package (a task list and no scheduled event) still
+/// plans. Whether an empty list may write anything is decided against the
+/// tenant's Projects in `preview_in`: it never turns Projects on or creates
+/// a blank project.
+pub fn classify_plan(
+    plan: Result<PackagePlan, PackageScheduleError>,
+    name: &str,
+    timezone: Option<&str>,
+) -> Availability {
+    let predates = |message: &str| {
+        format!(
+            "{message}: this signed package predates schedules, so there is nothing to plan; no project is created and an existing plan is left as it is"
+        )
+    };
+    let plan = match plan {
+        Ok(plan) => plan,
         Err(PackageScheduleError::Absent(message)) => {
-            return Availability::Absent(format!(
-                "{message}: this signed package predates schedules, so there is nothing to plan; no project is created and an existing plan is left as it is"
-            ))
+            return Availability::Absent(predates(&message))
         }
         Err(PackageScheduleError::Refused(message)) => return Availability::Invalid(message),
         Err(PackageScheduleError::Unavailable(error)) => {
             return Availability::Invalid(format!("{error:#}"))
         }
     };
-    let elections: HashMap<String, String> = schedule
-        .elections
-        .iter()
-        .map(|(id, name)| (id.clone(), name.clone()))
-        .collect();
-    match sequent_plugin_projects::schedule::map(&schedule.schedule, &elections) {
-        Err(error) => Availability::Invalid(error.to_string()),
-        Ok(mapping) if mapping.tasks.is_empty() && mapping.errors.is_empty() => {
-            Availability::Absent(
-                "The package's schedule has no scheduled events to plan; no project is created and an existing plan is left as it is".into(),
-            )
+    // Whether the schedule instructs anything, the zone it names, and why
+    // not if it doesn't.
+    let (schedule_plans, named, absence) = match &plan.schedule {
+        ScheduleMember::NoEvent => (false, None, NO_EVENT.to_owned()),
+        ScheduleMember::Absent(message) => (false, None, predates(message)),
+        ScheduleMember::Carried(schedule) => {
+            let elections: HashMap<String, String> = schedule
+                .elections
+                .iter()
+                .map(|(id, name)| (id.clone(), name.clone()))
+                .collect();
+            match sequent_plugin_projects::schedule::map(&schedule.schedule, &elections) {
+                Err(error) => return Availability::Invalid(error.to_string()),
+                Ok(mapping) => (
+                    !(mapping.tasks.is_empty() && mapping.errors.is_empty()),
+                    mapping.timezone,
+                    "The package's schedule has no scheduled events to plan; no project is created and an existing plan is left as it is".to_owned(),
+                ),
+            }
         }
-        // A verified schedule that names one zone decides it; an operator's
-        // different choice would move its dates, so it is refused rather
-        // than silently preferred or ignored.
-        Ok(mapping) => match (mapping.timezone.as_deref(), timezone) {
-            (Some(named), Some(chosen)) if named != chosen => Availability::Invalid(format!(
-                "The signed schedule names the timezone {named}; clear the chosen timezone {chosen}"
-            )),
-            (Some(_), _) => Availability::Ready(import_input(&schedule, name, None)),
-            (None, chosen) => Availability::Ready(import_input(&schedule, name, chosen)),
-        },
+    };
+    if !schedule_plans && plan.tasks.is_none() {
+        return Availability::Absent(absence);
     }
+    // A verified schedule that names one zone decides it; an operator's
+    // different choice would move its dates, so it is refused rather than
+    // silently preferred or ignored. Without one, only the operator's
+    // explicit choice (or an existing project's own zone) is used.
+    let timezone = match (named.as_deref(), timezone) {
+        (Some(named), Some(chosen)) if schedule_plans && named != chosen => {
+            return Availability::Invalid(format!(
+                "The signed schedule names the timezone {named}; clear the chosen timezone {chosen}"
+            ))
+        }
+        (Some(_), _) if schedule_plans => None,
+        (_, chosen) => chosen,
+    };
+    Availability::Ready(plan_input(&plan, schedule_plans, name, timezone))
+}
+
+/// Whether an import only clears: no schedule instruction and an explicit
+/// empty task list. Such an import may delete the package tasks an earlier
+/// import created in an existing project with Projects on, and nothing else.
+pub fn clears_only(input: &Value) -> bool {
+    input.get("schedule").is_none()
+        && input
+            .get("tasks")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
 }
 
 /// The tenant's Projects lifecycle row as it is now, without a lock (a
@@ -537,6 +603,7 @@ pub async fn preview_in(
     if compatibility == Compatibility::Incompatible {
         return refusal(PluginError::Incompatible).map(|status| (status, false));
     }
+    let clear_only = clears_only(&input);
     // Read before this transaction (rolled back for a Preview) turns it on.
     let snapshot = plugin_snapshot(tx, identity.tenant_id).await?;
     let enabled_now = match registry
@@ -559,6 +626,25 @@ pub async fn preview_in(
     // (even to an archived project), so nothing can be refused either.
     let identical =
         preview.project_exists && preview.previous_source.as_ref() == Some(&preview.source);
+    // An explicit empty task list with no schedule instruction is a newer
+    // signed instruction to remove the package tasks an earlier import
+    // created, and nothing more: it never turns Projects on, never creates a
+    // blank project, and with nothing to remove it writes nothing.
+    if clear_only && !identical {
+        let removes = preview
+            .counts
+            .get("delete")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if !preview.project_exists || !snapshot.enabled || removes == 0 {
+            return Ok((
+                ProjectsStatus::NoSchedule {
+                    reason: NOTHING_TO_CLEAR.into(),
+                },
+                enabled_now,
+            ));
+        }
+    }
     if !preview.valid && !identical {
         // A new project whose schedule names no single zone: the operator
         // decides in the Preview, nothing is guessed.
@@ -619,12 +705,16 @@ pub async fn apply_in(
     input: Value,
     confirmed: &ConfirmedProjects,
 ) -> Result<ProjectsStatus> {
-    // Locked first, for the rest of the transaction, even when the tenant
-    // never had the row: the lifecycle the operator confirmed is the one the
-    // import runs under. The caller may already hold it (same transaction).
+    // Lock the lifecycle row or its absence before checking the confirmed plan.
     let now = lock_plugin(tx, identity).await?;
     let seen = match confirmed {
         ConfirmedProjects::Planned(seen) => *seen,
+        // Preview found nothing to clear: keep this a zero-write operation.
+        ConfirmedProjects::NoSchedule if clears_only(&input) => {
+            return Ok(ProjectsStatus::NoSchedule {
+                reason: NOTHING_TO_CLEAR.into(),
+            });
+        }
         // The Preview said there was nothing to plan; the package has a plan
         // now only if something changed since, so preview again.
         ConfirmedProjects::NoSchedule => return Ok(blocked(
@@ -690,3 +780,7 @@ pub async fn apply_in(
 #[cfg(test)]
 #[path = "configuration_package_projects_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/support/configuration_package_projects_tasks_tests.rs"]
+mod tasks_tests;
