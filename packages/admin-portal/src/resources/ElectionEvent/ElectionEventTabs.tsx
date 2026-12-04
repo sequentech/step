@@ -39,6 +39,7 @@ import {VOTERS_TAB_ID, VOTER_LINK_PARAM, voterInLink} from "../User/voterLink"
 import {KEYS_TAB_ID, TALLY_TAB_ID} from "@/services/trusteeKeysStepUp"
 import {showMessagingTab} from "./messagingTabAccess"
 import {LockdownBanner} from "./LockdownBanner"
+import {LockdownNowButton} from "./LockdownNowButton"
 import {ElectionEventDataTab} from "./ElectionEventDataTab"
 import {ElectionEventDashboardTab as DashboardTab} from "./ElectionEventDashboardTab"
 import {EEventDataMode, useElectionEventDataMode} from "./useElectionEventDataMode"
@@ -318,7 +319,8 @@ export const ElectionEventTabs: React.FC = () => {
         }
     }, [location.pathname, navigate, recordId])
 
-    // Permission checks
+    // Permission checks. Lockdown freezes the event's setup only (meta#15671):
+    // approvals, voters, keys, tally, tasks and the schedule stay available.
     const isElectionEventLocked =
         record?.presentation?.locked_down === EElectionEventLockedDown.LOCKED_DOWN
 
@@ -345,21 +347,18 @@ export const ElectionEventTabs: React.FC = () => {
         !isElectionEventLocked &&
         authContext.isAuthorized(true, authContext.tenantId, IPermissions.ELECTION_EVENT_AREAS_TAB)
     const showKeys =
-        !isElectionEventLocked &&
         authContext.isAuthorized(true, authContext.tenantId, [
             IPermissions.ADMIN_CEREMONY,
             IPermissions.TRUSTEE_CEREMONY,
         ]) &&
         authContext.isAuthorized(true, authContext.tenantId, IPermissions.ELECTION_EVENT_KEYS_TAB)
     const showTally =
-        !isElectionEventLocked &&
         authContext.isAuthorized(true, authContext.tenantId, [
             IPermissions.TALLY_READ,
             IPermissions.TALLY_START,
         ]) &&
         authContext.isAuthorized(true, authContext.tenantId, IPermissions.ELECTION_EVENT_TALLY_TAB)
     const showTallySheetImports =
-        !isElectionEventLocked &&
         authContext.isAuthorized(true, authContext.tenantId, IPermissions.TALLY_SHEET_IMPORT_VIEW)
     const showPublish =
         !isElectionEventLocked &&
@@ -374,10 +373,8 @@ export const ElectionEventTabs: React.FC = () => {
         IPermissions.ELECTION_EVENT_LOGS_TAB
     )
     const showTasksExecution =
-        !isElectionEventLocked &&
         authContext.isAuthorized(true, authContext.tenantId, IPermissions.ELECTION_EVENT_TASKS_TAB)
     const showEvents =
-        !isElectionEventLocked &&
         authContext.isAuthorized(
             true,
             authContext.tenantId,
@@ -389,7 +386,6 @@ export const ElectionEventTabs: React.FC = () => {
         IPermissions.ELECTION_EVENT_REPORTS_TAB
     )
     const showApprovalsExecution =
-        !isElectionEventLocked &&
         authContext.isAuthorized(
             true,
             authContext.tenantId,
@@ -711,6 +707,7 @@ export const ElectionEventTabs: React.FC = () => {
                 title={aliasRenderer(record)}
                 subtitle="electionEventScreen.common.subtitle"
             />
+            {record && <LockdownNowButton event={record} locked={isElectionEventLocked} />}
             {isElectionEventLocked && <LockdownBanner event={record} />}
             <Box sx={{bgcolor: "background.paper"}}>
                 <RecordContextProvider value={record}>

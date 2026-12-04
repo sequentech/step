@@ -2293,6 +2293,16 @@ const englishTranslation = {
                     },
                 },
                 lockdownState: {
+                    now: {
+                        start: "Lock down now",
+                        end: "End lockdown now",
+                        startConfirm: "Lock down this election event now? Its setup (ballots, areas, contests, candidates, configuration and signing rules) is frozen within seconds. Approvals, voters, voting dates, keys and tally stay available.",
+                        endConfirm: "End the lockdown of this election event now? Its setup becomes editable again within seconds.",
+                        startOk: "Lock down",
+                        endOk: "End lockdown",
+                        startScheduled: "Lockdown scheduled for now; it applies within seconds.",
+                        endScheduled: "End of lockdown scheduled for now; it applies within seconds.",
+                    },
                     since: "Locked down since {{date}}.",
                     scheduledEnd: "End of lockdown scheduled for {{date}}.",
                     endScheduled: "An end of lockdown is scheduled.",

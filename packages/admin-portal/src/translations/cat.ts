@@ -1777,6 +1777,16 @@ const catalanTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    now: {
+                        start: "Bloquejar ara",
+                        end: "Acabar el bloqueig ara",
+                        startConfirm: "Bloquejar ara aquest esdeveniment electoral? La seva configuració (paperetes, àrees, contesses, candidats, configuració i regles de signatura) es congela en segons. Les aprovacions, els votants, les dates de votació, les claus i el recompte continuen disponibles.",
+                        endConfirm: "Acabar ara el bloqueig d'aquest esdeveniment electoral? La seva configuració torna a ser editable en segons.",
+                        startOk: "Bloquejar",
+                        endOk: "Acabar el bloqueig",
+                        startScheduled: "Bloqueig programat per ara; s'aplica en segons.",
+                        endScheduled: "Fi del bloqueig programat per ara; s'aplica en segons.",
+                    },
                     scheduleEnd: "Programa el final del bloqueig",
                     replaceEnd: "Substitueix el final programat",
                     cancelEnd: "Cancel·la el final programat",
