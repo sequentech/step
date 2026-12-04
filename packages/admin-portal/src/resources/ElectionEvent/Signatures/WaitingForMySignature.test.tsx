@@ -66,7 +66,9 @@ const shownIds = () =>
     Array.from(document.querySelectorAll("[data-request]")).map((node) =>
         node.getAttribute("data-request")
     )
-const badge = () => screen.getByRole("button", {name: /buttonCount/}).getAttribute("aria-label")
+// The open drawer hides the header button from the accessibility tree.
+const badge = () =>
+    screen.getByRole("button", {name: /buttonCount/, hidden: true}).getAttribute("aria-label")
 
 describe("Waiting for my signature: dismissing a request", () => {
     beforeEach(() => {
