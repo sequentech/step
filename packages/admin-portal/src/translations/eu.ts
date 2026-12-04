@@ -3473,6 +3473,8 @@ const basqueTranslation: TranslationType = {
                 errorAllElectionsPermissionLabels:
                     "Aukeratu hauteskunde bat: baimen-etiketak dituzten erabiltzaileek ezin dute Giltzen Zeremonia sortu hauteskunde guztietarako.",
                 automaticCeremonyToggle: "Zeremonia automatikoa",
+                trusteeSelection:
+                    englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
             },
             // Native custody instructions use the English fallback until translated.
             ceremonyStep: {

@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React, {useContext, useEffect, useMemo, useRef, useState} from "react"
+import React, {useContext, useEffect, useMemo, useState} from "react"
 import {
     CircularProgress,
     Typography,
@@ -15,6 +15,7 @@ import {
     Autocomplete,
     TextField,
     Box,
+    Button,
 } from "@mui/material"
 import InputAdornment from "@mui/material/InputAdornment"
 import {
@@ -41,7 +42,7 @@ import {
 } from "react-admin"
 import ArrowForwardIosIcon from "@mui/icons-material/ArrowForwardIos"
 import ArrowBackIosIcon from "@mui/icons-material/ArrowBackIos"
-import {FieldValues, SubmitHandler, useFormContext} from "react-hook-form"
+import {FieldValues, SubmitHandler, useWatch} from "react-hook-form"
 import {useMutation} from "@apollo/client"
 import {useTranslation} from "react-i18next"
 import {CREATE_KEYS_CEREMONY} from "@/queries/CreateKeysCeremony"
@@ -59,7 +60,7 @@ import {Clear} from "@mui/icons-material"
 import {CreateKeysError} from "@/types/ceremonies"
 import {electionSearchFilter} from "@/services/ElectionSearch"
 import {AuthContext} from "@/providers/AuthContextProvider"
-import {canChooseAllElections, defaultTrusteeNames} from "./configureStepRules"
+import {canChooseAllElections, defaultTrusteeNames, needsMoreTrustees} from "./configureStepRules"
 
 const ITEM_HEIGHT = 48
 const ITEM_PADDING_TOP = 8
@@ -81,24 +82,51 @@ const TRUSTEE_CHECKBOXES_SX = {
     },
 }
 
+const SELECTION_KEY = "keysGeneration.configureStep.trusteeSelection"
+
 /**
- * Selects every trustee once the trustees are loaded, unless the user already
- * changed the selection. Keeps the ceremony creatable when the trustees picker
- * is hidden by custom CSS (`.keys-ceremony-trustees`).
+ * How many trustees are selected, and what to do when they are too few. It is
+ * rendered outside `.keys-ceremony-trustees`, so it stays visible when a
+ * tenant's custom CSS hides the trustees picker.
  */
-const SelectAllTrusteesByDefault: React.FC<{trusteeNames: string[]}> = ({trusteeNames}) => {
-    const {getFieldState, setValue} = useFormContext()
-    const applied = useRef(false)
-    useEffect(() => {
-        if (applied.current || trusteeNames.length === 0) {
-            return
-        }
-        applied.current = true
-        if (!getFieldState("trusteeNames").isDirty) {
-            setValue("trusteeNames", trusteeNames)
-        }
-    }, [trusteeNames, getFieldState, setValue])
-    return null
+const TrusteeSelectionSummary: React.FC<{total: number}> = ({total}) => {
+    const {t, i18n} = useTranslation()
+    const [selected, threshold] = useWatch({name: ["trusteeNames", "threshold"]})
+    const count = Array.isArray(selected) ? selected.length : 0
+    return (
+        <Box
+            className="keys-ceremony-trustee-summary"
+            role="status"
+            aria-live="polite"
+            dir={i18n.dir(i18n.language)}
+        >
+            <Typography variant="body2">
+                {t(`${SELECTION_KEY}.selectedCount`, {selected: count, total})}
+            </Typography>
+            {needsMoreTrustees(selected, threshold) ? (
+                <WizardStyles.ErrorMessage variant="body2">
+                    {t(`${SELECTION_KEY}.needMore`, {threshold: Number(threshold)})}
+                </WizardStyles.ErrorMessage>
+            ) : null}
+        </Box>
+    )
+}
+
+/** Why the trustees cannot be listed, with a retry. */
+const TrusteesLoadError: React.FC<{error: unknown; retry: () => void}> = ({error, retry}) => {
+    const {t, i18n} = useTranslation()
+    return (
+        <Box className="keys-ceremony-trustees-error" dir={i18n.dir(i18n.language)}>
+            <WizardStyles.ErrorMessage variant="body2" role="alert">
+                {t(`${SELECTION_KEY}.loadError`, {
+                    error: error instanceof Error ? error.message : String(error),
+                })}
+            </WizardStyles.ErrorMessage>
+            <Button variant="outlined" onClick={retry}>
+                {t(`${SELECTION_KEY}.retry`)}
+            </Button>
+        </Box>
+    )
 }
 
 export interface ConfigureStepProps {
@@ -109,7 +137,22 @@ export interface ConfigureStepProps {
     goBack: () => void
 }
 
-export const ConfigureStep: React.FC<ConfigureStepProps> = ({
+/**
+ * A different tenant or election event mounts a new form: neither the trustees
+ * listed nor the choices made for the previous one are reused.
+ */
+export const ConfigureStep: React.FC<ConfigureStepProps> = (props) => {
+    const [tenantId] = useTenantStore()
+    const {electionEvent} = props
+    return (
+        <ConfigureStepForEvent
+            key={`${tenantId}/${electionEvent.tenant_id}/${electionEvent.id}`}
+            {...props}
+        />
+    )
+}
+
+const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
     currentCeremony,
     setCurrentCeremony,
     electionEvent,
@@ -142,7 +185,12 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
     const [trusteeNames, setTrusteeNames] = useState<string[]>([])
     const refresh = useRefresh()
     const aliasRenderer = useAliasRenderer()
-    const {data: trusteeList, error} = useGetList<Sequent_Backend_Trustee>(
+    const {
+        data: trusteeList,
+        error: trusteesError,
+        refetch: refetchTrustees,
+        isPlaceholderData: isTrusteesPlaceholder,
+    } = useGetList<Sequent_Backend_Trustee>(
         "sequent_backend_trustee",
         {
             pagination: {page: 1, perPage: 200},
@@ -196,6 +244,28 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
     )
     const allTrusteeNames = useMemo(() => defaultTrusteeNames(trusteeList), [trusteeList])
 
+    // The first successful read of the trustees becomes the form's default
+    // selection: every trustee. It is taken once, so a refetch or a re-render
+    // never resets the selection the user made, nor refills a cleared one.
+    const [initialTrusteeNames, setInitialTrusteeNames] = useState<string[] | null>(null)
+    if (
+        initialTrusteeNames === null &&
+        !trusteesError &&
+        !isTrusteesPlaceholder &&
+        allTrusteeNames.length > 0
+    ) {
+        setInitialTrusteeNames(allTrusteeNames)
+    }
+    const defaultValues = useMemo(
+        () =>
+            initialTrusteeNames && {
+                threshold: 2,
+                electionId: null,
+                trusteeNames: initialTrusteeNames,
+            },
+        [initialTrusteeNames]
+    )
+
     useEffect(() => {
         setFilteredTrustees(
             trusteeList?.filter((trustee: Sequent_Backend_Trustee) =>
@@ -208,15 +278,20 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
         if (isNull(newId)) {
             return
         }
-        if (isLoading && error && !isOneLoading) {
+        if (isLoading && trusteesError && !isOneLoading) {
             setIsLoading(false)
-            notify(t("keysGeneration.configureStep.errorCreatingCeremony", {error: error + ""}), {
-                type: "error",
-            })
+            notify(
+                t("keysGeneration.configureStep.errorCreatingCeremony", {
+                    error: trusteesError + "",
+                }),
+                {
+                    type: "error",
+                }
+            )
             refresh()
             return
         }
-        if (isLoading && !error && !isOneLoading && !currentCeremony && keysCeremony) {
+        if (isLoading && !trusteesError && !isOneLoading && !currentCeremony && keysCeremony) {
             setIsLoading(false)
             setCurrentCeremony(keysCeremony)
             openCeremonyStep()
@@ -224,10 +299,53 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
             refresh()
             return
         }
-    }, [isLoading, keysCeremony, isOneLoading, error])
+    }, [isLoading, keysCeremony, isOneLoading, trusteesError])
 
-    if (isLoading || error) {
-        return null
+    // Until the trustees are first listed there is no selection to offer:
+    // say why, and how to go on.
+    if (!defaultValues) {
+        return (
+            <WizardStyles.ContentBox>
+                <WizardStyles.MainContent>
+                    <WizardStyles.StepHeader variant="h4" dir={i18n.dir(i18n.language)}>
+                        {t("keysGeneration.configureStep.title")}
+                    </WizardStyles.StepHeader>
+                    {trusteesError ? (
+                        <TrusteesLoadError error={trusteesError} retry={() => refetchTrustees()} />
+                    ) : trusteeList && !isTrusteesPlaceholder ? (
+                        <Box className="keys-ceremony-trustees-empty" role="alert">
+                            <Typography variant="body2" dir={i18n.dir(i18n.language)}>
+                                {t(`${SELECTION_KEY}.empty`)}
+                            </Typography>
+                            <Button variant="outlined" onClick={() => refetchTrustees()}>
+                                {t(`${SELECTION_KEY}.retry`)}
+                            </Button>
+                        </Box>
+                    ) : (
+                        <Box
+                            className="keys-ceremony-trustees-loading"
+                            role="status"
+                            sx={{display: "flex", alignItems: "center", gap: 1}}
+                        >
+                            <CircularProgress size={20} aria-hidden />
+                            <Typography variant="body2" dir={i18n.dir(i18n.language)}>
+                                {t(`${SELECTION_KEY}.loading`)}
+                            </Typography>
+                        </Box>
+                    )}
+                </WizardStyles.MainContent>
+                <Box sx={{display: "flex", padding: 2}}>
+                    <WizardStyles.BackButton
+                        color="info"
+                        onClick={goBack}
+                        className="keys-back-button"
+                    >
+                        <ArrowBackIosIcon />
+                        {t("common.label.back")}
+                    </WizardStyles.BackButton>
+                </Box>
+            </WizardStyles.ContentBox>
+        )
     }
 
     // called by confirmCreateKeysCeremony() to create the Keys Ceremony
@@ -317,6 +435,9 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
         electionId,
         isAutomatic,
     }) => {
+        if (isLoading) {
+            return
+        }
         if (!electionId && !allElectionsAllowed) {
             setErrors(t("keysGeneration.configureStep.errorAllElectionsPermissionLabels"))
             return
@@ -328,12 +449,6 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
         setElectionId(electionId ?? null)
         setIsAutomaticCeremony(isAutomatic)
     }
-
-    // Default values
-    const getDefaultValues = () => ({
-        threshold: 2,
-        electionId: null,
-    })
 
     // validates threshold is within the limits
     const thresholdValidator = (value: string): ValidationErrorMessage | null => {
@@ -380,7 +495,7 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
         <>
             <WizardStyles.ContentBox>
                 <SimpleForm
-                    defaultValues={getDefaultValues}
+                    defaultValues={defaultValues}
                     onSubmit={onSubmit}
                     toolbar={
                         <WizardStyles.Toolbar>
@@ -430,7 +545,12 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
                                 )}
                             />
                         )}
-                        <SelectAllTrusteesByDefault trusteeNames={allTrusteeNames} />
+                        {trusteesError ? (
+                            <TrusteesLoadError
+                                error={trusteesError}
+                                retry={() => refetchTrustees()}
+                            />
+                        ) : null}
                         {trusteeList ? (
                             <Box
                                 className="keys-ceremony-trustees"
@@ -482,6 +602,7 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
                                 />
                             </Box>
                         ) : null}
+                        <TrusteeSelectionSummary total={allTrusteeNames.length} />
                         <InputLabel dir={i18n.dir(i18n.language)}>
                             {t("electionScreen.common.title")}
                         </InputLabel>

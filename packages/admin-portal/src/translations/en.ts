@@ -3946,6 +3946,15 @@ const englishTranslation = {
                 errorAllElectionsPermissionLabels:
                     "Choose an election: users with permission labels can't create a Key Ceremony for all elections.",
                 automaticCeremonyToggle: "Automatic Ceremony",
+                trusteeSelection: {
+                    selectedCount: "Trustees selected: {{selected}} of {{total}}",
+                    needMore:
+                        "Select at least {{threshold}} trustees, or lower the threshold, to create the Key Ceremony.",
+                    loading: "Loading trustees…",
+                    loadError: "The trustees could not be loaded: {{error}}",
+                    empty: "This tenant has no trustees. Add trustees, then retry.",
+                    retry: "Retry",
+                },
             },
             ceremonyStep: {
                 custodyConfirmed: "Custody confirmed",

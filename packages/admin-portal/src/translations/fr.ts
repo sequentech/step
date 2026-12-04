@@ -3514,6 +3514,8 @@ const frenchTranslation: TranslationType = {
                 errorAllElectionsPermissionLabels:
                     "Choisissez une élection : les utilisateurs avec des étiquettes d’autorisations ne peuvent pas créer de cérémonie de clés pour toutes les élections.",
                 automaticCeremonyToggle: "Cérémonie automatique",
+                trusteeSelection:
+                    englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
             },
             // Native custody instructions use the English fallback until translated.
             ceremonyStep: {

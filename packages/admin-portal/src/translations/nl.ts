@@ -3495,6 +3495,8 @@ const dutchTranslation: TranslationType = {
                 errorAllElectionsPermissionLabels:
                     "Kies een verkiezing: gebruikers met toestemmingslabels kunnen geen sleutelceremonie voor alle verkiezingen aanmaken.",
                 automaticCeremonyToggle: "Automatische ceremonie",
+                trusteeSelection:
+                    englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
             },
             // Native custody instructions use the English fallback until translated.
             ceremonyStep: {

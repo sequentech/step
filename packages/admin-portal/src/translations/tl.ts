@@ -3510,6 +3510,15 @@ const tagalogTranslation: TranslationType = {
                 errorAllElectionsPermissionLabels:
                     "Pumili ng halalan: hindi makakagawa ng Key Ceremony para sa lahat ng halalan ang mga user na may permission label.",
                 automaticCeremonyToggle: "Awtomatikong Seremonya",
+                trusteeSelection: {
+                    selectedCount: "Mga trustee na napili: {{selected}} sa {{total}}",
+                    needMore:
+                        "Pumili ng hindi bababa sa {{threshold}} trustee, o babaan ang threshold, upang malikha ang Seremonya ng Mga Susi.",
+                    loading: "Nilo-load ang mga trustee…",
+                    loadError: "Hindi ma-load ang mga trustee: {{error}}",
+                    empty: "Walang trustee ang tenant na ito. Magdagdag ng mga trustee, pagkatapos ay subukang muli.",
+                    retry: "Subukang muli",
+                },
             },
             // Native custody instructions use the English fallback until translated.
             ceremonyStep: {
