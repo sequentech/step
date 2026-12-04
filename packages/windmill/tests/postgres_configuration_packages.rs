@@ -2102,3 +2102,179 @@ async fn a_planned_schedule_is_bound_to_verified_bytes_and_the_tenant_chain() {
     ));
     tx.rollback().await.unwrap();
 }
+
+async fn projects_fixture_snapshot(
+    client: &deadpool_postgres::Client,
+    tenant: Uuid,
+) -> serde_json::Value {
+    client
+        .query_one(
+            "SELECT jsonb_build_array(
+                ARRAY(SELECT to_jsonb(t) FROM sequent_backend.plugin_tenant t
+                      WHERE tenant_id=$1 AND plugin_id='projects' ORDER BY plugin_id),
+                ARRAY(SELECT to_jsonb(r) FROM sequent_backend.plugin_record r
+                      WHERE tenant_id=$1 AND plugin_id='projects' ORDER BY id),
+                ARRAY(SELECT to_jsonb(e) FROM sequent_backend.plugin_record_event e
+                      WHERE tenant_id=$1 AND plugin_id='projects' ORDER BY id))",
+            &[&tenant],
+        )
+        .await
+        .unwrap()
+        .get(0)
+}
+
+#[tokio::test]
+async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
+    use windmill::services::import::configuration_package_projects::{
+        apply_in, availability, preview_in, registry, Availability, ProjectsOperator,
+        ProjectsStatus,
+    };
+
+    // Private migrated database. Commit actual plugin writes; a rolled-back
+    // preview must leave nothing visible to another database transaction.
+    let mut client = schema::isolated_pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let owner = tenant(&tx, "required").await;
+    let other = tenant(&tx, "required").await;
+    let owner_id = Uuid::parse_str(&owner).unwrap();
+    let other_id = Uuid::parse_str(&other).unwrap();
+    let header = "id,tenant_id,election_event_id,created_at,stopped_at,archived_at,labels,annotations,event_processor,cron_config,event_payload,task_id\n";
+    let row = |id, processor, at| {
+        let quoted =
+            |value: serde_json::Value| format!("\"{}\"", value.to_string().replace('"', "\"\""));
+        format!(
+            "{},null,null,null,null,null,null,null,{},{},null,null\n",
+            quoted(json!(id)),
+            quoted(json!(processor)),
+            quoted(json!({"cron": null, "scheduled_date": at, "timezone": "Asia/Manila"})),
+        )
+    };
+    let csv = format!(
+        "{header}{}{}",
+        row("begin", "START_VOTING_PERIOD", "2028-04-10T08:00:00+08:00"),
+        row("end", "END_VOTING_PERIOD", "2028-05-09T18:00:00+08:00")
+    );
+    let delivery = scheduled_package(1, &csv);
+    let (_, verified) = admit_document(&tx, &owner, file_of(&delivery))
+        .await
+        .unwrap();
+    let verified = verified.expect("the test delivery must be signed and admitted");
+    let schedule = verified_schedule(&tx, &owner, &delivery).await.unwrap();
+    let Availability::Ready(input) = availability(Some(&verified), true) else {
+        panic!("the verified delivery must offer a Projects schedule");
+    };
+    assert_eq!(input["schedule"], json!(csv));
+    let source = json!({"key": "ov-2028", "revision": 1, "sha256": schedule.manifest_sha256});
+    assert_eq!(input["source"], source);
+    tx.commit().await.unwrap();
+
+    let operator = ProjectsOperator {
+        tenant_id: owner.clone(),
+        user_id: "fixture-admin".into(),
+        username: "fixture.admin".into(),
+        roles: [
+            "admin-user",
+            "tenant-write",
+            "projects-read",
+            "projects-write",
+            "projects-manage",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    };
+    let identity = operator.identity(&owner).unwrap();
+    assert!(operator.identity(&other).is_err());
+    let registry = registry().unwrap();
+    let empty = json!([[], [], []]);
+
+    let mut unauthorized = operator.clone();
+    unauthorized.tenant_id = other.clone();
+    unauthorized.roles.retain(|role| role != "projects-manage");
+    let tx = client.transaction().await.unwrap();
+    let (status, _) = preview_in(
+        &tx,
+        &registry,
+        &unauthorized.identity(&other).unwrap(),
+        input.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(status, ProjectsStatus::Blocked { .. }));
+    tx.rollback().await.unwrap();
+    assert_eq!(projects_fixture_snapshot(&client, other_id).await, empty);
+
+    let tx = client.transaction().await.unwrap();
+    let (status, _) = preview_in(&tx, &registry, &identity, input.clone())
+        .await
+        .unwrap();
+    let ProjectsStatus::Previewed { preview } = status else {
+        panic!("expected a Projects preview, got {status:?}");
+    };
+    assert!(preview.enables_plugin());
+    assert_eq!(preview.counts["create"], json!(1));
+    assert_eq!(preview.source, source);
+    tx.rollback().await.unwrap();
+    assert_eq!(projects_fixture_snapshot(&client, owner_id).await, empty);
+    assert_eq!(projects_fixture_snapshot(&client, other_id).await, empty);
+
+    let tx = client.transaction().await.unwrap();
+    let status = apply_in(&tx, &registry, &identity, input.clone())
+        .await
+        .unwrap();
+    let ProjectsStatus::Applied { result } = status else {
+        panic!("expected a Projects import, got {status:?}");
+    };
+    assert!(result.enabled_plugin);
+    assert_eq!(result.project_id, preview.project_id);
+    assert_eq!(result.source, source);
+    assert_eq!(result.counts["create"], json!(1));
+    tx.commit().await.unwrap();
+
+    // Make an operator edit through the normal Projects API and compare full
+    // row snapshots (including versions and history) across the retry.
+    let project_id = Uuid::parse_str(&result.project_id).unwrap();
+    let row = client
+        .query_one(
+            "SELECT id, version, data FROM sequent_backend.plugin_record
+             WHERE tenant_id=$1 AND plugin_id='projects' AND kind='task' AND parent_id=$2",
+            &[&owner_id, &project_id],
+        )
+        .await
+        .unwrap();
+    let task_id: Uuid = row.get(0);
+    let version: i32 = row.get(1);
+    let mut task: serde_json::Value = row.get(2);
+    task["status"] = json!("in_progress");
+    task["notes"] = json!("Operator booked the venue");
+    task.as_object_mut().unwrap().remove("source");
+    let tx = client.transaction().await.unwrap();
+    registry
+        .execute(
+            &tx,
+            &identity,
+            "projects",
+            "save-task",
+            json!({"project_id": project_id, "id": task_id, "expected_version": version, "task": task}),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let before = projects_fixture_snapshot(&client, owner_id).await;
+    assert!(before[1]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["data"]["notes"] == "Operator booked the venue"));
+
+    let tx = client.transaction().await.unwrap();
+    let status = apply_in(&tx, &registry, &identity, input).await.unwrap();
+    let ProjectsStatus::Unchanged { preview } = status else {
+        panic!("expected the unchanged Projects receipt, got {status:?}");
+    };
+    assert!(preview.identical);
+    assert_eq!(preview.project_id, result.project_id);
+    assert_eq!(preview.source, source);
+    tx.rollback().await.unwrap();
+    assert_eq!(projects_fixture_snapshot(&client, owner_id).await, before);
+    assert_eq!(projects_fixture_snapshot(&client, other_id).await, empty);
+}
