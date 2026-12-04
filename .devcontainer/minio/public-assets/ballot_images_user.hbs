@@ -18,7 +18,7 @@
           <div class="header">
             <div class="left">
               <div class='row'>
-                <div class="qr-code" id="qrcode-0-{{ballot_index}}"></div>
+                <div class="qr-code" id="qrcode-{{contest_index}}-{{ballot_index}}"></div>
                 <img class="sequent-logo.svg image-url" />
 
               </div>
@@ -151,6 +151,7 @@
       ballot.contest_choices.forEach((contest, contest_index) => {
         let pageNumber = `${contest.page_number}`;
         const qrcodeDiv = document.getElementById(`qrcode-${contest_index}-${index}`);
+        if (!qrcodeDiv) return;
         let qrText = `${contest.sign_data}:${contest.digital_signature}`;
         let qrHeight = parseInt({{ qr_height }}, 10);
       let qrWidth = qrHeight = parseInt({{ qr_width }}, 10);
