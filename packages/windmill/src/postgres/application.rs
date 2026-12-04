@@ -34,6 +34,19 @@ use uuid::Uuid;
 
 pub struct ApplicationWrapper(pub Application);
 
+/// Annotations without the applicant's credentials, which applications
+/// stored before meta#15627 kept there: nothing that reads an application
+/// (exports, signing, notices) gets them. Only
+/// [`get_application_credentials`] reads them.
+pub fn without_credentials(annotations: Option<Value>) -> Option<Value> {
+    annotations.map(|mut annotations| {
+        if let Some(object) = annotations.as_object_mut() {
+            object.remove("credentials");
+        }
+        annotations
+    })
+}
+
 impl TryFrom<Row> for ApplicationWrapper {
     type Error = anyhow::Error;
     fn try_from(item: Row) -> Result<Self> {
@@ -50,7 +63,7 @@ impl TryFrom<Row> for ApplicationWrapper {
             applicant_id: item.try_get("applicant_id")?,
             applicant_data: item.try_get("applicant_data")?,
             labels: item.try_get("labels")?,
-            annotations: item.try_get("annotations")?,
+            annotations: without_credentials(item.try_get("annotations")?),
             verification_type: item.try_get("verification_type")?,
             status: item.try_get("status")?,
         }))
@@ -199,7 +212,8 @@ pub async fn insert_application(
                 annotations,
                 verification_type,
                 status,
-                permission_label
+                permission_label,
+                credentials
             )
             VALUES (
                 $1,
@@ -211,7 +225,8 @@ pub async fn insert_application(
                 $7,
                 $8,
                 $9,
-                $10
+                $10,
+                $11
             )
             RETURNING id;
             "#,
@@ -233,12 +248,46 @@ pub async fn insert_application(
                 &verification_type.to_string(),
                 &status.to_string(),
                 &permission_label,
+                &annotations.credentials_to_keep(status),
             ],
         )
         .await
         .map_err(|err| anyhow!("Error inserting application: {err}"))?
         .try_get("id")
         .map_err(|err| anyhow!("Error reading the inserted application id: {err}"))
+}
+
+/// The credentials an approval sets on the voter: the `credentials` column,
+/// or, for an application stored before meta#15627, its annotations' copy.
+#[instrument(err, skip_all)]
+pub async fn get_application_credentials(
+    hasura_transaction: &Transaction<'_>,
+    id: &str,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<Option<Value>> {
+    let row = hasura_transaction
+        .query_opt(
+            r#"
+            SELECT COALESCE(credentials, annotations -> 'credentials') AS credentials
+            FROM sequent_backend.applications
+            WHERE id = $1 AND tenant_id = $2 AND election_event_id = $3
+            FOR UPDATE
+            "#,
+            &[
+                &parse_uuid_v4(id)?,
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+            ],
+        )
+        .await
+        .map_err(|err| anyhow!("Error reading the application credentials: {err}"))?;
+    Ok(row
+        .map(|row| row.try_get::<_, Option<Value>>("credentials"))
+        .transpose()
+        .map_err(|err| anyhow!("Error reading the application credentials: {err}"))?
+        .flatten()
+        .filter(|credentials| !credentials.is_null()))
 }
 
 #[instrument(err, skip_all)]
@@ -287,7 +336,7 @@ pub async fn reject_accepted_automatic_application(
                 updated_at = NOW(),
                 annotations = jsonb_set(
                     COALESCE(annotations, '{}'::jsonb), '{rejection_reason}', $5, true
-                )
+                ) - 'credentials'
             WHERE
                 id = $1 AND tenant_id = $2 AND election_event_id = $3
                 AND status = $6 AND verification_type = $7
@@ -334,7 +383,16 @@ pub async fn update_application_status(
             applicant_id = COALESCE(NULLIF(btrim($2::text), ''), applicant_id),
             verification_type = $3,
             updated_at = NOW(),
-            annotations = {}
+            -- The applicant's credentials never stay in the annotations,
+            -- which admin-portal roles read (meta#15627). An acceptance sets
+            -- them on the voter, so they go; a rejected application keeps
+            -- them in the column no Hasura role selects, for a later
+            -- approval. Both SET expressions read the row as it was.
+            credentials = CASE
+                WHEN $1::varchar = 'ACCEPTED' THEN NULL
+                ELSE COALESCE(credentials, annotations -> 'credentials')
+            END,
+            annotations = {} - 'credentials'
         WHERE
             id = $4 AND
             tenant_id = $5 AND
@@ -802,7 +860,9 @@ pub async fn insert_applications(
                     &application.applicant_id,
                     &application.applicant_data,
                     &application.labels,
-                    &application.annotations,
+                    // An imported file never brings credentials: an approval would set
+                    // them on the voter (meta#15627).
+                    &without_credentials(application.annotations.clone()),
                     &application.verification_type.to_string(),
                     &application.status.to_string(),
                     &permission_label,
