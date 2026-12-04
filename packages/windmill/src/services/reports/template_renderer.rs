@@ -928,6 +928,7 @@ pub trait TemplateRenderer: Debug {
             hasura_transaction,
             tenant_id,
             election_event_id,
+            self.get_election_id().as_deref(),
             &self.get_report_type(),
             &user_tpl_document,
         )

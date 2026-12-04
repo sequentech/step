@@ -6942,6 +6942,11 @@ const englishTranslation = {
                 outcomeChangeElections_other: "Saving changes the outcome at {{count}} elections:",
             },
             authorizes: {
+                reportTemplates: "Report templates",
+                reportTemplateOf: "{{alias}}: SHA-256 {{digest}}",
+                templateChanged: "template changed",
+                templatesComparedWith:
+                    "Templates are compared with the previous approved configuration, approval {{code}}.",
                 reportPolicyOf: "{{election}}: {{value}}",
                 initializationRetained:
                     "A required report in this signed configuration remains required if the current Post setting is changed to not required.",

@@ -15,6 +15,8 @@ import {
 import {
     ConfigurationAuthorizes,
     approvalTarget,
+    changedTemplates,
+    reportTemplatesOf,
     configurationDiff,
     postChannelsOf,
     previousApproval,
@@ -290,4 +292,23 @@ it("compares configuration approvals with the signer's held role", () => {
             context: {headers: {"x-hasura-role": IPermissions.SIGN_APPROVE_CONFIGURATION}},
         })
     )
+})
+
+describe("report templates (meta#15657)", () => {
+    it("lists the templates an approval covers, none for an old request", () => {
+        expect(reportTemplatesOf({report_templates: {b: "22", a: "11"}})).toEqual([
+            ["a", "11"],
+            ["b", "22"],
+        ])
+        expect(reportTemplatesOf({digest: "x"})).toBeNull()
+    })
+
+    it("marks a template whose digest differs from the previous approval's", () => {
+        const previous = {report_templates: {a: "11", b: "22"}}
+        const next = {report_templates: {a: "11", b: "33", c: "44"}}
+        expect(Array.from(changedTemplates(previous, next)).sort()).toEqual(["b", "c"])
+        // Nothing to compare with: nothing marked.
+        expect(changedTemplates({digest: "x"}, next).size).toBe(0)
+        expect(changedTemplates(null, next).size).toBe(0)
+    })
 })

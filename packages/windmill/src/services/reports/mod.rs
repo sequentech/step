@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 pub mod activity_log;
+pub mod approved_templates;
 pub mod ballot_images;
 pub mod ballot_receipt;
 mod ballot_tracker_url;

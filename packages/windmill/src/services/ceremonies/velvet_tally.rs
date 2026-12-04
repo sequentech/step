@@ -613,6 +613,8 @@ pub async fn build_ballot_images_pipe_config(
         hasura_transaction,
         tenant_id,
         election_event_id,
+        // The ballot images span the event.
+        None,
         &ReportType::BALLOT_IMAGES,
         &user_tpl_document,
     )
@@ -1039,10 +1041,16 @@ pub async fn run_velvet_tally(
     // Before anything is tallied: an event imported from a signed
     // configuration reports its results only with the template that
     // configuration approved.
+    // A tally of one Post is that Post's report; any other spans the event.
+    let tallied_post = match tally_session.election_ids.as_deref() {
+        Some([post]) => Some(post.as_str()),
+        _ => None,
+    };
     let stamp = configuration_stamp(
         hasura_transaction,
         &election_event.tenant_id,
         &election_event.id,
+        tallied_post,
         &tally_report_type(&tally_type),
         report_content_template.as_deref().unwrap_or_default(),
     )

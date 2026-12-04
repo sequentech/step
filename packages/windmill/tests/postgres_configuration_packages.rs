@@ -974,6 +974,7 @@ async fn a_report_is_stamped_only_with_the_template_its_configuration_approved()
         &tx,
         &tenant,
         &event,
+        None,
         &ReportType::ELECTORAL_RESULTS,
         APPROVED_TEMPLATE,
     )
@@ -994,6 +995,7 @@ async fn a_report_is_stamped_only_with_the_template_its_configuration_approved()
             &tx,
             &tenant,
             &event,
+            None,
             &ReportType::ELECTORAL_RESULTS,
             changed,
         )
@@ -1009,7 +1011,7 @@ async fn a_report_is_stamped_only_with_the_template_its_configuration_approved()
 
     // A report the configuration sets no design for takes any template.
     for report_type in [ReportType::ACTIVITY_LOGS, ReportType::BALLOT_RECEIPT] {
-        let stamp = configuration_stamp(&tx, &tenant, &event, &report_type, "<p>any</p>")
+        let stamp = configuration_stamp(&tx, &tenant, &event, None, &report_type, "<p>any</p>")
             .await
             .unwrap()
             .expect("the event's stamp");
@@ -1096,6 +1098,7 @@ async fn an_init_report_drawn_with_a_design_signed_as_a_json_cell_is_stamped() {
         &tx,
         &tenant,
         &event,
+        None,
         &ReportType::INITIALIZATION_REPORT,
         &document,
     )
@@ -1117,6 +1120,7 @@ async fn an_init_report_drawn_with_a_design_signed_as_a_json_cell_is_stamped() {
             &tx,
             &tenant,
             &event,
+            None,
             &ReportType::INITIALIZATION_REPORT,
             drawn,
         )
@@ -1132,6 +1136,194 @@ async fn an_init_report_drawn_with_a_design_signed_as_a_json_cell_is_stamped() {
     tx.rollback().await.unwrap();
 }
 
+/// Inserts an executed configuration approval of `post` (`None`: the
+/// event) whose signed subject covers `templates`.
+async fn executed_approval(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    event: &str,
+    post: Option<&str>,
+    templates: Option<&BTreeMap<String, String>>,
+) {
+    use windmill::services::signing::actions::configuration::target_scope_key;
+    let mut subject = json!({
+        "ballot_publication_id": Uuid::new_v4().to_string(),
+        "digest": "ab".repeat(32),
+        "signing_rules": [],
+        "scheduled_events": 0,
+        "ballots_and_contests": "no-changes",
+    });
+    if let Some(templates) = templates {
+        subject["report_templates"] = json!(templates);
+    }
+    // The event and Post rows aren't what this test is about.
+    tx.batch_execute("SET LOCAL session_replication_role = replica")
+        .await
+        .unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.signing_request
+             (tenant_id, election_event_id, action, election_id, scope_key, subject,
+              canonical_payload, payload_sha256, code, rule_revision, rule_snapshot,
+              required, status, requested_by, requested_by_username, completed_at,
+              executed_at)
+         VALUES ($1, $2, 'approve-configuration', $3, $4, $5, '{}', $6, $7, 1, '{}',
+                 1, 'executed', 'admin', 'admin', clock_timestamp(), clock_timestamp())",
+        &[
+            &Uuid::parse_str(tenant).unwrap(),
+            &Uuid::parse_str(event).unwrap(),
+            &post.map(|post| Uuid::parse_str(post).unwrap()),
+            &target_scope_key(post),
+            &subject,
+            &"cd".repeat(32),
+            &format!("CODE-{}", Uuid::new_v4()),
+        ],
+    )
+    .await
+    .unwrap();
+    tx.batch_execute("SET LOCAL session_replication_role = origin")
+        .await
+        .unwrap();
+}
+
+/// meta#15657: a report template edited after the package passes once the
+/// newest executed configuration approval covering the report signed it.
+#[tokio::test]
+async fn a_template_edited_after_the_package_passes_under_a_signed_approval() {
+    use sequent_core::election_config::manifest::ConfigurationStamp;
+    use sequent_core::election_config::{manifest::template_sha256, package_templates};
+    use windmill::services::import::configuration_package_templates::apply;
+    use windmill::services::signing::actions::configuration::report_template_digests;
+
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let tenant = tenant(&tx, "required").await;
+    let event = Uuid::new_v4().to_string();
+    let reports = vec![ReportSetting {
+        report_type: ReportType::INITIALIZATION_REPORT.to_string(),
+        formats: vec![ReportFormat::Pdf],
+        copies: 1,
+        template: Some("studio-init".to_string()),
+        template_sha256: Some(template_sha256(STUDIO_CELL)),
+    }];
+    let (_, package) = admit_document(
+        &tx,
+        &tenant,
+        file_of(&signed_package_with_reports(5, reports)),
+    )
+    .await
+    .unwrap();
+    record(&tx, &tenant, &event, &package.expect("a verified package"))
+        .await
+        .unwrap();
+    let mut writer = csv::Writer::from_writer(vec![]);
+    writer.write_record(package_templates::COLUMNS).unwrap();
+    writer
+        .write_record([
+            "studio-init",
+            "",
+            "INITIALIZATION_REPORT",
+            "",
+            STUDIO_CELL,
+            "",
+        ])
+        .unwrap();
+    let templates = package_templates::read(&writer.into_inner().unwrap()).unwrap();
+    let tenant_uuid = Uuid::parse_str(&tenant).unwrap();
+    let event_uuid = Uuid::parse_str(&event).unwrap();
+    apply(&tx, &tenant_uuid, &templates).await.unwrap();
+
+    let edit = |document: &'static str| {
+        let tx = &tx;
+        async move {
+            tx.execute(
+                "UPDATE sequent_backend.template
+                 SET template = jsonb_set(template, '{document}', to_jsonb($2::text))
+                 WHERE tenant_id = $1 AND alias = 'studio-init'",
+                &[&tenant_uuid, &document],
+            )
+            .await
+            .unwrap();
+        }
+    };
+    let stamp = |post: Option<String>, drawn: &'static str| {
+        let (tx, tenant, event) = (&tx, &tenant, &event);
+        async move {
+            configuration_stamp(
+                tx,
+                tenant,
+                event,
+                post.as_deref(),
+                &ReportType::INITIALIZATION_REPORT,
+                drawn,
+            )
+            .await
+        }
+    };
+    let refused = |result: anyhow::Result<Option<ConfigurationStamp>>| {
+        let error = result.expect_err("refused");
+        assert!(
+            error
+                .to_string()
+                .contains("not the one the signed configuration approved"),
+            "{error}"
+        );
+    };
+
+    edit("<h1>Edited</h1>").await;
+    let approved = report_template_digests(&tx, tenant_uuid, event_uuid)
+        .await
+        .unwrap()
+        .expect("an event imported from a package");
+    assert_eq!(approved.keys().collect::<Vec<_>>(), vec!["studio-init"]);
+    let digest = approved["studio-init"].clone();
+    // No approval covers it yet.
+    refused(stamp(None, "<h1>Edited</h1>").await);
+
+    // Post A's approval covers Post A's report only.
+    let post_a = Uuid::new_v4().to_string();
+    let post_b = Uuid::new_v4().to_string();
+    executed_approval(&tx, &tenant, &event, Some(&post_a), Some(&approved)).await;
+    let stamped = stamp(Some(post_a.clone()), "<h1>Edited</h1>")
+        .await
+        .unwrap()
+        .expect("the event's stamp");
+    assert_eq!(stamped.template_sha256, digest);
+    refused(stamp(Some(post_b.clone()), "<h1>Edited</h1>").await);
+    refused(stamp(None, "<h1>Edited</h1>").await);
+
+    // An event approval covers the event's reports and every Post's.
+    executed_approval(&tx, &tenant, &event, None, Some(&approved)).await;
+    for post in [None, Some(post_b.clone())] {
+        assert_eq!(
+            stamp(post, "<h1>Edited</h1>")
+                .await
+                .unwrap()
+                .unwrap()
+                .template_sha256,
+            digest
+        );
+    }
+
+    // Edited again after the approvals: refused until a new one signs it.
+    edit("<h1>Edited again</h1>").await;
+    refused(stamp(None, "<h1>Edited again</h1>").await);
+    refused(stamp(Some(post_a.clone()), "<h1>Edited again</h1>").await);
+    assert_ne!(
+        report_template_digests(&tx, tenant_uuid, event_uuid)
+            .await
+            .unwrap()
+            .unwrap()["studio-init"],
+        digest
+    );
+
+    // The newest event approval naming no templates (one from before the
+    // field) leaves the package alone to decide.
+    edit("<h1>Edited</h1>").await;
+    executed_approval(&tx, &tenant, &event, None, None).await;
+    refused(stamp(None, "<h1>Edited</h1>").await);
+    tx.rollback().await.unwrap();
+}
+
 #[tokio::test]
 async fn an_event_without_a_package_has_no_stamp() {
     let mut client = schema::pool().await.get().await.unwrap();
@@ -1143,6 +1335,7 @@ async fn an_event_without_a_package_has_no_stamp() {
         &tx,
         &tenant,
         &event,
+        None,
         &ReportType::ELECTORAL_RESULTS,
         "<h1>Results</h1>",
     )

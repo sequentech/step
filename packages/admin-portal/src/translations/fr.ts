@@ -6464,6 +6464,11 @@ const frenchTranslation: TranslationType = {
                     "Enregistrer change le résultat pour {{count}} élections :",
             },
             authorizes: {
+                reportTemplates: "Modèles de rapports",
+                reportTemplateOf: "{{alias}} : SHA-256 {{digest}}",
+                templateChanged: "modèle modifié",
+                templatesComparedWith:
+                    "Les modèles sont comparés à la configuration approuvée précédente, approbation {{code}}.",
                 reportPolicyOf: "{{election}} : {{value}}",
                 initializationRetained:
                     "Un rapport obligatoire dans cette configuration signée reste obligatoire si le paramètre actuel du poste devient non obligatoire.",

@@ -115,6 +115,7 @@ impl VoterInformationLetterTemplate {
             hasura_transaction,
             &self.get_tenant_id(),
             &self.get_election_event_id(),
+            self.get_election_id().as_deref(),
             &self.get_report_type(),
             &user_template,
         )
