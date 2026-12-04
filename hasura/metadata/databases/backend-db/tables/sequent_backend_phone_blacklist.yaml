@@ -15,31 +15,6 @@ object_relationships:
 insert_permissions:
     - comment: ""
       permission:
-          check:
-              _and:
-                  - tenant_id:
-                        _eq: X-Hasura-Tenant-Id
-                  - _or:
-                        - election_event_id:
-                              _is_null: true
-                        - election_event:
-                              _or:
-                                  - permission_label:
-                                        _is_null: true
-                                  - permission_label:
-                                        _in: X-Hasura-Permission-Labels
-          columns:
-              - created_at
-              - created_by
-              - election_event_id
-              - id
-              - phone_e164
-              - reason
-              - tenant_id
-              - updated_at
-      role: admin-user
-    - comment: ""
-      permission:
           check: {}
           columns:
               - phone_e164
@@ -166,38 +141,6 @@ update_permissions:
                                         _is_null: true
                                   - permission_label:
                                         _in: X-Hasura-Permission-Labels
-      role: admin-user
-    - comment: ""
-      permission:
-          columns:
-              - reason
-              - updated_at
-          filter:
-              _and:
-                  - tenant_id:
-                        _eq: X-Hasura-Tenant-Id
-                  - _or:
-                        - election_event_id:
-                              _is_null: true
-                        - election_event:
-                              _or:
-                                  - permission_label:
-                                        _is_null: true
-                                  - permission_label:
-                                        _in: X-Hasura-Permission-Labels
-          check:
-              _and:
-                  - tenant_id:
-                        _eq: X-Hasura-Tenant-Id
-                  - _or:
-                        - election_event_id:
-                              _is_null: true
-                        - election_event:
-                              _or:
-                                  - permission_label:
-                                        _is_null: true
-                                  - permission_label:
-                                        _in: X-Hasura-Permission-Labels
       role: phone-blacklist-update
     - comment: ""
       permission:
@@ -208,22 +151,6 @@ update_permissions:
           check: {}
       role: service-account
 delete_permissions:
-    - comment: ""
-      permission:
-          filter:
-              _and:
-                  - tenant_id:
-                        _eq: X-Hasura-Tenant-Id
-                  - _or:
-                        - election_event_id:
-                              _is_null: true
-                        - election_event:
-                              _or:
-                                  - permission_label:
-                                        _is_null: true
-                                  - permission_label:
-                                        _in: X-Hasura-Permission-Labels
-      role: admin-user
     - comment: ""
       permission:
           filter: {}
