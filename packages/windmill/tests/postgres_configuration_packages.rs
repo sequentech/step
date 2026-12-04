@@ -2025,7 +2025,13 @@ async fn a_planned_schedule_is_bound_to_verified_bytes_and_the_tenant_chain() {
     let read = verified_schedule(&tx, &tenant, &second).await.unwrap();
     assert_eq!(read.external_id, "ov-2028");
     assert_eq!(read.revision, 2);
-    assert_eq!(read.schedule, schedule);
+    let windmill::services::import::configuration_package_schedule::ScheduleMember::Carried(
+        imported,
+    ) = &read.schedule
+    else {
+        panic!("the verified package must carry its schedule")
+    };
+    assert_eq!(imported.schedule, schedule);
     assert_eq!(read.manifest_sha256.len(), 64);
 
     // The established unlock paths for an encrypted delivery (meta#15513),
@@ -2145,7 +2151,7 @@ async fn projects_fixture_snapshot(
 async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
     use windmill::services::import::configuration_package_schedule::plan_input;
     use windmill::services::import::configuration_package_projects::{
-        apply_in, availability, preview_in, registry, Availability, ConfirmedProjects,
+        apply_in, availability, classify_plan, preview_in, registry, Availability, ConfirmedProjects,
         ProjectsOperator, ProjectsStatus,
     };
 
@@ -2334,6 +2340,74 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
         .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(projects_fixture_snapshot(&client, owner_id).await, before);
+
+    // Both orders give the same semantics for a newer workbook revision
+    // with zero schedule rows: preserve the operator's schedule, update
+    // workbook rows on the first import, and make the second a no-op.
+    for (revision, standalone_first) in [(2, false), (3, true)] {
+        let title = format!("Training pack revision {revision}");
+        let delivery = scheduled_package_with_tasks(
+            revision, header, Some(json!([{
+                "id": "print-pack",
+                "kind": "task",
+                "title": title,
+                "start": "2028-05-05T09:00:00+08:00",
+                "end": "2028-05-05T14:00:00+08:00"
+            }])),
+        );
+        let tx = client.transaction().await.unwrap();
+        let signed = verified_schedule(&tx, &owner, &delivery).await.unwrap();
+        let Availability::Ready(input) = classify_plan(Ok(signed), "Overseas voting", None)
+        else {
+            panic!("verified mixed package must offer workbook tasks")
+        };
+        // The same classifier is used by the standalone mixed-package path.
+        assert!(input.get("schedule").is_none());
+        tx.rollback().await.unwrap();
+        let mut first_snapshot = None;
+        for standalone in [standalone_first, !standalone_first] {
+            let tx = client.transaction().await.unwrap();
+            if standalone {
+                registry
+                    .execute_host(&tx, &identity, "projects", "import-schedule", input.clone())
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+            } else {
+                let (status, _) = preview_in(&tx, &registry, &identity, input.clone())
+                    .await
+                    .unwrap();
+                let ProjectsStatus::Previewed { preview } = status else {
+                    panic!("expected a Projects preview, got {status:?}")
+                };
+                let confirmed = ConfirmedProjects::Planned(preview.plugin());
+                let status = apply_in(&tx, &registry, &identity, input.clone(), &confirmed)
+                    .await
+                    .unwrap();
+                if first_snapshot.is_none() {
+                    assert!(matches!(status, ProjectsStatus::Applied { .. }), "{status:?}");
+                    tx.commit().await.unwrap();
+                } else {
+                    assert!(matches!(status, ProjectsStatus::Unchanged { .. }), "{status:?}");
+                    tx.rollback().await.unwrap();
+                }
+            }
+            let snapshot = projects_fixture_snapshot(&client, owner_id).await;
+            if let Some(first) = &first_snapshot {
+                assert_eq!(&snapshot, first, "replay must not touch records, versions or history");
+            } else {
+                let tasks = snapshot[1].as_array().unwrap();
+                assert_eq!(tasks.iter().filter(|row| row["kind"] == "task").count(), 2);
+                assert!(tasks.iter().any(|row| row["data"]["title"] == title));
+                assert!(tasks.iter().any(|row| {
+                    row["data"]["source"] == "voting-period/event"
+                        && row["data"]["end"] == "2028-05-10T22:00:00+08:00"
+                }));
+                first_snapshot = Some(snapshot);
+            }
+        }
+    }
+
 }
 
 /// The Projects lifecycle is locked even before its row exists, and shared
