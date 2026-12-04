@@ -135,6 +135,11 @@ A rule can have any of these conditions; a condition that doesn't matter is left
 | Details that differ | None, exactly 1, at most 1, exactly 2, at most 2, 3 or more |
 | Each compared detail | Same or different |
 
+A voter is already enrolled when they have an approved enrollment in the election event, or
+when an enrollment verified their identity (`sequent.read-only.id-card-number-validated` is set).
+An email or mobile number on the voter doesn't make them enrolled: an election manager can type
+those on a voter who never enrolled.
+
 A rule decides one of:
 
 | Decision | Result | What the voter is told |
