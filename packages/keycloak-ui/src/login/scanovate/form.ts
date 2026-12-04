@@ -10,3 +10,9 @@ export enum CaptureAction {
 }
 
 export const ACTION_PARAM = "action"
+
+// Which camera the document scan used, for Keycloak's log (no personal data).
+export const CAMERA_REQUESTED_PARAM = "camera_requested"
+export const CAMERA_FACING_PARAM = "camera_facing"
+export const CAMERA_LABEL_PARAM = "camera_label"
+export const CAMERA_ZOOM_PARAM = "camera_zoom"
