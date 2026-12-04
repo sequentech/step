@@ -8646,12 +8646,40 @@ fn a_supplemental_workbooks_project_tasks_reach_the_delivery_root_unchanged() {
             .map(|artifact| artifact.bytes)
     };
 
-    let baseline =
-        run(&adapt(&sql, &rewritten(None), &reviewed()).unwrap().workbook);
+    let sha256_hex = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+    // The export's provenance honestly records the input workbook's digest,
+    // which differs once a tab is added. Check it against the input bytes,
+    // then drop only that key so everything else can be compared exactly.
+    let export_without_workbook_digest = |export: &Value, input: &[u8]| {
+        let mut export = export.clone();
+        let annotation =
+            &mut export["election_event"]["annotations"]["import:provenance"];
+        let mut provenance: Value =
+            serde_json::from_str(annotation.as_str().unwrap()).unwrap();
+        let digest = provenance
+            .as_object_mut()
+            .unwrap()
+            .remove("workbookSha256")
+            .expect("provenance records workbookSha256");
+        assert_eq!(digest, json!(sha256_hex(input)));
+        *annotation = Value::String(provenance.to_string());
+        export
+    };
+
+    let plain = rewritten(None);
+    let baseline = run(&adapt(&sql, &plain, &reviewed()).unwrap().workbook);
     assert_eq!(member(&baseline), None, "no tab, no member");
+    let baseline_export =
+        export_without_workbook_digest(&baseline.export, &plain);
 
     for stated in [tasks.clone(), Vec::new()] {
-        let adapted = adapt(&sql, &with(&stated), &reviewed()).unwrap();
+        let bytes = with(&stated);
+        assert_ne!(
+            sha256_hex(&bytes),
+            sha256_hex(&plain),
+            "the tab changes the input workbook bytes"
+        );
+        let adapted = adapt(&sql, &bytes, &reviewed()).unwrap();
         assert_eq!(
             project_tasks::from_workbook(&adapted.workbook).unwrap(),
             Some(stated.clone()),
@@ -8666,8 +8694,12 @@ fn a_supplemental_workbooks_project_tasks_reach_the_delivery_root_unchanged() {
             stated
         );
         // Not an election schedule: the event and its scheduled events are
-        // exactly what the same source builds without the tab.
-        assert_eq!(direct.export, baseline.export);
+        // exactly what the same source builds without the tab, apart from
+        // the provenance's digest of the (different) input workbook bytes.
+        assert_eq!(
+            export_without_workbook_digest(&direct.export, &bytes),
+            baseline_export
+        );
         assert_eq!(direct.scheduled_events, baseline.scheduled_events);
 
         // The wizard route: opened as a plan, saved as JSON, reopened.
