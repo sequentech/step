@@ -171,6 +171,7 @@ const basqueTranslation: TranslationType = {
             printBlocked: "Ezin da boto-papera inprimatu.",
         },
         a11y: {
+            loading: "Kargatzen…",
             skipToContent: "Joan eduki nagusira",
             helpAbout: "{{topic}} atalari buruzko laguntza",
             previewMaterial: "{{title}} aurrebista",
@@ -576,6 +577,7 @@ const basqueTranslation: TranslationType = {
             },
             votingClosedAt: "Bozketa itxi zen: {{close}} ({{localClose}}).",
             votingClosedOn: "Bozketa itxi zen: {{close}}.",
+            votingNotOpen: "Boto-txartel honetarako bozketa ez dago irekita une honetan.",
         },
         errors: {
             encoding: {

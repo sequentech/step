@@ -214,6 +214,7 @@ const englishTranslation = {
             printBlocked: "Printing the ballot isn't allowed.",
         },
         a11y: {
+            loading: "Loading…",
             skipToContent: "Skip to main content",
             helpAbout: "Help about {{topic}}",
             previewMaterial: "Preview {{title}}",
@@ -614,6 +615,7 @@ const englishTranslation = {
             },
             votingClosedAt: "Voting closed on {{close}} ({{localClose}}).",
             votingClosedOn: "Voting closed on {{close}}.",
+            votingNotOpen: "Voting is not open for this ballot right now.",
         },
         errors: {
             encoding: {

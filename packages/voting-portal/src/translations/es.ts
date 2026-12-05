@@ -169,6 +169,7 @@ const spanishTranslation: TranslationType = {
             printBlocked: "No está permitido imprimir la papeleta.",
         },
         a11y: {
+            loading: "Cargando…",
             skipToContent: "Saltar al contenido principal",
             helpAbout: "Ayuda sobre {{topic}}",
             previewMaterial: "Vista previa de {{title}}",
@@ -575,6 +576,7 @@ const spanishTranslation: TranslationType = {
             },
             votingClosedAt: "La votación se cerró el {{close}} ({{localClose}}).",
             votingClosedOn: "La votación se cerró el {{close}}.",
+            votingNotOpen: "La votación no está abierta para esta papeleta en este momento.",
         },
         errors: {
             encoding: {

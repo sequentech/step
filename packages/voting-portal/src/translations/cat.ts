@@ -171,6 +171,7 @@ const catalanTranslation: TranslationType = {
             printBlocked: "No es permet imprimir la papereta.",
         },
         a11y: {
+            loading: "Carregant…",
             skipToContent: "Vés al contingut principal",
             helpAbout: "Ajuda sobre {{topic}}",
             previewMaterial: "Vista prèvia de {{title}}",
@@ -578,6 +579,7 @@ const catalanTranslation: TranslationType = {
             },
             votingClosedAt: "La votació es va tancar el {{close}} ({{localClose}}).",
             votingClosedOn: "La votació es va tancar el {{close}}.",
+            votingNotOpen: "La votació no està oberta per a aquesta papereta ara mateix.",
         },
         errors: {
             encoding: {

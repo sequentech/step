@@ -171,6 +171,7 @@ const frenchTranslation: TranslationType = {
             printBlocked: "L'impression du bulletin n'est pas autorisée.",
         },
         a11y: {
+            loading: "Chargement…",
             skipToContent: "Aller au contenu principal",
             helpAbout: "Aide à propos de {{topic}}",
             previewMaterial: "Aperçu de {{title}}",
@@ -575,6 +576,7 @@ const frenchTranslation: TranslationType = {
             },
             votingClosedAt: "Le vote a été clôturé le {{close}} ({{localClose}}).",
             votingClosedOn: "Le vote a été clôturé le {{close}}.",
+            votingNotOpen: "Le vote n’est pas ouvert pour ce bulletin pour le moment.",
         },
         errors: {
             encoding: {

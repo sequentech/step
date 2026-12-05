@@ -171,6 +171,7 @@ const tagalogTranslation: TranslationType = {
             printBlocked: "Hindi pinapayagan ang pag-print ng balota.",
         },
         a11y: {
+            loading: "Naglo-load…",
             skipToContent: "Lumaktaw sa pangunahing nilalaman",
             helpAbout: "Tulong tungkol sa {{topic}}",
             previewMaterial: "I-preview ang {{title}}",
@@ -575,6 +576,7 @@ const tagalogTranslation: TranslationType = {
             },
             votingClosedAt: "Nagsara ang botohan noong {{close}} ({{localClose}}).",
             votingClosedOn: "Nagsara ang botohan noong {{close}}.",
+            votingNotOpen: "Hindi pa bukas ang pagboto para sa balotang ito sa ngayon.",
         },
         errors: {
             encoding: {

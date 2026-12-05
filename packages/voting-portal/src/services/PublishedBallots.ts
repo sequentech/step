@@ -67,6 +67,8 @@ export class PublicationDownloadError extends Error {
  * deadline that request never settles and the voter sees an endless spinner.
  */
 export const PUBLICATION_FETCH_TIMEOUT_MS = 15_000
+/** Backoff before the single automatic retry of a failed download. */
+export const PUBLICATION_RETRY_DELAY_MS = 1_000
 
 // Network failures, timeouts and server errors are worth one automatic retry.
 // Authorization failures (401/403) go through signed URL renewal instead.
@@ -123,6 +125,7 @@ export function fetchPublicationJson<T>(client: ApolloClient, url: string): Prom
             return await downloadPublicationJson<T>(url)
         } catch (error) {
             if (!isRetryable(error)) throw error
+            await new Promise((resolve) => setTimeout(resolve, PUBLICATION_RETRY_DELAY_MS))
             return await downloadPublicationJson<T>(url)
         }
     })()

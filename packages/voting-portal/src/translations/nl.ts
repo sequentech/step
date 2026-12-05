@@ -172,6 +172,7 @@ const dutchTranslation: TranslationType = {
             printBlocked: "Het afdrukken van het stembiljet is niet toegestaan.",
         },
         a11y: {
+            loading: "Laden…",
             skipToContent: "Ga naar hoofdinhoud",
             helpAbout: "Hulp over {{topic}}",
             previewMaterial: "Voorbeeld van {{title}}",
@@ -577,6 +578,7 @@ const dutchTranslation: TranslationType = {
             },
             votingClosedAt: "De stemming is gesloten op {{close}} ({{localClose}}).",
             votingClosedOn: "De stemming is gesloten op {{close}}.",
+            votingNotOpen: "Stemmen is op dit moment niet geopend voor dit stembiljet.",
         },
         errors: {
             encoding: {

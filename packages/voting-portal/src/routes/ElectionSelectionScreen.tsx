@@ -4,7 +4,7 @@
 
 import {getPublishedSupportMaterialsPolicy} from "../services/PublishedBallots"
 import {Box, Button, CircularProgress, Typography, Alert} from "@mui/material"
-import React, {useContext, useEffect, useState} from "react"
+import React, {useContext, useEffect, useRef, useState} from "react"
 import {Trans, useTranslation} from "react-i18next"
 import {Dialog, ElectionListLayout, IconButton, SelectElection} from "@sequentech/ui-essentials"
 import {
@@ -144,7 +144,7 @@ const ElectionWrapper: React.FC<ElectionWrapperProps> = ({
 }) => {
     const navigate = useNavigate()
     const location = useLocation()
-    const {i18n} = useTranslation()
+    const {t, i18n} = useTranslation()
 
     const {tenantId, eventId} = useParams<TenantEventType>()
     const electionEvent = useAppSelector(selectElectionEventById(eventId))
@@ -225,11 +225,18 @@ const ElectionWrapper: React.FC<ElectionWrapperProps> = ({
         )
     }
 
+    // A second tap while navigating must not stack another navigation.
+    const navigating = useRef(false)
+    const [blockedReason, setBlockedReason] = useState<string>()
     const onClickToVote = () => {
         if (!canVote() || (!isPreview && !isVotingOpen())) {
-            console.log("cannot vote")
+            // Never a silent no-op: tell the voter why the ballot did not open.
+            setBlockedReason(t("electionSelectionScreen.votingNotOpen"))
             return
         }
+        if (navigating.current) return
+        navigating.current = true
+        setBlockedReason(undefined)
         navigate(
             `/tenant/${tenantId}/event/${eventId}/election/${electionId}/start${location.search}`
         )
@@ -260,42 +267,49 @@ const ElectionWrapper: React.FC<ElectionWrapperProps> = ({
     }, [bypassChooser, visitedBypassChooser, setVisitedBypassChooser, ballotStyle])
 
     return (
-        <SelectElection
-            isActive={canVote()}
-            isOpen={isVotingOpen()}
-            title={
-                translateFromPresentation(election, "name", i18n.language, {
-                    defaultLanguageCode,
-                }) || "-"
-            }
-            hasVoted={castVotes.length > 0}
-            onClickToVote={canVote() ? onClickToVote : undefined}
-            onClickBallotLocator={handleClickBallotLocator}
-            resultsUrl={resultsUrl}
-            electionDates={withPlannedClose(
-                currentElectionDates(
-                    summary?.election_dates ?? ballotStyle?.ballot_eml?.election_dates,
-                    electionStatus,
-                    isKiosk
-                ),
-                (election?.presentation ?? ballotStyle?.ballot_eml?.election_presentation) as
-                    | IElectionPresentation
-                    | null
-                    | undefined
-            )}
-            isStarted={isVotingStarted()}
-            className={electionClassName}
-            timeZone={zones?.timeZone}
-            closeTimeZone={zones?.closeTimeZone}
-            formatDateTime={(input, zone) =>
-                formatVotingPortalDateTime(
-                    input,
-                    electionEvent,
-                    i18n.resolvedLanguage || i18n.language,
-                    zone
-                )
-            }
-        />
+        <>
+            <SelectElection
+                isActive={canVote()}
+                isOpen={isVotingOpen()}
+                title={
+                    translateFromPresentation(election, "name", i18n.language, {
+                        defaultLanguageCode,
+                    }) || "-"
+                }
+                hasVoted={castVotes.length > 0}
+                onClickToVote={canVote() ? onClickToVote : undefined}
+                onClickBallotLocator={handleClickBallotLocator}
+                resultsUrl={resultsUrl}
+                electionDates={withPlannedClose(
+                    currentElectionDates(
+                        summary?.election_dates ?? ballotStyle?.ballot_eml?.election_dates,
+                        electionStatus,
+                        isKiosk
+                    ),
+                    (election?.presentation ?? ballotStyle?.ballot_eml?.election_presentation) as
+                        | IElectionPresentation
+                        | null
+                        | undefined
+                )}
+                isStarted={isVotingStarted()}
+                className={electionClassName}
+                timeZone={zones?.timeZone}
+                closeTimeZone={zones?.closeTimeZone}
+                formatDateTime={(input, zone) =>
+                    formatVotingPortalDateTime(
+                        input,
+                        electionEvent,
+                        i18n.resolvedLanguage || i18n.language,
+                        zone
+                    )
+                }
+            />
+            {blockedReason ? (
+                <Alert className="election-blocked-reason" severity="info" role="status">
+                    {blockedReason}
+                </Alert>
+            ) : null}
+        </>
     )
 }
 
