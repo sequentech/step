@@ -135,11 +135,6 @@ export function fetchPublicationJson<T>(client: ApolloClient, url: string): Prom
     return request
 }
 
-/** Drop cached publication downloads for a client so a retry refetches them. */
-export function clearPublicationDownloads(client: ApolloClient) {
-    downloads.delete(client)
-}
-
 export async function mapPublicationFiles<T>(
     files: VoterFile[],
     load: (file: VoterFile) => Promise<T>

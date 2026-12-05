@@ -9,7 +9,6 @@ import {GET_VOTER_STATUS} from "../queries/GetVoterStatus"
 import {GetBallotStylesQuery, GetCastVotesQuery} from "../gql/graphql"
 import {
     cachePublicationMetadata,
-    clearPublicationDownloads,
     loadPublicationList,
     loadSelectedBallot,
     PublicationDownloadError,
@@ -45,8 +44,8 @@ export function useVoterContext(selectedElectionId?: string) {
         setRetrying(true)
         setDownloadError(undefined)
         setLoaded(undefined)
-        // Never reuse a download from the failed attempt.
-        clearPublicationDownloads(client)
+        // Failed downloads were already evicted from the publication cache,
+        // so the load below refetches them and reuses successful objects.
         try {
             // A failed object download can reuse the authorized metadata.
             // Expired URLs still use the bounded renewal below.
@@ -59,7 +58,7 @@ export function useVoterContext(selectedElectionId?: string) {
             // authorized metadata has not changed.
             setRetryCount((count) => count + 1)
         }
-    }, [client, result.refetch, result.error, result.data])
+    }, [result.refetch, result.error, result.data])
     useEffect(() => {
         if (
             !result.data ||
