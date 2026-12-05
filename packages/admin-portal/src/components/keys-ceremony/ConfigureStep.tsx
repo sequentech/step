@@ -60,9 +60,7 @@ import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {IPermissions} from "@/types/keycloak"
 import {Clear} from "@mui/icons-material"
 import {CreateKeysError} from "@/types/ceremonies"
-import {
-    electionSearchFilter,
-} from "@/services/ElectionSearch"
+import {electionSearchFilter} from "@/services/ElectionSearch"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {
     MIN_THRESHOLD,
