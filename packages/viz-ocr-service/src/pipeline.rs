@@ -142,7 +142,9 @@ fn env_usize(k: &str, d: usize) -> usize {
 }
 
 /// Load the models into the engine pool (`VIZ_OCR_WORKERS`, default 1;
-/// `VIZ_OCR_THREADS` intra-op threads, default 2) and hash config + models.
+/// `VIZ_OCR_SPARE` spare engines for the parallel page OCR, default one per worker,
+/// 0 reads sequentially; `VIZ_OCR_THREADS` intra-op threads, default 2) and hash
+/// config + models.
 ///
 /// # Errors
 /// When the models cannot be loaded.
@@ -151,6 +153,7 @@ pub fn init() -> Result<()> {
     ocr::init(
         &dir,
         env_usize("VIZ_OCR_WORKERS", 1),
+        env_usize("VIZ_OCR_SPARE", env_usize("VIZ_OCR_WORKERS", 1)),
         env_usize("VIZ_OCR_THREADS", 2),
     )?;
     let mut h = Sha256::new();
@@ -511,13 +514,27 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     };
     ctx.lap("rectify", t);
 
-    // MRZ read (line 2 by check digits; line 1 chosen later by filler noise).
-    let t = Instant::now();
-    let (mut mrz, line1s) = read_mrz(
-        eng,
-        &geo,
-        Instant::now() + std::time::Duration::from_millis(ctx.cfg.mrz_read_budget_ms),
-    );
+    // MRZ read (line 2 by check digits; line 1 chosen later by filler noise) and the page
+    // OCR (VIZ only: lines above the MRZ) are independent: the page OCR runs on a spare
+    // engine in a second thread when one is free, else after the MRZ read.
+    let mrz_top_px = (geo.mrz_top_mm + pad) * p;
+    let read_until = Instant::now() + std::time::Duration::from_millis(ctx.cfg.mrz_read_budget_ms);
+    let hard_until = ctx.t0 + std::time::Duration::from_millis(ctx.cfg.deadline_ms);
+    let (mrz_res, side) = std::thread::scope(|s| {
+        let c: &Ctx = ctx;
+        let page_ref = &page;
+        let h = s.spawn(move || {
+            let t = Instant::now();
+            ocr::try_with_spare(|e| page_ocr(c, e, page_ref, mrz_top_px - p))
+                .map(|l| (l, t.elapsed().as_millis() as u64))
+        });
+        let t = Instant::now();
+        let r = read_mrz(eng, &geo, read_until, hard_until);
+        let r_ms = t.elapsed().as_millis() as u64;
+        ((r, r_ms), h.join().ok().flatten())
+    });
+    let ((mut mrz, line1s), read_ms) = mrz_res;
+    ctx.timings.insert("mrz_read".into(), read_ms);
     trace!(
         "mrz best {:?} line1s {:?} ppm {:.2} top {:.1}",
         mrz.as_ref().map(|m| (&m.raw_lines, m.checks.count())),
@@ -525,17 +542,22 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
         geo.map.ppm,
         geo.mrz_top_mm
     );
-    ctx.lap("mrz_read", t);
     if ctx.late() {
         ctx.reason("timeout");
         return Outcome::default();
     }
-
-    // Page OCR (VIZ only: lines above the MRZ).
-    let t = Instant::now();
-    let mrz_top_px = (geo.mrz_top_mm + pad) * p;
-    let lines = page_ocr(ctx, eng, &page, mrz_top_px - p);
-    ctx.lap("ocr", t);
+    let lines = match side {
+        Some((l, ms)) => {
+            ctx.timings.insert("ocr".into(), ms);
+            l
+        }
+        None => {
+            let t = Instant::now();
+            let l = page_ocr(ctx, eng, &page, mrz_top_px - p);
+            ctx.lap("ocr", t);
+            l
+        }
+    };
 
     if let Some(m) = &mut mrz {
         // Pick line 1 separately: plausible first (a name in it), then lowest filler noise
@@ -714,6 +736,10 @@ fn locate(
     // at working widths 1000 / 1600 / 700.
     for ww in [1000u32, 1600, 700] {
         if let Some(b) = pair(ctx, work, crate::morph::lines(work, ww)).filter(ok) {
+            trace!(
+                "diag locate morph{ww} l1 ({:.0},{:.0}) w {:.0} h {:.0} | l2 ({:.0},{:.0}) w {:.0} h {:.0} | work {}x{}",
+                b.l1.cx, b.l1.cy, b.l1.w, b.l1.h, b.l2.cx, b.l2.cy, b.l2.w, b.l2.h, work.width(), work.height()
+            );
             return Some(b);
         }
         if ctx.late() || Instant::now() > until {
@@ -961,6 +987,12 @@ fn mrz_geometry(ctx: &Ctx, native: &RgbImage, band: &Band, f: f32) -> Option<Mrz
     };
     let mrz_top_mm = mrz_bottom_y_mm - (ink_bottom - ink_top) as f32 / ppm_c;
     let ink = (rows[..split].iter().sum(), rows[split..].iter().sum());
+    trace!(
+        "diag geo spacing/h {:.2} h {} split {split} ink_top {ink_top} ink_bottom {ink_bottom} ink {:?}",
+        spacing / ((band.l1.h + band.l2.h) / 2.0 * f),
+        h,
+        ink
+    );
     Some(MrzGeo {
         ink,
         crop,
@@ -1254,12 +1286,35 @@ fn read_assembled(eng: &mut Engine, img: &RgbImage, geo: &MrzGeo) -> Option<[Str
     Some([rows[0].iter().collect(), rows[1].iter().collect()])
 }
 
-fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec<String>) {
+/// Read-budget extension (ms) for one more variant when only line 1 is unreadable.
+const LINE1_RESCUE_MS: u64 = 900;
+
+fn read_mrz(
+    eng: &mut Engine,
+    geo: &MrzGeo,
+    until: Instant,
+    hard_until: Instant,
+) -> (Option<Mrz>, Vec<String>) {
     let crop = &geo.crop;
     let (w, h) = (crop.width(), crop.height());
     let mut best: Option<Mrz> = None;
     let mut line1s = Vec::new();
     for variant in ["raw", "clahe", "sharp"] {
+        // Line 1 rescue: line 2 is verified (4/4) but no read of line 1 is a plausible
+        // name line (whole-row reads collapse it on some soft frames); the next variant
+        // gets a short extension, as the names (and so the middle name) hang on line 1.
+        let need_l1 = best.as_ref().is_some_and(|x| {
+            x.checks.all() && !line1s.iter().any(|l: &String| mrz::line1_plausible(l))
+        });
+        // The extension never passes the request deadline: a later read is discarded
+        // as a timeout anyway.
+        let until = if need_l1 {
+            (until + std::time::Duration::from_millis(LINE1_RESCUE_MS))
+                .min(hard_until)
+                .max(until)
+        } else {
+            until
+        };
         // Budget: the first variant always runs; later ones only while time is left.
         if best.is_some() && Instant::now() > until {
             break;
