@@ -111,6 +111,9 @@ export const scanovateEnglish = {
     scanovateConfirmDocument: "ID",
     scanovateConfirmSubmit: "Confirm and enroll",
     scanovateConfirmRetry: "Scan my ID again",
+    scanovateConfirmNone: "None printed",
+    scanovateConfirmReviewHint: "Check this one carefully",
+    scanovateConfirmReviewed: "I checked the highlighted details and they are correct.",
     scanovateStartOver: "Start over",
     scanovateLivenessError:
         "We could not confirm that it was you in front of the camera. Please try again.",
@@ -229,6 +232,9 @@ export const scanovateSpanish: Record<keyof typeof scanovateEnglish, string> = {
     scanovateConfirmDocument: "Documento",
     scanovateConfirmSubmit: "Confirmar e inscribirme",
     scanovateConfirmRetry: "Volver a escanear mi documento",
+    scanovateConfirmNone: "No figura",
+    scanovateConfirmReviewHint: "Revise este dato con atención",
+    scanovateConfirmReviewed: "He revisado los datos resaltados y son correctos.",
     scanovateStartOver: "Volver a empezar",
     scanovateLivenessError:
         "No pudimos confirmar que era usted quien estaba frente a la cámara. Vuelva a intentarlo.",
