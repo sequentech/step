@@ -215,6 +215,19 @@ pub fn line1_noise(l1: &str) -> usize {
         i = j;
     }
     let digits = name.iter().filter(|c| c.is_ascii_digit()).count();
+    // Header: 'P', a type character, a 3-letter state starting with a letter.
+    let head: Vec<char> = s.chars().take(5).collect();
+    let mut header = 0;
+    if head.first() != Some(&'P') {
+        header += 5;
+    }
+    if !head.get(2).is_some_and(char::is_ascii_uppercase) {
+        header += 5;
+    }
+    if head.iter().skip(2).any(char::is_ascii_digit) {
+        header += 2;
+    }
+    let runs = runs + header;
     let ns: String = name.iter().collect();
     let Some(k) = ns.find("<<") else {
         return runs + digits + ns.len();
@@ -298,6 +311,8 @@ mod tests {
         assert!(line1_noise("P<PHLDELA<CRUZ<<JUAN<<<<<<<<<<<<<<<<<<<<<<<<") == 0);
         assert!(line1_noise("P<PHLDELA<CRU2<<JUAN<<<<<<<<<<<<<<<<<<<<<<<<") >= 1);
         assert!(line1_noise("P<PHLDELA<CRUZ<<JUANKKK<<<<<<<<<<<<<<<<<<<<<") >= 3);
+        // dropped letters shift the header
+        assert!(line1_noise("<HDA<R<<N<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<") >= 5);
     }
 
     #[test]

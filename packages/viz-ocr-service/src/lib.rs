@@ -15,6 +15,7 @@ pub mod imgops;
 pub mod mrz;
 pub mod ocr;
 pub mod pipeline;
+pub mod reread;
 pub mod server;
 pub mod text;
 pub mod tier;

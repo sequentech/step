@@ -170,10 +170,15 @@ impl Engine {
             let (x0, y0) = (bx.max(0.0) as usize, by.max(0.0) as usize);
             let (x1, y1) = (((bx + bw) as usize).min(pw - 1), ((by + bh) as usize).min(ph - 1));
             let (mut s, mut n) = (0f32, 0f32);
+            let (ca, sa) = (b.angle.to_radians().cos(), b.angle.to_radians().sin());
             for yy in y0..=y1 {
                 for xx in x0..=x1 {
-                    s += prob[yy * pw + xx];
-                    n += 1.0;
+                    // inside the rotated rectangle only
+                    let (dx, dy) = (xx as f32 + 0.5 - b.cx, yy as f32 + 0.5 - b.cy);
+                    if (dx * ca + dy * sa).abs() <= b.w / 2.0 && (-dx * sa + dy * ca).abs() <= b.h / 2.0 {
+                        s += prob[yy * pw + xx];
+                        n += 1.0;
+                    }
                 }
             }
             b.score = if n > 0.0 { s / n } else { 0.0 };
