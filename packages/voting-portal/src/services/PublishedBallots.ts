@@ -61,6 +61,53 @@ export class PublicationDownloadError extends Error {
     }
 }
 
+/**
+ * Abort one publication object download after this long. Android may send a
+ * request over mobile data when the Wi-Fi network has no internet; without a
+ * deadline that request never settles and the voter sees an endless spinner.
+ */
+export const PUBLICATION_FETCH_TIMEOUT_MS = 15_000
+
+// Network failures, timeouts and server errors are worth one automatic retry.
+// Authorization failures (401/403) go through signed URL renewal instead.
+const isRetryable = (error: unknown) =>
+    error instanceof PublicationDownloadError && (error.status === 0 || error.status >= 500)
+
+async function downloadPublicationJson<T>(url: string): Promise<T> {
+    const controller = typeof AbortController === "function" ? new AbortController() : undefined
+    const timer = setTimeout(() => controller?.abort(), PUBLICATION_FETCH_TIMEOUT_MS)
+    try {
+        // Race the deadline as well, in case a fetch implementation ignores abort.
+        const deadline = new Promise<never>((_, reject) => {
+            controller?.signal.addEventListener("abort", () =>
+                reject(new PublicationDownloadError(0))
+            )
+        })
+        let response: Response
+        try {
+            response = await Promise.race([
+                fetch(url, {
+                    credentials: "omit",
+                    referrerPolicy: "no-referrer",
+                    signal: controller?.signal,
+                }),
+                deadline,
+            ])
+        } catch {
+            throw new PublicationDownloadError(0)
+        }
+        if (!response.ok) throw new PublicationDownloadError(response.status)
+        try {
+            return (await Promise.race([response.json(), deadline])) as T
+        } catch {
+            // A timeout while reading the body is a network failure; bad JSON is not.
+            throw new PublicationDownloadError(controller?.signal.aborted ? 0 : response.status)
+        }
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
 // Weak client ownership partitions bytes and in-flight requests across authenticated sessions.
 const downloads = new WeakMap<ApolloClient, Map<string, Promise<unknown>>>()
 export function fetchPublicationJson<T>(client: ApolloClient, url: string): Promise<T> {
@@ -72,22 +119,25 @@ export function fetchPublicationJson<T>(client: ApolloClient, url: string): Prom
     const existing = cache.get(url)
     if (existing) return existing as Promise<T>
     const request = (async () => {
-        let response: Response
         try {
-            response = await fetch(url, {credentials: "omit", referrerPolicy: "no-referrer"})
-        } catch {
-            throw new PublicationDownloadError(0)
-        }
-        if (!response.ok) throw new PublicationDownloadError(response.status)
-        try {
-            return (await response.json()) as T
-        } catch {
-            throw new PublicationDownloadError(response.status)
+            return await downloadPublicationJson<T>(url)
+        } catch (error) {
+            if (!isRetryable(error)) throw error
+            return await downloadPublicationJson<T>(url)
         }
     })()
     cache.set(url, request)
-    void request.catch(() => cache?.delete(url))
+    // A rejected or aborted download must never stay cached: the next call
+    // (for example a "Try again" tap) has to issue a new request.
+    void request.catch(() => {
+        if (cache?.get(url) === request) cache.delete(url)
+    })
     return request
+}
+
+/** Drop cached publication downloads for a client so a retry refetches them. */
+export function clearPublicationDownloads(client: ApolloClient) {
+    downloads.delete(client)
 }
 
 export async function mapPublicationFiles<T>(

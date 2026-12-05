@@ -3,7 +3,8 @@
 
 import React, {useContext, useEffect, useState} from "react"
 import {Outlet, useParams, useNavigate, useLocation} from "react-router-dom"
-import {CircularProgress} from "@mui/material"
+import {Alert, Button, CircularProgress} from "@mui/material"
+import {useTranslation} from "react-i18next"
 import {useVoterContext} from "../hooks/useVoterContext"
 import {SettingsContext} from "../providers/SettingsContextProvider"
 import {store} from "../store/store"
@@ -17,6 +18,7 @@ export default function PublishedBallot() {
     const {tenantId, eventId, electionId} = useParams()
     const {globalSettings} = useContext(SettingsContext)
     const context = useVoterContext(electionId)
+    const {t} = useTranslation()
     const dispatch = useAppDispatch()
     const navigate = useNavigate()
     const {search} = useLocation()
@@ -61,7 +63,27 @@ export default function PublishedBallot() {
                 styleId: incoming.id,
             })
     }, [context.data, dispatch, navigate, tenantId, eventId, electionId, search])
-    if (context.error) throw context.error
+    if (context.error) {
+        // Publication downloads time out instead of hanging; let the voter
+        // retry in place rather than reloading the page.
+        return (
+            <Alert
+                className="published-ballot-load-error"
+                severity="error"
+                action={
+                    <Button
+                        className="published-ballot-retry"
+                        disabled={context.loading}
+                        onClick={() => void context.retry()}
+                    >
+                        {t("startup.retry")}
+                    </Button>
+                }
+            >
+                {t("reviewScreen.error.UNABLE_TO_FETCH_DATA")}
+            </Alert>
+        )
+    }
     const incomingStyleId = context.data?.sequent_backend_ballot_style[0]?.id
     // ApolloWrapper remounts children when the voter's authorization scope
     // changes. Within that scope, retain the current screen while refreshing
