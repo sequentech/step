@@ -93,6 +93,13 @@ class Person:
     date_of_birth: str = "900115"  # YYMMDD
     sex: str = "M"
     expiry: str = "320620"
+    issuing: str = "PHL"
+    nationality: str = "PHL"
+    nationality_word: str = "FILIPINO"
+    # "ph": normal PH page; "ph_empty_middle": label but blank value;
+    # "ph_no_middle_row": no middle row, nationality right under the given names;
+    # "esp": Spanish-style page (no middle-name field at all).
+    variant: str = "ph"
     extra: dict = field(default_factory=dict)
 
 
@@ -155,7 +162,24 @@ def render_page(person: Person, px_per_mm: float = 12.0, seed: int = 0) -> tuple
     d.rectangle([mm(9), mm(34), mm(29), mm(50)], fill=(170, 170, 178))
 
     x0, x1, x2 = 38, 64, 86
-    rows = [
+    if person.variant == "esp":
+        rows = [
+            (12.0, [(x0, "Tipo / Type", "P"), (x1, "Código / Code", person.issuing),
+                    (x2, "Pasaporte N.º / Passport No.", person.document_number)]),
+            (19.5, [(x0, "Apellidos / Surname", person.surname)]),
+            (27.0, [(x0, "Nombre / Name", person.given_names)]),
+            (34.5, [(x0, "Nacionalidad / Nationality", person.nationality_word)]),
+            (42.0, [(x0, "Fecha de nacimiento / Date of birth", _viz_date(person.date_of_birth)),
+                    (x2, "Sexo / Sex", person.sex)]),
+            (49.5, [(x0, "Lugar de nacimiento / Place of birth", "MADRID")]),
+            (57.0, [(x0, "Fecha de expedición / Date of issue", "21 06 2022"),
+                    (x2, "Fecha de caducidad / Date of expiry", _viz_date(person.expiry))]),
+            (64.5, [(x0, "Autoridad / Authority", "DGP 28079L1")]),
+        ]
+        rows_ready = True
+    else:
+        rows_ready = False
+    rows = rows if rows_ready else [
         (12.0, [(x0, "Type / Uri", "P"), (x1, "Code / Kodigo", "PHL"),
                 (x2, "Passport No. / Pasaporte Blg.", person.document_number)]),
         (19.5, [(x0, LABELS["surname"], person.surname)]),
@@ -169,6 +193,12 @@ def render_page(person: Person, px_per_mm: float = 12.0, seed: int = 0) -> tuple
                 (x2, "Valid until / Bisa Hanggang", _viz_date(person.expiry))]),
         (64.5, [(x0, "Issuing Authority / Maykapangyarihang Nagkaloob", "DFA MANILA")]),
     ]
+    if person.variant == "ph_empty_middle":
+        rows[3] = (34.5, [(x0, LABELS["middle_name"], "")])
+    elif person.variant == "ph_no_middle_row":
+        rows[3] = (34.5, [(x0, "Nationality / Nasyonalidad", person.nationality_word)])
+        rows[4] = (42.0, [(x0, "Date of birth / Petsa ng Kapanganakan",
+                           _viz_date(person.date_of_birth))])
     boxes = {}
     for y, cells in rows:
         for x, label, value in cells:
@@ -180,8 +210,8 @@ def render_page(person: Person, px_per_mm: float = 12.0, seed: int = 0) -> tuple
     # MRZ with fixed pitch.
     mrz_names_sur = fold(person.surname)
     mrz_names_given = fold(person.given_names)
-    l1, l2 = build_td3(mrz_names_sur, mrz_names_given, person.document_number, "PHL",
-                       person.date_of_birth, person.sex, person.expiry)
+    l1, l2 = build_td3(mrz_names_sur, mrz_names_given, person.document_number, person.nationality,
+                       person.date_of_birth, person.sex, person.expiry, issuing=person.issuing)
     for line, top in ((l1, MRZ_L1_TOP_MM), (l2, MRZ_L2_TOP_MM)):
         for i, ch in enumerate(line):
             cx = mm(MRZ_LEFT_MM + (i + 0.5) * MRZ_PITCH_MM)
@@ -195,7 +225,8 @@ def render_page(person: Person, px_per_mm: float = 12.0, seed: int = 0) -> tuple
         "document_number": person.document_number,
         "date_of_birth": person.date_of_birth,
         "mrz": [l1, l2],
-        "middle_name_box": boxes[LABELS["middle_name"]],
+        "middle_name_box": boxes.get(LABELS["middle_name"]),
+        "variant": person.variant,
         "px_per_mm": px_per_mm,
     }
     return np.array(img)[..., ::-1].copy(), truth

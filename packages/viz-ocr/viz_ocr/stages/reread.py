@@ -85,6 +85,22 @@ def word_count(geo):
     return 1 + sum(g > 0.45 * geo["cap_h"] for g in gaps)
 
 
+def insert_spaces(text, geo):
+    """Insert spaces at wide letter gaps when letters map 1:1 onto the characters."""
+    ls = geo["letters"]
+    compact = text.replace(" ", "")
+    if len(ls) != len(compact):
+        return None
+    out = [compact[0]]
+    right = ls[0][0] + ls[0][2]
+    for k in range(1, len(ls)):
+        if ls[k][0] - right > 0.45 * geo["cap_h"]:
+            out.append(" ")
+        out.append(compact[k])
+        right = max(right, ls[k][0] + ls[k][2])
+    return "".join(out)
+
+
 def restore_enye(text, geo):
     """Put the tilde back on N only with positive visual evidence.
 
@@ -145,7 +161,7 @@ class Reread(Stage):
     def run(self, ctx):
         anchors = ctx.get("anchors") or {}
         mid = anchors.get("middle_name")
-        if not mid:
+        if not mid or (ctx.get("middle") or {}).get("present") is not True:
             ctx["middle_votes"] = []
             return ["no middle-name box to re-read"]
         crop, native_h = self.crop_native(ctx, mid["box"])
@@ -192,6 +208,14 @@ class Reread(Stage):
         # Printed form: prefer a reading that kept diacritics (e.g. Ñ), else the most confident.
         conf_of = {norm_name(v["text"]): v["conf"] for v in vs}
         printed = max(cands, key=lambda c: (fold(c) != c, conf_of.get(c, 0)))
+        if self.p("fix_spaces") and geo and nw != len(printed.split()):
+            fixed = insert_spaces(printed, geo)
+            ctx["middle_spacing_uncertain"] = True
+            if fixed and len(fixed.split()) == nw:
+                notes.append(f"spacing from geometry: {printed!r} -> {fixed!r} (caps tier at B)")
+                printed = fixed
+            else:
+                notes.append(f"spacing disagrees with geometry ({nw} words), caps tier at B")
         if self.p("restore_enye") and "Ñ" not in printed:
             printed, n_fix = restore_enye(printed, geo)
             if n_fix:
