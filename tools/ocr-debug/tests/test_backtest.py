@@ -74,20 +74,30 @@ def test_backtest_both_side_by_side(tmp_path):
 
     def rust(img, mrz):
         seen.append(mrz is not None)
-        return _res("B") if img == b"c1" else _res("A", middle_name=None, middle_name_present=False)
+        r = _res("B") if img == b"c1" else _res("A", middle_name=None, middle_name_present=False)
+        return dict(r, pipeline="rust 0.1", rust={}, reasons=["mid_low_conf", "DELA CRUZ free text"],
+                    timings_ms={"total": 812.4}, image={"w": 1, "h": 1, "cap_height_px": 31.6},
+                    calibration={"surname": {"distance": 0}, "given_names": {"distance": 2}})
 
     rep = backtest.run_backtest(caps, out, progress=lambda *_: None, pipeline="both",
                                 run_pipeline=lambda img, choice: _res("A"), run_rust=rust)
     assert all(seen)  # rust gets the Python MRZ as `expect`
     rows = {r["id"]: r for r in rep["rows"]}
-    assert rows["c1"]["pipes"]["rust"] == {"tier": "B", "middle_present": True,
-                                           "middle_match": True, "error": False}
+    assert rows["c1"]["pipes"]["rust"] == {
+        "tier": "B", "middle_present": True, "middle_match": True, "error": False,
+        "mrz_checks": [4, 4], "calib_exact": [1, 2], "ms_total": 812.4, "cap_height_px": 31.6,
+        "reasons": ["mid_low_conf", "DELA CRUZ free text"]}
+    assert rows["c1"]["pipes"]["viz_ocr"]["mrz_checks"] == [4, 4]
+    assert "reasons" not in rows["c1"]["pipes"]["viz_ocr"]
     assert rows["c2"]["pipes"]["viz_ocr"]["middle_match"] is False
     assert rows["c2"]["pipes"]["rust"]["middle_match"] is True
     md = backtest.summary_md(rep)
     assert "viz_ocr vs rust" in md and "rust: tiers A/B/C 1/1/0" in md
+    assert "| 1/2 | 812 | 32 |" in md
+    anon = backtest.anon_table(rep)
+    assert "mid_low_conf" in anon and "free text" not in anon and "T 1/2 32 812 mid_low_conf" in anon
     for v in TRUTH.values():
-        assert v not in md
+        assert v not in md and v not in anon
 
 
 def test_expect_from_mrz_only_verified():
