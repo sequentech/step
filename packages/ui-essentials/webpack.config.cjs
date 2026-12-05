@@ -37,19 +37,23 @@ module.exports = function (env, argv) {
                 },
             ],
         },
-        externals: {
-            "react": "react",
-            "react-dom": "react-dom",
-            "react-router": "react-router",
-            "@mui/material": "@mui/material",
-            "mui-image": "mui-image",
-            "@emotion/react": "@emotion/react",
-            "@emotion/styled": "@emotion/styled",
-            "react-i18next": "react-i18next",
-            "react-apexcharts": "react-apexcharts",
-            "@mui/x-data-grid": "@mui/x-data-grid",
-            "@sequentech/ui-core": "@sequentech/ui-core",
-        },
+        // MUI and emotion must stay external including their subpaths
+        // (e.g. "@mui/material/Dialog"): bundling a second MUI copy gives the
+        // page two ModalManagers whose FocusTraps fight (BUG-CODE-006).
+        externals: [
+            {
+                "react": "react",
+                "react-dom": "react-dom",
+                "react-router": "react-router",
+                "mui-image": "mui-image",
+                "react-i18next": "react-i18next",
+                "react-apexcharts": "react-apexcharts",
+                "@sequentech/ui-core": "@sequentech/ui-core",
+            },
+            /^@mui\/material(\/.*)?$/,
+            /^@mui\/x-data-grid(\/.*)?$/,
+            /^@emotion\/(react|styled)(\/.*)?$/,
+        ],
         resolve: {
             alias: {
                 "@root": path.resolve(__dirname, "src"),
