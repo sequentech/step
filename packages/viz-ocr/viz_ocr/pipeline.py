@@ -91,6 +91,8 @@ def run(image_bytes: bytes, config: dict | None = None, debug: bool = True) -> d
     fields = ctx.get("fields") or {k: dict(empty_field) for k in
                                    ("surname", "given_names", "middle_name", "date_of_birth",
                                     "document_number")}
+    if "present" not in fields["middle_name"]:
+        fields["middle_name"].update(value=None, present=None, source="uncertain", folded=None)
     return {
         "stages": stage_out,
         "mrz": mrz,

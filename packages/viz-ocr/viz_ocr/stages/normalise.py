@@ -37,10 +37,17 @@ class Normalise(Stage):
                 fields[k]["printed"] = norm_name(ln["text"])
         mr = ctx.get("middle_read")
         src = anchors.get("middle_source")
-        if mr:
-            fields["middle_name"] = f(mr["printed"], mr["conf"], f"viz_{src}+reread",
+        decision = ctx.get("middle") or {"present": None, "source": "uncertain", "why": ""}
+        if decision["present"] is True and mr:
+            fields["middle_name"] = f(mr["printed"], mr["conf"], f"viz_{src}+reread", present=True,
                                       folded=fold(mr["printed"]), agree=mr["agree"])
+        elif decision["present"] is False:
+            # Not applicable (non-PHL) or an empty field under the label: no middle name.
+            c = name_conf if decision["source"] == "not_applicable_non_PHL" else \
+                min(name_conf, 0.95)
+            fields["middle_name"] = f(None, c, decision["source"], present=False, folded=None)
         else:
-            fields["middle_name"] = f("", 0.0, "none", folded="")
+            fields["middle_name"] = f(None, 0.0, decision["source"] if decision["present"] is None
+                                      else "uncertain", present=None, folded=None)
         ctx["fields"] = fields
         return [f"{k}: {v['value']!r} ({v['conf']:.2f}, {v['source']})" for k, v in fields.items()]

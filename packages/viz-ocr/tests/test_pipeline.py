@@ -120,8 +120,9 @@ def test_pena_restored_enye_caps_tier_b(layout):
     mid = r["fields"]["middle_name"]
     assert mid["folded"] == "PENA"
     assert mid["value"] in ("PEÑA", "PENA")
-    if mid["value"] == "PEÑA":
-        assert r["tier"] != "A"  # restored, not emitted by the recogniser
+    restored = any("tilde mark found" in n for st in r["stages"] for n in st["notes"])
+    if restored:
+        assert r["tier"] != "A"  # restored by geometry, not emitted by the recogniser
 
 
 TOOL_DIR = os.environ.get("VIZ_OCR_TOOL_DIR") or os.path.join(
@@ -130,8 +131,10 @@ TOOL_DIR = os.environ.get("VIZ_OCR_TOOL_DIR") or os.path.join(
 
 @pytest.mark.skipif(not os.path.exists(os.path.join(TOOL_DIR, "synth.py")),
                     reason="tools/ocr-debug/synth.py not present on this branch")
-@pytest.mark.parametrize("middle,expect", [("SANTOS", "SANTOS"), ("PEÑA", "PEÑA")])
-def test_tool_synth_page(middle, expect):
+@pytest.mark.parametrize("kw,expect", [({"middle": "SANTOS"}, "SANTOS"), ({"middle": "PEÑA"}, "PEÑA"),
+                                       ({"middle": ""}, None), ({"country": "ESP"}, None)],
+                         ids=["santos", "pena", "empty", "esp"])
+def test_tool_synth_page(kw, expect):
     import importlib.util
     import io
     import sys
@@ -144,13 +147,69 @@ def test_tool_synth_page(middle, expect):
         spec.loader.exec_module(mod)
     finally:
         sys.path.pop(0)
-    img, _ = mod.render(middle=middle)
+    import inspect
+
+    if "country" in kw and "country" not in inspect.signature(mod.render).parameters:
+        pytest.skip("tool synth has no country option")
+    img, _ = mod.render(**kw)
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=92)
     r = viz_ocr.run(buf.getvalue(), debug=False)
     mid = r["fields"]["middle_name"]
     assert mid["value"] == expect, r["stages"]
-    if "Ñ" in expect:
-        assert r["tier"] != "A"
-    else:
+    if expect is None:
+        assert mid["present"] is False
+        assert mid["source"] == ("not_applicable_non_PHL" if "country" in kw else "label_empty")
         assert r["tier"] == "A"
+        return
+    restored = any("tilde mark found" in n for st in r["stages"] for n in st["notes"])
+    assert r["tier"] == ("B" if restored else "A")
+
+
+# --- issuing-state gate and PHL value guard ---
+
+def _mid(person, **kw):
+    img, truth = synth.make(person, **kw)
+    r = viz_ocr.run(img, debug=False)
+    return r, r["fields"]["middle_name"]
+
+
+def test_spanish_passport_not_applicable():
+    p = synth.Person("GARCIA LOPEZ", "MARIA", "", issuing="ESP", nationality="ESP",
+                     nationality_word="ESPAÑOLA", variant="esp")
+    r, mid = _mid(p)
+    assert r["mrz"]["issuing_state"] == "ESP"
+    assert mid["present"] is False and mid["value"] is None
+    assert mid["source"] == "not_applicable_non_PHL"
+    assert "ESPA" not in str(mid)
+    assert all(r["mrz"]["check_digits_ok"].values())
+
+
+def test_ph_empty_middle_field():
+    r, mid = _mid(synth.Person(variant="ph_empty_middle"))
+    assert mid["present"] is False and mid["value"] is None
+    assert mid["source"] == "label_empty"
+    assert r["tier"] == "A"
+
+
+@pytest.mark.parametrize("dist", [synth.Distort(), synth.Distort(rotation_deg=7, seed=3)],
+                         ids=["clean", "rot"])
+def test_ph_nationality_after_given_names_never_middle(dist):
+    r, mid = _mid(synth.Person(variant="ph_no_middle_row"), dist=dist)
+    assert mid["value"] in (None, "")
+    assert "FILIPINO" not in str(mid)
+    assert mid["present"] is not True
+    if mid["present"] is None:
+        assert r["tier"] == "C"
+
+
+def test_guard_rejects_known_field_values():
+    from viz_ocr.stages.anchor import Anchor
+
+    a = Anchor("anchor")
+    mrz = {"surname": "DELA CRUZ", "given_names": "JUAN", "nationality": "PHL",
+           "issuing_state": "PHL"}
+    for text in ("FILIPINO", "ESPAÑOLA", "SPANISH", "15 JAN 1990", "M", "F", "P1234567A",
+                 "DELA CRUZ", "JUAN", "Middle name / Panggitnang Apelyido"):
+        assert a._reject_reason({"text": text}, mrz, set()) is not None, text
+    assert a._reject_reason({"text": "SANTOS"}, mrz, set()) is None
