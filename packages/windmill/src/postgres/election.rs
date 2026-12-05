@@ -948,6 +948,44 @@ pub async fn get_elections_permission_labels(
         .collect()
 }
 
+/// Permission labels of the event's elections whose voter alias
+/// (`authorized-election-ids` value: `external_id`, or the id) is `alias`.
+/// Empty when no election of the event has that alias.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_election_permission_labels_by_alias(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    alias: &str,
+) -> Result<Vec<Option<String>>> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                SELECT permission_label
+                FROM sequent_backend.election
+                WHERE
+                    tenant_id = $1 AND
+                    election_event_id = $2 AND
+                    (external_id = $3 OR id::text = $3)
+            "#,
+        )
+        .await?;
+    let rows: Vec<Row> = hasura_transaction
+        .query(
+            &statement,
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &alias,
+            ],
+        )
+        .await
+        .map_err(|err| anyhow!("Error reading election permission labels by alias: {err}"))?;
+    rows.into_iter()
+        .map(|row| Ok(row.try_get("permission_label")?))
+        .collect()
+}
+
 pub struct CastVoteConfiguration {
     pub presentation: Option<Value>,
     pub status: Option<Value>,
