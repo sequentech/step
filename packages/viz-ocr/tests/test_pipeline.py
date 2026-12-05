@@ -213,3 +213,13 @@ def test_guard_rejects_known_field_values():
                  "DELA CRUZ", "JUAN", "Middle name / Panggitnang Apelyido"):
         assert a._reject_reason({"text": text}, mrz, set()) is not None, text
     assert a._reject_reason({"text": "SANTOS"}, mrz, set()) is None
+    # Under the label, nationality-like surnames are allowed (ESPAÑOL is a Filipino surname)
+    assert a._reject_reason({"text": "ESPAÑOL"}, mrz, set(), check_nationality=False) is None
+    assert a._reject_reason({"text": "15 JAN 1990"}, mrz, set(), check_nationality=False)
+
+
+def test_nationality_like_middle_name_under_label_accepted():
+    r, mid = _mid(synth.Person("DELA CRUZ", "JUAN", "ESPAÑOL"))
+    assert mid["present"] is True
+    assert mid["folded"] == "ESPANOL"
+    assert mid["value"] in ("ESPAÑOL", "ESPANOL")
