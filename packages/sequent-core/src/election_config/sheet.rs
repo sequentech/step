@@ -124,6 +124,31 @@ pub fn multi_value_columns(sheet_key: &str) -> &'static [&'static str] {
     }
 }
 
+/// Whether an `authorized-election-ids` value is a blank cell: no explicit
+/// restriction, so the voter's area decides (the rule step#4768 set).
+///
+/// Blank is an empty or whitespace-only string, or a non-empty list whose every
+/// member is one. The list form is how a blank cell arrives once a sheet is
+/// patched and re-imported (`"".split("||")` is `[""]`), and it carries no
+/// identifier at all. Null, an empty list and malformed members stay refused
+/// by [`voter_election_keys`]: they are not blank, and accepting them would
+/// widen a voter to area-based access by accident.
+#[cfg(any(
+    feature = "election_config_templates",
+    all(feature = "election_config_xlsx", feature = "election_config_archive")
+))]
+pub(crate) fn voter_restriction_is_blank(value: &Value) -> bool {
+    let blank_text =
+        |item: &Value| item.as_str().is_some_and(|text| text.trim().is_empty());
+    match value {
+        Value::String(_) => blank_text(value),
+        Value::Array(items) => {
+            !items.is_empty() && items.iter().all(blank_text)
+        }
+        _ => false,
+    }
+}
+
 /// Validate an explicit voter restriction without turning malformed input into
 /// the absent restriction that enables area-based authorization.
 #[cfg(any(
@@ -133,9 +158,24 @@ pub fn multi_value_columns(sheet_key: &str) -> &'static [&'static str] {
 pub(crate) fn voter_election_keys(
     value: &Value,
 ) -> Result<Vec<&str>, &'static str> {
+    if voter_restriction_is_blank(value) {
+        return Ok(Vec::new());
+    }
+    explicit_voter_election_keys(value)
+}
+
+/// The strict half of [`voter_election_keys`]: every member must be a
+/// nonempty identifier. Census text uses it directly, because there a cell of
+/// only separators (`||`) is malformed rather than blank.
+#[cfg(any(
+    feature = "election_config_templates",
+    all(feature = "election_config_xlsx", feature = "election_config_archive")
+))]
+fn explicit_voter_election_keys(
+    value: &Value,
+) -> Result<Vec<&str>, &'static str> {
     const INVALID: &str = "an explicit voter restriction needs nonempty election identifiers; null, empty lists and malformed members are not blank restrictions";
     let items = match value {
-        Value::String(text) if text.trim().is_empty() => return Ok(Vec::new()),
         Value::String(_) => std::slice::from_ref(value),
         Value::Array(items) if !items.is_empty() => items.as_slice(),
         _ => return Err(INVALID),
@@ -171,10 +211,8 @@ pub(crate) fn voter_restriction_text(
             .map(super::paths::coerce_scalar)
             .collect(),
     );
-    Ok(
-        voter_election_keys(&members)?
-            .join(super::paths::MULTI_VALUE_SEPARATOR),
-    )
+    Ok(explicit_voter_election_keys(&members)?
+        .join(super::paths::MULTI_VALUE_SEPARATOR))
 }
 
 /// `"Admin Users"` -> `"adminusers"`.
@@ -753,6 +791,72 @@ impl Workbook {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// meta#15701: a blank `authorized-election-ids` cell is no restriction
+    /// however it arrives; a malformed non-empty value is still refused.
+    #[cfg(any(
+        feature = "election_config_templates",
+        all(
+            feature = "election_config_xlsx",
+            feature = "election_config_archive"
+        )
+    ))]
+    #[test]
+    fn a_blank_voter_restriction_is_no_restriction_but_malformed_is_refused() {
+        for blank in [
+            json!(""),
+            json!("   "),
+            json!("\t \u{a0}"),
+            json!([""]),
+            json!(["  "]),
+            json!(["", " \t"]),
+        ] {
+            assert!(voter_restriction_is_blank(&blank), "{blank}");
+            assert_eq!(
+                voter_election_keys(&blank),
+                Ok(Vec::new()),
+                "blank {blank} must mean no restriction"
+            );
+        }
+        for malformed in [
+            Value::Null,
+            json!([]),
+            json!([null]),
+            json!(["e1", ""]),
+            json!(["e1", null]),
+            json!(["a|b"]),
+            json!("a|b"),
+            json!([7]),
+            json!(7),
+            json!(false),
+            json!({}),
+        ] {
+            assert!(!voter_restriction_is_blank(&malformed), "{malformed}");
+            assert!(
+                voter_election_keys(&malformed).is_err(),
+                "malformed {malformed} must stay refused"
+            );
+        }
+        assert_eq!(
+            voter_election_keys(&json!([" e1 ", "e2"])),
+            Ok(vec!["e1", "e2"])
+        );
+        assert_eq!(voter_election_keys(&json!("e1")), Ok(vec!["e1"]));
+    }
+
+    /// Census text: a blank cell is no restriction, but a cell of only
+    /// separators is malformed, not blank.
+    #[cfg(feature = "election_config_templates")]
+    #[test]
+    fn census_restriction_text_blank_is_none_but_separators_are_refused() {
+        for blank in ["", "   ", "\t"] {
+            assert_eq!(voter_restriction_text(blank), Ok(String::new()));
+        }
+        for malformed in ["||", "|", "e1|", "null", "[]"] {
+            assert!(voter_restriction_text(malformed).is_err(), "{malformed}");
+        }
+        assert_eq!(voter_restriction_text("e1|e2"), Ok("e1||e2".to_string()));
+    }
 
     fn text(value: &str) -> Cell {
         Cell::text(value)
