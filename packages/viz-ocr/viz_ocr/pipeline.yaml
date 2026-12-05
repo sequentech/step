@@ -30,7 +30,9 @@ stages:
     params: {min_score: 60, column_tol_mm: 5.0, max_gap_mm: 12.0}
   - id: reread
     class: Reread
-    params: {pad_mm: 1.0, min_height_px: 48, use_tesseract: true, include_page_read: true}
+    params: {pad_mm: 1.0, min_height_px: 48, use_tesseract: true, include_page_read: true,
+             restore_enye: true, fix_spaces: true, glare_v_min: 252, glare_s_max: 20,
+             glare_max_share: 0.10, glare_extend: 0.6}
   - id: normalise
     class: Normalise
     params: {}

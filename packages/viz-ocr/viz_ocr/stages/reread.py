@@ -30,9 +30,85 @@ def tesseract_read(img: np.ndarray, timeout: float = 10.0) -> tuple[str, float] 
     return r.stdout.decode("utf-8", "replace").strip(), 0.7  # no per-line conf; fixed weight
 
 
+def _binarize(crop):
+    g = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    _, th = cv2.threshold(g, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+    return th
+
+
+def _letter_geometry(th):
+    """Connected components split into letters and above-cap marks (diacritics)."""
+    n, lab, st, _ = cv2.connectedComponentsWithStats(th, 8)
+    comps = [st[i] for i in range(1, n) if st[i][4] >= 6]
+    if not comps:
+        return None
+    hmax = max(c[3] for c in comps)
+    big = [c for c in comps if c[3] > 0.5 * hmax]
+    cap_h = float(np.median([c[3] for c in big]))
+    cap_top = float(np.median([c[1] for c in big]))
+    letters = sorted([c for c in comps if c[3] > 0.6 * cap_h and c[1] + c[3] > cap_top + 0.5 * cap_h],
+                     key=lambda c: c[0])
+    marks = [c for c in comps if c[1] + c[3] <= cap_top + 0.15 * cap_h and c[3] < 0.5 * cap_h
+             and c[2] >= 0.25 * cap_h]
+    # A mark merged into its letter (blur): letter much taller than the cap height, top above it.
+    merged = [c for c in letters if c[1] < cap_top - 0.15 * cap_h and c[3] > 1.12 * cap_h]
+    return {"cap_h": cap_h, "cap_top": cap_top, "letters": letters,
+            "marks": [(c[0] + c[2] / 2) for c in marks + merged]}
+
+
+def word_count(geo):
+    """Words = 1 + gaps between letter components wider than ~0.45 cap height."""
+    ls = geo["letters"]
+    if not ls:
+        return 0
+    gaps, right = [], ls[0][0] + ls[0][2]
+    for c in ls[1:]:
+        gaps.append(c[0] - right)
+        right = max(right, c[0] + c[2])
+    return 1 + sum(g > 0.45 * geo["cap_h"] for g in gaps)
+
+
+def restore_enye(text, geo):
+    """Put the tilde back: OCR models without Ñ in their charset read it as N."""
+    if not geo or not geo["marks"] or "N" not in text:
+        return text, 0
+    compact = [i for i, c in enumerate(text) if c != " "]
+    letters = geo["letters"]
+    out = list(text)
+    fixed = 0
+    for mx in geo["marks"]:
+        idx = None
+        if len(letters) == len(compact):
+            for k, c in enumerate(letters):
+                if c[0] - 0.1 * c[2] <= mx <= c[0] + 1.1 * c[2]:
+                    idx = compact[k]
+                    break
+        elif letters:
+            x0, x1 = letters[0][0], letters[-1][0] + letters[-1][2]
+            k = int(np.clip((mx - x0) / max(1, x1 - x0) * len(compact), 0, len(compact) - 1))
+            near = [compact[j] for j in range(max(0, k - 1), min(len(compact), k + 2))
+                    if text[compact[j]] == "N"]
+            idx = near[0] if near else None
+        if idx is not None and out[idx] == "N":
+            out[idx] = "Ñ"
+            fixed += 1
+    return "".join(out), fixed
+
+
 class Reread(Stage):
     defaults = {"pad_mm": 1.0, "min_height_px": 48, "use_tesseract": True,
-                "include_page_read": True}
+                "include_page_read": True, "restore_enye": True, "fix_spaces": True,
+                "glare_v_min": 252, "glare_s_max": 20, "glare_max_share": 0.10,
+                "glare_extend": 0.6}
+
+    def glare_near(self, ctx, box):
+        """Glare share over the box extended to the right (where a cut-off tail would be)."""
+        x, y, w, h = box
+        ext = (x, y - 0.2 * h, w * (1 + self.p("glare_extend")), h * 1.4)
+        crop, _ = self.crop_native(ctx, ext)
+        hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+        m = (hsv[..., 2] >= self.p("glare_v_min")) & (hsv[..., 1] <= self.p("glare_s_max"))
+        return float(m.mean())
 
     def crop_native(self, ctx, box):
         x, y, w, h = box
@@ -76,7 +152,7 @@ class Reread(Stage):
         # Vote on the folded form; weight = confidence.
         groups = defaultdict(list)
         for v in votes:
-            key = fold(norm_name(v["text"]))
+            key = fold(norm_name(v["text"])).replace(" ", "")
             if key:
                 groups[key].append(v)
         total = sum(v["conf"] for v in votes) or 1.0
@@ -86,9 +162,31 @@ class Reread(Stage):
             ctx.reasons.append("reread: no readable text in middle-name box")
             return [f"{v['engine']}: {v['text']!r} {v['conf']:.3f}" for v in votes]
         key, vs = winner
+        notes = [f"{v['engine']}: {v['text']!r} {v['conf']:.3f}" for v in votes]
+        th = _binarize(crop)
+        geo = _letter_geometry(th)
+        # Word spacing from geometry: pick the group variant whose word count matches.
+        cands = [norm_name(v["text"]) for v in vs]
+        if self.p("fix_spaces") and geo:
+            nw = word_count(geo)
+            match = [c for c in cands if len(c.split()) == nw]
+            notes.append(f"geometry: {nw} word(s)")
+            if match:
+                cands = match
         # Printed form: prefer a reading that kept diacritics (e.g. Ñ), else the most confident.
-        printed = max(vs, key=lambda v: (norm_name(v["text"]) != key, v["conf"]))
+        conf_of = {norm_name(v["text"]): v["conf"] for v in vs}
+        printed = max(cands, key=lambda c: (fold(c) != c, conf_of.get(c, 0)))
+        if self.p("restore_enye") and "Ñ" not in printed:
+            printed, n_fix = restore_enye(printed, geo)
+            if n_fix:
+                notes.append(f"tilde mark found: restored {n_fix} Ñ")
         conf = sum(v["conf"] for v in vs) / total * max(v["conf"] for v in vs)
-        ctx["middle_read"] = {"printed": norm_name(printed["text"]), "folded": key,
+        glare = self.glare_near(ctx, mid["box"])
+        notes.append(f"glare near field {glare:.1%}")
+        if glare > self.p("glare_max_share"):
+            ctx.reasons.append(f"reread: glare over/next to the middle-name field ({glare:.1%})")
+            ctx["middle_glare"] = True
+        ctx["middle_read"] = {"printed": printed, "folded": fold(printed).replace(" ", ""),
                               "conf": float(conf), "agree": f"{len(vs)}/{len(votes)}"}
-        return [f"{v['engine']}: {v['text']!r} {v['conf']:.3f}" for v in votes] +             [f"vote: {key} ({len(vs)}/{len(votes)}), conf {conf:.3f}"]
+        notes.append(f"vote: {printed} ({len(vs)}/{len(votes)}), conf {conf:.3f}")
+        return notes

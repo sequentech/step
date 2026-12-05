@@ -39,6 +39,11 @@ def is_value(text: str) -> bool:
     return bool(t) and not is_label(text) and sum(c.isalpha() for c in t) >= 2         and sum(c.isdigit() for c in t) == 0
 
 
+def _dist(ocr_text: str, mrz_name: str) -> int:
+    """Edit distance on folded letters; spaces ignored (word gaps are checked by geometry)."""
+    return Levenshtein.distance(fold(norm_name(ocr_text)).replace(" ", ""), mrz_name.replace(" ", ""))
+
+
 class Anchor(Stage):
     defaults = {"min_score": 60, "column_tol_mm": 5.0, "max_gap_mm": 12.0}
 
@@ -77,9 +82,9 @@ class Anchor(Stage):
         giv, giv_sc = self._best(lines, giv_t) if giv_t else (None, 0)
         cal = {"surname_distance": None, "given_names_distance": None}
         if sur:
-            cal["surname_distance"] = Levenshtein.distance(fold(norm_name(sur["text"])), sur_t)
+            cal["surname_distance"] = _dist(sur["text"], sur_t)
         if giv:
-            cal["given_names_distance"] = Levenshtein.distance(fold(norm_name(giv["text"])), giv_t)
+            cal["given_names_distance"] = _dist(giv["text"], giv_t)
         ctx["calibration"] = cal
         notes.append(f"surname line: {sur and sur['text']!r} score {sur_sc:.0f}")
         notes.append(f"given names line: {giv and giv['text']!r} score {giv_sc:.0f}")

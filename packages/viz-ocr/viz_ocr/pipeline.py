@@ -43,6 +43,15 @@ def build(config: dict) -> list:
     return stages
 
 
+def _backend():
+    try:
+        from .ocr_engine import backend
+
+        return backend()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _public_line(ln: dict) -> dict:
     return {"text": ln["text"], "conf": round(ln["conf"], 4), "box": ln["box"]}
 
@@ -98,5 +107,6 @@ def run(image_bytes: bytes, config: dict | None = None, debug: bool = True) -> d
         "timings_ms": timings,
         "pipeline": {"version": __version__, "config_version": config.get("version"),
                      "config_sha256": config_sha256(config),
-                     "rectify_mode": ctx.get("rectify_mode")},
+                     "rectify_mode": ctx.get("rectify_mode"),
+                     "ocr_backend": _backend()},
     }
