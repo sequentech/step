@@ -1,0 +1,36 @@
+# Re-read on every request (hot reload). Passed as `config` to pipeline.run().
+# Default pipeline when the request does not choose one: auto | viz_ocr | inline
+pipeline: auto
+# Downscale so the longest side is at most this many pixels before OCR (0 = off).
+max_side: 2000
+# Minimum OCR line confidence kept in `lines`.
+min_conf: 0.3
+# Fuzzy match threshold (0..1) for locating the MRZ surname/given names in the VIZ.
+name_match_ratio: 0.75
+# Label lines, matched case-insensitively as substrings (normalized, no punctuation).
+labels:
+  - surname
+  - apelyido
+  - given names
+  - mga pangalan
+  - middle name
+  - panggitnang apelyido
+  - date of birth
+  - petsa ng kapanganakan
+  - passport no
+  - pasaporte
+  - nationality
+  - nasyonalidad
+  - sex
+  - kasarian
+  - place of birth
+  - lugar ng kapanganakan
+  - date of issue
+  - date of expiry
+  - authority
+  - type
+  - code
+# rapidocr options
+ocr:
+  text_score: 0.5
+  use_cls: true

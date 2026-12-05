@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>OCR capture</title>
+<style>
+  :root { --bg:#111; --fg:#eee; --mut:#aaa; --line:#333; --ok:#5cd17f; --bad:#ff8a80; --acc:#4da3ff; }
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 0; padding: 12px 16px; background: var(--bg); color: var(--fg); }
+  .tabs button, button, select, input[type=text] { font-size: 16px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: #222; color: var(--fg); }
+  .tabs button.on { background: var(--acc); color: #000; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+  #stage { position: relative; width: 100%; max-width: 900px; background: #000; border-radius: 8px; overflow: hidden; }
+  video { width: 100%; display: block; }
+  /* passport data page ~ 125 x 88 mm (ID-3) */
+  #guide { position: absolute; left: 7%; right: 7%; top: 50%; transform: translateY(-50%); aspect-ratio: 125 / 88;
+           max-height: 92%; margin: auto; border: 3px solid rgba(77,163,255,.9); border-radius: 10px; box-shadow: 0 0 0 9999px rgba(0,0,0,.35); pointer-events: none; }
+  #guide::after { content: "MRZ"; position: absolute; left: 4%; right: 4%; bottom: 4%; height: 20%; border: 2px dashed rgba(255,255,255,.6); color: rgba(255,255,255,.7); font-size: 12px; padding: 2px 6px; }
+  #shutter { width: 76px; height: 76px; border-radius: 50%; background: #fff; border: 6px solid #888; padding: 0; }
+  .mut { color: var(--mut); font-size: 13px; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #1b1b1b; padding: 8px; border-radius: 6px; }
+  #res img { max-width: 100%; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="row tabs">
+  <button id="tabCam" class="on">Camera (Scanovate-like)</button>
+  <button id="tabFile">File / native camera</button>
+</div>
+<div class="row"><input type="text" id="label" placeholder="Device label, e.g. Galaxy A54" style="flex:1;min-width:200px">
+  <select id="pipe"><option value="">pipeline: config default</option><option value="viz_ocr">viz_ocr</option><option value="inline">inline MVP</option></select></div>
+
+<div id="camMode">
+  <div class="row">
+    <button id="facing">Rear camera</button>
+    <label class="hidden" id="frontHiWrap"><input type="checkbox" id="frontHi" checked> front 1920×1080 + zoom 2</label>
+    <button id="start">Start camera</button>
+  </div>
+  <div id="stage"><video id="v" playsinline muted autoplay></video><div id="guide"></div></div>
+  <div class="row" style="justify-content:center"><button id="shutter" aria-label="Take photo"></button></div>
+  <div class="mut" id="camInfo"></div>
+</div>
+
+<div id="fileMode" class="hidden">
+  <p><input type="file" id="file" accept="image/*" capture="environment"></p>
+  <p class="mut">Opens the native camera at full resolution. Works over plain HTTP too.</p>
+</div>
+
+<div id="status" class="row"></div>
+<div id="res"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+try { $("label").value = localStorage.getItem("ocrDeviceLabel") || ""; } catch (e) {}
+$("label").onchange = () => { try { localStorage.setItem("ocrDeviceLabel", $("label").value); } catch (e) {} };
+
+let facing = "environment", stream = null, track = null, zoomed = false;
+$("tabCam").onclick = () => { $("tabCam").classList.add("on"); $("tabFile").classList.remove("on"); $("camMode").classList.remove("hidden"); $("fileMode").classList.add("hidden"); };
+$("tabFile").onclick = () => { $("tabFile").classList.add("on"); $("tabCam").classList.remove("on"); $("fileMode").classList.remove("hidden"); $("camMode").classList.add("hidden"); stop(); };
+$("facing").onclick = () => {
+  facing = facing === "environment" ? "user" : "environment";
+  $("facing").textContent = facing === "environment" ? "Rear camera" : "Front camera";
+  $("frontHiWrap").classList.toggle("hidden", facing !== "user");
+  if (stream) start();
+};
+$("frontHi").onchange = () => { if (stream) start(); };
+$("start").onclick = start;
+
+function stop() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; track = null; }
+
+function constraints() {
+  // Same as the Scanovate flow: rear/front, ideal 1280x720; front optionally 1920x1080 (camera.ts FRONT_SIZE).
+  const v = {facingMode: facing, width: {ideal: 1280}, height: {ideal: 720}};
+  if (facing === "user" && $("frontHi").checked) { v.width = {ideal: 1920}; v.height = {ideal: 1080}; v.facingMode = {ideal: "user"}; }
+  return {audio: false, video: v};
+}
+
+async function start() {
+  stop();
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    $("camInfo").innerHTML = '<span class=bad>Camera needs HTTPS (open the https:// URL) — or use the File tab.</span>';
+    return;
+  }
+  try {
+    const c = constraints();
+    stream = await navigator.mediaDevices.getUserMedia(c);
+    track = stream.getVideoTracks()[0];
+    zoomed = false;
+    if (facing === "user" && $("frontHi").checked) {
+      const caps = track.getCapabilities?.() || {};
+      if (caps.zoom && caps.zoom.max >= 1) {
+        const z = Math.min(Math.max(2, caps.zoom.min ?? 1), caps.zoom.max);
+        const cur = track.getSettings().zoom ?? caps.zoom.min ?? 1;
+        if (z > cur) { try { await track.applyConstraints({...track.getConstraints(), advanced: [{zoom: z}]}); zoomed = true; } catch (e) { console.warn(e); } }
+      }
+    }
+    $("v").srcObject = stream;
+    $("v").style.transform = facing === "user" ? "scaleX(-1)" : "";
+    await $("v").play().catch(() => {});
+    showCam();
+  } catch (e) {
+    $("camInfo").innerHTML = '<span class=bad>' + esc(e.name + ": " + e.message) + '</span>';
+  }
+}
+
+function camMeta() {
+  if (!track) return {};
+  return {constraints: constraints(), settings: track.getSettings?.() || {}, capabilities: track.getCapabilities?.() || {},
+          track_label: track.label, zoomed};
+}
+function showCam() {
+  const s = track.getSettings?.() || {};
+  $("camInfo").textContent = `${track.label} — ${s.width}×${s.height} ${s.facingMode || ""} zoom=${s.zoom ?? "-"} | video ${$("v").videoWidth}×${$("v").videoHeight}`;
+}
+
+function baseMeta(mode) {
+  return {mode, device_label: $("label").value, user_agent: navigator.userAgent,
+          screen: {w: screen.width, h: screen.height, dpr: devicePixelRatio, inner_w: innerWidth, inner_h: innerHeight,
+                   orientation: screen.orientation?.type},
+          secure_context: isSecureContext, client_time: new Date().toISOString()};
+}
+
+$("shutter").onclick = async () => {
+  if (!track) { await start(); return; }
+  const v = $("v");
+  const cv = document.createElement("canvas");
+  cv.width = v.videoWidth; cv.height = v.videoHeight;   // native video resolution
+  cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height);
+  const blob = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.92));
+  const meta = {...baseMeta("getUserMedia"), camera: camMeta(), frame: {w: cv.width, h: cv.height}};
+  upload(blob, "frame.jpg", meta);
+};
+
+$("file").onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  upload(f, f.name || "photo.jpg", {...baseMeta("file-input"), file: {name: f.name, type: f.type, size: f.size, lastModified: f.lastModified}});
+  e.target.value = "";
+};
+
+async function upload(blob, name, meta) {
+  $("status").innerHTML = "Uploading " + Math.round(blob.size / 1024) + " KB and running OCR…";
+  $("res").innerHTML = "";
+  const fd = new FormData();
+  fd.append("file", blob, name);
+  fd.append("meta", JSON.stringify(meta));
+  if ($("pipe").value) fd.append("pipeline", $("pipe").value);
+  const t0 = performance.now();
+  try {
+    const r = await fetch("/api/capture", {method: "POST", body: fd});
+    if (!r.ok) throw new Error(r.status + " " + await r.text());
+    const res = await r.json();
+    $("status").innerHTML = `Done in ${Math.round(performance.now() - t0)} ms — <a style="color:var(--acc)" href="/captures/${esc(res.id)}">full results</a>`;
+    render(res);
+  } catch (e) {
+    $("status").innerHTML = '<span class=bad>' + esc(e.message) + '</span>';
+  }
+}
+
+function render(res) {
+  const f = res.fields || {}, m = res.mrz;
+  const cds = m ? Object.entries(m.check_digits_ok).map(([k, v]) => `<span class="${v ? "ok" : "bad"}">${v ? "✓" : "✗"} ${esc(k)}</span>`).join(" &nbsp;") : '<span class=bad>no MRZ</span>';
+  const ov = (res.stages || []).flatMap(s => Object.entries(s.images || {})).find(([k]) => k === "overlay");
+  $("res").innerHTML = `
+    <h3>Tier: ${esc(res.tier)} <span class=mut>(${esc(res.pipeline)}, ${res.image?.w}×${res.image?.h}, ${esc(res._wall_ms)} ms)</span></h3>
+    ${res.error ? "<pre class=bad>" + esc(res.error) + "</pre>" : ""}
+    <p>Surname <b>${esc(f.surname)}</b><br>Given <b>${esc(f.given_names)}</b><br>Middle <b>${esc(f.middle_name)}</b><br>
+       DOB <b>${esc(f.date_of_birth)}</b> &nbsp; Doc <b>${esc(f.document_number)}</b></p>
+    <p>${cds}</p>
+    ${m ? "<pre>" + esc(m.line1) + "\n" + esc(m.line2) + "</pre>" : ""}
+    ${ov ? '<img src="data:image/png;base64,' + ov[1] + '">' : ""}
+    <pre>${(res.lines || []).map(l => esc(l.text) + "  (" + l.conf + ")").join("\n")}</pre>`;
+}
+</script>
+</body>
+</html>

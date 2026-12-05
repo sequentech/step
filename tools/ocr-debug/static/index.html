@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OCR debug</title>
+<style>
+  :root { --bg:#fafafa; --fg:#111; --mut:#666; --card:#fff; --line:#ddd; --ok:#0a7d32; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151515; --fg:#eee; --mut:#999; --card:#1f1f1f; --line:#333; --ok:#5cd17f; --bad:#ff8a80; } }
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 0; padding: 16px; background: var(--bg); color: var(--fg); }
+  .wrap { display: grid; grid-template-columns: minmax(280px, 420px) 1fr; gap: 24px; }
+  @media (max-width: 800px) { .wrap { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  #qr svg { width: 100%; height: auto; background: #fff; border-radius: 8px; }
+  code { word-break: break-all; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  td, th { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .mut { color: var(--mut); font-size: 13px; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<h1 style="margin-top:0">OCR debug tool</h1>
+<div class="wrap">
+  <div class="card">
+    <div id="qr">loading…</div>
+    <p><b>Scan with the phone:</b><br><code id="url"></code></p>
+    <p class="mut">Self-signed certificate: Chrome/Samsung Internet → <b>Advanced → Proceed to … (unsafe)</b>.
+      Safari (iPhone/iPad) → <b>Show Details → visit this website → Visit Website</b>.</p>
+    <p class="mut">No camera page? File-input fallback over plain HTTP: <code id="httpurl"></code></p>
+    <p class="mut" id="pipes"></p>
+    <p class="mut">Upload from this laptop: <input type="file" id="lap" accept="image/*"></p>
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">Recent captures</h2>
+    <table><thead><tr><th>Capture</th><th>Device</th><th>Tier</th><th>Fields</th><th>Check digits</th><th>ms</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="6" class="mut">none yet</td></tr></tbody></table>
+  </div>
+</div>
+<script>
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function info() {
+  const r = await (await fetch("/api/info")).json();
+  document.getElementById("qr").innerHTML = r.qr_svg;
+  document.getElementById("url").textContent = r.capture_url;
+  document.getElementById("httpurl").textContent = r.http_capture_url;
+  const p = r.pipelines;
+  document.getElementById("pipes").innerHTML = "Pipelines: inline MVP ✓, viz_ocr " +
+    (p.viz_ocr ? "✓ <code>" + esc(p.viz_ocr_file) + "</code>" : "✗ <code>" + esc(p.viz_ocr_error) + "</code>") +
+    (r.config_error ? "<br><span class=bad>config.yaml error: " + esc(r.config_error) + "</span>" : "");
+}
+let last = "";
+async function rows() {
+  const list = await (await fetch("/api/captures")).json();
+  const html = list.map(c => {
+    const cd = c.check_digits_ok;
+    const cds = cd ? Object.entries(cd).map(([k, v]) => `<span class="${v ? "ok" : "bad"}">${v ? "✓" : "✗"}${esc(k.replace("_", " "))}</span>`).join(" ") : "<span class=mut>no MRZ</span>";
+    const f = c.fields || {};
+    return `<tr><td><a href="/captures/${esc(c.id)}">${esc(c.id)}</a><div class=mut>${esc(c.pipeline)} ${c.image ? c.image.w + "×" + c.image.h : ""} ${esc(c.mode)}</div></td>
+      <td>${esc(c.device)}<div class=mut>${esc(c.ua)}</div></td><td class="${c.error ? "bad" : ""}">${esc(c.tier)}</td>
+      <td>${esc(f.surname)} / ${esc(f.given_names)} / <b>${esc(f.middle_name)}</b><div class=mut>${esc(f.document_number)} ${esc(f.date_of_birth)}</div></td>
+      <td>${cds}</td><td>${esc(c.ms)}</td></tr>`;
+  }).join("") || '<tr><td colspan="6" class="mut">none yet</td></tr>';
+  if (html !== last) { document.getElementById("rows").innerHTML = html; last = html; }
+}
+document.getElementById("lap").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const fd = new FormData(); fd.append("file", f);
+  fd.append("meta", JSON.stringify({mode: "laptop-upload", device_label: "laptop", user_agent: navigator.userAgent}));
+  const r = await (await fetch("/api/capture", {method: "POST", body: fd})).json();
+  location.href = "/captures/" + r.id;
+};
+info(); rows(); setInterval(rows, 3000);
+</script>
+</body>
+</html>

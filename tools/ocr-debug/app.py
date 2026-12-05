@@ -1,0 +1,326 @@
+"""OCR debug tool: phones capture a passport data page, the laptop shows the OCR pipeline.
+
+Run with ./run.sh (creates a venv). Serves HTTPS on 8443 (camera needs a secure
+context) and plain HTTP on 8080 (home page + file-input fallback).
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import datetime as dt
+import importlib
+import ipaddress
+import json
+import os
+import secrets
+import socket
+import sys
+import time
+import traceback
+from pathlib import Path
+
+import segno
+import uvicorn
+import yaml
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+
+import pipeline_mvp
+
+HERE = Path(__file__).resolve().parent
+DATA = Path(os.environ.get("OCR_DEBUG_DATA", HERE / "data"))
+CAPTURES = DATA / "captures"
+CERTS = DATA / "certs"
+STATIC = HERE / "static"
+CONFIG = HERE / "config.yaml"
+
+STATE = {"host_ip": "127.0.0.1", "https_port": 8443, "http_port": 8080}
+
+
+# ------------------------------------------------------------------ network / certs
+def detect_lan_ip() -> str:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))  # no packet is sent
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def ensure_cert(ip: str) -> tuple[Path, Path]:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    CERTS.mkdir(parents=True, exist_ok=True)
+    cert_p, key_p, ip_p = CERTS / "cert.pem", CERTS / "key.pem", CERTS / "ips.txt"
+    if cert_p.exists() and key_p.exists() and ip_p.exists() and ip_p.read_text().strip() == ip:
+        return cert_p, key_p
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"ocr-debug {ip}")])
+    sans = [x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+    if ip != "127.0.0.1":
+        sans.append(x509.IPAddress(ipaddress.ip_address(ip)))
+    now = dt.datetime.now(dt.timezone.utc)
+    cert = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(days=1)).not_valid_after(now + dt.timedelta(days=397))
+        .add_extension(x509.SubjectAlternativeName(sans), critical=False)
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    key_p.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                        serialization.NoEncryption()))
+    cert_p.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    ip_p.write_text(ip)
+    return cert_p, key_p
+
+
+# ------------------------------------------------------------------ config / pipelines
+def load_config() -> dict:
+    try:
+        return yaml.safe_load(CONFIG.read_text()) or {}
+    except Exception as e:  # keep serving with defaults if the YAML is mid-edit
+        return {"_config_error": str(e)}
+
+
+def _viz_ocr_paths() -> list[Path]:
+    paths = []
+    if os.environ.get("VIZ_OCR_PATH"):
+        paths.append(Path(os.environ["VIZ_OCR_PATH"]))
+    paths.append(HERE.parent.parent / "packages" / "viz-ocr")
+    out = []
+    for p in paths:
+        out += [p, p / "src"]
+    return out
+
+
+def load_viz_ocr(cfg: dict):
+    """Import viz_ocr fresh when config `reload_viz_ocr` is true (default), so edits apply without restart."""
+    for p in _viz_ocr_paths():
+        if p.is_dir() and str(p) not in sys.path:
+            sys.path.insert(0, str(p))
+    if cfg.get("reload_viz_ocr", True):
+        for m in [m for m in sys.modules if m == "viz_ocr" or m.startswith("viz_ocr.")]:
+            del sys.modules[m]
+    try:
+        mod = importlib.import_module("viz_ocr")
+        if not callable(getattr(mod, "run", None)):
+            return None, "viz_ocr has no run()"
+        return mod, None
+    except Exception as e:
+        return None, f"{type(e).__name__}: {e}"
+
+
+def available_pipelines() -> dict:
+    mod, err = load_viz_ocr(load_config())
+    return {"inline": True, "viz_ocr": mod is not None, "viz_ocr_error": err,
+            "viz_ocr_file": getattr(mod, "__file__", None)}
+
+
+def run_pipeline(image: bytes, choice: str | None) -> dict:
+    cfg = load_config()
+    choice = (choice or cfg.get("pipeline") or "auto").lower()
+    notes = []
+    t = time.perf_counter()
+    if choice in ("auto", "viz_ocr"):
+        mod, err = load_viz_ocr(cfg)
+        if mod is not None:
+            try:
+                res = mod.run(image, cfg)
+                res.setdefault("pipeline", "viz_ocr")
+                res["_wall_ms"] = round((time.perf_counter() - t) * 1000, 1)
+                res["_config"] = cfg
+                return res
+            except Exception:
+                tb = traceback.format_exc()
+                if choice == "viz_ocr":
+                    return {"pipeline": "viz_ocr", "error": tb, "stages": [], "lines": [], "mrz": None,
+                            "fields": {}, "tier": "error", "image": {}, "_config": cfg}
+                notes.append("viz_ocr raised, fell back to inline:\n" + tb)
+        elif choice == "viz_ocr":
+            return {"pipeline": "viz_ocr", "error": f"viz_ocr not importable: {err}", "stages": [], "lines": [],
+                    "mrz": None, "fields": {}, "tier": "error", "image": {}, "_config": cfg}
+        else:
+            notes.append(f"viz_ocr not importable ({err}); using inline MVP")
+    try:
+        res = pipeline_mvp.run(image, cfg)
+    except Exception:
+        res = {"pipeline": "inline-mvp", "error": traceback.format_exc(), "stages": [], "lines": [], "mrz": None,
+               "fields": {}, "tier": "error", "image": {}}
+    res["_wall_ms"] = round((time.perf_counter() - t) * 1000, 1)
+    res["_notes"] = notes
+    res["_config"] = cfg
+    return res
+
+
+# ------------------------------------------------------------------ storage
+def new_capture_dir() -> Path:
+    ts = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    d = CAPTURES / f"{ts}-{secrets.token_hex(3)}"
+    d.mkdir(parents=True)
+    return d
+
+
+def capture_dir(cid: str) -> Path:
+    d = (CAPTURES / cid).resolve()
+    if d.parent != CAPTURES.resolve() or not d.is_dir():
+        raise HTTPException(404, "no such capture")
+    return d
+
+
+def summary(d: Path) -> dict:
+    meta, res = {}, {}
+    try:
+        meta = json.loads((d / "meta.json").read_text())
+    except Exception:
+        pass
+    try:
+        res = json.loads((d / "result.json").read_text())
+    except Exception:
+        pass
+    mrz = res.get("mrz") or {}
+    return {
+        "id": d.name,
+        "device": meta.get("device_label") or "",
+        "mode": meta.get("mode"),
+        "ua": meta.get("user_agent", "")[:120],
+        "pipeline": res.get("pipeline"),
+        "tier": res.get("tier"),
+        "fields": res.get("fields") or {},
+        "check_digits_ok": mrz.get("check_digits_ok"),
+        "image": res.get("image"),
+        "ms": res.get("_wall_ms"),
+        "error": bool(res.get("error")),
+    }
+
+
+def store_and_run(image: bytes, meta: dict, pipeline: str | None) -> dict:
+    d = new_capture_dir()
+    (d / "input.jpg").write_bytes(image)
+    (d / "meta.json").write_text(json.dumps(meta, indent=2))
+    res = run_pipeline(image, pipeline)
+    res["id"] = d.name
+    (d / "result.json").write_text(json.dumps(res))
+    return res
+
+
+# ------------------------------------------------------------------ app
+app = FastAPI(title="OCR debug tool")
+
+
+def _page(name: str) -> HTMLResponse:
+    return HTMLResponse((STATIC / name).read_text(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/", response_class=HTMLResponse)
+def home():
+    return _page("index.html")
+
+
+@app.get("/capture", response_class=HTMLResponse)
+def capture_page():
+    return _page("capture.html")
+
+
+@app.get("/captures/{cid}", response_class=HTMLResponse)
+def result_page(cid: str):
+    capture_dir(cid)
+    return _page("result.html")
+
+
+@app.get("/api/info")
+def info():
+    ip, hp, sp = STATE["host_ip"], STATE["http_port"], STATE["https_port"]
+    url = f"https://{ip}:{sp}/capture"
+    qr = segno.make(url, error="m").svg_inline(scale=10, border=2)
+    return {"capture_url": url, "http_capture_url": f"http://{ip}:{hp}/capture", "home_https": f"https://{ip}:{sp}/",
+            "home_http": f"http://{ip}:{hp}/", "qr_svg": qr, "pipelines": available_pipelines(),
+            "config_error": load_config().get("_config_error")}
+
+
+@app.get("/api/captures")
+def list_captures(limit: int = 30):
+    if not CAPTURES.exists():
+        return []
+    ds = sorted((p for p in CAPTURES.iterdir() if p.is_dir()), reverse=True)[:limit]
+    return [summary(d) for d in ds]
+
+
+@app.get("/api/captures/{cid}")
+def get_capture(cid: str):
+    d = capture_dir(cid)
+    res = json.loads((d / "result.json").read_text()) if (d / "result.json").exists() else {}
+    meta = json.loads((d / "meta.json").read_text()) if (d / "meta.json").exists() else {}
+    return {"id": cid, "meta": meta, "result": res}
+
+
+@app.get("/captures/{cid}/input.jpg")
+def get_input(cid: str):
+    return FileResponse(capture_dir(cid) / "input.jpg", media_type="image/jpeg")
+
+
+@app.post("/api/captures/{cid}/rerun")
+def rerun(cid: str, pipeline: str | None = None):
+    d = capture_dir(cid)
+    res = run_pipeline((d / "input.jpg").read_bytes(), pipeline)
+    res["id"] = cid
+    res["_rerun_at"] = dt.datetime.now().isoformat(timespec="seconds")
+    (d / "result.json").write_text(json.dumps(res))
+    return JSONResponse(res)
+
+
+@app.post("/api/capture")
+async def api_capture(request: Request, file: UploadFile = File(...), meta: str = Form("{}"),
+                      pipeline: str | None = Form(None)):
+    image = await file.read()
+    if not image:
+        raise HTTPException(400, "empty file")
+    try:
+        m = json.loads(meta) if meta else {}
+    except json.JSONDecodeError:
+        m = {"raw_meta": meta}
+    m.setdefault("user_agent", request.headers.get("user-agent", ""))
+    m.update({"filename": file.filename, "content_type": file.content_type, "bytes": len(image),
+              "received_at": dt.datetime.now().isoformat(timespec="seconds"),
+              "client": request.client.host if request.client else None,
+              "scheme": request.url.scheme})
+    res = await asyncio.to_thread(store_and_run, image, m, pipeline)
+    return JSONResponse(res)
+
+
+# ------------------------------------------------------------------ main
+async def serve(args):
+    cert, key = ensure_cert(STATE["host_ip"])
+    servers = [
+        uvicorn.Server(uvicorn.Config(app, host=args.bind, port=args.https_port, ssl_certfile=str(cert),
+                                      ssl_keyfile=str(key), log_level="info")),
+    ]
+    if args.http_port:
+        servers.append(uvicorn.Server(uvicorn.Config(app, host=args.bind, port=args.http_port, log_level="info")))
+    await asyncio.gather(*(s.serve() for s in servers))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--host-ip", help="LAN IP put in the QR code and cert (default: auto-detect)")
+    ap.add_argument("--bind", default="0.0.0.0")
+    ap.add_argument("--https-port", type=int, default=8443)
+    ap.add_argument("--http-port", type=int, default=8080, help="0 disables plain HTTP")
+    args = ap.parse_args()
+    STATE.update(host_ip=args.host_ip or detect_lan_ip(), https_port=args.https_port, http_port=args.http_port)
+    CAPTURES.mkdir(parents=True, exist_ok=True)
+    ip = STATE["host_ip"]
+    print(f"\n  OCR debug tool\n  Laptop:  http://localhost:{args.http_port}/   or  https://localhost:{args.https_port}/"
+          f"\n  Phones:  https://{ip}:{args.https_port}/capture  (scan the QR on the home page)\n"
+          f"  viz_ocr: {available_pipelines()}\n", flush=True)
+    pipeline_mvp._engine()  # warm the OCR models
+    asyncio.run(serve(args))
+
+
+if __name__ == "__main__":
+    main()

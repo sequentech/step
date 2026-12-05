@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OCR result</title>
+<style>
+  :root { --bg:#fafafa; --fg:#111; --mut:#666; --card:#fff; --line:#ddd; --ok:#0a7d32; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151515; --fg:#eee; --mut:#999; --card:#1f1f1f; --line:#333; --ok:#5cd17f; --bad:#ff8a80; } }
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 0; padding: 16px; background: var(--bg); color: var(--fg); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; overflow-x: auto; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  td, th { border-bottom: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .mut { color: var(--mut); font-size: 13px; }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; margin: 0; }
+  img { max-width: 100%; border: 1px solid var(--line); }
+  button, select { font-size: 15px; padding: 6px 10px; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<p><a href="/">← home</a></p>
+<div class="card">
+  <h2 style="margin-top:0" id="title">…</h2>
+  <label>Pipeline <select id="pipe"><option value="">config default</option><option value="viz_ocr">viz_ocr</option><option value="inline">inline MVP</option></select></label>
+  <button id="rerun">Re-run with current config.yaml</button> <span id="rstat" class="mut"></span>
+</div>
+<div id="body"></div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const cid = location.pathname.split("/").pop();
+async function load() {
+  const d = await (await fetch("/api/captures/" + cid)).json();
+  render(d.result, d.meta);
+}
+$("rerun").onclick = async () => {
+  $("rstat").textContent = "running…";
+  const q = $("pipe").value ? "?pipeline=" + encodeURIComponent($("pipe").value) : "";
+  const r = await fetch(`/api/captures/${cid}/rerun${q}`, {method: "POST"});
+  $("rstat").textContent = r.ok ? "done " + new Date().toLocaleTimeString() : "error " + r.status;
+  load();
+};
+function kv(o) { return "<table>" + Object.entries(o || {}).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${typeof v === "object" && v !== null ? "<pre>" + esc(JSON.stringify(v, null, 1)) + "</pre>" : esc(v)}</td></tr>`).join("") + "</table>"; }
+function render(res, meta) {
+  $("title").innerHTML = `${esc(cid)} — tier <b>${esc(res.tier)}</b> <span class=mut>${esc(res.pipeline)} · ${res.image?.w}×${res.image?.h} · ${esc(res._wall_ms)} ms${res._rerun_at ? " · re-run " + esc(res._rerun_at) : ""}</span>`;
+  const m = res.mrz;
+  const mrzHtml = m ? `<pre>${esc(m.line1)}\n${esc(m.line2)}</pre>` + kv(Object.fromEntries(Object.entries(m).filter(([k]) => !["line1", "line2", "check_digits_ok"].includes(k)))) +
+      "<p>" + Object.entries(m.check_digits_ok || {}).map(([k, v]) => `<span class="${v ? "ok" : "bad"}">${v ? "✓" : "✗"} ${esc(k)}</span>`).join(" &nbsp; ") + "</p>" : "<p class=bad>No MRZ parsed</p>";
+  const stages = (res.stages || []).map(s => `<div class="card"><h3 style="margin-top:0">${esc(s.id)} <span class=mut>${esc(s.ms)} ms</span></h3>
+      <pre>${esc((Array.isArray(s.notes) ? s.notes : [s.notes]).filter(x => x != null).join("\n"))}</pre>
+      ${Object.entries(s.images || {}).map(([n, b]) => `<p class=mut>${esc(n)}</p><img src="data:image/png;base64,${b}">`).join("")}</div>`).join("");
+  $("body").innerHTML = `
+    ${res.error ? '<div class="card"><pre class=bad>' + esc(res.error) + "</pre></div>" : ""}
+    ${(res._notes || []).length ? '<div class="card"><pre class=mut>' + esc(res._notes.join("\n")) + "</pre></div>" : ""}
+    <div class="grid">
+      <div class="card"><h3 style="margin-top:0">Fields</h3>${kv(res.fields)}</div>
+      <div class="card"><h3 style="margin-top:0">MRZ</h3>${mrzHtml}</div>
+      <div class="card"><h3 style="margin-top:0">VIZ lines</h3><table><tr><th>text</th><th>conf</th><th>box</th></tr>
+        ${(res.lines || []).map(l => `<tr><td>${esc(l.text)}</td><td>${esc(l.conf)}</td><td class=mut>${esc(JSON.stringify(l.box))}</td></tr>`).join("")}</table></div>
+    </div>
+    <div class="card"><h3 style="margin-top:0">Input</h3><img src="/captures/${esc(cid)}/input.jpg" style="max-height:500px"></div>
+    ${stages}
+    <div class="grid">
+      <div class="card"><h3 style="margin-top:0">Device / capture metadata</h3>${kv(meta)}</div>
+      <div class="card"><h3 style="margin-top:0">Config used</h3><pre>${esc(JSON.stringify(res._config, null, 1))}</pre></div>
+    </div>`;
+}
+load();
+</script>
+</body>
+</html>

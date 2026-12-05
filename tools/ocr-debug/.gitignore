@@ -1,0 +1,6 @@
+data/
+.venv/
+__pycache__/
+*.jpg
+*.jpeg
+*.png
