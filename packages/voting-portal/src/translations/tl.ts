@@ -565,7 +565,7 @@ const tagalogTranslation: TranslationType = {
             },
             alerts: {
                 noElections:
-                    "Walang mga halalan na maaari mong botohan. Ito ay maaring dahil walang naka-ugnay na paligsahan sa lugar. Mangyaring subukan muli mamaya o makipag-ugnayan sa helpdesk para sa tulong.",
+                    "Wala pang halalan na maaari mong botohan. Wala pang nailathalang balota ang iyong mga halalan. Mangyaring subukan muli mamaya o makipag-ugnayan sa helpdesk para sa tulong.",
                 electionEventNotPublished:
                     "Ang kaganapan ng halalan ay hindi pa nailathala. Mangyaring subukan muli mamaya o makipag-ugnayan sa helpdesk para sa tulong.",
             },
