@@ -92,8 +92,9 @@ def is_phl(mrz: dict) -> bool | None:
         return None
     if st == "PHL":
         return True
-    # one OCR slip in the issuing state, nationality agrees
-    return bool(Levenshtein.distance(st, "PHL") <= 1 and nat == "PHL")
+    # one OCR slip in the issuing state and at most one in the nationality (e.g. PHI / 9HL):
+    # no other ISO 3166 code is that close to PHL in both fields
+    return bool(Levenshtein.distance(st, "PHL") <= 1 and Levenshtein.distance(nat, "PHL") <= 1)
 
 
 class Anchor(Stage):
@@ -102,6 +103,12 @@ class Anchor(Stage):
                 # PH layout template: middle-name value line, canonical page mm (calibrate on
                 # real pages). Used only when the label itself is not detected.
                 "template_middle_mm": [38.0, 38.0], "template_tol_mm": [5.0, 3.0],
+                # Middle-name line relative to the anchored given-names line (dx, dy), mm.
+                # Robust to keystone / page curl, which shift the value column by up to ~10 mm
+                # in the MRZ-similarity frame while the row pitch stays ~7.2 mm.
+                "template_from_given_mm": [0.0, 7.3], "template_from_given_tol_mm": [3.0, 2.0],
+                # Lines this far down the canonical page are the MRZ, never a VIZ name.
+                "viz_max_y_mm": 68.0,
                 "ink_dark_max": 110, "ink_min_glyph_mm": 1.2}
 
     # ------------------------------------------------------------------ helpers
@@ -192,18 +199,56 @@ class Anchor(Stage):
         min_h = self.p("ink_min_glyph_mm") * ppm
         return int(sum(1 for i in range(1, n) if st[i][3] >= min_h))
 
-    def _at_template(self, ctx, ln, ppm):
+    def _at_template(self, ctx, ln, ppm, ref=None):
+        """Is ``ln`` where the middle-name value belongs? Relative to the given-names line
+        ``ref`` when there is one, else at the absolute page position."""
         pad = ctx.get("page_pad", 0.0)
         x, y, w, h = ln["box"]
         xm, ym = (x - pad) / ppm, (y + h / 2 - pad) / ppm
+        if ref is not None:
+            rx, ry, rw, rh = ref["box"]
+            dx, dy = (x - rx) / ppm, (y + h / 2 - ry - rh / 2) / ppm
+            (ex, ey), (tx, ty) = self.p("template_from_given_mm"), self.p("template_from_given_tol_mm")
+            return abs(dx - ex) <= tx and abs(dy - ey) <= ty, (round(dx, 1), round(dy, 1))
         (ex, ey), (tx, ty) = self.p("template_middle_mm"), self.p("template_tol_mm")
         return abs(xm - ex) <= tx and abs(ym - ey) <= ty, (round(xm, 1), round(ym, 1))
 
+    def _viz(self, ctx, lines, ppm):
+        """Lines above the MRZ (the page OCR also reads the MRZ itself)."""
+        pad = ctx.get("page_pad", 0.0)
+        ymax = self.p("viz_max_y_mm")
+        return [ln for ln in lines if (ln["box"][1] + ln["box"][3] / 2 - pad) / ppm < ymax]
+
+    def _name_pair(self, lines, mrz, ppm):
+        """Surname / given-names lines when MRZ line 1 could not be split (the '<<' between
+        surname and given names misread as K<, <C, a single <...): the value line pair, one
+        under the other, whose letters are a run of the MRZ name field."""
+        l1 = (mrz.get("raw_lines") or [""])[0]
+        field = re.sub(r"[^A-Z]", "", l1[5:])
+        if len(field) < 4:
+            return None, None, 0.0
+        best = (None, None, 0.0)
+        for a in lines:
+            if not is_value(a["text"]):
+                continue
+            fa = fold(norm_name(a["text"])).replace(" ", "")
+            # the surname starts the name field
+            if len(fa) < 2 or fuzz.ratio(fa, field[:len(fa)]) < 80:
+                continue
+            b = self._below(lines, a, ppm, need_value=True)
+            if b is None:
+                continue
+            fb = fold(norm_name(b["text"])).replace(" ", "")
+            sc = fuzz.partial_ratio(fa + fb, field)
+            if sc > best[2]:
+                best = (a, b, sc)
+        return best if best[2] >= self.p("min_score") + 25 else (None, None, best[2])
+
     # ---------------------------------------------------------------------- run
     def run(self, ctx):
-        lines = ctx.get("lines", [])
         mrz = ctx.get("mrz") or {}
         ppm = ctx["page_ppm"]
+        lines = self._viz(ctx, ctx.get("lines", []), ppm)
         notes = []
         sur_t, giv_t = mrz.get("surname", ""), mrz.get("given_names", "")
         sur, sur_sc = self._best(lines, sur_t) if sur_t else (None, 0)
@@ -252,13 +297,25 @@ class Anchor(Stage):
             return decide(False, "label_empty", why="label present, field empty")
 
         # No label: the line under the given names, only at the PH template position.
+        if giv is None:
+            # MRZ line 1 unsplit (no given names): find the name lines from the VIZ itself.
+            a, b, sc = self._name_pair(lines, mrz, ppm)
+            if b is not None:
+                giv = b
+                notes.append(f"given names line from VIZ name pair: {b['text']!r} "
+                             f"(MRZ line 1 unsplit, score {sc:.0f})")
+                if anchors["surname"] is None:
+                    anchors["surname"] = a
+                anchors["given_names"] = b
         if giv is not None:
             cand = self._below(lines, giv, ppm, need_value=True)
             if cand is not None:
                 why = self._reject_reason(cand, mrz, owned)
-                ok, pos = self._at_template(ctx, cand, ppm)
+                ok, pos = self._at_template(ctx, cand, ppm, ref=giv)
                 if why is None and ok:
-                    return decide(True, "anchor_template", cand, f"{cand['text']!r} at {pos} mm")
+                    return decide(True, "anchor_template", cand,
+                                  f"{cand['text']!r} at {pos} mm from the given names")
                 return decide(None, "uncertain",
-                              why=f"no label; {cand['text']!r} rejected: {why or f'off template {pos} mm'}")
+                              why=f"no label; {cand['text']!r} rejected: "
+                                  f"{why or f'off template {pos} mm from the given names'}")
         return decide(None, "uncertain", why="no middle-name label and no anchored candidate")

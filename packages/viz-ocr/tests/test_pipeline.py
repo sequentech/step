@@ -237,3 +237,55 @@ def test_nationality_like_middle_name_under_label_accepted():
     assert mid["present"] is True
     assert mid["folded"] == "ESPANOL"
     assert mid["value"] in ("ESPAÑOL", "ESPANOL")
+
+
+# --- no-label template path: keystone shift, unsplit MRZ line 1, issuing-state slips ---
+
+@pytest.mark.parametrize("extra,dist", [
+    ({"no_labels": True, "dx_mm": 8.0}, None),
+    ({"no_labels": True, "dx_mm": 8.0}, synth.Distort(perspective=0.03, seed=5)),
+    ({"no_labels": True, "mrz_sep": "K<"}, None),
+    ({"no_labels": True, "mrz_sep": "<C"}, None),
+    ({"no_labels": True, "mrz_sep": "K<", "dx_mm": 8.0}, None),
+], ids=["shift", "shift-persp", "sep-K", "sep-C", "sep-K-shift"])
+def test_no_label_middle_found_relative_to_given_names(extra, dist):
+    """Labels unread and either the value column shifted (keystone in the MRZ frame) or the
+    MRZ '<<' after the surname misread: the middle name is still the line under the given
+    names, one row pitch down."""
+    r, mid = _mid(synth.Person(extra=extra), dist=dist)
+    assert mid["present"] is True and mid["value"] == "SANTOS", r["stages"]
+    assert mid["source"].startswith("viz_anchor_template")
+    if "mrz_sep" in extra:
+        assert r["tier"] != "A"  # given names did not come from the MRZ
+
+
+@pytest.mark.parametrize("variant,extra", [
+    ("ph_empty_middle", {"no_labels": True}),
+    ("ph_no_middle_row", {"no_labels": True, "dx_mm": 8.0}),
+    ("ph_no_middle_row", {"no_labels": True, "mrz_sep": "K<"}),
+], ids=["empty", "no-row-shift", "no-row-sep-K"])
+def test_no_label_never_invents_middle(variant, extra):
+    r, mid = _mid(synth.Person(variant=variant, extra=extra))
+    assert mid["present"] is not True and mid["value"] in (None, "")
+    assert "FILIPINO" not in str(mid)
+    assert r["tier"] == "C"
+
+
+def test_is_phl_tolerates_one_slip_per_code():
+    from viz_ocr.stages.anchor import is_phl
+
+    l1 = "P<PHLDELA<CRUZ<<JUAN" + "<" * 24
+    assert is_phl({"raw_lines": [l1], "issuing_state": "PHI", "nationality": "9HL"}) is True
+    assert is_phl({"raw_lines": [l1], "issuing_state": "PHL", "nationality": "PHL"}) is True
+    for st, nat in (("ESP", "ESP"), ("PHI", "ESP"), ("ESP", "PHL"), ("PH1", "9H1")):
+        assert is_phl({"raw_lines": [l1], "issuing_state": st, "nationality": nat}) is False, st
+
+
+def test_mrz_lines_are_not_viz_candidates():
+    from viz_ocr.stages.anchor import Anchor
+
+    ppm = 10.0
+    viz = {"text": "SANTOS", "box": [380, 370, 120, 30]}
+    mrz_line = {"text": "P<PHLDELA<CRUZ<<JUAN<<<<", "box": [66, 760, 1100, 40]}
+    kept = Anchor("anchor")._viz({"page_pad": 0.0}, [viz, mrz_line], ppm)
+    assert kept == [viz]
