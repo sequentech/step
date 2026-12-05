@@ -30,15 +30,53 @@ SPDX-License-Identifier: AGPL-3.0-only
   <label>Pipeline <select id="pipe"><option value="">auto (viz_ocr → inline)</option><option value="viz_ocr">viz_ocr</option><option value="inline">inline MVP</option></select></label>
   <button id="rerun">Re-run with current config.yaml</button> <span id="rstat" class="mut"></span>
 </div>
+<div class="card" id="labelcard"><h3 style="margin-top:0">Ground truth <span class=mut>(confirm or correct, then save; used by <a href="/backtest">backtest</a>)</span></h3>
+  <table id="labeltab"></table>
+  <p><button id="labelsave">Save label</button> <span id="lstat" class="mut"></span></p>
+</div>
 <div id="body"></div>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const cid = location.pathname.split("/").pop();
+const LFIELDS = [["surname", "Surname"], ["given_names", "Given names"], ["middle_name", "Middle name"],
+                 ["date_of_birth", "Date of birth (YYYY-MM-DD)"], ["document_number", "Passport no."], ["nationality", "Nationality (MRZ code)"]];
+let labelInit = false;
 async function load() {
   const d = await (await fetch("/api/captures/" + cid)).json();
   render(d.result, d.meta);
+  if (!labelInit) { labelInit = true; initLabel(d.result); }
 }
+async function initLabel(res) {
+  const saved = await (await fetch(`/api/captures/${cid}/label`)).json();
+  const sf = saved.fields || {}, f = res.fields || {}, m = res.mrz || {};
+  const guess = {surname: f.surname, given_names: f.given_names, middle_name: f.middle_name,
+                 date_of_birth: f.date_of_birth, document_number: f.document_number || m.document_number,
+                 nationality: f.nationality || m.nationality};
+  const has = k => Object.prototype.hasOwnProperty.call(sf, k);
+  $("labeltab").innerHTML = "<tr><th>field</th><th>value</th><th>label?</th></tr>" + LFIELDS.map(([k, n]) => {
+    const v = has(k) ? sf[k] : guess[k];
+    const none = k === "middle_name" ? (has(k) ? sf[k] === null : f.middle_name_present === false) : false;
+    return `<tr><td>${esc(n)}</td><td><input id="lv_${k}" value="${esc(v ?? "")}" style="width:95%;font-size:15px" ${none ? "disabled" : ""}>
+      ${k === "middle_name" ? `<br><label><input type=checkbox id="lnone" ${none ? "checked" : ""}> none (no middle name)</label>` : ""}</td>
+      <td><input type=checkbox id="lon_${k}" ${has(k) || !Object.keys(sf).length ? "checked" : ""}></td></tr>`;
+  }).join("");
+  $("lnone").onchange = () => { $("lv_middle_name").disabled = $("lnone").checked; };
+  $("lstat").textContent = saved.saved_at ? "saved " + saved.saved_at : "not labelled yet (prefilled from the OCR result)";
+}
+$("labelsave").onclick = async () => {
+  const fields = {};
+  for (const [k] of LFIELDS) {
+    if (!$("lon_" + k).checked) continue;
+    if (k === "middle_name" && $("lnone").checked) { fields[k] = null; continue; }
+    const v = $("lv_" + k).value.trim();
+    if (v) fields[k] = v;
+  }
+  const r = await fetch(`/api/captures/${cid}/label`, {method: "PUT", headers: {"Content-Type": "application/json"},
+                                                     body: JSON.stringify({fields, confirmed: Object.keys(fields)})});
+  const j = await r.json();
+  $("lstat").textContent = r.ok ? "saved " + j.saved_at + " (" + Object.keys(j.fields).length + " fields)" : "error " + r.status;
+};
 $("rerun").onclick = async () => {
   $("rstat").textContent = "running…";
   const q = $("pipe").value ? "?pipeline=" + encodeURIComponent($("pipe").value) : "";

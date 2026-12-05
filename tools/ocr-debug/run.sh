@@ -4,6 +4,8 @@
 # Creates a local venv (once) and starts the OCR debug server.
 # Works on macOS (Apple Silicon) and Linux. Extra args go to app.py,
 # e.g. ./run.sh --host-ip 192.168.1.23
+#   ./run.sh backtest   re-run every stored capture, anonymised summary in data/backtest/
+#   ./run.sh test       run the tool and viz-ocr tests
 # Python 3.10-3.12 recommended (PYTHON=/path/to/python3.12 ./run.sh to choose).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -65,4 +67,10 @@ if [ ! -f .venv/.req-stamp ] || [ requirements.txt -nt .venv/.req-stamp ]; then
   fi
   touch .venv/.req-stamp
 fi
+case "${1:-}" in
+  # ./run.sh backtest [--ids ...] : re-run the pipeline over data/captures (anonymised summary)
+  backtest) shift; exec .venv/bin/python backtest.py "$@" ;;
+  # ./run.sh test : tool tests + packages/viz-ocr tests
+  test) shift; exec .venv/bin/python -m pytest -q tests ../../packages/viz-ocr/tests "$@" ;;
+esac
 exec .venv/bin/python app.py "$@"

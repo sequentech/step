@@ -361,6 +361,74 @@ def rerun(cid: str, pipeline: str | None = None):
     return JSONResponse(res)
 
 
+LABEL_FIELDS = ("surname", "given_names", "middle_name", "date_of_birth", "document_number", "nationality")
+
+
+@app.get("/api/captures/{cid}/label")
+def get_label(cid: str):
+    p = capture_dir(cid) / "label.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+@app.put("/api/captures/{cid}/label")
+async def put_label(cid: str, request: Request):
+    """Ground truth confirmed/corrected by the operator. fields: {name: value}; a missing key
+    means "not labelled"; middle_name null means "no middle name"."""
+    d = capture_dir(cid)
+    body = await request.json()
+    raw = body.get("fields") if isinstance(body, dict) else None
+    if not isinstance(raw, dict):
+        raise HTTPException(400, "expected {fields: {...}}")
+    fields = {}
+    for k in LABEL_FIELDS:
+        if k not in raw:
+            continue
+        v = raw[k]
+        if v is None and k == "middle_name":
+            fields[k] = None
+        elif isinstance(v, str) and v.strip():
+            fields[k] = v.strip().upper()
+    label = {"fields": fields, "saved_at": dt.datetime.now().isoformat(timespec="seconds"),
+             "confirmed": [k for k in body.get("confirmed", []) if k in fields]}
+    (d / "label.json").write_text(json.dumps(label, indent=2))
+    return label
+
+
+BACKTEST = {"running": False, "progress": "", "report": None, "error": None}
+
+
+def _backtest_job():
+    import backtest
+
+    try:
+        rep = backtest.run_backtest(CAPTURES, DATA / "backtest",
+                                    progress=lambda s: BACKTEST.update(progress=s))
+        backtest.write(rep, DATA / "backtest")
+        BACKTEST.update(report=rep, summary=backtest.summary_md(rep), error=None)
+    except Exception:
+        BACKTEST["error"] = traceback.format_exc()
+    finally:
+        BACKTEST["running"] = False
+
+
+@app.get("/backtest", response_class=HTMLResponse)
+def backtest_page():
+    return _page("backtest.html")
+
+
+@app.get("/api/backtest")
+def backtest_status():
+    return {k: BACKTEST.get(k) for k in ("running", "progress", "error", "summary", "report")}
+
+
+@app.post("/api/backtest")
+async def backtest_start():
+    if not BACKTEST["running"]:
+        BACKTEST.update(running=True, progress="starting", error=None)
+        asyncio.get_running_loop().run_in_executor(None, _backtest_job)
+    return {"running": True}
+
+
 @app.post("/api/capture")
 async def api_capture(request: Request, file: UploadFile = File(...), meta: str = Form("{}"),
                       pipeline: str | None = Form(None)):

@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Backtest harness on fake captures with a stub pipeline (synthetic values only)."""
+import json
+import re
+
+import backtest
+
+TRUTH = {"surname": "DELA CRUZ", "given_names": "JUAN", "middle_name": "SANTOS",
+         "date_of_birth": "1990-01-15", "document_number": "P1234567A", "nationality": "PHL"}
+
+
+def _res(tier="A", **over):
+    f = {**TRUTH, "middle_name_present": True, **over}
+    return {"tier": tier, "fields": f, "image": {"w": 1280, "h": 720},
+            "mrz": {"nationality": "PHL", "check_digits_ok": {"a": True, "b": True, "c": True, "d": True}}}
+
+
+def _cap(root, cid, before, label=None, ua="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)"):
+    d = root / cid
+    d.mkdir(parents=True)
+    (d / "input.jpg").write_bytes(cid.encode())
+    (d / "meta.json").write_text(json.dumps({"user_agent": ua}))
+    (d / "result.json").write_text(json.dumps(before))
+    if label is not None:
+        (d / "label.json").write_text(json.dumps({"fields": label}))
+
+
+def test_backtest_flags_regression_and_stays_anonymous(tmp_path):
+    caps, out = tmp_path / "captures", tmp_path / "backtest"
+    _cap(caps, "c1", _res(), TRUTH)
+    _cap(caps, "c2", _res("C", middle_name=None, middle_name_present=None), {**TRUTH, "middle_name": None})
+    _cap(caps, "c3", _res("B"))
+    new = {b"c1": _res("B", middle_name="SANTO"),  # regression on a labelled field
+           b"c2": _res("A", middle_name=None, middle_name_present=False),  # fixed: labelled none
+           b"c3": _res("B")}
+    rep = backtest.run_backtest(caps, out, progress=lambda *_: None,
+                                run_pipeline=lambda img, _: new[img])
+    rows = {r["id"]: r for r in rep["rows"]}
+    assert rows["c1"]["regressions"] == ["middle_name"] and "tier-down" in rows["c1"]["flags"]
+    assert rows["c2"]["fixed"] == ["middle_name"] and rows["c2"]["label_match"]["middle_name"] is True
+    assert not rows["c3"]["labelled"] and rows["c3"]["device"] == "iphone"
+    assert rep["regressions"] == 1 and rep["per_field"]["middle_name"] == {"n": 2, "ok": 1}
+    pj, pm = backtest.write(rep, out)
+    text = pj.read_text() + pm.read_text()
+    for v in TRUTH.values():  # no field value ever leaves
+        assert v not in text and v.replace(" ", "") not in text
+    assert "SANTO" not in text and not re.search(r"19\d\d", text.replace(rep["created"], ""))
+
+    # Second run compares with the first backtest as baseline: c1 still regressed vs its
+    # baseline? No: baseline already saw it failing, so it is no longer a new regression.
+    rep2 = backtest.run_backtest(caps, out, progress=lambda *_: None,
+                                 run_pipeline=lambda img, _: new[img])
+    assert rep2["baseline"] == pj.name and rep2["regressions"] == 0
+
+
+def test_field_match_rules():
+    pred = {"middle_present": False, "middle_name": None, "date_of_birth": "1990-01-15",
+            "surname": "Peña", "document_number": "P1234567A"}
+    assert backtest.field_match("middle_name", "N/A", pred)
+    assert backtest.field_match("middle_name", None, pred)
+    assert not backtest.field_match("middle_name", "SANTOS", pred)
+    assert backtest.field_match("date_of_birth", "15 JAN 1990", pred)
+    assert backtest.field_match("date_of_birth", "900115", pred)
+    assert backtest.field_match("surname", "PENA", pred)
+    assert backtest.ua_class("Mozilla/5.0 (Linux; Android 14; SM-X710) Safari") == "android-tablet"

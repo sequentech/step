@@ -22,3 +22,16 @@ cd tools/ocr-debug
 - `config.yaml` is re-read on every request. Results pages can re-run a capture.
 - Captures go to `data/captures/` (git-ignored). Use synthetic images only (`python synth.py out.jpg`).
 - Tests: `.venv/bin/python -m unittest discover -s tests`.
+
+## Ground truth and backtest
+
+- On a capture's result page, confirm or correct each field under **Ground truth** and press
+  **Save label** (written to `data/captures/<id>/label.json`; "none" = no middle name; untick a
+  field to leave it unlabelled). `data/` is git-ignored.
+- `./run.sh backtest` (or the **backtest** link on the home page) re-runs the current pipeline
+  over every capture and compares with the capture-time result, the previous backtest and the
+  labels. It writes `data/backtest/<timestamp>.json` and `.md`: anonymised (ids, device class,
+  resolution, tiers, check-digit counts, per-field label match T/F), never field values. Exit
+  status 1 when a labelled field that matched before no longer matches.
+  Options: `--ids ID ...`, `--limit N`, `--baseline data/backtest/<file>.json`.
+- `./run.sh test` runs `tests/` and `../../packages/viz-ocr/tests`.
