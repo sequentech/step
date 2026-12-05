@@ -158,7 +158,7 @@ const englishTranslation = {
                 enabled: "Projects was turned on for this tenant.",
                 retry: "The Projects import did not finish or is not confirmed. Sections already applied stay applied (each row shows its state); nothing was undone. Preview and apply the same package again with Projects selected: only the Projects import runs again.",
                 timezoneNeeded:
-                    "Neither the signed schedule nor the signed election event names a timezone for the new project. Choose one and preview again; nothing is guessed from this browser.",
+                    "One consistent, valid timezone for the new project could not be determined from the signed schedule and the signed election event. Choose one and preview again; nothing is guessed from this browser.",
                 timezoneChosen:
                     "Your chosen timezone for a new project. The preview shows which timezone is used; change or clear it and preview again.",
                 timezone: "Project timezone",

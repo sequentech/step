@@ -876,6 +876,48 @@ struct PluginRowError {
     message: String,
 }
 
+/// Why a new project's timezone must be chosen, whatever the cause (the
+/// signed zones conflict, only some scheduled events name one, or none is
+/// named): the same decision for the operator, never a claimed absence.
+pub const NO_CONSISTENT_TIMEZONE: &str = "One consistent, valid timezone for the new project could not be determined from the signed schedule and the signed election event. Choose one and preview again";
+
+/// The status of a plugin preview that cannot be imported as it is: a new
+/// project without a settled zone needs the operator's explicit timezone
+/// (nothing is guessed); anything else is blocked.
+fn unplannable(
+    project_exists: bool,
+    timezone_settled: bool,
+    problems: Vec<PluginRowError>,
+    unknown_zone: Option<String>,
+) -> ProjectsStatus {
+    let needs_timezone = !project_exists && !timezone_settled;
+    let errors = problems
+        .into_iter()
+        .map(|problem| {
+            if problem.line > 0 {
+                format!("line {}: {}", problem.line, problem.message)
+            } else {
+                problem.message
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut errors = if errors.is_empty() {
+        vec!["The schedule can't be imported into Projects".into()]
+    } else {
+        errors
+    };
+    // Only a new project takes the zone: name the one that was refused.
+    if let (false, Some(problem)) = (project_exists, unknown_zone) {
+        errors.insert(0, problem);
+    }
+    if needs_timezone {
+        errors.push(NO_CONSISTENT_TIMEZONE.into());
+        ProjectsStatus::NeedsTimezone { errors }
+    } else {
+        ProjectsStatus::Blocked { errors }
+    }
+}
+
 fn blocked(message: impl Into<String>) -> ProjectsStatus {
     ProjectsStatus::Blocked {
         errors: vec![message.into()],
@@ -956,42 +998,13 @@ pub async fn preview_in(
         }
     }
     if !preview.valid && !identical {
-        // A new project whose schedule names no single zone: the operator
-        // decides in the Preview, nothing is guessed.
-        let needs_timezone = !preview.project_exists && preview.timezone.is_none();
-        let errors = preview
-            .errors
-            .into_iter()
-            .map(|problem| {
-                if problem.line > 0 {
-                    format!("line {}: {}", problem.line, problem.message)
-                } else {
-                    problem.message
-                }
-            })
-            .collect::<Vec<_>>();
-        let mut errors = if errors.is_empty() {
-            vec!["The schedule can't be imported into Projects".into()]
-        } else {
-            errors
-        };
-        // Only a new project takes the zone: name the one that was refused.
-        if let (false, Some(problem)) = (preview.project_exists, unknown_zone) {
-            errors.insert(0, problem);
-        }
-        if needs_timezone {
-            errors.push(
-                "Neither the signed schedule nor the signed election event names a timezone for the new project".into(),
-            );
-        }
-        return Ok((
-            if needs_timezone {
-                ProjectsStatus::NeedsTimezone { errors }
-            } else {
-                ProjectsStatus::Blocked { errors }
-            },
-            enabled_now,
-        ));
+        let status = unplannable(
+            preview.project_exists,
+            preview.timezone.is_some(),
+            preview.errors,
+            unknown_zone,
+        );
+        return Ok((status, enabled_now));
     }
     Ok((
         ProjectsStatus::Previewed {

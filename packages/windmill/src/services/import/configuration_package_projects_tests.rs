@@ -534,6 +534,53 @@ fn an_unknown_signed_primary_zone_is_passed_on_and_named_not_replaced() {
 }
 
 #[test]
+fn conflicting_named_zones_ask_for_a_timezone_without_claiming_none_is_named() {
+    // The signed scheduled events name two different zones, and the event
+    // no primary: the plugin settles no zone for the new project.
+    let schedule = read(Some(&mixed())).unwrap();
+    assert_eq!(schedule.primary_timezone, None);
+    let elections = schedule.elections.clone().into_iter().collect();
+    let mapping = sequent_plugin_projects::schedule::map(&schedule.schedule, &elections);
+    let mapping = mapping.expect("the signed schedule maps");
+    assert_eq!(mapping.zones_named, 2);
+    assert_eq!(mapping.timezone, None);
+    let status = unplannable(
+        false,
+        mapping.timezone.is_some(),
+        vec![PluginRowError {
+            line: 0,
+            message: "The schedule doesn't name a single timezone. Choose the project's timezone"
+                .into(),
+        }],
+        None,
+    );
+    let ProjectsStatus::NeedsTimezone { errors } = &status else {
+        panic!("a new project needs the operator's timezone: {status:?}");
+    };
+    // Never says no timezone is named: these zones are named, and conflict.
+    for error in errors {
+        assert!(!error.contains("Neither"), "{error}");
+        assert!(!error.contains("names a timezone"), "{error}");
+    }
+    assert_eq!(
+        errors.last().map(String::as_str),
+        Some(NO_CONSISTENT_TIMEZONE)
+    );
+    assert!(NO_CONSISTENT_TIMEZONE.contains("consistent, valid timezone"));
+    // The same neutral reason when no zone is named at all (manual import),
+    // and none for an existing project, which keeps its own zone.
+    assert!(matches!(
+        unplannable(false, false, vec![], None),
+        ProjectsStatus::NeedsTimezone { errors } if errors.last().map(String::as_str)
+            == Some(NO_CONSISTENT_TIMEZONE)
+    ));
+    assert!(matches!(
+        unplannable(true, false, vec![], None),
+        ProjectsStatus::Blocked { errors } if !errors.iter().any(|e| e == NO_CONSISTENT_TIMEZONE)
+    ));
+}
+
+#[test]
 fn a_needs_timezone_preview_refuses_and_is_never_settled() {
     let status = ProjectsStatus::NeedsTimezone {
         errors: vec!["Choose the project's timezone".into()],

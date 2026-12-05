@@ -166,7 +166,7 @@ const spanishTranslation: TranslationType = {
                 enabled: "Se activó Proyectos en este inquilino.",
                 retry: "La importación en Proyectos no terminó o no está confirmada. Las secciones ya aplicadas siguen aplicadas (vea su estado en cada fila); nada se deshizo. Previsualice y aplique de nuevo el mismo paquete con Proyectos seleccionado: solo se repite la importación en Proyectos.",
                 timezoneNeeded:
-                    "Ni el calendario firmado ni el evento electoral firmado indican una zona horaria para el proyecto nuevo. Elija una y previsualice de nuevo; no se toma la de este navegador.",
+                    "No se pudo determinar una zona horaria única y válida para el proyecto nuevo a partir del calendario firmado y del evento electoral firmado. Elija una y previsualice de nuevo; no se toma la de este navegador.",
                 timezoneChosen:
                     "Zona horaria elegida para un proyecto nuevo. La previsualización indica cuál se usa; cámbiela o quítela y previsualice de nuevo.",
                 timezone: "Zona horaria del proyecto",
