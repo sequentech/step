@@ -658,6 +658,10 @@ fn locate(
     let ok = |b: &Band| mrz_geometry(ctx, native, b, f).is_some();
     for max_side in [1280u32, 1600, 736] {
         if let Some(b) = locate_at(ctx, eng, work, max_side).filter(ok) {
+            trace!(
+                "diag locate det{max_side} l1 ({:.0},{:.0}) w {:.0} h {:.0} | l2 ({:.0},{:.0}) w {:.0} h {:.0} | work {}x{}",
+                b.l1.cx, b.l1.cy, b.l1.w, b.l1.h, b.l2.cx, b.l2.cy, b.l2.w, b.l2.h, work.width(), work.height()
+            );
             return Some(b);
         }
         if ctx.late() || Instant::now() > until {
@@ -745,8 +749,9 @@ fn locate_at(ctx: &Ctx, eng: &mut Engine, work: &RgbImage, max_side: u32) -> Opt
 
 /// Pair two MRZ lines among text-line boxes (working-copy coordinates).
 fn pair(ctx: &Ctx, work: &RgbImage, boxes: Vec<DetBox>) -> Option<Band> {
-    let ww = work.width().min(work.height()).max(1) as f32;
-    let ww = ww.max(work.width() as f32 * 0.6);
+    // Min line width relative to the full working width, as in the Python reference
+    // (min_width_frac 0.3): relative to the short side, VIZ name lines paired as an MRZ.
+    let ww = work.width() as f32;
     let boxes = merge_collinear(boxes);
     let lines: Vec<&DetBox> = boxes
         .iter()
@@ -1113,6 +1118,24 @@ fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec
         }
         for [l1, l2] in cands {
             let m = mrz::parse_td3(&l1, &l2);
+            // Booleans only (no MRZ text): which checks pass per variant / candidate.
+            trace!(
+                "diag rows l1 digits {} fill {} | l2 digits {} fill {}",
+                l1.chars().filter(char::is_ascii_digit).count(),
+                l1.chars().filter(|&c| c == '<').count(),
+                l2.chars().filter(char::is_ascii_digit).count(),
+                l2.chars().filter(|&c| c == '<').count()
+            );
+            trace!(
+                "diag read {variant} len {}/{} checks doc {} dob {} exp {} comp {} l2_last_digit {}",
+                l1.chars().count(),
+                l2.chars().count(),
+                m.checks.document_number,
+                m.checks.date_of_birth,
+                m.checks.expiry,
+                m.checks.composite,
+                l2.chars().last().is_some_and(|c| c.is_ascii_digit())
+            );
             line1s.push(m.raw_lines[0].clone());
             if best
                 .as_ref()
