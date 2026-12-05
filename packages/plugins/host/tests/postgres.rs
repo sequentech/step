@@ -1147,7 +1147,8 @@ async fn schedule_imports_repeat_without_changes_per_tenant_and_leave_elections_
     assert_eq!(after_first.len(), 3);
     let events = db.count("plugin_record_event", a.tenant_id).await;
 
-    // The same package again: no record changes, one audit entry.
+    // The same package again is a replay: it writes nothing, neither a
+    // record change nor a history entry (see `SchedulePlan::replay`).
     let again = execute_host(
         &mut db,
         &registry,
@@ -1159,10 +1160,7 @@ async fn schedule_imports_repeat_without_changes_per_tenant_and_leave_elections_
     .unwrap();
     assert_eq!(again["import"]["counts"]["unchanged"], json!(2));
     assert_eq!(record_versions(&db, a.tenant_id).await, after_first);
-    assert_eq!(
-        db.count("plugin_record_event", a.tenant_id).await,
-        events + 1
-    );
+    assert_eq!(db.count("plugin_record_event", a.tenant_id).await, events);
 
     // Another tenant importing the same configuration gets its own project.
     let other = execute_host(
