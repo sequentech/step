@@ -8,7 +8,7 @@ use anyhow::{anyhow, ensure, Context, Result};
 use chrono::Local;
 use deadpool_postgres::Transaction;
 use protocol_board::sealed_keys::{
-    MemberAuthorization, SealedKeysFor, SealedTrusteeKeys, TrusteeKeysPurpose,
+    MemberAuthorization, SealedKeysFor, SealedKeysRefusal, SealedTrusteeKeys, TrusteeKeysPurpose,
 };
 use protocol_board::{
     BoardName, CustodyRequest, TrusteeAction, TrusteeActionFailure, TrusteeActionKind,
@@ -355,8 +355,34 @@ fn validate_sealed_file(file: &SealedTrusteeKeys, trusted: &CustodyRequest) -> R
         trustee: &trusted.trustee_name,
         keys_ceremony_id: &trusted.keys_ceremony_id,
     })
-    .map_err(|_| TrusteeKeysError::WrongFile)?;
+    .map_err(|refusal| {
+        tracing::warn!(
+            "Refused a sealed trustee keys file: {}",
+            sealed_refusal_log(refusal, file, trusted)
+        );
+        TrusteeKeysError::WrongFile
+    })?;
     Ok(())
+}
+
+/// What the logs say about a refused sealed file: the reason and the ids it
+/// was checked against. Ids and names only, never the sealed keys or key id.
+fn sealed_refusal_log(
+    refusal: SealedKeysRefusal,
+    file: &SealedTrusteeKeys,
+    trusted: &CustodyRequest,
+) -> String {
+    format!(
+        "reason={refusal:?} ({refusal}); expected trustee={:?} keys_ceremony_id={:?} \
+         election_event_id={:?}; file trustee={:?} keys_ceremony_id={:?} \
+         election_event_id={:?}",
+        trusted.trustee_name,
+        trusted.keys_ceremony_id,
+        trusted.election_event_id,
+        file.trustee,
+        file.keys_ceremony_id,
+        file.election_event_id,
+    )
 }
 
 fn validate_file(file: &CustodyRequest, trusted: &CustodyRequest) -> Result<()> {
@@ -1066,6 +1092,39 @@ mod tests {
             signing_public_key: "signing".into(),
             share_encryption_public_key: "encryption".into(),
         }
+    }
+
+    #[test]
+    fn a_refused_sealed_file_logs_its_ceremony_but_no_key_material() {
+        let trusted = request();
+        let file = SealedTrusteeKeys {
+            format: protocol_board::sealed_keys::SEALED_TRUSTEE_KEYS_FORMAT.into(),
+            tenant_id: "tenant".into(),
+            election_event_id: "event".into(),
+            trustee: "alice".into(),
+            keys_ceremony_id: "other-ceremony".into(),
+            key_id: "trustee-keys/tenant/alice-secret-key-id".into(),
+            key_version: 1,
+            sealed_at: "2026-12-05T00:00:00Z".into(),
+            sealed: "U0VDUkVUU0VBTEVE".into(),
+        };
+        let refusal = file
+            .check(&SealedKeysFor {
+                tenant_id: &trusted.tenant_id,
+                election_event_id: &trusted.election_event_id,
+                trustee: &trusted.trustee_name,
+                keys_ceremony_id: &trusted.keys_ceremony_id,
+            })
+            .unwrap_err();
+        assert_eq!(refusal, SealedKeysRefusal::KeysCeremony);
+        let log = sealed_refusal_log(refusal, &file, &trusted);
+        assert!(log.contains("reason=KeysCeremony"), "{log}");
+        assert!(log.contains("keys_ceremony_id=\"ceremony\""), "{log}");
+        assert!(log.contains("keys_ceremony_id=\"other-ceremony\""), "{log}");
+        assert!(log.contains("trustee=\"alice\""), "{log}");
+        assert!(!log.contains(&file.sealed), "{log}");
+        assert!(!log.contains(&file.key_id), "{log}");
+        assert!(validate_sealed_file(&file, &trusted).is_err());
     }
 
     #[test]

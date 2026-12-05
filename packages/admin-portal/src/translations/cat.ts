@@ -3502,7 +3502,7 @@ const catalanTranslation: TranslationType = {
                 hsmUnavailable:
                     "L’HSM no ha pogut obrir ara el teu fitxer de custòdia. Torna-ho a provar d’aquí a uns minuts.",
                 wrongFile:
-                    "Aquest no és el fitxer de custòdia del teu custodi per a aquesta cerimònia de claus.",
+                    "Aquest no és el fitxer de custòdia del teu custodi per a aquesta cerimònia de claus. Puja {{filename}}.",
                 custodyMismatch:
                     "Aquest fitxer no correspon a com desa les claus el teu custodi. Carrega el fitxer de custòdia que vas descarregar a la cerimònia de claus.",
                 sealedKeysPending:

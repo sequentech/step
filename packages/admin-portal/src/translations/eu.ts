@@ -3475,7 +3475,7 @@ const basqueTranslation: TranslationType = {
                 hsmUnavailable:
                     "HSMak ezin izan du orain zure zaintza-fitxategia ireki. Saiatu berriro minutu batzuk barru.",
                 wrongFile:
-                    "Hau ez da zure zaindariaren zaintza-fitxategia gakoen zeremonia honetarako.",
+                    "Hau ez da zure zaindariaren zaintza-fitxategia gakoen zeremonia honetarako. Igo {{filename}}.",
                 custodyMismatch:
                     "Fitxategi hau ez dator bat zure zaindariak gakoak gordetzeko duen moduarekin. Kargatu gakoen zeremonian deskargatutako zaintza-fitxategia.",
                 sealedKeysPending:

@@ -3482,7 +3482,7 @@ const galegoTranslation: TranslationType = {
                 hsmUnavailable:
                     "O HSM non puido abrir agora o teu ficheiro de custodia. Téntao de novo nuns minutos.",
                 wrongFile:
-                    "Este non é o ficheiro de custodia do teu custodio para esta cerimonia de claves.",
+                    "Este non é o ficheiro de custodia do teu custodio para esta cerimonia de claves. Sube {{filename}}.",
                 custodyMismatch:
                     "Este ficheiro non corresponde ao xeito en que o teu custodio garda as claves. Carga o ficheiro de custodia que descargaches na cerimonia de claves.",
                 sealedKeysPending:
