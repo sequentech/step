@@ -295,8 +295,11 @@ pub fn is_phl(mrz: &Mrz) -> Option<bool> {
     }
     // Line 2 says PHL but line 1 is misaligned ('<' or digits where the issuing state
     // belongs): trust line 2.
+    // ... or line 1 does not start 'P<' (Python reference round 4).
     let raw_st = &mrz.issuing_state;
-    if nat == "PHL" && !(raw_st.len() == 3 && raw_st.chars().all(|c| c.is_ascii_uppercase())) {
+    let l1_ok = mrz.raw_lines.first().is_some_and(|l| l.starts_with("P<"));
+    let st_ok = raw_st.len() == 3 && raw_st.chars().all(|c| c.is_ascii_uppercase());
+    if nat == "PHL" && !(st_ok && l1_ok) {
         return Some(true);
     }
     Some(false)
