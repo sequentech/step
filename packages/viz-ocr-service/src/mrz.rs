@@ -204,37 +204,6 @@ pub fn realign_line1(l1: &str, nationality: &str) -> String {
 }
 
 /// Parse both TD3 lines with positional repair.
-/// Re-anchor a misaligned line 1 on its issuing state (Python reference
-/// `mrz.realign_line1`). A dropped leading 'P', or noise read before it at the page edge,
-/// shifts the line: when line 1 does not show 'P<' + the line-2 nationality but that code
-/// sits within its first 8 characters, the start is rebuilt as 'P<' + code; a line starting
-/// '<' + 3 letters gets its 'P' back. Aligned lines are untouched.
-pub fn realign_line1(l1: &str, nationality: &str) -> String {
-    let c: Vec<char> = clean(l1).chars().collect();
-    let code3 =
-        nationality.chars().count() == 3 && nationality.chars().all(|ch| ch.is_ascii_uppercase());
-    if code3 {
-        let st: String = c.iter().skip(2).take(3).collect();
-        if st != nationality {
-            let head: String = c.iter().take(8).collect();
-            if let Some(k) = head.find(nationality) {
-                // `head` is ASCII after clean(), so the byte index is the char index.
-                if k != 2 {
-                    let rest: String = c[k..].iter().collect();
-                    return format!("P<{rest}");
-                }
-            }
-        }
-    }
-    let starts_lt_code =
-        c.len() >= 4 && c[0] == '<' && c[1..4].iter().all(char::is_ascii_uppercase);
-    if starts_lt_code && (c.len() < TD3_LEN || c.last() == Some(&'<')) {
-        let rest: String = c.iter().take(TD3_LEN - 1).collect();
-        return format!("P{rest}");
-    }
-    c.into_iter().collect()
-}
-
 pub fn parse_td3(l1: &str, l2: &str) -> Mrz {
     let l2 = pad44(&clean(l2));
     let c2: Vec<char> = l2.chars().collect();
