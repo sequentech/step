@@ -208,7 +208,7 @@ SPDX-FileCopyrightText = "2026 Sequent Tech Inc <legal@sequentech.io>"
 SPDX-License-Identifier = "AGPL-3.0-only"
 
 [[annotations]]
-path = ["packages/viz-ocr-service/Cargo.lock", "packages/viz-ocr-service/.gitignore", "packages/viz-ocr-service/tests/fixtures/**", "packages/viz-ocr-service/models/**"]
+path = ["packages/viz-ocr-service/Cargo.lock", "packages/viz-ocr-service/.gitignore", "packages/viz-ocr-service/.dockerignore", "packages/viz-ocr-service/scripts/models.sha256", "packages/viz-ocr-service/tests/fixtures/**", "packages/viz-ocr-service/models/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Sequent Tech Inc <legal@sequentech.io>"
 SPDX-License-Identifier = "AGPL-3.0-only"

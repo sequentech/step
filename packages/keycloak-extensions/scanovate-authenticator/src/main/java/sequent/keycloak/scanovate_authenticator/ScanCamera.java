@@ -8,9 +8,9 @@ import java.util.Set;
 
 /**
  * Which camera the document scan used, as the capture page posts it: the side asked for and the
- * side opened (front, back or unknown), the browser's name for the camera, whether it was zoomed
- * to a normal field, and the size, zoom and focus it opened with and could have. Technical data
- * about the device, nothing of the voter. Whatever the browser sends is checked here, so only these
+ * side opened (front, back or unknown), the browser's name for the camera, whether it was zoomed to
+ * a normal field, and the size, zoom and focus it opened with and could have. Technical data about
+ * the device, nothing of the voter. Whatever the browser sends is checked here, so only these
  * values reach the log.
  */
 final class ScanCamera {
