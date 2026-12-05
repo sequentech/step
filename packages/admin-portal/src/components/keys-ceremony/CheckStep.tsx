@@ -8,9 +8,11 @@ import {
     EServerCustodyPhase,
     ETrusteeKeysUploadOrigin,
     isSilentFailure,
+    serverCustodyFailureMessage,
     offersStepUp,
     ServerCustodyError,
 } from "@/services/serverCustody"
+import {sealedTrusteeKeysFilename} from "@/services/trusteeFilename"
 import {useServerCustodyProof} from "./useServerCustodyProof"
 import {useMutation} from "@apollo/client"
 import React, {useCallback, useContext, useEffect, useState} from "react"
@@ -109,7 +111,11 @@ export const CheckStep: React.FC<DownloadStepProps> = ({
         setFailure(exception instanceof ServerCustodyError ? exception.reason : null)
         setErrors(
             exception instanceof ServerCustodyError
-                ? exception.message
+                ? serverCustodyFailureMessage(
+                      exception,
+                      t,
+                      sealedTrusteeKeysFilename(authContext.trustee ?? "", currentCeremony.id)
+                  )
                 : t("keysGeneration.checkStep.errorUploading", {error: String(exception)})
         )
     }

@@ -3499,7 +3499,7 @@ const dutchTranslation: TranslationType = {
                 hsmUnavailable:
                     "De HSM kon uw bewaringsbestand nu niet openen. Probeer het over een paar minuten opnieuw.",
                 wrongFile:
-                    "Dit is niet het bewaringsbestand van uw trustee voor deze sleutelceremonie.",
+                    "Dit is niet het bewaringsbestand van uw trustee voor deze sleutelceremonie. Upload {{filename}}.",
                 custodyMismatch:
                     "Dit bestand past niet bij de manier waarop uw trustee zijn sleutels bewaart. Upload het bewaringsbestand dat u in de sleutelceremonie hebt gedownload.",
                 sealedKeysPending:

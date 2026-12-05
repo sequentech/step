@@ -3517,7 +3517,7 @@ const tagalogTranslation: TranslationType = {
                 hsmUnavailable:
                     "Hindi nabuksan ng HSM ang iyong file ng kustodiya sa ngayon. Subukan muli pagkalipas ng ilang minuto.",
                 wrongFile:
-                    "Hindi ito ang file ng kustodiya ng iyong trustee para sa key ceremony na ito.",
+                    "Hindi ito ang file ng kustodiya ng iyong trustee para sa key ceremony na ito. I-upload ang {{filename}}.",
                 custodyMismatch:
                     "Hindi tugma ang file na ito sa paraan ng pag-iingat ng iyong trustee sa mga susi nito. I-upload ang file ng kustodiya na na-download mo sa key ceremony.",
                 sealedKeysPending:

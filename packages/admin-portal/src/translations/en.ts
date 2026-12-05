@@ -3969,7 +3969,8 @@ const englishTranslation = {
                     "Your trustee server does not hold the keys this step needs. Ask an operator to check it.",
                 hsmUnavailable:
                     "The HSM could not open your custody file right now. Try again in a few minutes.",
-                wrongFile: "This is not your trustee's custody file for this key ceremony.",
+                wrongFile:
+                    "This is not your trustee's custody file for this key ceremony. Upload {{filename}}.",
                 custodyMismatch:
                     "This file does not match how your trustee keeps its keys. Upload the custody file you downloaded in the key ceremony.",
                 sealedKeysPending:
