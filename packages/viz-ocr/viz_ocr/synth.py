@@ -1,0 +1,294 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Synthetic Philippine-passport-like data page generator (PIL).
+
+This is NOT a replica of the real document: fonts, colours, security
+background and exact field positions are approximations. It produces a
+125 x 88 mm page with bilingual labels, the name values, and a valid TD3 MRZ,
+then optionally places it on a background with rotation, perspective, blur
+and glare. Use it for pipeline tests only.
+"""
+
+from __future__ import annotations
+
+import io
+import math
+import os
+import random
+import unicodedata
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from .mrz import build_td3
+
+PAGE_W_MM, PAGE_H_MM = 125.0, 88.0
+MRZ_PITCH_MM = 111.76 / 44  # 2.54 mm per character
+MRZ_LEFT_MM = 6.6
+MRZ_L1_TOP_MM = 72.8
+MRZ_L2_TOP_MM = 78.6
+MRZ_CHAR_H_MM = 3.0
+
+LABELS = {
+    "surname": "Surname / Apelyido",
+    "given_names": "Given names / Mga Pangalan",
+    "middle_name": "Middle name / Panggitnang Apelyido",
+}
+
+PEOPLE = [
+    ("DELA CRUZ", "JUAN", "SANTOS"),
+    ("PEÑA", "MARIA CLARA", "REYES"),
+    ("SANTOS", "JOSE", "PEÑALOSA"),
+    ("GARCIA", "ANA MARIE", "DE LEON"),
+    ("REYES", "PEDRO", "MAGBANUA"),
+    ("BAUTISTA", "LUZ", "NUÑEZ"),
+    ("MENDOZA", "RICARDO JR", "VILLANUEVA"),
+    ("AQUINO", "CRISTINA", "DIZON"),
+    ("CASTILLO", "MARK ANTHONY", "OCAMPO"),
+    ("VILLAREAL", "ROSARIO", "CAÑETE"),
+]
+
+_FONT_DIRS = [
+    "/usr/share/fonts/truetype/dejavu",
+    "/usr/share/fonts/dejavu",
+    "/usr/share/fonts/TTF",
+    "/usr/share/fonts/truetype/liberation",
+    "/Library/Fonts",
+    "/System/Library/Fonts/Supplemental",
+    "/System/Library/Fonts",
+]
+_FONT_NAMES = {
+    "sans": ["DejaVuSans.ttf", "LiberationSans-Regular.ttf", "Arial.ttf", "Helvetica.ttc"],
+    "bold": ["DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "Arial Bold.ttf", "Helvetica.ttc"],
+    "mono": ["DejaVuSansMono.ttf", "LiberationMono-Regular.ttf", "Courier New.ttf", "Menlo.ttc",
+             "Courier.ttc"],
+}
+
+
+def _font(kind: str, px: int) -> ImageFont.ImageFont:
+    for d in _FONT_DIRS:
+        for n in _FONT_NAMES[kind]:
+            p = os.path.join(d, n)
+            if os.path.exists(p):
+                try:
+                    return ImageFont.truetype(p, px)
+                except OSError:
+                    continue
+    return ImageFont.load_default(size=px)  # Pillow >= 10.1
+
+
+def fold(s: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c))
+
+
+@dataclass
+class Person:
+    surname: str = "DELA CRUZ"
+    given_names: str = "JUAN"
+    middle_name: str = "SANTOS"
+    document_number: str = "P1234567A"
+    date_of_birth: str = "900115"  # YYMMDD
+    sex: str = "M"
+    expiry: str = "320620"
+    extra: dict = field(default_factory=dict)
+
+
+@dataclass
+class Distort:
+    rotation_deg: float = 0.0
+    perspective: float = 0.0  # max corner jitter as a fraction of page width
+    blur_sigma: float = 0.0
+    glare: float = 0.0  # 0..1 strength
+    glare_pos: tuple[float, float] | None = None  # page-relative centre
+    noise: float = 3.0
+    jpeg_quality: int | None = None
+    margin: float = 0.12
+    seed: int = 0
+
+
+_MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+
+
+def _viz_date(yymmdd: str) -> str:
+    yy, mm, dd = int(yymmdd[:2]), int(yymmdd[2:4]), yymmdd[4:]
+    year = 1900 + yy if yy > 40 else 2000 + yy
+    return f"{dd} {_MONTHS[mm - 1]} {year}"
+
+
+def render_page(person: Person, px_per_mm: float = 12.0, seed: int = 0) -> tuple[np.ndarray, dict]:
+    """Render the clean data page. Returns (BGR image, truth dict)."""
+    rnd = random.Random(seed)
+    W, H = int(PAGE_W_MM * px_per_mm), int(PAGE_H_MM * px_per_mm)
+    mm = lambda v: int(round(v * px_per_mm))  # noqa: E731
+
+    # Security-like background: pale tint plus faint guilloche waves.
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    base = np.zeros((H, W, 3), np.float32)
+    base[..., 0] = 236 + 6 * np.sin(xx / (9 * px_per_mm))
+    base[..., 1] = 240 + 5 * np.sin(yy / (7 * px_per_mm))
+    base[..., 2] = 244
+    for k in range(6):
+        ph = rnd.uniform(0, 6.28)
+        wave = np.sin(xx / (3.1 * px_per_mm) + ph + 3 * np.sin(yy / (11 * px_per_mm) + k))
+        base -= (np.abs(wave) < 0.04)[..., None] * np.array([18, 10, 4], np.float32)
+    img = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8)[..., ::-1])
+    d = ImageDraw.Draw(img)
+
+    ink = (25, 25, 35)
+    label_ink = (70, 70, 110)
+    f_head = _font("bold", mm(2.6))
+    f_label = _font("sans", mm(1.7))
+    f_value = _font("bold", mm(2.9))
+    f_mrz = _font("mono", mm(MRZ_CHAR_H_MM * 1.25))
+
+    d.text((mm(36), mm(3.0)), "REPUBLIKA NG PILIPINAS / REPUBLIC OF THE PHILIPPINES",
+           font=f_head, fill=(40, 40, 90))
+    d.text((mm(36), mm(6.5)), "PASAPORTE / PASSPORT", font=f_label, fill=label_ink)
+
+    # Photo placeholder.
+    d.rectangle([mm(5), mm(12), mm(33), mm(50)], fill=(200, 200, 205), outline=(150, 150, 160))
+    d.ellipse([mm(12), mm(16), mm(26), mm(32)], fill=(170, 170, 178))
+    d.rectangle([mm(9), mm(34), mm(29), mm(50)], fill=(170, 170, 178))
+
+    x0, x1, x2 = 38, 64, 86
+    rows = [
+        (12.0, [(x0, "Type / Uri", "P"), (x1, "Code / Kodigo", "PHL"),
+                (x2, "Passport No. / Pasaporte Blg.", person.document_number)]),
+        (19.5, [(x0, LABELS["surname"], person.surname)]),
+        (27.0, [(x0, LABELS["given_names"], person.given_names)]),
+        (34.5, [(x0, LABELS["middle_name"], person.middle_name)]),
+        (42.0, [(x0, "Date of birth / Petsa ng Kapanganakan", _viz_date(person.date_of_birth)),
+                (x2, "Nationality / Nasyonalidad", "FILIPINO")]),
+        (49.5, [(x0, "Sex / Kasarian", person.sex), (x1, "Place of birth / Lugar ng Kapanganakan",
+                                                     "MANILA")]),
+        (57.0, [(x0, "Date of issue / Petsa ng Pagkakaloob", "21 JUN 2022"),
+                (x2, "Valid until / Bisa Hanggang", _viz_date(person.expiry))]),
+        (64.5, [(x0, "Issuing Authority / Maykapangyarihang Nagkaloob", "DFA MANILA")]),
+    ]
+    boxes = {}
+    for y, cells in rows:
+        for x, label, value in cells:
+            d.text((mm(x), mm(y)), label, font=f_label, fill=label_ink)
+            d.text((mm(x), mm(y + 2.4)), value, font=f_value, fill=ink)
+            bb = d.textbbox((mm(x), mm(y + 2.4)), value, font=f_value)
+            boxes[label] = bb
+
+    # MRZ with fixed pitch.
+    mrz_names_sur = fold(person.surname)
+    mrz_names_given = fold(person.given_names)
+    l1, l2 = build_td3(mrz_names_sur, mrz_names_given, person.document_number, "PHL",
+                       person.date_of_birth, person.sex, person.expiry)
+    for line, top in ((l1, MRZ_L1_TOP_MM), (l2, MRZ_L2_TOP_MM)):
+        for i, ch in enumerate(line):
+            cx = mm(MRZ_LEFT_MM + (i + 0.5) * MRZ_PITCH_MM)
+            d.text((cx, mm(top)), ch, font=f_mrz, fill=(10, 10, 10), anchor="mt")
+
+    truth = {
+        "surname": person.surname,
+        "given_names": person.given_names,
+        "middle_name": person.middle_name,
+        "middle_name_folded": fold(person.middle_name),
+        "document_number": person.document_number,
+        "date_of_birth": person.date_of_birth,
+        "mrz": [l1, l2],
+        "middle_name_box": boxes[LABELS["middle_name"]],
+        "px_per_mm": px_per_mm,
+    }
+    return np.array(img)[..., ::-1].copy(), truth
+
+
+def distort(page: np.ndarray, dist: Distort) -> np.ndarray:
+    rnd = np.random.default_rng(dist.seed)
+    h, w = page.shape[:2]
+    m = int(dist.margin * w)
+    cw, ch = w + 2 * m, h + 2 * m
+    # Background: a textured desk.
+    bg = np.full((ch, cw, 3), (95, 105, 120), np.uint8)
+    bg = cv2.add(bg, rnd.integers(0, 25, (ch, cw, 1), dtype=np.uint8).repeat(3, 2))
+    bg = cv2.GaussianBlur(bg, (0, 0), 3)
+
+    src = np.float32([[0, 0], [w, 0], [w, h], [0, h]])
+    dst = src + m
+    if dist.perspective:
+        jit = rnd.uniform(-dist.perspective, dist.perspective, (4, 2)) * w
+        dst = dst + jit.astype(np.float32)
+    if dist.rotation_deg:
+        c = np.array([cw / 2, ch / 2], np.float32)
+        a = math.radians(dist.rotation_deg)
+        R = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]], np.float32)
+        dst = (dst - c) @ R.T + c
+    # Grow the canvas so nothing is cut off.
+    mn, mx = dst.min(0), dst.max(0)
+    off = np.maximum(0, -mn) + 10
+    dst = dst + off
+    cw2, ch2 = int(max(cw, mx[0] + off[0] + 10)), int(max(ch, mx[1] + off[1] + 10))
+    bg = cv2.resize(bg, (cw2, ch2))
+    Hm = cv2.getPerspectiveTransform(src, dst.astype(np.float32))
+    warped = cv2.warpPerspective(page, Hm, (cw2, ch2), flags=cv2.INTER_LINEAR)
+    mask = cv2.warpPerspective(np.full((h, w), 255, np.uint8), Hm, (cw2, ch2))
+    out = np.where(mask[..., None] > 127, warped, bg)
+
+    if dist.glare:
+        gx, gy = dist.glare_pos or (rnd.uniform(0.3, 0.8), rnd.uniform(0.2, 0.6))
+        center = Hm @ np.array([gx * w, gy * h, 1.0])
+        center = center[:2] / center[2]
+        yy, xx = np.mgrid[0:ch2, 0:cw2].astype(np.float32)
+        r = 0.18 * w
+        g = np.exp(-(((xx - center[0]) / r) ** 2 + ((yy - center[1]) / (0.6 * r)) ** 2))
+        g = np.clip(g * 1.6 * dist.glare, 0, 1)[..., None]
+        out = (out * (1 - g) + 255 * g).astype(np.uint8)
+    if dist.blur_sigma:
+        out = cv2.GaussianBlur(out, (0, 0), dist.blur_sigma)
+    if dist.noise:
+        out = np.clip(out + rnd.normal(0, dist.noise, out.shape), 0, 255).astype(np.uint8)
+    return out
+
+
+def encode(img: np.ndarray, jpeg_quality: int | None = None) -> bytes:
+    if jpeg_quality:
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality])
+    else:
+        ok, buf = cv2.imencode(".png", img)
+    assert ok
+    return buf.tobytes()
+
+
+def make(person: Person | None = None, dist: Distort | None = None,
+         px_per_mm: float = 12.0) -> tuple[bytes, dict]:
+    """Return (encoded image bytes, truth)."""
+    person = person or Person()
+    dist = dist or Distort()
+    page, truth = render_page(person, px_per_mm, seed=dist.seed)
+    img = distort(page, dist)
+    truth["distort"] = dist.__dict__.copy()
+    return encode(img, dist.jpeg_quality), truth
+
+
+def variants(n: int = 30, seed: int = 1) -> list[tuple[str, Person, Distort]]:
+    """A deterministic suite of named variants for accuracy reports."""
+    rnd = random.Random(seed)
+    out = []
+    kinds = ["clean", "rot", "blur", "persp", "glare", "combo"]
+    for i in range(n):
+        sur, given, mid = PEOPLE[i % len(PEOPLE)]
+        kind = kinds[i % len(kinds)]
+        doc = "P" + "".join(rnd.choice("0123456789") for _ in range(7)) + rnd.choice("ABC")
+        p = Person(sur, given, mid, doc, f"{rnd.randint(50, 99):02d}{rnd.randint(1, 12):02d}"
+                   f"{rnd.randint(1, 28):02d}", rnd.choice("MF"),
+                   f"3{rnd.randint(0, 4)}{rnd.randint(1, 12):02d}{rnd.randint(1, 28):02d}")
+        d = Distort(seed=i)
+        if kind in ("rot", "combo"):
+            d.rotation_deg = rnd.uniform(-12, 12)
+        if kind in ("blur", "combo"):
+            d.blur_sigma = rnd.uniform(0.8, 1.8)
+        if kind in ("persp", "combo"):
+            d.perspective = rnd.uniform(0.02, 0.05)
+        if kind == "glare":
+            d.glare = rnd.uniform(0.4, 0.8)
+        if kind == "combo":
+            d.jpeg_quality = 80
+        out.append((f"{i:02d}-{kind}", p, d))
+    return out

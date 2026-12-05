@@ -1,0 +1,99 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Find the two MRZ lines: blackhat + Scharr-x, close, Otsu, minAreaRect."""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from .base import Stage, StageError
+
+MRZ_LINE_MM = 111.76  # 44 chars x 2.54 mm
+
+
+def norm_rect(rect):
+    (cx, cy), (w, h), a = rect
+    if w < h:
+        w, h, a = h, w, a - 90
+    while a > 45:
+        a -= 180
+    while a <= -45:
+        a += 180
+    # after the swap a is within (-45, 45] for near-horizontal boxes
+    return (cx, cy), (w, h), a
+
+
+class MrzLocate(Stage):
+    defaults = {"work_width": 1000, "min_aspect": 10.0, "min_width_frac": 0.3,
+                "pair_width_tol": 0.15}
+
+    def run(self, ctx):
+        gray = ctx["gray"]
+        H0, W0 = gray.shape
+        ww = self.p("work_width")
+        s = ww / W0
+        g = cv2.resize(gray, (ww, int(H0 * s)), interpolation=cv2.INTER_AREA)
+        g = cv2.GaussianBlur(g, (3, 3), 0)
+        k = ww / 1000.0
+        rect_k = cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, int(15 * k)), max(3, int(5 * k))))
+        black = cv2.morphologyEx(g, cv2.MORPH_BLACKHAT, rect_k)
+        gx = cv2.Scharr(black, cv2.CV_32F, 1, 0)
+        gx = np.abs(gx)
+        gx = (255 * (gx - gx.min()) / max(1e-6, gx.max() - gx.min())).astype(np.uint8)
+        close_k = cv2.getStructuringElement(cv2.MORPH_RECT, (max(5, int(25 * k)), max(1, int(3 * k))))
+        closed = cv2.morphologyEx(gx, cv2.MORPH_CLOSE, close_k)
+        _, th = cv2.threshold(closed, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+        th = cv2.erode(th, None, iterations=1)
+        th = cv2.dilate(th, None, iterations=1)
+        cnts, _ = cv2.findContours(th, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+        cands = []
+        for c in cnts:
+            (cx, cy), (w, h), a = norm_rect(cv2.minAreaRect(c))
+            if h < 2 or w / h < self.p("min_aspect") or w < self.p("min_width_frac") * ww:
+                continue
+            cands.append({"c": c, "cx": cx, "cy": cy, "w": w, "h": h, "a": a})
+        if ctx.debug:
+            vis = cv2.cvtColor(th, cv2.COLOR_GRAY2BGR)
+            for cd in cands:
+                cv2.drawContours(vis, [cd["c"]], -1, (0, 200, 255), 2)
+            ctx.image("mrz_threshold", vis)
+        if len(cands) < 1:
+            raise StageError("mrz_locate: no MRZ-like text lines found")
+
+        # Pair: two near-parallel lines of similar length, one right below the other.
+        best, best_score = None, -1e9
+        tol = self.p("pair_width_tol")
+        for i, a in enumerate(cands):
+            for j, b in enumerate(cands):
+                if i == j:
+                    continue
+                if abs(a["w"] - b["w"]) > tol * max(a["w"], b["w"]) or abs(a["a"] - b["a"]) > 4:
+                    continue
+                ang = np.radians(a["a"])
+                # signed offset of b relative to a along the line normal (positive = below)
+                dy = -(b["cx"] - a["cx"]) * np.sin(ang) + (b["cy"] - a["cy"]) * np.cos(ang)
+                dx = (b["cx"] - a["cx"]) * np.cos(ang) + (b["cy"] - a["cy"]) * np.sin(ang)
+                lh = max(a["h"], b["h"])
+                if not (0.8 * lh < dy < 4.0 * lh) or abs(dx) > 0.1 * a["w"]:
+                    continue
+                score = a["w"] + b["w"] + 0.5 * (a["cy"] + b["cy"]) * 0.2
+                if score > best_score:
+                    best, best_score = (a, b), score
+        if best is None:
+            raise StageError("mrz_locate: found text lines but no 2-line MRZ pair")
+        pts = np.vstack([best[0]["c"], best[1]["c"]]).reshape(-1, 2).astype(np.float32) / s
+        (cx, cy), (w, h), a = norm_rect(cv2.minAreaRect(pts))
+        box = cv2.boxPoints(((cx, cy), (w, h), a))
+        ppm = w / MRZ_LINE_MM
+        ctx["mrz_band"] = {"center": [float(cx), float(cy)], "size": [float(w), float(h)],
+                           "angle": float(a), "box": box.tolist()}
+        ctx["px_per_mm"] = float(ppm)
+        if ctx.debug:
+            vis = ctx["img"].copy()
+            cv2.polylines(vis, [box.astype(np.int32)], True, (0, 0, 255), max(2, int(3 / s)))
+            ctx.image("mrz_band", vis)
+        return [f"{len(cands)} candidate lines", f"angle {a:.2f} deg", f"band {w:.0f}x{h:.0f}px",
+                f"{ppm:.2f} px/mm"]

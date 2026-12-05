@@ -1,0 +1,116 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+"""ICAO 9303 TD3 (2 x 44) helpers: check digits, building and parsing."""
+
+from __future__ import annotations
+
+import re
+
+TD3_LEN = 44
+_WEIGHTS = (7, 3, 1)
+
+# OCR confusion maps for fields whose charset we know.
+_TO_DIGIT = str.maketrans({"O": "0", "Q": "0", "D": "0", "U": "0", "I": "1", "L": "1",
+                           "Z": "2", "S": "5", "G": "6", "B": "8", "T": "7"})
+_TO_ALPHA = str.maketrans({"0": "O", "1": "I", "2": "Z", "5": "S", "6": "G", "8": "B", "7": "T"})
+
+
+def char_value(c: str) -> int:
+    if c.isdigit():
+        return int(c)
+    if "A" <= c <= "Z":
+        return ord(c) - 55
+    return 0  # '<' and anything else
+
+
+def check_digit(s: str) -> str:
+    return str(sum(char_value(c) * _WEIGHTS[i % 3] for i, c in enumerate(s)) % 10)
+
+
+def clean(text: str) -> str:
+    """Map an OCR string onto the MRZ charset A-Z 0-9 <."""
+    t = text.upper()
+    t = t.replace("«", "<<").replace("‹", "<").replace("〈", "<").replace("く", "<")
+    t = t.replace("(", "<").replace("{", "<").replace("[", "<")
+    t = re.sub(r"\s+", "", t)
+    return re.sub(r"[^A-Z0-9<]", "", t)
+
+
+def _name_field(s: str) -> str:
+    return s.upper().replace("-", "<").replace(" ", "<").replace("'", "")
+
+
+def build_td3(surname: str, given_names: str, document_number: str, nationality: str,
+              date_of_birth: str, sex: str, expiry: str, issuing: str = "PHL",
+              personal: str = "") -> tuple[str, str]:
+    """Build both TD3 lines with correct check digits (dates YYMMDD)."""
+    names = _name_field(surname) + "<<" + _name_field(given_names)
+    l1 = ("P<" + issuing + names + "<" * TD3_LEN)[:TD3_LEN]
+    doc = (document_number + "<" * 9)[:9]
+    pers = (personal + "<" * 14)[:14]
+    pers_cd = check_digit(pers) if personal else "<"
+    body = (doc + check_digit(doc) + nationality + date_of_birth + check_digit(date_of_birth)
+            + sex + expiry + check_digit(expiry) + pers + pers_cd)
+    comp = body[0:10] + body[13:20] + body[21:43]
+    l2 = body + check_digit(comp)
+    assert len(l1) == TD3_LEN and len(l2) == TD3_LEN
+    return l1, l2
+
+
+def _fix(s: str, digits: bool) -> str:
+    return s.translate(_TO_DIGIT if digits else _TO_ALPHA)
+
+
+def parse_td3(l1: str, l2: str) -> dict:
+    l1 = (clean(l1) + "<" * TD3_LEN)[:TD3_LEN]
+    l2 = (clean(l2) + "<" * TD3_LEN)[:TD3_LEN]
+    # Line 2 positional repair: digits where digits must be, letters where letters must be.
+    doc = l2[0:9]
+    doc_cd = _fix(l2[9], True)
+    nat = _fix(l2[10:13], False)
+    dob = _fix(l2[13:19], True)
+    dob_cd = _fix(l2[19], True)
+    sex = l2[20].replace("H", "M")
+    exp = _fix(l2[21:27], True)
+    exp_cd = _fix(l2[27], True)
+    pers = l2[28:42]
+    pers_cd = l2[42]
+    comp_cd = _fix(l2[43], True)
+    l2 = doc + doc_cd + nat + dob + dob_cd + sex + exp + exp_cd + pers + pers_cd + comp_cd
+
+    name_part = l1[5:]
+    if "<<" in name_part:
+        sur, given = name_part.split("<<", 1)
+    else:
+        sur, given = name_part, ""
+    surname = _fix(sur, False).replace("<", " ").strip()
+    given_names = re.sub(r" +", " ", _fix(given, False).replace("<", " ")).strip()
+
+    comp = l2[0:10] + l2[13:20] + l2[21:43]
+    checks = {
+        "document_number": check_digit(doc) == doc_cd,
+        "date_of_birth": check_digit(dob) == dob_cd,
+        "expiry": check_digit(exp) == exp_cd,
+        "composite": check_digit(comp) == comp_cd,
+    }
+    return {
+        "raw_lines": [l1, l2],
+        "document_type": l1[0:2].replace("<", ""),
+        "issuing_state": _fix(l1[2:5], False),
+        "surname": surname,
+        "given_names": given_names,
+        "document_number": doc.replace("<", ""),
+        "nationality": nat,
+        "date_of_birth": dob,
+        "sex": sex,
+        "expiry": exp,
+        "check_digits_ok": checks,
+    }
+
+
+def empty_mrz() -> dict:
+    return {"raw_lines": [], "surname": "", "given_names": "", "document_number": "",
+            "nationality": "", "date_of_birth": "", "sex": "", "expiry": "",
+            "check_digits_ok": {"document_number": False, "date_of_birth": False,
+                                "expiry": False, "composite": False}}
