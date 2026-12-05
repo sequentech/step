@@ -13,7 +13,11 @@ const button = (action: string) => screen.getByRole("button", {name: prefix + ac
 const lockdownActions = () =>
     screen
         .queryAllByRole("button")
-        .filter((b) => /endAction|cancelEnd|cancelInvalidEnds|scheduleEnd|replaceEnd|now\.end/.test(b.textContent ?? ""))
+        .filter((b) =>
+            /endAction|cancelEnd|cancelInvalidEnds|scheduleEnd|replaceEnd|now\.end/.test(
+                b.textContent ?? ""
+            )
+        )
 const missing = (action: string) => screen.queryByRole("button", {name: prefix + action})
 const validEnd = {
     task_id: "tenant_tenant_event_event_END_LOCKDOWN_PERIOD",

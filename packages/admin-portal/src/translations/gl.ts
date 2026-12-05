@@ -1811,7 +1811,8 @@ const galegoTranslation: TranslationType = {
                     titleUnknown: "Setup locked",
                     lockedList:
                         "Locked: generating new ballot publications, signing rules, lifecycle policies, monitoring settings, schedule changes other than voting, deleting the event.",
-                    hiddenList: "Hidden during lockdown: areas, texts, messaging and the Publish tab.",
+                    hiddenList:
+                        "Hidden during lockdown: areas, texts, messaging and the Publish tab.",
                     stillWorks:
                         "Still works: voting (online and kiosk), voters and approvals, opening/closing/extending voting, keys, tally, reports.",
                     endsAt: "Ends {{date}}.",

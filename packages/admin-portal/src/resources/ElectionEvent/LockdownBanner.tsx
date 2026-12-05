@@ -178,7 +178,9 @@ export const LockdownBanner: React.FC<{event: Sequent_Backend_Election_Event}> =
             sx={{mx: 2, mb: 2, border: "1px solid", borderColor: "warning.light"}}
         >
             <AlertTitle>
-                {started ? t(`${prefix}.title`, {date: format(started)}) : t(`${prefix}.titleUnknown`)}
+                {started
+                    ? t(`${prefix}.title`, {date: format(started)})
+                    : t(`${prefix}.titleUnknown`)}
             </AlertTitle>
             <Typography variant="body2">{t(`${prefix}.lockedList`)}</Typography>
             <Typography variant="body2">{t(`${prefix}.hiddenList`)}</Typography>

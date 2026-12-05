@@ -1835,7 +1835,8 @@ const tagalogTranslation: TranslationType = {
                     titleUnknown: "Naka-lock ang setup",
                     lockedList:
                         "Naka-lock: paggawa ng bagong ballot publication, signing rules, lifecycle policies, monitoring settings, pagbabago sa iskedyul maliban sa pagboto, pagbura ng event.",
-                    hiddenList: "Nakatago habang naka-lockdown: areas, texts, messaging at ang Publish tab.",
+                    hiddenList:
+                        "Nakatago habang naka-lockdown: areas, texts, messaging at ang Publish tab.",
                     stillWorks:
                         "Gumagana pa rin: pagboto (online at kiosk), mga botante at approvals, pagbukas/pagsara/pagpapahaba ng pagboto, keys, tally, reports.",
                     endsAt: "Matatapos sa {{date}}.",
