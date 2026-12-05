@@ -40,15 +40,22 @@ fn main() -> anyhow::Result<()> {
         let r = viz_ocr::pipeline::run(&req, &bytes);
         let present = r.fields.get("middle_name").and_then(|f| f.present);
         let t = r.timings_ms.get("total").copied().unwrap_or(0);
+        let laps: Vec<String> = r
+            .timings_ms
+            .iter()
+            .filter(|(k, _)| k.as_str() != "total")
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
         println!(
-            "{id} {}x{} tier {} present {:?} {}ms read {}ms {}",
+            "{id} {}x{} tier {} present {:?} {}ms read {}ms {} laps {}",
             r.image.width,
             r.image.height,
             r.tier,
             present,
             t,
             r.timings_ms.get("mrz_read").copied().unwrap_or(0),
-            r.reasons.join(",")
+            r.reasons.join(","),
+            laps.join(",")
         );
         *tally.entry(r.tier).or_default() += 1;
         ms.push(t);

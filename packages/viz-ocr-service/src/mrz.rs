@@ -259,6 +259,43 @@ pub fn line1_plausible(l1: &str) -> bool {
         >= 3
 }
 
+/// Letters this line-1 read lost compared with another clean (noise 0) read: its name
+/// letters are a strict subsequence of theirs (the whole-line recogniser drops letters
+/// next to '<', which can make the filler start early and look clean). Python `_dropped`.
+pub fn dropped(l1: &str, others: &[String]) -> usize {
+    let letters = |t: &str| -> Vec<char> {
+        clean(t)
+            .chars()
+            .skip(5)
+            .filter(char::is_ascii_uppercase)
+            .collect()
+    };
+    let a = letters(l1);
+    let mut worst = 0;
+    for o in others {
+        if line1_noise(o) > 0 {
+            continue;
+        }
+        let b = letters(o);
+        if b.len() > a.len() {
+            let mut it = b.iter();
+            if a.iter().all(|ch| it.any(|x| x == ch)) {
+                worst = worst.max(b.len() - a.len());
+            }
+        }
+    }
+    worst
+}
+
+/// Line 1 shows 'P<' + the line-2 nationality as its issuing state (after re-anchoring).
+/// A line whose leading letters were dropped ('<HDEA<R<<N...') is re-anchored to 'P<' by
+/// `realign_line1` and looks clean, but its "issuing state" is name letters: it must not
+/// stop the read early nor win the line-1 choice over a read with the real header.
+pub fn line1_header_ok(l1: &str, nationality: &str) -> bool {
+    let s = realign_line1(l1, nationality);
+    s.starts_with("P<") && s.get(2..5) == Some(nationality)
+}
+
 pub fn line1_noise(l1: &str) -> usize {
     let s = pad44(&realign_line1(l1, ""));
     let name: Vec<char> = s.chars().skip(5).collect();
@@ -368,6 +405,35 @@ mod tests {
         assert_eq!(m.document_number, "P1234567A");
         assert_eq!(m.date_of_birth, "900101");
         assert!(!m.names_unsplit);
+    }
+
+    #[test]
+    fn header_must_match_nationality() {
+        assert!(line1_header_ok(
+            "P<PHLDELA<CRUZ<<JUAN<<<<<<<<<<<<<<<<<<<<<<<<",
+            "PHL"
+        ));
+        assert!(line1_header_ok(
+            "<PHLDELA<CRUZ<<JUAN<<<<<<<<<<<<<<<<<<<<<<<<",
+            "PHL"
+        ));
+        assert!(!line1_header_ok(
+            "<HDEA<R<<N<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<",
+            "PHL"
+        ));
+        assert!(!line1_header_ok(
+            "P<HREES<<D<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<",
+            "PHL"
+        ));
+    }
+
+    #[test]
+    fn dropped_letters_lose_to_full_read() {
+        let full = "P<PHLDELA<CRUZ<<JUAN<CARLOS<<<<<<<<<<<<<<<<<".to_string();
+        let lost = "P<PHLDELA<CRUZ<<JUAN<CAR<<<<<<<<<<<<<<<<<<<<".to_string();
+        let all = [full.clone(), lost.clone()];
+        assert_eq!(dropped(&lost, &all), 3);
+        assert_eq!(dropped(&full, &all), 0);
     }
 
     #[test]

@@ -538,13 +538,16 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     ctx.lap("ocr", t);
 
     if let Some(m) = &mut mrz {
-        // Pick line 1 separately: plausible first (a name in it), then lowest filler noise,
+        // Pick line 1 separately: plausible first (a name in it), then lowest filler noise
+        // plus letters dropped against another clean read (Python `_dropped`),
         // ties by agreement with the VIZ.
         let texts: Vec<String> = lines.iter().map(|l| key(&l.text)).collect();
+        let nat = m.nationality.clone();
         let score = |l1: &str| {
             (
                 !mrz::line1_plausible(l1),
-                mrz::line1_noise(l1),
+                !mrz::line1_header_ok(l1, &nat),
+                mrz::line1_noise(l1) + mrz::dropped(l1, &line1s),
                 -(printed_agreement(l1, &texts) as i64),
             )
         };
@@ -1281,6 +1284,7 @@ fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec
         if wm.checks.all()
             && mrz::line1_noise(&wm.raw_lines[0]) == 0
             && mrz::line1_plausible(&wm.raw_lines[0])
+            && mrz::line1_header_ok(&wm.raw_lines[0], &wm.nationality)
         {
             line1s.push(wm.raw_lines[0].clone());
             best = Some(wm);
@@ -1296,8 +1300,19 @@ fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec
                 }
             }
         }
-        if let Some(c) = read_by_cells(eng, &img, geo, &whole, until) {
-            cands.insert(0, c);
+        // Early stop: the assembled read is already verified with a clean line 1, so the
+        // per-cell pass cannot improve it.
+        let asm_ok = cands.len() > 1 && {
+            let m = mrz::parse_td3(&cands[1][0], &cands[1][1]);
+            m.checks.all()
+                && mrz::line1_noise(&m.raw_lines[0]) == 0
+                && mrz::line1_plausible(&m.raw_lines[0])
+                && mrz::line1_header_ok(&m.raw_lines[0], &m.nationality)
+        };
+        if !asm_ok {
+            if let Some(c) = read_by_cells(eng, &img, geo, &whole, until) {
+                cands.insert(0, c);
+            }
         }
         for [l1, l2] in cands {
             let m = mrz::parse_td3(&l1, &l2);
@@ -1331,7 +1346,7 @@ fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec
             if x.checks.all()
                 && line1s
                     .iter()
-                    .any(|l| mrz::line1_noise(l) == 0 && l.starts_with("P<"))
+                    .any(|l| mrz::line1_noise(l) == 0 && mrz::line1_header_ok(l, &x.nationality))
             {
                 break;
             }
