@@ -1,8 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
 # Re-read on every request (hot reload). Passed as `config` to pipeline.run().
 # Default pipeline when the request does not choose one: auto | viz_ocr | inline
 pipeline: auto
 # Downscale so the longest side is at most this many pixels before OCR (0 = off).
 max_side: 2000
+# If fewer than 2 MRZ-like lines are found upright, retry OCR rotated 90/180/270.
+try_rotations: true
+# Re-import viz_ocr on every request so its edits apply without a restart.
+reload_viz_ocr: true
 # Minimum OCR line confidence kept in `lines`.
 min_conf: 0.3
 # Fuzzy match threshold (0..1) for locating the MRZ surname/given names in the VIZ.

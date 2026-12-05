@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
 """Render a SYNTHETIC PH-passport-like data page (fake person) for testing.
 
 Usage: python synth.py [out.jpg] [--surname "DELA CRUZ"] [--given JUAN] [--middle SANTOS] [--rotate 0] [--noise 0]

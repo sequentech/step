@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
 """OCR debug tool: phones capture a passport data page, the laptop shows the OCR pipeline.
 
 Run with ./run.sh (creates a venv). Serves HTTPS on 8443 (camera needs a secure
