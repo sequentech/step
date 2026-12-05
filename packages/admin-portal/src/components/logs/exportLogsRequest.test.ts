@@ -122,6 +122,10 @@ describe("an election event's export", () => {
             electionId: null,
             areaId: null,
             username: null,
+            // The activity logs report's filters, none chosen.
+            areaIds: null,
+            accountKind: null,
+            tallyAuthorization: false,
             ...RANGE,
         })
     })
@@ -138,7 +142,17 @@ describe("an election event's export", () => {
                 EExportLogsFormat.SQL,
                 RANGE
             )
-        ).toEqual({electionEventId: EVENT, format: "SQL", scope, ...sent, ...RANGE})
+        ).toEqual({
+            electionEventId: EVENT,
+            format: "SQL",
+            scope,
+            ...sent,
+            // Only the whole event's CSV or PDF report takes filters.
+            areaIds: null,
+            accountKind: null,
+            tallyAuthorization: null,
+            ...RANGE,
+        })
     })
 })
 
