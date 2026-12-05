@@ -150,9 +150,12 @@ pub struct Decision {
     pub names_from_viz: bool,
 }
 
-static RE_MIDDLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)MIDDLE|PANGGITNA|GITNANG").expect("regex"));
-static RE_GIVEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)GIVEN|PANGALAN|\bNOMBRE").expect("regex"));
-static RE_SURNAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)SURNAME|APELYIDO|APELLIDO").expect("regex"));
+static RE_MIDDLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)MIDDLE|PANGGITNA|GITNANG").expect("regex"));
+static RE_GIVEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)GIVEN|PANGALAN|\bNOMBRE").expect("regex"));
+static RE_SURNAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)SURNAME|APELYIDO|APELLIDO").expect("regex"));
 static RE_OTHER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)PETSA|DATE|SEX|KASARIAN|NATIONAL|NASYONAL|PLACE|LUGAR|ISSU|AUTHORIT|MAYKAPANGYARIHAN|VALID|BISA|PASSPORT|PASAPORTE|TYPE|CODE|KODIGO|\bURI\b|FECHA|SEXO|NACIONALIDAD|AUTORIDAD|EXPED|CADUC|DOMICIL",
@@ -162,19 +165,71 @@ static RE_OTHER: LazyLock<Regex> = LazyLock::new(|| {
 static RE_LOWER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[a-z]").expect("regex"));
 static RE_ANY_LABEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)/|NAME").expect("regex"));
 static RE_MONTHS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC|ENE|ABR|AGO|DIC)\b").expect("regex")
+    Regex::new(r"\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC|ENE|ABR|AGO|DIC)\b")
+        .expect("regex")
 });
 
 const NATIONALITY_WORDS: &[&str] = &[
-    "FILIPINO", "FILIPINA", "PILIPINO", "PILIPINA", "PHILIPPINE", "PHILIPPINES", "PILIPINAS", "ESPANOLA", "ESPANOL",
-    "SPANISH", "SPAIN", "ESPANA", "AMERICAN", "UNITED STATES", "BRITISH", "BRITISH CITIZEN", "CANADIAN", "AUSTRALIAN",
-    "JAPANESE", "CHINESE", "KOREAN", "INDIAN", "GERMAN", "DEUTSCH", "FRENCH", "FRANCAISE", "FRANCAIS", "ITALIAN",
-    "ITALIANA", "PORTUGUESE", "PORTUGUESA", "MEXICAN", "MEXICANA", "INDONESIAN", "MALAYSIAN", "SINGAPOREAN", "THAI",
-    "VIETNAMESE", "SAUDI", "EMIRATI", "DUTCH", "NEDERLANDSE", "SWISS", "IRISH", "NEW ZEALANDER", "TAIWANESE",
-    "ARGENTINA", "ARGENTINE", "COLOMBIANA", "COLOMBIAN", "PERUANA", "VENEZOLANA", "CHILENA", "CUBANA", "BRASILEIRA",
+    "FILIPINO",
+    "FILIPINA",
+    "PILIPINO",
+    "PILIPINA",
+    "PHILIPPINE",
+    "PHILIPPINES",
+    "PILIPINAS",
+    "ESPANOLA",
+    "ESPANOL",
+    "SPANISH",
+    "SPAIN",
+    "ESPANA",
+    "AMERICAN",
+    "UNITED STATES",
+    "BRITISH",
+    "BRITISH CITIZEN",
+    "CANADIAN",
+    "AUSTRALIAN",
+    "JAPANESE",
+    "CHINESE",
+    "KOREAN",
+    "INDIAN",
+    "GERMAN",
+    "DEUTSCH",
+    "FRENCH",
+    "FRANCAISE",
+    "FRANCAIS",
+    "ITALIAN",
+    "ITALIANA",
+    "PORTUGUESE",
+    "PORTUGUESA",
+    "MEXICAN",
+    "MEXICANA",
+    "INDONESIAN",
+    "MALAYSIAN",
+    "SINGAPOREAN",
+    "THAI",
+    "VIETNAMESE",
+    "SAUDI",
+    "EMIRATI",
+    "DUTCH",
+    "NEDERLANDSE",
+    "SWISS",
+    "IRISH",
+    "NEW ZEALANDER",
+    "TAIWANESE",
+    "ARGENTINA",
+    "ARGENTINE",
+    "COLOMBIANA",
+    "COLOMBIAN",
+    "PERUANA",
+    "VENEZOLANA",
+    "CHILENA",
+    "CUBANA",
+    "BRASILEIRA",
     "BRAZILIAN",
 ];
-const SEX_WORDS: &[&str] = &["M", "F", "X", "MALE", "FEMALE", "LALAKI", "BABAE", "M F", "F M"];
+const SEX_WORDS: &[&str] = &[
+    "M", "F", "X", "MALE", "FEMALE", "LALAKI", "BABAE", "M F", "F M",
+];
 
 /// Label kind of a text line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,7 +284,22 @@ pub fn is_phl(mrz: &Mrz) -> Option<bool> {
     if st == "PHL" {
         return Some(true);
     }
-    Some(levenshtein(&st, "PHL") <= 1 && levenshtein(&nat, "PHL") <= 1)
+    if levenshtein(&st, "PHL") <= 1 && levenshtein(&nat, "PHL") <= 1 {
+        return Some(true);
+    }
+    // Never call a passport non-PH on an unverified read: with every check digit failing
+    // the codes are as unreliable as the rest, so the PH rules apply as when the MRZ is
+    // not read (Python reference round 3, anchor.is_phl).
+    if mrz.checks.count() == 0 {
+        return None;
+    }
+    // Line 2 says PHL but line 1 is misaligned ('<' or digits where the issuing state
+    // belongs): trust line 2.
+    let raw_st = &mrz.issuing_state;
+    if nat == "PHL" && !(raw_st.len() == 3 && raw_st.chars().all(|c| c.is_ascii_uppercase())) {
+        return Some(true);
+    }
+    Some(false)
 }
 
 fn iso3_nationality(code: &str) -> &'static [&'static str] {
@@ -267,7 +337,11 @@ impl Anchor<'_> {
         if let Some(t) = self.geo.mrz_top_mm {
             ymax = ymax.min(t - 1.0);
         }
-        lines.iter().filter(|l| (l.cy() - self.geo.pad) / self.geo.ppm < ymax).cloned().collect()
+        lines
+            .iter()
+            .filter(|l| (l.cy() - self.geo.pad) / self.geo.ppm < ymax)
+            .cloned()
+            .collect()
     }
 
     fn best<'l>(&self, lines: &'l [Line], target: &str) -> Option<&'l Line> {
@@ -284,7 +358,13 @@ impl Anchor<'_> {
         best.filter(|b| b.1 >= self.p.min_score).map(|b| b.0)
     }
 
-    fn below<'l>(&self, lines: &'l [Line], r: &Line, need_value: bool, max_gap_mm: f32) -> Option<&'l Line> {
+    fn below<'l>(
+        &self,
+        lines: &'l [Line],
+        r: &Line,
+        need_value: bool,
+        max_gap_mm: f32,
+    ) -> Option<&'l Line> {
         let gap = self.mm(max_gap_mm);
         let mut out: Option<&Line> = None;
         for l in lines {
@@ -325,7 +405,14 @@ impl Anchor<'_> {
         owned
     }
 
-    fn reject_reason(&self, lines: &[Line], ln: &Line, mrz: &Mrz, owned: &[usize], check_nat: bool) -> Option<&'static str> {
+    fn reject_reason(
+        &self,
+        lines: &[Line],
+        ln: &Line,
+        mrz: &Mrz,
+        owned: &[usize],
+        check_nat: bool,
+    ) -> Option<&'static str> {
         let t = &ln.text;
         let f = fold(&norm_name(t));
         if label_kind(t).is_some() || is_label(t) {
@@ -371,7 +458,11 @@ impl Anchor<'_> {
 
     fn name_pair<'l>(&self, lines: &'l [Line], mrz: &Mrz) -> Option<(&'l Line, &'l Line)> {
         let l1 = mrz.raw_lines.first()?;
-        let field: String = l1.chars().skip(5).filter(char::is_ascii_uppercase).collect();
+        let field: String = l1
+            .chars()
+            .skip(5)
+            .filter(char::is_ascii_uppercase)
+            .collect();
         if field.chars().count() < 4 {
             return None;
         }
@@ -389,18 +480,26 @@ impl Anchor<'_> {
             if ratio(&fa, &head) < 80.0 {
                 continue;
             }
-            let Some(b) = self.below(lines, a, true, self.p.max_gap_mm) else { continue };
+            let Some(b) = self.below(lines, a, true, self.p.max_gap_mm) else {
+                continue;
+            };
             let sc = partial_ratio(&format!("{fa}{}", key(&b.text)), &field);
             if best.is_none_or(|x| sc > x.2) {
                 best = Some((a, b, sc));
             }
         }
-        best.filter(|b| b.2 >= self.p.min_score + 25.0).map(|b| (b.0, b.1))
+        best.filter(|b| b.2 >= self.p.min_score + 25.0)
+            .map(|b| (b.0, b.1))
     }
 
     /// Run the anchor. `ink_under(label)` counts glyph-like dark components
     /// between the label and the next row (the empty-field check).
-    pub fn run(&self, all_lines: &[Line], mrz: &Mrz, ink_under: &dyn Fn(&Line, &[Line]) -> usize) -> Decision {
+    pub fn run(
+        &self,
+        all_lines: &[Line],
+        mrz: &Mrz,
+        ink_under: &dyn Fn(&Line, &[Line]) -> usize,
+    ) -> Decision {
         let lines = self.viz(all_lines);
         let mut d = Decision {
             present: None,
@@ -413,8 +512,16 @@ impl Anchor<'_> {
             given_distance: None,
             names_from_viz: false,
         };
-        let sur = if mrz.surname.is_empty() { None } else { self.best(&lines, &mrz.surname) };
-        let giv = if mrz.given_names.is_empty() { None } else { self.best(&lines, &mrz.given_names) };
+        let sur = if mrz.surname.is_empty() {
+            None
+        } else {
+            self.best(&lines, &mrz.surname)
+        };
+        let giv = if mrz.given_names.is_empty() {
+            None
+        } else {
+            self.best(&lines, &mrz.given_names)
+        };
         d.surname_distance = sur.map(|l| name_distance(&l.text, &mrz.surname));
         d.given_distance = giv.map(|l| name_distance(&l.text, &mrz.given_names));
         d.surname = sur.cloned();
@@ -430,7 +537,10 @@ impl Anchor<'_> {
             Some(true) => {}
         }
         let owned = self.owned(&lines);
-        if let Some(label) = lines.iter().find(|l| label_kind(&l.text) == Some(LabelKind::Middle)) {
+        if let Some(label) = lines
+            .iter()
+            .find(|l| label_kind(&l.text) == Some(LabelKind::Middle))
+        {
             if let Some(cand) = self.below(&lines, label, false, self.p.label_value_gap_mm) {
                 if label_kind(&cand.text).is_none() {
                     match self.reject_reason(&lines, cand, mrz, &owned, false) {
@@ -492,7 +602,15 @@ mod tests {
     const PPM: f32 = 10.0;
 
     fn ln(text: &str, x_mm: f32, y_mm: f32) -> Line {
-        Line { text: text.into(), conf: 0.99, min_conf: 0.95, x: x_mm * PPM, y: y_mm * PPM, w: 30.0 * PPM, h: 3.5 * PPM }
+        Line {
+            text: text.into(),
+            conf: 0.99,
+            min_conf: 0.95,
+            x: x_mm * PPM,
+            y: y_mm * PPM,
+            w: 30.0 * PPM,
+            h: 3.5 * PPM,
+        }
     }
 
     fn mrz(sur: &str, giv: &str, st: &str) -> Mrz {
@@ -501,7 +619,14 @@ mod tests {
     }
 
     fn anchor(p: &AnchorParams) -> Anchor<'_> {
-        Anchor { p, geo: PageGeo { ppm: PPM, pad: 0.0, mrz_top_mm: Some(72.0) } }
+        Anchor {
+            p,
+            geo: PageGeo {
+                ppm: PPM,
+                pad: 0.0,
+                mrz_top_mm: Some(72.0),
+            },
+        }
     }
 
     fn page(dx: f32, labels: bool, middle: Option<&str>) -> Vec<Line> {
@@ -522,7 +647,11 @@ mod tests {
         }
         row("Date of birth / Petsa ng Kapanganakan", "15 JAN 1990", 42.0);
         row("Sex / Kasarian", "M", 49.5);
-        v.push(ln("P<PHLDELA<CRUZ<<JUAN<<<<<<<<<<<<<<<<<<<<<<<<", 6.6, 73.0));
+        v.push(ln(
+            "P<PHLDELA<CRUZ<<JUAN<<<<<<<<<<<<<<<<<<<<<<<<",
+            6.6,
+            73.0,
+        ));
         v
     }
 
@@ -533,7 +662,11 @@ mod tests {
     #[test]
     fn label_value() {
         let p = AnchorParams::default();
-        let d = anchor(&p).run(&page(0.0, true, Some("SANTOS")), &mrz("DELA CRUZ", "JUAN", "PHL"), &none);
+        let d = anchor(&p).run(
+            &page(0.0, true, Some("SANTOS")),
+            &mrz("DELA CRUZ", "JUAN", "PHL"),
+            &none,
+        );
         assert_eq!(d.present, Some(true));
         assert_eq!(d.source, Source::Label);
         assert_eq!(d.line.unwrap().text, "SANTOS");
@@ -543,34 +676,63 @@ mod tests {
     #[test]
     fn label_empty_is_absent() {
         let p = AnchorParams::default();
-        let d = anchor(&p).run(&page(0.0, true, Some("")), &mrz("DELA CRUZ", "JUAN", "PHL"), &none);
+        let d = anchor(&p).run(
+            &page(0.0, true, Some("")),
+            &mrz("DELA CRUZ", "JUAN", "PHL"),
+            &none,
+        );
         assert_eq!(d.present, Some(false));
         assert_eq!(d.source, Source::LabelEmpty);
         // ink under the label but no readable value: uncertain
-        let d = anchor(&p).run(&page(0.0, true, Some("")), &mrz("DELA CRUZ", "JUAN", "PHL"), &|_, _| 5);
+        let d = anchor(&p).run(
+            &page(0.0, true, Some("")),
+            &mrz("DELA CRUZ", "JUAN", "PHL"),
+            &|_, _| 5,
+        );
         assert_eq!(d.present, None);
     }
 
     #[test]
     fn nationality_word_under_label_is_a_name() {
         let p = AnchorParams::default();
-        let d = anchor(&p).run(&page(0.0, true, Some("ESPAÑOL")), &mrz("DELA CRUZ", "JUAN", "PHL"), &none);
+        let d = anchor(&p).run(
+            &page(0.0, true, Some("ESPAÑOL")),
+            &mrz("DELA CRUZ", "JUAN", "PHL"),
+            &none,
+        );
         assert_eq!(d.present, Some(true));
     }
 
     #[test]
     fn non_phl_not_applicable() {
         let p = AnchorParams::default();
-        let d = anchor(&p).run(&page(0.0, true, Some("SANTOS")), &mrz("DELA CRUZ", "JUAN", "ESP"), &none);
+        let d = anchor(&p).run(
+            &page(0.0, true, Some("SANTOS")),
+            &mrz("DELA CRUZ", "JUAN", "ESP"),
+            &none,
+        );
         assert_eq!(d.source, Source::NotApplicable);
         assert_eq!(d.present, None);
+    }
+
+    #[test]
+    fn non_phl_with_all_checks_failing_is_not_trusted() {
+        let p = AnchorParams::default();
+        let mut m = mrz("DELA CRUZ", "JUAN", "ESP");
+        m.checks = Default::default();
+        let d = anchor(&p).run(&page(0.0, true, Some("SANTOS")), &m, &none);
+        assert_ne!(d.source, Source::NotApplicable);
     }
 
     #[test]
     fn no_label_keystone_shift_found_relative_to_given() {
         let p = AnchorParams::default();
         for dx in [0.0, 8.0, 10.0] {
-            let d = anchor(&p).run(&page(dx, false, Some("SANTOS")), &mrz("DELA CRUZ", "JUAN", "PHL"), &none);
+            let d = anchor(&p).run(
+                &page(dx, false, Some("SANTOS")),
+                &mrz("DELA CRUZ", "JUAN", "PHL"),
+                &none,
+            );
             assert_eq!(d.present, Some(true), "dx {dx}");
             assert_eq!(d.source, Source::Template);
             assert_eq!(d.line.unwrap().text, "SANTOS");
@@ -593,8 +755,21 @@ mod tests {
     #[test]
     fn unsplit_mrz_line1_recovers_names_from_viz() {
         let p = AnchorParams::default();
-        let (_, l2) = build_td3("DELA CRUZ", "JUAN", "P1234567A", "PHL", "900115", "M", "320620", "PHL", "");
-        for l1 in ["P<PHLDELA<CRUZK<JUAN<<<<<<<<<<<<<<<<<<<<<<<<", "P<PHLDELA<CRUZ<CJUAN<<<<<<<<<<<<<<<<<<<<<<<<"] {
+        let (_, l2) = build_td3(
+            "DELA CRUZ",
+            "JUAN",
+            "P1234567A",
+            "PHL",
+            "900115",
+            "M",
+            "320620",
+            "PHL",
+            "",
+        );
+        for l1 in [
+            "P<PHLDELA<CRUZK<JUAN<<<<<<<<<<<<<<<<<<<<<<<<",
+            "P<PHLDELA<CRUZ<CJUAN<<<<<<<<<<<<<<<<<<<<<<<<",
+        ] {
             let m = parse_td3(l1, &l2);
             assert!(m.names_unsplit);
             for dx in [0.0, 8.0] {
@@ -630,7 +805,10 @@ mod tests {
     fn mrz_lines_are_not_viz_candidates() {
         let p = AnchorParams::default();
         let a = anchor(&p);
-        let v = a.viz(&[ln("SANTOS", 38.0, 37.0), ln("P<PHLDELA<CRUZ<<JUAN<<<<", 6.6, 76.0)]);
+        let v = a.viz(&[
+            ln("SANTOS", 38.0, 37.0),
+            ln("P<PHLDELA<CRUZ<<JUAN<<<<", 6.6, 76.0),
+        ]);
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].text, "SANTOS");
     }
@@ -641,6 +819,9 @@ mod tests {
         assert!(!is_value("15 JAN 1990"));
         assert!(is_value("DE LEON"));
         assert_eq!(label_kind("Surname / Apelyido"), Some(LabelKind::Surname));
-        assert_eq!(label_kind("Middle name / Panggitnang Apelyido"), Some(LabelKind::Middle));
+        assert_eq!(
+            label_kind("Middle name / Panggitnang Apelyido"),
+            Some(LabelKind::Middle)
+        );
     }
 }
