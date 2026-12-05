@@ -146,7 +146,13 @@ class Anchor(Stage):
                 owned.add(id(v))
         return owned
 
-    def _reject_reason(self, ln, mrz, owned):
+    def _reject_reason(self, ln, mrz, owned, check_nationality=True):
+        """Why a candidate cannot be the middle name (None = acceptable).
+
+        Nationality words are only rejected for template-anchored candidates: directly
+        under the "Middle name" label, ESPAÑOL is a real Filipino surname, not a
+        nationality.
+        """
         t = ln["text"]
         f = fold(norm_name(t))
         if label_kind(t) is not None or is_label(t):
@@ -158,7 +164,8 @@ class Anchor(Stage):
         if f in SEX_WORDS or len(f.replace(" ", "")) < 2:
             return "sex marker / too short"
         nat_words = set(NATIONALITY_WORDS) | ISO3_NATIONALITY.get(mrz.get("nationality", ""), set())
-        if f in nat_words or f == mrz.get("nationality") or f == mrz.get("issuing_state"):
+        if check_nationality and (f in nat_words or f == mrz.get("nationality")
+                                  or f == mrz.get("issuing_state")):
             return "nationality word"
         for k in ("surname", "given_names"):
             if mrz.get(k) and f.replace(" ", "") == mrz[k].replace(" ", ""):
@@ -234,7 +241,7 @@ class Anchor(Stage):
             cand = self._below(lines, label, ppm, need_value=False,
                                max_gap_mm=self.p("label_value_gap_mm"))
             if cand is not None and label_kind(cand["text"]) is None:
-                why = self._reject_reason(cand, mrz, owned)
+                why = self._reject_reason(cand, mrz, owned, check_nationality=False)
                 if why is None:
                     return decide(True, "label", cand, f"{cand['text']!r}")
                 notes.append(f"rejected {cand['text']!r}: {why}")

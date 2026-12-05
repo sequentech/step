@@ -38,7 +38,8 @@ On a PHL passport, a value is accepted only when it sits right under the
 "Middle name / Panggitnang Apelyido" label. When the label is not found, the
 line under the given names must also sit at the PH template slot
 (`anchor.template_middle_mm`). The value must also not be a known field
-value: label text, a nationality word (FILIPINO, ESPAÑOLA, …), a date or month,
+value: label text, a nationality word (FILIPINO, ESPAÑOLA, …; template-anchored
+candidates only), a date or month,
 a sex marker, a line with digits, a repeat of the surname or given names, or a
 line under another label (place of birth, authority, …).
 
@@ -105,8 +106,9 @@ are used, and no images are committed.
   must be calibrated on real pages.
 * The PP-OCR charset has no Ñ. Ñ comes back only through the tilde detector,
   which caps the result at tier B.
-* A real middle name that equals a nationality word (ESPAÑOL is a Filipino
-  surname) is rejected and comes back `present: null` at tier C, for manual
-  review. The PH template slot is measured on synthetic pages only.
+* Nationality words are rejected only for template-anchored candidates, when
+  no label was found. Directly under the label they are accepted (ESPAÑOL is
+  a Filipino surname). The PH template slot is measured on synthetic pages
+  only.
 * Strong glare over the field gives tier C, and the anchor can land on another
   line. That is the correct outcome, but there is no retry with a second photo.

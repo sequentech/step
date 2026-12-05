@@ -19,8 +19,8 @@ def bench(n: int = 30, seed: int = 1, verbose: bool = True, kinds=None) -> dict:
         mid = r["fields"]["middle_name"]
         rows.append({
             "name": name, "kind": name.split("-", 1)[1],
-            "truth": truth["middle_name"], "got": mid["value"],
-            "folded_ok": mid.get("folded", "") == truth["middle_name_folded"],
+            "truth": truth["middle_name"], "got": mid["value"] or "",
+            "folded_ok": (mid.get("folded") or "") == truth["middle_name_folded"],
             "printed_ok": mid["value"] == truth["middle_name"],
             "mrz_ok": all(r["mrz"]["check_digits_ok"].values())
             and r["mrz"].get("raw_lines") == truth["mrz"],
