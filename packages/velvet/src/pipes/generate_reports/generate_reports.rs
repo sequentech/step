@@ -3009,8 +3009,7 @@ mod registry_covered_area_tests {
         assert_eq!(sum(&ids, &areas_map), 36);
 
         // A single Post only covers its own areas.
-        let post_1 =
-            registry_covered_area_ids(None, Some("post-1"), Some(&contests), &areas_map);
+        let post_1 = registry_covered_area_ids(None, Some("post-1"), Some(&contests), &areas_map);
         assert_eq!(sum(&post_1, &areas_map), 22);
 
         // An area report is just that area.
@@ -3018,8 +3017,7 @@ mod registry_covered_area_tests {
         assert_eq!(sum(&one, &areas_map), 14);
 
         // An unknown contest of a known election covers nothing (unchanged).
-        let unknown =
-            registry_covered_area_ids(None, Some("nope"), Some(&contests), &areas_map);
+        let unknown = registry_covered_area_ids(None, Some("nope"), Some(&contests), &areas_map);
         assert!(unknown.is_empty());
     }
 
