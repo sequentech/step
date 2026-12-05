@@ -544,9 +544,7 @@ pub async fn delete_users(
         .election_event_id
         .clone()
         .expect("tenant users returned above");
-    if select_all
-        && SigningCaller::from_claims(&claims).limited_to_posts()
-    {
+    if select_all && SigningCaller::from_claims(&claims).limited_to_posts() {
         let mut client = services
             .databases
             .hasura()
