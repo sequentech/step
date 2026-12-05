@@ -1296,10 +1296,7 @@ fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec
         // name line (whole-row reads collapse it on some soft frames); the next variant
         // gets a short extension, as the names (and so the middle name) hang on line 1.
         let need_l1 = best.as_ref().is_some_and(|x| {
-            x.checks.all()
-                && !line1s.iter().any(|l: &String| {
-                    mrz::line1_plausible(l) && mrz::line1_header_ok(l, &x.nationality)
-                })
+            x.checks.all() && !line1s.iter().any(|l: &String| mrz::line1_plausible(l))
         });
         let until = if need_l1 {
             until + std::time::Duration::from_millis(LINE1_RESCUE_MS)
