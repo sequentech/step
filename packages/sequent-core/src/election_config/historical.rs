@@ -1556,14 +1556,19 @@ fn check_ert_eligibility(
     }
     for voter in voters {
         let area = voter.text("area.external_id").unwrap_or_default();
+        // Absent or blank: no restriction, the area decides (both elections).
         let value = voter
             .get("authorized-election-ids")
+            .filter(|value| !value_is_blank(value))
             .cloned()
-            .unwrap_or(Value::Null);
-        let keys =
+            .unwrap_or(Value::Array(vec![]));
+        let keys = if value.as_array().is_some_and(|items| items.is_empty()) {
+            Vec::new()
+        } else {
             super::sheet::voter_election_keys(&value).map_err(|why| {
                 ert_problem(voter, "authorized-election-ids", why)
-            })?;
+            })?
+        };
         for key in keys {
             if !elections.contains_key(key) {
                 return Err(ert_problem(

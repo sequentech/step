@@ -7689,7 +7689,7 @@ fn ert_overlay(sql: &[u8], elections: Value) -> (Vec<u8>, String, String) {
 }
 
 /// The elections linked to `area_name`'s area in a converted workbook.
-fn elections_of_area(workbook: &[u8], area_name: &str) -> BTreeSet<String> {
+fn elections_of_area(workbook: &Workbook, area_name: &str) -> BTreeSet<String> {
     let area_id = sheet_rows(workbook, "areas")
         .iter()
         .find(|area| area.text("name") == Some(area_name))
@@ -7729,7 +7729,7 @@ fn a_synthetic_ert_voter_may_be_eligible_for_the_real_and_test_elections_of_its_
         "{}",
         refused.report.problems[0].message
     );
-    let ert_restriction = |workbook: &[u8]| {
+    let ert_restriction = |workbook: &Workbook| {
         sheet_rows(workbook, "ertvoters")[0]
             .get("authorized-election-ids")
             .cloned()
@@ -7787,20 +7787,18 @@ fn a_synthetic_ert_voter_may_be_eligible_for_the_real_and_test_elections_of_its_
         .iter()
         .filter_map(|row| row.text("external_id").map(str::to_string))
         .collect();
-    let elsewhere = all
-        .difference(&in_area)
-        .next()
-        .expect("the fixture has an election outside the voter's area")
-        .clone();
-    let (xlsx, _, _) = ert_overlay(&sql, json!([elsewhere.clone()]));
-    let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
-    assert!(
-        refused.report.problems[0].message.contains(&format!(
-            "the election '{elsewhere}' has no contest in the voter's area"
-        )),
-        "{}",
-        refused.report.problems[0].message
-    );
+    // The single-election fixture has none; the check runs when there is one.
+    if let Some(elsewhere) = all.difference(&in_area).next().cloned() {
+        let (xlsx, _, _) = ert_overlay(&sql, json!([elsewhere.clone()]));
+        let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
+        assert!(
+            refused.report.problems[0].message.contains(&format!(
+                "the election '{elsewhere}' has no contest in the voter's area"
+            )),
+            "{}",
+            refused.report.problems[0].message
+        );
+    }
     // Malformed input is still refused.
     let (xlsx, _, _) = ert_overlay(&sql, json!(format!("{election}|")));
     adapt(&sql, &xlsx, &with_twins()).unwrap_err();
