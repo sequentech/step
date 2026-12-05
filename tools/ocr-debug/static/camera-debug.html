@@ -1,0 +1,376 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io> -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera debug</title>
+<style>
+  :root { --bg:#fff; --fg:#111; --mut:#666; --line:#ddd; --ok:#0a7d32; --bad:#b3261e; --hl:#fff3c4; --acc:#1a5fb4; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151515; --fg:#eee; --mut:#999; --line:#333; --ok:#5fd38a; --bad:#ff8a80; --hl:#4a3f10; --acc:#8ab4f8; } }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:12px 16px 40px; font:14px/1.4 -apple-system, system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  h1 { font-size:20px; margin:0 0 6px; } h2 { font-size:16px; margin:16px 0 6px; }
+  .note { background:var(--hl); padding:8px 10px; border-radius:6px; margin:6px 0 10px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:6px 0; }
+  button, select { font:inherit; padding:8px 12px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+  button.primary { background:var(--acc); color:#fff; border-color:var(--acc); }
+  button:disabled { opacity:.5; }
+  select { max-width:100%; }
+  textarea { width:100%; min-height:70px; font:12px ui-monospace, monospace; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px; }
+  .grid { display:grid; grid-template-columns: minmax(0,1fr); gap:12px; }
+  @media (min-width: 900px) { .grid { grid-template-columns: minmax(0,1fr) minmax(0,1fr); } }
+  video { width:100%; max-height:55vh; background:#000; border-radius:6px; transform:scaleX(-1); }
+  pre { margin:0; font:11px/1.35 ui-monospace, monospace; white-space:pre-wrap; word-break:break-word; max-height:260px; overflow:auto; border:1px solid var(--line); border-radius:6px; padding:6px; }
+  .big { font-size:28px; font-weight:600; font-variant-numeric: tabular-nums; }
+  .mut { color:var(--mut); font-size:12px; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); }
+  table { border-collapse:collapse; width:100%; font-size:12px; }
+  th, td { border-bottom:1px solid var(--line); padding:4px 6px; text-align:left; vertical-align:top; }
+  tr.best td { background:var(--hl); font-weight:600; }
+  .scroll { overflow-x:auto; }
+  canvas#spark { width:100%; height:60px; border:1px solid var(--line); border-radius:6px; }
+  .stats { display:flex; gap:18px; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<h1>Camera debug <small class="mut"><a href="/">home</a></small></h1>
+<div class="note"><b>Test with Center Stage ON and OFF (Control Center → Video Effects).</b> Hold the iPad still, then move your head side to side.</div>
+<div id="secure" class="note bad" hidden>Not a secure context: camera needs HTTPS (use the https://…:8443 URL).</div>
+
+<div class="row">
+  <label>Camera <select id="cam"><option value="">(start once to list cameras)</option></select></label>
+  <button id="refresh">List cameras</button>
+</div>
+<div class="row">
+  <label>Preset <select id="preset"></select></label>
+  <button id="run" class="primary">Run preset</button>
+  <button id="runall">Run all (~6 s each)</button>
+  <button id="stop">Stop</button>
+</div>
+<details><summary>Custom constraints (JSON for the <code>video</code> member)</summary>
+  <textarea id="custom">{"facingMode": {"ideal": "user"}, "width": {"ideal": 1280}, "height": {"ideal": 720}}</textarea>
+  <div class="row"><button id="runcustom">Run custom</button></div>
+</details>
+<div class="row">
+  <button id="capture" class="primary">Capture</button>
+  <label><input type="checkbox" id="saveimg"> save image</label>
+  <span id="capstatus" class="mut"></span>
+</div>
+
+<div class="grid">
+  <div>
+    <video id="v" playsinline muted autoplay></video>
+    <div class="mut" id="status">idle</div>
+    <h2>Zoom / reframing</h2>
+    <div class="stats">
+      <div><div class="mut">frame-to-frame scale</div><div class="big" id="sc">–</div></div>
+      <div><div class="mut">cumulative scale</div><div class="big" id="cum">–</div></div>
+      <div><div class="mut">reframing events</div><div class="big" id="ev">0</div></div>
+      <div><div class="mut">max deviation</div><div class="big" id="maxdev">–</div></div>
+    </div>
+    <canvas id="spark" width="600" height="60"></canvas>
+    <div class="mut" id="method"></div>
+  </div>
+  <div>
+    <h2>Live track</h2>
+    <pre id="live">–</pre>
+    <h2>Settings change log</h2>
+    <pre id="log"></pre>
+  </div>
+</div>
+
+<h2>Summary per preset</h2>
+<div class="scroll"><table id="summary"><thead><tr><th>preset</th><th>delivered</th><th>aspect</th><th>stable</th><th>events</th><th>max dev</th><th>mean dev</th><th>notes</th></tr></thead><tbody></tbody></table></div>
+<p class="mut">Stable = 0 reframing events and max scale deviation &lt; 3%. Best = stable with the highest pixel count.</p>
+<canvas id="work" hidden></canvas>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const ua = navigator.userAgent, platform = navigator.platform, mtp = navigator.maxTouchPoints || 0;
+// Same rule as production platform detection.
+const isIPad = /\biPad\b/.test(ua) || (platform === "MacIntel" && mtp > 1);
+if (!window.isSecureContext) $("secure").hidden = false;
+
+const PRESETS = [
+  { id: "prod-doc-front", name: "1. Production document-scan front", v: () => ({ facingMode: { ideal: "user" }, width: { ideal: 1920 }, height: { ideal: 1080 } }) },
+  { id: "liveness-approx", name: "2. Liveness default (approx)", v: () => ({ facingMode: "user" }) },
+  { id: "exact-720", name: "3a. 1280x720 exact", v: () => ({ facingMode: "user", width: { exact: 1280 }, height: { exact: 720 } }), fallback: "ideal-720" },
+  { id: "ideal-720", name: "3b. 1280x720 ideal", v: () => ({ facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }) },
+  { id: "fixed-1080", name: "4. 1920x1080", v: () => ({ facingMode: "user", width: { ideal: 1920 }, height: { ideal: 1080 } }) },
+  { id: "ar43-1440", name: "5a. 4:3 1920x1440", v: () => ({ facingMode: "user", aspectRatio: { ideal: 4 / 3 }, width: { ideal: 1920 }, height: { ideal: 1440 } }) },
+  { id: "ar43-960", name: "5b. 4:3 1280x960", v: () => ({ facingMode: "user", aspectRatio: { ideal: 4 / 3 }, width: { ideal: 1280 }, height: { ideal: 960 } }) },
+  { id: "ar43-480", name: "5c. 4:3 640x480", v: () => ({ facingMode: "user", aspectRatio: { ideal: 4 / 3 }, width: { ideal: 640 }, height: { ideal: 480 } }) },
+  { id: "ar169", name: "6. 16:9 aspectRatio", v: () => ({ facingMode: "user", aspectRatio: { ideal: 16 / 9 } }) },
+  { id: "resize-none", name: "7a. resizeMode none", v: () => ({ facingMode: "user", resizeMode: "none" }) },
+  { id: "resize-none-720", name: "7b. resizeMode none + 1280x720", v: () => ({ facingMode: "user", resizeMode: "none", width: { ideal: 1280 }, height: { ideal: 720 } }) },
+  { id: "facing-user", name: "8a. facingMode user (exact)", v: () => ({ facingMode: { exact: "user" } }) },
+  { id: "device-id", name: "8b. exact deviceId of picked camera", v: () => (selectedDevice() ? { deviceId: { exact: selectedDevice() } } : { facingMode: "user" }) },
+  { id: "hires-43", name: "9. High-res 4:3 (4032x3024)", v: () => ({ facingMode: "user", width: { ideal: 4032 }, height: { ideal: 3024 } }) },
+];
+const sel = $("preset");
+PRESETS.forEach((p, i) => sel.add(new Option(p.name, i)));
+const selectedDevice = () => $("cam").value || null;
+
+let stream = null, track = null, current = null, results = {}, logLines = [], lastSettingsKey = "";
+let stats = null, analyzer = null, runAllAbort = false;
+
+function resetStats() {
+  stats = { started: Date.now(), samples: [], events: 0, cum: 1, maxDev: 0, sumDev: 0, n: 0, faceW: [], lastEventAt: 0 };
+  prevFrame = null; spark = [];
+  $("ev").textContent = "0"; $("sc").textContent = "–"; $("cum").textContent = "–"; $("maxdev").textContent = "–";
+}
+
+function stopStream() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; track = null;
+  $("v").srcObject = null;
+}
+
+async function start(preset, constraintsVideo) {
+  stopStream();
+  current = { preset, constraints: { video: constraintsVideo, audio: false }, error: null, fellBack: null };
+  resetStats();
+  $("status").textContent = "starting " + preset.name + " …";
+  try {
+    stream = await navigator.mediaDevices.getUserMedia(current.constraints);
+  } catch (e) {
+    current.error = e.name + ": " + e.message;
+    if (preset.fallback) {
+      const fb = PRESETS.find(p => p.id === preset.fallback);
+      current.fellBack = fb.name;
+      current.constraints = { video: fb.v(), audio: false };
+      try { stream = await navigator.mediaDevices.getUserMedia(current.constraints); }
+      catch (e2) { current.error += " | fallback " + e2.name + ": " + e2.message; }
+    }
+    if (!stream) { $("status").textContent = "FAILED " + current.error; record(); return false; }
+  }
+  track = stream.getVideoTracks()[0];
+  const v = $("v"); v.srcObject = stream;
+  await v.play().catch(() => {});
+  lastSettingsKey = "";
+  logLine("start " + preset.name + (current.fellBack ? " (fell back to " + current.fellBack + ")" : ""));
+  $("status").textContent = "running " + preset.name + (current.error ? " — " + current.error : "");
+  if (!$("cam").options.length || !$("cam").options[0].value) listCameras();
+  return true;
+}
+
+async function listCameras() {
+  try {
+    if (!stream) { const s = await navigator.mediaDevices.getUserMedia({ video: true }); s.getTracks().forEach(t => t.stop()); }
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+    const keep = $("cam").value; const c = $("cam"); c.innerHTML = "";
+    devs.forEach((d, i) => c.add(new Option(d.label || "camera " + (i + 1), d.deviceId)));
+    const cur = track && track.getSettings().deviceId;
+    if (keep && devs.some(d => d.deviceId === keep)) c.value = keep;
+    else if (cur) c.value = cur;
+    else { const f = devs.find(d => /front|user|facetime/i.test(d.label)); if (f) c.value = f.deviceId; }
+  } catch (e) { $("status").textContent = "enumerate failed: " + e.message; }
+}
+
+function logLine(s) {
+  const t = stats ? ((Date.now() - stats.started) / 1000).toFixed(1) + "s" : "";
+  logLines.push(new Date().toLocaleTimeString() + " " + t + " " + s);
+  if (logLines.length > 300) logLines.shift();
+  $("log").textContent = logLines.slice().reverse().join("\n");
+}
+
+function snapshot() {
+  const s = track ? track.getSettings() : {};
+  return {
+    label: track && track.label, readyState: track && track.readyState,
+    settings: s,
+    capabilities: track && track.getCapabilities ? track.getCapabilities() : null,
+    constraints: track && track.getConstraints ? track.getConstraints() : null,
+    video: { w: $("v").videoWidth, h: $("v").videoHeight },
+    userAgent: ua, platform, maxTouchPoints: mtp, isIPad, devicePixelRatio: devicePixelRatio,
+    screen: { w: screen.width, h: screen.height, orientation: screen.orientation && screen.orientation.type },
+  };
+}
+
+function refreshLive() {
+  if (!track) return;
+  const snap = snapshot();
+  $("live").textContent = JSON.stringify({ preset: current && current.preset.name, requested: current && current.constraints.video, ...snap }, null, 1);
+  const s = snap.settings;
+  const key = [s.width, s.height, s.zoom, s.aspectRatio, s.frameRate, s.resizeMode, snap.video.w, snap.video.h].join("|");
+  if (key !== lastSettingsKey) {
+    logLine("settings w=" + s.width + " h=" + s.height + " zoom=" + s.zoom + " ar=" + (s.aspectRatio && s.aspectRatio.toFixed(3)) + " fps=" + s.frameRate + " resize=" + s.resizeMode + " video=" + snap.video.w + "x" + snap.video.h);
+    if (lastSettingsKey && current) current.settingsChanges = (current.settingsChanges || 0) + 1;
+    lastSettingsKey = key;
+  }
+}
+
+// ---------------------------------------------------------------- scale estimation
+const W = 160; let H = 120, prevFrame = null, spark = [];
+const work = $("work"), wctx = work.getContext("2d", { willReadFrequently: true });
+const faceDetector = ("FaceDetector" in window) ? (() => { try { return new FaceDetector({ fastMode: true, maxDetectedFaces: 1 }); } catch (e) { return null; } })() : null;
+$("method").textContent = "Method: " + (faceDetector ? "FaceDetector (face width) + " : "") + "SAD best-match scale 0.90–1.10 (±4px shift) of centre crop vs previous frame, 160px greyscale, every 200 ms. Event = |frame scale − 1| ≥ 2%.";
+
+function grabGray() {
+  const v = $("v"); if (!v.videoWidth) return null;
+  H = Math.round(W * v.videoHeight / v.videoWidth);
+  if (work.width !== W || work.height !== H) { work.width = W; work.height = H; }
+  wctx.drawImage(v, 0, 0, W, H);
+  const d = wctx.getImageData(0, 0, W, H).data, g = new Float32Array(W * H);
+  for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+  return g;
+}
+function sample(img, x, y) {
+  if (x < 0 || y < 0 || x > W - 1.001 || y > H - 1.001) return -1;
+  const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = y0 * W + x0;
+  return (img[i] * (1 - fx) + img[i + 1] * fx) * (1 - fy) + (img[i + W] * (1 - fx) + img[i + W + 1] * fx) * fy;
+}
+// Returns s such that cur(p) ≈ prev(c + (p - c)/s + t): s > 1 = zoomed in.
+function bestScale(prev, cur) {
+  const cx = W / 2, cy = H / 2, x0 = Math.round(W * 0.2), x1 = Math.round(W * 0.8), y0 = Math.round(H * 0.2), y1 = Math.round(H * 0.8);
+  let best = { s: 1, e: Infinity, dx: 0, dy: 0 };
+  const evalAt = (s, dx, dy) => {
+    let e = 0, n = 0;
+    for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) {
+      const p = sample(prev, cx + (x - cx) / s + dx, cy + (y - cy) / s + dy);
+      if (p < 0) continue; e += Math.abs(cur[y * W + x] - p); n++;
+    }
+    return n ? e / n : Infinity;
+  };
+  for (let s = 0.90; s <= 1.1001; s += 0.01) for (let dy = -4; dy <= 4; dy += 2) for (let dx = -4; dx <= 4; dx += 2) {
+    const e = evalAt(s, dx, dy); if (e < best.e) best = { s, e, dx, dy };
+  }
+  // refine scale around best
+  for (let s = best.s - 0.009; s <= best.s + 0.0091; s += 0.0025) {
+    const e = evalAt(s, best.dx, best.dy); if (e < best.e) best = { ...best, s, e };
+  }
+  return best;
+}
+
+async function tick() {
+  if (!track || track.readyState !== "live") return;
+  refreshLive();
+  const g = grabGray(); if (!g) return;
+  if (faceDetector) {
+    try { const f = await faceDetector.detect($("v")); if (f[0]) stats.faceW.push(f[0].boundingBox.width / $("v").videoWidth); } catch (e) {}
+  }
+  if (prevFrame && prevFrame.length === g.length) {
+    const b = bestScale(prevFrame, g), dev = Math.abs(b.s - 1);
+    stats.cum *= b.s; stats.n++; stats.sumDev += dev; stats.maxDev = Math.max(stats.maxDev, Math.abs(stats.cum - 1), dev);
+    // Ignore the first second after (re)start: AE/AF settling.
+    if (dev >= 0.02 && Date.now() - stats.started > 1000 && Date.now() - stats.lastEventAt > 600) {
+      stats.events++; stats.lastEventAt = Date.now(); logLine("reframe event scale=" + b.s.toFixed(3) + " shift=" + b.dx + "," + b.dy);
+    }
+    stats.samples.push({ t: Date.now() - stats.started, s: +b.s.toFixed(4), cum: +stats.cum.toFixed(4), dx: b.dx, dy: b.dy });
+    if (stats.samples.length > 600) stats.samples.shift();
+    spark.push(stats.cum); if (spark.length > 150) spark.shift();
+    $("sc").textContent = b.s.toFixed(3); $("cum").textContent = stats.cum.toFixed(3);
+    $("ev").textContent = stats.events; $("maxdev").textContent = (stats.maxDev * 100).toFixed(1) + "%";
+    drawSpark();
+  }
+  prevFrame = g;
+}
+function drawSpark() {
+  const c = $("spark"), x = c.getContext("2d"), w = c.width, h = c.height;
+  x.clearRect(0, 0, w, h);
+  const css = getComputedStyle(document.documentElement);
+  const y = v => h / 2 - (v - 1) / 0.1 * (h / 2); // ±10%
+  x.strokeStyle = css.getPropertyValue("--line"); x.beginPath(); x.moveTo(0, y(1)); x.lineTo(w, y(1)); x.stroke();
+  x.setLineDash([3, 3]); [1.03, 0.97].forEach(v => { x.beginPath(); x.moveTo(0, y(v)); x.lineTo(w, y(v)); x.stroke(); }); x.setLineDash([]);
+  x.strokeStyle = css.getPropertyValue("--acc"); x.lineWidth = 2; x.beginPath();
+  spark.forEach((v, i) => { const px = i / 149 * w, py = Math.max(0, Math.min(h, y(v))); i ? x.lineTo(px, py) : x.moveTo(px, py); });
+  x.stroke();
+}
+let busy = false;
+setInterval(async () => { if (busy) return; busy = true; try { await tick(); } finally { busy = false; } }, 200);
+
+// ---------------------------------------------------------------- results
+function zoomStats() {
+  const fw = stats.faceW, fmean = fw.length ? fw.reduce((a, b) => a + b, 0) / fw.length : null;
+  return {
+    samples: stats.n, reframing_events: stats.events,
+    max_scale_deviation: +stats.maxDev.toFixed(4), mean_scale_deviation: stats.n ? +(stats.sumDev / stats.n).toFixed(4) : null,
+    final_cumulative_scale: +stats.cum.toFixed(4),
+    face_width_ratio: fw.length ? { n: fw.length, mean: +fmean.toFixed(4), min: +Math.min(...fw).toFixed(4), max: +Math.max(...fw).toFixed(4) } : null,
+    settings_changes: (current && current.settingsChanges) || 0,
+  };
+}
+function record() {
+  if (!current) return;
+  const s = track ? track.getSettings() : {}, z = stats ? zoomStats() : {};
+  const w = s.width || $("v").videoWidth, h = s.height || $("v").videoHeight;
+  const stable = !!track && z.reframing_events === 0 && z.max_scale_deviation < 0.03 && z.samples > 3;
+  const notes = [];
+  if (current.error) notes.push(current.error);
+  if (current.fellBack) notes.push("fell back to " + current.fellBack);
+  if (z.settings_changes) notes.push(z.settings_changes + " settings change(s)");
+  if (s.zoom !== undefined) notes.push("zoom=" + s.zoom);
+  if (z.face_width_ratio) notes.push("face w " + z.face_width_ratio.min + "–" + z.face_width_ratio.max);
+  if (z.samples !== undefined && z.samples <= 3) notes.push("too few samples");
+  results[current.preset.id] = { name: current.preset.name, w: track ? w : null, h: track ? h : null, stable: track ? stable : false, z, notes: notes.join("; ") };
+  renderSummary();
+}
+function renderSummary() {
+  const rows = Object.entries(results);
+  let best = null;
+  rows.forEach(([id, r]) => { if (r.stable && r.w && (!best || r.w * r.h > results[best].w * results[best].h)) best = id; });
+  $("summary").tBodies[0].innerHTML = rows.map(([id, r]) => {
+    const ar = r.w && r.h ? (r.w / r.h).toFixed(3) : "–";
+    return `<tr class="${id === best ? "best" : ""}"><td>${esc(r.name)}${id === best ? " ★" : ""}</td><td>${r.w ? r.w + "×" + r.h : "–"}</td><td>${ar}</td>` +
+      `<td class="${r.stable ? "ok" : "bad"}">${r.stable ? "yes" : "no"}</td><td>${r.z.reframing_events != null ? r.z.reframing_events : "–"}</td>` +
+      `<td>${r.z.max_scale_deviation != null ? (r.z.max_scale_deviation * 100).toFixed(1) + "%" : "–"}</td>` +
+      `<td>${r.z.mean_scale_deviation != null ? (r.z.mean_scale_deviation * 100).toFixed(2) + "%" : "–"}</td><td>${esc(r.notes)}</td></tr>`;
+  }).join("");
+}
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+async function runPreset(i) { const p = PRESETS[i]; return start(p, p.v()); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+$("run").onclick = () => { if (current && track) record(); runPreset(+sel.value); };
+$("runcustom").onclick = () => {
+  let v; try { v = JSON.parse($("custom").value); } catch (e) { alert("Invalid JSON: " + e.message); return; }
+  if (current && track) record();
+  start({ id: "custom-" + Date.now(), name: "custom " + JSON.stringify(v) }, v);
+};
+$("stop").onclick = () => { runAllAbort = true; if (current && track) record(); stopStream(); $("status").textContent = "stopped"; };
+$("refresh").onclick = listCameras;
+$("runall").onclick = async () => {
+  runAllAbort = false; $("runall").disabled = true;
+  if (!selectedDevice()) await listCameras();
+  for (let i = 0; i < PRESETS.length && !runAllAbort; i++) {
+    sel.value = i;
+    const ok = await runPreset(i);
+    if (ok) { await sleep(6000); if (!runAllAbort) record(); }
+  }
+  $("runall").disabled = false; $("status").textContent = runAllAbort ? "run all aborted" : "run all done";
+};
+
+$("capture").onclick = async () => {
+  const payload = {
+    page: "camera-debug", captured_at: new Date().toISOString(),
+    preset: current && current.preset.name, preset_id: current && current.preset.id,
+    requested_constraints: current && current.constraints, error: current && current.error, fell_back_to: current && current.fellBack,
+    platform_detection: { isIPad, userAgent: ua, platform, maxTouchPoints: mtp },
+    ...snapshot(),
+    zoom_stats: stats ? zoomStats() : null,
+    zoom_samples: stats ? stats.samples.slice(-150) : [],
+    settings_log: logLines.slice(-100),
+    summary: results,
+  };
+  if ($("saveimg").checked && $("v").videoWidth) {
+    const c = document.createElement("canvas"); c.width = $("v").videoWidth; c.height = $("v").videoHeight;
+    c.getContext("2d").drawImage($("v"), 0, 0);
+    payload.image_data_url = c.toDataURL("image/jpeg", 0.9);
+  }
+  $("capstatus").textContent = "saving…";
+  try {
+    const r = await fetch("/api/camera-debug", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const j = await r.json();
+    $("capstatus").textContent = r.ok ? "saved " + j.json + (j.image ? " + " + j.image : "") : "error " + r.status + " " + JSON.stringify(j);
+  } catch (e) { $("capstatus").textContent = "error " + e.message; }
+};
+
+$("live").textContent = JSON.stringify({ userAgent: ua, platform, maxTouchPoints: mtp, isIPad }, null, 1);
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener("devicechange", listCameras);
+</script>
+</body>
+</html>

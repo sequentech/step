@@ -295,6 +295,10 @@ def store_and_run(image: bytes, meta: dict, pipeline: str | None) -> dict:
 # ------------------------------------------------------------------ app
 app = FastAPI(title="OCR debug tool")
 
+import camera_debug  # noqa: E402
+
+app.include_router(camera_debug.make_router(DATA, STATIC))
+
 
 def _page(name: str) -> HTMLResponse:
     return HTMLResponse((STATIC / name).read_text(), headers={"Cache-Control": "no-store"})
@@ -323,7 +327,8 @@ def info():
     qr = segno.make(url, error="m").svg_inline(scale=10, border=2)
     targets = [{"iface": iface, "ip": tip, "capture_url": f"https://{tip}:{sp}/capture",
                 "http_capture_url": f"http://{tip}:{hp}/capture",
-                "qr_svg": segno.make(f"https://{tip}:{sp}/capture", error="m").svg_inline(scale=10, border=2)}
+                "qr_svg": segno.make(f"https://{tip}:{sp}/capture", error="m").svg_inline(scale=10, border=2),
+                "camdebug_url": f"https://{tip}:{sp}/camera-debug"}
                for iface, tip in STATE["targets"]]
     return {"targets": targets, "capture_url": url, "http_capture_url": f"http://{ip}:{hp}/capture", "home_https": f"https://{ip}:{sp}/",
             "home_http": f"http://{ip}:{hp}/", "qr_svg": qr, "pipelines": available_pipelines(),
