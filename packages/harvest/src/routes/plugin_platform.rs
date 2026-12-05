@@ -657,6 +657,7 @@ mod tests {
                 schedule: "id,event_processor,cron_config,event_payload\n"
                     .into(),
                 elections: [("e1".to_string(), "Madrid".to_string())].into(),
+                primary_timezone: None,
             }),
             tasks,
         }

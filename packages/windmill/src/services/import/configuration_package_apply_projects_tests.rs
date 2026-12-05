@@ -154,6 +154,7 @@ impl Fake {
             plugin_enabled: *self.enabled.lock().unwrap(),
             plugin_version: 0,
             identical,
+            timezone_source: None,
         }
     }
 

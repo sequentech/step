@@ -56,6 +56,10 @@ pub struct PackageSchedule {
     pub schedule: String,
     /// The package's election names by id, for task titles.
     pub elections: BTreeMap<String, String>,
+    /// The signed event's primary timezone (`presentation.timezones.primary`),
+    /// when it names one: a new project's zone where the schedule names no
+    /// single one. Never a default or a browser's zone.
+    pub primary_timezone: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -137,7 +141,19 @@ pub fn schedule_from_event_zip(
         manifest_sha256: manifest_sha256.to_owned(),
         schedule,
         elections: election_names(&document),
+        primary_timezone: primary_timezone(&document),
     })
+}
+
+/// The signed event document's primary timezone, as signed (trimmed), or
+/// none when it names none.
+fn primary_timezone(document: &Value) -> Option<String> {
+    document
+        .pointer("/election_event/presentation/timezones/primary")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|zone| !zone.is_empty())
+        .map(str::to_owned)
 }
 
 /// Election ids to the names the Admin Portal shows: alias, else name, in the

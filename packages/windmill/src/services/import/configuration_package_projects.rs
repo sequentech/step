@@ -116,6 +116,73 @@ pub struct ProjectsPreview {
     /// writes nothing, so planners' edits stay as they are, and the plugin
     /// is left in whatever state the tenant chose for it.
     pub identical: bool,
+    /// Where `timezone` came from, so a surprising zone can be traced.
+    /// Absent in records written before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone_source: Option<TimezoneSource>,
+}
+
+/// Where a Projects import's project timezone comes from, in precedence
+/// order. Never the browser's zone and never a built-in default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TimezoneSource {
+    /// The project exists: it keeps its established zone.
+    ExistingProject,
+    /// Every signed scheduled event names this one zone.
+    Schedule,
+    /// The operator chose it explicitly in the Preview.
+    Operator,
+    /// The signed election event's primary timezone.
+    SignedEventPrimary,
+}
+
+/// Where the zone of an import `input` (from [`classify_plan`]) comes from,
+/// given the operator's explicit choice and whether the project exists.
+pub fn timezone_source(
+    input: &Value,
+    chosen: Option<&str>,
+    project_exists: bool,
+) -> TimezoneSource {
+    match input.get("timezone").and_then(Value::as_str) {
+        _ if project_exists => TimezoneSource::ExistingProject,
+        None => TimezoneSource::Schedule,
+        Some(zone) if Some(zone) == chosen => TimezoneSource::Operator,
+        Some(_) => TimezoneSource::SignedEventPrimary,
+    }
+}
+
+/// A plain reason when an import's zone is not a known IANA zone (the plugin
+/// only says to choose one), naming the zone so the signed data can be fixed.
+pub fn unknown_zone_problem(input: &Value) -> Option<String> {
+    let zone = input.get("timezone").and_then(Value::as_str)?;
+    crate::services::time_zones::parse_zone(zone).is_err().then(|| {
+        format!(
+            "The project timezone {zone} is not a known IANA timezone. Correct the signed election event's primary timezone, or choose one"
+        )
+    })
+}
+
+/// Records where a previewed project's zone came from.
+pub fn with_timezone_source(
+    status: ProjectsStatus,
+    input: &Value,
+    chosen: Option<&str>,
+) -> ProjectsStatus {
+    let traced = |mut preview: ProjectsPreview| {
+        let exists = preview.project_exists;
+        preview.timezone_source = Some(timezone_source(input, chosen, exists));
+        preview
+    };
+    match status {
+        ProjectsStatus::Previewed { preview } => ProjectsStatus::Previewed {
+            preview: traced(preview),
+        },
+        ProjectsStatus::Unchanged { preview } => ProjectsStatus::Unchanged {
+            preview: traced(preview),
+        },
+        other => other,
+    }
 }
 
 impl ProjectsPreview {
@@ -422,6 +489,11 @@ pub fn classify_plan(
             return Availability::Invalid(format!("{error:#}"))
         }
     };
+    // The signed event's primary zone, when the event is carried.
+    let primary = match &plan.schedule {
+        ScheduleMember::Carried(schedule) => schedule.primary_timezone.clone(),
+        _ => None,
+    };
     // Whether the schedule instructs anything, the zone it names, and why
     // not if it doesn't.
     let (schedule_plans, named, absence) = match &plan.schedule {
@@ -448,8 +520,12 @@ pub fn classify_plan(
     }
     // A verified schedule that names one zone decides it; an operator's
     // different choice would move its dates, so it is refused rather than
-    // silently preferred or ignored. Without one, only the operator's
-    // explicit choice (or an existing project's own zone) is used.
+    // silently preferred or ignored. Without one, the operator's explicit
+    // choice, else the signed event's primary zone (an OVCS event names
+    // Asia/Manila there), is a new project's zone; an existing project keeps
+    // its own (the plugin ignores this then). Signed instants are never
+    // reinterpreted: the zone only labels the project. With none of these
+    // nothing is guessed and the plugin asks for one.
     let timezone = match (named.as_deref(), timezone) {
         (Some(named), Some(chosen)) if schedule_plans && named != chosen => {
             return Availability::Invalid(format!(
@@ -457,7 +533,8 @@ pub fn classify_plan(
             ))
         }
         (Some(_), _) if schedule_plans => None,
-        (_, chosen) => chosen,
+        (_, Some(chosen)) => Some(chosen),
+        (_, None) => primary.as_deref(),
     };
     Availability::Ready(plan_input(&plan, schedule_plans, name, timezone))
 }
@@ -604,6 +681,7 @@ pub async fn preview_in(
         return refusal(PluginError::Incompatible).map(|status| (status, false));
     }
     let clear_only = clears_only(&input);
+    let unknown_zone = unknown_zone_problem(&input);
     // Read before this transaction (rolled back for a Preview) turns it on.
     let snapshot = plugin_snapshot(tx, identity.tenant_id).await?;
     let enabled_now = match registry
@@ -660,11 +738,20 @@ pub async fn preview_in(
                 }
             })
             .collect::<Vec<_>>();
-        let errors = if errors.is_empty() {
+        let mut errors = if errors.is_empty() {
             vec!["The schedule can't be imported into Projects".into()]
         } else {
             errors
         };
+        // Only a new project takes the zone: name the one that was refused.
+        if let (false, Some(problem)) = (preview.project_exists, unknown_zone) {
+            errors.insert(0, problem);
+        }
+        if needs_timezone {
+            errors.push(
+                "Neither the signed schedule nor the signed election event names a timezone for the new project".into(),
+            );
+        }
         return Ok((
             if needs_timezone {
                 ProjectsStatus::NeedsTimezone { errors }
@@ -687,6 +774,7 @@ pub async fn preview_in(
                 plugin_enabled: state == PluginState::Enabled,
                 plugin_version: snapshot.version,
                 identical,
+                timezone_source: None,
             },
         },
         enabled_now,

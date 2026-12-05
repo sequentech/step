@@ -40,8 +40,13 @@ fn voting() -> String {
 }
 
 fn event_zip(schedule: Option<&str>) -> Vec<u8> {
+    event_zip_in(schedule, json!({}))
+}
+
+/// The event archive with the given signed event presentation.
+fn event_zip_in(schedule: Option<&str>, presentation: Value) -> Vec<u8> {
     let document = json!({
-        "election_event": {"presentation": {}},
+        "election_event": {"presentation": presentation},
         "elections": [{"id": POST, "presentation": {"i18n": {"en": {"alias": "Madrid"}}}}],
     })
     .to_string();
@@ -190,6 +195,128 @@ fn a_timezone_comes_from_the_signed_schedule_or_an_explicit_decision_never_a_gue
     assert_eq!(decided["timezone"], json!("Europe/Madrid"));
 }
 
+/// A schedule whose scheduled events name no timezone at all.
+fn unzoned() -> String {
+    let quoted = |value: Value| format!("\"{}\"", value.to_string().replace('"', "\"\""));
+    let row = |id: &str, processor: &str, at: &str| {
+        format!(
+            "{},null,null,null,null,null,null,null,{},{},{},null\n",
+            quoted(json!(id)),
+            quoted(json!(processor)),
+            quoted(json!({"cron": null, "scheduled_date": at})),
+            quoted(json!({"election_id": POST})),
+        )
+    };
+    format!(
+        "{HEADER}{}{}",
+        row("e1", "START_VOTING_PERIOD", "2028-04-10T00:00:00Z"),
+        row("e2", "END_VOTING_PERIOD", "2028-05-09T10:00:00Z"),
+    )
+}
+
+fn read_in(schedule: &str, presentation: Value) -> Result<PackageSchedule, PackageScheduleError> {
+    schedule_from_event_zip(
+        "CFG-PH-2028",
+        7,
+        &"b".repeat(64),
+        &event_zip_in(Some(schedule), presentation),
+    )
+}
+
+fn manila_event() -> Value {
+    json!({"timezones": {"configured": ["Asia/Manila", "Asia/Dubai"], "primary": "Asia/Manila"}})
+}
+
+#[test]
+fn the_signed_events_primary_zone_is_read_with_the_schedule() {
+    assert_eq!(
+        read_in(&unzoned(), manila_event()).unwrap().primary_timezone.as_deref(),
+        Some("Asia/Manila")
+    );
+    // Absent or blank: none, never a default.
+    assert_eq!(read(Some(&unzoned())).unwrap().primary_timezone, None);
+    let blank = json!({"timezones": {"configured": [], "primary": "  "}});
+    assert_eq!(read_in(&unzoned(), blank).unwrap().primary_timezone, None);
+}
+
+#[test]
+fn a_schedule_without_a_zone_uses_the_signed_events_primary_zone() {
+    // COMELEC-style signed event (primary Asia/Manila), schedule without zones:
+    // resolved on the server, the same for Preview and Apply (both classify
+    // the same verified package), and never from a browser.
+    let Availability::Ready(input) = classify(read_in(&unzoned(), manila_event()), "Plan", None)
+    else {
+        panic!("ready");
+    };
+    assert_eq!(input["timezone"], json!("Asia/Manila"));
+    assert_eq!(
+        timezone_source(&input, None, false),
+        TimezoneSource::SignedEventPrimary
+    );
+    // The signed scheduled instants are forwarded exactly as signed.
+    assert_eq!(input["schedule"], json!(unzoned()));
+    // Mixed zones in the schedule: the signed primary decides too.
+    let Availability::Ready(mixed) = classify(read_in(&mixed(), manila_event()), "Plan", None)
+    else {
+        panic!("ready");
+    };
+    assert_eq!(mixed["timezone"], json!("Asia/Manila"));
+    // Without a signed primary nothing is guessed: the plugin asks.
+    let Availability::Ready(undecided) = classify(read(Some(&unzoned())), "Plan", None) else {
+        panic!("ready");
+    };
+    assert_eq!(undecided["timezone"], Value::Null);
+}
+
+#[test]
+fn an_explicit_zone_wins_over_the_signed_events_primary_zone() {
+    // The schedule's single signed zone: it decides, the primary is unused.
+    let dubai = json!({"timezones": {"configured": ["Asia/Dubai"], "primary": "Asia/Dubai"}});
+    let Availability::Ready(input) = classify(read_in(&voting(), dubai), "Plan", None) else {
+        panic!("ready");
+    };
+    assert_eq!(input["timezone"], Value::Null);
+    assert_eq!(timezone_source(&input, None, false), TimezoneSource::Schedule);
+    // The operator's explicit decision, where the schedule names none.
+    let Availability::Ready(chosen) = classify(
+        read_in(&unzoned(), manila_event()),
+        "Plan",
+        Some("Europe/Madrid"),
+    ) else {
+        panic!("ready");
+    };
+    assert_eq!(chosen["timezone"], json!("Europe/Madrid"));
+    assert_eq!(
+        timezone_source(&chosen, Some("Europe/Madrid"), false),
+        TimezoneSource::Operator
+    );
+    // An existing project always keeps its established zone.
+    assert_eq!(
+        timezone_source(&chosen, None, true),
+        TimezoneSource::ExistingProject
+    );
+}
+
+#[test]
+fn an_unknown_signed_primary_zone_is_passed_on_and_named_not_replaced() {
+    // Not silently dropped or swapped for another zone: the plugin refuses
+    // it for a new project, and the Preview names it.
+    let odd = json!({"timezones": {"configured": ["Mars/Base"], "primary": "Mars/Base"}});
+    let Availability::Ready(input) = classify(read_in(&unzoned(), odd), "Plan", None) else {
+        panic!("ready");
+    };
+    assert_eq!(input["timezone"], json!("Mars/Base"));
+    assert_eq!(
+        unknown_zone_problem(&input).as_deref(),
+        Some("The project timezone Mars/Base is not a known IANA timezone. Correct the signed election event's primary timezone, or choose one")
+    );
+    let Availability::Ready(fine) = classify(read_in(&unzoned(), manila_event()), "Plan", None)
+    else {
+        panic!("ready");
+    };
+    assert_eq!(unknown_zone_problem(&fine), None);
+}
+
 #[test]
 fn a_needs_timezone_preview_refuses_and_is_never_settled() {
     let status = ProjectsStatus::NeedsTimezone {
@@ -286,6 +413,7 @@ fn preview(identical: bool, plugin_enabled: bool) -> ProjectsPreview {
         plugin_enabled,
         plugin_version: 0,
         identical,
+        timezone_source: None,
     }
 }
 

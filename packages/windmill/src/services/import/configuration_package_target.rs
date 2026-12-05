@@ -1234,8 +1234,8 @@ impl PlatformTarget {
         apply: bool,
     ) -> Result<super::configuration_package_projects::ProjectsStatus> {
         use super::configuration_package_projects::{
-            apply_in, availability, preview_in, registry, Availability, ProjectsChoice,
-            ProjectsStatus,
+            apply_in, availability, preview_in, registry, with_timezone_source, Availability,
+            ProjectsChoice, ProjectsStatus,
         };
         let context = &self.context;
         if context.projects != ProjectsChoice::Import {
@@ -1307,10 +1307,12 @@ impl PlatformTarget {
             )
             .await?;
         }
+        let chosen = context.projects_timezone.as_deref();
         if !apply {
-            let (status, _) = preview_in(&transaction, &registry, &identity, input).await?;
+            let (status, _) =
+                preview_in(&transaction, &registry, &identity, input.clone()).await?;
             transaction.rollback().await?;
-            return Ok(status);
+            return Ok(with_timezone_source(status, &input, chosen));
         }
         // Every opt-in Apply is bound to its operator's confirmed Preview.
         let Some(confirmed) = context.projects_confirmed.as_ref() else {
@@ -1361,8 +1363,10 @@ impl PlatformTarget {
                 errors: vec![PROJECTS_RIGHTS.into()],
             });
         }
-        let status = match apply_in(&transaction, &registry, &identity, input, confirmed).await {
-            Ok(status) => status,
+        let status = match apply_in(&transaction, &registry, &identity, input.clone(), confirmed)
+            .await
+        {
+            Ok(status) => with_timezone_source(status, &input, chosen),
             Err(error) => {
                 // Nothing committed: the transaction is rolled back.
                 transaction.rollback().await.ok();

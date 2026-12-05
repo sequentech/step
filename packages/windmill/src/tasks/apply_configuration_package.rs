@@ -2566,6 +2566,7 @@ mod tests {
                 plugin_enabled: enabled,
                 plugin_version: version,
                 identical: false,
+                timezone_source: None,
             },
         }
     }
