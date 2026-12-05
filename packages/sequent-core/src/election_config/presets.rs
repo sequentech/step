@@ -805,6 +805,11 @@ pub const PRESETS: &[AuthPreset] = &[
             "sequent.read-only.id-card-type",
             "sequent.read-only.id-card-number",
             "sequent.read-only.id-card-number-validated",
+            // How viz-ocr read the passport's middle name, for the
+            // verification matrix (PQRI Annex A).
+            "middleNameOcrTier",
+            "middleNameOcrPresent",
+            "middleNameSource",
         ],
         secrets: &[ConfigSecret {
             config_alias: SCANOVATE_CONFIG_ALIAS,
