@@ -626,8 +626,8 @@ async fn preview_projects_into(
 
 /// What the record says when the Projects step stops on an internal error:
 /// which step, what is known, and what to do. The cause is logged instead.
-const PROJECTS_APPLY_UNKNOWN: &str = "The Projects import stopped on an internal error, so whether it was saved is not known. The sections applied before it stay applied, as their states say. Preview and apply the same package again with Import Projects selected: only Projects runs again, and it finds out what was saved";
-const PROJECTS_PREVIEW_UNKNOWN: &str = "Projects could not be previewed because of an internal error; nothing was changed. Preview the package again, or clear Import Projects to continue without it";
+const PROJECTS_APPLY_UNKNOWN: &str = "The Projects import stopped on an internal error; whether it was saved is not known. Sections already applied stay applied. Preview and apply the same package again with Import Projects: only Projects runs again";
+const PROJECTS_PREVIEW_UNKNOWN: &str = "Projects could not be previewed because of an internal error; nothing was changed. Preview again, or clear Import Projects to continue without it";
 
 /// Runs the Projects step of an Apply whose sections converged, records it,
 /// and returns the outcome it stops the run with, if any.

@@ -1046,9 +1046,9 @@ impl PlatformTarget {
 const PROJECTS_RIGHTS: &str = "Importing Projects needs a current Admin Portal administrator with tenant-write and projects-manage on this tenant. Ask for them, or clear Import Projects";
 /// A Projects write that failed inside its own transaction, which was rolled
 /// back: Projects is as it was. The cause is logged, not recorded.
-const PROJECTS_FAILED: &str = "The Projects import failed on an internal error and was rolled back: Projects is as it was. The sections applied before it stay applied, as their states say. Preview and apply the same package again with Import Projects selected to retry only Projects";
+const PROJECTS_FAILED: &str = "The Projects import failed on an internal error and was rolled back: Projects is as it was. Sections already applied stay applied. Preview and apply the same package again with Import Projects to retry only Projects";
 /// The Projects commit's reply was lost: it may or may not have landed.
-const PROJECTS_COMMIT_UNKNOWN: &str = "The connection was lost while saving the Projects import, so whether it was saved is not known. Preview and apply the same package again with Import Projects selected: it finds out and imports only what is missing";
+const PROJECTS_COMMIT_UNKNOWN: &str = "The connection was lost while saving the Projects import; whether it was saved is not known. Preview and apply the same package again with Import Projects: it finds out and imports only what is missing";
 
 /// The head of one revision chain an applied package's events were recorded
 /// on: the event this application derives for the chain, and the newest
