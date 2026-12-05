@@ -108,6 +108,25 @@ pub enum Source {
     Uncertain,
 }
 
+/// Every `Decision::why` code (each becomes the reason `middle_uncertain_<why>`,
+/// which must fit the Keycloak client's `[a-z0-9_]{1,40}`).
+pub const WHY_CODES: &[&str] = &[
+    "not_applicable",
+    "label",
+    "under_label_not_a_value",
+    "label_empty",
+    "template_from_given",
+    "off_template",
+    "no_label_no_candidate",
+    "is_label",
+    "digits",
+    "date",
+    "sex_or_short",
+    "nationality_word",
+    "equals_mrz_name",
+    "value_of_other_field",
+];
+
 /// Anchor decision.
 #[derive(Debug, Clone)]
 pub struct Decision {
@@ -427,7 +446,7 @@ impl Anchor<'_> {
                 }
             }
             if ink_under(label, &lines) >= 2 {
-                d.why = "text_under_label_not_a_value";
+                d.why = "under_label_not_a_value";
                 return d;
             }
             d.present = Some(false);
