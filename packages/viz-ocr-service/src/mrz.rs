@@ -216,6 +216,18 @@ pub fn parse_td3(l1: &str, l2: &str) -> Mrz {
 /// Implausibility of an MRZ line 1 (it has no check digits). A `<` misread as a
 /// letter leaves letters in the filler after the given names, or runs of 3+ equal
 /// letters; digits never belong in line 1's name field.
+/// Line 1 can hold a name: at least three letters in the name field (after `P<SSS`).
+/// On soft frames the filler template can swallow the letters (`P<<<<...`); such a read
+/// must not win over one that has the name.
+pub fn line1_plausible(l1: &str) -> bool {
+    pad44(&clean(l1))
+        .chars()
+        .skip(5)
+        .filter(char::is_ascii_uppercase)
+        .count()
+        >= 3
+}
+
 pub fn line1_noise(l1: &str) -> usize {
     let s = pad44(&clean(l1));
     let name: Vec<char> = s.chars().skip(5).collect();
@@ -386,5 +398,18 @@ mod tests {
         let pers = "AB1234567<<<<<";
         let cd = check_digit(pers);
         assert_eq!(repair_personal(pers, cd).0, pers);
+    }
+
+    #[test]
+    fn line1_plausible_needs_name_letters() {
+        assert!(line1_plausible(
+            "P<PHLDELA<CRUZ<<JUAN<<<<<<<<<<<<<<<<<<<<<<<"
+        ));
+        assert!(!line1_plausible(
+            "P<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<"
+        ));
+        assert!(!line1_plausible(
+            "P<PHL<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<A"
+        ));
     }
 }

@@ -510,10 +510,12 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     ctx.lap("ocr", t);
 
     if let Some(m) = &mut mrz {
-        // Pick line 1 separately: lowest filler noise, ties by agreement with the VIZ.
+        // Pick line 1 separately: plausible first (a name in it), then lowest filler noise,
+        // ties by agreement with the VIZ.
         let texts: Vec<String> = lines.iter().map(|l| key(&l.text)).collect();
         let score = |l1: &str| {
             (
+                !mrz::line1_plausible(l1),
                 mrz::line1_noise(l1),
                 -(printed_agreement(l1, &texts) as i64),
             )
