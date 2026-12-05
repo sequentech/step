@@ -14,9 +14,13 @@ import {
     PACKAGE_SECTIONS,
     readApplication,
     sectionsToChange,
+    type ProjectsView,
     type SectionView,
 } from "./configurationPackage"
 import {
+    PROJECTS_ROW,
+    projectsBadge,
+    projectsRow,
     readRecovery,
     changingSections,
     headerActions,
@@ -92,6 +96,58 @@ it("folds a refused preview's blocked and missing rows into the ordered sections
     const badges = orderedSectionBadges(view, false, "FAILED")
     expect(badges.find((b) => b.section === "tenant-configuration")?.badge).toBe("blocked")
     expect(badges.find((b) => b.section === "trustees")?.badge).toBe("missing")
+})
+
+describe("the Projects row reads only the record's Projects status", () => {
+    const projects = (state: string, extra: Partial<ProjectsView> = {}): ProjectsView => ({
+        choice: "import",
+        state,
+        errors: [],
+        earlierApplied: false,
+        ...extra,
+    })
+    const counts = (create: number) => ({create, update: 0, unchanged: 3, delete: 0, kept: 0})
+
+    it.each<[string, Partial<ProjectsView>, boolean, string]>([
+        // Deselected: nothing in Projects was read or changed.
+        ["not-selected", {choice: "skip"}, false, "skipped"],
+        // Optional and absent from the package: reported, never a blocker.
+        ["no-schedule", {}, false, "notInPackage"],
+        ["previewed", {counts: counts(35)}, false, "willChange"],
+        ["previewed", {counts: counts(0)}, false, "unchanged"],
+        ["previewed", {counts: counts(0), enablesPlugin: true}, false, "willChange"],
+        ["unchanged", {}, false, "unchanged"],
+        ["applied", {}, false, "applied"],
+        ["failed", {}, false, "failed"],
+        ["blocked", {}, false, "blocked"],
+        ["needs-timezone", {}, false, "blocked"],
+        ["pending", {}, true, "waiting"],
+        // Never reached: the sections before it say what was applied.
+        ["pending", {}, false, "notStarted"],
+        ["unknown", {}, false, "notConfirmed"],
+        ["applied", {inFlight: true}, false, "notConfirmed"],
+        ["pending", {inFlight: true}, true, "applying"],
+        ["something-new", {}, false, "notConfirmed"],
+    ])("%s %j (running %s) → %s", (state, extra, running, expected) => {
+        expect(projectsBadge(projects(state, extra), running)).toBe(expected)
+    })
+
+    it("says nothing was run for a record without Projects", () => {
+        expect(projectsBadge(undefined, false)).toBe("notRun")
+        expect(projectsRow(null, false, undefined)).toEqual({badge: "notRun"})
+    })
+
+    it("never shows Projects applied when the task row does not confirm the run", () => {
+        const view = readApplication(record("applied"))!
+        const withProjects = {...view, projects: projects("applied")}
+        expect(projectsRow(withProjects, false, "SUCCESS").badge).toBe("applied")
+        expect(projectsRow(withProjects, false, "FAILED").badge).toBe("notConfirmed")
+        expect(projectsRow(withProjects, false, "SUCCESS").view).toBe(withProjects.projects)
+    })
+
+    it("is a presentation row only: never a package section", () => {
+        expect(PACKAGE_SECTIONS as readonly string[]).not.toContain(PROJECTS_ROW)
+    })
 })
 
 describe("runStages: Package → Preview → Review → Apply", () => {

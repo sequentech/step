@@ -222,7 +222,20 @@ export interface ProjectsView {
     inFlight?: boolean
     /** The operator's explicit timezone this run was made with. */
     timezone?: string
+    /** The project's timezone as the platform resolved it (preview/unchanged). */
+    projectTimezone?: string
+    /** Where the platform took that timezone from; absent in older records. */
+    timezoneSource?: TimezoneSource
 }
+
+/** Where the platform took a project's timezone from (never the browser). */
+export const TIMEZONE_SOURCES = [
+    "existing-project",
+    "schedule",
+    "operator",
+    "signed-event-primary",
+] as const
+export type TimezoneSource = (typeof TIMEZONE_SOURCES)[number]
 
 export interface ApplicationView {
     outcome: Outcome | "unknown"
@@ -286,6 +299,15 @@ export const readProjects = (raw: unknown): ProjectsView | undefined => {
         reconciled: state === "applied" && result.reconciled === true,
         inFlight: history.inFlight === true,
         timezone: typeof record.timezone === "string" ? record.timezone : undefined,
+        projectTimezone:
+            state !== "applied" && typeof preview.timezone === "string"
+                ? preview.timezone
+                : undefined,
+        timezoneSource:
+            state !== "applied" &&
+            (TIMEZONE_SOURCES as readonly unknown[]).includes(preview.timezoneSource)
+                ? (preview.timezoneSource as TimezoneSource)
+                : undefined,
     }
 }
 

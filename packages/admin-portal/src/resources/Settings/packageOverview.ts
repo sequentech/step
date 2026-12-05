@@ -21,6 +21,7 @@ import {
     type ImportSelection,
     type PackageRequirements,
     type PackageSection,
+    type ProjectsView,
     type SectionView,
     type ActiveSubmission,
 } from "./configurationPackage"
@@ -116,6 +117,73 @@ export const orderedSectionBadges = (
             view: found,
         }
     })
+}
+
+/**
+ * The Projects (Gantt) row: a ninth presentation row after the eight package
+ * sections. It is not a package section (never in import_sections or the
+ * requirements); its badge comes from the record's own Projects status.
+ */
+export const PROJECTS_ROW = "projects" as const
+
+export interface ProjectsRow {
+    badge: SectionBadge
+    view?: ProjectsView
+}
+
+const projectsChanges = (projects: ProjectsView): boolean =>
+    !!projects.enablesPlugin ||
+    (!!projects.counts &&
+        projects.counts.create + projects.counts.update + projects.counts.delete > 0)
+
+/** The badge for the run's Projects step, from its recorded state only. */
+export const projectsBadge = (
+    projects: ProjectsView | undefined,
+    running: boolean
+): SectionBadge => {
+    if (!projects) return "notRun"
+    // A write begun and not settled is never shown as done or as not begun.
+    if (projects.inFlight) return running ? "applying" : "notConfirmed"
+    switch (projects.state) {
+        case "not-selected":
+            // Not chosen: nothing in Projects was read or changed.
+            return "skipped"
+        case "no-schedule":
+            // Optional and absent from the package: not a blocker.
+            return "notInPackage"
+        case "pending":
+            return running ? "waiting" : "notStarted"
+        case "blocked":
+        case "needs-timezone":
+            return "blocked"
+        case "previewed":
+            return projectsChanges(projects) ? "willChange" : "unchanged"
+        case "unchanged":
+            return "unchanged"
+        case "applied":
+            return "applied"
+        case "failed":
+            return "failed"
+        default:
+            // "unknown", or a state this portal does not know: never claim success.
+            return "notConfirmed"
+    }
+}
+
+/** The Projects row of the run being shown, by the same confirmation rule as the sections. */
+export const projectsRow = (
+    view: ApplicationView | null | undefined,
+    running: boolean,
+    executionStatus: string | null | undefined
+): ProjectsRow => {
+    const badge = projectsBadge(view?.projects, running)
+    return {
+        badge:
+            badge === "applied" && isUnconfirmedApplied(view, executionStatus)
+                ? "notConfirmed"
+                : badge,
+        ...(view?.projects ? {view: view.projects} : {}),
+    }
 }
 
 export type RunStep = "package" | "preview" | "review" | "apply"

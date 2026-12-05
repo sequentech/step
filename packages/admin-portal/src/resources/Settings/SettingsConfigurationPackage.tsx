@@ -68,13 +68,11 @@ import {ConfigurationSigningSettings} from "./ConfigurationSigningSettings"
 import {packageImportPhase} from "./PackageImportWorkflow"
 import {
     type HubTab,
-    ImportPicker,
     ImportSummary,
+    PackageOptions,
     PackageRail,
     PackageStatusHeader,
-    ProjectsPicker,
     ProjectsResult,
-    RequirementsPicker,
     RequirementsSummary,
     RunStages,
     SectionBadgeChip,
@@ -92,6 +90,9 @@ import {
     lastAppliedReceipt,
     missingPackagePermissions,
     orderedSectionBadges,
+    PROJECTS_ROW,
+    projectsRow,
+    type ProjectsRow,
     readRecovery,
     readRunIdentity,
     runStages,
@@ -1111,6 +1112,10 @@ const SettingsConfigurationPackageForScope: React.FC<{
                   : {label: String(t("configurationPackage.hub.trustLegacy"))}
     const shownView = submitted && !unreadable ? view : null
     const sectionRows = orderedSectionBadges(shownView, running, task?.execution_status)
+    // The ninth row: the run's Projects step, from the record's own status.
+    const projectsRowView = projectsRow(shownView, running, task?.execution_status)
+    // Rows and panels count Projects with the sections it follows.
+    const rowCount = sectionRows.length + 1
     const stages = runStages(phase, submitted?.mode)
     const receipt = lastAppliedReceipt(historyData?.sequent_backend_tasks_execution)
     const runCard = (
@@ -1381,7 +1386,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
                             return (
                                 <ListItemButton
                                     key={section}
-                                    divider={index < sectionRows.length - 1}
+                                    divider
                                     data-testid={`package-section-row-${section}`}
                                     onClick={() => setTab(section)}
                                     sx={{px: 0.5, gap: 1.5, alignItems: "center"}}
@@ -1425,6 +1430,11 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                 </ListItemButton>
                             )
                         })}
+                        <ProjectsSectionRow
+                            number={rowCount}
+                            row={projectsRowView}
+                            onOpen={() => setTab(PROJECTS_ROW)}
+                        />
                     </List>
                 </Paper>
                 {submitted && (
@@ -1592,26 +1602,17 @@ const SettingsConfigurationPackageForScope: React.FC<{
                             </Typography>
                         </Box>
                         <Box sx={{my: 2}}>
-                            <ImportPicker
+                            <PackageOptions
                                 selection={importSections}
-                                onToggle={toggleImportSection}
+                                onToggleImport={toggleImportSection}
+                                requirements={requirements}
+                                onToggleRequirement={toggleSection}
+                                onCensus={setCensus}
+                                projects={projects}
+                                projectsPermitted={projectsPermitted}
+                                onToggleProjects={toggleProjects}
                                 disabled={requirementsLocked}
                             />
-                            <ProjectsPicker
-                                choice={projects}
-                                permitted={projectsPermitted}
-                                onToggle={toggleProjects}
-                                disabled={requirementsLocked}
-                                eventSkipped={!eventSelected}
-                            />
-                            <Box sx={{mt: 2}}>
-                                <RequirementsPicker
-                                    requirements={requirements}
-                                    onToggleSection={toggleSection}
-                                    onCensus={setCensus}
-                                    disabled={requirementsLocked}
-                                />
-                            </Box>
                         </Box>
                         {showManualEntry && (
                             <Box
@@ -1710,7 +1711,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
                     <Typography variant="caption" color="text.secondary">
                         {t("configurationPackage.hub.sectionOf", {
                             n: PACKAGE_SECTIONS.indexOf(tab) + 1,
-                            total: PACKAGE_SECTIONS.length,
+                            total: rowCount,
                         })}
                     </Typography>
                     <Typography id={sectionPanelHeadingId} variant="h6" component="h3">
@@ -1730,6 +1731,37 @@ const SettingsConfigurationPackageForScope: React.FC<{
                     }}
                     executionStatus={task?.execution_status}
                 />
+            ) : (
+                <Typography variant="body2" color="text.secondary">
+                    {t("configurationPackage.hub.sectionNotInRun")}
+                </Typography>
+            )}
+        </Paper>
+    ) : tab === PROJECTS_ROW ? (
+        <Paper
+            component="section"
+            variant="outlined"
+            aria-labelledby={sectionPanelHeadingId}
+            data-testid={`package-section-panel-${PROJECTS_ROW}`}
+            sx={{p: 2, minWidth: 0}}
+        >
+            <Stack
+                direction="row"
+                spacing={2}
+                sx={{alignItems: "flex-start", justifyContent: "space-between", mb: 1.5}}
+            >
+                <Box>
+                    <Typography variant="caption" color="text.secondary">
+                        {t("configurationPackage.hub.sectionOf", {n: rowCount, total: rowCount})}
+                    </Typography>
+                    <Typography id={sectionPanelHeadingId} variant="h6" component="h3">
+                        {t("configurationPackage.projects.title")}
+                    </Typography>
+                </Box>
+                <SectionBadgeChip badge={projectsRowView.badge} />
+            </Stack>
+            {projectsRowView.view ? (
+                <ProjectsResult projects={projectsRowView.view} testId="package-projects-panel" />
             ) : (
                 <Typography variant="body2" color="text.secondary">
                     {t("configurationPackage.hub.sectionNotInRun")}
@@ -1873,6 +1905,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
                     tab={tab}
                     onTab={setTab}
                     sections={sectionRows}
+                    projects={projectsRowView.badge}
                     trustBlocked={!permitsImport && !roster.loading}
                 />
                 <Box sx={{flex: "1 1 auto", minWidth: 0}}>
@@ -1963,29 +1996,18 @@ const SettingsConfigurationPackageForScope: React.FC<{
                         </Stack>
                         {drawerRequirements && (
                             <Box sx={{mt: 1}}>
-                                <ImportPicker
+                                <PackageOptions
                                     selection={importSections}
-                                    onToggle={toggleImportSection}
+                                    onToggleImport={toggleImportSection}
+                                    requirements={requirements}
+                                    onToggleRequirement={toggleSection}
+                                    onCensus={setCensus}
+                                    projects={projects}
+                                    projectsPermitted={projectsPermitted}
+                                    onToggleProjects={toggleProjects}
                                     disabled={running || requirementsLocked}
-                                    testId="package-drawer-import-picker"
+                                    testId="package-requirements-picker"
                                 />
-                                <ProjectsPicker
-                                    choice={projects}
-                                    permitted={projectsPermitted}
-                                    onToggle={toggleProjects}
-                                    disabled={running || requirementsLocked}
-                                    testId="package-drawer-projects-picker"
-                                    eventSkipped={!eventSelected}
-                                />
-                                <Box sx={{mt: 2}}>
-                                    <RequirementsPicker
-                                        requirements={requirements}
-                                        onToggleSection={toggleSection}
-                                        onCensus={setCensus}
-                                        disabled={running || requirementsLocked}
-                                        testId="package-requirements-picker"
-                                    />
-                                </Box>
                                 {canPreviewAgain && (
                                     <Button
                                         variant="contained"
@@ -2249,6 +2271,73 @@ const SettingsConfigurationPackageForScope: React.FC<{
 
             <TenantResetCard tenantId={tenantId} onReset={afterReset} />
         </Box>
+    )
+}
+
+/**
+ * The Projects (Gantt) row of the Sections list, after the package sections:
+ * its badge and counts from the run's recorded Projects status, and the
+ * reason it is blocked or failed, in safe text.
+ */
+const ProjectsSectionRow: React.FC<{number: number; row: ProjectsRow; onOpen: () => void}> = ({
+    number,
+    row,
+    onOpen,
+}) => {
+    const {t} = useTranslation()
+    const projects = row.view
+    const parts: string[] = []
+    const counts = projects?.counts
+    if (counts && ["previewed", "applied", "unchanged"].includes(projects?.state ?? "")) {
+        parts.push(String(t("configurationPackage.projects.counts", {...counts})))
+    }
+    if (projects?.reason) parts.push(projects.reason)
+    parts.push(...(projects?.errors ?? []))
+    const summary = parts.map(safeText).join(" · ")
+    return (
+        <ListItemButton
+            data-testid={`package-section-row-${PROJECTS_ROW}`}
+            onClick={onOpen}
+            sx={{px: 0.5, gap: 1.5, alignItems: "center"}}
+        >
+            <Typography
+                component="span"
+                variant="caption"
+                color="text.secondary"
+                aria-hidden="true"
+                sx={{
+                    width: 22,
+                    height: 22,
+                    flex: "0 0 22px",
+                    border: 1,
+                    borderColor: "divider",
+                    borderRadius: "50%",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                }}
+            >
+                {number}
+            </Typography>
+            <Box sx={{flex: "1 1 auto", minWidth: 0}}>
+                <Typography variant="body2" sx={{fontWeight: 500}} noWrap>
+                    {t("configurationPackage.projects.title")}
+                </Typography>
+                {summary && (
+                    <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        component="div"
+                        noWrap
+                        title={summary}
+                        data-testid="package-section-row-projects-summary"
+                    >
+                        {summary}
+                    </Typography>
+                )}
+            </Box>
+            <SectionBadgeChip badge={row.badge} />
+        </ListItemButton>
     )
 }
 
