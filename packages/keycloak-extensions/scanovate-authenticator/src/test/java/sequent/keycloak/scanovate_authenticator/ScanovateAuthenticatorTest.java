@@ -1517,4 +1517,163 @@ class ScanovateAuthenticatorTest {
 
     verifyCapturePage(1);
   }
+
+  private static final String VIZ_STORE_RULES =
+      """
+      {"default": [
+        {"UserAttribute": "firstName", "process": "ocr",
+         "attributePath": "/first_name_english", "type": "text"},
+        {"UserAttribute": "middleName", "process": "viz",
+         "attributePath": "/middle_name", "type": "text"}
+      ]}
+      """;
+
+  /** Rebuilds the authenticator with viz-ocr answered by the stub, and the middle name rule. */
+  private VizOcrStub useVizOcr(long timeoutMs) throws IOException {
+    VizOcrStub stub = new VizOcrStub();
+    config.put(ScanovateAuthenticatorFactory.ATTRIBUTES_TO_STORE, VIZ_STORE_RULES);
+    authenticator =
+        new ScanovateAuthenticator(
+            (service, ignored) -> service == OnPremService.OCR ? ocrSessions : livenessSessions,
+            settings -> faceMatch,
+            ignored -> documentLiveness,
+            ignored -> holdingPhotos,
+            stub.client(timeoutMs));
+    return stub;
+  }
+
+  @SuppressWarnings("unchecked")
+  private List<Map<String, String>> confirmedAttributes() {
+    org.mockito.ArgumentCaptor<Object> captor = org.mockito.ArgumentCaptor.forClass(Object.class);
+    verify(form).setAttribute(eq(ScanovateAuthenticator.FTL_STORED_ATTRIBUTES), captor.capture());
+    return (List<Map<String, String>>) captor.getValue();
+  }
+
+  @Test
+  void vizTierAPrefillsTheMiddleName() throws IOException {
+    try (VizOcrStub stub = useVizOcr(2000)) {
+      stub.answer(200, VizOcrStub.middleName("A", "SAMPLEMID", "SAMPLEMID"));
+      authNotes.put("middleName", "TYPEDMID");
+      passedCapture();
+
+      authenticator.action(context);
+
+      assertEquals(1, stub.requests().size());
+      assertEquals("SAMPLEMID", authNotes.get("middleName"));
+      assertEquals("A", authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_OCR_TIER_NOTE));
+      assertEquals("true", authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_OCR_PRESENT_NOTE));
+      assertEquals("ocr", authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_SOURCE_NOTE));
+      assertEquals(
+          List.of(
+              Map.of("key", "firstName", "value", "JUAN", "type", "text"),
+              Map.of("key", "middleName", "value", "SAMPLEMID", "type", "text")),
+          confirmedAttributes());
+      verify(form).setAttribute(ScanovateAuthenticator.FTL_REVIEW_ATTRIBUTES, List.of());
+      verify(form).setAttribute(ScanovateAuthenticator.FTL_NONE_ATTRIBUTES, List.of());
+      Map<String, String> details = eventData.getDetails();
+      assertEquals("A", details.get("scanovate_viz_tier"));
+      assertEquals("ocr", details.get("scanovate_viz_source"));
+      assertEquals("differs", details.get("scanovate_viz_typed"));
+      assertEquals("0", details.get("scanovate_viz_distance_surname"));
+      assertEquals("527", details.get("scanovate_viz_service_ms"));
+      for (String forbidden : List.of("SAMPLEMID", "TYPEDMID", "JUAN", "DELA", "P1234567A")) {
+        assertFalse(details.toString().contains(forbidden), forbidden);
+      }
+    }
+  }
+
+  @Test
+  void vizTierAWithoutAMiddleNameKeepsTheVotersNoMiddleName() throws IOException {
+    try (VizOcrStub stub = useVizOcr(2000)) {
+      stub.answer(200, VizOcrStub.noMiddleName());
+      authNotes.put("middleName", "_");
+      passedCapture();
+
+      authenticator.action(context);
+
+      assertEquals("_", authNotes.get("middleName"));
+      assertEquals("false", authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_OCR_PRESENT_NOTE));
+      assertEquals("A", authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_OCR_TIER_NOTE));
+      verify(form).setAttribute(ScanovateAuthenticator.FTL_NONE_ATTRIBUTES, List.of("middleName"));
+      assertEquals("agrees", eventData.getDetails().get("scanovate_viz_typed"));
+    }
+  }
+
+  @Test
+  void vizTierBAsksTheVoterToCheck() throws IOException {
+    try (VizOcrStub stub = useVizOcr(2000)) {
+      stub.answer(200, VizOcrStub.middleName("B", "SAMPLEMID", "SAMPLEMID"));
+      passedCapture();
+
+      authenticator.action(context);
+
+      assertEquals("SAMPLEMID", authNotes.get("middleName"));
+      assertEquals("B", authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_OCR_TIER_NOTE));
+      verify(form)
+          .setAttribute(ScanovateAuthenticator.FTL_REVIEW_ATTRIBUTES, List.of("middleName"));
+    }
+  }
+
+  @Test
+  void vizTimeoutKeepsTodaysFlow() throws IOException {
+    try (VizOcrStub stub = useVizOcr(200)) {
+      stub.answer(200, VizOcrStub.middleName("A", "SAMPLEMID", "SAMPLEMID")).delay(1500);
+      authNotes.put("middleName", "TYPEDMID");
+      passedCapture();
+
+      authenticator.action(context);
+
+      assertEquals("TYPEDMID", authNotes.get("middleName"));
+      assertEquals("C", authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_OCR_TIER_NOTE));
+      assertEquals("voter_typed", authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_SOURCE_NOTE));
+      assertEquals(
+          List.of(Map.of("key", "firstName", "value", "JUAN", "type", "text")),
+          confirmedAttributes());
+      assertEquals("timeout", eventData.getDetails().get("scanovate_viz_outcome"));
+      assertEquals("VERIFIED", authNotes.get(STATUS_NOTE));
+      verify(form).createForm(ScanovateAuthenticator.CONFIRMATION_FORM);
+    }
+  }
+
+  @Test
+  void vizServerErrorKeepsTodaysFlow() throws IOException {
+    try (VizOcrStub stub = useVizOcr(2000)) {
+      stub.answer(500, "oops");
+      authNotes.put("middleName", "TYPEDMID");
+      passedCapture();
+
+      authenticator.action(context);
+
+      assertEquals("TYPEDMID", authNotes.get("middleName"));
+      assertEquals("C", authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_OCR_TIER_NOTE));
+      verify(form).createForm(ScanovateAuthenticator.CONFIRMATION_FORM);
+    }
+  }
+
+  @Test
+  void vizIsNotCalledWhenTheFacesDoNotMatch() throws IOException {
+    try (VizOcrStub stub = useVizOcr(2000)) {
+      stub.answer(200, VizOcrStub.middleName("A", "SAMPLEMID", "SAMPLEMID"));
+      when(faceMatch.compare(any(), any(), anyBoolean())).thenReturn(match(0.1));
+      passedCapture();
+
+      authenticator.action(context);
+
+      assertTrue(stub.requests().isEmpty());
+      assertNull(authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_OCR_TIER_NOTE));
+    }
+  }
+
+  @Test
+  void vizIsNotCalledWithoutTheMiddleNameRule() throws IOException {
+    try (VizOcrStub stub = useVizOcr(2000)) {
+      config.remove(ScanovateAuthenticatorFactory.ATTRIBUTES_TO_STORE);
+      passedCapture();
+
+      authenticator.action(context);
+
+      assertTrue(stub.requests().isEmpty());
+      assertNull(authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_OCR_TIER_NOTE));
+    }
+  }
 }

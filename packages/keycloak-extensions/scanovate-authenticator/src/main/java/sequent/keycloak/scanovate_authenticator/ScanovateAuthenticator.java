@@ -765,7 +765,9 @@ public class ScanovateAuthenticator implements Authenticator {
     }
 
     String present() {
-      return value.isPresent() ? result.present().map(String::valueOf).orElse("unknown") : "unknown";
+      return value.isPresent()
+          ? result.present().map(String::valueOf).orElse("unknown")
+          : "unknown";
     }
 
     /** Stores the tier, presence and source for the verification matrix. */
@@ -825,7 +827,8 @@ public class ScanovateAuthenticator implements Authenticator {
     result.reason().ifPresent(reason -> diagnostic(context, "viz_reason", reason));
     result
         .distances()
-        .forEach((name, distance) -> diagnostic(context, "viz_distance_" + name, distance.toString()));
+        .forEach(
+            (name, distance) -> diagnostic(context, "viz_distance_" + name, distance.toString()));
     diagnostic(context, "viz_ms", Long.toString(result.elapsedMs()));
     result.serviceMs().ifPresent(ms -> diagnostic(context, "viz_service_ms", ms.toString()));
     log.infov(
