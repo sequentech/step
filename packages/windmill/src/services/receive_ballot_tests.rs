@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
-use sequent_core::ballot::PublicKeyConfig;
 use chrono::Duration;
+use sequent_core::ballot::PublicKeyConfig;
 use sequent_core::ballot_receipt::verify_received_ballot;
 use voting_crypto::signing::VerificationKey;
 
@@ -301,4 +301,3 @@ fn a_ballot_cast_against_a_real_key_passes_the_demo_check() {
     // A style without a key is left to the ciphertext checks that follow.
     assert!(refuse_demo_publication(&style_with_key(None)).is_ok());
 }
-
