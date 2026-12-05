@@ -60,11 +60,7 @@ import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {IPermissions} from "@/types/keycloak"
 import {Clear} from "@mui/icons-material"
 import {CreateKeysError} from "@/types/ceremonies"
-import {
-    type ElectionSearchQuery,
-    electionSearchFilter,
-    electionSearchText,
-} from "@/services/ElectionSearch"
+import {electionSearchFilter} from "@/services/ElectionSearch"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {
     MIN_THRESHOLD,
@@ -108,15 +104,6 @@ const TRUSTEE_RESOURCE = "sequent_backend_trustee"
  * tenant or event still mounts a fresh form (see `ConfigureStep`'s key).
  */
 const CREATE_FORM_RECORD = {}
-
-/**
- * Elections are only searched once at least this many characters are typed.
- * The autocomplete's filter values are what `electionSearchFilter` returns,
- * `{_or: {format, value, text}}`, so the typed text is read from `_or`.
- */
-const MIN_ELECTION_SEARCH_LENGTH = 3
-const enableElectionSearch = (filterValues?: {_or?: ElectionSearchQuery | null}): boolean =>
-    electionSearchText(filterValues?._or).length >= MIN_ELECTION_SEARCH_LENGTH
 
 /**
  * How many trustees are selected, and what to do when they are too few. It is
@@ -813,7 +800,6 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
                             source="electionId"
                             id="searchable-elections"
                             reference="sequent_backend_election"
-                            enableGetChoices={enableElectionSearch}
                             filter={{
                                 tenant_id: electionEvent.tenant_id,
                                 election_event_id: electionEvent.id,
