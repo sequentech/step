@@ -62,6 +62,18 @@ def _fix(s: str, digits: bool) -> str:
     return s.translate(_TO_DIGIT if digits else _TO_ALPHA)
 
 
+def _repair_personal(pers: str, pers_cd: str) -> tuple[str, str]:
+    """ICAO 9303: an empty personal-number field is all '<' with check digit '<' or 0. When
+    the check digit says empty ('<'/'0'/'O') but the field has characters that do not verify
+    against it, they are filler misread as digits/letters (which breaks the composite)."""
+    if pers_cd == "O":
+        pers_cd = "0"
+    if pers_cd in ("<", "0") and set(pers) != {"<"}:
+        if pers_cd == "<" or check_digit(pers) != "0":
+            return "<" * 14, pers_cd
+    return pers, pers_cd
+
+
 def parse_td3(l1: str, l2: str) -> dict:
     l1 = (clean(l1) + "<" * TD3_LEN)[:TD3_LEN]
     l2 = (clean(l2) + "<" * TD3_LEN)[:TD3_LEN]
@@ -76,6 +88,7 @@ def parse_td3(l1: str, l2: str) -> dict:
     exp_cd = _fix(l2[27], True)
     pers = l2[28:42]
     pers_cd = l2[42]
+    pers, pers_cd = _repair_personal(pers, pers_cd)
     comp_cd = _fix(l2[43], True)
     l2 = doc + doc_cd + nat + dob + dob_cd + sex + exp + exp_cd + pers + pers_cd + comp_cd
 

@@ -114,6 +114,7 @@ class Distort:
     jpeg_quality: int | None = None
     margin: float = 0.12
     scale: float = 1.0  # final resize (0.5 at 12 px/mm gives a ~6 px/mm low-res photo)
+    frame: tuple[int, int] | None = None  # final resize to fit a camera frame, e.g. (1280, 720)
     seed: int = 0
 
 
@@ -315,6 +316,11 @@ def distort(page: np.ndarray, dist: Distort) -> np.ndarray:
         out = (out * (1 - g) + 255 * g).astype(np.uint8)
     if dist.scale != 1.0:
         out = cv2.resize(out, None, fx=dist.scale, fy=dist.scale, interpolation=cv2.INTER_AREA)
+    if dist.frame:
+        fw, fh = dist.frame
+        k = min(fw / out.shape[1], fh / out.shape[0])
+        if k < 1:
+            out = cv2.resize(out, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
     if dist.blur_sigma:
         out = cv2.GaussianBlur(out, (0, 0), dist.blur_sigma)
     if dist.noise:
@@ -347,6 +353,8 @@ def make(person: Person | None = None, dist: Distort | None = None,
 
 BASE_KINDS = ["clean", "rot", "blur", "persp", "glare", "combo"]
 HARD_KINDS = ["lowres", "heavy", "flip", "strongglare"]
+# Multi-device-like degradations (phones, tablets, laptop webcam).
+DEVICE_KINDS = ["720p", "jpeg", "webcam", "tablet", "phoneglare"]
 
 
 def variants(n: int = 30, seed: int = 1, kinds: list[str] | None = None
@@ -384,6 +392,25 @@ def variants(n: int = 30, seed: int = 1, kinds: list[str] | None = None
             d.jpeg_quality = 70
         if kind == "flip":
             d.rotation_deg = 180 + rnd.uniform(-8, 8)
+        if kind == "720p":  # page fills most of a 1280x720 frame
+            d.frame = (1280, 720)
+            d.margin = 0.05
+        if kind == "jpeg":
+            d.jpeg_quality = rnd.randint(35, 50)
+        if kind == "webcam":  # laptop webcam: 720p, soft focus, mild tilt, JPEG
+            d.frame = (1280, 720)
+            d.margin = 0.05
+            d.blur_sigma = rnd.uniform(0.6, 1.0)
+            d.rotation_deg = rnd.uniform(-4, 4)
+            d.jpeg_quality = 70
+        if kind == "tablet":  # tablet held off-axis: perspective + blur
+            d.perspective = rnd.uniform(0.04, 0.07)
+            d.blur_sigma = rnd.uniform(0.8, 1.4)
+            d.jpeg_quality = 80
+        if kind == "phoneglare":  # flash/overhead light, page tilted
+            d.glare = rnd.uniform(0.5, 0.8)
+            d.rotation_deg = rnd.uniform(-8, 8)
+            d.jpeg_quality = 85
         if kind == "strongglare":
             d.glare = 1.0
             d.glare_pos = (rnd.uniform(0.35, 0.55), rnd.uniform(0.35, 0.45))
