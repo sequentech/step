@@ -5007,6 +5007,7 @@ const spanishTranslation: TranslationType = {
                 review: "Revisar la inscripción",
                 openRecord: "Abrir la inscripción",
                 seeRule: "Ver la regla que decidió",
+                middleFromRegistry: "Segundo nombre del padrón",
                 unnamed: "Solicitante sin nombre",
                 waiting: "Lleva {{time}} esperando",
                 applied: "Solicitada el {{date}}",
@@ -5059,6 +5060,9 @@ const spanishTranslation: TranslationType = {
                 policyTag: "Enviada a una persona por la política de este evento",
                 registryNow: "Registro ahora",
                 alreadyEnrolledBy: "Ya inscrito · {{source}}",
+                notCompared: "No comparado",
+                middleNameNotRead: "No leído del pasaporte",
+                middleNameOcr: "Leído del pasaporte (nivel {{tier}})",
                 sameWithoutMiddle: "Igual (el pasaporte no tiene segundo nombre)",
                 passportFirstName:
                     "El pasaporte no tiene segundo nombre, así que se compara solo con el nombre: {{enrollment}} = {{registry}} (el segundo nombre {{middle}} no se comprueba).",

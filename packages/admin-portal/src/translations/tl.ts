@@ -4621,6 +4621,7 @@ const tagalogTranslation: TranslationType = {
                 review: "Suriin ang pagpapatala",
                 openRecord: "Buksan ang pagpapatala",
                 seeRule: "Tingnan ang panuntunang nagpasya",
+                middleFromRegistry: "Gitnang pangalan mula sa listahan ng botante",
                 unnamed: "Aplikanteng walang pangalan",
                 waiting: "{{time}} nang naghihintay",
                 applied: "Nag-apply noong {{date}}",
@@ -4675,6 +4676,9 @@ const tagalogTranslation: TranslationType = {
                 policyTag: "Ipinadala sa isang tao ng patakaran ng event na ito",
                 registryNow: "Talaan ngayon",
                 alreadyEnrolledBy: "Nakatala na · {{source}}",
+                notCompared: "Hindi ikinumpara",
+                middleNameNotRead: "Hindi nabasa mula sa pasaporte",
+                middleNameOcr: "Nabasa mula sa pasaporte (antas {{tier}})",
                 sameWithoutMiddle: "Pareho (walang gitnang pangalan sa pasaporte)",
                 passportFirstName:
                     "Walang gitnang pangalan ang pasaporte, kaya unang pangalan lang ang ikinukumpara: {{enrollment}} = {{registry}} (hindi sinuri ang gitnang pangalang {{middle}}).",

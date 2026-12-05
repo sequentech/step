@@ -4609,6 +4609,7 @@ const frenchTranslation: TranslationType = {
                 review: "Examiner l'inscription",
                 openRecord: "Ouvrir l'inscription",
                 seeRule: "Voir la règle qui a décidé",
+                middleFromRegistry: "Deuxième prénom de la liste électorale",
                 unnamed: "Demandeur sans nom",
                 waiting: "En attente depuis {{time}}",
                 applied: "Demandée le {{date}}",
@@ -4663,6 +4664,9 @@ const frenchTranslation: TranslationType = {
                 policyTag: "Envoyée à une personne par la politique de cet événement",
                 registryNow: "Registre actuel",
                 alreadyEnrolledBy: "Déjà inscrit · {{source}}",
+                notCompared: "Non comparé",
+                middleNameNotRead: "Non lu sur le passeport",
+                middleNameOcr: "Lu sur le passeport (niveau {{tier}})",
                 sameWithoutMiddle: "Identique (pas de deuxième prénom sur le passeport)",
                 passportFirstName:
                     "Le passeport n'a pas de deuxième prénom ; la comparaison porte donc sur le prénom seul : {{enrollment}} = {{registry}} (deuxième prénom {{middle}} non vérifié).",

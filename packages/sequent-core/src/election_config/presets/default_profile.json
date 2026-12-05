@@ -227,7 +227,10 @@
         "mobile",
         "sequent.read-only.id-card-type",
         "sequent.read-only.id-card-number",
-        "sequent.read-only.id-card-number-validated"
+        "sequent.read-only.id-card-number-validated",
+        "middleNameOcrTier",
+        "middleNameOcrPresent",
+        "middleNameSource"
       ],
       "required_parameters": [],
       "requires": [

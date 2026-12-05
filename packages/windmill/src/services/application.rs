@@ -83,6 +83,15 @@ const ID_CARD_NUMBER_FIELD: &str = "sequent.read-only.id-card-number";
 const FIRST_NAME_FIELD: &str = "firstName";
 const MIDDLE_NAME_FIELD: &str = "middleName";
 const FIRST_AND_MIDDLE_NAME_FIELD: &str = "firstName.middleName";
+/// Whether the passport's visual zone shows a middle name, as read by the
+/// viz-ocr service ("true" / "false"); unset when it wasn't read.
+const MIDDLE_NAME_OCR_PRESENT_FIELD: &str = "middleNameOcrPresent";
+/// How confident that reading is: A (prefilled, confirmed by the voter),
+/// B (prefilled, highlighted) or C (not read).
+const MIDDLE_NAME_OCR_TIER_FIELD: &str = "middleNameOcrTier";
+/// Registry values that mean "no middle name" (the registry's
+/// `MATERNALNAME` may be empty or hold a placeholder).
+const NO_MIDDLE_NAME_VALUES: [&str; 5] = ["", "N/A", "NA", "-", "_"];
 const SEVERAL_VOTERS_MATCH_REASON: &str = "Several registry voters match";
 
 #[allow(non_camel_case_types)]
@@ -981,7 +990,10 @@ impl GivenNames {
         let is = |card: ECardType| card_type == Some(card.to_string().as_str());
         if is(ECardType::SEAMANS_BOOK) || is(ECardType::DRIVER_LICENSE) {
             GivenNames::TOGETHER
-        } else if is(ECardType::PHILIPPINE_PASSPORT) && !has_middle_name {
+        } else if is(ECardType::PHILIPPINE_PASSPORT)
+            && !has_middle_name
+            && !ocr_read_no_middle_name(applicant_data)
+        {
             // The passport reader returns the given names of the
             // machine-readable zone, a single field. A Philippine passport
             // prints the middle name (the mother's maiden surname) only in
@@ -993,6 +1005,43 @@ impl GivenNames {
             GivenNames::SEPARATE
         }
     }
+}
+
+/// Whether the viz-ocr service read the passport's visual zone and found no
+/// middle name there (tier A or B): the empty middle name is then compared
+/// on its own, like a printed one.
+fn ocr_read_no_middle_name(applicant_data: &HashMap<String, String>) -> bool {
+    let present = applicant_data
+        .get(MIDDLE_NAME_OCR_PRESENT_FIELD)
+        .map(|value| value.trim().to_lowercase());
+    let tier = applicant_data
+        .get(MIDDLE_NAME_OCR_TIER_FIELD)
+        .map(|value| value.trim().to_uppercase());
+    present.as_deref() == Some("false") && matches!(tier.as_deref(), Some("A") | Some("B"))
+}
+
+/// The form a middle name is compared in: without accents (Ñ is N),
+/// uppercase, trimmed and with single spaces. The registry's placeholders
+/// for "no middle name" fold to the empty string.
+pub(crate) fn fold_middle_name(value: Option<&str>) -> String {
+    // NFKD, then drop the combining marks: the same folding Keycloak's
+    // viz-ocr comparison uses.
+    let unaccented = unicode_normalization::UnicodeNormalization::nfkd(value.unwrap_or_default())
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .collect::<String>()
+        .to_uppercase();
+    let folded = unaccented.split_whitespace().collect::<Vec<_>>().join(" ");
+    if NO_MIDDLE_NAME_VALUES.contains(&folded.as_str()) {
+        String::new()
+    } else {
+        folded
+    }
+}
+
+/// Whether two middle names are the same once folded; two empty ones
+/// (or a placeholder such as "N/A") are the same.
+pub(crate) fn middle_names_match(applicant: Option<&str>, registry: Option<&str>) -> bool {
+    fold_middle_name(applicant) == fold_middle_name(registry)
 }
 
 #[instrument(err)]
@@ -1095,8 +1144,16 @@ fn check_mismatches(
                 .map(|value| value.to_string()),
         };
 
-        let user_field_value = user_field_value.clone().map(|value| value.to_lowercase());
-        let is_match = is_fuzzy_match(applicant_field_value, user_field_value);
+        let is_match = if field_to_check == MIDDLE_NAME_FIELD {
+            // The middle name has a result of its own (PQRI Annex A).
+            middle_names_match(
+                applicant_data.get(MIDDLE_NAME_FIELD).map(String::as_str),
+                user_field_value.as_deref(),
+            )
+        } else {
+            let user_field_value = user_field_value.clone().map(|value| value.to_lowercase());
+            is_fuzzy_match(applicant_field_value, user_field_value)
+        };
 
         // Check match
         match_result.insert(field_to_check.to_string(), is_match);

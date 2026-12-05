@@ -14,6 +14,12 @@ import {
     enrolledAttributes,
     firstNameOnlyText,
     middleNameNotChecked,
+    middleNameNotRead,
+    applicantNameWithMiddle,
+    matchedVoterId,
+    middleNameOcrTier,
+    foldMiddleName,
+    sameMiddleName,
     noMatchingVoterPolicy,
     recordedOutcome,
     registryChange,
@@ -785,5 +791,94 @@ describe("voterEdit", () => {
         ).toBeNull()
         expect(voterEdit([update(1, 30)], "voter-1", null)).toBeNull()
         expect(voterEdit([update(1, 30)], "", DECIDED)).toBeNull()
+    })
+})
+
+// PQRI Annex A (Bid Bulletin No. 1, p. 87) scores the middle name on its own row. Synthetic values.
+describe("middle name row", () => {
+    it("folds middle names the way the rules do", () => {
+        expect(sameMiddleName("Santos", "SANTOS")).toBe(true)
+        expect(sameMiddleName("Santos", "Reyes")).toBe(false)
+        expect(sameMiddleName("Ibañez", "IBANEZ")).toBe(true)
+        expect(sameMiddleName("  de los  santos ", "DE LOS SANTOS")).toBe(true)
+        for (const placeholder of ["", "N/A", "NA", "-", "_", " n/a "]) {
+            expect(sameMiddleName("", placeholder)).toBe(true)
+        }
+        expect(sameMiddleName("", "Santos")).toBe(false)
+        expect(foldMiddleName(" dela\tCruz ")).toBe("DELA CRUZ")
+    })
+
+    it("compares a passport middle name viz-ocr read on its own row, with its tier", () => {
+        const read = application({
+            applicant_data: {
+                "firstName": "JUAN CARLOS",
+                "middleName": "",
+                "middleNameOcrPresent": "false",
+                "middleNameOcrTier": "A",
+                "sequent.read-only.id-card-type": "philippinePassport",
+            },
+        })
+        expect(jointNames(applicantData(read))).toBe(false)
+        expect(middleNameOcrTier(read)).toBe("A")
+        const noMiddle = voter({first_name: "Juan Carlos", attributes: {middleName: ["N/A"]}})
+        expect(compareWithVoter(read, noMiddle, ["firstName", "middleName"])).toEqual([
+            {fields: ["firstName"], enrollment: "JUAN CARLOS", registry: "Juan Carlos", same: true},
+            {fields: ["middleName"], enrollment: "", registry: "N/A", same: true},
+        ])
+        const withMiddle = voter({first_name: "Juan Carlos", attributes: {middleName: ["Santos"]}})
+        expect(compareWithVoter(read, withMiddle, ["firstName", "middleName"])[1].same).toBe(false)
+    })
+
+    it("shows a Middle name row as not compared when the passport's wasn't read", () => {
+        const passport = application()
+        const registered = voter({first_name: "Juan Carlos", attributes: {middleName: ["Santos"]}})
+        const [detail] = compareWithVoter(passport, registered, ["firstName", "middleName"])
+        expect(middleNameNotRead(passport, registered, detail)).toBe("Santos")
+        expect(middleNameOcrTier(passport)).toBe("")
+        const typed = application({
+            applicant_data: {
+                "firstName": "Juan",
+                "middleName": "Santos",
+                "sequent.read-only.id-card-type": "philippinePassport",
+            },
+        })
+        const [first] = compareWithVoter(typed, registered, ["firstName", "middleName"])
+        expect(middleNameNotRead(typed, registered, first)).toBeNull()
+    })
+})
+
+describe("Voter column name", () => {
+    const enrollment = (middleName: string) =>
+        application({
+            applicant_data: {firstName: "JUAN", middleName, lastName: "DELA CRUZ"},
+        })
+    const registered = voter({attributes: {middleName: ["Santos"]}})
+
+    it("shows the enrollment's own middle name", () => {
+        expect(applicantNameWithMiddle(enrollment("REYES"), registered)).toEqual({
+            name: "JUAN REYES DELA CRUZ",
+            middleFromRegistry: false,
+        })
+    })
+
+    it("falls back to the matched voter's middle name, marked as from the voter list", () => {
+        for (const none of ["", "N/A"]) {
+            expect(applicantNameWithMiddle(enrollment(none), registered)).toEqual({
+                name: "JUAN Santos DELA CRUZ",
+                middleFromRegistry: true,
+            })
+        }
+        const noMiddle = voter({attributes: {middleName: ["-"]}})
+        expect(applicantNameWithMiddle(enrollment(""), noMiddle).middleFromRegistry).toBe(false)
+        expect(applicantNameWithMiddle(enrollment(""), undefined)).toEqual({
+            name: "JUAN DELA CRUZ",
+            middleFromRegistry: false,
+        })
+    })
+
+    it("knows the matched voter only when the application is stored under one", () => {
+        expect(matchedVoterId({applicant_id: "voter-1"})).toBe("voter-1")
+        expect(matchedVoterId({applicant_id: "null"})).toBe("")
+        expect(matchedVoterId({applicant_id: null})).toBe("")
     })
 })
