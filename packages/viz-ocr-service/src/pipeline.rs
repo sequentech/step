@@ -459,10 +459,38 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
         }
     }
     ctx.lap("mrz_locate", t);
-    let Some(geo) = geo else {
+    let Some(mut geo) = geo else {
         ctx.reason("mrz_not_found");
         return Outcome::default();
     };
+    // Off by one line (one row blank: the pair was line 1 + the margin above, or line 2 +
+    // the margin below, typically from a merged detector box): shift the band one line
+    // pitch (towards the blank row first, then the other way) and keep the first band with
+    // ink in both rows, before the page is mapped from it.
+    let (a, b) = geo.ink;
+    if a.min(b) * 6 < a.max(b) {
+        let (dx, dy) = (band.l2.cx - band.l1.cx, band.l2.cy - band.l1.cy);
+        let first = if a < b { 1.0 } else { -1.0 };
+        for dir in [first, -first] {
+            let mut sb = band.clone();
+            for d in [&mut sb.l1, &mut sb.l2] {
+                d.cx += dir * dx;
+                d.cy += dir * dy;
+                for q in &mut d.quad {
+                    q.0 += dir * dx;
+                    q.1 += dir * dy;
+                }
+            }
+            if let Some(g) = mrz_geometry(ctx, &native, &sb, f) {
+                let (a2, b2) = g.ink;
+                if a2.min(b2) * 6 >= a2.max(b2) {
+                    trace!("diag shifted band {dir}");
+                    geo = g;
+                    break;
+                }
+            }
+        }
+    }
 
     // Canonical page from the full-resolution original.
     let t = Instant::now();
@@ -548,6 +576,17 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     };
     let ink = |label: &Line, lines: &[Line]| ink_under(&page_gray, label, lines, p, &ap);
     let d = anchor.run(&lines, &mrz, &ink);
+    trace!(
+        "diag anchor present {:?} why {} sur_d {:?} giv_d {:?} names_from_viz {} checks {} sur_len {} giv_len {}",
+        d.present,
+        d.why,
+        d.surname_distance,
+        d.given_distance,
+        d.names_from_viz,
+        mrz.checks.count(),
+        mrz.surname.chars().count(),
+        mrz.given_names.chars().count()
+    );
     #[cfg(feature = "debug-trace")]
     for l in &lines {
         trace!(
@@ -824,6 +863,8 @@ struct MrzGeo {
     ink_first: f32,
     /// Character pitch (crop px).
     pitch: f32,
+    /// Dark pixels above / below the row split.
+    ink: (usize, usize),
 }
 
 fn mrz_geometry(ctx: &Ctx, native: &RgbImage, band: &Band, f: f32) -> Option<MrzGeo> {
@@ -916,7 +957,9 @@ fn mrz_geometry(ctx: &Ctx, native: &RgbImage, band: &Band, f: f32) -> Option<Mrz
         mrz_bottom_y_mm,
     };
     let mrz_top_mm = mrz_bottom_y_mm - (ink_bottom - ink_top) as f32 / ppm_c;
+    let ink = (rows[..split].iter().sum(), rows[split..].iter().sum());
     Some(MrzGeo {
+        ink,
         crop,
         split: split as u32,
         map,
@@ -1088,6 +1131,60 @@ fn read_by_cells(
     Some(out)
 }
 
+/// Detect text segments on the MRZ crop, read each and place it at its character index
+/// (left edge relative to the first ink column, at the measured pitch); unread cells are
+/// filler. Row by the segment centre against the row split.
+fn read_assembled(eng: &mut Engine, img: &RgbImage, geo: &MrzGeo) -> Option<[String; 2]> {
+    let boxes = eng
+        .detect(
+            img,
+            DetParams {
+                min_side: 64,
+                max_side: 2048,
+                ..DetParams::default()
+            },
+        )
+        .ok()?;
+    let mut rows = [vec!['<'; 44], vec!['<'; 44]];
+    let mut any = [false, false];
+    let mut segs: Vec<_> = boxes.iter().map(|b| (b.aabb(), b)).collect();
+    segs.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0));
+    for ((x, y, w, h), _) in segs {
+        let r = usize::from(y + h / 2.0 >= geo.split as f32);
+        let x0 = x.max(0.0) as u32;
+        let y0 = y.max(0.0) as u32;
+        let x1 = ((x + w).ceil() as u32).min(img.width());
+        let y1 = ((y + h).ceil() as u32).min(img.height());
+        if x1 <= x0 + 2 || y1 <= y0 + 2 {
+            continue;
+        }
+        let crop = image::imageops::crop_imm(img, x0, y0, x1 - x0, y1 - y0).to_image();
+        let Ok(rec) = eng.recognise(&pad_white(&crop, 4)) else {
+            continue;
+        };
+        let mut t: Vec<char> = mrz::clean(&rec.text).chars().collect();
+        if t.is_empty() {
+            continue;
+        }
+        let start = ((x - geo.ink_first) / geo.pitch).round();
+        let n_exp = ((w / geo.pitch).round() as usize).max(1);
+        if t.len().abs_diff(n_exp) > 2 && t.iter().all(|&c| c == '<') {
+            t = vec!['<'; n_exp];
+        }
+        for (k, c) in t.into_iter().enumerate() {
+            let i = start as i64 + k as i64;
+            if (0..44).contains(&i) {
+                rows[r][i as usize] = c;
+            }
+        }
+        any[r] = true;
+    }
+    if !(any[0] && any[1]) {
+        return None;
+    }
+    Some([rows[0].iter().collect(), rows[1].iter().collect()])
+}
+
 fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec<String>) {
     let crop = &geo.crop;
     let (w, h) = (crop.width(), crop.height());
@@ -1113,6 +1210,13 @@ fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec
             fit44(&mrz::clean(&b.text), true),
         ];
         let mut cands = vec![whole.clone()];
+        // Segments placed by x at the character pitch (Python `_assemble`): a whole-row read
+        // collapses long filler runs on soft frames and shifts the name fields.
+        if let Some(asm) = read_assembled(eng, &img, geo) {
+            if asm != whole {
+                cands.push(asm);
+            }
+        }
         if let Some(c) = read_by_cells(eng, &img, geo, &whole, until) {
             cands.insert(0, c);
         }
@@ -1180,17 +1284,21 @@ fn page_ocr(ctx: &Ctx, eng: &mut Engine, page: &RgbImage, y_max_px: f32) -> Vec<
         return Vec::new();
     };
     let mut lines = Vec::new();
+    let n_boxes = boxes.len();
+    let (mut n_above, mut n_col) = (0usize, 0usize);
     for b in boxes {
         let (x, y, w, h) = b.aabb();
         if y + h / 2.0 >= y_max_px || w < 4.0 || h < 4.0 {
             continue;
         }
+        n_above += 1;
         // Only the names column (left edge 28-75 mm, keystone shifts included) can
         // hold the names, their labels and the fields right under them.
         let left_mm = x / ctx.cfg.page_ppm - ctx.cfg.pad_mm;
         if !(28.0..=75.0).contains(&left_mm) {
             continue;
         }
+        n_col += 1;
         let x0 = x.max(0.0) as u32;
         let y0 = y.max(0.0) as u32;
         let x1 = ((x + w).ceil() as u32).min(page.width());
@@ -1216,6 +1324,10 @@ fn page_ocr(ctx: &Ctx, eng: &mut Engine, page: &RgbImage, y_max_px: f32) -> Vec<
         });
     }
     lines.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+    trace!(
+        "diag page_ocr boxes {n_boxes} above_mrz {n_above} in_column {n_col} kept {}",
+        lines.len()
+    );
     lines
 }
 
