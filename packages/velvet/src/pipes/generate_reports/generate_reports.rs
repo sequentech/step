@@ -250,27 +250,35 @@ impl GenerateReports {
                 // "Number of Registered Voters" is the external registry figure
                 // stored on the area(s), not Step's census.
                 let mut area_annotations = area_annotations;
-                let covered_area_ids: Vec<String> = match report.area.as_ref() {
-                    Some(area) => vec![area.id.clone()],
-                    None => {
-                        let contest_id = report.contest.as_ref().map(|c| c.id.clone());
-                        match (election_input, contest_id) {
-                            (Some(election), Some(contest_id)) => election
-                                .contest_list
-                                .iter()
-                                .find(|contest| contest.id.to_string() == contest_id)
-                                .map(|contest| {
+                // The report's own election (an event-level report has none).
+                let report_election = self
+                    .pipe_inputs
+                    .election_list
+                    .iter()
+                    .find(|election| election.id.to_string() == report.election_id);
+                let election_contests: Option<Vec<(String, Vec<String>)>> =
+                    report_election.map(|election| {
+                        election
+                            .contest_list
+                            .iter()
+                            .map(|contest| {
+                                (
+                                    contest.id.to_string(),
                                     contest
                                         .area_list
                                         .iter()
                                         .map(|area| area.id.to_string())
-                                        .collect()
-                                })
-                                .unwrap_or_default(),
-                            _ => areas_map.keys().cloned().collect(),
-                        }
-                    }
-                };
+                                        .collect(),
+                                )
+                            })
+                            .collect()
+                    });
+                let covered_area_ids = registry_covered_area_ids(
+                    report.area.as_ref().map(|area| area.id.as_str()),
+                    report.contest.as_ref().map(|contest| contest.id.as_str()),
+                    election_contests.as_deref(),
+                    areas_map,
+                );
                 let registered_voters = sum_registry_registered_voters(
                     covered_area_ids.iter().filter_map(|id| areas_map.get(id)),
                 );
@@ -1570,6 +1578,34 @@ pub fn sum_registry_registered_voters<'a>(
         }
     }
     total
+}
+
+/// Areas whose `miru:registered-voters` make up a report's registered voters:
+/// - an area report: that area;
+/// - a contest (Post) report: the contest's areas;
+/// - an election report without a contest: the union of the election's
+///   contests' areas, each area once;
+/// - an event-level report (no election): every area in the event.
+pub fn registry_covered_area_ids(
+    area_id: Option<&str>,
+    contest_id: Option<&str>,
+    election_contests: Option<&[(String, Vec<String>)]>,
+    areas_map: &HashMap<String, TreeNodeArea>,
+) -> Vec<String> {
+    if let Some(area_id) = area_id {
+        return vec![area_id.to_string()];
+    }
+    let Some(contests) = election_contests else {
+        return areas_map.keys().cloned().collect();
+    };
+    let mut seen = std::collections::HashSet::new();
+    contests
+        .iter()
+        .filter(|(id, _)| contest_id.map_or(true, |contest_id| id == contest_id))
+        .flat_map(|(_, area_ids)| area_ids.iter())
+        .filter(|area_id| seen.insert(area_id.as_str()))
+        .cloned()
+        .collect()
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -2916,5 +2952,83 @@ mod registry_registered_voters_tests {
             sum_registry_registered_voters([&a, &b].into_iter()),
             Some(14)
         );
+    }
+}
+
+#[cfg(test)]
+mod registry_covered_area_tests {
+    use super::*;
+
+    fn area(id: &str, voters: &str) -> TreeNodeArea {
+        TreeNodeArea {
+            id: id.to_string(),
+            tenant_id: String::new(),
+            annotations: Some(serde_json::json!({ "miru:registered-voters": voters })),
+            election_event_id: String::new(),
+            parent_id: None,
+        }
+    }
+
+    fn event_areas() -> HashMap<String, TreeNodeArea> {
+        // Event total: 12 + 14 + 10 + 14 = 50.
+        [
+            area("area-a", "12"),
+            area("area-b", "14"),
+            area("area-shared", "10"),
+            area("area-other-election", "14"),
+        ]
+        .into_iter()
+        .map(|area| (area.id.clone(), area))
+        .collect()
+    }
+
+    fn sum(ids: &[String], areas_map: &HashMap<String, TreeNodeArea>) -> u64 {
+        sum_registry_registered_voters(ids.iter().filter_map(|id| areas_map.get(id))).unwrap_or(0)
+    }
+
+    #[test]
+    fn registry_covered_areas_post_without_contest_uses_its_own_areas() {
+        let areas_map = event_areas();
+        // Two Posts on different areas, both also on one shared area.
+        let contests = vec![
+            (
+                "post-1".to_string(),
+                vec!["area-a".to_string(), "area-shared".to_string()],
+            ),
+            (
+                "post-2".to_string(),
+                vec!["area-b".to_string(), "area-shared".to_string()],
+            ),
+        ];
+
+        let ids = registry_covered_area_ids(None, None, Some(&contests), &areas_map);
+        let mut sorted = ids.clone();
+        sorted.sort();
+        assert_eq!(sorted, vec!["area-a", "area-b", "area-shared"]);
+        // 12 + 14 + 10, the shared area counted once; not the event's 50.
+        assert_eq!(sum(&ids, &areas_map), 36);
+
+        // A single Post only covers its own areas.
+        let post_1 =
+            registry_covered_area_ids(None, Some("post-1"), Some(&contests), &areas_map);
+        assert_eq!(sum(&post_1, &areas_map), 22);
+
+        // An area report is just that area.
+        let one = registry_covered_area_ids(Some("area-b"), None, Some(&contests), &areas_map);
+        assert_eq!(sum(&one, &areas_map), 14);
+
+        // An unknown contest of a known election covers nothing (unchanged).
+        let unknown =
+            registry_covered_area_ids(None, Some("nope"), Some(&contests), &areas_map);
+        assert!(unknown.is_empty());
+    }
+
+    #[test]
+    fn registry_covered_areas_event_level_report_keeps_event_total() {
+        let areas_map = event_areas();
+        let ids = registry_covered_area_ids(None, None, None, &areas_map);
+        assert_eq!(sum(&ids, &areas_map), 50);
+        let ids = registry_covered_area_ids(None, Some("post-1"), None, &areas_map);
+        assert_eq!(sum(&ids, &areas_map), 50);
     }
 }
