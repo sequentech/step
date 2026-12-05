@@ -660,6 +660,16 @@ describe("the Settings defaults and the Projects choice", () => {
         expect(
             readProjects({choice: "import", status: {state: "previewed", preview}})
         ).toMatchObject({projectTimezone: "Asia/Manila", timezoneSource: "signed-event-primary"})
+        // A signed package naming no timezone at all: the Settings default.
+        expect(
+            readProjects({
+                choice: "import",
+                status: {
+                    state: "previewed",
+                    preview: {...preview, timezoneSource: "settings-default"},
+                },
+            })
+        ).toMatchObject({projectTimezone: "Asia/Manila", timezoneSource: "settings-default"})
         // A source this portal does not know, or an older record: not shown.
         const odd = readProjects({
             choice: "import",

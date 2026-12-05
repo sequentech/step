@@ -1239,18 +1239,21 @@ impl PlatformTarget {
         apply: bool,
     ) -> Result<super::configuration_package_projects::ProjectsStatus> {
         use super::configuration_package_projects::{
-            apply_in, availability, preview_in, registry, with_timezone_source, Availability,
-            ProjectsChoice, ProjectsStatus,
+            apply_in, preview_in, registry, settings_availability, with_timezone_source,
+            Availability, ProjectsChoice, ProjectsStatus,
         };
         let context = &self.context;
         if context.projects != ProjectsChoice::Import {
             return Ok(ProjectsStatus::NotSelected);
         }
-        let input = match availability(
+        // Preview and Apply resolve the same input (and the same zone) from
+        // the same verified package and the same recorded choice.
+        let (availability, timezone_source) = settings_availability(
             context.verified.as_deref(),
             carries_event,
             context.projects_timezone.as_deref(),
-        ) {
+        );
+        let input = match availability {
             Availability::Absent(reason) => return Ok(ProjectsStatus::NoSchedule { reason }),
             Availability::Invalid(reason) => {
                 return Ok(ProjectsStatus::Blocked {
@@ -1312,12 +1315,11 @@ impl PlatformTarget {
             )
             .await?;
         }
-        let chosen = context.projects_timezone.as_deref();
         if !apply {
             let (status, _) =
                 preview_in(&transaction, &registry, &identity, input.clone()).await?;
             transaction.rollback().await?;
-            return Ok(with_timezone_source(status, &input, chosen));
+            return Ok(with_timezone_source(status, timezone_source));
         }
         // Every opt-in Apply is bound to its operator's confirmed Preview.
         let Some(confirmed) = context.projects_confirmed.as_ref() else {
@@ -1371,7 +1373,7 @@ impl PlatformTarget {
         let status = match apply_in(&transaction, &registry, &identity, input.clone(), confirmed)
             .await
         {
-            Ok(status) => with_timezone_source(status, &input, chosen),
+            Ok(status) => with_timezone_source(status, timezone_source),
             Err(error) => {
                 // Nothing committed: the transaction is rolled back. The
                 // cause may name internals: logged, never recorded.

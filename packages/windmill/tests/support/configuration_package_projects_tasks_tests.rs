@@ -48,6 +48,7 @@ fn plan(schedule: ScheduleMember, tasks: Option<Vec<PackageTask>>) -> PackagePla
         revision: 4,
         manifest_sha256: "a".repeat(64),
         schedule,
+        primary_timezone: None,
         tasks,
     }
 }

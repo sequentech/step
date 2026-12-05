@@ -228,12 +228,15 @@ export interface ProjectsView {
     timezoneSource?: TimezoneSource
 }
 
-/** Where the platform took a project's timezone from (never the browser). */
+/** Where the platform took a project's timezone from (never the browser).
+ * `settings-default`: a signed package applied in Settings named no timezone
+ * at all, so the platform's default (Asia/Manila) labels the new project. */
 export const TIMEZONE_SOURCES = [
     "existing-project",
     "schedule",
     "operator",
     "signed-event-primary",
+    "settings-default",
 ] as const
 export type TimezoneSource = (typeof TIMEZONE_SOURCES)[number]
 

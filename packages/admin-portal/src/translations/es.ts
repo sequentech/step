@@ -175,6 +175,8 @@ const spanishTranslation: TranslationType = {
                     "schedule": "del calendario firmado",
                     "operator": "elegida por usted",
                     "signed-event-primary": "zona principal del evento electoral firmado",
+                    "settings-default":
+                        "la predeterminada, pues el paquete firmado no indica zona horaria",
                 },
                 state: {
                     "not-selected": "no se importa",

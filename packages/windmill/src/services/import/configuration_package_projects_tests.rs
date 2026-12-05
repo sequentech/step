@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
-use crate::services::import::configuration_package_schedule::schedule_from_event_zip;
+use crate::services::import::configuration_package_schedule::{
+    event_primary_timezone, schedule_from_event_zip,
+};
 use serde_json::json;
 
 const HEADER: &str = "id,tenant_id,election_event_id,created_at,stopped_at,archived_at,labels,annotations,event_processor,cron_config,event_payload,task_id\n";
@@ -239,77 +241,282 @@ fn the_signed_events_primary_zone_is_read_with_the_schedule() {
     assert_eq!(read_in(&unzoned(), blank).unwrap().primary_timezone, None);
 }
 
+/// The Settings application of a signed package: its zone and where from.
+fn settings(
+    schedule: Result<PackageSchedule, PackageScheduleError>,
+    chosen: Option<&str>,
+) -> (Availability, TimezoneSource) {
+    classify_with(
+        schedule,
+        "Plan",
+        chosen,
+        TimezonePolicy::SettingsSignedPackage,
+    )
+}
+
+/// The manual (Harvest) schedule import of the same signed schedule.
+fn manual(
+    schedule: Result<PackageSchedule, PackageScheduleError>,
+    chosen: Option<&str>,
+) -> (Availability, TimezoneSource) {
+    classify_with(schedule, "Plan", chosen, TimezonePolicy::OperatorDecides)
+}
+
+fn ready_with(classified: (Availability, TimezoneSource)) -> (Value, TimezoneSource) {
+    match classified {
+        (Availability::Ready(input), source) => (input, source),
+        (other, _) => panic!("expected an import, got {other:?}"),
+    }
+}
+
 #[test]
 fn a_schedule_without_a_zone_uses_the_signed_events_primary_zone() {
-    // COMELEC-style signed event (primary Asia/Manila), schedule without zones:
-    // resolved on the server, the same for Preview and Apply (both classify
-    // the same verified package), and never from a browser.
-    let Availability::Ready(input) = classify(read_in(&unzoned(), manila_event()), "Plan", None)
-    else {
-        panic!("ready");
-    };
-    assert_eq!(input["timezone"], json!("Asia/Manila"));
-    assert_eq!(
-        timezone_source(&input, None, false),
-        TimezoneSource::SignedEventPrimary
-    );
-    // The signed scheduled instants are forwarded exactly as signed.
-    assert_eq!(input["schedule"], json!(unzoned()));
+    // COMELEC-style signed event (primary Asia/Manila), schedule without
+    // zones: resolved on the server, never from a browser, on both paths.
+    for classified in [
+        settings(read_in(&unzoned(), manila_event()), None),
+        manual(read_in(&unzoned(), manila_event()), None),
+    ] {
+        let (input, source) = ready_with(classified);
+        assert_eq!(input["timezone"], json!("Asia/Manila"));
+        assert_eq!(source, TimezoneSource::SignedEventPrimary);
+        // The signed scheduled instants are forwarded exactly as signed.
+        assert_eq!(input["schedule"], json!(unzoned()));
+    }
     // Mixed zones in the schedule: the signed primary decides too.
-    let Availability::Ready(mixed) = classify(read_in(&mixed(), manila_event()), "Plan", None)
-    else {
-        panic!("ready");
-    };
+    let (mixed, source) = ready_with(settings(read_in(&mixed(), manila_event()), None));
     assert_eq!(mixed["timezone"], json!("Asia/Manila"));
-    // Without a signed primary nothing is guessed: the plugin asks.
+    assert_eq!(source, TimezoneSource::SignedEventPrimary);
+}
+
+#[test]
+fn settings_defaults_a_new_project_to_manila_only_when_every_signed_zone_is_absent() {
+    // No scheduled event names a zone and the signed event names no primary:
+    // a Settings application labels a new project Asia/Manila automatically,
+    // with no prompt and nothing taken from a browser.
+    let (input, source) = ready_with(settings(read(Some(&unzoned())), None));
+    assert_eq!(input["timezone"], json!(SETTINGS_DEFAULT_TIMEZONE));
+    assert_eq!(SETTINGS_DEFAULT_TIMEZONE, "Asia/Manila");
+    assert_eq!(source, TimezoneSource::SettingsDefault);
+    assert_eq!(unknown_zone_problem(&input), None);
+    // The signed RFC 3339 instants are forwarded exactly as signed: the zone
+    // only labels the project.
+    assert_eq!(input["schedule"], json!(unzoned()));
+    // A blank signed primary is absent too.
+    let blank = json!({"timezones": {"configured": [], "primary": "  "}});
+    let (blanked, source) = ready_with(settings(read_in(&unzoned(), blank), None));
+    assert_eq!(blanked["timezone"], json!("Asia/Manila"));
+    assert_eq!(source, TimezoneSource::SettingsDefault);
+    // Preview and Apply classify the same verified package with the same
+    // recorded choice: the very same project input and source, so an Apply
+    // creates exactly the project its Preview showed.
+    let previewed = ready_with(settings(read(Some(&unzoned())), None));
+    let applied = ready_with(settings(read(Some(&unzoned())), None));
+    assert_eq!(previewed, applied);
+    assert_eq!(previewed, (input, TimezoneSource::SettingsDefault));
+    // The source is recorded with the Preview for a new project, as
+    // `settings-default`.
+    let traced = with_timezone_source(
+        ProjectsStatus::Previewed {
+            preview: preview(false, false),
+        },
+        TimezoneSource::SettingsDefault,
+    );
+    let ProjectsStatus::Previewed { preview: traced } = traced else {
+        panic!("previewed");
+    };
+    assert_eq!(traced.timezone_source, Some(TimezoneSource::SettingsDefault));
+    assert_eq!(
+        serde_json::to_value(TimezoneSource::SettingsDefault).unwrap(),
+        json!("settings-default")
+    );
+}
+
+#[test]
+fn the_manual_import_never_defaults_a_zone() {
+    // The same unzoned package through the manual (Harvest) import: nothing
+    // is guessed, the plugin asks the operator (NeedsTimezone).
     let Availability::Ready(undecided) = classify(read(Some(&unzoned())), "Plan", None) else {
         panic!("ready");
     };
     assert_eq!(undecided["timezone"], Value::Null);
-}
-
-#[test]
-fn an_explicit_zone_wins_over_the_signed_events_primary_zone() {
-    // The schedule's single signed zone: it decides, the primary is unused.
-    let dubai = json!({"timezones": {"configured": ["Asia/Dubai"], "primary": "Asia/Dubai"}});
-    let Availability::Ready(input) = classify(read_in(&voting(), dubai), "Plan", None) else {
+    let (undecided, _) = ready_with(manual(read(Some(&unzoned())), None));
+    assert_eq!(undecided["timezone"], Value::Null);
+    // `classify_plan`, which the manual import calls, keeps that policy.
+    let plan = PackagePlan {
+        external_id: "CFG-PH-2028".into(),
+        revision: 7,
+        manifest_sha256: "b".repeat(64),
+        schedule: ScheduleMember::Carried(read(Some(&unzoned())).unwrap()),
+        primary_timezone: None,
+        tasks: None,
+    };
+    let Availability::Ready(input) = classify_plan(Ok(plan), "Plan", None) else {
         panic!("ready");
     };
     assert_eq!(input["timezone"], Value::Null);
-    assert_eq!(timezone_source(&input, None, false), TimezoneSource::Schedule);
-    // The operator's explicit decision, where the schedule names none.
-    let Availability::Ready(chosen) = classify(
+    // And an operator's explicit choice still wins over a signed primary
+    // there, as before.
+    let (chosen, source) = ready_with(manual(
         read_in(&unzoned(), manila_event()),
-        "Plan",
         Some("Europe/Madrid"),
-    ) else {
+    ));
+    assert_eq!(chosen["timezone"], json!("Europe/Madrid"));
+    assert_eq!(source, TimezoneSource::Operator);
+}
+
+#[test]
+fn a_valid_signed_zone_binds_in_settings_and_a_different_choice_is_refused() {
+    // The schedule's single signed zone: it decides, the primary is unused.
+    let dubai = json!({"timezones": {"configured": ["Asia/Dubai"], "primary": "Asia/Dubai"}});
+    let (input, source) = ready_with(settings(read_in(&voting(), dubai.clone()), None));
+    assert_eq!(input["timezone"], Value::Null);
+    assert_eq!(source, TimezoneSource::Schedule);
+    assert!(matches!(
+        settings(read_in(&voting(), dubai), Some("Europe/Madrid")).0,
+        Availability::Invalid(message) if message.contains("Asia/Manila")
+    ));
+    // The signed event's valid primary zone: a different manual choice is
+    // refused, never silently preferred; the same one is consistent.
+    assert!(matches!(
+        settings(read_in(&unzoned(), manila_event()), Some("Europe/Madrid")).0,
+        Availability::Invalid(message)
+            if message.contains("Asia/Manila") && message.contains("Europe/Madrid")
+    ));
+    let (same, source) = ready_with(settings(
+        read_in(&unzoned(), manila_event()),
+        Some("Asia/Manila"),
+    ));
+    assert_eq!(same["timezone"], json!("Asia/Manila"));
+    assert_eq!(source, TimezoneSource::SignedEventPrimary);
+}
+
+#[test]
+fn conflicting_signed_zones_are_never_defaulted_in_settings() {
+    // Scheduled events that name different zones, with no signed primary:
+    // a conflict, not an absence. Nothing defaults; the plugin asks.
+    let (undecided, source) = ready_with(settings(read(Some(&mixed())), None));
+    assert_eq!(undecided["timezone"], Value::Null);
+    assert_eq!(source, TimezoneSource::Schedule);
+    // The operator's explicit decision settles it.
+    let (decided, source) = ready_with(settings(read(Some(&mixed())), Some("Europe/Madrid")));
+    assert_eq!(decided["timezone"], json!("Europe/Madrid"));
+    assert_eq!(source, TimezoneSource::Operator);
+}
+
+#[test]
+fn an_existing_project_keeps_its_zone_whatever_the_signed_package_names() {
+    // The plugin keeps an existing project's stored zone; the Preview says
+    // so whatever a new project would have been given.
+    for source in [
+        TimezoneSource::SettingsDefault,
+        TimezoneSource::SignedEventPrimary,
+        TimezoneSource::Operator,
+    ] {
+        let traced = with_timezone_source(
+            ProjectsStatus::Unchanged {
+                preview: preview(true, true),
+            },
+            source,
+        );
+        let ProjectsStatus::Unchanged { preview: kept } = traced else {
+            panic!("unchanged");
+        };
+        assert_eq!(
+            kept.timezone_source,
+            Some(TimezoneSource::ExistingProject)
+        );
+    }
+}
+
+#[test]
+fn a_workbook_only_package_still_names_its_signed_primary_zone() {
+    // An event without a scheduled-events member still names its primary
+    // zone, read from the signed event document.
+    let zip = event_zip_in(None, manila_event());
+    assert!(matches!(read_zip_schedule(&zip), Err(PackageScheduleError::Absent(_))));
+    assert_eq!(
+        event_primary_timezone(&zip).unwrap().as_deref(),
+        Some("Asia/Manila")
+    );
+    assert_eq!(
+        event_primary_timezone(&event_zip_in(None, json!({}))).unwrap(),
+        None
+    );
+    // A missing event document is malformed, not "no zone".
+    let no_document = zip(&[("export_scheduled_events-e1.csv", HEADER.as_bytes())]);
+    assert!(matches!(
+        event_primary_timezone(&no_document),
+        Err(PackageScheduleError::Refused(_))
+    ));
+    // Settings labels the workbook-only plan with that signed zone, and
+    // with Manila only when the event names none.
+    let kickoff = crate::services::import::configuration_package_schedule::PackageTask {
+        id: "kickoff".into(),
+        kind: "milestone".into(),
+        title: "Kick-off".into(),
+        start: "2028-03-01T09:00:00+08:00".into(),
+        end: None,
+    };
+    let workbook = |primary: Option<&str>| PackagePlan {
+        external_id: "CFG-PH-2028".into(),
+        revision: 7,
+        manifest_sha256: "b".repeat(64),
+        schedule: ScheduleMember::Absent("no scheduled-events file".into()),
+        primary_timezone: primary.map(str::to_owned),
+        tasks: Some(vec![kickoff.clone()]),
+    };
+    let dubai = classify_plan_with(
+        Ok(workbook(Some("Asia/Dubai"))),
+        "Plan",
+        None,
+        TimezonePolicy::SettingsSignedPackage,
+    );
+    let (input, source) = ready_with(dubai);
+    assert_eq!(input["timezone"], json!("Asia/Dubai"));
+    assert_eq!(source, TimezoneSource::SignedEventPrimary);
+    // The task's signed instant is forwarded as signed.
+    assert_eq!(input["tasks"][0]["start"], json!("2028-03-01T09:00:00+08:00"));
+    let (input, source) = ready_with(classify_plan_with(
+        Ok(workbook(None)),
+        "Plan",
+        None,
+        TimezonePolicy::SettingsSignedPackage,
+    ));
+    assert_eq!(input["timezone"], json!("Asia/Manila"));
+    assert_eq!(source, TimezoneSource::SettingsDefault);
+    // The manual import of the same plan still asks.
+    let Availability::Ready(manual) = classify_plan(Ok(workbook(None)), "Plan", None) else {
         panic!("ready");
     };
-    assert_eq!(chosen["timezone"], json!("Europe/Madrid"));
-    assert_eq!(
-        timezone_source(&chosen, Some("Europe/Madrid"), false),
-        TimezoneSource::Operator
-    );
-    // An existing project always keeps its established zone.
-    assert_eq!(
-        timezone_source(&chosen, None, true),
-        TimezoneSource::ExistingProject
-    );
+    assert_eq!(manual["timezone"], Value::Null);
+}
+
+fn read_zip_schedule(zip: &[u8]) -> Result<PackageSchedule, PackageScheduleError> {
+    schedule_from_event_zip("CFG-PH-2028", 7, &"b".repeat(64), zip)
 }
 
 #[test]
 fn an_unknown_signed_primary_zone_is_passed_on_and_named_not_replaced() {
-    // Not silently dropped or swapped for another zone: the plugin refuses
-    // it for a new project, and the Preview names it.
-    let odd = json!({"timezones": {"configured": ["Mars/Base"], "primary": "Mars/Base"}});
-    let Availability::Ready(input) = classify(read_in(&unzoned(), odd), "Plan", None) else {
-        panic!("ready");
-    };
-    assert_eq!(input["timezone"], json!("Mars/Base"));
-    assert_eq!(
-        unknown_zone_problem(&input).as_deref(),
-        Some("The project timezone Mars/Base is not a known IANA timezone. Correct the signed election event's primary timezone, or choose one")
-    );
+    // Not silently dropped or swapped for another zone (nor for the Settings
+    // default): the plugin refuses it for a new project, and the Preview
+    // names it.
+    let odd = || json!({"timezones": {"configured": ["Mars/Base"], "primary": "Mars/Base"}});
+    for classified in [
+        settings(read_in(&unzoned(), odd()), None),
+        manual(read_in(&unzoned(), odd()), None),
+    ] {
+        let (input, _) = ready_with(classified);
+        assert_eq!(input["timezone"], json!("Mars/Base"));
+        assert_eq!(
+            unknown_zone_problem(&input).as_deref(),
+            Some("The project timezone Mars/Base is not a known IANA timezone. Correct the signed election event's primary timezone, or choose one")
+        );
+    }
+    // Only an explicit choice corrects it.
+    let (chosen, source) = ready_with(settings(read_in(&unzoned(), odd()), Some("Asia/Manila")));
+    assert_eq!(chosen["timezone"], json!("Asia/Manila"));
+    assert_eq!(source, TimezoneSource::Operator);
     let Availability::Ready(fine) = classify(read_in(&unzoned(), manila_event()), "Plan", None)
     else {
         panic!("ready");

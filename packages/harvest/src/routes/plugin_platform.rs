@@ -659,6 +659,7 @@ mod tests {
                 elections: [("e1".to_string(), "Madrid".to_string())].into(),
                 primary_timezone: None,
             }),
+            primary_timezone: None,
             tasks,
         }
     }
