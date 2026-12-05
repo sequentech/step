@@ -365,7 +365,10 @@ impl BuildElectionEvent {
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))
             .with_context(|| format!("{} is not a zip", path.display()))?;
         let member = (0..zip.len())
-            .map(|index| zip.by_index(index).map(|file| file.name().to_string()))
+            .map(|index| {
+                let file = zip.by_index(index)?;
+                file.name().map(|name| name.into_owned())
+            })
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
             .find(|name| {
@@ -669,7 +672,10 @@ mod tests {
         assert!(!stale.exists(), "a stale member would be uploaded");
         let archive = fs::read(fixture.directory().join("event.zip")).unwrap();
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).unwrap();
-        let names: Vec<String> = zip.file_names().map(str::to_string).collect();
+        let names: Vec<String> = zip
+            .file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect();
         let export = names
             .iter()
             .find(|name| name.starts_with("export_election_event"))
@@ -1011,9 +1017,9 @@ mod tests {
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).unwrap();
         let name = zip
             .file_names()
+            .map(|name| name.unwrap().into_owned())
             .find(|name| name.starts_with("export_election_event-"))
-            .unwrap()
-            .to_string();
+            .unwrap();
         let event: serde_json::Value =
             serde_json::from_reader(zip.by_name(&name).unwrap()).unwrap();
         assert_eq!(event["candidates"].as_array().unwrap().len(), 1);
@@ -1027,7 +1033,7 @@ mod tests {
             .contains("configuration-only"));
         assert!(!zip
             .file_names()
-            .any(|name| name.starts_with("export_voters-")));
+            .any(|name| name.unwrap().starts_with("export_voters-")));
         let realm: serde_json::Value = serde_json::from_slice(
             &fs::read(fixture.directory().join("keycloak_event_realm_patch.json")).unwrap(),
         )

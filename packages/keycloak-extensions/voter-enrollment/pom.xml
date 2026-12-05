@@ -41,7 +41,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<dependency>
 			<groupId>org.freemarker</groupId>
 			<artifactId>freemarker</artifactId>
-			<version>2.3.34</version>
+			<version>2.3.35</version>
 			<scope>test</scope>
 		</dependency>
 		<!-- Supplies the JAX-RS RuntimeDelegate used by response-building unit tests. -->

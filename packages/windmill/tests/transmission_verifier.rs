@@ -279,7 +279,9 @@ fn a_changed_byte_anywhere_is_refused_or_changes_nothing() {
     let returns = {
         let mut archive = zip::ZipArchive::new(Cursor::new(&package)).unwrap();
         let entry = archive.by_name(&format!("ccs-1/er_{STATION}.zip")).unwrap();
-        let start = entry.data_start() as usize;
+        let start = entry
+            .data_start()
+            .expect("entry data offset is known after by_name") as usize;
         start..start + entry.compressed_size() as usize
     };
     for index in 0..package.len() {

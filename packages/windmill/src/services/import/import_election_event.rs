@@ -2635,7 +2635,7 @@ pub async fn get_zip_entries(
                 let mut election_event_schema: Option<String> = None;
                 for i in 0..zip.len() {
                     let mut file = zip.by_index(i).map_err(|err| unreadable(&err))?;
-                    let file_name = file.name().to_string();
+                    let file_name = file.name().map_err(|err| unreadable(&err))?.to_string();
                     if file_name.contains(EDocuments::ELECTION_EVENT.to_file_name())
                         && file_name.ends_with(".json")
                     {
