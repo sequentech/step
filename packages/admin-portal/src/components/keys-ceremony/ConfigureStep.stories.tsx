@@ -490,6 +490,7 @@ function assertNoRequests() {
 }
 
 export const ManualCeremony: Story = {
+    parameters: {widgets: ["ConfigureStepForEvent"]},
     play: async ({canvasElement, args}) => {
         await selectTrustees(canvasElement)
         const dialog = await openConfirmation(canvasElement)
@@ -958,6 +959,7 @@ export const AnotherEventStartsAfresh: Story = {
 /** A failed read of the trustees says why and offers a retry. */
 export const TrusteesLoadFailure: Story = {
     args: {trusteeFailures: 1},
+    parameters: {widgets: ["TrusteesLoadError", "TrusteeSelectionSummary"]},
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
         await expect(
@@ -989,6 +991,7 @@ async function retryTrustees(canvasElement: HTMLElement) {
  * before the failure sends anything until a retry succeeds.
  */
 export const FailedRefetchBlocksCreation: Story = {
+    parameters: {widgets: ["TrusteesLoadError", "RefusedTrustees"]},
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
         const body = within(document.body)
@@ -1058,6 +1061,7 @@ const CAROL_GONE =
  * place, and the user removes it and chooses again.
  */
 export const RemovedTrusteeRequiresReselection: Story = {
+    parameters: {widgets: ["TrusteeSelectionSummary"]},
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
         const body = within(document.body)
@@ -1110,6 +1114,7 @@ export const RemovedTrusteeRequiresReselection: Story = {
  * or fix trustees, never to lower the threshold below the minimum.
  */
 export const TooFewEligibleTrustees: Story = {
+    parameters: {widgets: ["TrusteeSelectionSummary"]},
     args: {trusteeFixture: [trustees[0]]},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
