@@ -45,9 +45,32 @@ async fn serve() -> anyhow::Result<()> {
     tracing::info!(%addr, workers, version = viz_ocr::pipeline::VERSION, "listening");
     let app = router(AppState { gate: Arc::new(tokio::sync::Semaphore::new(workers)) });
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(shutdown_signal())
         .await?;
+    tracing::info!("stopped");
     Ok(())
+}
+
+/// Resolves on SIGTERM (pod stop; we are PID 1 in the image) or SIGINT.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        match (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) {
+            (Ok(mut term), Ok(mut int)) => {
+                tokio::select! {
+                    _ = term.recv() => tracing::info!("SIGTERM, shutting down"),
+                    _ = int.recv() => tracing::info!("SIGINT, shutting down"),
+                }
+            }
+            _ => {
+                tracing::warn!("cannot install signal handlers; falling back to Ctrl-C");
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }

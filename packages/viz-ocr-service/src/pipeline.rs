@@ -45,6 +45,9 @@ pub struct Config {
     pub max_pixels: u64,
     /// Long side of the working copy used for detection and quality.
     pub work_max_side: u32,
+    /// Decoded images with a longer side are downscaled to it right after decode
+    /// (memory cap: a 40 MP photo and its rotated copies would not fit the pod).
+    pub native_max_side: u32,
     /// Blur threshold (Laplacian variance on the working copy).
     pub blur_min: f64,
     /// Glare: min HSV value.
@@ -86,6 +89,7 @@ impl Default for Config {
             min_side: 400,
             max_pixels: 40_000_000,
             work_max_side: 1280,
+            native_max_side: 4096,
             blur_min: 60.0,
             glare_v_min: 252,
             glare_s_max: 20,
@@ -277,12 +281,46 @@ fn decode(ctx: &mut Ctx, bytes: &[u8]) -> Option<RgbImage> {
         ctx.reason("image_too_large");
         return None;
     }
-    let mut img = image::DynamicImage::from_decoder(dec).ok()?;
+    // Downscale before the orientation fix so the full-size buffer is never copied.
+    let full = image::DynamicImage::from_decoder(dec).ok()?.into_rgb8();
+    let mut img = image::DynamicImage::ImageRgb8(cap_side(full, ctx.cfg.native_max_side));
     if let Some(o) = orientation {
         img.apply_orientation(o);
     }
     Some(img.into_rgb8())
 }
+
+/// Downscale (area average, aspect kept) so the longer side is at most `max_side`.
+/// Consumes the input so the full-size buffer is freed as soon as possible. The
+/// page is later warped to a fixed px/mm, so the OCR resolution does not depend on it.
+pub fn cap_side(img: RgbImage, max_side: u32) -> RgbImage {
+    let (w, h) = img.dimensions();
+    let long = w.max(h);
+    if long <= max_side {
+        return img;
+    }
+    let s = f64::from(max_side) / f64::from(long);
+    let nw = ((f64::from(w) * s).round() as u32).clamp(1, max_side);
+    let nh = ((f64::from(h) * s).round() as u32).clamp(1, max_side);
+    image::imageops::thumbnail(&img, nw, nh)
+}
+
+/// Reason token for an uncertain middle name: `middle_uncertain_<why>`, restricted to
+/// the Keycloak client's reason pattern `[a-z0-9_]{1,40}` (it drops anything else).
+pub fn middle_uncertain_reason(why: &str) -> String {
+    let mut t = String::from("middle_uncertain");
+    let why: String = why.chars().map(|c| c.to_ascii_lowercase()).map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let why = why.trim_matches('_');
+    if !why.is_empty() {
+        t.push('_');
+        t.push_str(why);
+    }
+    t.truncate(REASON_MAX);
+    t.trim_end_matches('_').to_string()
+}
+
+/// Max reason token length the Keycloak client accepts.
+pub const REASON_MAX: usize = 40;
 
 fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> Outcome {
     let t = Instant::now();
@@ -427,7 +465,7 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
         return out;
     }
     if d.present.is_none() {
-        ctx.reason(&format!("middle_uncertain:{}", d.why));
+        ctx.reason(&middle_uncertain_reason(d.why));
     }
 
     // Re-read and vote.
@@ -1002,4 +1040,52 @@ fn best_printed(cands: &[String], winners: &[&Vote]) -> String {
         .max_by(|a, b| (fold(a) != **a, conf_of(a)).partial_cmp(&(fold(b) != **b, conf_of(b))).unwrap_or(std::cmp::Ordering::Equal))
         .cloned()
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn is_token(s: &str) -> bool {
+        (1..=REASON_MAX).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    }
+
+    #[test]
+    fn middle_uncertain_reason_matches_keycloak_pattern() {
+        assert_eq!(middle_uncertain_reason("label_empty"), "middle_uncertain_label_empty");
+        assert_eq!(middle_uncertain_reason(""), "middle_uncertain");
+        assert_eq!(middle_uncertain_reason("Odd:why-1"), "middle_uncertain_odd_why_1");
+        // Every anchor `why` must fit whole (no truncation) and match [a-z0-9_]{1,40}.
+        for why in crate::anchor::WHY_CODES {
+            let t = middle_uncertain_reason(why);
+            assert!(is_token(&t), "{t}");
+            assert_eq!(t, format!("middle_uncertain_{why}"), "truncated: {why}");
+        }
+        assert!(is_token(&middle_uncertain_reason(&"x".repeat(100))));
+    }
+
+    #[test]
+    fn cap_side_downscales_long_side_and_keeps_aspect() {
+        let img = RgbImage::from_pixel(7744, 5164, image::Rgb([200, 100, 50]));
+        let out = cap_side(img, 4096);
+        assert_eq!(out.width(), 4096);
+        assert_eq!(out.height(), 2731);
+        assert_eq!(out.get_pixel(10, 10), &image::Rgb([200, 100, 50]));
+        let portrait = cap_side(RgbImage::new(3000, 6000), 4096);
+        assert_eq!((portrait.width(), portrait.height()), (2048, 4096));
+        let small = cap_side(RgbImage::new(1280, 720), 4096);
+        assert_eq!((small.width(), small.height()), (1280, 720));
+    }
+
+    #[test]
+    fn decode_caps_a_40mp_image() {
+        let img = RgbImage::from_fn(7744, 5164, |x, y| image::Rgb([(x % 251) as u8, (y % 241) as u8, 128]));
+        let mut jpg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 80).encode_image(&img).expect("encode");
+        drop(img);
+        let mut ctx = Ctx { cfg: Config::default(), t0: Instant::now(), reasons: Vec::new(), timings: BTreeMap::new(), width: 0, height: 0 };
+        let out = decode(&mut ctx, &jpg).expect("decoded");
+        assert_eq!((out.width(), out.height()), (4096, 2731));
+        assert!(ctx.reasons.is_empty(), "{:?}", ctx.reasons);
+    }
 }

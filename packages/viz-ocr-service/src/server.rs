@@ -53,17 +53,34 @@ async fn read(
         return bad("shutting down");
     };
     let out = tokio::task::spawn_blocking(move || pipeline::run(&req, &bytes)).await;
+    Json(answer(out)).into_response()
+}
+
+/// The response for a finished (or panicked) pipeline task.
+fn answer(out: Result<crate::api::ReadResponse, tokio::task::JoinError>) -> crate::api::ReadResponse {
     match out {
         Ok(resp) => {
             tracing::info!(tier = %resp.tier, total_ms = resp.timings_ms.get("total").copied().unwrap_or(0), "read");
-            Json(resp).into_response()
+            resp
         }
         Err(_) => {
             // A panic inside the pipeline still answers 200 / tier C (contract: never 5xx).
             let req = ReadRequest { document_type: None, image: String::new(), expect: None, fields: None };
-            let mut resp = pipeline::run_failed(&req, "internal_error");
-            resp.reasons.push("internal_error".into());
-            Json(resp).into_response()
+            pipeline::run_failed(&req, "internal_error")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn panic_reports_internal_error_once() {
+        let out = tokio::task::spawn_blocking(|| -> crate::api::ReadResponse { panic!("boom") }).await;
+        assert!(out.is_err());
+        let resp = answer(out);
+        assert_eq!(resp.tier, "C");
+        assert_eq!(resp.reasons, vec!["internal_error".to_string()]);
     }
 }
