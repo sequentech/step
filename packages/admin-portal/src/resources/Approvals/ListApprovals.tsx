@@ -167,7 +167,8 @@ const VoterNameCell: React.FC<{record: Sequent_Backend_Applications}> = ({record
             pagination: {page: 1, perPage: 1},
             sort: {field: "id", order: "ASC"},
         },
-        {enabled: needsRegistry}
+        // Cached, so paging or re-rendering the list doesn't fetch the voter again.
+        {enabled: needsRegistry, staleTime: 5 * 60 * 1000}
     )
     const voter = needsRegistry ? data?.find((candidate) => candidate.id === voterId) : undefined
     const {name, middleFromRegistry} = applicantNameWithMiddle(record, voter)

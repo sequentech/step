@@ -314,7 +314,7 @@ export const sameValue = (enrollment: string, registry: string): boolean =>
  */
 export function foldMiddleName(value: string): string {
     const folded = value
-        .normalize("NFD")
+        .normalize("NFKD")
         .replace(/[\u0300-\u036f]/g, "")
         .replace(/\s+/g, " ")
         .trim()

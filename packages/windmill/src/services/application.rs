@@ -1024,7 +1024,12 @@ fn ocr_read_no_middle_name(applicant_data: &HashMap<String, String>) -> bool {
 /// uppercase, trimmed and with single spaces. The registry's placeholders
 /// for "no middle name" fold to the empty string.
 pub(crate) fn fold_middle_name(value: Option<&str>) -> String {
-    let unaccented = string_to_unaccented(value.unwrap_or_default().to_string()).to_uppercase();
+    // NFKD, then drop the combining marks: the same folding Keycloak's
+    // viz-ocr comparison uses.
+    let unaccented = unicode_normalization::UnicodeNormalization::nfkd(value.unwrap_or_default())
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .collect::<String>()
+        .to_uppercase();
     let folded = unaccented.split_whitespace().collect::<Vec<_>>().join(" ");
     if NO_MIDDLE_NAME_VALUES.contains(&folded.as_str()) {
         String::new()
