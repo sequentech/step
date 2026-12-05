@@ -80,6 +80,8 @@ pub struct Config {
     pub deadline_ms: u64,
     /// MRZ read stage budget (ms): no new variant or run re-read starts after it.
     pub mrz_read_budget_ms: u64,
+    /// MRZ locate stage budget (ms, all orientations): no new search pass starts after it.
+    pub mrz_locate_budget_ms: u64,
     /// Anchor parameters.
     pub anchor: AnchorParams,
     /// Tier thresholds.
@@ -108,6 +110,7 @@ impl Default for Config {
             reread_height_px: 72,
             min_line_conf: 0.3,
             mrz_read_budget_ms: 1100,
+            mrz_locate_budget_ms: 1500,
             deadline_ms: std::env::var("VIZ_OCR_DEADLINE_MS")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -409,6 +412,7 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
 
     // MRZ locate, trying 0 / 90cw / 90ccw, then 180 by reading line 2.
     let t = Instant::now();
+    let loc_until = t + std::time::Duration::from_millis(ctx.cfg.mrz_locate_budget_ms);
     let mut found = None;
     for rot in 0..3 {
         let (n, w) = match rot {
@@ -423,7 +427,8 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
             ),
         };
         let wref = w.as_ref().unwrap_or(&work);
-        if let Some(b) = locate(ctx, eng, wref) {
+        let nref = n.as_ref().unwrap_or(&native);
+        if let Some(b) = locate(ctx, eng, wref, nref, loc_until) {
             if let (Some(n), Some(w)) = (n, w) {
                 native = n;
                 work = w;
@@ -431,7 +436,7 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
             found = Some(b);
             break;
         }
-        if ctx.late() {
+        if ctx.late() || Instant::now() > loc_until {
             break;
         }
     }
@@ -447,7 +452,7 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
             native = image::imageops::rotate180(&native);
             work = image::imageops::rotate180(&work);
             geo = None;
-            if let Some(b) = locate(ctx, eng, &work) {
+            if let Some(b) = locate(ctx, eng, &work, &native, loc_until) {
                 band = b;
                 geo = mrz_geometry(ctx, &native, &band, f);
             }
@@ -637,22 +642,33 @@ struct Band {
 /// Locate the MRZ pair; when nothing pairs at the working size, retry the detector at a
 /// larger and a smaller input (Python `retry_work_widths` 1600/700: small passport in a
 /// large frame, or a very close shot). Boxes stay in working-copy coordinates.
-fn locate(ctx: &Ctx, eng: &mut Engine, work: &RgbImage) -> Option<Band> {
+/// A pair only counts when the MRZ geometry (ink extents, px/mm) can be measured from
+/// it; otherwise the next detector size and then the morphological finder are tried
+/// (a wrong detector pair used to end the search with `mrz_not_found`).
+fn locate(
+    ctx: &Ctx,
+    eng: &mut Engine,
+    work: &RgbImage,
+    native: &RgbImage,
+    until: Instant,
+) -> Option<Band> {
+    let f = native.width() as f32 / work.width() as f32;
+    let ok = |b: &Band| mrz_geometry(ctx, native, b, f).is_some();
     for max_side in [1280u32, 1600, 736] {
-        if let Some(b) = locate_at(ctx, eng, work, max_side) {
+        if let Some(b) = locate_at(ctx, eng, work, max_side).filter(ok) {
             return Some(b);
         }
-        if ctx.late() {
+        if ctx.late() || Instant::now() > until {
             return None;
         }
     }
     // Fallback: the Python reference's morphological line finder (blackhat + Scharr-x),
     // at working widths 1000 / 1600 / 700.
     for ww in [1000u32, 1600, 700] {
-        if let Some(b) = pair(ctx, work, crate::morph::lines(work, ww)) {
+        if let Some(b) = pair(ctx, work, crate::morph::lines(work, ww)).filter(ok) {
             return Some(b);
         }
-        if ctx.late() {
+        if ctx.late() || Instant::now() > until {
             break;
         }
     }
