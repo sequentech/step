@@ -1066,6 +1066,40 @@ const spanishTranslation: TranslationType = {
                         text: "Plan ilegible — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Tipo de tarea desconocido",
+                        text: "Tipo de tarea desconocido — el tipo es task o milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Archivo de tareas del proyecto rechazado",
+                        text: "Archivo de tareas del proyecto rechazado — las tareas del proyecto del paquete no superaron sus comprobaciones: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Columna de tareas ausente o repetida",
+                        text: "Columna de tareas ausente o repetida — la pestaña ProjectTasks necesita cada una de id, kind, title, start, end exactamente una vez.",
+                    },
+                    "text-required": {
+                        lead: "Valor de tarea que no es texto",
+                        text: "Valor de tarea que no es texto — las celdas de ProjectTasks deben ser texto. Escribe las fechas como marcas de tiempo ISO 8601 con desfase, como 2027-03-01T09:00:00+01:00, para que la hoja de cálculo no las convierta en fechas.",
+                    },
+                    "too-many": {
+                        lead: "Demasiadas tareas del proyecto",
+                        text: "Demasiadas tareas del proyecto — {{message}}. Reparte el trabajo en menos tareas.",
+                    },
+                    "unheaded-data": {
+                        lead: "Datos de tareas sin encabezado",
+                        text: "Datos de tareas sin encabezado — {{message}}. Pon un encabezado a esa columna o vacíala.",
+                    },
+                    "unknown-column": {
+                        lead: "Columna de ProjectTasks desconocida",
+                        text: "Columna de ProjectTasks desconocida — la pestaña ProjectTasks solo tiene las columnas id, kind, title, start, end. Renómbrala o elimínala.",
+                    },
+                    "unreadable": {
+                        lead: "Tareas del proyecto ilegibles",
+                        text: "Tareas del proyecto ilegibles — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Informe configurado dos veces",
