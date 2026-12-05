@@ -172,7 +172,6 @@ fn spaced(s: &str) -> String {
         .join(" ")
 }
 
-/// Parse both TD3 lines with positional repair.
 /// Re-anchor a misaligned line 1 on its issuing state (Python reference
 /// `mrz.realign_line1`). A dropped leading 'P', or noise read before it at the page edge,
 /// shifts the line: when line 1 does not show 'P<' + the line-2 nationality but that code
@@ -204,6 +203,7 @@ pub fn realign_line1(l1: &str, nationality: &str) -> String {
     c.into_iter().collect()
 }
 
+/// Parse both TD3 lines with positional repair.
 pub fn parse_td3(l1: &str, l2: &str) -> Mrz {
     let l2 = pad44(&clean(l2));
     let c2: Vec<char> = l2.chars().collect();
