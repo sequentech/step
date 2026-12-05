@@ -27,6 +27,10 @@ class Tier(Stage):
             tier = "C"
         if tier == "A" and ctx.get("middle_glare"):
             tier = "B"  # glare may hide letters (e.g. a cut-off final letter)
+            ctx.reasons.append("tier: capped at B (glare near the middle-name field)")
+        if tier == "A" and ctx.get("middle_enye_restored"):
+            tier = "B"  # Ñ came from our tilde detector, not the recogniser: confirm
+            ctx.reasons.append("tier: capped at B (Ñ restored from a tilde mark)")
         if tier != "A":
             if dmax is None:
                 ctx.reasons.append("tier: calibration lines not found")

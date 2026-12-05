@@ -3,6 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Pipeline tests on synthetic images only (never real documents)."""
 
+import os
+
 import pytest
 
 import viz_ocr
@@ -85,3 +87,70 @@ def test_enye_folding():
     img, truth = synth.make(synth.Person("SANTOS", "JOSE", "PEÑALOSA"))
     r = viz_ocr.run(img, debug=False)
     assert r["fields"]["middle_name"]["folded"] == "PENALOSA"
+
+
+# --- Ñ must come only from positive visual evidence, and a restored Ñ is never tier A ---
+
+NO_ENYE = [("DELA CRUZ", "JUAN", "SANTOS"), ("REYES", "PEDRO", "MAGBANUA"),
+           ("AQUINO", "CRISTINA", "DIZON"), ("GARCIA", "ANA MARIE", "DE LEON")]
+
+
+@pytest.mark.parametrize("layout", ["page", "compact"])
+@pytest.mark.parametrize("names", NO_ENYE, ids=[n[2] for n in NO_ENYE])
+def test_no_false_enye(layout, names):
+    img, truth = synth.make(synth.Person(*names), synth.Distort(seed=7), layout=layout)
+    r = viz_ocr.run(img, debug=False)
+    mid = r["fields"]["middle_name"]
+    assert "Ñ" not in mid["value"], r["stages"]
+    assert mid["value"] == names[2]
+
+
+def test_compact_layout_santos_tier_a():
+    """Regression: the tool's synth layout read SANTOS as SAÑTOS at tier A."""
+    img, _ = synth.make(synth.Person(), synth.Distort(margin=0.0, noise=0), layout="compact")
+    r = viz_ocr.run(img, debug=False)
+    assert r["fields"]["middle_name"]["value"] == "SANTOS"
+    assert r["tier"] == "A"
+
+
+@pytest.mark.parametrize("layout", ["page", "compact"])
+def test_pena_restored_enye_caps_tier_b(layout):
+    img, _ = synth.make(synth.Person("SANTOS", "JOSE", "PEÑA"), layout=layout)
+    r = viz_ocr.run(img, debug=False)
+    mid = r["fields"]["middle_name"]
+    assert mid["folded"] == "PENA"
+    assert mid["value"] in ("PEÑA", "PENA")
+    if mid["value"] == "PEÑA":
+        assert r["tier"] != "A"  # restored, not emitted by the recogniser
+
+
+TOOL_DIR = os.environ.get("VIZ_OCR_TOOL_DIR") or os.path.join(
+    os.path.dirname(__file__), "..", "..", "..", "tools", "ocr-debug")
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(TOOL_DIR, "synth.py")),
+                    reason="tools/ocr-debug/synth.py not present on this branch")
+@pytest.mark.parametrize("middle,expect", [("SANTOS", "SANTOS"), ("PEÑA", "PEÑA")])
+def test_tool_synth_page(middle, expect):
+    import importlib.util
+    import io
+    import sys
+
+    sys.path.insert(0, os.path.abspath(TOOL_DIR))
+    try:
+        spec = importlib.util.spec_from_file_location("ocr_tool_synth",
+                                                      os.path.join(TOOL_DIR, "synth.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    finally:
+        sys.path.pop(0)
+    img, _ = mod.render(middle=middle)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    r = viz_ocr.run(buf.getvalue(), debug=False)
+    mid = r["fields"]["middle_name"]
+    assert mid["value"] == expect, r["stages"]
+    if "Ñ" in expect:
+        assert r["tier"] != "A"
+    else:
+        assert r["tier"] == "A"
