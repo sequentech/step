@@ -23,6 +23,7 @@ use windmill::services::cast_votes::{
 use windmill::services::election_event_statistics::{
     get_count_areas, get_count_elections,
 };
+use windmill::services::signing::SigningCaller;
 use windmill::services::users::count_keycloak_enabled_users;
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -59,6 +60,7 @@ pub async fn get_election_event_stats(
         Some(claims.hasura_claims.tenant_id.clone()),
         vec![Permissions::ADMIN_DASHBOARD_VIEW],
     )?;
+    refuse_post_limited(&SigningCaller::from_claims(&claims))?;
     let input = body.into_inner();
     let tenant_id: String = claims.hasura_claims.tenant_id.clone();
 
@@ -217,6 +219,54 @@ pub async fn get_election_event_top_votes_by_ip(
         Status::Gone,
         "Use the audited forensic network actions".into(),
     ))
+}
+
+/// The event-level dashboard is not for Post-limited users (inspectors with
+/// permission labels): its election, area and enabled-voter counts are
+/// event-wide. They use the election-level dashboard of their own Post,
+/// whose `/election/stats` is scoped by labels.
+fn refuse_post_limited(caller: &SigningCaller) -> Result<(), (Status, String)> {
+    if caller.limited_to_posts() {
+        return Err((
+            Status::Forbidden,
+            "A Post-limited user sees the dashboard per election only"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod post_limited_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn caller(labels: &[&str]) -> SigningCaller {
+        let mut caller = SigningCaller::from_claims(
+            &serde_json::from_value(json!({
+                "exp": 1, "iat": 0, "jti": "test", "iss": "test",
+                "sub": "inspector", "typ": "Bearer", "azp": "admin-portal",
+                "acr": "1", "allowed-origins": [], "scope": "openid",
+                "email_verified": false,
+                "https://hasura.io/jwt/claims": {
+                    "x-hasura-default-role": "admin-user",
+                    "x-hasura-tenant-id": "tenant",
+                    "x-hasura-user-id": "inspector",
+                    "x-hasura-allowed-roles": ["admin-user"]
+                }
+            }))
+            .unwrap(),
+        );
+        caller.labels = labels.iter().map(|label| label.to_string()).collect();
+        caller
+    }
+
+    #[test]
+    fn post_limited_callers_cannot_read_the_event_dashboard() {
+        let refused = refuse_post_limited(&caller(&["post-a"])).unwrap_err();
+        assert_eq!(refused.0, Status::Forbidden);
+        assert!(refuse_post_limited(&caller(&[])).is_ok());
+    }
 }
 
 #[cfg(test)]

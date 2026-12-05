@@ -38,6 +38,7 @@ import {LOGS_TAB_ID} from "@/components/logs/messagingLogFilters"
 import {VOTERS_TAB_ID, VOTER_LINK_PARAM, voterInLink} from "../User/voterLink"
 import {KEYS_TAB_ID, TALLY_TAB_ID} from "@/services/trusteeKeysStepUp"
 import {showMessagingTab} from "./messagingTabAccess"
+import {showEventDashboardTab} from "./dashboardTabAccess"
 import {LockdownBanner} from "./LockdownBanner"
 import {LockdownNowButton} from "./LockdownNowButton"
 import {ElectionEventDataTab} from "./ElectionEventDataTab"
@@ -324,10 +325,10 @@ export const ElectionEventTabs: React.FC = () => {
     const isElectionEventLocked =
         record?.presentation?.locked_down === EElectionEventLockedDown.LOCKED_DOWN
 
-    const showDashboard = authContext.isAuthorized(
-        true,
-        authContext.tenantId,
-        IPermissions.ADMIN_DASHBOARD_VIEW
+    // Post-limited users see the Dashboard of their own election only.
+    const showDashboard = showEventDashboardTab(
+        (permissions) => authContext.isAuthorized(true, authContext.tenantId, permissions),
+        authContext.permissionLabels
     )
     const showData = dataMode === EEventDataMode.EDIT || dataMode === EEventDataMode.LOCKED_DOWN
     const showTextData =
