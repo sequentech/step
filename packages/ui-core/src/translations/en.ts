@@ -1066,6 +1066,40 @@ const englishTranslation = {
                         text: "Plan unreadable — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Unknown task kind",
+                        text: "Unknown task kind — the kind is either task or milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Project tasks file refused",
+                        text: "Project tasks file refused — the package's project tasks did not pass their checks: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Task column missing or repeated",
+                        text: "Task column missing or repeated — the ProjectTasks tab needs each of id, kind, title, start, end exactly once.",
+                    },
+                    "text-required": {
+                        lead: "Task value not text",
+                        text: "Task value not text — ProjectTasks cells must be text. Write dates as ISO 8601 timestamps with an offset, such as 2027-03-01T09:00:00+01:00, so the spreadsheet does not turn them into dates.",
+                    },
+                    "too-many": {
+                        lead: "Too many project tasks",
+                        text: "Too many project tasks — {{message}}. Split the work into fewer tasks.",
+                    },
+                    "unheaded-data": {
+                        lead: "Task data without a header",
+                        text: "Task data without a header — {{message}}. Give that column a header or clear it.",
+                    },
+                    "unknown-column": {
+                        lead: "Unknown ProjectTasks column",
+                        text: "Unknown ProjectTasks column — the ProjectTasks tab only has the columns id, kind, title, start, end. Rename or delete this one.",
+                    },
+                    "unreadable": {
+                        lead: "Project tasks unreadable",
+                        text: "Project tasks unreadable — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Report set twice",

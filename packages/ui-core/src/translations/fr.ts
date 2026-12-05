@@ -1069,6 +1069,40 @@ const frenchTranslation: TranslationType = {
                         text: "Plan illisible — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Type de tâche inconnu",
+                        text: "Type de tâche inconnu — le type est task ou milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Fichier des tâches de projet refusé",
+                        text: "Fichier des tâches de projet refusé — les tâches de projet du paquet n'ont pas passé leurs vérifications : {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Colonne de tâches absente ou répétée",
+                        text: "Colonne de tâches absente ou répétée — l'onglet ProjectTasks exige chacune des colonnes id, kind, title, start, end exactement une fois.",
+                    },
+                    "text-required": {
+                        lead: "Valeur de tâche non textuelle",
+                        text: "Valeur de tâche non textuelle — les cellules de ProjectTasks doivent être du texte. Écrivez les dates sous forme d'horodatages ISO 8601 avec décalage, par exemple 2027-03-01T09:00:00+01:00, pour que le tableur ne les convertisse pas en dates.",
+                    },
+                    "too-many": {
+                        lead: "Trop de tâches de projet",
+                        text: "Trop de tâches de projet — {{message}}. Répartissez le travail en moins de tâches.",
+                    },
+                    "unheaded-data": {
+                        lead: "Données de tâche sans en-tête",
+                        text: "Données de tâche sans en-tête — {{message}}. Donnez un en-tête à cette colonne ou videz-la.",
+                    },
+                    "unknown-column": {
+                        lead: "Colonne ProjectTasks inconnue",
+                        text: "Colonne ProjectTasks inconnue — l'onglet ProjectTasks n'a que les colonnes id, kind, title, start, end. Renommez-la ou supprimez-la.",
+                    },
+                    "unreadable": {
+                        lead: "Tâches de projet illisibles",
+                        text: "Tâches de projet illisibles — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Rapport configuré deux fois",
