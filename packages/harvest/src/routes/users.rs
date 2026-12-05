@@ -544,6 +544,36 @@ pub async fn delete_users(
         .election_event_id
         .clone()
         .expect("tenant users returned above");
+    if select_all
+        && SigningCaller::from_claims(&claims).limited_to_posts()
+    {
+        let mut client = services
+            .databases
+            .hasura()
+            .await
+            .get()
+            .await
+            .map_err(|error| {
+                (
+                    Status::InternalServerError,
+                    format!("Cannot read voter selection scope: {error}"),
+                )
+            })?;
+        let tx = client.transaction().await.map_err(|error| {
+            (
+                Status::InternalServerError,
+                format!("Cannot read voter selection scope: {error}"),
+            )
+        })?;
+        authorize_voter_list_scope(
+            &tx,
+            &claims,
+            &input.tenant_id,
+            Some(&election_event_id),
+            input.authorized_to_election_alias.as_deref(),
+        )
+        .await?;
+    }
     let vote_elections = if select_all && input.has_voted.is_some() {
         let mut client = services
             .databases
@@ -738,7 +768,14 @@ pub async fn count_users(
             )
         })?;
 
-    authorize_voter_list_scope(&hasura_transaction, &claims, &input).await?;
+    authorize_voter_list_scope(
+        &hasura_transaction,
+        &claims,
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+        input.authorized_to_election_alias.as_deref(),
+    )
+    .await?;
 
     let vote_elections = match input.election_event_id.as_deref() {
         Some(event) if input.has_voted.is_some() => {
@@ -844,17 +881,18 @@ fn voter_list_scope(
 async fn authorize_voter_list_scope(
     hasura_transaction: &Transaction<'_>,
     claims: &jwt::JwtClaims,
-    input: &GetUsersBody,
+    tenant_id: &str,
+    election_event_id: Option<&str>,
+    alias: Option<&str>,
 ) -> Result<(), (Status, String)> {
     let caller = SigningCaller::from_claims(claims);
     if !caller.limited_to_posts() {
         return Ok(());
     }
-    let alias = input.authorized_to_election_alias.as_deref();
-    let alias_elections = match (alias, input.election_event_id.as_deref()) {
+    let alias_elections = match (alias, election_event_id) {
         (Some(alias), Some(event)) => get_election_permission_labels_by_alias(
             hasura_transaction,
-            &input.tenant_id,
+            tenant_id,
             event,
             alias,
         )
@@ -947,7 +985,14 @@ pub async fn get_users(
             )
         })?;
 
-    authorize_voter_list_scope(&hasura_transaction, &claims, &input).await?;
+    authorize_voter_list_scope(
+        &hasura_transaction,
+        &claims,
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+        input.authorized_to_election_alias.as_deref(),
+    )
+    .await?;
 
     let vote_elections = match input.election_event_id.as_deref() {
         Some(election_event_id)

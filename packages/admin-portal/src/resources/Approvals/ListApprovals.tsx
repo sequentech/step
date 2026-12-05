@@ -154,8 +154,11 @@ const ReferenceLine: React.FC<{applicationId: Identifier}> = ({applicationId}) =
 const VoterNameCell: React.FC<{record: Sequent_Backend_Applications}> = ({record}) => {
     const {t} = useTranslation()
     const [tenantId] = useTenantStore()
+    const authContext = useContext(AuthContext)
+    // The voter lookup has no election alias: refused for Post-limited users (meta#15728).
+    const isPostLimited = authContext.permissionLabels.length > 0
     const voterId = matchedVoterId(record)
-    const needsRegistry = !!voterId && !foldMiddleName(applicantData(record).middleName ?? "")
+    const needsRegistry = !isPostLimited && !!voterId && !foldMiddleName(applicantData(record).middleName ?? "")
     const {data} = useGetList<IRegistryVoter & {id: string}>(
         "user",
         {
