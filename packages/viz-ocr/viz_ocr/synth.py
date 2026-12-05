@@ -106,6 +106,7 @@ class Distort:
     noise: float = 3.0
     jpeg_quality: int | None = None
     margin: float = 0.12
+    scale: float = 1.0  # final resize (0.5 at 12 px/mm gives a ~6 px/mm low-res photo)
     seed: int = 0
 
 
@@ -200,6 +201,47 @@ def render_page(person: Person, px_per_mm: float = 12.0, seed: int = 0) -> tuple
     return np.array(img)[..., ::-1].copy(), truth
 
 
+def render_compact(person: Person, seed: int = 0) -> tuple[np.ndarray, dict]:
+    """A second, deliberately different layout (mirrors tools/ocr-debug/synth.py).
+
+    Regular-weight values, Tagalog-first labels and the label only ~28 px above the
+    value, so label descenders end up just above the value crop. Plain background.
+    Regression guard for false tilde detection (SANTOS read as SAÑTOS).
+    """
+    W, H = 1600, 1100
+    img = Image.new("RGB", (W, H), (236, 240, 232))
+    d = ImageDraw.Draw(img)
+    lab, val, hdr, mono = _font("sans", 22), _font("sans", 36), _font("sans", 34), _font("mono", 44)
+    d.text((60, 40), "REPUBLIKA NG PILIPINAS / REPUBLIC OF THE PHILIPPINES", font=hdr, fill=(20, 30, 90))
+    d.text((60, 90), "PASAPORTE / PASSPORT  (SYNTHETIC TEST SPECIMEN)", font=lab, fill=(120, 30, 30))
+    d.rectangle((60, 150, 440, 640), outline=(120, 120, 120), width=3, fill=(210, 210, 215))
+    x, y = 500, 150
+    cx = x
+    for lbl, v in (("Uri/Type", "P"), ("Kodigo/Code", "PHL"),
+                   ("Pasaporte Blg./Passport No.", person.document_number)):
+        d.text((cx, y), lbl, font=lab, fill=(60, 60, 60))
+        d.text((cx, y + 28), v, font=val, fill=(0, 0, 0))
+        cx += 280 if lbl != "Kodigo/Code" else 220
+    y += 95
+    for lbl, v in (("Apelyido/Surname", person.surname),
+                   ("Mga Pangalan/Given names", person.given_names),
+                   ("Panggitnang Apelyido/Middle name", person.middle_name),
+                   ("Petsa ng Kapanganakan/Date of birth", _viz_date(person.date_of_birth)),
+                   ("Nasyonalidad/Nationality", "FILIPINO"), ("Kasarian/Sex", person.sex)):
+        d.text((x, y), lbl, font=lab, fill=(60, 60, 60))
+        d.text((x, y + 28), v, font=val, fill=(0, 0, 0))
+        y += 80
+    l1, l2 = build_td3(fold(person.surname), fold(person.given_names), person.document_number,
+                       "PHL", person.date_of_birth, person.sex, person.expiry)
+    d.text((60, 900), l1, font=mono, fill=(0, 0, 0))
+    d.text((60, 970), l2, font=mono, fill=(0, 0, 0))
+    truth = {"surname": person.surname, "given_names": person.given_names,
+             "middle_name": person.middle_name, "middle_name_folded": fold(person.middle_name),
+             "document_number": person.document_number, "date_of_birth": person.date_of_birth,
+             "mrz": [l1, l2]}
+    return np.array(img)[..., ::-1].copy(), truth
+
+
 def distort(page: np.ndarray, dist: Distort) -> np.ndarray:
     rnd = np.random.default_rng(dist.seed)
     h, w = page.shape[:2]
@@ -240,6 +282,8 @@ def distort(page: np.ndarray, dist: Distort) -> np.ndarray:
         g = np.exp(-(((xx - center[0]) / r) ** 2 + ((yy - center[1]) / (0.6 * r)) ** 2))
         g = np.clip(g * 1.6 * dist.glare, 0, 1)[..., None]
         out = (out * (1 - g) + 255 * g).astype(np.uint8)
+    if dist.scale != 1.0:
+        out = cv2.resize(out, None, fx=dist.scale, fy=dist.scale, interpolation=cv2.INTER_AREA)
     if dist.blur_sigma:
         out = cv2.GaussianBlur(out, (0, 0), dist.blur_sigma)
     if dist.noise:
@@ -257,21 +301,29 @@ def encode(img: np.ndarray, jpeg_quality: int | None = None) -> bytes:
 
 
 def make(person: Person | None = None, dist: Distort | None = None,
-         px_per_mm: float = 12.0) -> tuple[bytes, dict]:
-    """Return (encoded image bytes, truth)."""
+         px_per_mm: float = 12.0, layout: str = "page") -> tuple[bytes, dict]:
+    """Return (encoded image bytes, truth). layout: "page" (default) or "compact"."""
     person = person or Person()
     dist = dist or Distort()
-    page, truth = render_page(person, px_per_mm, seed=dist.seed)
+    if layout == "compact":
+        page, truth = render_compact(person, seed=dist.seed)
+    else:
+        page, truth = render_page(person, px_per_mm, seed=dist.seed)
     img = distort(page, dist)
     truth["distort"] = dist.__dict__.copy()
     return encode(img, dist.jpeg_quality), truth
 
 
-def variants(n: int = 30, seed: int = 1) -> list[tuple[str, Person, Distort]]:
+BASE_KINDS = ["clean", "rot", "blur", "persp", "glare", "combo"]
+HARD_KINDS = ["lowres", "heavy", "flip", "strongglare"]
+
+
+def variants(n: int = 30, seed: int = 1, kinds: list[str] | None = None
+             ) -> list[tuple[str, Person, Distort]]:
     """A deterministic suite of named variants for accuracy reports."""
     rnd = random.Random(seed)
     out = []
-    kinds = ["clean", "rot", "blur", "persp", "glare", "combo"]
+    kinds = kinds or BASE_KINDS
     for i in range(n):
         sur, given, mid = PEOPLE[i % len(PEOPLE)]
         kind = kinds[i % len(kinds)]
@@ -290,5 +342,19 @@ def variants(n: int = 30, seed: int = 1) -> list[tuple[str, Person, Distort]]:
             d.glare = rnd.uniform(0.4, 0.8)
         if kind == "combo":
             d.jpeg_quality = 80
+        if kind == "lowres":
+            d.scale = rnd.uniform(0.45, 0.6)
+            d.rotation_deg = rnd.uniform(-5, 5)
+            d.jpeg_quality = 85
+        if kind == "heavy":
+            d.rotation_deg = rnd.choice([-1, 1]) * rnd.uniform(15, 30)
+            d.perspective = rnd.uniform(0.05, 0.08)
+            d.blur_sigma = rnd.uniform(1.5, 2.5)
+            d.jpeg_quality = 70
+        if kind == "flip":
+            d.rotation_deg = 180 + rnd.uniform(-8, 8)
+        if kind == "strongglare":
+            d.glare = 1.0
+            d.glare_pos = (rnd.uniform(0.35, 0.55), rnd.uniform(0.35, 0.45))
         out.append((f"{i:02d}-{kind}", p, d))
     return out

@@ -11,9 +11,9 @@ from collections import Counter, defaultdict
 from . import run, synth
 
 
-def bench(n: int = 30, seed: int = 1, verbose: bool = True) -> dict:
+def bench(n: int = 30, seed: int = 1, verbose: bool = True, kinds=None) -> dict:
     rows = []
-    for name, person, dist in synth.variants(n, seed):
+    for name, person, dist in synth.variants(n, seed, kinds):
         img, truth = synth.make(person, dist)
         r = run(img, debug=False)
         mid = r["fields"]["middle_name"]
@@ -57,4 +57,7 @@ def bench(n: int = 30, seed: int = 1, verbose: bool = True) -> dict:
 
 
 if __name__ == "__main__":
-    bench(int(sys.argv[1]) if len(sys.argv) > 1 else 30)
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    hard = "--hard" in sys.argv
+    bench(int(args[0]) if args else (20 if hard else 30),
+          kinds=synth.HARD_KINDS if hard else None)

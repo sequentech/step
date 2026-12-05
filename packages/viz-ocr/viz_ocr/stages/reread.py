@@ -37,7 +37,14 @@ def _binarize(crop):
 
 
 def _letter_geometry(th):
-    """Connected components split into letters and above-cap marks (diacritics)."""
+    """Connected components split into letters and tilde-like marks above the cap line.
+
+    A mark only counts as positive visual evidence of a tilde when it is a separate,
+    complete blob (not touching the crop border, so not a clipped descender of the
+    label above), wide and flat, sitting just above the cap line and centred over
+    one letter.
+    """
+    H, W = th.shape
     n, lab, st, _ = cv2.connectedComponentsWithStats(th, 8)
     comps = [st[i] for i in range(1, n) if st[i][4] >= 6]
     if not comps:
@@ -46,14 +53,24 @@ def _letter_geometry(th):
     big = [c for c in comps if c[3] > 0.5 * hmax]
     cap_h = float(np.median([c[3] for c in big]))
     cap_top = float(np.median([c[1] for c in big]))
-    letters = sorted([c for c in comps if c[3] > 0.6 * cap_h and c[1] + c[3] > cap_top + 0.5 * cap_h],
-                     key=lambda c: c[0])
-    marks = [c for c in comps if c[1] + c[3] <= cap_top + 0.15 * cap_h and c[3] < 0.5 * cap_h
-             and c[2] >= 0.25 * cap_h]
-    # A mark merged into its letter (blur): letter much taller than the cap height, top above it.
-    merged = [c for c in letters if c[1] < cap_top - 0.15 * cap_h and c[3] > 1.12 * cap_h]
-    return {"cap_h": cap_h, "cap_top": cap_top, "letters": letters,
-            "marks": [(c[0] + c[2] / 2) for c in marks + merged]}
+    letters = sorted([c for c in comps if c[3] > 0.6 * cap_h and c[1] + c[3] > cap_top + 0.5 * cap_h
+                      and c[1] > cap_top - 0.5 * cap_h], key=lambda c: c[0])
+    marks = []
+    for c in comps:
+        x, y, w, h, area = (int(v) for v in c)
+        if y <= 1 or x <= 1 or x + w >= W - 1:  # clipped: not a whole glyph part
+            continue
+        gap = cap_top - (y + h)
+        if not (-0.05 * cap_h <= gap <= 0.45 * cap_h):
+            continue
+        if not (0.10 * cap_h <= h <= 0.40 * cap_h and 0.35 * cap_h <= w <= 1.2 * cap_h
+                and w >= 1.5 * h):
+            continue
+        cx = x + w / 2
+        under = [L for L in letters if L[0] + 0.2 * L[2] <= cx <= L[0] + 0.8 * L[2]]
+        if len(under) == 1 and w <= 1.3 * under[0][2]:
+            marks.append(cx)
+    return {"cap_h": cap_h, "cap_top": cap_top, "letters": letters, "marks": marks}
 
 
 def word_count(geo):
@@ -69,29 +86,28 @@ def word_count(geo):
 
 
 def restore_enye(text, geo):
-    """Put the tilde back: OCR models without Ñ in their charset read it as N."""
+    """Put the tilde back on N only with positive visual evidence.
+
+    The PP-OCR charsets have no Ñ, so the recogniser reads it as N. A restore needs a
+    tilde blob centred over a letter, letters segmented one-to-one with the text, and
+    that letter being N. No dictionary, no guessing: anything less leaves the N alone.
+    """
     if not geo or not geo["marks"] or "N" not in text:
         return text, 0
     compact = [i for i, c in enumerate(text) if c != " "]
     letters = geo["letters"]
+    if len(letters) != len(compact):
+        return text, 0
     out = list(text)
     fixed = 0
     for mx in geo["marks"]:
-        idx = None
-        if len(letters) == len(compact):
-            for k, c in enumerate(letters):
-                if c[0] - 0.1 * c[2] <= mx <= c[0] + 1.1 * c[2]:
-                    idx = compact[k]
-                    break
-        elif letters:
-            x0, x1 = letters[0][0], letters[-1][0] + letters[-1][2]
-            k = int(np.clip((mx - x0) / max(1, x1 - x0) * len(compact), 0, len(compact) - 1))
-            near = [compact[j] for j in range(max(0, k - 1), min(len(compact), k + 2))
-                    if text[compact[j]] == "N"]
-            idx = near[0] if near else None
-        if idx is not None and out[idx] == "N":
-            out[idx] = "Ñ"
-            fixed += 1
+        for k, c in enumerate(letters):
+            if c[0] + 0.2 * c[2] <= mx <= c[0] + 0.8 * c[2]:
+                idx = compact[k]
+                if out[idx] == "N":
+                    out[idx] = "Ñ"
+                    fixed += 1
+                break
     return "".join(out), fixed
 
 
@@ -179,7 +195,8 @@ class Reread(Stage):
         if self.p("restore_enye") and "Ñ" not in printed:
             printed, n_fix = restore_enye(printed, geo)
             if n_fix:
-                notes.append(f"tilde mark found: restored {n_fix} Ñ")
+                notes.append(f"tilde mark found: restored {n_fix} Ñ (caps tier at B)")
+                ctx["middle_enye_restored"] = True
         conf = sum(v["conf"] for v in vs) / total * max(v["conf"] for v in vs)
         glare = self.glare_near(ctx, mid["box"])
         notes.append(f"glare near field {glare:.1%}")

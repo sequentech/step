@@ -27,9 +27,57 @@ def norm_rect(rect):
 
 class MrzLocate(Stage):
     defaults = {"work_width": 1000, "min_aspect": 10.0, "min_width_frac": 0.3,
-                "pair_width_tol": 0.15}
+                "pair_width_tol": 0.15, "try_orientations": True}
 
     def run(self, ctx):
+        """Try the image as is, then rotated 90/270; then decide 0 vs 180 by reading line 2."""
+        tried = []
+        rots = [None, cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE] \
+            if self.p("try_orientations") else [None]
+        img0, gray0 = ctx["img"], ctx["gray"]
+        err = None
+        for rot in rots:
+            if rot is not None:
+                ctx["img"], ctx["gray"] = cv2.rotate(img0, rot), cv2.rotate(gray0, rot)
+            try:
+                notes = self._run(ctx)
+            except StageError as e:
+                err = e
+                tried.append(str(e))
+                continue
+            name = {None: "0", cv2.ROTATE_90_CLOCKWISE: "90cw",
+                    cv2.ROTATE_90_COUNTERCLOCKWISE: "90ccw"}[rot]
+            if self.p("try_orientations") and self._upside_down(ctx):
+                ctx["img"], ctx["gray"] = cv2.rotate(ctx["img"], cv2.ROTATE_180), \
+                    cv2.rotate(ctx["gray"], cv2.ROTATE_180)
+                notes = self._run(ctx)
+                name += "+180"
+            ctx["orientation"] = name
+            return [f"orientation {name}"] + notes
+        ctx["img"], ctx["gray"] = img0, gray0
+        raise err
+
+    def _upside_down(self, ctx) -> bool:
+        from .. import ocr_engine
+        from ..mrz import clean
+
+        band = ctx["mrz_band"]
+        (cx, cy), (w, h), a = band["center"], band["size"], band["angle"]
+        M = cv2.getRotationMatrix2D((cx, cy), a, 1.0)
+        M[:, 2] += (w / 2 + 8 - cx, h / 2 + 8 - cy)
+        crop = cv2.warpAffine(ctx["img"], M, (int(w + 16), int(h + 16)),
+                              borderMode=cv2.BORDER_REPLICATE)
+        hh = crop.shape[0]
+
+        def score(im):
+            t, c = ocr_engine.read_line(im[hh // 2 - 4:, :])
+            ok = len(clean(t)) / max(1, len(t.replace(" ", "")))
+            digits = sum(ch.isdigit() for ch in t)
+            return c * ok + 0.01 * digits
+
+        return score(cv2.rotate(crop, cv2.ROTATE_180)) > score(crop) + 0.1
+
+    def _run(self, ctx):
         gray = ctx["gray"]
         H0, W0 = gray.shape
         ww = self.p("work_width")
