@@ -414,6 +414,7 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     let anchor = Anchor { p: &ap, geo: PageGeo { ppm: p, pad: pad * p, mrz_top_mm: Some(geo.mrz_top_mm) } };
     let ink = |label: &Line, lines: &[Line]| ink_under(&page_gray, label, lines, p, &ap);
     let d = anchor.run(&lines, &mrz, &ink);
+    #[cfg(feature = "debug-trace")]
     for l in &lines {
         trace!("line {:?} conf {:.2} at ({:.1},{:.1}) mm", l.text, l.conf, l.x / p - pad, l.y / p - pad);
     }
@@ -930,6 +931,7 @@ fn reread_middle(ctx: &mut Ctx, eng: &mut Engine, native: &RgbImage, page: &RgbI
             groups.entry(k).or_default().push(v);
         }
     }
+    #[cfg(feature = "debug-trace")]
     for v in &votes {
         trace!("vote {:?} conf {:.3} min {:.3}", v.text, v.conf, v.min_conf);
     }
