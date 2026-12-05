@@ -64,22 +64,39 @@ describe("enrollmentStartUrl", () => {
 
     it("resolves a relative base URL against the page", () => {
         expect(
-            enrollmentStartUrl({clientBaseUrl: "/tenant/a/event/b/login"}, "https://p.example.com/x")
+            enrollmentStartUrl(
+                {clientBaseUrl: "/tenant/a/event/b/login"},
+                "https://p.example.com/x"
+            )
         ).toBe("https://p.example.com/tenant/a/event/b/enroll")
     })
 
     it("gives no link without an event login base URL", () => {
-        for (const clientBaseUrl of [undefined, "", "https://portal.example.com/", "javascript:alert(1)//tenant/a/event/b/login"]) {
+        for (const clientBaseUrl of [
+            undefined,
+            "",
+            "https://portal.example.com/",
+            "javascript:alert(1)//tenant/a/event/b/login",
+        ]) {
             expect(enrollmentStartUrl({clientBaseUrl}, "https://kc.example.com/x")).toBeNull()
         }
     })
 
     it("carries nothing of this session", () => {
         const start = enrollmentStartUrl(
-            {clientBaseUrl: base, scanovate: {caseId: "case-123", token: "tok"}} as {clientBaseUrl: string},
+            {clientBaseUrl: base, scanovate: {caseId: "case-123", token: "tok"}} as {
+                clientBaseUrl: string
+            },
             "https://kc.example.com/x"
         )!
-        for (const secret of ["execution", "tab_id", "session_code", "token", "client_data", "case"]) {
+        for (const secret of [
+            "execution",
+            "tab_id",
+            "session_code",
+            "token",
+            "client_data",
+            "case",
+        ]) {
             expect(start).not.toContain(secret)
         }
     })
@@ -93,7 +110,8 @@ describe("showsCenterStageTip", () => {
     it("never shows on other devices or at other steps", () => {
         for (const stage of Object.values(CaptureStage)) {
             expect(showsCenterStageTip(stage, false, false)).toBe(false)
-            if (stage !== CaptureStage.Face) expect(showsCenterStageTip(stage, true, false)).toBe(false)
+            if (stage !== CaptureStage.Face)
+                expect(showsCenterStageTip(stage, true, false)).toBe(false)
         }
     })
 })
