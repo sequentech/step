@@ -1734,10 +1734,17 @@ pub async fn edit_user(
         let ids = Uuid::parse_str(&input.tenant_id)
             .ok()
             .zip(Uuid::parse_str(election_event_id).ok());
+        let caller = SigningCaller::from_claims(&claims);
+        if ids.is_none() && caller.limited_to_posts() {
+            return Err(EditUserError::from((
+                Status::Forbidden,
+                "This voter belongs to a Post you can't access.".to_string(),
+            )));
+        }
         if let Some((tenant, event)) = ids {
             check_voter_reach(
                 &hasura_transaction,
-                &SigningCaller::from_claims(&claims),
+                &caller,
                 tenant,
                 event,
                 &input.user_id,

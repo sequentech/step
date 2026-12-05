@@ -117,7 +117,7 @@ async fn lock(tx: &Transaction<'_>, tenant: Uuid, event: Uuid) -> Result<()> {
 
 /// Refuses a caller whose permission labels reach none of the Posts of the
 /// voter's area ([`SigningCaller::reaches_voter`]), whether or not the
-/// action needs signatures.
+/// action needs signatures. Unknown (no area, no Post) is refused too.
 pub async fn check_voter_reach(
     tx: &Transaction<'_>,
     caller: &SigningCaller,
@@ -128,16 +128,23 @@ pub async fn check_voter_reach(
     if !caller.limited_to_posts() {
         return Ok(());
     }
-    for area in voter_areas(tenant, event, voter).await? {
-        // An area that is not an id is in no Post.
+    // A labelled caller is refused whatever is unknown about the voter: no
+    // area, an area that is not an id, or an area in no Post.
+    let refuse =
+        || SigningError::Forbidden("This voter belongs to a Post you can't access.".into());
+    let areas = voter_areas(tenant, event, voter).await?;
+    if areas.is_empty() {
+        return Err(refuse());
+    }
+    for area in areas {
         let Ok(area) = Uuid::parse_str(&area) else {
-            continue;
+            return Err(refuse());
         };
         let posts = posts_of_area(tx, tenant, event, area).await?;
-        if !caller.reaches_voter(posts.iter().map(|post| post.permission_label.as_deref())) {
-            return Err(SigningError::Forbidden(
-                "This voter belongs to a Post you can't access.".into(),
-            ));
+        if posts.is_empty()
+            || !caller.reaches_voter(posts.iter().map(|post| post.permission_label.as_deref()))
+        {
+            return Err(refuse());
         }
     }
     Ok(())
