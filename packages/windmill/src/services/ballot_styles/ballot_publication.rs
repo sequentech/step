@@ -32,6 +32,7 @@ use sequent_core::ballot::{
 use sequent_core::serialization::deserialize_with_path::*;
 use sequent_core::services::connection;
 use sequent_core::services::date::ISO8601;
+use sequent_core::types::ceremonies::CeremoniesPolicy;
 use sequent_core::types::ceremonies::CountingAlgType;
 use sequent_core::types::ceremonies::KeysCeremonyExecutionStatus;
 use sequent_core::types::hasura::core::{BallotPublication, KeysCeremony, TasksExecution};
@@ -491,7 +492,110 @@ fn validate_started_elections_publication(
     for publication in previous_publications {
         previous_styles.extend(parse_ballot_styles(publication)?);
     }
-    validate_ballot_style_decoding(&previous_styles, &parse_ballot_styles(current_publication)?)
+    let current_styles = parse_ballot_styles(current_publication)?;
+    validate_started_election_keys(&previous_styles, &current_styles)?;
+    validate_ballot_style_decoding(&previous_styles, &current_styles)
+}
+
+/// Whether `current` may replace the key `previous` that voting started
+/// under. A demo key (or none) puts the portal in demo mode, where no votes
+/// are cast, so it may be replaced. A real key must stay: same public key
+/// and, where both name one, the same keys ceremony.
+fn keeps_started_election_key(
+    previous: Option<&PublicKeyConfig>,
+    current: Option<&PublicKeyConfig>,
+) -> bool {
+    match (previous, current) {
+        (None, _) => true,
+        (Some(previous), _) if previous.is_demo => true,
+        (Some(previous), Some(current)) => {
+            previous.public_key == current.public_key
+                && match (&previous.keys_ceremony_id, &current.keys_ceremony_id) {
+                    (Some(previous_id), Some(current_id)) => previous_id == current_id,
+                    _ => true,
+                }
+        }
+        _ => false,
+    }
+}
+
+/// Ballots already cast in a started election are encrypted to the real key
+/// of the publication voting started under (`previous`, the latest published
+/// styles of each started election). A new publication must keep that key:
+/// otherwise the ballot box mixes two keys and the tally can't decrypt it.
+/// Replacing a demo key with the ceremony key is allowed.
+fn validate_started_election_keys(previous: &[BallotStyle], current: &[BallotStyle]) -> Result<()> {
+    let mut started_keys: BTreeMap<&str, Option<&PublicKeyConfig>> = BTreeMap::new();
+    for style in previous {
+        started_keys
+            .entry(style.election_id.as_str())
+            .or_insert(style.public_key.as_ref());
+    }
+    let mut changed = BTreeSet::new();
+    for style in current {
+        if let Some(started_key) = started_keys.get(style.election_id.as_str()) {
+            if !keeps_started_election_key(*started_key, style.public_key.as_ref()) {
+                changed.insert(style.election_id.as_str());
+            }
+        }
+    }
+    if changed.is_empty() {
+        Ok(())
+    } else {
+        Err(BallotPublicationValidationError::new(
+            changed
+                .into_iter()
+                .map(|election_id| {
+                    format!(
+                        "Election {election_id} has already started voting with a different public key; publish to a new election instead of changing its key"
+                    )
+                })
+                .collect(),
+        )
+        .into())
+    }
+}
+
+/// Generation-time guard: refuses a draft that would change the public key
+/// of an election whose voting has started. Publishing checks it again.
+pub(super) async fn validate_generated_started_election_keys(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    ballot_publication: &BallotPublication,
+) -> Result<()> {
+    // Generation never required election ids; publishing still does.
+    if ballot_publication
+        .election_ids
+        .as_ref()
+        .map_or(true, |ids| ids.is_empty())
+    {
+        return Ok(());
+    }
+    let previous_publications = started_elections_published_styles(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        ballot_publication,
+    )
+    .await?;
+    if previous_publications.is_empty() {
+        return Ok(());
+    }
+    let current = get_publication_json(
+        hasura_transaction,
+        tenant_id.to_owned(),
+        election_event_id.to_owned(),
+        ballot_publication.id.clone(),
+        None,
+        None,
+    )
+    .await?;
+    let mut previous_styles = Vec::new();
+    for publication in &previous_publications {
+        previous_styles.extend(parse_ballot_styles(publication)?);
+    }
+    validate_started_election_keys(&previous_styles, &parse_ballot_styles(&current)?)
 }
 
 /// Publishing a native key requires completed custody, even through the API.
@@ -575,6 +679,36 @@ fn validate_election_ceremony_binding(
     Ok(())
 }
 
+/// On an event whose ceremonies policy is explicitly manual, every election
+/// runs its own keys ceremony, so a demo key on an election without one is a
+/// publication that skipped custody. Events without a manual policy (demo
+/// events, automated ceremonies) keep publishing demo keys as before.
+fn validate_manual_ceremony_demo_key(
+    policy: Option<&CeremoniesPolicy>,
+    election_label: &str,
+    key: Option<&PublicKeyConfig>,
+    ceremony_id: Option<&str>,
+) -> Result<()> {
+    if policy == Some(&CeremoniesPolicy::MANUAL_CEREMONIES)
+        && ceremony_id.is_none()
+        && key.is_some_and(|key| key.is_demo)
+    {
+        return Err(BallotPublicationValidationError::new(vec![format!(
+            "Election {election_label} has no keys ceremony; run its keys ceremony before publishing"
+        )])
+        .into());
+    }
+    Ok(())
+}
+
+/// The event's ceremonies policy as set in its presentation; `None` if unset.
+fn event_ceremonies_policy(presentation: Option<&Value>) -> Option<CeremoniesPolicy> {
+    presentation
+        .and_then(|presentation| presentation.get("ceremonies_policy"))
+        .and_then(Value::as_str)
+        .and_then(|policy| policy.parse().ok())
+}
+
 async fn validate_published_ballot_styles(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
@@ -601,12 +735,22 @@ async fn validate_published_ballot_styles(
     let elections =
         crate::postgres::election::get_elections(hasura_transaction, tenant_id, election_event_id)
             .await?;
+    let election_event =
+        get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
+    let ceremonies_policy = event_ceremonies_policy(election_event.presentation.as_ref());
     let styles = parse_ballot_styles(&current)?;
     for style in &styles {
         let election = elections
             .iter()
             .find(|election| election.id == style.election_id)
             .context("Published ballot election no longer exists")?;
+        // The loaded election row carries no name, so the id identifies it.
+        validate_manual_ceremony_demo_key(
+            ceremonies_policy.as_ref(),
+            &election.id,
+            style.public_key.as_ref(),
+            election.keys_ceremony_id.as_deref(),
+        )?;
         validate_election_ceremony_binding(
             style.public_key.as_ref(),
             election.keys_ceremony_id.as_deref(),
@@ -1164,6 +1308,54 @@ mod tests {
     }
 
     #[test]
+    fn manual_policy_refuses_a_demo_key_for_an_election_without_a_ceremony() {
+        let demo = PublicKeyConfig {
+            public_key: "demo".into(),
+            is_demo: true,
+            keys_ceremony_id: None,
+            configuration_id: None,
+        };
+        let manual = CeremoniesPolicy::MANUAL_CEREMONIES;
+        let automated = CeremoniesPolicy::AUTOMATED_CEREMONIES;
+        let error = validate_manual_ceremony_demo_key(Some(&manual), "Senate", Some(&demo), None)
+            .unwrap_err();
+        assert!(error.to_string().contains(
+            "Election Senate has no keys ceremony; run its keys ceremony before publishing"
+        ));
+        assert!(
+            validate_manual_ceremony_demo_key(Some(&automated), "Senate", Some(&demo), None)
+                .is_ok()
+        );
+        assert!(validate_manual_ceremony_demo_key(None, "Senate", Some(&demo), None).is_ok());
+        assert!(validate_manual_ceremony_demo_key(
+            Some(&manual),
+            "Senate",
+            Some(&demo),
+            Some("ceremony")
+        )
+        .is_ok());
+        let native = PublicKeyConfig {
+            is_demo: false,
+            keys_ceremony_id: Some("ceremony".into()),
+            ..demo
+        };
+        assert!(validate_manual_ceremony_demo_key(
+            Some(&manual),
+            "Senate",
+            Some(&native),
+            Some("ceremony")
+        )
+        .is_ok());
+        assert_eq!(
+            event_ceremonies_policy(Some(
+                &serde_json::json!({"ceremonies_policy": "manual-ceremonies"})
+            )),
+            Some(CeremoniesPolicy::MANUAL_CEREMONIES)
+        );
+        assert_eq!(event_ceremonies_policy(Some(&serde_json::json!({}))), None);
+    }
+
+    #[test]
     fn stale_demo_publication_cannot_bypass_an_assigned_keys_ceremony() {
         let demo = PublicKeyConfig {
             public_key: "demo".into(),
@@ -1540,6 +1732,90 @@ mod tests {
         )]);
 
         assert!(validate_started_elections_publication(&[], &current).is_ok());
+    }
+
+    fn keyed_style(election_id: &str, key: &str, is_demo: bool, ceremony: Option<&str>) -> Value {
+        let mut style = area_style("area-1", vec![published_mayor_contest()]);
+        style["election_id"] = json!(election_id);
+        style["public_key"] = json!({
+            "public_key": key,
+            "is_demo": is_demo,
+            "keys_ceremony_id": ceremony,
+        });
+        style
+    }
+
+    const KEY_CHANGE: &str = "Election election-1 has already started voting with a different public key; publish to a new election instead of changing its key";
+
+    #[test]
+    fn started_election_keeping_its_key_is_allowed() {
+        let previous = json!([keyed_style("election-1", "key-a", false, Some("c-1"))]);
+        let current = json!([keyed_style("election-1", "key-a", false, Some("c-1"))]);
+
+        assert!(validate_started_elections_publication(&[previous], &current).is_ok());
+    }
+
+    #[test]
+    fn started_election_changing_its_real_key_is_refused() {
+        let previous = json!([keyed_style("election-1", "key-a", false, Some("c-1"))]);
+        let current = json!([keyed_style("election-1", "key-b", false, Some("c-1"))]);
+
+        assert_eq!(
+            validation_reasons(previous, current),
+            vec![KEY_CHANGE.to_string()]
+        );
+    }
+
+    #[test]
+    fn started_election_changing_its_ceremony_is_refused() {
+        let previous = json!([keyed_style("election-1", "key-a", false, Some("c-1"))]);
+        let current = json!([keyed_style("election-1", "key-a", false, Some("c-2"))]);
+
+        assert_eq!(
+            validation_reasons(previous, current),
+            vec![KEY_CHANGE.to_string()]
+        );
+    }
+
+    #[test]
+    fn other_started_election_does_not_block_a_not_started_elections_key_change() {
+        // election-2 (Y) started; election-1 (X) has not, so only Y is checked.
+        let previous = json!([keyed_style("election-2", "key-a", false, Some("c-2"))]);
+        let current = json!([
+            keyed_style("election-2", "key-a", false, Some("c-2")),
+            keyed_style("election-1", "key-b", false, Some("c-1")),
+        ]);
+
+        assert!(validate_started_elections_publication(&[previous], &current).is_ok());
+        assert!(validate_started_elections_publication(&[], &current).is_ok());
+    }
+
+    #[test]
+    fn started_election_moving_from_demo_to_ceremony_key_is_allowed() {
+        // A demo key keeps the portal in demo mode, which casts no votes.
+        let previous = json!([keyed_style("election-1", "demo-key", true, None)]);
+        let current = json!([keyed_style("election-1", "joint-key", false, Some("c-1"))]);
+
+        assert!(validate_started_elections_publication(&[previous], &current).is_ok());
+    }
+
+    #[test]
+    fn started_election_moving_from_demo_to_another_demo_key_is_allowed() {
+        let previous = json!([keyed_style("election-1", "demo-key", true, None)]);
+        let current = json!([keyed_style("election-1", "demo-key-2", true, None)]);
+
+        assert!(validate_started_elections_publication(&[previous], &current).is_ok());
+    }
+
+    #[test]
+    fn started_election_moving_from_ceremony_to_demo_key_is_refused() {
+        let previous = json!([keyed_style("election-1", "joint-key", false, Some("c-1"))]);
+        let current = json!([keyed_style("election-1", "demo-key", true, None)]);
+
+        assert_eq!(
+            validation_reasons(previous, current),
+            vec![KEY_CHANGE.to_string()]
+        );
     }
 
     #[test]

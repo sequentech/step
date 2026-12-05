@@ -168,8 +168,15 @@ public class IdentityVerificationResource implements RealmResourceProvider {
       JsonNode bodyToken = json.at("/onprem_params/token");
       token = bodyToken.isTextual() ? bodyToken.asText() : null;
     }
-    return switch (sessionsFactory.apply(service.get(), session).record(token, secret, json)) {
-      case RECORDED, IGNORED -> json(Response.Status.OK);
+    OnPremSessions sessions = sessionsFactory.apply(service.get(), session);
+    return switch (sessions.record(token, secret, json)) {
+      case RECORDED -> {
+        if (service.get() == OnPremService.OCR) {
+          startEarlyRead(sessions, token);
+        }
+        yield json(Response.Status.OK);
+      }
+      case IGNORED -> json(Response.Status.OK);
       case UNAUTHORIZED -> {
         log.warnv("callback: rejected an unauthorized {0} callback", service.get().path());
         yield json(Response.Status.UNAUTHORIZED);
@@ -179,6 +186,24 @@ public class IdentityVerificationResource implements RealmResourceProvider {
         yield json(Response.Status.BAD_REQUEST);
       }
     };
+  }
+
+  /**
+   * Starts the viz-ocr read of the document an OCR result just brought, if its capture page asked
+   * for it on this node, so the voter doesn't wait for it at the end. Never fails the callback.
+   */
+  private static void startEarlyRead(OnPremSessions sessions, String token) {
+    try {
+      sessions
+          .awaitResult(token, 0)
+          .filter(OnPremSessions.SessionResult::passed)
+          .ifPresent(
+              result ->
+                  EarlyVizReads.SHARED.start(
+                      token, result.document().orElseThrow(), result.reading().orElseThrow()));
+    } catch (RuntimeException e) {
+      log.warnv("callback: early viz-ocr read not started: {0}", e.getClass().getSimpleName());
+    }
   }
 
   /**
