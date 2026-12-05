@@ -567,6 +567,14 @@ fn biometric_patch(input: &PresetInput) -> RealmPatch {
                 "process": "ocr",
                 "type": "text",
             },
+            // The printed middle name, read by viz-ocr: the passport's
+            // machine readable zone has none.
+            {
+                "UserAttribute": "middleName",
+                "attributePath": "/middle_name",
+                "process": "viz",
+                "type": "text",
+            },
             {
                 "UserAttribute": "sequent.read-only.id-card-number",
                 "attributePath": "/document_number",

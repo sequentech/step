@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 import {describe, expect, it} from "vitest"
-import {enrollmentStartUrl, isIPad, showsIPadNotice} from "./device"
+import {enrollmentStartUrl, isIPad, showsCenterStageTip} from "./device"
 import {CaptureStage} from "./types"
 
 const IPAD_UA =
@@ -29,67 +29,71 @@ describe("isIPad", () => {
 })
 
 describe("enrollmentStartUrl", () => {
-    const kcContext = {
-        realm: {name: "tenant-1-event-2"},
-        client: {clientId: "voting-portal"},
-        url: {
-            loginAction:
-                "https://login.example.com/realms/tenant-1-event-2/login-actions/authenticate?session_code=abc&execution=def&client_id=voting-portal&tab_id=ghi&client_data=jkl",
-        },
-        clientBaseUrl: "https://voting.example.com/tenant/1/event/2/login",
-    }
+    const base = "https://portal.example.com/tenant/t-1/event/e-2/login"
 
-    it("is the public registration start of the same realm and client", () => {
-        const start = new URL(enrollmentStartUrl(kcContext, "https://login.example.com/x"))
-        expect(start.origin).toBe("https://login.example.com")
-        expect(start.pathname).toBe(
-            "/realms/tenant-1-event-2/protocol/openid-connect/registrations"
+    it("is the portal's enrollment link, as the invitation sends it", () => {
+        expect(enrollmentStartUrl({clientBaseUrl: base}, "https://kc.example.com/x")).toBe(
+            "https://portal.example.com/tenant/t-1/event/e-2/enroll"
         )
-        expect(start.searchParams.get("client_id")).toBe("voting-portal")
-        expect(start.searchParams.get("redirect_uri")).toBe(kcContext.clientBaseUrl)
+    })
+
+    it("never hands Keycloak a redirect_uri of its own", () => {
+        const start = enrollmentStartUrl({clientBaseUrl: base}, "https://kc.example.com/x")!
+        expect(start).not.toContain("redirect_uri")
+        expect(start).not.toContain("/realms/")
+        expect(start).not.toContain("/protocol/openid-connect/")
+    })
+
+    it("drops the base URL's query and a trailing slash", () => {
+        expect(
+            enrollmentStartUrl(
+                {clientBaseUrl: "https://kiosk.example.com/tenant/a/event/b/login/?kiosk"},
+                "https://kc.example.com/x"
+            )
+        ).toBe("https://kiosk.example.com/tenant/a/event/b/enroll")
+    })
+
+    it("keeps a path the portal is served under", () => {
+        expect(
+            enrollmentStartUrl(
+                {clientBaseUrl: "https://example.com/vote/tenant/a/event/b/login"},
+                "https://kc.example.com/x"
+            )
+        ).toBe("https://example.com/vote/tenant/a/event/b/enroll")
+    })
+
+    it("resolves a relative base URL against the page", () => {
+        expect(
+            enrollmentStartUrl({clientBaseUrl: "/tenant/a/event/b/login"}, "https://p.example.com/x")
+        ).toBe("https://p.example.com/tenant/a/event/b/enroll")
+    })
+
+    it("gives no link without an event login base URL", () => {
+        for (const clientBaseUrl of [undefined, "", "https://portal.example.com/", "javascript:alert(1)//tenant/a/event/b/login"]) {
+            expect(enrollmentStartUrl({clientBaseUrl}, "https://kc.example.com/x")).toBeNull()
+        }
     })
 
     it("carries nothing of this session", () => {
         const start = enrollmentStartUrl(
-            {...kcContext, scanovate: {caseId: "case-123", token: "tok"}} as typeof kcContext,
-            "https://login.example.com/x"
-        )
-        for (const secret of [
-            "execution",
-            "tab_id",
-            "session_code",
-            "token",
-            "client_data",
-            "case",
-        ]) {
+            {clientBaseUrl: base, scanovate: {caseId: "case-123", token: "tok"}} as {clientBaseUrl: string},
+            "https://kc.example.com/x"
+        )!
+        for (const secret of ["execution", "tab_id", "session_code", "token", "client_data", "case"]) {
             expect(start).not.toContain(secret)
         }
     })
-
-    it("keeps the path Keycloak is served under", () => {
-        const start = enrollmentStartUrl(
-            {
-                ...kcContext,
-                clientBaseUrl: undefined,
-                url: {loginAction: "/auth/realms/r/login-actions/authenticate?execution=x"},
-            },
-            "https://kc.example.com/auth/realms/r/login-actions/authenticate"
-        )
-        expect(start).toBe(
-            "https://kc.example.com/auth/realms/tenant-1-event-2/protocol/openid-connect/registrations?client_id=voting-portal&response_type=code&scope=openid"
-        )
-    })
 })
 
-describe("showsIPadNotice", () => {
-    it("shows only at the face check on an iPad, until the voter goes on", () => {
-        expect(showsIPadNotice(CaptureStage.Face, true, false)).toBe(true)
-        expect(showsIPadNotice(CaptureStage.Face, true, true)).toBe(false)
+describe("showsCenterStageTip", () => {
+    it("shows only at the face check on an iPad, until the voter closes it", () => {
+        expect(showsCenterStageTip(CaptureStage.Face, true, false)).toBe(true)
+        expect(showsCenterStageTip(CaptureStage.Face, true, true)).toBe(false)
     })
     it("never shows on other devices or at other steps", () => {
         for (const stage of Object.values(CaptureStage)) {
-            expect(showsIPadNotice(stage, false, false)).toBe(false)
-            if (stage !== CaptureStage.Face) expect(showsIPadNotice(stage, true, false)).toBe(false)
+            expect(showsCenterStageTip(stage, false, false)).toBe(false)
+            if (stage !== CaptureStage.Face) expect(showsCenterStageTip(stage, true, false)).toBe(false)
         }
     })
 })

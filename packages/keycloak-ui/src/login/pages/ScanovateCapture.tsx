@@ -54,7 +54,7 @@ import type {ScanovatePageProps} from "../scanovate/pageProps"
 import {HoldingCamera} from "../scanovate/HoldingCamera"
 import {keepLaidOut} from "../scanovate/layout"
 import {AttemptsLeft, CameraSwitch} from "../scanovate/parts"
-import {enrollmentStartUrl, isIPad, showsIPadNotice} from "../scanovate/device"
+import {enrollmentStartUrl, isIPad, showsCenterStageTip} from "../scanovate/device"
 import {IPadHint} from "../scanovate/IPadHint"
 import {EnrollmentStep, documentName, enrollmentFrame, textFor, type Text} from "../scanovate/text"
 import {CaptureProblem, CaptureStage, ScanovateMessageKind} from "../scanovate/types"
@@ -131,10 +131,11 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
     const [camera, setCamera] = useState<CameraUsed | null>(null)
     const frameRef = useRef<HTMLIFrameElement | null>(null)
     const cameras = useCameraCount(state.stage === CaptureStage.Document, frameRef)
-    // The face check fails on iPads (their front camera), whatever the voter
-    // does: the page says so before it starts, by the device alone.
+    // iPads are supported. Their front camera may be reframed by Center Stage,
+    // which a page cannot turn off: the face check carries a tip, by the
+    // device alone, that the voter can close (sequentech/meta#15697).
     const onIPad = useMemo(() => isIPad(), [])
-    const [ipadAcknowledged, setIpadAcknowledged] = useState(false)
+    const [tipDismissed, setTipDismissed] = useState(false)
 
     // Keycloak has the results from Scanovate already: the form only moves the flow on.
     useEffect(() => {
@@ -258,35 +259,6 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
         )
     }
 
-    // Before the face check opens the camera: on an iPad, the way to a phone.
-    if (showsIPadNotice(state.stage, onIPad, ipadAcknowledged)) {
-        const title = text("scanovateIPadTitle")
-        const tryHere = text("scanovateIPadTryHere")
-        return (
-            <Template
-                {...card}
-                displayMessage={false}
-                symbol={<CameraOffIcon />}
-                symbolTone={SymbolTone.Warning}
-                headerNode={title.text}
-                titleLang={title.lang}
-            >
-                <IPadHint text={text} startUrl={enrollmentStartUrl(kcContext)} />
-                <Box className="auth-actions">
-                    <Button
-                        type="button"
-                        variant="outlined"
-                        fullWidth
-                        onClick={() => setIpadAcknowledged(true)}
-                        lang={tryHere.lang}
-                    >
-                        {tryHere.text}
-                    </Button>
-                </Box>
-            </Template>
-        )
-    }
-
     const frame = FRAMES[state.stage as FrameStage]
     const service = state.stage === CaptureStage.Document ? scanovate.ocr : scanovate.liveness
     const message = state.stage === CaptureStage.Document ? kcContext.message : undefined
@@ -339,6 +311,10 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                         setFacing(chosen)
                     }}
                 />
+            )}
+            {/* On an iPad, a tip under the face check; it can be closed. */}
+            {showsCenterStageTip(state.stage, onIPad, tipDismissed) && (
+                <CenterStageTip text={text} onClose={() => setTipDismissed(true)} />
             )}
             {/* Under the document scan, clear of its text. The face check's page
                 takes the whole window, with nothing of ours over its text. */}
@@ -398,6 +374,20 @@ function useCameraCount(watching: boolean, frame: RefObject<HTMLIFrameElement | 
  * way out of a step is its close button, which leads to the card that offers
  * to try again, start over or go back.
  */
+/** The non-blocking Center Stage tip shown under the face check on an iPad. */
+function CenterStageTip({text, onClose}: {text: Text; onClose: () => void}) {
+    const tip = text("scanovateIPadTip")
+    const close = text("scanovateIPadTipClose")
+    return (
+        <div className="scanovate-window-note" role="note" data-testid="center-stage-tip">
+            <p lang={tip.lang}>{tip.text}</p>
+            <Button type="button" variant="text" size="small" onClick={onClose} lang={close.lang}>
+                {close.text}
+            </Button>
+        </div>
+    )
+}
+
 function CaptureWindow(
     props: Pick<
         ScanovatePageProps<"scanovate-capture.ftl">,
