@@ -119,6 +119,13 @@ class Distort:
     margin: float = 0.12
     scale: float = 1.0  # final resize (0.5 at 12 px/mm gives a ~6 px/mm low-res photo)
     frame: tuple[int, int] | None = None  # final resize to fit a camera frame, e.g. (1280, 720)
+    # Full-resolution camera frame (w, h): the page is rendered at the native scale that makes
+    # it span `fill` of the frame width (landscape page), then placed
+    # in a frame of exactly this size. Blur/noise are in frame pixels (scale with resolution).
+    canvas: tuple[int, int] | None = None
+    fill: float = 0.6
+    offset: tuple[float, float] = (0.5, 0.5)  # page centre in the frame (fractions)
+    sharpen: float = 0.0  # phone ISP unsharp-mask amount (halos)
     seed: int = 0
 
 
@@ -325,6 +332,18 @@ def distort(page: np.ndarray, dist: Distort) -> np.ndarray:
         out = (out * (1 - g) + 255 * g).astype(np.uint8)
     if dist.scale != 1.0:
         out = cv2.resize(out, None, fx=dist.scale, fy=dist.scale, interpolation=cv2.INTER_AREA)
+    if dist.canvas:
+        fw, fh = dist.canvas
+        frame = np.full((fh, fw, 3), (95, 105, 120), np.uint8)
+        frame = cv2.add(frame, rnd.integers(0, 25, (fh, fw, 1), dtype=np.uint8).repeat(3, 2))
+        oh, ow = out.shape[:2]
+        x0 = int(dist.offset[0] * fw - ow / 2)
+        y0 = int(dist.offset[1] * fh - oh / 2)
+        sx0, sy0 = max(0, -x0), max(0, -y0)
+        dx0, dy0 = max(0, x0), max(0, y0)
+        cw3, ch3 = min(ow - sx0, fw - dx0), min(oh - sy0, fh - dy0)
+        frame[dy0:dy0 + ch3, dx0:dx0 + cw3] = out[sy0:sy0 + ch3, sx0:sx0 + cw3]
+        out = frame
     if dist.frame:
         fw, fh = dist.frame
         k = min(fw / out.shape[1], fh / out.shape[0])
@@ -334,6 +353,9 @@ def distort(page: np.ndarray, dist: Distort) -> np.ndarray:
         out = cv2.GaussianBlur(out, (0, 0), dist.blur_sigma)
     if dist.noise:
         out = np.clip(out + rnd.normal(0, dist.noise, out.shape), 0, 255).astype(np.uint8)
+    if dist.sharpen:
+        soft = cv2.GaussianBlur(out, (0, 0), 2.0)
+        out = cv2.addWeighted(out, 1 + dist.sharpen, soft, -dist.sharpen, 0)
     return out
 
 
@@ -351,6 +373,8 @@ def make(person: Person | None = None, dist: Distort | None = None,
     """Return (encoded image bytes, truth). layout: "page" (default) or "compact"."""
     person = person or Person()
     dist = dist or Distort()
+    if dist.canvas:  # native scale: the page spans `fill` of the frame width
+        px_per_mm = dist.fill * dist.canvas[0] / PAGE_W_MM
     if layout == "compact":
         page, truth = render_compact(person, seed=dist.seed)
     else:
@@ -364,6 +388,24 @@ BASE_KINDS = ["clean", "rot", "blur", "persp", "glare", "combo"]
 HARD_KINDS = ["lowres", "heavy", "flip", "strongglare"]
 # Multi-device-like degradations (phones, tablets, laptop webcam).
 DEVICE_KINDS = ["720p", "jpeg", "webcam", "tablet", "phoneglare"]
+# Full-resolution frames from the capture devices (passport fills 40-80% of the width).
+HIRES_FRAMES = {"tab1936": (1936, 2592), "tab2160": (2160, 3264), "cam3264": (3264, 2160),
+                "cam3840": (3840, 2160), "ip2160": (2160, 3840), "cam2032": (2032, 1524)}
+HIRES_KINDS = list(HIRES_FRAMES)
+
+
+def hires(kind: str, fill: float, seed: int = 0, rnd: random.Random | None = None) -> Distort:
+    """A full-resolution device frame: sensor noise, autofocus softness and blur that scale with
+    the resolution, phone sharpening, mild tilt, JPEG."""
+    rnd = rnd or random.Random(seed)
+    w, h = HIRES_FRAMES[kind]
+    k = max(w, h) / 1280.0  # blur in frame pixels grows with resolution
+    return Distort(canvas=(w, h), fill=fill, margin=0.02, seed=seed,
+                   offset=(rnd.uniform(0.45, 0.55), rnd.uniform(0.4, 0.6)),
+                   rotation_deg=rnd.uniform(-6, 6), perspective=rnd.uniform(0.0, 0.03),
+                   blur_sigma=rnd.uniform(0.7, 1.3) * k, noise=rnd.uniform(5, 9),
+                   sharpen=rnd.uniform(0.0, 0.8) if kind.startswith(("ip", "tab")) else 0.0,
+                   jpeg_quality=rnd.choice([85, 90, 92]))
 
 
 def variants(n: int = 30, seed: int = 1, kinds: list[str] | None = None
@@ -401,6 +443,8 @@ def variants(n: int = 30, seed: int = 1, kinds: list[str] | None = None
             d.jpeg_quality = 70
         if kind == "flip":
             d.rotation_deg = 180 + rnd.uniform(-8, 8)
+        if kind in HIRES_FRAMES:
+            d = hires(kind, rnd.uniform(0.4, 0.8), seed=i, rnd=rnd)
         if kind == "720p":  # page fills most of a 1280x720 frame
             d.frame = (1280, 720)
             d.margin = 0.05

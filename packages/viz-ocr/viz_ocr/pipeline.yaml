@@ -13,18 +13,20 @@ stages:
     params: {work_width: 1000, blur_min: 60.0, glare_v_min: 252, glare_s_max: 20, glare_max_share: 0.04}
   - id: mrz_locate
     class: MrzLocate
-    params: {work_width: 1000, min_aspect: 10.0, min_width_frac: 0.3, pair_width_tol: 0.15}
+    params: {work_width: 1000, min_aspect: 10.0, min_width_frac: 0.3, pair_width_tol: 0.25,
+             pair_dx_tol: 0.15, retry_work_widths: [1600, 700]}
   - id: rectify
     class: Rectify
     # mrz_left_mm / mrz_bottom_mm: MRZ ink offset from the page's left / bottom edge.
     params: {mrz_left_mm: 6.6, mrz_bottom_mm: 5.6, min_px_per_mm: 8.0, max_px_per_mm: 20.0,
-             use_page_edges: true, page_iou_min: 0.80, pad_mm: 2.0}
+             use_page_edges: true, page_iou_min: 0.80, pad_mm: 2.0,
+             page_search: external}
   - id: ocr
     class: Ocr
     params: {min_conf: 0.3}
   - id: mrz_read
     class: MrzRead
-    params: {pad_mm: 1.5, target_line_px: 48, variants: [raw, clahe]}
+    params: {pad_mm: 1.5, target_line_px: 48, variants: [raw, clahe, sharp]}
   - id: anchor
     class: Anchor
     params: {min_score: 60, column_tol_mm: 5.0, max_gap_mm: 12.0}

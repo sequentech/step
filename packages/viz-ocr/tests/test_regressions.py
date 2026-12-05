@@ -106,3 +106,76 @@ def test_single_degradation_never_wrong_tier_a(kind, kw):
     if r["tier"] == "A":
         assert mid["folded"] == truth["middle_name_folded"]
     assert all(r["mrz"]["check_digits_ok"].values()), (kind, r["reasons"])
+
+
+# --- round 2: high-resolution device frames (soft focus), MRZ line 1, locate, rectify ---
+
+def test_line1_noise_penalises_digits():
+    l1, _ = _lines()
+    assert mrz.line1_noise(l1) == 0
+    with_digits = l1[:7] + "0" + l1[8:]
+    assert mrz.line1_noise(with_digits) == 1
+    assert mrz.line1_noise(l1[:2] + "PH1" + l1[5:]) == 1  # issuing state too
+
+
+def test_line1_dropped_letters_lose_to_full_read():
+    from viz_ocr.stages.mrz_read import _dropped
+
+    full = "P<PHLDELA<CRUZK<JUAN" + "<" * 24  # surname separator misread, nothing lost
+    lost = "P<PHLDELA<CRK<JAN" + "<" * 27  # letters dropped: the filler starts early
+    assert mrz.line1_noise(full) == mrz.line1_noise(lost) == 0  # filler noise cannot tell
+    assert _dropped(lost, [full, lost]) == 3 and _dropped(full, [full, lost]) == 0
+
+
+def test_merge_collinear_joins_split_mrz_line():
+    import numpy as np
+
+    from viz_ocr.stages.mrz_locate import merge_collinear
+
+    def rect(x0, y0, x1, y1):
+        return np.array([[[x0, y0]], [[x1, y0]], [[x1, y1]], [[x0, y1]]], np.int32)
+
+    line1 = [rect(100, 100, 400, 112), rect(420, 100, 800, 112)]  # split by a gap
+    line2 = [rect(100, 130, 800, 142)]
+    out = merge_collinear(line1 + line2, min_w=20)
+    assert len(out) == 2  # the two fragments joined; line 2 kept apart
+
+
+def _hires_case(i, seed=11):
+    """A soft high-resolution device frame (same generator as the synthetic hi-res eval)."""
+    import random
+
+    name, p, d = synth.variants(i + 1, seed=seed, kinds=synth.HIRES_KINDS)[i]
+    d.fill = random.Random(d.seed * 7 + 1).uniform(0.8, 0.92)
+    if d.canvas[0] > d.canvas[1]:
+        d.fill = min(d.fill, 0.72)
+    d.blur_sigma *= 1.5
+    return name, p, d
+
+
+# Cases where the detector merged both MRZ lines into one box before round 2 (0/4 checks).
+@pytest.mark.parametrize("i", [12, 17, 29])
+def test_soft_hires_mrz_lines_split(i):
+    name, p, d = _hires_case(i)
+    img, truth = synth.make(p, d)
+    r = viz_ocr.run(img, debug=False)
+    assert all(r["mrz"]["check_digits_ok"].values()), (name, r["reasons"])
+    t = mrz.parse_td3(*truth["mrz"])
+    for k in ("surname", "given_names", "document_number", "date_of_birth"):
+        assert r["mrz"][k] == t[k], (name, k)
+
+
+def test_hires_page_edges_found_with_robust_search():
+    # The default page search (external contours, one approximation) misses this page
+    # (IoU ~0.1), as it misses real pages; page_search: robust finds it.
+    from viz_ocr.pipeline import default_config
+
+    name, p, d = _hires_case(21)
+    img, _ = synth.make(p, d)
+    cfg = default_config()
+    for st in cfg["stages"]:
+        if st["class"] == "Rectify":
+            st["params"]["page_search"] = "robust"
+    r = viz_ocr.run(img, cfg, debug=False)
+    assert r["pipeline"]["rectify_mode"] == "page-homography", name
+    assert viz_ocr.run(img, debug=False)["pipeline"]["rectify_mode"] == "mrz-similarity"

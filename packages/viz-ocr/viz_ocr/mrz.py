@@ -128,9 +128,14 @@ def parse_td3(l1: str, l2: str) -> dict:
 def line1_noise(l1: str) -> int:
     """Implausibility of an MRZ line 1, which has no check digits. A '<' misread as a letter
     (typically K) leaves letters in the filler after the given names, or runs of 3+ equal
-    letters, which real names do not have. Returns the number of such characters."""
-    name_part = (clean(l1) + "<" * TD3_LEN)[5:TD3_LEN]
+    letters, which real names do not have; digits after the document code are misreads too.
+    Returns the number of such characters."""
+    l1 = (clean(l1) + "<" * TD3_LEN)[:TD3_LEN]
+    name_part = l1[5:]
     runs = sum(len(m.group()) for m in re.finditer(r"([A-Z0-9])\1{2,}", name_part))
+    # Line 1 after the document code (issuing state + names) has no digits: each digit is a
+    # misread letter (O->0, I->1...) or a misread '<'.
+    runs += sum(c.isdigit() for c in l1[2:])
     if "<<" not in name_part:
         return runs + len(name_part)
     rest = name_part.split("<<", 1)[1]

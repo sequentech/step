@@ -25,9 +25,52 @@ def norm_rect(rect):
     return (cx, cy), (w, h), a
 
 
+def merge_collinear(cnts, min_w=0.0, max_gap_h=2.5, max_angle=4.0):
+    """Join text-line fragments on the same line (an MRZ line split by a gap in the
+    threshold: wide-angle frames, glare, a fold) so the pair check sees whole lines."""
+    items = []
+    for c in cnts:
+        (cx, cy), (w, h), a = norm_rect(cv2.minAreaRect(c))
+        if h >= 2 and w / h >= 3 and w >= min_w:
+            items.append([c, cx, cy, w, h, a])
+        else:
+            items.append([c, None, None, None, None, None])
+    merged = True
+    while merged:
+        merged = False
+        lines = [it for it in items if it[1] is not None]
+        for i, A in enumerate(lines):
+            for B in lines[i + 1:]:
+                if abs(A[5] - B[5]) > max_angle:
+                    continue
+                h = max(A[4], B[4])
+                if min(A[4], B[4]) < 0.5 * h:
+                    continue
+                t = np.radians(A[5])
+                ddx = B[1] - A[1]
+                ddy = B[2] - A[2]
+                along = ddx * np.cos(t) + ddy * np.sin(t)
+                normal = -ddx * np.sin(t) + ddy * np.cos(t)
+                gap = abs(along) - (A[3] + B[3]) / 2
+                if abs(normal) > 0.5 * h or gap > max_gap_h * h:
+                    continue
+                c = np.vstack([A[0], B[0]])
+                (cx, cy), (w, hh), a = norm_rect(cv2.minAreaRect(c))
+                items = [it for it in items if it is not A and it is not B]
+                items.append([c, cx, cy, w, hh, a])
+                merged = True
+                break
+            if merged:
+                break
+    return [it[0] for it in items]
+
+
 class MrzLocate(Stage):
     defaults = {"work_width": 1000, "min_aspect": 10.0, "min_width_frac": 0.3,
-                "pair_width_tol": 0.15, "try_orientations": True}
+                "pair_width_tol": 0.25, "pair_dx_tol": 0.15, "try_orientations": True,
+                # Retry widths when no MRZ pair is found at work_width (small passport in a
+                # large frame, or a very close shot).
+                "retry_work_widths": [1600, 700]}
 
     def run(self, ctx):
         """Try the image as is, then rotated 90/270; then decide 0 vs 180 by reading line 2."""
@@ -78,9 +121,18 @@ class MrzLocate(Stage):
         return score(cv2.rotate(crop, cv2.ROTATE_180)) > score(crop) + 0.1
 
     def _run(self, ctx):
+        err = None
+        for ww in [self.p("work_width")] + list(self.p("retry_work_widths") or []):
+            try:
+                notes = self._run_at(ctx, int(ww))
+                return notes + ([f"work width {ww}"] if err else [])
+            except StageError as e:
+                err = e
+        raise err
+
+    def _run_at(self, ctx, ww):
         gray = ctx["gray"]
         H0, W0 = gray.shape
-        ww = self.p("work_width")
         s = ww / W0
         g = cv2.resize(gray, (ww, int(H0 * s)), interpolation=cv2.INTER_AREA)
         g = cv2.GaussianBlur(g, (3, 3), 0)
@@ -98,7 +150,7 @@ class MrzLocate(Stage):
         cnts, _ = cv2.findContours(th, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
         cands = []
-        for c in cnts:
+        for c in merge_collinear(cnts, min_w=0.05 * ww):
             (cx, cy), (w, h), a = norm_rect(cv2.minAreaRect(c))
             if h < 2 or w / h < self.p("min_aspect") or w < self.p("min_width_frac") * ww:
                 continue
@@ -125,7 +177,7 @@ class MrzLocate(Stage):
                 dy = -(b["cx"] - a["cx"]) * np.sin(ang) + (b["cy"] - a["cy"]) * np.cos(ang)
                 dx = (b["cx"] - a["cx"]) * np.cos(ang) + (b["cy"] - a["cy"]) * np.sin(ang)
                 lh = max(a["h"], b["h"])
-                if not (0.8 * lh < dy < 4.0 * lh) or abs(dx) > 0.1 * a["w"]:
+                if not (0.8 * lh < dy < 4.0 * lh) or abs(dx) > self.p("pair_dx_tol") * a["w"]:
                     continue
                 score = a["w"] + b["w"] + 0.5 * (a["cy"] + b["cy"]) * 0.2
                 if score > best_score:
