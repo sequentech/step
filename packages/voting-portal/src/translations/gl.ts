@@ -170,6 +170,7 @@ const galegoTranslation: TranslationType = {
             printBlocked: "Non está permitido imprimir a papeleta.",
         },
         a11y: {
+            loading: "Cargando…",
             skipToContent: "Ir ao contido principal",
             helpAbout: "Axuda sobre {{topic}}",
             previewMaterial: "Vista previa de {{title}}",
@@ -574,6 +575,7 @@ const galegoTranslation: TranslationType = {
             },
             votingClosedAt: "A votación pechou o {{close}} ({{localClose}}).",
             votingClosedOn: "A votación pechou o {{close}}.",
+            votingNotOpen: "A votación non está aberta para esta papeleta agora mesmo.",
         },
         errors: {
             encoding: {
