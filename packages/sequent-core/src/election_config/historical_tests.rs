@@ -7688,11 +7688,39 @@ fn ert_overlay(sql: &[u8], elections: Value) -> (Vec<u8>, String, String) {
     (xlsx, election, area)
 }
 
+/// The elections linked to `area_name`'s area in a converted workbook.
+fn elections_of_area(workbook: &Workbook, area_name: &str) -> BTreeSet<String> {
+    let area_id = sheet_rows(workbook, "areas")
+        .iter()
+        .find(|area| area.text("name") == Some(area_name))
+        .and_then(|area| area.text("external_id"))
+        .unwrap()
+        .to_string();
+    sheet_rows(workbook, "areacontests")
+        .iter()
+        .filter(|link| link.text("area.external_id") == Some(&area_id))
+        .filter_map(|link| {
+            let contest = link.text("contest.external_id")?;
+            sheet_rows(workbook, "contests")
+                .iter()
+                .find(|row| row.text("external_id") == Some(contest))?
+                .text("election.external_id")
+                .map(str::to_string)
+        })
+        .collect()
+}
+
+/// meta#15703: a synthetic ERT voter may be eligible for the real ERT
+/// election, its TEST twin or both, explicitly or (blank cell) by its area.
+/// Every election it names must still exist and be in its own area.
 #[test]
-fn a_synthetic_ert_voter_is_eligible_only_for_test_twins_of_its_area() {
+fn a_synthetic_ert_voter_may_be_eligible_for_the_real_and_test_elections_of_its_area(
+) {
     let (sql, _) = overseas_voter_fixture("", "");
     // Without the ERT test elections there is nothing for it to vote in.
     let (xlsx, _, _) = ert_overlay(&sql, json!("twin"));
+    let refused = adapt(&sql, &xlsx, &with_twins()).map(|_| ());
+    assert!(refused.is_ok());
     let refused = adapt(&sql, &xlsx, &preserving()).unwrap_err();
     assert!(
         refused.report.problems[0]
@@ -7701,25 +7729,79 @@ fn a_synthetic_ert_voter_is_eligible_only_for_test_twins_of_its_area() {
         "{}",
         refused.report.problems[0].message
     );
-    // An official election is refused: no live eligibility leaks to a test voter.
-    let (xlsx, election, _) = ert_overlay(&sql, json!("official"));
+    let ert_restriction = |workbook: &Workbook| {
+        sheet_rows(workbook, "ertvoters")[0]
+            .get("authorized-election-ids")
+            .cloned()
+    };
+    // Explicit real + test, as the release roster writes it (`||`).
+    let (_, election, area) = ert_overlay(&sql, json!("official"));
+    let twin = format!("{election}:test");
+    let (xlsx, _, _) =
+        ert_overlay(&sql, json!(format!("{election}||{twin}")));
+    let adapted = adapt(&sql, &xlsx, &with_twins()).unwrap();
+    let keys = ert_restriction(&adapted.workbook).unwrap();
+    let keys = crate::election_config::sheet::voter_election_keys(&keys).unwrap();
+    assert_eq!(keys, vec![election.as_str(), twin.as_str()]);
+    // Explicit real only.
+    let (xlsx, _, _) = ert_overlay(&sql, json!("official"));
+    let adapted = adapt(&sql, &xlsx, &with_twins()).unwrap();
+    assert_eq!(ert_restriction(&adapted.workbook), Some(json!([election])));
+    // Explicit test only, as before.
+    let (xlsx, _, _) = ert_overlay(&sql, json!("twin"));
+    adapt(&sql, &xlsx, &with_twins()).unwrap();
+    // A blank cell is no restriction: the area gives both elections.
+    let (xlsx, _, _) = ert_overlay(&sql, json!(""));
+    let adapted = adapt(&sql, &xlsx, &with_twins()).unwrap();
+    let blank = ert_restriction(&adapted.workbook);
+    assert!(
+        blank.as_ref().is_none_or(|value| {
+            crate::election_config::sheet::voter_election_keys(value)
+                .is_ok_and(|keys| keys.is_empty())
+        }),
+        "{blank:?}"
+    );
+    let in_area = elections_of_area(&adapted.workbook, &area);
+    assert!(
+        in_area.contains(&election) && in_area.contains(&twin),
+        "{in_area:?}"
+    );
+    // An unknown election is refused.
+    let (xlsx, _, _) = ert_overlay(&sql, json!(["center:none:context:x"]));
     let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
     assert!(
         refused.report.problems[0]
             .message
-            .contains(&format!("'{election}' is not an ERT test election")),
+            .contains("'center:none:context:x' is not an election of this event"),
         "{}",
         refused.report.problems[0].message
     );
-    // A twin that does not exist is refused the same way.
-    let (xlsx, _, _) = ert_overlay(&sql, json!(["center:none:context:x:test"]));
+    let (xlsx, _, _) =
+        ert_overlay(&sql, json!(["center:none:context:x:test"]));
     let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
     assert!(refused.report.problems[0]
         .message
-        .contains("is not an ERT test election"));
-    // Its own area's twin passes every check.
-    let (xlsx, _, _) = ert_overlay(&sql, json!("twin"));
-    adapt(&sql, &xlsx, &with_twins()).unwrap();
+        .contains("is not an election of this event"));
+    // An election of another area is refused.
+    let all: BTreeSet<String> = sheet_rows(&adapted.workbook, "elections")
+        .iter()
+        .filter_map(|row| row.text("external_id").map(str::to_string))
+        .collect();
+    // The single-election fixture has none; the check runs when there is one.
+    if let Some(elsewhere) = all.difference(&in_area).next().cloned() {
+        let (xlsx, _, _) = ert_overlay(&sql, json!([elsewhere.clone()]));
+        let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
+        assert!(
+            refused.report.problems[0].message.contains(&format!(
+                "the election '{elsewhere}' has no contest in the voter's area"
+            )),
+            "{}",
+            refused.report.problems[0].message
+        );
+    }
+    // Malformed input is still refused.
+    let (xlsx, _, _) = ert_overlay(&sql, json!(format!("{election}|")));
+    adapt(&sql, &xlsx, &with_twins()).unwrap_err();
 }
 
 /// The decisions the COMELEC delivery profile fixes, as it hands them to the
