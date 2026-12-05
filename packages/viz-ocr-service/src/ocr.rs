@@ -77,7 +77,13 @@ pub struct DetParams {
 
 impl Default for DetParams {
     fn default() -> Self {
-        Self { min_side: 736, max_side: 2000, thresh: 0.3, box_thresh: 0.5, unclip: 1.6 }
+        Self {
+            min_side: 736,
+            max_side: 2000,
+            thresh: 0.3,
+            box_thresh: 0.5,
+            unclip: 1.6,
+        }
     }
 }
 
@@ -138,7 +144,10 @@ impl Engine {
         let rh = (((h0 * r) / 32.0).round() as u32).max(1) * 32;
         let resized = image::imageops::resize(img, rw, rh, image::imageops::FilterType::Triangle);
         let (w, h) = (rw as usize, rh as usize);
-        let input = Tensor::from_array((vec![1i64, 3, h as i64, w as i64], normalise_bgr(&resized, w, h, w)))?;
+        let input = Tensor::from_array((
+            vec![1i64, 3, h as i64, w as i64],
+            normalise_bgr(&resized, w, h, w),
+        ))?;
         let outputs = self.det.run(ort::inputs![input])?;
         let (shape, prob) = outputs[0].try_extract_tensor::<f32>()?;
         let (ph, pw) = (shape[2] as usize, shape[3] as usize);
@@ -147,7 +156,10 @@ impl Engine {
         for y in 0..ph {
             for x in 0..pw {
                 let on = |xx: usize, yy: usize| prob[yy * pw + xx] > p.thresh;
-                let v = on(x, y) || (x > 0 && on(x - 1, y)) || (y > 0 && on(x, y - 1)) || (x > 0 && y > 0 && on(x - 1, y - 1));
+                let v = on(x, y)
+                    || (x > 0 && on(x - 1, y))
+                    || (y > 0 && on(x, y - 1))
+                    || (x > 0 && y > 0 && on(x - 1, y - 1));
                 if v {
                     bin.put_pixel(x as u32, y as u32, Luma([255]));
                 }
@@ -161,21 +173,28 @@ impl Engine {
                 continue;
             }
             let rect = imageproc::geometry::min_area_rect(&c.points);
-            let Some(mut b) = rect_box(&rect) else { continue };
+            let Some(mut b) = rect_box(&rect) else {
+                continue;
+            };
             if b.h < 3.0 {
                 continue;
             }
             // fast score: mean probability inside the axis-aligned box
             let (bx, by, bw, bh) = b.aabb();
             let (x0, y0) = (bx.max(0.0) as usize, by.max(0.0) as usize);
-            let (x1, y1) = (((bx + bw) as usize).min(pw - 1), ((by + bh) as usize).min(ph - 1));
+            let (x1, y1) = (
+                ((bx + bw) as usize).min(pw - 1),
+                ((by + bh) as usize).min(ph - 1),
+            );
             let (mut s, mut n) = (0f32, 0f32);
             let (ca, sa) = (b.angle.to_radians().cos(), b.angle.to_radians().sin());
             for yy in y0..=y1 {
                 for xx in x0..=x1 {
                     // inside the rotated rectangle only
                     let (dx, dy) = (xx as f32 + 0.5 - b.cx, yy as f32 + 0.5 - b.cy);
-                    if (dx * ca + dy * sa).abs() <= b.w / 2.0 && (-dx * sa + dy * ca).abs() <= b.h / 2.0 {
+                    if (dx * ca + dy * sa).abs() <= b.w / 2.0
+                        && (-dx * sa + dy * ca).abs() <= b.h / 2.0
+                    {
                         s += prob[yy * pw + xx];
                         n += 1.0;
                     }
@@ -213,9 +232,17 @@ impl Engine {
         }
         let h = 48usize;
         let w = ((img.width() as f32 * 48.0 / img.height() as f32).ceil() as usize).clamp(16, 3200);
-        let resized = image::imageops::resize(img, w as u32, h as u32, image::imageops::FilterType::Triangle);
+        let resized = image::imageops::resize(
+            img,
+            w as u32,
+            h as u32,
+            image::imageops::FilterType::Triangle,
+        );
         let out_w = w.max(64);
-        let input = Tensor::from_array((vec![1i64, 3, h as i64, out_w as i64], normalise_bgr(&resized, w, h, out_w)))?;
+        let input = Tensor::from_array((
+            vec![1i64, 3, h as i64, out_w as i64],
+            normalise_bgr(&resized, w, h, out_w),
+        ))?;
         let outputs = self.rec.run(ort::inputs![input])?;
         let (shape, probs) = outputs[0].try_extract_tensor::<f32>()?;
         let (t, k) = (shape[1] as usize, shape[2] as usize);
@@ -224,7 +251,11 @@ impl Engine {
         let mut last = 0usize;
         for i in 0..t {
             let row = &probs[i * k..(i + 1) * k];
-            let (idx, p) = row.iter().enumerate().fold((0, f32::MIN), |a, (j, v)| if *v > a.1 { (j, *v) } else { a });
+            let (idx, p) =
+                row.iter().enumerate().fold(
+                    (0, f32::MIN),
+                    |a, (j, v)| if *v > a.1 { (j, *v) } else { a },
+                );
             if idx != 0 && idx != last {
                 if let Some(c) = self.chars.get(idx - 1) {
                     text.push_str(c);
@@ -233,9 +264,20 @@ impl Engine {
             }
             last = idx;
         }
-        let conf = if confs.is_empty() { 0.0 } else { confs.iter().sum::<f32>() / confs.len() as f32 };
-        let min_conf = confs.iter().copied().fold(if confs.is_empty() { 0.0 } else { 1.0 }, f32::min);
-        Ok(Rec { text: text.trim().to_string(), conf, min_conf })
+        let conf = if confs.is_empty() {
+            0.0
+        } else {
+            confs.iter().sum::<f32>() / confs.len() as f32
+        };
+        let min_conf = confs
+            .iter()
+            .copied()
+            .fold(if confs.is_empty() { 0.0 } else { 1.0 }, f32::min);
+        Ok(Rec {
+            text: text.trim().to_string(),
+            conf,
+            min_conf,
+        })
     }
 }
 
@@ -243,8 +285,21 @@ fn make_box(cx: f32, cy: f32, w: f32, h: f32, angle: f32) -> DetBox {
     let t = angle.to_radians();
     let (c, s) = (t.cos(), t.sin());
     let pt = |dx: f32, dy: f32| (cx + dx * c - dy * s, cy + dx * s + dy * c);
-    let quad = [pt(-w / 2.0, -h / 2.0), pt(w / 2.0, -h / 2.0), pt(w / 2.0, h / 2.0), pt(-w / 2.0, h / 2.0)];
-    DetBox { quad, cx, cy, w, h, angle, score: 0.0 }
+    let quad = [
+        pt(-w / 2.0, -h / 2.0),
+        pt(w / 2.0, -h / 2.0),
+        pt(w / 2.0, h / 2.0),
+        pt(-w / 2.0, h / 2.0),
+    ];
+    DetBox {
+        quad,
+        cx,
+        cy,
+        w,
+        h,
+        angle,
+        score: 0.0,
+    }
 }
 
 fn rect_box(r: &[Point<i32>; 4]) -> Option<DetBox> {
@@ -294,7 +349,10 @@ pub fn init(dir: &Path, workers: usize, threads: usize) -> Result<()> {
     for _ in 0..workers.max(1) {
         v.push(Engine::load(dir, threads)?);
     }
-    let _ = POOL.set(Pool { engines: Mutex::new(v), cv: Condvar::new() });
+    let _ = POOL.set(Pool {
+        engines: Mutex::new(v),
+        cv: Condvar::new(),
+    });
     Ok(())
 }
 
@@ -303,7 +361,9 @@ pub fn init(dir: &Path, workers: usize, threads: usize) -> Result<()> {
 /// # Errors
 /// When the pool is not initialised or `f` fails.
 pub fn with_engine<T>(f: impl FnOnce(&mut Engine) -> Result<T>) -> Result<T> {
-    let pool = POOL.get().ok_or_else(|| anyhow!("ocr engine not initialised"))?;
+    let pool = POOL
+        .get()
+        .ok_or_else(|| anyhow!("ocr engine not initialised"))?;
     let mut eng = {
         let mut g = pool.engines.lock().map_err(|_| anyhow!("pool poisoned"))?;
         loop {

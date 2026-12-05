@@ -96,6 +96,11 @@ pub struct ReadResponse {
 impl FieldOut {
     /// Uncertain (tier C).
     pub fn uncertain() -> Self {
-        Self { value: None, folded: None, present: None, confidence: 0.0 }
+        Self {
+            value: None,
+            folded: None,
+            present: None,
+            confidence: 0.0,
+        }
     }
 }

@@ -29,7 +29,9 @@ fn median(mut v: Vec<f32>) -> f32 {
 /// crop border), wide and flat, just above the cap line, centred over one letter.
 pub fn letter_geometry(g: &GrayImage) -> Option<Geometry> {
     let lvl = otsu(g);
-    let bin = GrayImage::from_fn(g.width(), g.height(), |x, y| Luma([if g.get_pixel(x, y)[0] <= lvl { 255 } else { 0 }]));
+    let bin = GrayImage::from_fn(g.width(), g.height(), |x, y| {
+        Luma([if g.get_pixel(x, y)[0] <= lvl { 255 } else { 0 }])
+    });
     let (bw, bh) = (g.width() as f32, g.height() as f32);
     let comps: Vec<(f32, f32, f32, f32)> = components(&bin)
         .into_iter()
@@ -48,7 +50,9 @@ pub fn letter_geometry(g: &GrayImage) -> Option<Geometry> {
     let mut letters: Vec<_> = comps
         .iter()
         .copied()
-        .filter(|c| c.3 > 0.6 * cap_h && c.1 + c.3 > cap_top + 0.5 * cap_h && c.1 > cap_top - 0.5 * cap_h)
+        .filter(|c| {
+            c.3 > 0.6 * cap_h && c.1 + c.3 > cap_top + 0.5 * cap_h && c.1 > cap_top - 0.5 * cap_h
+        })
         .collect();
     letters.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut marks = Vec::new();
@@ -60,21 +64,34 @@ pub fn letter_geometry(g: &GrayImage) -> Option<Geometry> {
         if !(-0.05 * cap_h..=0.45 * cap_h).contains(&gap) {
             continue;
         }
-        if !((0.10 * cap_h..=0.40 * cap_h).contains(&h) && (0.35 * cap_h..=1.2 * cap_h).contains(&w) && w >= 1.5 * h) {
+        if !((0.10 * cap_h..=0.40 * cap_h).contains(&h)
+            && (0.35 * cap_h..=1.2 * cap_h).contains(&w)
+            && w >= 1.5 * h)
+        {
             continue;
         }
         let cx = x + w / 2.0;
-        let under: Vec<_> = letters.iter().filter(|l| l.0 + 0.2 * l.2 <= cx && cx <= l.0 + 0.8 * l.2).collect();
+        let under: Vec<_> = letters
+            .iter()
+            .filter(|l| l.0 + 0.2 * l.2 <= cx && cx <= l.0 + 0.8 * l.2)
+            .collect();
         if under.len() == 1 && w <= 1.3 * under[0].2 {
             marks.push(cx);
         }
     }
-    Some(Geometry { cap_h, cap_top, letters, marks })
+    Some(Geometry {
+        cap_h,
+        cap_top,
+        letters,
+        marks,
+    })
 }
 
 /// Words = 1 + gaps between letters wider than ~0.45 cap height.
 pub fn word_count(g: &Geometry) -> usize {
-    let Some(first) = g.letters.first() else { return 0 };
+    let Some(first) = g.letters.first() else {
+        return 0;
+    };
     let mut right = first.0 + first.2;
     let mut n = 1;
     for l in g.letters.iter().skip(1) {
@@ -112,14 +129,23 @@ pub fn restore_enye(text: &str, g: &Geometry) -> (String, usize) {
         return (text.to_string(), 0);
     }
     let chars: Vec<char> = text.chars().collect();
-    let compact: Vec<usize> = chars.iter().enumerate().filter(|(_, c)| **c != ' ').map(|(i, _)| i).collect();
+    let compact: Vec<usize> = chars
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| **c != ' ')
+        .map(|(i, _)| i)
+        .collect();
     if compact.len() != g.letters.len() {
         return (text.to_string(), 0);
     }
     let mut out = chars.clone();
     let mut fixed = 0;
     for &mx in &g.marks {
-        if let Some(k) = g.letters.iter().position(|l| l.0 + 0.2 * l.2 <= mx && mx <= l.0 + 0.8 * l.2) {
+        if let Some(k) = g
+            .letters
+            .iter()
+            .position(|l| l.0 + 0.2 * l.2 <= mx && mx <= l.0 + 0.8 * l.2)
+        {
             let idx = compact[k];
             if out[idx] == 'N' {
                 out[idx] = 'Ñ';
@@ -135,18 +161,32 @@ mod tests {
     use super::*;
 
     fn geo(letters: &[(f32, f32)], marks: &[f32]) -> Geometry {
-        Geometry { cap_h: 20.0, cap_top: 10.0, letters: letters.iter().map(|&(x, w)| (x, 10.0, w, 20.0)).collect(), marks: marks.to_vec() }
+        Geometry {
+            cap_h: 20.0,
+            cap_top: 10.0,
+            letters: letters.iter().map(|&(x, w)| (x, 10.0, w, 20.0)).collect(),
+            marks: marks.to_vec(),
+        }
     }
 
     #[test]
     fn enye_only_with_mark_over_n() {
         // P E N A
-        let g = geo(&[(0.0, 14.0), (16.0, 14.0), (32.0, 14.0), (48.0, 14.0)], &[39.0]);
+        let g = geo(
+            &[(0.0, 14.0), (16.0, 14.0), (32.0, 14.0), (48.0, 14.0)],
+            &[39.0],
+        );
         assert_eq!(restore_enye("PENA", &g), ("PEÑA".to_string(), 1));
-        let g2 = geo(&[(0.0, 14.0), (16.0, 14.0), (32.0, 14.0), (48.0, 14.0)], &[]);
+        let g2 = geo(
+            &[(0.0, 14.0), (16.0, 14.0), (32.0, 14.0), (48.0, 14.0)],
+            &[],
+        );
         assert_eq!(restore_enye("PENA", &g2).1, 0);
         // mark over a non-N letter: nothing
-        let g3 = geo(&[(0.0, 14.0), (16.0, 14.0), (32.0, 14.0), (48.0, 14.0)], &[7.0]);
+        let g3 = geo(
+            &[(0.0, 14.0), (16.0, 14.0), (32.0, 14.0), (48.0, 14.0)],
+            &[7.0],
+        );
         assert_eq!(restore_enye("PENA", &g3).1, 0);
         // letters do not map 1:1: nothing
         assert_eq!(restore_enye("PEN", &g).1, 0);
@@ -154,7 +194,10 @@ mod tests {
 
     #[test]
     fn spaces_from_gaps() {
-        let g = geo(&[(0.0, 14.0), (16.0, 14.0), (50.0, 14.0), (66.0, 14.0)], &[]);
+        let g = geo(
+            &[(0.0, 14.0), (16.0, 14.0), (50.0, 14.0), (66.0, 14.0)],
+            &[],
+        );
         assert_eq!(word_count(&g), 2);
         assert_eq!(insert_spaces("DELE", &g).as_deref(), Some("DE LE"));
     }

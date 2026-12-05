@@ -14,7 +14,9 @@ use viz_ocr::server::{router, AppState};
 
 fn app() -> axum::Router {
     viz_ocr::pipeline::init().expect("models (run scripts/fetch-models.sh models)");
-    router(AppState { gate: Arc::new(tokio::sync::Semaphore::new(1)) })
+    router(AppState {
+        gate: Arc::new(tokio::sync::Semaphore::new(1)),
+    })
 }
 
 fn truth() -> Value {
@@ -22,16 +24,26 @@ fn truth() -> Value {
 }
 
 async fn post(app: &axum::Router, body: Value) -> (StatusCode, Value) {
-    let req = Request::post("/v1/read").header("content-type", "application/json").body(Body::from(body.to_string())).expect("req");
+    let req = Request::post("/v1/read")
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("req");
     let resp = app.clone().oneshot(req).await.expect("resp");
     let status = resp.status();
     let bytes = resp.into_body().collect().await.expect("body").to_bytes();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 async fn read_fixture(app: &axum::Router, name: &str) -> Value {
     let t = &truth()[name];
-    let img = std::fs::read(format!("{}/tests/fixtures/{name}.jpg", env!("CARGO_MANIFEST_DIR"))).expect("fixture");
+    let img = std::fs::read(format!(
+        "{}/tests/fixtures/{name}.jpg",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("fixture");
     let body = json!({
         "document_type": "philippinePassport",
         "image": base64::engine::general_purpose::STANDARD.encode(img),
@@ -41,7 +53,10 @@ async fn read_fixture(app: &axum::Router, name: &str) -> Value {
     });
     let (st, v) = post(app, body).await;
     assert_eq!(st, StatusCode::OK, "{name}");
-    eprintln!("{name}: tier {} middle {} reasons {} total {}ms", v["tier"], v["fields"]["middle_name"], v["reasons"], v["timings_ms"]["total"]);
+    eprintln!(
+        "{name}: tier {} middle {} reasons {} total {}ms",
+        v["tier"], v["fields"]["middle_name"], v["reasons"], v["timings_ms"]["total"]
+    );
     v
 }
 
@@ -56,10 +71,18 @@ fn never_wrong(name: &str, v: &Value) {
     let tier = v["tier"].as_str().unwrap_or("C");
     if tier == "A" || tier == "B" {
         if mid["present"] == json!(true) {
-            assert_eq!(mid["folded"].as_str().map(fold), Some(fold(t["middle_name"].as_str().unwrap_or(""))), "{name}: wrong value at tier {tier}");
+            assert_eq!(
+                mid["folded"].as_str().map(fold),
+                Some(fold(t["middle_name"].as_str().unwrap_or(""))),
+                "{name}: wrong value at tier {tier}"
+            );
         }
         if mid["present"] == json!(false) {
-            assert_eq!(t["middle_name"], json!(""), "{name}: absent at tier {tier} but the page has one");
+            assert_eq!(
+                t["middle_name"],
+                json!(""),
+                "{name}: absent at tier {tier} but the page has one"
+            );
         }
     }
 }
@@ -68,9 +91,18 @@ fn never_wrong(name: &str, v: &Value) {
 async fn e2e_fixtures() {
     let app = app();
     let names = [
-        "ph_middle_720p", "ph_empty_middle_720p", "esp_720p", "ph_enye_720p", "ph_glare_720p", "ph_middle_4k",
-        "ph_nolabel_shift_720p", "ph_nolabel_sepK_720p", "ph_nolabel_sepC_720p", "ph_nolabel_empty_720p",
-        "ph_nolabel_norow_shift_720p", "ph_no_middle_row_720p",
+        "ph_middle_720p",
+        "ph_empty_middle_720p",
+        "esp_720p",
+        "ph_enye_720p",
+        "ph_glare_720p",
+        "ph_middle_4k",
+        "ph_nolabel_shift_720p",
+        "ph_nolabel_sepK_720p",
+        "ph_nolabel_sepC_720p",
+        "ph_nolabel_empty_720p",
+        "ph_nolabel_norow_shift_720p",
+        "ph_no_middle_row_720p",
     ];
     let mut res = std::collections::BTreeMap::new();
     for n in names {
@@ -90,7 +122,9 @@ async fn e2e_fixtures() {
     // ESP: not applicable
     assert_eq!(res["esp_720p"]["tier"], json!("C"));
     assert_eq!(mid("esp_720p")["present"], Value::Null);
-    assert!(res["esp_720p"]["reasons"].as_array().is_some_and(|r| r.contains(&json!("not_applicable"))));
+    assert!(res["esp_720p"]["reasons"]
+        .as_array()
+        .is_some_and(|r| r.contains(&json!("not_applicable"))));
     // Ñ: never tier A from a restored tilde; folded form right
     assert_eq!(mid("ph_enye_720p")["folded"], json!("PENALOSA"));
     assert_ne!(res["ph_enye_720p"]["tier"], json!("A"));
@@ -102,7 +136,11 @@ async fn e2e_fixtures() {
         assert_ne!(res[n]["tier"], json!("A"), "{n}");
     }
     // never invent: tier C, no value
-    for n in ["ph_nolabel_empty_720p", "ph_nolabel_norow_shift_720p", "ph_no_middle_row_720p"] {
+    for n in [
+        "ph_nolabel_empty_720p",
+        "ph_nolabel_norow_shift_720p",
+        "ph_no_middle_row_720p",
+    ] {
         assert_eq!(res[n]["tier"], json!("C"), "{n}");
         assert_ne!(mid(n)["present"], json!(true), "{n}");
     }
@@ -111,19 +149,38 @@ async fn e2e_fixtures() {
 #[tokio::test]
 async fn bad_requests() {
     let app = app();
-    let req = Request::post("/v1/read").header("content-type", "application/json").body(Body::from("{nope")).expect("req");
-    assert_eq!(app.clone().oneshot(req).await.expect("r").status(), StatusCode::BAD_REQUEST);
+    let req = Request::post("/v1/read")
+        .header("content-type", "application/json")
+        .body(Body::from("{nope"))
+        .expect("req");
+    assert_eq!(
+        app.clone().oneshot(req).await.expect("r").status(),
+        StatusCode::BAD_REQUEST
+    );
     let (st, _) = post(&app, json!({"image": "***not base64***"})).await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
     // decodable base64, not an image: 200 / tier C
-    let (st, v) = post(&app, json!({"document_type": "philippinePassport", "image": "aGVsbG8="})).await;
+    let (st, v) = post(
+        &app,
+        json!({"document_type": "philippinePassport", "image": "aGVsbG8="}),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(v["tier"], json!("C"));
     assert_eq!(v["fields"]["middle_name"]["present"], Value::Null);
     // non-PHL document type
-    let (st, v) = post(&app, json!({"document_type": "spanishPassport", "image": "aGVsbG8="})).await;
+    let (st, v) = post(
+        &app,
+        json!({"document_type": "spanishPassport", "image": "aGVsbG8="}),
+    )
+    .await;
     assert_eq!(st, StatusCode::OK);
-    assert!(v["reasons"].as_array().is_some_and(|r| r.contains(&json!("not_applicable"))));
+    assert!(v["reasons"]
+        .as_array()
+        .is_some_and(|r| r.contains(&json!("not_applicable"))));
     let req = Request::get("/healthz").body(Body::empty()).expect("req");
-    assert_eq!(app.clone().oneshot(req).await.expect("r").status(), StatusCode::OK);
+    assert_eq!(
+        app.clone().oneshot(req).await.expect("r").status(),
+        StatusCode::OK
+    );
 }

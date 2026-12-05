@@ -10,7 +10,9 @@
 
 use crate::anchor::{Anchor, AnchorParams, Decision, Line, PageGeo, Source};
 use crate::api::{Distance, FieldOut, ImageOut, PipelineOut, ReadRequest, ReadResponse};
-use crate::imgops::{clahe, glare_share, gray, laplacian_var, scale_rgb, to_rgb, unsharp, warp_quad, Pt};
+use crate::imgops::{
+    clahe, glare_share, gray, laplacian_var, scale_rgb, to_rgb, unsharp, warp_quad, Pt,
+};
 use crate::mrz::{self, Mrz};
 use crate::ocr::{self, DetBox, DetParams, Engine};
 use crate::reread;
@@ -103,7 +105,10 @@ impl Default for Config {
             pad_mm: 2.0,
             reread_height_px: 72,
             min_line_conf: 0.3,
-            deadline_ms: std::env::var("VIZ_OCR_DEADLINE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(3500),
+            deadline_ms: std::env::var("VIZ_OCR_DEADLINE_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(3500),
             anchor: AnchorParams::default(),
             tier: TierParams::default(),
         }
@@ -124,7 +129,10 @@ fn models_dir() -> PathBuf {
 }
 
 fn env_usize(k: &str, d: usize) -> usize {
-    std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
+    std::env::var(k)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(d)
 }
 
 /// Load the models into the engine pool (`VIZ_OCR_WORKERS`, default 1;
@@ -134,7 +142,11 @@ fn env_usize(k: &str, d: usize) -> usize {
 /// When the models cannot be loaded.
 pub fn init() -> Result<()> {
     let dir = models_dir();
-    ocr::init(&dir, env_usize("VIZ_OCR_WORKERS", 1), env_usize("VIZ_OCR_THREADS", 2))?;
+    ocr::init(
+        &dir,
+        env_usize("VIZ_OCR_WORKERS", 1),
+        env_usize("VIZ_OCR_THREADS", 2),
+    )?;
     let mut h = Sha256::new();
     h.update(serde_json::to_vec(&Config::default())?);
     for f in ["det.onnx", "rec.onnx"] {
@@ -164,7 +176,8 @@ struct Ctx {
 
 impl Ctx {
     fn lap(&mut self, name: &str, since: Instant) {
-        self.timings.insert(name.into(), since.elapsed().as_millis() as u64);
+        self.timings
+            .insert(name.into(), since.elapsed().as_millis() as u64);
     }
     fn late(&self) -> bool {
         self.t0.elapsed().as_millis() as u64 > self.cfg.deadline_ms
@@ -219,7 +232,11 @@ pub fn run(req: &ReadRequest, bytes: &[u8]) -> ReadResponse {
         height: 0,
     };
     let mut out = Outcome::default();
-    if req.document_type.as_deref().is_some_and(|d| d != ctx.cfg.document_type) {
+    if req
+        .document_type
+        .as_deref()
+        .is_some_and(|d| d != ctx.cfg.document_type)
+    {
         ctx.reason("not_applicable");
     } else {
         match ocr::with_engine(|eng| Ok(process(&mut ctx, eng, req, bytes))) {
@@ -232,7 +249,14 @@ pub fn run(req: &ReadRequest, bytes: &[u8]) -> ReadResponse {
 
 /// A tier-C response with one reason.
 pub fn run_failed(_req: &ReadRequest, reason: &str) -> ReadResponse {
-    let mut ctx = Ctx { cfg: Config::default(), t0: Instant::now(), reasons: Vec::new(), timings: BTreeMap::new(), width: 0, height: 0 };
+    let mut ctx = Ctx {
+        cfg: Config::default(),
+        t0: Instant::now(),
+        reasons: Vec::new(),
+        timings: BTreeMap::new(),
+        width: 0,
+        height: 0,
+    };
     ctx.reason(reason);
     finish(ctx, Outcome::default())
 }
@@ -249,19 +273,40 @@ struct Outcome {
 
 fn finish(mut ctx: Ctx, o: Outcome) -> ReadResponse {
     let mut fields = BTreeMap::new();
-    fields.insert("middle_name".to_string(), o.field.unwrap_or_else(FieldOut::uncertain));
+    fields.insert(
+        "middle_name".to_string(),
+        o.field.unwrap_or_else(FieldOut::uncertain),
+    );
     let mut calibration = BTreeMap::new();
-    calibration.insert("surname".into(), Distance { distance: o.surname_distance });
-    calibration.insert("given_names".into(), Distance { distance: o.given_distance });
-    ctx.timings.insert("total".into(), ctx.t0.elapsed().as_millis() as u64);
+    calibration.insert(
+        "surname".into(),
+        Distance {
+            distance: o.surname_distance,
+        },
+    );
+    calibration.insert(
+        "given_names".into(),
+        Distance {
+            distance: o.given_distance,
+        },
+    );
+    ctx.timings
+        .insert("total".into(), ctx.t0.elapsed().as_millis() as u64);
     ReadResponse {
         tier: o.tier.unwrap_or('C').to_string(),
         reasons: ctx.reasons,
         fields,
         calibration,
-        image: ImageOut { cap_height_px: o.cap_height_px.map(|c| (c * 10.0).round() / 10.0), width: ctx.width, height: ctx.height },
+        image: ImageOut {
+            cap_height_px: o.cap_height_px.map(|c| (c * 10.0).round() / 10.0),
+            width: ctx.width,
+            height: ctx.height,
+        },
         timings_ms: ctx.timings,
-        pipeline: PipelineOut { version: VERSION.into(), config_sha256: CONFIG_SHA.get().cloned().unwrap_or_default() },
+        pipeline: PipelineOut {
+            version: VERSION.into(),
+            config_sha256: CONFIG_SHA.get().cloned().unwrap_or_default(),
+        },
     }
 }
 
@@ -309,7 +354,11 @@ pub fn cap_side(img: RgbImage, max_side: u32) -> RgbImage {
 /// the Keycloak client's reason pattern `[a-z0-9_]{1,40}` (it drops anything else).
 pub fn middle_uncertain_reason(why: &str) -> String {
     let mut t = String::from("middle_uncertain");
-    let why: String = why.chars().map(|c| c.to_ascii_lowercase()).map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let why: String = why
+        .chars()
+        .map(|c| c.to_ascii_lowercase())
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
     let why = why.trim_matches('_');
     if !why.is_empty() {
         t.push('_');
@@ -339,7 +388,11 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     // Working copy (detection + quality).
     let t = Instant::now();
     let ws = (ctx.cfg.work_max_side as f32 / native.width().max(native.height()) as f32).min(1.0);
-    let mut work = if ws < 1.0 { scale_rgb(&native, ws) } else { native.clone() };
+    let mut work = if ws < 1.0 {
+        scale_rgb(&native, ws)
+    } else {
+        native.clone()
+    };
     let blur = laplacian_var(&gray(&work));
     let glare = glare_share(&work, ctx.cfg.glare_v_min, ctx.cfg.glare_s_max);
     if blur < ctx.cfg.blur_min {
@@ -357,8 +410,14 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     for rot in 0..3 {
         let (n, w) = match rot {
             0 => (None, None),
-            1 => (Some(image::imageops::rotate90(&native)), Some(image::imageops::rotate90(&work))),
-            _ => (Some(image::imageops::rotate270(&native)), Some(image::imageops::rotate270(&work))),
+            1 => (
+                Some(image::imageops::rotate90(&native)),
+                Some(image::imageops::rotate90(&work)),
+            ),
+            _ => (
+                Some(image::imageops::rotate270(&native)),
+                Some(image::imageops::rotate270(&work)),
+            ),
         };
         let wref = w.as_ref().unwrap_or(&work);
         if let Some(b) = locate(ctx, eng, wref) {
@@ -402,7 +461,12 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     let p = ctx.cfg.page_ppm;
     let pad = ctx.cfg.pad_mm;
     let pm = geo.map;
-    let quad = [pm.native(-pad, -pad), pm.native(PAGE_W_MM + pad, -pad), pm.native(PAGE_W_MM + pad, PAGE_H_MM + pad), pm.native(-pad, PAGE_H_MM + pad)];
+    let quad = [
+        pm.native(-pad, -pad),
+        pm.native(PAGE_W_MM + pad, -pad),
+        pm.native(PAGE_W_MM + pad, PAGE_H_MM + pad),
+        pm.native(-pad, PAGE_H_MM + pad),
+    ];
     let pw = ((PAGE_W_MM + 2.0 * pad) * p).round() as u32;
     let ph = ((PAGE_H_MM + 2.0 * pad) * p).round() as u32;
     let Some(page) = warp_quad(&native, quad, pw, ph) else {
@@ -414,7 +478,13 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     // MRZ read (line 2 by check digits; line 1 chosen later by filler noise).
     let t = Instant::now();
     let (mut mrz, line1s) = read_mrz(eng, &geo);
-    trace!("mrz best {:?} line1s {:?} ppm {:.2} top {:.1}", mrz.as_ref().map(|m| (&m.raw_lines, m.checks.count())), line1s, geo.map.ppm, geo.mrz_top_mm);
+    trace!(
+        "mrz best {:?} line1s {:?} ppm {:.2} top {:.1}",
+        mrz.as_ref().map(|m| (&m.raw_lines, m.checks.count())),
+        line1s,
+        geo.map.ppm,
+        geo.mrz_top_mm
+    );
     ctx.lap("mrz_read", t);
     if ctx.late() {
         ctx.reason("timeout");
@@ -430,7 +500,12 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     if let Some(m) = &mut mrz {
         // Pick line 1 separately: lowest filler noise, ties by agreement with the VIZ.
         let texts: Vec<String> = lines.iter().map(|l| key(&l.text)).collect();
-        let score = |l1: &str| (mrz::line1_noise(l1), -(printed_agreement(l1, &texts) as i64));
+        let score = |l1: &str| {
+            (
+                mrz::line1_noise(l1),
+                -(printed_agreement(l1, &texts) as i64),
+            )
+        };
         if let Some(best) = line1s.iter().min_by_key(|l| score(l)) {
             if score(best) < score(&m.raw_lines[0]) {
                 let l2 = m.raw_lines[1].clone();
@@ -449,16 +524,41 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     let t = Instant::now();
     let page_gray = gray(&page);
     let ap = ctx.cfg.anchor.clone();
-    let anchor = Anchor { p: &ap, geo: PageGeo { ppm: p, pad: pad * p, mrz_top_mm: Some(geo.mrz_top_mm) } };
+    let anchor = Anchor {
+        p: &ap,
+        geo: PageGeo {
+            ppm: p,
+            pad: pad * p,
+            mrz_top_mm: Some(geo.mrz_top_mm),
+        },
+    };
     let ink = |label: &Line, lines: &[Line]| ink_under(&page_gray, label, lines, p, &ap);
     let d = anchor.run(&lines, &mrz, &ink);
     #[cfg(feature = "debug-trace")]
     for l in &lines {
-        trace!("line {:?} conf {:.2} at ({:.1},{:.1}) mm", l.text, l.conf, l.x / p - pad, l.y / p - pad);
+        trace!(
+            "line {:?} conf {:.2} at ({:.1},{:.1}) mm",
+            l.text,
+            l.conf,
+            l.x / p - pad,
+            l.y / p - pad
+        );
     }
-    trace!("decision present {:?} src {:?} why {} line {:?} d=({:?},{:?})", d.present, d.source, d.why, d.line.as_ref().map(|l| &l.text), d.surname_distance, d.given_distance);
+    trace!(
+        "decision present {:?} src {:?} why {} line {:?} d=({:?},{:?})",
+        d.present,
+        d.source,
+        d.why,
+        d.line.as_ref().map(|l| &l.text),
+        d.surname_distance,
+        d.given_distance
+    );
     ctx.lap("anchor", t);
-    let mut out = Outcome { surname_distance: d.surname_distance, given_distance: d.given_distance, ..Default::default() };
+    let mut out = Outcome {
+        surname_distance: d.surname_distance,
+        given_distance: d.given_distance,
+        ..Default::default()
+    };
     if d.source == Source::NotApplicable {
         ctx.reason("not_applicable");
         out.tier = Some('C');
@@ -495,7 +595,12 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
                 ti.glare |= g;
             }
             let conf = if ti.checks_ok { 0.95 } else { 0.5 };
-            Some(FieldOut { value: Some(String::new()), folded: Some(String::new()), present: Some(false), confidence: conf })
+            Some(FieldOut {
+                value: Some(String::new()),
+                folded: Some(String::new()),
+                present: Some(false),
+                confidence: conf,
+            })
         }
         None => None,
     };
@@ -507,7 +612,11 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     out.cap_height_px = ti.cap_height_px;
     let tier = tier::decide(&ti, &ctx.cfg.tier, &mut ctx.reasons);
     out.tier = Some(tier);
-    out.field = if ti.present.is_none() { Some(FieldOut::uncertain()) } else { field };
+    out.field = if ti.present.is_none() {
+        Some(FieldOut::uncertain())
+    } else {
+        field
+    };
     out
 }
 
@@ -518,10 +627,91 @@ struct Band {
     l2: DetBox,
 }
 
+/// Locate the MRZ pair; when nothing pairs at the working size, retry the detector at a
+/// larger and a smaller input (Python `retry_work_widths` 1600/700: small passport in a
+/// large frame, or a very close shot). Boxes stay in working-copy coordinates.
 fn locate(ctx: &Ctx, eng: &mut Engine, work: &RgbImage) -> Option<Band> {
-    let boxes = eng.detect(work, DetParams { min_side: 640, max_side: 1280, ..DetParams::default() }).ok()?;
-    let ww = work.width() as f32;
-    let lines: Vec<&DetBox> = boxes.iter().filter(|b| b.w / b.h >= 10.0 && b.w >= 0.3 * ww).collect();
+    for max_side in [1280u32, 1600, 736] {
+        if let Some(b) = locate_at(ctx, eng, work, max_side) {
+            return Some(b);
+        }
+        if ctx.late() {
+            break;
+        }
+    }
+    None
+}
+
+/// Join detector fragments on the same text line (an MRZ line split at a filler run,
+/// glare or a fold) so the pair check sees whole lines (Python `merge_collinear`).
+fn merge_collinear(mut v: Vec<DetBox>) -> Vec<DetBox> {
+    loop {
+        let mut hit = None;
+        'o: for i in 0..v.len() {
+            for j in 0..v.len() {
+                let (a, b) = (&v[i], &v[j]);
+                if i == j || a.w / a.h < 3.0 || b.w / b.h < 3.0 || (a.angle - b.angle).abs() > 4.0 {
+                    continue;
+                }
+                let h = a.h.max(b.h);
+                if a.h.min(b.h) < 0.5 * h {
+                    continue;
+                }
+                let t = a.angle.to_radians();
+                let (dx, dy) = (b.cx - a.cx, b.cy - a.cy);
+                let along = dx * t.cos() + dy * t.sin();
+                let normal = -dx * t.sin() + dy * t.cos();
+                let gap = along.abs() - (a.w + b.w) / 2.0;
+                if along > 0.0 && normal.abs() <= 0.5 * h && gap <= 2.5 * h {
+                    hit = Some((i, j));
+                    break 'o;
+                }
+            }
+        }
+        let Some((i, j)) = hit else { return v };
+        let (a, b) = (v[i].clone(), v[j].clone());
+        let t = a.angle.to_radians();
+        let (u0, u1) = (t.cos(), t.sin());
+        let left = (a.cx - a.w / 2.0 * u0, a.cy - a.w / 2.0 * u1);
+        let right = (b.cx + b.w / 2.0 * u0, b.cy + b.w / 2.0 * u1);
+        let mut m = a.clone();
+        m.cx = (left.0 + right.0) / 2.0;
+        m.cy = (left.1 + right.1) / 2.0;
+        m.w = ((right.0 - left.0) * u0 + (right.1 - left.1) * u1).max(a.w);
+        m.h = a.h.max(b.h);
+        let (hx, hy) = (-u1 * m.h / 2.0, u0 * m.h / 2.0);
+        let (wx, wy) = (u0 * m.w / 2.0, u1 * m.w / 2.0);
+        m.quad = [
+            (m.cx - wx - hx, m.cy - wy - hy),
+            (m.cx + wx - hx, m.cy + wy - hy),
+            (m.cx + wx + hx, m.cy + wy + hy),
+            (m.cx - wx + hx, m.cy - wy + hy),
+        ];
+        let (hi, lo) = (i.max(j), i.min(j));
+        v.remove(hi);
+        v.remove(lo);
+        v.push(m);
+    }
+}
+
+fn locate_at(ctx: &Ctx, eng: &mut Engine, work: &RgbImage, max_side: u32) -> Option<Band> {
+    let boxes = eng
+        .detect(
+            work,
+            DetParams {
+                min_side: 640,
+                max_side,
+                ..DetParams::default()
+            },
+        )
+        .ok()?;
+    let ww = work.width().min(work.height()).max(1) as f32;
+    let ww = ww.max(work.width() as f32 * 0.6);
+    let boxes = merge_collinear(boxes);
+    let lines: Vec<&DetBox> = boxes
+        .iter()
+        .filter(|b| b.w / b.h >= 10.0 && b.w >= 0.3 * ww)
+        .collect();
     let tol = ctx.cfg.pair_width_tol;
     let mut best: Option<(Band, f32)> = None;
     for a in &lines {
@@ -539,12 +729,18 @@ fn locate(ctx: &Ctx, eng: &mut Engine, work: &RgbImage) -> Option<Band> {
             let la = a.cx - a.w / 2.0 * t.cos();
             let lb = b.cx - b.w / 2.0 * t.cos();
             let lh = a.h.max(b.h);
-            if !(0.8 * lh < dy && dy < 4.0 * lh) || (la - lb).abs() > 0.1 * a.w.max(b.w) {
+            if !(0.8 * lh < dy && dy < 4.0 * lh) || (la - lb).abs() > 0.15 * a.w.max(b.w) {
                 continue;
             }
             let score = a.w + b.w + 0.1 * (a.cy + b.cy);
             if best.as_ref().is_none_or(|x| score > x.1) {
-                best = Some((Band { l1: (*a).clone(), l2: (*b).clone() }, score));
+                best = Some((
+                    Band {
+                        l1: (*a).clone(),
+                        l2: (*b).clone(),
+                    },
+                    score,
+                ));
             }
         }
     }
@@ -566,7 +762,10 @@ fn locate(ctx: &Ctx, eng: &mut Engine, work: &RgbImage) -> Option<Band> {
         d.h = merged.h / 2.0;
         d
     };
-    Some(Band { l1: mk(-1.0), l2: mk(1.0) })
+    Some(Band {
+        l1: mk(-1.0),
+        l2: mk(1.0),
+    })
 }
 
 /// MRZ crop and the page mapping measured from its ink.
@@ -586,7 +785,10 @@ fn mrz_geometry(ctx: &Ctx, native: &RgbImage, band: &Band, f: f32) -> Option<Mrz
     let a = ((band.l1.angle + band.l2.angle) / 2.0).to_radians();
     let u = (a.cos(), a.sin());
     let v = (-a.sin(), a.cos());
-    let c = ((band.l1.cx + band.l2.cx) / 2.0 * f, (band.l1.cy + band.l2.cy) / 2.0 * f);
+    let c = (
+        (band.l1.cx + band.l2.cx) / 2.0 * f,
+        (band.l1.cy + band.l2.cy) / 2.0 * f,
+    );
     let spacing = ((band.l2.cx - band.l1.cx) * v.0 + (band.l2.cy - band.l1.cy) * v.1) * f;
     if spacing < 4.0 {
         return None;
@@ -595,19 +797,38 @@ fn mrz_geometry(ctx: &Ctx, native: &RgbImage, band: &Band, f: f32) -> Option<Mrz
     let hn = spacing + 1.3 * (band.l1.h + band.l2.h) / 2.0 * f;
     let s = ctx.cfg.mrz_line_px / spacing;
     let (ow, oh) = ((wn * s).round() as u32, (hn * s).round() as u32);
-    let corner = |sx: f32, sy: f32| (c.0 + sx * wn / 2.0 * u.0 + sy * hn / 2.0 * v.0, c.1 + sx * wn / 2.0 * u.1 + sy * hn / 2.0 * v.1);
-    let crop = warp_quad(native, [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)], ow, oh)?;
+    let corner = |sx: f32, sy: f32| {
+        (
+            c.0 + sx * wn / 2.0 * u.0 + sy * hn / 2.0 * v.0,
+            c.1 + sx * wn / 2.0 * u.1 + sy * hn / 2.0 * v.1,
+        )
+    };
+    let crop = warp_quad(
+        native,
+        [
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+        ],
+        ow,
+        oh,
+    )?;
     // Ink extents.
     let g = gray(&crop);
     let lvl = crate::imgops::otsu(&g);
     let (w, h) = (g.width() as usize, g.height() as usize);
     let dark = |x: usize, y: usize| g.get_pixel(x as u32, y as u32)[0] <= lvl;
-    let rows: Vec<usize> = (0..h).map(|y| (0..w).filter(|&x| dark(x, y)).count()).collect();
+    let rows: Vec<usize> = (0..h)
+        .map(|y| (0..w).filter(|&x| dark(x, y)).count())
+        .collect();
     let (lo, hi) = (h * 3 / 10, h * 7 / 10);
     let mut split = lo;
     let mut minv = usize::MAX;
     for (y, r) in rows.iter().enumerate().take(hi).skip(lo) {
-        let sm = r + rows.get(y.wrapping_sub(1)).copied().unwrap_or(*r) + rows.get(y + 1).copied().unwrap_or(*r);
+        let sm = r
+            + rows.get(y.wrapping_sub(1)).copied().unwrap_or(*r)
+            + rows.get(y + 1).copied().unwrap_or(*r);
         if sm < minv {
             minv = sm;
             split = y;
@@ -620,7 +841,9 @@ fn mrz_geometry(ctx: &Ctx, native: &RgbImage, band: &Band, f: f32) -> Option<Mrz
     let mut first = usize::MAX;
     let mut last = 0usize;
     for (y0, y1) in [(0, split), (split, h)] {
-        let cols: Vec<usize> = (0..w).filter(|&x| (y0..y1).filter(|&y| dark(x, y)).count() > col_min).collect();
+        let cols: Vec<usize> = (0..w)
+            .filter(|&x| (y0..y1).filter(|&y| dark(x, y)).count() > col_min)
+            .collect();
         if let (Some(&a), Some(&b)) = (cols.first(), cols.last()) {
             first = first.min(a);
             last = last.max(b);
@@ -640,9 +863,22 @@ fn mrz_geometry(ctx: &Ctx, native: &RgbImage, band: &Band, f: f32) -> Option<Mrz
         (c.0 + dx * u.0 + dy * v.0, c.1 + dx * u.1 + dy * v.1)
     };
     let mrz_bottom_y_mm = PAGE_H_MM - ctx.cfg.mrz_bottom_mm;
-    let map = PageMap { frame: Frame { u, v }, origin: to_native(first as f32, ink_bottom as f32), ppm, mrz_left_mm: ctx.cfg.mrz_left_mm, mrz_bottom_y_mm };
+    let map = PageMap {
+        frame: Frame { u, v },
+        origin: to_native(first as f32, ink_bottom as f32),
+        ppm,
+        mrz_left_mm: ctx.cfg.mrz_left_mm,
+        mrz_bottom_y_mm,
+    };
     let mrz_top_mm = mrz_bottom_y_mm - (ink_bottom - ink_top) as f32 / ppm_c;
-    Some(MrzGeo { crop, split: split as u32, map, mrz_top_mm, ink_first: first as f32, pitch: ink_w / 43.6 })
+    Some(MrzGeo {
+        crop,
+        split: split as u32,
+        map,
+        mrz_top_mm,
+        ink_first: first as f32,
+        pitch: ink_w / 43.6,
+    })
 }
 
 fn mrz_score(r: &ocr::Rec) -> f32 {
@@ -706,7 +942,9 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 /// Binarised (ink = 255) copy of a row strip.
 fn binarise(g: &GrayImage) -> GrayImage {
     let lvl = crate::imgops::otsu(g);
-    GrayImage::from_fn(g.width(), g.height(), |x, y| image::Luma([if g.get_pixel(x, y)[0] <= lvl { 255 } else { 0 }]))
+    GrayImage::from_fn(g.width(), g.height(), |x, y| {
+        image::Luma([if g.get_pixel(x, y)[0] <= lvl { 255 } else { 0 }])
+    })
 }
 
 fn pad_white(img: &RgbImage, p: u32) -> RgbImage {
@@ -742,7 +980,12 @@ fn read_run(eng: &mut Engine, crop: &RgbImage, n: usize) -> Option<String> {
 /// correlation with the '<' glyph (learned from the last cell of line 1, which is
 /// filler for any name shorter than the field), and recognise only the
 /// non-filler runs. The recogniser is unreliable on long '<' runs read whole.
-fn read_by_cells(eng: &mut Engine, img: &RgbImage, geo: &MrzGeo, whole: &[String; 2]) -> Option<[String; 2]> {
+fn read_by_cells(
+    eng: &mut Engine,
+    img: &RgbImage,
+    geo: &MrzGeo,
+    whole: &[String; 2],
+) -> Option<[String; 2]> {
     let (w, h) = (img.width(), img.height());
     let (f, p) = (geo.ink_first, geo.pitch);
     let rows = [(0, geo.split), (geo.split, h - geo.split)];
@@ -753,7 +996,9 @@ fn read_by_cells(eng: &mut Engine, img: &RgbImage, geo: &MrzGeo, whole: &[String
         bins.push((strip.clone(), binarise(&gray(&strip))));
     }
     let tmpl = cell_vec(&bins[0].1, cx(43), cx(44))?;
-    let like = |b: &GrayImage, i: usize| cell_vec(b, cx(i), cx(i + 1)).is_some_and(|v| dot(&v, &tmpl) > 0.6);
+    let like = |b: &GrayImage, i: usize| {
+        cell_vec(b, cx(i), cx(i + 1)).is_some_and(|v| dot(&v, &tmpl) > 0.6)
+    };
     if !whole[0].ends_with("<<<") && (0..43).filter(|&i| like(&bins[0].1, i)).count() < 12 {
         return None;
     }
@@ -807,8 +1052,13 @@ fn read_mrz(eng: &mut Engine, geo: &MrzGeo) -> (Option<Mrz>, Vec<String>) {
         };
         let r1 = image::imageops::crop_imm(&img, 0, 0, w, geo.split).to_image();
         let r2 = image::imageops::crop_imm(&img, 0, geo.split, w, h - geo.split).to_image();
-        let (Ok(a), Ok(b)) = (eng.recognise(&r1), eng.recognise(&r2)) else { continue };
-        let whole = [fit44(&mrz::clean(&a.text), false), fit44(&mrz::clean(&b.text), true)];
+        let (Ok(a), Ok(b)) = (eng.recognise(&r1), eng.recognise(&r2)) else {
+            continue;
+        };
+        let whole = [
+            fit44(&mrz::clean(&a.text), false),
+            fit44(&mrz::clean(&b.text), true),
+        ];
         let mut cands = vec![whole.clone()];
         if let Some(c) = read_by_cells(eng, &img, geo, &whole) {
             cands.insert(0, c);
@@ -816,12 +1066,19 @@ fn read_mrz(eng: &mut Engine, geo: &MrzGeo) -> (Option<Mrz>, Vec<String>) {
         for [l1, l2] in cands {
             let m = mrz::parse_td3(&l1, &l2);
             line1s.push(m.raw_lines[0].clone());
-            if best.as_ref().is_none_or(|x| m.checks.count() > x.checks.count()) {
+            if best
+                .as_ref()
+                .is_none_or(|x| m.checks.count() > x.checks.count())
+            {
                 best = Some(m);
             }
         }
         if let Some(x) = &best {
-            if x.checks.all() && line1s.iter().any(|l| mrz::line1_noise(l) == 0 && l.starts_with("P<")) {
+            if x.checks.all()
+                && line1s
+                    .iter()
+                    .any(|l| mrz::line1_noise(l) == 0 && l.starts_with("P<"))
+            {
                 break;
             }
         }
@@ -841,7 +1098,14 @@ fn printed_agreement(l1: &str, texts: &[String]) -> f64 {
 }
 
 fn page_ocr(ctx: &Ctx, eng: &mut Engine, page: &RgbImage, y_max_px: f32) -> Vec<Line> {
-    let Ok(boxes) = eng.detect(page, DetParams { min_side: 736, max_side: 1600, ..DetParams::default() }) else {
+    let Ok(boxes) = eng.detect(
+        page,
+        DetParams {
+            min_side: 736,
+            max_side: 1600,
+            ..DetParams::default()
+        },
+    ) else {
         return Vec::new();
     };
     let mut lines = Vec::new();
@@ -864,11 +1128,21 @@ fn page_ocr(ctx: &Ctx, eng: &mut Engine, page: &RgbImage, y_max_px: f32) -> Vec<
             continue;
         }
         let crop = image::imageops::crop_imm(page, x0, y0, x1 - x0, y1 - y0).to_image();
-        let Ok(r) = eng.recognise(&crop) else { continue };
+        let Ok(r) = eng.recognise(&crop) else {
+            continue;
+        };
         if r.text.is_empty() || r.conf < ctx.cfg.min_line_conf {
             continue;
         }
-        lines.push(Line { text: r.text, conf: r.conf, min_conf: r.min_conf, x, y, w, h });
+        lines.push(Line {
+            text: r.text,
+            conf: r.conf,
+            min_conf: r.min_conf,
+            x,
+            y,
+            w,
+            h,
+        });
     }
     lines.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
     lines
@@ -878,18 +1152,29 @@ fn ink_under(g: &GrayImage, label: &Line, lines: &[Line], ppm: f32, p: &AnchorPa
     let y0 = label.y + label.h + 0.2 * ppm;
     let next = lines
         .iter()
-        .filter(|l| l.y > label.y + label.h && (l.x - label.x).abs() <= p.column_tol_mm * ppm && crate::anchor::label_kind(&l.text).is_some())
+        .filter(|l| {
+            l.y > label.y + label.h
+                && (l.x - label.x).abs() <= p.column_tol_mm * ppm
+                && crate::anchor::label_kind(&l.text).is_some()
+        })
         .map(|l| l.y)
         .fold(f32::MAX, f32::min);
-    let y1 = next.min(label.y + label.h + 6.0 * ppm).min(g.height() as f32);
+    let y1 = next
+        .min(label.y + label.h + 6.0 * ppm)
+        .min(g.height() as f32);
     let x0 = (label.x - ppm).max(0.0);
     let x1 = (label.x + label.w).min(g.width() as f32);
     if y1 <= y0 + 1.0 || x1 <= x0 + 1.0 {
         return 0;
     }
-    let sub = image::imageops::crop_imm(g, x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32).to_image();
+    let sub =
+        image::imageops::crop_imm(g, x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32)
+            .to_image();
     let min_h = p.ink_min_glyph_mm * ppm;
-    crate::imgops::dark_components(&sub, p.ink_dark_max).iter().filter(|c| c.3 as f32 >= min_h).count()
+    crate::imgops::dark_components(&sub, p.ink_dark_max)
+        .iter()
+        .filter(|c| c.3 as f32 >= min_h)
+        .count()
 }
 
 fn region_glare(ctx: &Ctx, page: &RgbImage, x: f32, y: f32, w: f32, h: f32) -> f64 {
@@ -905,19 +1190,32 @@ fn region_glare(ctx: &Ctx, page: &RgbImage, x: f32, y: f32, w: f32, h: f32) -> f
 }
 
 fn label_glare(ctx: &Ctx, page: &RgbImage, d: &Decision, lines: &[Line]) -> Option<bool> {
-    let label = lines.iter().find(|l| crate::anchor::label_kind(&l.text) == Some(crate::anchor::LabelKind::Middle))?;
+    let label = lines
+        .iter()
+        .find(|l| crate::anchor::label_kind(&l.text) == Some(crate::anchor::LabelKind::Middle))?;
     let p = ctx.cfg.page_ppm;
     let _ = d;
-    Some(region_glare(ctx, page, label.x, label.y, label.w.max(40.0 * p), label.h + 6.0 * p) > ctx.cfg.field_glare_max_share)
+    Some(
+        region_glare(
+            ctx,
+            page,
+            label.x,
+            label.y,
+            label.w.max(40.0 * p),
+            label.h + 6.0 * p,
+        ) > ctx.cfg.field_glare_max_share,
+    )
 }
 
 fn expect_ok(req: &ReadRequest, m: &Mrz) -> bool {
     let Some(e) = &req.expect else { return true };
-    let dob_ok = e.date_of_birth.as_deref().is_none_or(|d| d.trim().is_empty() || d.trim() == m.date_of_birth);
-    let doc_ok = e
-        .document_number
+    let dob_ok = e
+        .date_of_birth
         .as_deref()
-        .is_none_or(|d| d.trim().is_empty() || d.trim().to_uppercase().replace('<', "") == m.document_number);
+        .is_none_or(|d| d.trim().is_empty() || d.trim() == m.date_of_birth);
+    let doc_ok = e.document_number.as_deref().is_none_or(|d| {
+        d.trim().is_empty() || d.trim().to_uppercase().replace('<', "") == m.document_number
+    });
     dob_ok && doc_ok
 }
 
@@ -926,7 +1224,10 @@ fn expect_names_ok(req: &ReadRequest, m: &Mrz) -> bool {
     if m.names_unsplit {
         return true; // names_from_viz caps the tier instead
     }
-    let same = |exp: &Option<String>, got: &str| exp.as_deref().is_none_or(|s| s.trim().is_empty() || key(s) == got.replace(' ', ""));
+    let same = |exp: &Option<String>, got: &str| {
+        exp.as_deref()
+            .is_none_or(|s| s.trim().is_empty() || key(s) == got.replace(' ', ""))
+    };
     same(&e.surname, &m.surname) && same(&e.given_names, &m.given_names)
 }
 
@@ -937,7 +1238,15 @@ struct Vote {
     min_conf: f32,
 }
 
-fn reread_middle(ctx: &mut Ctx, eng: &mut Engine, native: &RgbImage, page: &RgbImage, pm: &PageMap, d: &Decision, ti: &mut TierInput) -> Option<FieldOut> {
+fn reread_middle(
+    ctx: &mut Ctx,
+    eng: &mut Engine,
+    native: &RgbImage,
+    page: &RgbImage,
+    pm: &PageMap,
+    d: &Decision,
+    ti: &mut TierInput,
+) -> Option<FieldOut> {
     let mid = d.line.as_ref()?;
     let p = ctx.cfg.page_ppm;
     let pad = ctx.cfg.pad_mm;
@@ -948,17 +1257,30 @@ fn reread_middle(ctx: &mut Ctx, eng: &mut Engine, native: &RgbImage, page: &RgbI
     let mm = |px: f32| px / p - pad;
     let (x0, y0) = (mm(mid.x) - padx, mm(mid.y) - pady);
     let (x1, y1) = (mm(mid.x + mid.w) + padx, mm(mid.y + mid.h) + pady);
-    let quad = [pm.native(x0, y0), pm.native(x1, y0), pm.native(x1, y1), pm.native(x0, y1)];
+    let quad = [
+        pm.native(x0, y0),
+        pm.native(x1, y0),
+        pm.native(x1, y1),
+        pm.native(x0, y1),
+    ];
     let hh = ctx.cfg.reread_height_px;
     let ww = (((x1 - x0) / (y1 - y0)) * hh as f32).round() as u32;
     let crop = warp_quad(native, quad, ww, hh)?;
     let native_h = (y1 - y0) * pm.ppm; // native px of the crop height
     let g = gray(&crop);
     let cl = to_rgb(&clahe(&g, 2.0, 4));
-    let mut votes = vec![Vote { text: mid.text.clone(), conf: mid.conf, min_conf: mid.min_conf }];
+    let mut votes = vec![Vote {
+        text: mid.text.clone(),
+        conf: mid.conf,
+        min_conf: mid.min_conf,
+    }];
     for im in [&crop, &cl] {
         if let Ok(r) = eng.recognise(im) {
-            votes.push(Vote { text: r.text, conf: r.conf, min_conf: r.min_conf });
+            votes.push(Vote {
+                text: r.text,
+                conf: r.conf,
+                min_conf: r.min_conf,
+            });
         }
     }
     // Vote on the folded form, weighted by confidence.
@@ -985,7 +1307,11 @@ fn reread_middle(ctx: &mut Ctx, eng: &mut Engine, native: &RgbImage, page: &RgbI
     let mut printed;
     if let Some(gm) = &geo {
         let nw = reread::word_count(gm);
-        let m: Vec<String> = cands.iter().filter(|c| c.split(' ').count() == nw).cloned().collect();
+        let m: Vec<String> = cands
+            .iter()
+            .filter(|c| c.split(' ').count() == nw)
+            .cloned()
+            .collect();
         if !m.is_empty() {
             cands = m;
         }
@@ -1017,7 +1343,14 @@ fn reread_middle(ctx: &mut Ctx, eng: &mut Engine, native: &RgbImage, page: &RgbI
     let conf = f64::from(wsum / total * wmax);
     // Reads agree on the text; the best read's weakest character must clear the bar.
     let min_char = winners.iter().map(|v| v.min_conf).fold(0.0, f32::max);
-    let fg = region_glare(ctx, page, mid.x, mid.y - 0.2 * mid.h, mid.w * 1.6, mid.h * 1.4);
+    let fg = region_glare(
+        ctx,
+        page,
+        mid.x,
+        mid.y - 0.2 * mid.h,
+        mid.w * 1.6,
+        mid.h * 1.4,
+    );
     if fg > ctx.cfg.field_glare_max_share {
         ctx.reason("glare_near_field");
         ti.glare = true;
@@ -1029,15 +1362,30 @@ fn reread_middle(ctx: &mut Ctx, eng: &mut Engine, native: &RgbImage, page: &RgbI
     ti.enye_restored = enye;
     ti.spacing_inferred = spacing_inferred;
     let printed = norm_name(&printed);
-    Some(FieldOut { folded: Some(fold(&printed)), value: Some(printed), present: Some(true), confidence: (conf * 1000.0).round() / 1000.0 })
+    Some(FieldOut {
+        folded: Some(fold(&printed)),
+        value: Some(printed),
+        present: Some(true),
+        confidence: (conf * 1000.0).round() / 1000.0,
+    })
 }
 
 /// Printed form: prefer a reading that kept diacritics, else the most confident.
 fn best_printed(cands: &[String], winners: &[&Vote]) -> String {
-    let conf_of = |c: &str| winners.iter().filter(|v| norm_name(&v.text) == c).map(|v| v.conf).fold(0.0, f32::max);
+    let conf_of = |c: &str| {
+        winners
+            .iter()
+            .filter(|v| norm_name(&v.text) == c)
+            .map(|v| v.conf)
+            .fold(0.0, f32::max)
+    };
     cands
         .iter()
-        .max_by(|a, b| (fold(a) != **a, conf_of(a)).partial_cmp(&(fold(b) != **b, conf_of(b))).unwrap_or(std::cmp::Ordering::Equal))
+        .max_by(|a, b| {
+            (fold(a) != **a, conf_of(a))
+                .partial_cmp(&(fold(b) != **b, conf_of(b)))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
         .cloned()
         .unwrap_or_default()
 }
@@ -1047,14 +1395,22 @@ mod tests {
     use super::*;
 
     fn is_token(s: &str) -> bool {
-        (1..=REASON_MAX).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        (1..=REASON_MAX).contains(&s.len())
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
     }
 
     #[test]
     fn middle_uncertain_reason_matches_keycloak_pattern() {
-        assert_eq!(middle_uncertain_reason("label_empty"), "middle_uncertain_label_empty");
+        assert_eq!(
+            middle_uncertain_reason("label_empty"),
+            "middle_uncertain_label_empty"
+        );
         assert_eq!(middle_uncertain_reason(""), "middle_uncertain");
-        assert_eq!(middle_uncertain_reason("Odd:why-1"), "middle_uncertain_odd_why_1");
+        assert_eq!(
+            middle_uncertain_reason("Odd:why-1"),
+            "middle_uncertain_odd_why_1"
+        );
         // Every anchor `why` must fit whole (no truncation) and match [a-z0-9_]{1,40}.
         for why in crate::anchor::WHY_CODES {
             let t = middle_uncertain_reason(why);
@@ -1079,11 +1435,22 @@ mod tests {
 
     #[test]
     fn decode_caps_a_40mp_image() {
-        let img = RgbImage::from_fn(7744, 5164, |x, y| image::Rgb([(x % 251) as u8, (y % 241) as u8, 128]));
+        let img = RgbImage::from_fn(7744, 5164, |x, y| {
+            image::Rgb([(x % 251) as u8, (y % 241) as u8, 128])
+        });
         let mut jpg = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 80).encode_image(&img).expect("encode");
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 80)
+            .encode_image(&img)
+            .expect("encode");
         drop(img);
-        let mut ctx = Ctx { cfg: Config::default(), t0: Instant::now(), reasons: Vec::new(), timings: BTreeMap::new(), width: 0, height: 0 };
+        let mut ctx = Ctx {
+            cfg: Config::default(),
+            t0: Instant::now(),
+            reasons: Vec::new(),
+            timings: BTreeMap::new(),
+            width: 0,
+            height: 0,
+        };
         let out = decode(&mut ctx, &jpg).expect("decoded");
         assert_eq!((out.width(), out.height()), (4096, 2731));
         assert!(ctx.reasons.is_empty(), "{:?}", ctx.reasons);

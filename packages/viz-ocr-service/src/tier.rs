@@ -65,7 +65,13 @@ pub struct TierParams {
 
 impl Default for TierParams {
     fn default() -> Self {
-        Self { a_conf: 0.90, a_char_conf: 0.90, a_cap_px: 14.0, b_conf: 0.75, b_distance: 1 }
+        Self {
+            a_conf: 0.90,
+            a_char_conf: 0.90,
+            a_cap_px: 14.0,
+            b_conf: 0.75,
+            b_distance: 1,
+        }
     }
 }
 
@@ -91,7 +97,12 @@ pub fn decide(t: &TierInput, p: &TierParams, reasons: &mut Vec<String>) -> char 
         Some(true) if !t.has_value => 'C',
         Some(true) => {
             let big = t.cap_height_px.is_some_and(|c| c >= p.a_cap_px);
-            if common_a && t.reads_agree && t.conf >= p.a_conf && t.min_char_conf >= p.a_char_conf && big {
+            if common_a
+                && t.reads_agree
+                && t.conf >= p.a_conf
+                && t.min_char_conf >= p.a_char_conf
+                && big
+            {
                 'A'
             } else if dmax.is_some_and(|d| d <= p.b_distance) || t.conf >= p.b_conf {
                 'B'

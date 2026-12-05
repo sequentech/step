@@ -32,7 +32,9 @@ fn to_alpha(c: char) -> char {
 }
 
 fn fix(s: &str, digits: bool) -> String {
-    s.chars().map(|c| if digits { to_digit(c) } else { to_alpha(c) }).collect()
+    s.chars()
+        .map(|c| if digits { to_digit(c) } else { to_alpha(c) })
+        .collect()
 }
 
 fn char_value(c: char) -> u32 {
@@ -46,7 +48,11 @@ fn char_value(c: char) -> u32 {
 /// ICAO 9303 check digit (weights 7, 3, 1).
 pub fn check_digit(s: &str) -> char {
     const W: [u32; 3] = [7, 3, 1];
-    let sum: u32 = s.chars().enumerate().map(|(i, c)| char_value(c) * W[i % 3]).sum();
+    let sum: u32 = s
+        .chars()
+        .enumerate()
+        .map(|(i, c)| char_value(c) * W[i % 3])
+        .sum();
     char::from_digit(sum % 10, 10).unwrap_or('0')
 }
 
@@ -89,10 +95,15 @@ pub struct Checks {
 impl Checks {
     /// Number of passing checks.
     pub fn count(&self) -> usize {
-        [self.document_number, self.date_of_birth, self.expiry, self.composite]
-            .iter()
-            .filter(|b| **b)
-            .count()
+        [
+            self.document_number,
+            self.date_of_birth,
+            self.expiry,
+            self.composite,
+        ]
+        .iter()
+        .filter(|b| **b)
+        .count()
     }
     /// All four pass.
     pub fn all(&self) -> bool {
@@ -133,7 +144,10 @@ pub struct Mrz {
 /// against it, they are filler misread (which would break the composite).
 pub fn repair_personal(pers: &str, pers_cd: char) -> (String, char) {
     let cd = if pers_cd == 'O' { '0' } else { pers_cd };
-    if (cd == '<' || cd == '0') && pers.chars().any(|c| c != '<') && (cd == '<' || check_digit(pers) != '0') {
+    if (cd == '<' || cd == '0')
+        && pers.chars().any(|c| c != '<')
+        && (cd == '<' || check_digit(pers) != '0')
+    {
         return ("<".repeat(14), cd);
     }
     (pers.to_string(), cd)
@@ -152,7 +166,10 @@ fn split_names(name_part: &str) -> (String, String, bool) {
 }
 
 fn spaced(s: &str) -> String {
-    s.replace('<', " ").split_whitespace().collect::<Vec<_>>().join(" ")
+    s.replace('<', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Parse both TD3 lines with positional repair.
@@ -255,7 +272,11 @@ pub fn build_td3(
     let l1 = pad44(&format!("P<{issuing}{}<<{}", nf(surname), nf(given_names)));
     let doc = pad44(document_number)[..9].to_string();
     let pers = pad44(personal)[..14].to_string();
-    let pers_cd = if personal.is_empty() { '<' } else { check_digit(&pers) };
+    let pers_cd = if personal.is_empty() {
+        '<'
+    } else {
+        check_digit(&pers)
+    };
     let body = format!(
         "{doc}{}{nationality}{date_of_birth}{}{sex}{expiry}{}{pers}{pers_cd}",
         check_digit(&doc),
@@ -272,7 +293,17 @@ mod tests {
     use super::*;
 
     fn sample() -> (String, String) {
-        build_td3("DELA CRUZ", "JUAN", "P1234567A", "PHL", "900101", "M", "300101", "PHL", "")
+        build_td3(
+            "DELA CRUZ",
+            "JUAN",
+            "P1234567A",
+            "PHL",
+            "900101",
+            "M",
+            "300101",
+            "PHL",
+            "",
+        )
     }
 
     #[test]
@@ -303,7 +334,10 @@ mod tests {
         let m = parse_td3(l1, &l2);
         assert_eq!(m.given_names, "JUAN CARLOS");
         assert!(line1_noise(l1) >= 3);
-        assert_eq!(line1_noise("P<PHLDELA<CRUZ<<JUAN<CARLOS<<<<<<<<<<<<<<<<<"), 0);
+        assert_eq!(
+            line1_noise("P<PHLDELA<CRUZ<<JUAN<CARLOS<<<<<<<<<<<<<<<<<"),
+            0
+        );
     }
 
     #[test]

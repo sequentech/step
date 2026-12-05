@@ -46,7 +46,10 @@ pub fn laplacian_var(g: &GrayImage) -> f64 {
     for y in 1..h - 1 {
         for x in 1..w - 1 {
             let i = y * w + x;
-            let v = f64::from(raw[i - 1]) + f64::from(raw[i + 1]) + f64::from(raw[i - w]) + f64::from(raw[i + w])
+            let v = f64::from(raw[i - 1])
+                + f64::from(raw[i + 1])
+                + f64::from(raw[i - w])
+                + f64::from(raw[i + w])
                 - 4.0 * f64::from(raw[i]);
             s += v;
             s2 += v * v;
@@ -68,7 +71,11 @@ pub fn glare_share(img: &RgbImage, v_min: u8, s_max: u8) -> f64 {
         let mx = p[0].max(p[1]).max(p[2]);
         let mn = p[0].min(p[1]).min(p[2]);
         if mx >= v_min {
-            let s = if mx == 0 { 0 } else { (u32::from(mx - mn) * 255 / u32::from(mx)) as u8 };
+            let s = if mx == 0 {
+                0
+            } else {
+                (u32::from(mx - mn) * 255 / u32::from(mx)) as u8
+            };
             if s <= s_max {
                 c += 1;
             }
@@ -183,18 +190,32 @@ pub fn warp_quad(img: &RgbImage, src: [Pt; 4], w: u32, h: u32) -> Option<RgbImag
         }
     }
     let srcimg = base.as_ref().unwrap_or(img);
-    let dst = [(0.0, 0.0), (w as f32, 0.0), (w as f32, h as f32), (0.0, h as f32)];
+    let dst = [
+        (0.0, 0.0),
+        (w as f32, 0.0),
+        (w as f32, h as f32),
+        (0.0, h as f32),
+    ];
     // Projection maps output -> input when built from (dst, src) and applied via warp_into's inverse.
     let proj = Projection::from_control_points(quad, dst)?;
     let mut out = RgbImage::new(w, h);
-    warp_into(srcimg, &proj, Interpolation::Bilinear, Rgb([255, 255, 255]), &mut out);
+    warp_into(
+        srcimg,
+        &proj,
+        Interpolation::Bilinear,
+        Rgb([255, 255, 255]),
+        &mut out,
+    );
     Some(out)
 }
 
 /// Apply a 3x3 projective matrix (row-major) to a point.
 pub fn apply_h(m: &[f32; 9], p: Pt) -> Pt {
     let d = m[6] * p.0 + m[7] * p.1 + m[8];
-    ((m[0] * p.0 + m[1] * p.1 + m[2]) / d, (m[3] * p.0 + m[4] * p.1 + m[5]) / d)
+    (
+        (m[0] * p.0 + m[1] * p.1 + m[2]) / d,
+        (m[3] * p.0 + m[4] * p.1 + m[5]) / d,
+    )
 }
 
 /// Otsu threshold level.
@@ -248,14 +269,22 @@ mod tests {
         let g = GrayImage::from_fn(64, 64, |x, _| Luma([100 + (x % 20) as u8]));
         let c = clahe(&g, 2.0, 8);
         assert_eq!(c.dimensions(), (64, 64));
-        let (mn, mx) = c.pixels().fold((255u8, 0u8), |a, p| (a.0.min(p[0]), a.1.max(p[0])));
+        let (mn, mx) = c
+            .pixels()
+            .fold((255u8, 0u8), |a, p| (a.0.min(p[0]), a.1.max(p[0])));
         assert!(mx - mn > 19);
     }
 
     #[test]
     fn warp_identity_quad() {
         let img = RgbImage::from_fn(100, 50, |x, _| Rgb([x as u8, 0, 0]));
-        let out = warp_quad(&img, [(0.0, 0.0), (100.0, 0.0), (100.0, 50.0), (0.0, 50.0)], 100, 50).unwrap();
+        let out = warp_quad(
+            &img,
+            [(0.0, 0.0), (100.0, 0.0), (100.0, 50.0), (0.0, 50.0)],
+            100,
+            50,
+        )
+        .unwrap();
         assert!((i32::from(out.get_pixel(50, 25)[0]) - 50).abs() <= 1);
     }
 
