@@ -105,11 +105,7 @@ export default function PublishedBallot() {
                 aria-busy="true"
                 sx={{display: "flex", alignItems: "center", gap: 1}}
             >
-                <CircularProgress
-                    className="published-ballot-loading-progress"
-                    size={24}
-                    aria-hidden="true"
-                />
+                <CircularProgress className="published-ballot-loading-progress" size={24} />
                 {t("a11y.loading")}
             </Box>
         )
