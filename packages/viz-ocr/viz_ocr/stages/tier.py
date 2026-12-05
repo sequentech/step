@@ -25,6 +25,8 @@ class Tier(Stage):
             tier = "B"
         else:
             tier = "C"
+        if tier == "A" and ctx.get("middle_glare"):
+            tier = "B"  # glare may hide letters (e.g. a cut-off final letter)
         if tier != "A":
             if dmax is None:
                 ctx.reasons.append("tier: calibration lines not found")
