@@ -69,6 +69,8 @@ use windmill::services::export::export_users::{
 };
 use windmill::services::external::utils::datafix_annotations;
 use windmill::services::keycloak_events::list_keycloak_events_by_type;
+use windmill::services::signing::actions::manual_verification::check_voter_reach;
+use windmill::services::signing::{SigningCaller, SigningError};
 use windmill::services::tasks_execution::*;
 use windmill::services::users::{census_edit_refusal, list_users_has_voted};
 use windmill::services::users::{
@@ -1726,6 +1728,39 @@ pub async fn edit_user(
                 format!("Error acquiring hasura transaction {:?}", e),
             )
         })?;
+
+    // An inspector edits only voters of their own Post.
+    if let Some(election_event_id) = input.election_event_id.as_deref() {
+        let ids = Uuid::parse_str(&input.tenant_id)
+            .ok()
+            .zip(Uuid::parse_str(election_event_id).ok());
+        let caller = SigningCaller::from_claims(&claims);
+        if ids.is_none() && caller.limited_to_posts() {
+            return Err(EditUserError::from((
+                Status::Forbidden,
+                "This voter belongs to a Post you can't access.".to_string(),
+            )));
+        }
+        if let Some((tenant, event)) = ids {
+            check_voter_reach(
+                &hasura_transaction,
+                &caller,
+                tenant,
+                event,
+                &input.user_id,
+            )
+            .await
+            .map_err(|error| match error {
+                SigningError::Forbidden(message) => {
+                    EditUserError::from((Status::Forbidden, message))
+                }
+                other => EditUserError::from((
+                    Status::InternalServerError,
+                    format!("Error checking the voter's Post: {other:?}"),
+                )),
+            })?;
+        }
+    }
 
     // check if the voter has voted
     if !voter_voted_edit {
