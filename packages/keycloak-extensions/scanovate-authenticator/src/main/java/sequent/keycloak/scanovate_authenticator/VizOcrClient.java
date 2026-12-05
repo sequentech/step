@@ -161,6 +161,10 @@ public class VizOcrClient {
     return enabled;
   }
 
+  long timeoutMs() {
+    return timeout.toMillis();
+  }
+
   /**
    * Reads the middle name from the untouched photo of the document, given what Scanovate read from
    * its machine readable zone. Never throws.

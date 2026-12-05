@@ -140,6 +140,7 @@ public class ScanovateAuthenticator implements Authenticator {
   private final Function<DocumentLivenessSettings, DocumentLivenessClient> documentLivenessFactory;
   private final Function<KeycloakSession, HoldingPhotos> holdingFactory;
   private final VizOcrClient vizOcr;
+  private final EarlyVizReads earlyReads;
 
   public ScanovateAuthenticator() {
     this(
@@ -169,6 +170,23 @@ public class ScanovateAuthenticator implements Authenticator {
       Function<DocumentLivenessSettings, DocumentLivenessClient> documentLivenessFactory,
       Function<KeycloakSession, HoldingPhotos> holdingFactory,
       VizOcrClient vizOcr) {
+    this(
+        sessionsFactory,
+        faceMatchFactory,
+        documentLivenessFactory,
+        holdingFactory,
+        vizOcr,
+        EarlyVizReads.SHARED);
+  }
+
+  ScanovateAuthenticator(
+      BiFunction<OnPremService, KeycloakSession, OnPremSessions> sessionsFactory,
+      Function<FaceMatchSettings, FaceMatchClient> faceMatchFactory,
+      Function<DocumentLivenessSettings, DocumentLivenessClient> documentLivenessFactory,
+      Function<KeycloakSession, HoldingPhotos> holdingFactory,
+      VizOcrClient vizOcr,
+      EarlyVizReads earlyReads) {
+    this.earlyReads = earlyReads;
     this.sessionsFactory = sessionsFactory;
     this.faceMatchFactory = faceMatchFactory;
     this.documentLivenessFactory = documentLivenessFactory;
@@ -346,9 +364,16 @@ public class ScanovateAuthenticator implements Authenticator {
     capture.put(FTL_ATTEMPTS_LEFT, attemptsLeft(context, maxAttempts));
     capture.put(FTL_MAX_ATTEMPTS, maxAttempts);
     capture.put(FTL_DOCUMENT_CAMERA, services.documentCamera().pageValue());
+    earlyReads.discard(authSession.getAuthNote(OCR_TOKEN_NOTE));
     capture.put(
         FTL_OCR,
         page(context, services.onPrem(), OnPremService.OCR, OCR_TOKEN_NOTE, caseId, ocrParameters));
+    // The OCR result callback starts the middle name read, see EarlyVizReads.
+    earlyReads.expect(
+        authSession.getAuthNote(OCR_TOKEN_NOTE),
+        owner(authSession),
+        documentType(config, authSession),
+        vizOcr);
     capture.put(
         FTL_LIVENESS,
         page(
@@ -443,6 +468,20 @@ public class ScanovateAuthenticator implements Authenticator {
   }
 
   private void capture(AuthenticationFlowContext context) {
+    String ocrToken = context.getAuthenticationSession().getAuthNote(OCR_TOKEN_NOTE);
+    try {
+      capture(context, ocrToken);
+    } finally {
+      earlyReads.discard(ocrToken);
+    }
+  }
+
+  /** The auth session and tab an early read belongs to. */
+  private static String owner(AuthenticationSessionModel authSession) {
+    return authSession.getParentSession().getId() + "/" + authSession.getTabId();
+  }
+
+  private void capture(AuthenticationFlowContext context, String ocrToken) {
     Map<String, String> config = config(context);
     AuthenticationSessionModel authSession = context.getAuthenticationSession();
     String caseId = authSession.getAuthNote(CASE_ID_NOTE);
@@ -514,7 +553,10 @@ public class ScanovateAuthenticator implements Authenticator {
       return;
     }
     readDocument(
-        context, document.get().reading().orElseThrow(), document.get().document().orElseThrow());
+        context,
+        document.get().reading().orElseThrow(),
+        document.get().document().orElseThrow(),
+        ocrToken);
   }
 
   /**
@@ -664,7 +706,8 @@ public class ScanovateAuthenticator implements Authenticator {
    * Validates what OCR read from the document against the rules and stores the attributes for the
    * voter to confirm.
    */
-  private void readDocument(AuthenticationFlowContext context, JsonNode reading, byte[] photo) {
+  private void readDocument(
+      AuthenticationFlowContext context, JsonNode reading, byte[] photo, String ocrToken) {
     Map<String, String> config = config(context);
     AuthenticationSessionModel authSession = context.getAuthenticationSession();
     String caseId = authSession.getAuthNote(CASE_ID_NOTE);
@@ -699,7 +742,9 @@ public class ScanovateAuthenticator implements Authenticator {
       if (storeRules.isPresent()) {
         Optional<String> middleNameAttribute = AttributeRules.vizAttribute(storeRules.get());
         if (middleNameAttribute.isPresent()) {
-          middleName = readMiddleName(context, reading, photo, docType, middleNameAttribute.get());
+          middleName =
+              readMiddleName(
+                  context, reading, photo, docType, middleNameAttribute.get(), ocrToken);
           reading = middleName.merged(reading);
         }
       }
@@ -803,9 +848,21 @@ public class ScanovateAuthenticator implements Authenticator {
       JsonNode reading,
       byte[] photo,
       String docType,
-      String attribute) {
+      String attribute,
+      String ocrToken) {
     diagnostic(context, "stage", "viz_ocr");
-    VizOcrClient.Result result = vizOcr.read(photo, reading, docType);
+    Optional<VizOcrClient.Result> early =
+        vizOcr.enabled()
+            ? earlyReads.take(
+                ocrToken,
+                owner(context.getAuthenticationSession()),
+                photo,
+                reading,
+                docType,
+                vizOcr.timeoutMs())
+            : Optional.empty();
+    diagnostic(context, "viz_early", Boolean.toString(early.isPresent()));
+    VizOcrClient.Result result = early.orElseGet(() -> vizOcr.read(photo, reading, docType));
     String typed = context.getAuthenticationSession().getAuthNote(attribute);
     Optional<String> value = Optional.empty();
     String agreement = "not_compared";
@@ -933,6 +990,7 @@ public class ScanovateAuthenticator implements Authenticator {
       authSession.removeAuthNote(LIVENESS_TOKEN_NOTE);
     }
     String ocrToken = authSession.getAuthNote(OCR_TOKEN_NOTE);
+    earlyReads.discard(ocrToken);
     if (ocrToken != null) {
       sessionsFactory.apply(OnPremService.OCR, context.getSession()).discard(ocrToken);
       authSession.removeAuthNote(OCR_TOKEN_NOTE);
