@@ -162,7 +162,7 @@ window.kcContext.clientBaseUrl = decodeHtmlEntities("${client.baseUrl?js_string}
     "scanovateDocumentStepTitle", "scanovateDocumentStepLead", "scanovateDocumentFrameTitle",
     "scanovateUseFrontCamera", "scanovateUseRearCamera",
     "scanovateFaceStepTitle", "scanovateFaceStepLead", "scanovateFaceFrameTitle",
-    "scanovateIPadTitle", "scanovateIPadLead", "scanovateIPadTryHere", "scanovateIPadQrLabel",
+    "scanovateIPadTip", "scanovateIPadTipClose", "scanovateIPadOtherDevice", "scanovateIPadLead", "scanovateIPadQrLabel",
     "scanovateHoldingStepTitle", "scanovateHoldingStepLead", "scanovateHoldingCameraLabel",
     "scanovateHoldingPhotoLabel", "scanovateHoldingKeepStill", "scanovateHoldingCountdown",
     "scanovateHoldingProgress", "scanovateHoldingRetake", "scanovateHoldingUse",
