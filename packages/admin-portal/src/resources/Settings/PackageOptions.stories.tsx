@@ -153,6 +153,7 @@ export const RequiringSections: Story = {
 }
 
 export const HelpOnFocus: Story = {
+    parameters: {widgets: ["InfoTip"]},
     play: async ({canvasElement}) => {
         const group = panel(canvasElement)
         const trustees = group.getByRole("checkbox", {name: "import trustees"})
