@@ -128,10 +128,20 @@ export const RequiringSections: Story = {
         const group = panel(canvasElement)
         // Messaging accounts is opt-in as a requirement; requiring it is one click.
         const messaging = group.getByRole("checkbox", {name: "messaging-accounts"})
+        const summary = canvas.getByTestId("story-requirements-summary")
+        const required = (selected: number) =>
+            i18n.t("configurationPackage.workflow.optionsSummary", {
+                selected,
+                available: PACKAGE_SECTIONS.length,
+            })
+        // By default five sections are required (not Trustees, Message templates
+        // or Messaging accounts).
+        await expect(DEFAULT_REQUIREMENTS.sections).toHaveLength(5)
+        await expect(summary).toHaveTextContent(required(5))
         await expect(messaging).not.toBeChecked()
         await userEvent.click(messaging)
         await expect(messaging).toBeChecked()
-        await expect(canvas.getByTestId("story-requirements-summary")).toHaveTextContent("7")
+        await expect(summary).toHaveTextContent(required(6))
         // Projects is a choice only: it has no requirement box.
         await expect(
             within(group.getByTestId("package-option-projects")).getAllByRole("checkbox")

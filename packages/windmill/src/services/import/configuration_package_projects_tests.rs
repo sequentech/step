@@ -725,3 +725,70 @@ fn the_operator_is_bound_to_the_applications_tenant() {
 fn the_bundled_projects_registry_is_compatible() {
     assert!(registry().is_ok());
 }
+
+#[test]
+fn a_projects_stop_is_typed_and_names_no_cause() {
+    let cause = "db-host:5432 column \"x\" {\"k\": 1}";
+    let stops = [
+        (
+            ProjectsStatus::Blocked {
+                errors: vec![cause.into()],
+            },
+            ProjectsStop::Blocked,
+            "blocked",
+        ),
+        (
+            ProjectsStatus::NeedsTimezone {
+                errors: vec![cause.into()],
+            },
+            ProjectsStop::NeedsTimezone,
+            "needs-timezone",
+        ),
+        (
+            ProjectsStatus::Failed {
+                error: cause.into(),
+            },
+            ProjectsStop::Failed,
+            "failed",
+        ),
+        (
+            ProjectsStatus::Unknown {
+                error: cause.into(),
+            },
+            ProjectsStop::NotConfirmed,
+            "not-confirmed",
+        ),
+    ];
+    for (status, stop, code) in stops {
+        assert_eq!(status.stop(), Some(stop));
+        assert_eq!(stop.code(), code);
+        // Fixed text only: never the recorded cause or package data.
+        assert!(!stop.detail().contains("db-host"), "{}", stop.detail());
+        assert!(stop.detail().starts_with("Projects"), "{}", stop.detail());
+    }
+    // Not confirmed is uncertainty: not a rollback, not a lost connection.
+    let unknown = ProjectsStop::NotConfirmed.detail();
+    assert!(unknown.contains("not known"), "{unknown}");
+    assert!(!unknown.contains("connection"), "{unknown}");
+    assert!(!unknown.contains("rolled back"), "{unknown}");
+    assert!(unknown.contains("already applied stay applied"), "{unknown}");
+    for not_stopped in [
+        ProjectsStatus::NotSelected,
+        ProjectsStatus::Pending,
+        ProjectsStatus::NoSchedule {
+            reason: "r".into(),
+        },
+    ] {
+        assert_eq!(not_stopped.stop(), None);
+    }
+}
+
+#[test]
+fn an_unconfirmed_projects_commit_states_uncertainty_only() {
+    use crate::services::import::configuration_package_target::PROJECTS_COMMIT_UNKNOWN;
+    // The commit error is not classified, so the record claims no cause
+    // (such as a lost connection) it never established.
+    assert!(!PROJECTS_COMMIT_UNKNOWN.contains("connection"));
+    assert!(PROJECTS_COMMIT_UNKNOWN.contains("not known"));
+    assert!(PROJECTS_COMMIT_UNKNOWN.contains("already applied stay applied"));
+}

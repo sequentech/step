@@ -1047,8 +1047,9 @@ const PROJECTS_RIGHTS: &str = "Importing Projects needs a current Admin Portal a
 /// A Projects write that failed inside its own transaction, which was rolled
 /// back: Projects is as it was. The cause is logged, not recorded.
 const PROJECTS_FAILED: &str = "The Projects import failed on an internal error and was rolled back: Projects is as it was. Sections already applied stay applied. Preview and apply the same package again with Import Projects to retry only Projects";
-/// The Projects commit's reply was lost: it may or may not have landed.
-const PROJECTS_COMMIT_UNKNOWN: &str = "The connection was lost while saving the Projects import; whether it was saved is not known. Preview and apply the same package again with Import Projects: it finds out and imports only what is missing";
+/// The Projects commit returned an error, which is not classified: it may or
+/// may not have landed, so the record states only that uncertainty.
+pub(crate) const PROJECTS_COMMIT_UNKNOWN: &str = "Saving the Projects import did not confirm; whether it was saved is not known. Sections already applied stay applied. Preview and apply the same package again with Import Projects: it finds out and imports only what is missing";
 
 /// The head of one revision chain an applied package's events were recorded
 /// on: the event this application derives for the chain, and the newest
@@ -1393,7 +1394,7 @@ impl PlatformTarget {
                 crate::tasks::audit_log_outbox::kick_audit_log_outbox();
                 Ok(status)
             }
-            // The commit's reply was lost: it may or may not have landed. The
+            // The commit returned an error: it may or may not have landed. The
             // next run's preview finds out (the same package is `identical`).
             Err(error) => {
                 tracing::error!("committing the Projects import: {error}");

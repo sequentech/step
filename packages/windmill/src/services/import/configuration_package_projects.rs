@@ -278,7 +278,62 @@ pub enum ProjectsStatus {
     Unknown { error: String },
 }
 
+/// Why a run's Projects step stopped it: a typed reason with fixed wording,
+/// safe for the task's own log and error detail (never the recorded cause,
+/// an internal error or package data).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectsStop {
+    /// The package or its schedule cannot be planned as it is.
+    Blocked,
+    /// A new project needs the operator's explicit timezone.
+    NeedsTimezone,
+    /// The import failed and was rolled back.
+    Failed,
+    /// Whether the import was saved is not known.
+    NotConfirmed,
+}
+
+impl ProjectsStop {
+    /// A stable code for logs.
+    pub fn code(self) -> &'static str {
+        match self {
+            ProjectsStop::Blocked => "blocked",
+            ProjectsStop::NeedsTimezone => "needs-timezone",
+            ProjectsStop::Failed => "failed",
+            ProjectsStop::NotConfirmed => "not-confirmed",
+        }
+    }
+
+    /// What is known, in fixed words; the run's record has the details.
+    pub fn detail(self) -> &'static str {
+        match self {
+            ProjectsStop::Blocked => STOP_BLOCKED,
+            ProjectsStop::NeedsTimezone => STOP_NEEDS_TIMEZONE,
+            ProjectsStop::Failed => STOP_FAILED,
+            ProjectsStop::NotConfirmed => STOP_NOT_CONFIRMED,
+        }
+    }
+}
+
+const STOP_BLOCKED: &str =
+    "Projects could not be planned from this package; see the run's Projects result";
+const STOP_NEEDS_TIMEZONE: &str =
+    "Projects needs a timezone chosen for the new project; preview again with one";
+const STOP_FAILED: &str = "Projects import failed and was rolled back: Projects is as it was. Sections already applied stay applied";
+const STOP_NOT_CONFIRMED: &str = "Projects import was not confirmed: whether it was saved is not known. Sections already applied stay applied";
+
 impl ProjectsStatus {
+    /// The typed reason this status stops a run with, if it does.
+    pub fn stop(&self) -> Option<ProjectsStop> {
+        match self {
+            ProjectsStatus::Blocked { .. } => Some(ProjectsStop::Blocked),
+            ProjectsStatus::NeedsTimezone { .. } => Some(ProjectsStop::NeedsTimezone),
+            ProjectsStatus::Failed { .. } => Some(ProjectsStop::Failed),
+            ProjectsStatus::Unknown { .. } => Some(ProjectsStop::NotConfirmed),
+            _ => None,
+        }
+    }
+
     /// Settled for a run that chose to import: nothing remains to do.
     pub fn settled(&self) -> bool {
         matches!(

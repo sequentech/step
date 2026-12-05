@@ -23,7 +23,7 @@ use crate::services::import::configuration_package_demo_credentials::VerifiedDem
 use crate::services::import::configuration_package_messaging::PackageMessaging;
 use crate::services::import::configuration_package_projects::{
     ConfirmedProjects, ProjectsChoice, ProjectsHistory, ProjectsOperator, ProjectsRecord,
-    ProjectsStatus,
+    ProjectsStatus, ProjectsStop,
 };
 use crate::services::import::configuration_package_sections::{read_admin_rows, read_group_roles};
 use crate::services::import::configuration_package_selection::Selection;
@@ -138,6 +138,35 @@ struct TaskRowStore<'a> {
     retry_document: Option<RetryDocument<'a>>,
 }
 
+/// The typed reason the run's Projects step stopped it, if it did.
+fn projects_stop(record: &ApplicationRecord) -> Option<ProjectsStop> {
+    record
+        .projects
+        .as_ref()
+        .and_then(|projects| projects.status.stop())
+}
+
+/// An outcome with a Projects stop's fixed code and wording (never the
+/// recorded cause): what the task's log and its error detail say.
+fn outcome_text(outcome: Outcome, stop: Option<ProjectsStop>) -> String {
+    match stop {
+        Some(stop) if outcome != Outcome::Running => {
+            format!("{outcome:?} · Projects {}: {}", stop.code(), stop.detail())
+        }
+        _ => format!("{outcome:?}"),
+    }
+}
+
+/// The task log line for a saved record.
+fn outcome_log(record: &ApplicationRecord) -> String {
+    outcome_text(record.outcome, projects_stop(record))
+}
+
+/// The task wrapper's error for a run that did not preview or apply.
+fn terminal_error(outcome: Outcome, stop: Option<ProjectsStop>) -> anyhow::Error {
+    anyhow!("configuration package {}", outcome_text(outcome, stop))
+}
+
 /// What a run's task row keeps with its record.
 fn saved_annotations(record: &ApplicationRecord, document_id: &str) -> serde_json::Value {
     json!({
@@ -168,7 +197,7 @@ impl ProgressStore for TaskRowStore<'_> {
         let updated =
             serde_json::to_value(crate::services::serialize_tasks_logs::append_general_log(
                 &logs,
-                &format!("{:?}", record.outcome),
+                &outcome_log(record),
             ))?;
         update_with_annotations(
             &self.task.tenant_id,
@@ -1148,7 +1177,7 @@ fn require_unwrapped_package(bytes: &[u8]) -> anyhow::Result<()> {
 async fn execute(
     body: &ApplyConfigurationPackageBody,
     task_execution: &TasksExecution,
-) -> anyhow::Result<Outcome> {
+) -> anyhow::Result<(Outcome, Option<ProjectsStop>)> {
     // The application's claim first: one package application per tenant at a
     // time, whatever the package. Held by an open transaction on a connection
     // of its own, so it ends with the run, or with the worker if that dies;
@@ -1632,7 +1661,7 @@ async fn execute(
     };
     drop(store);
     claim.rollback().await?;
-    record.map(|record| record.outcome)
+    record.map(|record| (record.outcome, projects_stop(&record)))
 }
 
 #[instrument(err, skip(body))]
@@ -1645,9 +1674,9 @@ pub async fn apply_configuration_package(
     task_execution: TasksExecution,
 ) -> Result<()> {
     match execute(&body, &task_execution).await {
-        Ok(outcome) => match outcome {
+        Ok((outcome, stop)) => match outcome {
             Outcome::Previewed | Outcome::Applied => Ok(()),
-            outcome => Err(anyhow!("configuration package {outcome:?}").into()),
+            outcome => Err(terminal_error(outcome, stop).into()),
         },
         Err(error) => {
             let mut db: DbClient = get_hasura_pool()
@@ -1774,6 +1803,32 @@ mod tests {
             projects: None,
             resumed_from: None,
         }
+    }
+
+    #[test]
+    fn the_task_log_names_a_projects_stop_without_its_cause() {
+        let mut stopped = record(Outcome::Unknown);
+        let mut projects = ProjectsRecord::new(ProjectsChoice::Import, ProjectsHistory::default());
+        projects.status = ProjectsStatus::Unknown {
+            error: "db-host:5432 refused".into(),
+        };
+        stopped.projects = Some(projects);
+        let line = outcome_log(&stopped);
+        assert!(line.starts_with("Unknown · "), "{line}");
+        assert!(line.contains("not-confirmed"), "{line}");
+        assert!(line.contains("not known"), "{line}");
+        assert!(!line.contains("db-host"), "{line}");
+        // The task wrapper's error carries the same fixed reason.
+        assert_eq!(
+            terminal_error(Outcome::Unknown, projects_stop(&stopped)).to_string(),
+            format!("configuration package {line}"),
+        );
+        // No Projects stop: the outcome alone, as before.
+        assert_eq!(outcome_log(&record(Outcome::Failed)), "Failed");
+        assert_eq!(
+            terminal_error(Outcome::Failed, None).to_string(),
+            "configuration package Failed"
+        );
     }
 
     #[test]

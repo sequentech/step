@@ -1396,6 +1396,108 @@ describe("the Projects (Gantt) choice", () => {
         )
         expect(screen.getByTestId("package-projects-retry")).toBeTruthy()
     })
+
+    const projectsOnlyPreview = () => {
+        const preview = record("previewed") as any
+        for (const section of preview.application.sections) {
+            section.status = {
+                state: "unchanged",
+                preview: {needsApply: false, changes: [], blockers: []},
+            }
+        }
+        preview.application.projects = {
+            choice: "import",
+            status: {
+                state: "previewed",
+                preview: {
+                    projectId: "p-1",
+                    projectExists: false,
+                    name: "Overseas voting",
+                    source: {},
+                    counts: {create: 3, update: 0, unchanged: 0, delete: 0, kept: 0},
+                    pluginEnabled: true,
+                    identical: false,
+                },
+            },
+            history: {applied: false},
+        }
+        return preview
+    }
+
+    it("counts, lists and tabulates a preview that changes only Projects", async () => {
+        mockApply.mockResolvedValueOnce(accepted("task-p"))
+        const view = render(<SettingsConfigurationPackage />)
+        await upload()
+        mockTask = task("task-p", "SUCCESS", projectsOnlyPreview())
+        view.rerender(<SettingsConfigurationPackage />)
+        // The summary count includes Projects.
+        expect(screen.getByText('configurationPackage.toChange {"count":1}')).toBeTruthy()
+        // The result table's ninth, display-only row.
+        const row = screen.getByTestId("section-projects")
+        expect(row.textContent).toContain("configurationPackage.projects.title")
+        expect(screen.getByTestId("section-state-projects").textContent).toContain(
+            "configurationPackage.projects.state.previewed"
+        )
+        expect(within(row).getByTestId("section-details-projects").textContent).toContain(
+            '"create":3'
+        )
+        fireEvent.click(applyButton())
+        // Not "nothing to change": Projects is listed, after the sections.
+        expect(screen.queryByText("configurationPackage.nothingToChange")).toBeNull()
+        expect(screen.getByTestId("package-proposed-projects")).toBeTruthy()
+        const order = screen.getByTestId("package-confirm-order")
+        expect(Array.from(order.querySelectorAll("li")).map((li) => li.textContent)).toEqual([
+            "configurationPackage.projects.title",
+        ])
+        // Never a wire section.
+        expect(mockApply.mock.calls[0][0].variables.importSections).not.toContain("projects")
+    })
+
+    it("shows an unconfirmed Projects import as not known in the run, the table and the retry", async () => {
+        const view = await previewed()
+        mockApply.mockResolvedValueOnce(accepted("task-a"))
+        await apply()
+        // The record says applied; its task row does not confirm it.
+        mockTask = task("task-a", "FAILED", withProjects("applied"))
+        view.rerender(<SettingsConfigurationPackage />)
+        expect(screen.getByTestId("package-projects-result").getAttribute("data-state")).toBe(
+            "unknown"
+        )
+        expect(screen.getByTestId("section-state-projects").textContent).toContain(
+            "configurationPackage.projects.state.unknown"
+        )
+        expect(screen.getByTestId("package-projects-retry")).toBeTruthy()
+        expect(projectsBadgeOf()).toBe("notConfirmed")
+    })
+
+    it("does not call a timezone needed once a later preview resolved it", async () => {
+        const view = await previewWithProjects({
+            choice: "import",
+            status: {state: "needs-timezone", errors: ["no zone"]},
+        })
+        expect(screen.getByTestId("package-projects-timezone-help").textContent).toBe(
+            "configurationPackage.projects.timezoneNeeded"
+        )
+        fireEvent.change(screen.getByTestId("package-projects-timezone-select"), {
+            target: {value: "Asia/Manila"},
+        })
+        mockApply.mockResolvedValueOnce(accepted("task-p2"))
+        await act(async () => {
+            fireEvent.click(screen.getByTestId("package-preview-again"))
+        })
+        expect(mockApply.mock.calls[1][0].variables.projectsTimezone).toBe("Asia/Manila")
+        const resolved = projectsOnlyPreview()
+        resolved.application.projects.status.preview.timezone = "Asia/Manila"
+        resolved.application.projects.status.preview.timezoneSource = "operator"
+        resolved.application.projects.timezone = "Asia/Manila"
+        mockTask = task("task-p2", "SUCCESS", resolved)
+        view.rerender(<SettingsConfigurationPackage />)
+        // The explicit choice stays visible and changeable, but nothing is "needed".
+        expect(screen.getByTestId("package-projects-timezone-help").textContent).toBe(
+            "configurationPackage.projects.timezoneChosen"
+        )
+        expect(screen.queryByText("configurationPackage.projects.timezoneNeeded")).toBeNull()
+    })
 })
 
 describe("the options' information buttons", () => {
@@ -2015,7 +2117,7 @@ describe("configuration package hub layout", () => {
         expect(screen.queryByTestId("package-rail")).toBeNull()
     })
 
-    it("rails Overview, the eight sections in apply order, Signing trust and History", () => {
+    it("rails Overview, the eight sections in apply order, Projects, Signing trust and History", () => {
         render(<SettingsConfigurationPackage />)
         const rail = screen.getByTestId("package-rail")
         const ids = Array.from(rail.querySelectorAll("[data-testid^='package-rail-']")).map(
@@ -2031,6 +2133,7 @@ describe("configuration package hub layout", () => {
             "package-rail-message-templates",
             "package-rail-messaging-accounts",
             "package-rail-election-event",
+            "package-rail-projects",
             "package-rail-trust",
             "package-rail-history",
         ])

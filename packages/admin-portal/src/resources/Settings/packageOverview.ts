@@ -176,15 +176,26 @@ export const projectsRow = (
     running: boolean,
     executionStatus: string | null | undefined
 ): ProjectsRow => {
-    const badge = projectsBadge(view?.projects, running)
-    return {
-        badge:
-            badge === "applied" && isUnconfirmedApplied(view, executionStatus)
-                ? "notConfirmed"
-                : badge,
-        ...(view?.projects ? {view: view.projects} : {}),
-    }
+    const projected = projectsBadge(view?.projects, running)
+    const badge =
+        projected === "applied" && isUnconfirmedApplied(view, executionStatus)
+            ? "notConfirmed"
+            : projected
+    // Every place that shows this result (run card, panel, table, history)
+    // reads the same normalized state: a result not confirmed is "unknown",
+    // with what earlier runs applied kept as recorded.
+    const shown =
+        view?.projects && badge === "notConfirmed" && view.projects.state !== "unknown"
+            ? {...view.projects, state: "unknown"}
+            : view?.projects
+    return {badge, ...(shown ? {view: shown} : {})}
 }
+
+/** A previewed Projects import that would change something. */
+const projectsWillChange = (view: ApplicationView | null | undefined): boolean =>
+    view?.projects?.choice === "import" &&
+    view.projects.state === "previewed" &&
+    projectsChanges(view.projects)
 
 export type RunStep = "package" | "preview" | "review" | "apply"
 export type StageState =
@@ -347,6 +358,18 @@ export const changingSections = (view: ApplicationView | null | undefined): Pack
         const found = view?.sections.find((s) => s.section === section)
         return !!found && proposesChange(found)
     })
+
+/**
+ * What a finished preview would change, in the order Apply runs it: the
+ * package sections, then Projects (display only: never a package section).
+ * The page's count, the confirmation's order and its proposed changes use it.
+ */
+export const changingItems = (
+    view: ApplicationView | null | undefined
+): Array<PackageSection | typeof PROJECTS_ROW> => [
+    ...changingSections(view),
+    ...(projectsWillChange(view) ? [PROJECTS_ROW] : []),
+]
 
 export interface RunIdentity {
     packageSha256?: string

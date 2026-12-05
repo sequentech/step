@@ -156,9 +156,11 @@ const englishTranslation = {
                 counts: "Tasks: {{create}} new, {{update}} changed, {{unchanged}} unchanged, {{delete}} removed, {{kept}} added by people kept",
                 willEnable: "Applying turns Projects on for this tenant.",
                 enabled: "Projects was turned on for this tenant.",
-                retry: "The package's sections were applied, but its Projects import did not finish. Preview and apply the same package again with Projects selected: only the Projects import runs again.",
+                retry: "The Projects import did not finish or is not confirmed. Sections already applied stay applied (each row shows its state); nothing was undone. Preview and apply the same package again with Projects selected: only the Projects import runs again.",
                 timezoneNeeded:
                     "Neither the signed schedule nor the signed election event names a timezone for the new project. Choose one and preview again; nothing is guessed from this browser.",
+                timezoneChosen:
+                    "Your chosen timezone for a new project. The preview shows which timezone is used; change or clear it and preview again.",
                 timezone: "Project timezone",
                 timezoneNone: "Choose a timezone",
                 projectTimezone: "Project timezone: {{zone}}",

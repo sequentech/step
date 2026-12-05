@@ -164,9 +164,11 @@ const spanishTranslation: TranslationType = {
                 counts: "Tareas: {{create}} nuevas, {{update}} cambiadas, {{unchanged}} sin cambios, {{delete}} eliminadas, {{kept}} añadidas por personas conservadas",
                 willEnable: "Al aplicar se activa Proyectos en este inquilino.",
                 enabled: "Se activó Proyectos en este inquilino.",
-                retry: "Las secciones del paquete se aplicaron, pero su importación en Proyectos no terminó. Previsualice y aplique de nuevo el mismo paquete con Proyectos seleccionado: solo se repite la importación en Proyectos.",
+                retry: "La importación en Proyectos no terminó o no está confirmada. Las secciones ya aplicadas siguen aplicadas (vea su estado en cada fila); nada se deshizo. Previsualice y aplique de nuevo el mismo paquete con Proyectos seleccionado: solo se repite la importación en Proyectos.",
                 timezoneNeeded:
                     "Ni el calendario firmado ni el evento electoral firmado indican una zona horaria para el proyecto nuevo. Elija una y previsualice de nuevo; no se toma la de este navegador.",
+                timezoneChosen:
+                    "Zona horaria elegida para un proyecto nuevo. La previsualización indica cuál se usa; cámbiela o quítela y previsualice de nuevo.",
                 timezone: "Zona horaria del proyecto",
                 timezoneNone: "Elija una zona horaria",
                 projectTimezone: "Zona horaria del proyecto: {{zone}}",
