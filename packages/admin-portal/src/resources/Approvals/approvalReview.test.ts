@@ -15,6 +15,8 @@ import {
     firstNameOnlyText,
     middleNameNotChecked,
     middleNameNotRead,
+    applicantNameWithMiddle,
+    matchedVoterId,
     middleNameOcrTier,
     foldMiddleName,
     sameMiddleName,
@@ -842,5 +844,41 @@ describe("middle name row", () => {
         })
         const [first] = compareWithVoter(typed, registered, ["firstName", "middleName"])
         expect(middleNameNotRead(typed, registered, first)).toBeNull()
+    })
+})
+
+describe("Voter column name", () => {
+    const enrollment = (middleName: string) =>
+        application({
+            applicant_data: {firstName: "JUAN", middleName, lastName: "DELA CRUZ"},
+        })
+    const registered = voter({attributes: {middleName: ["Santos"]}})
+
+    it("shows the enrollment's own middle name", () => {
+        expect(applicantNameWithMiddle(enrollment("REYES"), registered)).toEqual({
+            name: "JUAN REYES DELA CRUZ",
+            middleFromRegistry: false,
+        })
+    })
+
+    it("falls back to the matched voter's middle name, marked as from the voter list", () => {
+        for (const none of ["", "N/A"]) {
+            expect(applicantNameWithMiddle(enrollment(none), registered)).toEqual({
+                name: "JUAN Santos DELA CRUZ",
+                middleFromRegistry: true,
+            })
+        }
+        const noMiddle = voter({attributes: {middleName: ["-"]}})
+        expect(applicantNameWithMiddle(enrollment(""), noMiddle).middleFromRegistry).toBe(false)
+        expect(applicantNameWithMiddle(enrollment(""), undefined)).toEqual({
+            name: "JUAN DELA CRUZ",
+            middleFromRegistry: false,
+        })
+    })
+
+    it("knows the matched voter only when the application is stored under one", () => {
+        expect(matchedVoterId({applicant_id: "voter-1"})).toBe("voter-1")
+        expect(matchedVoterId({applicant_id: "null"})).toBe("")
+        expect(matchedVoterId({applicant_id: null})).toBe("")
     })
 })

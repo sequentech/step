@@ -4621,6 +4621,7 @@ const tagalogTranslation: TranslationType = {
                 review: "Suriin ang pagpapatala",
                 openRecord: "Buksan ang pagpapatala",
                 seeRule: "Tingnan ang panuntunang nagpasya",
+                middleFromRegistry: "Gitnang pangalan mula sa listahan ng botante",
                 unnamed: "Aplikanteng walang pangalan",
                 waiting: "{{time}} nang naghihintay",
                 applied: "Nag-apply noong {{date}}",

@@ -4586,6 +4586,7 @@ const catalanTranslation: TranslationType = {
                 review: "Revisa la inscripció",
                 openRecord: "Obre la inscripció",
                 seeRule: "Mostra la regla que va decidir",
+                middleFromRegistry: "Segon nom del cens",
                 unnamed: "Sol·licitant sense nom",
                 waiting: "Fa {{time}} que espera",
                 applied: "Sol·licitada el {{date}}",

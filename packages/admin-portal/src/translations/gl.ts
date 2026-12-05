@@ -4564,6 +4564,7 @@ const galegoTranslation: TranslationType = {
                 review: "Revisar a inscrición",
                 openRecord: "Abrir a inscrición",
                 seeRule: "Ver a regra que decidiu",
+                middleFromRegistry: "Segundo nome do censo",
                 unnamed: "Solicitante sen nome",
                 waiting: "Leva {{time}} agardando",
                 applied: "Solicitada o {{date}}",

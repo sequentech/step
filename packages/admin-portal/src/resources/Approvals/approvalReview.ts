@@ -128,6 +128,30 @@ export function initials(name: string): string {
     return letters.map((word) => word.charAt(0).toUpperCase()).join("")
 }
 
+/**
+ * The Voter column's name: the enrollment's own middle name when it has one (read by viz-ocr
+ * or typed), otherwise the matched registry voter's, which approval keeps.
+ * `middleFromRegistry` says the middle name came from the voter list.
+ */
+export function applicantNameWithMiddle(
+    application: IApplication,
+    voter?: IRegistryVoter | null
+): {name: string; middleFromRegistry: boolean} {
+    const data = applicantData(application)
+    const registryMiddle = voter ? voterValue(voter, MIDDLE_NAME) : ""
+    if (foldMiddleName(data.middleName ?? "") || !foldMiddleName(registryMiddle)) {
+        return {name: applicantName(application), middleFromRegistry: false}
+    }
+    return {
+        name: [data.firstName, registryMiddle, data.lastName].filter((part) => part).join(" "),
+        middleFromRegistry: true,
+    }
+}
+
+/** The registry voter an application is stored under; empty when none. */
+export const matchedVoterId = (application: {applicant_id?: string | null}): string =>
+    application.applicant_id && application.applicant_id !== "null" ? application.applicant_id : ""
+
 /** A comma separated annotation as a list. */
 export function listAnnotation(application: IApplication, name: string): string[] {
     const value = annotations(application)[name]

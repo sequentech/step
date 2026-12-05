@@ -4555,6 +4555,7 @@ const basqueTranslation: TranslationType = {
                 review: "Berrikusi izen-ematea",
                 openRecord: "Ireki izen-ematea",
                 seeRule: "Ikusi erabaki zuen araua",
+                middleFromRegistry: "Bigarren izena hautesle-zerrendatik",
                 unnamed: "Izenik gabeko eskatzailea",
                 waiting: "Zain: {{time}}",
                 applied: "Eskaera-data: {{date}}",

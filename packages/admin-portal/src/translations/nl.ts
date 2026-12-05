@@ -4581,6 +4581,7 @@ const dutchTranslation: TranslationType = {
                 review: "Inschrijving beoordelen",
                 openRecord: "Inschrijving openen",
                 seeRule: "De regel bekijken die besliste",
+                middleFromRegistry: "Tweede voornaam uit de kiezerslijst",
                 unnamed: "Aanvrager zonder naam",
                 waiting: "Wacht al {{time}}",
                 applied: "Aangevraagd op {{date}}",

@@ -4609,6 +4609,7 @@ const frenchTranslation: TranslationType = {
                 review: "Examiner l'inscription",
                 openRecord: "Ouvrir l'inscription",
                 seeRule: "Voir la règle qui a décidé",
+                middleFromRegistry: "Deuxième prénom de la liste électorale",
                 unnamed: "Demandeur sans nom",
                 waiting: "En attente depuis {{time}}",
                 applied: "Demandée le {{date}}",

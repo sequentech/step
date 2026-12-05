@@ -5007,6 +5007,7 @@ const spanishTranslation: TranslationType = {
                 review: "Revisar la inscripción",
                 openRecord: "Abrir la inscripción",
                 seeRule: "Ver la regla que decidió",
+                middleFromRegistry: "Segundo nombre del padrón",
                 unnamed: "Solicitante sin nombre",
                 waiting: "Lleva {{time}} esperando",
                 applied: "Solicitada el {{date}}",

@@ -5112,6 +5112,7 @@ const englishTranslation = {
                 review: "Review enrollment",
                 openRecord: "Open enrollment",
                 seeRule: "See the rule that decided",
+                middleFromRegistry: "Middle name from voter list",
                 unnamed: "Unnamed applicant",
                 waiting: "Waiting {{time}}",
                 applied: "Applied {{date}}",
