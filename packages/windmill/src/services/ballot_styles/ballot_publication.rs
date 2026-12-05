@@ -564,6 +564,14 @@ pub(super) async fn validate_generated_started_election_keys(
     election_event_id: &str,
     ballot_publication: &BallotPublication,
 ) -> Result<()> {
+    // Generation never required election ids; publishing still does.
+    if ballot_publication
+        .election_ids
+        .as_ref()
+        .map_or(true, |ids| ids.is_empty())
+    {
+        return Ok(());
+    }
     let previous_publications = started_elections_published_styles(
         hasura_transaction,
         tenant_id,
