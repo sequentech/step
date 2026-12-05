@@ -161,7 +161,7 @@ class MrzRead(Stage):
         crop = cv2.resize(crop, None, fx=sc, fy=sc, interpolation=cv2.INTER_CUBIC)
         ctx.image("mrz_crop", crop)
 
-        best, notes = None, []
+        best, notes, line1s = None, [], []
         for v in self.p("variants"):
             img = crop
             if v == "clahe":
@@ -173,6 +173,7 @@ class MrzRead(Stage):
                 notes.append(f"{v}: {len(segs)} segments, rows not found")
                 continue
             for method, lines in cands:
+                line1s.append((f"{v}/{method}", lines[0]))
                 parsed = mrzlib.parse_td3(lines[0], lines[1])
                 parsed["method"] = f"{v}/{method}"
                 notes.append(f"{v}/{method}: {_n_ok(parsed)}/4 check digits {lines[0]}")
@@ -184,6 +185,13 @@ class MrzRead(Stage):
             ctx["mrz"] = mrzlib.empty_mrz()
             ctx.reasons.append("mrz_read: could not read two MRZ lines")
             return notes
+        # Check digits only validate line 2; pick line 1 separately, by filler plausibility.
+        m1, l1 = min(line1s, key=lambda c: mrzlib.line1_noise(c[1]))
+        if mrzlib.line1_noise(l1) < mrzlib.line1_noise(best["raw_lines"][0]):
+            method = best["method"]
+            best = mrzlib.parse_td3(l1, best["raw_lines"][1])
+            best["method"] = f"{method}, line 1 {m1}"
+            notes.append(f"line 1 from {m1} (filler noise {mrzlib.line1_noise(l1)})")
         ctx["mrz"] = best
         if not all(best["check_digits_ok"].values()):
             bad = [k for k, ok in best["check_digits_ok"].items() if not ok]
