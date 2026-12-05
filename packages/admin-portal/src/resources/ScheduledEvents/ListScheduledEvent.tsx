@@ -47,7 +47,7 @@ import {useScheduledEventPermissions} from "../ElectionEvent/useScheduledEventPe
 import {getGraphQLActionErrorReason} from "@/services/graphqlActionError"
 import {ThreeStateDatagridHeader} from "@/components/ThreeStateDatagridHeader"
 import {useQuery} from "@apollo/client"
-import {Chip, Stack} from "@mui/material"
+import {Alert, Chip, Stack} from "@mui/material"
 import {ZonedDateTime, hasOffset} from "@/components/timezones/ZonedDateTime"
 import {useTimeZoneContext} from "@/components/timezones/useTimeZoneContext"
 import {
@@ -59,7 +59,8 @@ import {
     type GetScheduledOutcomesData,
 } from "@/queries/Lifecycle"
 import {DownloadDocument} from "@/resources/User/DownloadDocument"
-import {isVotingTransition, isVotingWindowProcessor} from "./CreateScheduledEvent"
+import {isVotingWindowProcessor} from "./CreateScheduledEvent"
+import {hasPredictedOutcome, scheduleStatus} from "./scheduleStatus"
 import {ACTIVE_SCHEDULED_EVENTS} from "@/services/ScheduledEvent"
 import {
     ScheduleBanners,
@@ -456,6 +457,11 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
                 zoneOf={zones.zoneOf}
                 scheduledEvents={allScheduledEvents ?? []}
             />
+            {locked ? (
+                <Alert severity="info" sx={{mx: 2, mb: 1}}>
+                    {t("eventsScreen.lockedNote")}
+                </Alert>
+            ) : null}
             <List
                 resource="sequent_backend_scheduled_event"
                 filter={{
@@ -553,24 +559,35 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
                         }}
                     />
                     <FunctionField
-                        label={String(t("eventsScreen.fields.stoppedAt"))}
+                        label={String(t("eventsScreen.fields.status"))}
                         source="stopped_at"
-                        render={(record: Sequent_Backend_Scheduled_Event) => (
-                            <ZonedDateTime instant={record.stopped_at} zone={zoneOfRow(record)} />
-                        )}
+                        render={(record: Sequent_Backend_Scheduled_Event) => {
+                            const status = scheduleStatus(record)
+                            if (!status) return null
+                            return (
+                                <span>
+                                    {t(`eventsScreen.fields.statusKind.${status.kind}`)}
+                                    {status.instant ? (
+                                        <>
+                                            {" · "}
+                                            <ZonedDateTime
+                                                instant={status.instant}
+                                                zone={zoneOfRow(record)}
+                                            />
+                                        </>
+                                    ) : null}
+                                </span>
+                            )
+                        }}
                     />
                     <FunctionField
-                        label={String(t("lifecycle.schedule.outcome"))}
+                        label={String(t("eventsScreen.fields.predictedOutcome"))}
                         sortable={false}
                         render={(record: Sequent_Backend_Scheduled_Event) => {
                             const rowOutcomes = outcomes.get(String(record.id))
-                            return isVotingTransition(record.event_processor) &&
-                                !record.stopped_at &&
-                                rowOutcomes?.length ? (
+                            return hasPredictedOutcome(record) && rowOutcomes?.length ? (
                                 <RowOutcome outcomes={rowOutcomes} zone={zoneOfRow(record)} />
-                            ) : (
-                                "-"
-                            )
+                            ) : null
                         }}
                     />
                     <FunctionField

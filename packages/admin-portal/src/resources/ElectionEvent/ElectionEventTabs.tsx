@@ -707,7 +707,9 @@ export const ElectionEventTabs: React.FC = () => {
                 title={aliasRenderer(record)}
                 subtitle="electionEventScreen.common.subtitle"
             />
-            {record && <LockdownNowButton event={record} locked={isElectionEventLocked} />}
+            {record && !isElectionEventLocked && (
+                <LockdownNowButton event={record} locked={false} />
+            )}
             {isElectionEventLocked && <LockdownBanner event={record} />}
             <Box sx={{bgcolor: "background.paper"}}>
                 <RecordContextProvider value={record}>

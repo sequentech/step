@@ -1831,6 +1831,23 @@ const tagalogTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    title: "Naka-lock ang setup mula {{date}}",
+                    titleUnknown: "Naka-lock ang setup",
+                    lockedList:
+                        "Naka-lock: paggawa ng bagong ballot publication, signing rules, lifecycle policies, monitoring settings, pagbabago sa iskedyul maliban sa pagboto, pagbura ng event.",
+                    hiddenList:
+                        "Nakatago habang naka-lockdown: areas, texts, messaging at ang Publish tab.",
+                    stillWorks:
+                        "Gumagana pa rin: pagboto (online at kiosk), mga botante at approvals, pagbukas/pagsara/pagpapahaba ng pagboto, keys, tally, reports.",
+                    endsAt: "Matatapos sa {{date}}.",
+                    noEnd: "Walang nakaiskedyul na pagtatapos.",
+                    endAction: "Tapusin ang lockdown…",
+                    endDialogTitle: "Tapusin ang lockdown",
+                    endNowOption: "Ngayon",
+                    endAtOption: "Sa isang petsa at oras",
+                    endConfirm:
+                        "Mae-edit muli ang setup. Ito ay naitatala. Walang kailangang approval.",
+                    endContinue: "Pumili ng petsa at oras…",
                     now: {
                         start: "I-lockdown ngayon",
                         end: "Tapusin ang lockdown ngayon",
@@ -3011,10 +3028,19 @@ const tagalogTranslation: TranslationType = {
                 subtitle: "I-edit ang configuration ng Naka-schedule na Kaganapan.",
                 delete: "Sigurado ka bang gusto mong tanggalin ang Naka-schedule na Kaganapan na ito?",
             },
+            lockedNote: "Naka-lock: mga hilera ng pagboto lamang ang mababago.",
             fields: {
                 electionId: "Halalan",
                 eventProcessor: "Uri",
                 stoppedAt: "Huminto Noong",
+                status: "Katayuan",
+                statusKind: {
+                    pending: "Nakabinbin",
+                    ran: "Tumakbo",
+                    cancelled: "Kinansela",
+                    overdue: "Lampas na",
+                },
+                predictedOutcome: "Inaasahang resulta",
                 scheduledDate: "Naka-schedule Noong",
             },
         },
