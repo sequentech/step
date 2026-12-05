@@ -623,10 +623,17 @@ async fn an_import_whose_commit_is_unknown_stops_as_unknown_and_resumes() {
         .await
         .unwrap();
     assert_eq!(unknown.outcome, Outcome::Unknown);
-    assert!(matches!(
-        projects(&unknown).status,
-        ProjectsStatus::Unknown { .. }
-    ));
+    let ProjectsStatus::Unknown { error } = &projects(&unknown).status else {
+        panic!("the commit's outcome is not known");
+    };
+    // Safe and actionable: names Projects and what to do, never the
+    // internal cause (that is logged), and claims no rollback.
+    assert!(!error.contains("connection lost"), "{error}");
+    assert!(error.contains("Projects"), "{error}");
+    assert!(error.contains("again"), "{error}");
+    assert!(!error.contains("rolled back"), "{error}");
+    // The sections it applied stay applied, as their states say.
+    assert!(unknown.sections_converged());
     assert!(unknown.stopped_at_projects());
     let resumed = run_projects_only(
         &plan(true),
