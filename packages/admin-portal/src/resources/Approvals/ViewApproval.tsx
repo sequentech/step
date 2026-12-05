@@ -251,11 +251,18 @@ const AdmittedVoterLink: React.FC<{electionEventId: string; voterId: string}> = 
 }) => {
     const {t} = useTranslation()
     const [tenantId] = useTenantStore()
-    const {data} = useGetList<IRegistryVoter & {id: string}>("user", {
-        filter: {tenant_id: tenantId, election_event_id: electionEventId, user_ids: [voterId]},
-        pagination: {page: 1, perPage: 1},
-        sort: {field: "id", order: "ASC"},
-    })
+    const authContext = useContext(AuthContext)
+    // No election alias: refused for Post-limited users (meta#15728).
+    const isPostLimited = authContext.permissionLabels.length > 0
+    const {data} = useGetList<IRegistryVoter & {id: string}>(
+        "user",
+        {
+            filter: {tenant_id: tenantId, election_event_id: electionEventId, user_ids: [voterId]},
+            pagination: {page: 1, perPage: 1},
+            sort: {field: "id", order: "ASC"},
+        },
+        {enabled: !isPostLimited}
+    )
     const voter = data?.find((candidate) => candidate.id === voterId)
     if (!voter?.username) {
         return null
@@ -362,6 +369,10 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
     // The registry is searched as the enrollment flow searches it: the whole election event's
     // enabled voters, not one election's.
     const findVoters = async (filters: VoterFilter[]): Promise<IRegistryVoter[]> => {
+        // The event-wide lookup has no election alias: refused for Post-limited users.
+        if (authContext.permissionLabels.length > 0) {
+            return []
+        }
         const pages = await Promise.all(
             filters.map((filter) =>
                 dataProvider.getList<IRegistryVoter & {id: string}>("user", {
