@@ -192,17 +192,123 @@ def available_pipelines() -> dict:
     mod, err = load_viz_ocr(cfg)
     default = (cfg.get("pipeline") or "auto").lower()
     resolved = ("viz_ocr" if mod is not None else "inline") if default == "auto" else default
+    if resolved == "rust" and not rust_health(cfg):
+        resolved = "viz_ocr (rust down)" if mod is not None else "inline (rust down)"
     return {"inline": True, "viz_ocr": mod is not None, "viz_ocr_error": err,
+            "rust": rust_health(cfg), "rust_url": rust_url(cfg),
             "viz_ocr_file": getattr(mod, "__file__", None), "default": default, "default_resolved": resolved}
+
+
+# ------------------------------------------------------------------ rust service (viz-ocr-service)
+def rust_url(cfg: dict | None = None) -> str:
+    cfg = cfg if cfg is not None else load_config()
+    return (os.environ.get("VIZ_OCR_URL") or cfg.get("rust_url") or "http://localhost:5080").rstrip("/")
+
+
+def rust_health(cfg: dict | None = None, timeout: float = 0.5) -> bool:
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(rust_url(cfg) + "/healthz", timeout=timeout) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+MRZ_ONLY_STAGES = ("Decode", "Quality", "MrzLocate", "Rectify", "MrzRead")
+
+
+def python_mrz(image: bytes, cfg: dict) -> dict | None:
+    """MRZ from the Python pipeline (decode..mrz_read only): stands in for what Scanovate
+    hands Keycloak, which sends it to the Rust service as `expect`."""
+    mod, err = load_viz_ocr(cfg)
+    if mod is None:
+        return None
+    vcfg, _ = viz_ocr_config(mod, cfg)
+    vcfg = dict(vcfg or mod.default_config())
+    vcfg["stages"] = [st for st in vcfg.get("stages", []) if st.get("class") in MRZ_ONLY_STAGES]
+    return (mod.run(image, vcfg, debug=False) or {}).get("mrz")
+
+
+def expect_from_mrz(mrz: dict | None) -> dict:
+    """CONTRACT.md `expect`: surname, given_names, date_of_birth (YYMMDD), document_number.
+    Dates and numbers only when their check digit verifies (Scanovate validates them)."""
+    m = mrz or {}
+    ok = m.get("check_digits_ok") or {}
+    return {"surname": m.get("surname") or None, "given_names": m.get("given_names") or None,
+            "date_of_birth": m.get("date_of_birth") if ok.get("date_of_birth") else None,
+            "document_number": m.get("document_number") if ok.get("document_number") else None}
+
+
+def run_rust(image: bytes, cfg: dict | None = None, mrz: dict | None = None) -> dict:
+    """POST the capture to the Rust service's /v1/read; map the reply onto the page format."""
+    import base64
+    import urllib.error
+    import urllib.request
+
+    cfg = cfg if cfg is not None else load_config()
+    t = time.perf_counter()
+    if mrz is None:
+        try:
+            mrz = python_mrz(image, cfg)
+        except Exception:
+            mrz = None
+    body = json.dumps({"document_type": "philippinePassport",
+                       "image": base64.b64encode(image).decode(),
+                       "expect": expect_from_mrz(mrz), "fields": ["middle_name"]}).encode()
+    req = urllib.request.Request(rust_url(cfg) + "/v1/read", data=body,
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=float(cfg.get("rust_timeout_s", 30))) as r:
+            rs = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return {"pipeline": "rust", "error": f"HTTP {e.code}: {e.read()[:300]!r}", "tier": "error",
+                "stages": [], "lines": [], "mrz": mrz, "fields": {}, "image": {}}
+    except Exception as e:
+        return {"pipeline": "rust", "error": f"rust service at {rust_url(cfg)}: {type(e).__name__}: {e}",
+                "tier": "error", "stages": [], "lines": [], "mrz": mrz, "fields": {}, "image": {},
+                "_rust_unreachable": True}
+    mid = (rs.get("fields") or {}).get("middle_name") or {}
+    m = mrz or {}
+    res = {
+        "pipeline": f"rust {(rs.get('pipeline') or {}).get('version', '')}".strip(),
+        "pipeline_info": rs.get("pipeline"),
+        "tier": rs.get("tier"), "reasons": rs.get("reasons") or [],
+        "fields": {"surname": m.get("surname") or None, "given_names": m.get("given_names") or None,
+                   "middle_name": mid.get("value") or None, "middle_name_present": mid.get("present"),
+                   "middle_name_status": "rust", "date_of_birth": m.get("date_of_birth") or None,
+                   "document_number": m.get("document_number") or None,
+                   "nationality": m.get("nationality") or None},
+        "fields_detail": {"middle_name": {**mid, "source": "rust"}},
+        "calibration": rs.get("calibration"),
+        "mrz": dict(m, line1=(m.get("raw_lines") or ["", ""])[0],
+                    line2=((m.get("raw_lines") or ["", ""]) + [""])[1]) if m.get("raw_lines") else None,
+        "image": {"w": (rs.get("image") or {}).get("width"), "h": (rs.get("image") or {}).get("height"),
+                  "cap_height_px": (rs.get("image") or {}).get("cap_height_px")},
+        "timings_ms": rs.get("timings_ms"), "stages": [], "lines": [],
+        "rust": rs, "expect_sent": {k: v is not None for k, v in expect_from_mrz(mrz).items()},
+    }
+    res["_wall_ms"] = round((time.perf_counter() - t) * 1000, 1)
+    return res
 
 
 def run_pipeline(image: bytes, choice: str | None) -> dict:
     cfg = load_config()
+    explicit = bool(choice)
     choice = (choice or cfg.get("pipeline") or "auto").lower()
     if choice == "inline-mvp":
         choice = "inline"
     notes = []
     t = time.perf_counter()
+    if choice == "rust":
+        res = run_rust(image, cfg)
+        if not res.get("_rust_unreachable") or explicit:
+            res["_config"] = {"rust_url": rust_url(cfg)}
+            res["_notes"] = notes
+            return res
+        # config default is rust but the service is down: keep the tool usable
+        notes.append(f"rust service unreachable at {rust_url(cfg)} (./run.sh rust-up); used viz_ocr")
+        choice = "auto"
     if choice in ("auto", "viz_ocr"):
         mod, err = load_viz_ocr(cfg)
         if mod is not None:

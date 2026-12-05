@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Backtest: re-run the current pipeline over every stored capture.
 
-    ./run.sh backtest [--ids ID ...] [--limit N] [--baseline FILE] [--quiet]
+    ./run.sh backtest [--pipeline viz_ocr|rust|inline|both] [--ids ID ...] [--limit N]
+                      [--baseline FILE] [--quiet]
 
 Compares each capture against (1) the result stored at capture time, (2) the previous
 backtest (data/backtest/*.json, newest) and (3) ground-truth labels
@@ -146,20 +147,38 @@ def _load(p: Path) -> dict:
         return {}
 
 
-def latest_baseline(out_dir: Path) -> Path | None:
+def latest_baseline(out_dir: Path, pipeline: str | None = None) -> Path | None:
+    """Newest earlier backtest of the same pipeline choice."""
     files = sorted(p for p in out_dir.glob("*.json") if re.match(r"^\d{8}-\d{6}\.json$", p.name))
-    return files[-1] if files else None
+    for f in reversed(files):
+        if _load(f).get("pipeline_choice") == pipeline:
+            return f
+    return None
+
+
+def _pipe_cols(res: dict, label: dict | None) -> dict:
+    """Per-pipeline columns for the side-by-side table (no values)."""
+    pr = predicted(res)
+    lab = (label or {}).get("fields") or {}
+    return {"tier": res.get("tier"), "middle_present": pr.get("middle_present"),
+            "middle_match": field_match("middle_name", lab["middle_name"], pr)
+            if "middle_name" in lab else None,
+            "error": bool(res.get("error"))}
 
 
 # ------------------------------------------------------------------ core
 def run_backtest(captures: Path, out_dir: Path, ids=None, limit=None, baseline: Path | None = None,
-                 progress=print, run_pipeline=None) -> dict:
-    if run_pipeline is None:
-        import app  # the exact code path the server uses (auto -> viz_ocr, inline fallback)
+                 progress=print, run_pipeline=None, pipeline: str | None = None,
+                 run_rust=None) -> dict:
+    """pipeline: None (config.yaml default), viz_ocr, rust, inline, or both (viz_ocr is the
+    primary for regressions; rust gets the Python MRZ as `expect` and is shown side by side)."""
+    if run_pipeline is None or (pipeline == "both" and run_rust is None):
+        import app  # the exact code path the server uses
 
-        run_pipeline = app.run_pipeline
+        run_pipeline = run_pipeline or app.run_pipeline
+        run_rust = run_rust or (lambda img, mrz: app.run_rust(img, None, mrz))
     out_dir.mkdir(parents=True, exist_ok=True)
-    baseline = baseline or latest_baseline(out_dir)
+    baseline = baseline or latest_baseline(out_dir, pipeline)
     base_rows = {r["id"]: r for r in _load(baseline).get("rows", [])} if baseline else {}
     dirs = sorted(p for p in captures.iterdir() if p.is_dir() and (p / "input.jpg").exists()) \
         if captures.exists() else []
@@ -172,10 +191,18 @@ def run_backtest(captures: Path, out_dir: Path, ids=None, limit=None, baseline: 
         meta, before = _load(d / "meta.json"), _load(d / "result.json")
         label = _load(d / "label.json") or None
         t = time.perf_counter()
+        image = (d / "input.jpg").read_bytes()
         try:
-            after = run_pipeline((d / "input.jpg").read_bytes(), None)
+            after = run_pipeline(image, "viz_ocr" if pipeline == "both" else pipeline)
         except Exception as e:  # noqa: BLE001
             after = {"error": f"{type(e).__name__}", "tier": "error"}
+        pipes = None
+        if pipeline == "both":
+            try:
+                rust = run_rust(image, after.get("mrz") or None)
+            except Exception as e:  # noqa: BLE001
+                rust = {"error": f"{type(e).__name__}", "tier": "error"}
+            pipes = {"viz_ocr": _pipe_cols(after, label), "rust": _pipe_cols(rust, label)}
         ms = round((time.perf_counter() - t) * 1000)
         pb, pa = predicted(before), predicted(after)
         m_before, m_after = label_matches(label, pb), label_matches(label, pa)
@@ -220,7 +247,7 @@ def run_backtest(captures: Path, out_dir: Path, ids=None, limit=None, baseline: 
             "middle_source": ((after.get("fields_detail") or {}).get("middle_name") or {}).get("source"),
             "labelled": bool(label), "label_match": m_after, "label_match_before": m_before,
             "ref": ref_src if label else None, "regressions": regress, "fixed": fixed,
-            "changed_vs_capture": changed, "flags": flags, "ms": ms,
+            "changed_vs_capture": changed, "flags": flags, "ms": ms, "pipes": pipes,
             "pipeline": str(after.get("pipeline") or "")[:40],
         })
         progress(f"[{i}/{len(dirs)}] {d.name} {tb}->{ta} {' '.join(flags)}")
@@ -230,7 +257,7 @@ def run_backtest(captures: Path, out_dir: Path, ids=None, limit=None, baseline: 
     tiers = {t: sum(r["tier_after"] == t for r in rows) for t in ("A", "B", "C")}
     tiers_before = {t: sum(r["tier_before"] == t for r in rows) for t in ("A", "B", "C")}
     report = {
-        "created": dt.datetime.now().isoformat(timespec="seconds"),
+        "created": dt.datetime.now().isoformat(timespec="seconds"), "pipeline_choice": pipeline,
         "baseline": baseline.name if baseline else None,
         "n": len(rows), "labelled": len(lab), "seconds": round(time.time() - t0, 1),
         "tiers_before": tiers_before, "tiers_after": tiers, "per_field": per_field,
@@ -249,7 +276,7 @@ def _tf(v):
 def summary_md(rep: dict) -> str:
     """Anonymised table: ids, device class, resolution, tiers, counts, booleans only."""
     pf = rep["per_field"]
-    out = [f"# OCR backtest {rep['created']}",
+    out = [f"# OCR backtest {rep['created']} (pipeline {rep.get('pipeline_choice') or 'config default'})",
            f"captures {rep['n']}, labelled {rep['labelled']}, baseline {rep['baseline'] or 'none'}, "
            f"{rep['seconds']} s",
            f"tiers before A/B/C {rep['tiers_before']['A']}/{rep['tiers_before']['B']}/"
@@ -271,6 +298,29 @@ def summary_md(rep: dict) -> str:
         out.append(f"| {r['id']} | {r['device']} | {r['resolution'] or '-'} | {tier} | {mrz} | "
                    f"{_tf(r['middle_present'])} | " + " | ".join(_tf(lm.get(k)) for k in LABEL_FIELDS)
                    + f" | {' '.join(r['flags'])} |")
+    if rep.get("pipeline_choice") == "both":
+        out += ["", "## viz_ocr vs rust (tier, middle present, middle correct vs label)", "",
+                "| id | device | res | py tier | py mid? | py mid ok | rs tier | rs mid? | rs mid ok |",
+                "|---|---|---|---|---|---|---|---|---|"]
+        tot = {k: {"A": 0, "B": 0, "C": 0, "ok": 0, "n": 0, "err": 0} for k in ("viz_ocr", "rust")}
+        for r in rep["rows"]:
+            ps = r.get("pipes") or {}
+            cells = []
+            for k in ("viz_ocr", "rust"):
+                c = ps.get(k) or {}
+                t = tot[k]
+                if c.get("tier") in ("A", "B", "C"):
+                    t[c["tier"]] += 1
+                t["err"] += bool(c.get("error"))
+                if c.get("middle_match") is not None:
+                    t["n"] += 1
+                    t["ok"] += bool(c["middle_match"])
+                cells += [str(c.get("tier") or "-"), _tf(c.get("middle_present")), _tf(c.get("middle_match"))]
+            out.append(f"| {r['id']} | {r['device']} | {r['resolution'] or '-'} | " + " | ".join(cells) + " |")
+        out.append("")
+        for k, t in tot.items():
+            out.append(f"{k}: tiers A/B/C {t['A']}/{t['B']}/{t['C']}, errors {t['err']}, "
+                       f"middle correct vs label {t['ok']}/{t['n']}")
     out.append("")
     out.append("mid? = middle name present (T/F/- uncertain); field columns = matches label "
                "(T/F, - unlabelled); mrz = check digits passed before->after.")
@@ -293,10 +343,17 @@ def main(argv=None) -> int:
     ap.add_argument("--limit", type=int, help="only the newest N captures")
     ap.add_argument("--baseline", type=Path, help="compare with this backtest json (default: newest)")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--pipeline", choices=["viz_ocr", "rust", "inline", "both"],
+                    help="default: config.yaml pipeline; both = viz_ocr and rust side by side")
     a = ap.parse_args(argv)
+    if a.pipeline in ("rust", "both") and not app.rust_health():
+        print(f"rust service not reachable at {app.rust_url()} (start it: ./run.sh rust-up)",
+              file=sys.stderr)
+        return 2
     out_dir = app.DATA / "backtest"
     rep = run_backtest(app.CAPTURES, out_dir, a.ids, a.limit, a.baseline,
-                       progress=(lambda *_: None) if a.quiet else (lambda s: print(s, flush=True)))
+                       progress=(lambda *_: None) if a.quiet else (lambda s: print(s, flush=True)),
+                       pipeline=a.pipeline)
     pj, pm = write(rep, out_dir)
     print()
     print(pm.read_text())

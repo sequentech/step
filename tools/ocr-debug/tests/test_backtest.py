@@ -64,3 +64,39 @@ def test_field_match_rules():
     assert backtest.field_match("date_of_birth", "900115", pred)
     assert backtest.field_match("surname", "PENA", pred)
     assert backtest.ua_class("Mozilla/5.0 (Linux; Android 14; SM-X710) Safari") == "android-tablet"
+
+
+def test_backtest_both_side_by_side(tmp_path):
+    caps, out = tmp_path / "captures", tmp_path / "backtest"
+    _cap(caps, "c1", _res(), TRUTH)
+    _cap(caps, "c2", _res(), {**TRUTH, "middle_name": "N/A"})
+    seen = []
+
+    def rust(img, mrz):
+        seen.append(mrz is not None)
+        return _res("B") if img == b"c1" else _res("A", middle_name=None, middle_name_present=False)
+
+    rep = backtest.run_backtest(caps, out, progress=lambda *_: None, pipeline="both",
+                                run_pipeline=lambda img, choice: _res("A"), run_rust=rust)
+    assert all(seen)  # rust gets the Python MRZ as `expect`
+    rows = {r["id"]: r for r in rep["rows"]}
+    assert rows["c1"]["pipes"]["rust"] == {"tier": "B", "middle_present": True,
+                                           "middle_match": True, "error": False}
+    assert rows["c2"]["pipes"]["viz_ocr"]["middle_match"] is False
+    assert rows["c2"]["pipes"]["rust"]["middle_match"] is True
+    md = backtest.summary_md(rep)
+    assert "viz_ocr vs rust" in md and "rust: tiers A/B/C 1/1/0" in md
+    for v in TRUTH.values():
+        assert v not in md
+
+
+def test_expect_from_mrz_only_verified():
+    import app
+
+    m = {"surname": "DELA CRUZ", "given_names": "JUAN", "date_of_birth": "900115",
+         "document_number": "P1234567A",
+         "check_digits_ok": {"date_of_birth": True, "document_number": False}}
+    e = app.expect_from_mrz(m)
+    assert e == {"surname": "DELA CRUZ", "given_names": "JUAN", "date_of_birth": "900115",
+                 "document_number": None}
+    assert app.expect_from_mrz(None) == dict.fromkeys(e)

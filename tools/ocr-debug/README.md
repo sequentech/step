@@ -35,3 +35,14 @@ cd tools/ocr-debug
   status 1 when a labelled field that matched before no longer matches.
   Options: `--ids ID ...`, `--limit N`, `--baseline data/backtest/<file>.json`.
 - `./run.sh test` runs `tests/` and `../../packages/viz-ocr/tests`.
+
+## Rust service (production path, packages/viz-ocr-service)
+
+- `./run.sh rust-up` builds the image (native arch, arm64 on the Mac) and runs it on
+  `127.0.0.1:5080` (read-only root, tmpfs `/tmp`, no capabilities); `./run.sh rust-down` stops it.
+- `pipeline: rust` in `config.yaml` (default) sends each capture to `rust_url` `/v1/read`, with
+  the Python MRZ read as `expect` (as Keycloak passes Scanovate's MRZ). If the service is down the
+  tool falls back to viz_ocr with a note; choosing "rust service" on the page never falls back.
+- `./run.sh backtest --pipeline both` runs viz_ocr and rust on every capture and adds a
+  side-by-side table (tier, middle present, middle correct vs label). `--pipeline rust|viz_ocr`
+  backtests one of them; baselines are per pipeline choice.
