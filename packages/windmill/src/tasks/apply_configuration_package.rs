@@ -1217,7 +1217,8 @@ async fn execute(
     // Leave a finished task's successful receipt or replay explanation intact.
     // Failed and unfinished applications still use the existing exact retry path.
     if let Some(outcome) = finished_delivery(&task_execution) {
-        return Ok(outcome);
+        // The original delivery's outcome: no Projects step ran here.
+        return Ok((outcome, None));
     }
     let mut annotations = task_execution
         .annotations
@@ -1449,7 +1450,8 @@ async fn execute(
         )
         .await?
         {
-            Some(Completed::Historical(outcome)) => return Ok(outcome),
+            // A report of an earlier application: no Projects step ran here.
+            Some(Completed::Historical(outcome)) => return Ok((outcome, None)),
             Some(Completed::Resume { task, record }) => resume = Some((task, record)),
             None => {
                 // Not a finished receipt. If the event was committed by
