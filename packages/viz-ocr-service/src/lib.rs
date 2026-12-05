@@ -12,6 +12,7 @@
 pub mod anchor;
 pub mod api;
 pub mod imgops;
+pub mod morph;
 pub mod mrz;
 pub mod ocr;
 pub mod pipeline;

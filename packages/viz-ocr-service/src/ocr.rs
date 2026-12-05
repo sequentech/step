@@ -281,7 +281,7 @@ impl Engine {
     }
 }
 
-fn make_box(cx: f32, cy: f32, w: f32, h: f32, angle: f32) -> DetBox {
+pub fn make_box(cx: f32, cy: f32, w: f32, h: f32, angle: f32) -> DetBox {
     let t = angle.to_radians();
     let (c, s) = (t.cos(), t.sin());
     let pt = |dx: f32, dy: f32| (cx + dx * c - dy * s, cy + dx * s + dy * c);
@@ -302,7 +302,7 @@ fn make_box(cx: f32, cy: f32, w: f32, h: f32, angle: f32) -> DetBox {
     }
 }
 
-fn rect_box(r: &[Point<i32>; 4]) -> Option<DetBox> {
+pub fn rect_box(r: &[Point<i32>; 4]) -> Option<DetBox> {
     let p: Vec<(f32, f32)> = r.iter().map(|q| (q.x as f32, q.y as f32)).collect();
     let cx = p.iter().map(|q| q.0).sum::<f32>() / 4.0;
     let cy = p.iter().map(|q| q.1).sum::<f32>() / 4.0;

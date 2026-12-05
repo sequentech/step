@@ -636,6 +636,16 @@ fn locate(ctx: &Ctx, eng: &mut Engine, work: &RgbImage) -> Option<Band> {
             return Some(b);
         }
         if ctx.late() {
+            return None;
+        }
+    }
+    // Fallback: the Python reference's morphological line finder (blackhat + Scharr-x),
+    // at working widths 1000 / 1600 / 700.
+    for ww in [1000u32, 1600, 700] {
+        if let Some(b) = pair(ctx, work, crate::morph::lines(work, ww)) {
+            return Some(b);
+        }
+        if ctx.late() {
             break;
         }
     }
@@ -705,6 +715,11 @@ fn locate_at(ctx: &Ctx, eng: &mut Engine, work: &RgbImage, max_side: u32) -> Opt
             },
         )
         .ok()?;
+    pair(ctx, work, boxes)
+}
+
+/// Pair two MRZ lines among text-line boxes (working-copy coordinates).
+fn pair(ctx: &Ctx, work: &RgbImage, boxes: Vec<DetBox>) -> Option<Band> {
     let ww = work.width().min(work.height()).max(1) as f32;
     let ww = ww.max(work.width() as f32 * 0.6);
     let boxes = merge_collinear(boxes);

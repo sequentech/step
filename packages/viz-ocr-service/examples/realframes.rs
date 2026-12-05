@@ -147,10 +147,20 @@ fn main() -> anyhow::Result<()> {
     // else generated (and written there when given).
     let mut set: Vec<(String, Vec<u8>)> = Vec::new();
     if let Some(o) = &out {
-        let mut names: Vec<_> = std::fs::read_dir(o)?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jpg")).collect();
+        let mut names: Vec<_> = std::fs::read_dir(o)?
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "jpg"))
+            .collect();
         names.sort();
         for p in names {
-            set.push((p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), std::fs::read(&p)?));
+            set.push((
+                p.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                std::fs::read(&p)?,
+            ));
         }
     }
     if set.is_empty() {
