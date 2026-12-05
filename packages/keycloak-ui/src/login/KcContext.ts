@@ -284,6 +284,10 @@ export type KcContextExtensionPerPage = {
     "scanovate-confirmation.ftl": {
         storedAttributes: ScanovateStoredAttribute[]
         documentType?: string
+        // Keys of attributes read with less certainty: the voter must check them (viz-ocr tier B).
+        reviewAttributes?: string[]
+        // Keys of attributes the document shows it doesn't have, such as no middle name.
+        noneAttributes?: string[]
     }
     "register.ftl": {
         // Absent on pages rendered without context.ftl's bridge.

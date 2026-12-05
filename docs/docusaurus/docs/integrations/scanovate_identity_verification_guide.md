@@ -384,6 +384,40 @@ Example for a passport:
 }
 ```
 
+### Printed middle name (viz-ocr)
+
+A Philippine passport's machine readable zone has no middle name. The store
+rule `{"UserAttribute": "middleName", "process": "viz", "attributePath":
+"/middle_name", "type": "text"}` makes Keycloak ask the `viz-ocr` service to
+read the printed middle name from the same photo Scanovate read. It asks only
+after document liveness and face match pass, and only for document types whose
+store rules include this rule.
+
+| Tier | What the voter sees |
+| --- | --- |
+| A | The middle name, or "None printed", prefilled. The voter confirms it. |
+| B | The middle name prefilled and highlighted. The voter must tick a check before confirming. |
+| C | Nothing changes: the middle name typed on the form stays. |
+
+When the voter's typed middle name already agrees with the passport (the same
+name ignoring case and accents, or no middle name written as `_`, `-`, `N/A`
+or `NA`), Keycloak keeps the typed spelling. The registry voter's middle name
+is never overwritten. The auth notes `middleNameOcrTier` (`A`, `B` or `C`),
+`middleNameOcrPresent` (`true`, `false` or `unknown`) and `middleNameSource`
+(`ocr` or `voter_typed`) record the outcome. Events record the tier, outcome,
+calibration distances and timings under `scanovate_viz_*`, and never a name,
+number, date or image.
+
+Keycloak environment:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `VIZ_OCR_URL` | `http://viz-ocr:5080` | Base URL of the service. |
+| `VIZ_OCR_TIMEOUT_MS` | `4000` | Longest wait. After it, tier C applies. |
+| `VIZ_OCR_ENABLED` | `true` | `false` skips the call (tier C). |
+
+Any error, timeout or unexpected answer counts as tier C.
+
 ### Messages
 
 The following message keys are provided in English and Tagalog:

@@ -690,6 +690,24 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     font-weight: 700;
     line-height: 1.5;
 }
+.sequent-auth .auth-summary div.review {
+    background: #fff8e1;
+    box-shadow: inset 4px 0 0 #f5a623;
+}
+.sequent-auth .auth-summary dd small {
+    display: block;
+    color: #8a5a00;
+    font-size: 0.8125rem;
+    font-weight: 400;
+}
+.sequent-auth .auth-review-check {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin: 0 0 14px;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+}
 .sequent-auth .auth-summary dd.empty {
     color: #5b6e7b;
     font-style: italic;

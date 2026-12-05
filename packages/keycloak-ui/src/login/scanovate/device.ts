@@ -11,48 +11,54 @@ export function isIPad(
 }
 
 /**
- * The public start of the enrollment, as the voter's invitation opens it: the
- * realm's registration endpoint for the same client. Nothing of this session
- * (execution, tab, session code, token, case id) is in it, so a phone that
- * scans it starts an enrollment of its own.
+ * Where a voter starts the enrollment on another device: the voting portal's
+ * enrollment link, the very link the invitation sends
+ * (`<portal>/tenant/<tenant>/event/<event>/enroll`, `get_auth_url` in
+ * sequent-core). The portal opens Keycloak's registration itself, with a
+ * `redirect_uri` the client allows and its own state and PKCE, so the phone
+ * comes back to the portal signed in.
  *
- * The user is only looked up and updated after the identity verification
- * (`lookup-and-update-user`), so an enrollment left at the face check on the
- * iPad leaves nothing behind that would block one started on the phone.
+ * It is made from the client's base URL, which the realm sets to the event's
+ * login page in the portal (`<portal>/tenant/<tenant>/event/<event>/login`).
+ * Without such a base URL there is no link (null): a hand-made Keycloak
+ * registration URL failed with "Invalid parameter: redirect_uri"
+ * (sequentech/meta#15697) and, without state or PKCE, could not have signed
+ * the voter in anyway.
+ *
+ * Nothing of this session (execution, tab, session code, token, case id) is
+ * in it. The user is only looked up and updated after the identity
+ * verification (`lookup-and-update-user`), so an enrollment left here leaves
+ * nothing behind that would block one started on the phone.
  */
 export function enrollmentStartUrl(
     kcContext: {
-        realm: {name: string}
-        client: {clientId: string}
-        url: {loginAction: string}
-        // Where the client starts (context.ftl), the redirect of the new enrollment.
+        // Where the client starts (context.ftl): the event's login page in the portal.
         clientBaseUrl?: string
     },
     pageUrl: string = window.location.href
-): string {
-    const action = new URL(kcContext.url.loginAction, pageUrl)
-    // Keycloak may be served under a path (e.g. /auth): keep what comes before /realms/.
-    const realms = action.pathname.indexOf("/realms/")
-    const base = realms >= 0 ? action.pathname.slice(0, realms) : ""
-    const start = new URL(
-        `${base}/realms/${encodeURIComponent(kcContext.realm.name)}/protocol/openid-connect/registrations`,
-        action.origin
-    )
-    start.searchParams.set("client_id", kcContext.client.clientId)
-    start.searchParams.set("response_type", "code")
-    start.searchParams.set("scope", "openid")
-    const redirect = kcContext.clientBaseUrl
-    if (redirect !== undefined && redirect !== "") {
-        start.searchParams.set("redirect_uri", new URL(redirect, action.origin).href)
+): string | null {
+    const base = kcContext.clientBaseUrl
+    if (base === undefined || base === "") return null
+    let url: URL
+    try {
+        url = new URL(base, pageUrl)
+    } catch {
+        return null
     }
-    return start.href
+    const event = /^(.*\/tenant\/[^/]+\/event\/[^/]+)(?:\/(?:login|enroll))?\/?$/.exec(url.pathname)
+    if (event === null || (url.protocol !== "https:" && url.protocol !== "http:")) return null
+    return new URL(`${event[1]}/enroll`, url.origin).href
 }
 
-/** Whether the capture page shows the iPad notice: only at the face check, on an iPad, until the voter goes on. */
-export function showsIPadNotice(
+/**
+ * Whether the face check shows the Center Stage tip: at the face check, on an
+ * iPad, until the voter closes it. A tip only, under the camera: iPads are
+ * supported and nothing waits for it.
+ */
+export function showsCenterStageTip(
     stage: CaptureStage,
     onIPad: boolean,
-    acknowledged: boolean
+    dismissed: boolean
 ): boolean {
-    return stage === CaptureStage.Face && onIPad && !acknowledged
+    return stage === CaptureStage.Face && onIPad && !dismissed
 }
