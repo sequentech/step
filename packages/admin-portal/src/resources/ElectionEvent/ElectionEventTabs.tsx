@@ -22,7 +22,10 @@ import {IPermissions} from "@/types/keycloak"
 import {useTranslation} from "react-i18next"
 import {EventTimeZoneProvider} from "@/providers/EventTimeZoneProvider"
 import {FailedSealsBanner} from "@/components/dashboard/FailedSealsBanner"
-import {useElectionEventTallyStore} from "@/providers/ElectionEventTallyProvider"
+import {
+    shouldResetTallyView,
+    useElectionEventTallyStore,
+} from "@/providers/ElectionEventTallyProvider"
 import {v4 as uuidv4} from "uuid"
 import {EPublishType} from "../Publish/EPublishType"
 import {
@@ -249,7 +252,7 @@ export const ElectionEventTabs: React.FC = () => {
     const location = useLocation()
     const navigate = useNavigate()
     const refreshRef = useRef<HTMLButtonElement | null>(null)
-    const {setTallyId} = useElectionEventTallyStore()
+    const {tallyId, resetTallyView} = useElectionEventTallyStore()
     const [open] = useSidebarState()
     const aliasRenderer = useAliasRenderer()
 
@@ -510,7 +513,11 @@ export const ElectionEventTabs: React.FC = () => {
                 id: TALLY_TAB_ID,
                 label: t("electionEventScreen.tabs.tally"),
                 component: TallyTab,
-                action: () => setTallyId(null),
+                action: (index?: number) => {
+                    if (shouldResetTallyView({tallyId, isTallyTabActive: index === selectedTab})) {
+                        resetTallyView()
+                    }
+                },
             })
         }
 
@@ -603,7 +610,9 @@ export const ElectionEventTabs: React.FC = () => {
         showApprovalList,
         refreshRef,
         handleChildMount,
-        setTallyId,
+        tallyId,
+        resetTallyView,
+        selectedTab,
         pendingTallySheetImportId,
         clearPendingTallySheetImportId,
         pendingLinkedVoter,
