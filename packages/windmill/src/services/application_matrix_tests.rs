@@ -880,3 +880,198 @@ fn an_unknown_identity_method_is_refused() {
         assert!(read.is_err(), "{method}");
     }
 }
+
+// PQRI Annex A (Bid Bulletin No. 1, p. 87): the middle name is scored on its
+// own. All values below are synthetic.
+
+#[test]
+fn equal_middle_names_match() {
+    assert!(middle_names_match(Some("Santos"), Some("Santos")));
+    assert!(!middle_names_match(Some("Santos"), Some("Reyes")));
+}
+
+#[test]
+fn an_empty_middle_name_matches_a_registry_placeholder() {
+    for placeholder in ["", "N/A", "NA", "-", "_", " n/a ", "na"] {
+        assert!(
+            middle_names_match(Some(""), Some(placeholder)),
+            "{placeholder:?}"
+        );
+        assert!(
+            middle_names_match(None, Some(placeholder)),
+            "{placeholder:?}"
+        );
+    }
+    assert!(middle_names_match(None, None));
+    assert!(!middle_names_match(Some(""), Some("Santos")));
+}
+
+#[test]
+fn a_middle_name_with_an_enye_matches_one_without() {
+    assert!(middle_names_match(Some("Ibañez"), Some("IBANEZ")));
+    assert!(middle_names_match(Some("PEÑA"), Some("Pena")));
+}
+
+#[test]
+fn a_middle_name_ignores_case_and_extra_spaces() {
+    assert!(middle_names_match(
+        Some("  de los  santos "),
+        Some("DE LOS SANTOS")
+    ));
+    assert_eq!(fold_middle_name(Some(" dela\tCruz ")), "DELA CRUZ");
+}
+
+#[test]
+fn a_middle_name_differing_alone_goes_to_manual_review() {
+    let (result, decision) = verify(
+        vec![registry_voter("a", &[("middleName", "Reyes")])],
+        &built_in(),
+        Some("VERIFIED"),
+        None,
+    );
+    assert_eq!(result.application_status, ApplicationStatus::PENDING);
+    assert_eq!(
+        decision.inputs.fields.get("middleName"),
+        Some(&FieldMatch::DIFFERS)
+    );
+}
+
+#[test]
+fn a_married_surname_change_goes_to_manual_review() {
+    // Annex A row 2: middle and last name mismatched, e.g. married.
+    let (result, decision) = verify(
+        vec![registry_voter(
+            "a",
+            &[("middleName", "Dela Cruz"), ("lastName", "Garcia")],
+        )],
+        &built_in(),
+        Some("VERIFIED"),
+        None,
+    );
+    assert_eq!(result.application_status, ApplicationStatus::PENDING);
+    assert_eq!(result.application_type, ApplicationType::MANUAL);
+    assert_eq!(
+        decision.inputs.fields.get("middleName"),
+        Some(&FieldMatch::DIFFERS)
+    );
+    assert_eq!(
+        decision.inputs.fields.get("lastName"),
+        Some(&FieldMatch::DIFFERS)
+    );
+}
+
+#[test]
+fn a_middle_name_missing_on_one_side_goes_to_manual_review() {
+    let (result, _) = verify(
+        vec![registry_voter("a", &[("middleName", "N/A")])],
+        &built_in(),
+        Some("VERIFIED"),
+        None,
+    );
+    assert_eq!(result.application_status, ApplicationStatus::PENDING);
+
+    let mut data = applicant(None);
+    data.insert("middleName".to_string(), "".to_string());
+    let (result, _) = automatic_verification(
+        vec![registry_voter("a", &[])],
+        &built_in(),
+        &annotations(Some("VERIFIED")),
+        &data,
+    )
+    .unwrap();
+    assert_eq!(result.application_status, ApplicationStatus::PENDING);
+}
+
+#[test]
+fn all_five_fields_matching_is_accepted_with_a_folded_middle_name() {
+    // Annex A row 1.
+    let mut data = applicant(None);
+    data.insert("middleName".to_string(), " santos ".to_string());
+    let (result, decision) = automatic_verification(
+        vec![registry_voter("a", &[("middleName", "SANTOS")])],
+        &built_in(),
+        &annotations(Some("VERIFIED")),
+        &data,
+    )
+    .unwrap();
+    assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
+    assert_eq!(
+        decision.inputs.fields.get("middleName"),
+        Some(&FieldMatch::MATCHES)
+    );
+}
+
+/// A Philippine passport whose visual zone the viz-ocr service read.
+fn ocr_passport(middle_name: &str, present: &str, tier: &str) -> HashMap<String, String> {
+    let mut data = passport_applicant("Juan Carlos");
+    data.insert("middleName".to_string(), middle_name.to_string());
+    data.insert("middleNameOcrPresent".to_string(), present.to_string());
+    data.insert("middleNameOcrTier".to_string(), tier.to_string());
+    data
+}
+
+#[test]
+fn a_passport_read_without_a_middle_name_matches_a_registry_placeholder() {
+    let (result, decision) = automatic_verification(
+        vec![registry_voter("a", &[("middleName", "N/A")])],
+        &built_in(),
+        &annotations(Some("VERIFIED")),
+        &ocr_passport("", "false", "A"),
+    )
+    .unwrap();
+    assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
+    assert_eq!(
+        decision.inputs.fields.get("middleName"),
+        Some(&FieldMatch::MATCHES)
+    );
+    assert_eq!(
+        decision.inputs.fields.get("firstName"),
+        Some(&FieldMatch::MATCHES)
+    );
+}
+
+#[test]
+fn a_passport_read_without_a_middle_name_goes_to_review_if_the_registry_has_one() {
+    let (result, decision) = automatic_verification(
+        vec![registry_voter("a", &[])],
+        &built_in(),
+        &annotations(Some("VERIFIED")),
+        &ocr_passport("", "false", "A"),
+    )
+    .unwrap();
+    assert_eq!(result.application_status, ApplicationStatus::PENDING);
+    assert_eq!(
+        decision.inputs.fields.get("middleName"),
+        Some(&FieldMatch::DIFFERS)
+    );
+}
+
+#[test]
+fn a_passport_middle_name_read_by_ocr_is_compared_on_its_own() {
+    let (result, decision) = automatic_verification(
+        vec![registry_voter("a", &[])],
+        &built_in(),
+        &annotations(Some("VERIFIED")),
+        &ocr_passport("SANTOS", "true", "A"),
+    )
+    .unwrap();
+    assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
+    assert_eq!(
+        decision.inputs.fields.get("middleName"),
+        Some(&FieldMatch::MATCHES)
+    );
+}
+
+#[test]
+fn a_passport_not_read_by_ocr_keeps_the_given_names_comparison() {
+    // Tier C: the visual zone wasn't read, so the passport is compared as
+    // before (first name alone or with the middle name).
+    let (result, _) = automatic_verification(
+        vec![registry_voter("a", &[])],
+        &built_in(),
+        &annotations(Some("VERIFIED")),
+        &ocr_passport("", "false", "C"),
+    )
+    .unwrap();
+    assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
+}
