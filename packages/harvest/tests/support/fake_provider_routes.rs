@@ -453,11 +453,36 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// Serves `rocket` on a loopback port until the process ends. A port
-/// `free_port` found can be taken by anything else on the runner before
-/// Rocket binds it; that comes back as `Err`, so the caller can pick other
-/// ports, instead of aborting the test or answering from another server.
-async fn serve(rocket: Rocket<Build>, port: u16) -> Result<(), String> {
+/// How long one server may take to start listening.
+const READY_WITHIN: Duration = Duration::from_secs(20);
+
+/// A Rocket listening on loopback, kept so that it can be stopped.
+struct Served {
+    shutdown: rocket::Shutdown,
+    launch: tokio::task::JoinHandle<
+        Result<rocket::Rocket<rocket::Ignite>, rocket::Error>,
+    >,
+}
+
+impl Served {
+    /// Stops the server and waits until it no longer listens.
+    async fn stop(self) {
+        self.shutdown.notify();
+        tokio::time::timeout(READY_WITHIN, self.launch)
+            .await
+            .expect("the server stops in time")
+            .expect("the launch task finishes")
+            .expect("the server shuts down cleanly");
+    }
+}
+
+/// Serves `rocket` on a loopback port. A port `free_port` found can be
+/// taken by anything else on the runner before Rocket binds it; that, and
+/// only that, comes back as `Err`, so the caller can pick other ports,
+/// instead of aborting the test or answering from another server. Any other
+/// failure, or no liftoff within [`READY_WITHIN`], fails the test.
+async fn serve(rocket: Rocket<Build>, port: u16) -> Result<Served, String> {
+    let deadline = tokio::time::Instant::now() + READY_WITHIN;
     let config = rocket::Config {
         address: std::net::Ipv4Addr::LOCALHOST.into(),
         port,
@@ -483,18 +508,28 @@ async fn serve(rocket: Rocket<Build>, port: u16) -> Result<(), String> {
         .ignite()
         .await
         .expect("ignites");
+    let shutdown = ignited.shutdown();
     let launch = tokio::spawn(ignited.launch());
     // Liftoff comes once Rocket listens; a failed launch drops the sender.
-    if let Ok(bound) = liftoff.await {
+    let lifted = tokio::time::timeout_at(deadline, liftoff)
+        .await
+        .unwrap_or_else(|_| panic!("port {port}: no liftoff in time"));
+    if let Ok(bound) = lifted {
         assert_eq!(bound, port, "Rocket listens where it was asked to");
-        return Ok(());
+        return Ok(Served { shutdown, launch });
     }
-    let error = match launch.await.expect("the launch task finishes") {
+    let error = match tokio::time::timeout_at(deadline, launch)
+        .await
+        .unwrap_or_else(|_| panic!("port {port}: launch never finished"))
+        .expect("the launch task finishes")
+    {
         Ok(_) => panic!("port {port}: Rocket stopped before liftoff"),
         Err(error) => error,
     };
     match error.kind() {
-        rocket::error::ErrorKind::Bind(taken) => {
+        rocket::error::ErrorKind::Bind(taken)
+            if taken.kind() == std::io::ErrorKind::AddrInUse =>
+        {
             Err(format!("port {port} was taken: {taken}"))
         }
         other => panic!("port {port}: Rocket failed to launch: {other}"),
@@ -508,6 +543,9 @@ struct Stack {
     harvest: String,
     services: Services,
     event: Event,
+    /// Harvest's and the component's servers, which serve until the
+    /// process ends.
+    _servers: [Served; 2],
 }
 
 impl Stack {
@@ -518,7 +556,7 @@ impl Stack {
             .with_fake_provider_routes();
         let event = rows::event(&services.hasura).await;
         let mut taken = Vec::new();
-        let harvest = loop {
+        let (harvest, servers) = loop {
             assert!(taken.len() < 5, "no free loopback ports: {taken:?}");
             let (harvest_port, component_port) = (free_port(), free_port());
             let harvest = format!("http://127.0.0.1:{harvest_port}");
@@ -534,16 +572,19 @@ impl Stack {
                 &component,
             );
             services = services.with_messaging_webhooks_url(&component);
-            if let Err(error) = serve(
+            let harvest_server = match serve(
                 crate::build_application_with(services.harvest_services())
                     .manage(crate::test_claims::signing::issuers()),
                 harvest_port,
             )
             .await
             {
-                taken.push(error);
-                continue;
-            }
+                Ok(served) => served,
+                Err(error) => {
+                    taken.push(error);
+                    continue;
+                }
+            };
             match serve(
                 messaging_webhooks::build(messaging_webhooks::Config {
                     callbacks_url: format!(
@@ -560,8 +601,15 @@ impl Stack {
             )
             .await
             {
-                Ok(()) => break harvest,
-                Err(error) => taken.push(error),
+                Ok(component_server) => {
+                    break (harvest, [harvest_server, component_server]);
+                }
+                Err(error) => {
+                    // Harvest relays to this component; stop it before
+                    // the next ports get a Harvest of their own.
+                    harvest_server.stop().await;
+                    taken.push(error);
+                }
             }
         };
         Self {
@@ -569,6 +617,7 @@ impl Stack {
             harvest,
             services,
             event,
+            _servers: servers,
         }
     }
 
