@@ -8,7 +8,7 @@
 use viz_ocr::api::ReadRequest;
 
 /// Minimum number of frames at tier A or B (raise it as the port catches up).
-const FLOOR_AB: usize = 3;
+const FLOOR_AB: usize = 4;
 
 #[test]
 fn realframes_tier_floor() {

@@ -40,6 +40,35 @@ fn main() -> anyhow::Result<()> {
         let r = viz_ocr::pipeline::run(&req, &bytes);
         let present = r.fields.get("middle_name").and_then(|f| f.present);
         let t = r.timings_ms.get("total").copied().unwrap_or(0);
+        // Agreement with the stored Python result's middle name (boolean only; '-' when
+        // either side has no present value).
+        let py: Option<String> = std::fs::read(format!("{dir}/{id}/result.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| {
+                (v["fields_detail"]["middle_name"]["present"] == true)
+                    .then(|| {
+                        v["fields_detail"]["middle_name"]["folded"]
+                            .as_str()
+                            .map(str::to_string)
+                    })
+                    .flatten()
+            });
+        let rs = r
+            .fields
+            .get("middle_name")
+            .filter(|f| f.present == Some(true))
+            .and_then(|f| f.folded.clone());
+        let py_eq = match (&py, &rs) {
+            (Some(a), Some(b)) => {
+                if a == b {
+                    "T"
+                } else {
+                    "F"
+                }
+            }
+            _ => "-",
+        };
         let laps: Vec<String> = r
             .timings_ms
             .iter()
@@ -47,7 +76,7 @@ fn main() -> anyhow::Result<()> {
             .map(|(k, v)| format!("{k}={v}"))
             .collect();
         println!(
-            "{id} {}x{} tier {} present {:?} {}ms read {}ms {} laps {}",
+            "{id} {}x{} tier {} present {:?} {}ms read {}ms {} laps {} py_eq {py_eq}",
             r.image.width,
             r.image.height,
             r.tier,
