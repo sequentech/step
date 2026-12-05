@@ -169,8 +169,7 @@ const englishTranslation = {
                     "schedule": "from the signed schedule",
                     "operator": "chosen by you",
                     "signed-event-primary": "the signed election event's primary timezone",
-                    "settings-default":
-                        "the default, as the signed package names no timezone",
+                    "settings-default": "the default, as the signed package names no timezone",
                 },
                 state: {
                     "not-selected": "not imported",

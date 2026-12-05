@@ -598,10 +598,13 @@ pub fn classify_plan_with(
     };
     // The signed event's primary zone, whenever the event is carried (even
     // without a scheduled-events member).
-    let primary = plan.primary_timezone.clone().or_else(|| match &plan.schedule {
-        ScheduleMember::Carried(schedule) => schedule.primary_timezone.clone(),
-        _ => None,
-    });
+    let primary = plan
+        .primary_timezone
+        .clone()
+        .or_else(|| match &plan.schedule {
+            ScheduleMember::Carried(schedule) => schedule.primary_timezone.clone(),
+            _ => None,
+        });
     // Whether the schedule instructs anything, the zone it names, how many
     // distinct zones its rows name, and why not if it instructs nothing.
     let (schedule_plans, named, zones_named, absence) = match &plan.schedule {

@@ -715,9 +715,7 @@ export const PackageOptions: React.FC<{
                     testId={`package-option-help-${key}`}
                 />
             </Box>
-            <Box sx={{flex: "0 0 96px", display: "flex", justifyContent: "center"}}>
-                {required}
-            </Box>
+            <Box sx={{flex: "0 0 96px", display: "flex", justifyContent: "center"}}>{required}</Box>
         </Box>
     )
     const requiredBox = (checked: boolean, name: string, onChange: (checked: boolean) => void) => (

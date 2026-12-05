@@ -232,7 +232,10 @@ fn manila_event() -> Value {
 #[test]
 fn the_signed_events_primary_zone_is_read_with_the_schedule() {
     assert_eq!(
-        read_in(&unzoned(), manila_event()).unwrap().primary_timezone.as_deref(),
+        read_in(&unzoned(), manila_event())
+            .unwrap()
+            .primary_timezone
+            .as_deref(),
         Some("Asia/Manila")
     );
     // Absent or blank: none, never a default.
@@ -325,7 +328,10 @@ fn settings_defaults_a_new_project_to_manila_only_when_every_signed_zone_is_abse
     let ProjectsStatus::Previewed { preview: traced } = traced else {
         panic!("previewed");
     };
-    assert_eq!(traced.timezone_source, Some(TimezoneSource::SettingsDefault));
+    assert_eq!(
+        traced.timezone_source,
+        Some(TimezoneSource::SettingsDefault)
+    );
     assert_eq!(
         serde_json::to_value(TimezoneSource::SettingsDefault).unwrap(),
         json!("settings-default")
@@ -422,10 +428,7 @@ fn an_existing_project_keeps_its_zone_whatever_the_signed_package_names() {
         let ProjectsStatus::Unchanged { preview: kept } = traced else {
             panic!("unchanged");
         };
-        assert_eq!(
-            kept.timezone_source,
-            Some(TimezoneSource::ExistingProject)
-        );
+        assert_eq!(kept.timezone_source, Some(TimezoneSource::ExistingProject));
     }
 }
 
@@ -434,7 +437,10 @@ fn a_workbook_only_package_still_names_its_signed_primary_zone() {
     // An event without a scheduled-events member still names its primary
     // zone, read from the signed event document.
     let event_archive = event_zip_in(None, manila_event());
-    assert!(matches!(read_zip_schedule(&event_archive), Err(PackageScheduleError::Absent(_))));
+    assert!(matches!(
+        read_zip_schedule(&event_archive),
+        Err(PackageScheduleError::Absent(_))
+    ));
     assert_eq!(
         event_primary_timezone(&event_archive).unwrap().as_deref(),
         Some("Asia/Manila")
@@ -476,7 +482,10 @@ fn a_workbook_only_package_still_names_its_signed_primary_zone() {
     assert_eq!(input["timezone"], json!("Asia/Dubai"));
     assert_eq!(source, TimezoneSource::SignedEventPrimary);
     // The task's signed instant is forwarded as signed.
-    assert_eq!(input["tasks"][0]["start"], json!("2028-03-01T09:00:00+08:00"));
+    assert_eq!(
+        input["tasks"][0]["start"],
+        json!("2028-03-01T09:00:00+08:00")
+    );
     let (input, source) = ready_with(classify_plan_with(
         Ok(workbook(None)),
         "Plan",
@@ -771,13 +780,14 @@ fn a_projects_stop_is_typed_and_names_no_cause() {
     assert!(unknown.contains("not known"), "{unknown}");
     assert!(!unknown.contains("connection"), "{unknown}");
     assert!(!unknown.contains("rolled back"), "{unknown}");
-    assert!(unknown.contains("already applied stay applied"), "{unknown}");
+    assert!(
+        unknown.contains("already applied stay applied"),
+        "{unknown}"
+    );
     for not_stopped in [
         ProjectsStatus::NotSelected,
         ProjectsStatus::Pending,
-        ProjectsStatus::NoSchedule {
-            reason: "r".into(),
-        },
+        ProjectsStatus::NoSchedule { reason: "r".into() },
     ] {
         assert_eq!(not_stopped.stop(), None);
     }

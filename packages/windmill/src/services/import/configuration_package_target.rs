@@ -1317,8 +1317,7 @@ impl PlatformTarget {
             .await?;
         }
         if !apply {
-            let (status, _) =
-                preview_in(&transaction, &registry, &identity, input.clone()).await?;
+            let (status, _) = preview_in(&transaction, &registry, &identity, input.clone()).await?;
             transaction.rollback().await?;
             return Ok(with_timezone_source(status, timezone_source));
         }
@@ -1371,20 +1370,19 @@ impl PlatformTarget {
                 errors: vec![PROJECTS_RIGHTS.into()],
             });
         }
-        let status = match apply_in(&transaction, &registry, &identity, input.clone(), confirmed)
-            .await
-        {
-            Ok(status) => with_timezone_source(status, timezone_source),
-            Err(error) => {
-                // Nothing committed: the transaction is rolled back. The
-                // cause may name internals: logged, never recorded.
-                transaction.rollback().await.ok();
-                tracing::error!("Projects import failed: {error:#}");
-                return Ok(ProjectsStatus::Failed {
-                    error: PROJECTS_FAILED.into(),
-                });
-            }
-        };
+        let status =
+            match apply_in(&transaction, &registry, &identity, input.clone(), confirmed).await {
+                Ok(status) => with_timezone_source(status, timezone_source),
+                Err(error) => {
+                    // Nothing committed: the transaction is rolled back. The
+                    // cause may name internals: logged, never recorded.
+                    transaction.rollback().await.ok();
+                    tracing::error!("Projects import failed: {error:#}");
+                    return Ok(ProjectsStatus::Failed {
+                        error: PROJECTS_FAILED.into(),
+                    });
+                }
+            };
         if !matches!(status, ProjectsStatus::Applied { .. }) {
             transaction.rollback().await?;
             return Ok(status);

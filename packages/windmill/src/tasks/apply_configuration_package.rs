@@ -194,11 +194,9 @@ impl ProgressStore for TaskRowStore<'_> {
             Outcome::Refused | Outcome::Failed | Outcome::Unknown => TasksExecutionStatus::FAILED,
         };
         let mut logs = self.logs.lock().await;
-        let updated =
-            serde_json::to_value(crate::services::serialize_tasks_logs::append_general_log(
-                &logs,
-                &outcome_log(record),
-            ))?;
+        let updated = serde_json::to_value(
+            crate::services::serialize_tasks_logs::append_general_log(&logs, &outcome_log(record)),
+        )?;
         update_with_annotations(
             &self.task.tenant_id,
             &self.task.id,
