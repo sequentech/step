@@ -7741,7 +7741,7 @@ fn a_synthetic_ert_voter_may_be_eligible_for_the_real_and_test_elections_of_its_
         ert_overlay(&sql, json!(format!("{election}||{twin}")));
     let adapted = adapt(&sql, &xlsx, &with_twins()).unwrap();
     let keys = ert_restriction(&adapted.workbook).unwrap();
-    let keys = super::super::sheet::voter_election_keys(&keys).unwrap();
+    let keys = crate::election_config::sheet::voter_election_keys(&keys).unwrap();
     assert_eq!(keys, vec![election.as_str(), twin.as_str()]);
     // Explicit real only.
     let (xlsx, _, _) = ert_overlay(&sql, json!("official"));
@@ -7756,7 +7756,7 @@ fn a_synthetic_ert_voter_may_be_eligible_for_the_real_and_test_elections_of_its_
     let blank = ert_restriction(&adapted.workbook);
     assert!(
         blank.as_ref().is_none_or(|value| {
-            super::super::sheet::voter_election_keys(value)
+            crate::election_config::sheet::voter_election_keys(value)
                 .is_ok_and(|keys| keys.is_empty())
         }),
         "{blank:?}"
