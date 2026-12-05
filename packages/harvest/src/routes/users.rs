@@ -39,6 +39,7 @@ use sequent_core::services::keycloak::{
 };
 use sequent_core::services::keycloak::{GroupInfo, KeycloakAdminClient};
 use sequent_core::services::uuid_validation::parse_uuid_v4;
+use sequent_core::types::keycloak::AREA_ID_ATTR_NAME;
 use sequent_core::types::keycloak::{
     User, UserProfileAttribute, UserProfileConfiguration,
     MOBILE_PHONE_ATTR_NAME, TENANT_ID_ATTR_NAME,
@@ -53,6 +54,7 @@ use tracing::{info, instrument};
 use uuid::Uuid;
 use windmill::postgres::election::get_election_permission_labels_by_alias;
 use windmill::postgres::election_event::get_election_event_by_id;
+use windmill::postgres::signing_actions::posts_of_area;
 use windmill::services::audit_log::AdminAction;
 use windmill::services::ballot_box::get_voter_ballot_state;
 use windmill::services::cast_votes::get_users_with_vote_info;
@@ -809,13 +811,12 @@ pub async fn count_users(
 ///   reached);
 /// - a labelled caller without an alias (the event-level list) is refused.
 ///
-/// Overlaps with `SigningCaller::limited_to_posts` from step#4890.
 fn voter_list_scope(
     caller: &SigningCaller,
     alias: Option<&str>,
     alias_elections: &[Option<String>],
 ) -> Result<(), (Status, String)> {
-    if caller.labels.is_empty() {
+    if !caller.limited_to_posts() {
         return Ok(());
     }
     let Some(alias) = alias else {
@@ -846,7 +847,7 @@ async fn authorize_voter_list_scope(
     input: &GetUsersBody,
 ) -> Result<(), (Status, String)> {
     let caller = SigningCaller::from_claims(claims);
-    if caller.labels.is_empty() {
+    if !caller.limited_to_posts() {
         return Ok(());
     }
     let alias = input.authorized_to_election_alias.as_deref();
@@ -1673,6 +1674,24 @@ impl<'r> Responder<'r, 'static> for EditUserError {
     }
 }
 
+/// Whether a caller may set a voter's `area-id` to areas whose Posts carry
+/// `posts_per_area` labels (one list per new area). A Post-limited caller
+/// must reach a Post of every new area ([`SigningCaller::reaches_voter`]);
+/// an area in no Post, an unknown area, or clearing the area is refused, as
+/// [`check_voter_reach`] refuses such a voter. Callers without labels are
+/// not limited.
+fn new_area_reached(
+    caller: &SigningCaller,
+    posts_per_area: &[Vec<Option<String>>],
+) -> bool {
+    !caller.limited_to_posts()
+        || (!posts_per_area.is_empty()
+            && posts_per_area.iter().all(|posts| {
+                !posts.is_empty()
+                    && caller.reaches_voter(posts.iter().map(Option::as_deref))
+            }))
+}
+
 #[instrument(skip(claims, body, services))]
 #[post("/edit-user", format = "json", data = "<body>")]
 pub async fn edit_user(
@@ -1834,6 +1853,46 @@ pub async fn edit_user(
                     format!("Error checking the voter's Post: {other:?}"),
                 )),
             })?;
+            // Nor moves a voter into another Post's area.
+            if let Some(new_areas) = input
+                .attributes
+                .as_ref()
+                .and_then(|attributes| attributes.get(AREA_ID_ATTR_NAME))
+                .filter(|_| caller.limited_to_posts())
+            {
+                let mut posts_per_area = Vec::with_capacity(new_areas.len());
+                for area in new_areas {
+                    let posts = match Uuid::parse_str(area) {
+                        Ok(area) => posts_of_area(
+                            &hasura_transaction,
+                            tenant,
+                            event,
+                            area,
+                        )
+                        .await
+                        .map_err(|error| {
+                            EditUserError::from((
+                                Status::InternalServerError,
+                                format!("Error reading the new area's Posts: {error:?}"),
+                            ))
+                        })?,
+                        Err(_) => vec![],
+                    };
+                    posts_per_area.push(
+                        posts
+                            .into_iter()
+                            .map(|post| post.permission_label)
+                            .collect(),
+                    );
+                }
+                if !new_area_reached(&caller, &posts_per_area) {
+                    return Err(EditUserError::from((
+                        Status::Forbidden,
+                        "You can't move a voter to an area outside your Post."
+                            .to_string(),
+                    )));
+                }
+            }
         }
     }
 
@@ -3043,6 +3102,34 @@ mod voter_list_scope_tests {
             voter_list_scope(&caller(&["post-a"]), None, &[]).unwrap_err();
         assert_eq!(error.0, Status::Forbidden);
         assert!(error.1.contains("authorized_to_election_alias"));
+    }
+
+    #[test]
+    fn labelled_caller_moves_a_voter_only_within_their_post() {
+        let inspector = caller(&["post-a"]);
+        assert!(new_area_reached(&inspector, &[label("post-a")]));
+        assert!(new_area_reached(
+            &inspector,
+            &[vec![Some("post-b".into()), Some("post-a".into())]]
+        ));
+        assert!(!new_area_reached(&inspector, &[label("post-b")]));
+        assert!(!new_area_reached(
+            &inspector,
+            &[label("post-a"), label("post-b")]
+        ));
+        // An area in no Post (or not an area), or clearing the area.
+        assert!(!new_area_reached(&inspector, &[vec![]]));
+        assert!(!new_area_reached(&inspector, &[]));
+    }
+
+    #[test]
+    fn unlabelled_admin_moves_a_voter_anywhere() {
+        assert!(new_area_reached(&caller(&[]), &[label("post-b")]));
+        assert!(new_area_reached(&caller(&[]), &[]));
+        assert!(new_area_reached(
+            &SigningCaller::system("system"),
+            &[vec![]]
+        ));
     }
 
     #[test]
