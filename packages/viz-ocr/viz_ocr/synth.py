@@ -100,6 +100,10 @@ class Person:
     # "ph_no_middle_row": no middle row, nationality right under the given names;
     # "esp": Spanish-style page (no middle-name field at all).
     variant: str = "ph"
+    # Capture-failure knobs (page layout only): "dx_mm" shifts every VIZ cell right, as
+    # keystone does in the MRZ frame; "no_labels" leaves the field labels out, as when they
+    # are too small to be detected; "mrz_sep" replaces the '<<' after the surname in MRZ
+    # line 1 (e.g. "K<"), as when it is misread.
     extra: dict = field(default_factory=dict)
 
 
@@ -201,9 +205,12 @@ def render_page(person: Person, px_per_mm: float = 12.0, seed: int = 0) -> tuple
         rows[4] = (42.0, [(x0, "Date of birth / Petsa ng Kapanganakan",
                            _viz_date(person.date_of_birth))])
     boxes = {}
+    dx = person.extra.get("dx_mm", 0.0)
     for y, cells in rows:
         for x, label, value in cells:
-            d.text((mm(x), mm(y)), label, font=f_label, fill=label_ink)
+            x += dx
+            if not person.extra.get("no_labels"):
+                d.text((mm(x), mm(y)), label, font=f_label, fill=label_ink)
             d.text((mm(x), mm(y + 2.4)), value, font=f_value, fill=ink)
             bb = d.textbbox((mm(x), mm(y + 2.4)), value, font=f_value)
             boxes[label] = bb
@@ -213,6 +220,8 @@ def render_page(person: Person, px_per_mm: float = 12.0, seed: int = 0) -> tuple
     mrz_names_given = fold(person.given_names)
     l1, l2 = build_td3(mrz_names_sur, mrz_names_given, person.document_number, person.nationality,
                        person.date_of_birth, person.sex, person.expiry, issuing=person.issuing)
+    if "mrz_sep" in person.extra:
+        l1 = l1[:5] + l1[5:].replace("<<", person.extra["mrz_sep"], 1)
     for line, top in ((l1, MRZ_L1_TOP_MM), (l2, MRZ_L2_TOP_MM)):
         for i, ch in enumerate(line):
             cx = mm(MRZ_LEFT_MM + (i + 0.5) * MRZ_PITCH_MM)
