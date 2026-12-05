@@ -32,6 +32,7 @@ use sequent_core::ballot::{
 use sequent_core::serialization::deserialize_with_path::*;
 use sequent_core::services::connection;
 use sequent_core::services::date::ISO8601;
+use sequent_core::types::ceremonies::CeremoniesPolicy;
 use sequent_core::types::ceremonies::CountingAlgType;
 use sequent_core::types::ceremonies::KeysCeremonyExecutionStatus;
 use sequent_core::types::hasura::core::{BallotPublication, KeysCeremony, TasksExecution};
@@ -575,6 +576,36 @@ fn validate_election_ceremony_binding(
     Ok(())
 }
 
+/// On an event whose ceremonies policy is explicitly manual, every election
+/// runs its own keys ceremony, so a demo key on an election without one is a
+/// publication that skipped custody. Events without a manual policy (demo
+/// events, automated ceremonies) keep publishing demo keys as before.
+fn validate_manual_ceremony_demo_key(
+    policy: Option<&CeremoniesPolicy>,
+    election_label: &str,
+    key: Option<&PublicKeyConfig>,
+    ceremony_id: Option<&str>,
+) -> Result<()> {
+    if policy == Some(&CeremoniesPolicy::MANUAL_CEREMONIES)
+        && ceremony_id.is_none()
+        && key.is_some_and(|key| key.is_demo)
+    {
+        return Err(BallotPublicationValidationError::new(vec![format!(
+            "Election {election_label} has no keys ceremony; run its keys ceremony before publishing"
+        )])
+        .into());
+    }
+    Ok(())
+}
+
+/// The event's ceremonies policy as set in its presentation; `None` if unset.
+fn event_ceremonies_policy(presentation: Option<&Value>) -> Option<CeremoniesPolicy> {
+    presentation
+        .and_then(|presentation| presentation.get("ceremonies_policy"))
+        .and_then(Value::as_str)
+        .and_then(|policy| policy.parse().ok())
+}
+
 async fn validate_published_ballot_styles(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
@@ -601,12 +632,22 @@ async fn validate_published_ballot_styles(
     let elections =
         crate::postgres::election::get_elections(hasura_transaction, tenant_id, election_event_id)
             .await?;
+    let election_event =
+        get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
+    let ceremonies_policy = event_ceremonies_policy(election_event.presentation.as_ref());
     let styles = parse_ballot_styles(&current)?;
     for style in &styles {
         let election = elections
             .iter()
             .find(|election| election.id == style.election_id)
             .context("Published ballot election no longer exists")?;
+        // The loaded election row carries no name, so the id identifies it.
+        validate_manual_ceremony_demo_key(
+            ceremonies_policy.as_ref(),
+            &election.id,
+            style.public_key.as_ref(),
+            election.keys_ceremony_id.as_deref(),
+        )?;
         validate_election_ceremony_binding(
             style.public_key.as_ref(),
             election.keys_ceremony_id.as_deref(),
@@ -1161,6 +1202,54 @@ mod tests {
         };
         assert!(validate_publication_ceremonies(&[demo], &[]).is_ok());
         assert!(validate_publication_ceremonies(&[], &[]).is_ok());
+    }
+
+    #[test]
+    fn manual_policy_refuses_a_demo_key_for_an_election_without_a_ceremony() {
+        let demo = PublicKeyConfig {
+            public_key: "demo".into(),
+            is_demo: true,
+            keys_ceremony_id: None,
+            configuration_id: None,
+        };
+        let manual = CeremoniesPolicy::MANUAL_CEREMONIES;
+        let automated = CeremoniesPolicy::AUTOMATED_CEREMONIES;
+        let error = validate_manual_ceremony_demo_key(Some(&manual), "Senate", Some(&demo), None)
+            .unwrap_err();
+        assert!(error.to_string().contains(
+            "Election Senate has no keys ceremony; run its keys ceremony before publishing"
+        ));
+        assert!(
+            validate_manual_ceremony_demo_key(Some(&automated), "Senate", Some(&demo), None)
+                .is_ok()
+        );
+        assert!(validate_manual_ceremony_demo_key(None, "Senate", Some(&demo), None).is_ok());
+        assert!(validate_manual_ceremony_demo_key(
+            Some(&manual),
+            "Senate",
+            Some(&demo),
+            Some("ceremony")
+        )
+        .is_ok());
+        let native = PublicKeyConfig {
+            is_demo: false,
+            keys_ceremony_id: Some("ceremony".into()),
+            ..demo
+        };
+        assert!(validate_manual_ceremony_demo_key(
+            Some(&manual),
+            "Senate",
+            Some(&native),
+            Some("ceremony")
+        )
+        .is_ok());
+        assert_eq!(
+            event_ceremonies_policy(Some(
+                &serde_json::json!({"ceremonies_policy": "manual-ceremonies"})
+            )),
+            Some(CeremoniesPolicy::MANUAL_CEREMONIES)
+        );
+        assert_eq!(event_ceremonies_policy(Some(&serde_json::json!({}))), None);
     }
 
     #[test]

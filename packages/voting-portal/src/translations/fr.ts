@@ -171,6 +171,7 @@ const frenchTranslation: TranslationType = {
             printBlocked: "L'impression du bulletin n'est pas autorisée.",
         },
         a11y: {
+            loading: "Chargement…",
             skipToContent: "Aller au contenu principal",
             helpAbout: "Aide à propos de {{topic}}",
             previewMaterial: "Aperçu de {{title}}",
@@ -565,7 +566,7 @@ const frenchTranslation: TranslationType = {
             },
             alerts: {
                 noElections:
-                    "Il n'y a pas d'élections pour lesquelles vous pouvez voter. Cela pourrait être parce que la zone n'a aucun scrutin associé. Veuillez réessayer ultérieurement ou contacter le support pour obtenir de l'aide.",
+                    "Il n'y a pas encore d'élections pour lesquelles vous pouvez voter. Vos élections n'ont pas encore de bulletin publié. Veuillez réessayer ultérieurement ou contacter le support pour obtenir de l'aide.",
                 electionEventNotPublished:
                     "L'événement électoral n'a pas encore été publié. Veuillez réessayer ultérieurement ou contacter le support pour obtenir de l'aide.",
             },
@@ -575,6 +576,7 @@ const frenchTranslation: TranslationType = {
             },
             votingClosedAt: "Le vote a été clôturé le {{close}} ({{localClose}}).",
             votingClosedOn: "Le vote a été clôturé le {{close}}.",
+            votingNotOpen: "Le vote n’est pas ouvert pour ce bulletin pour le moment.",
         },
         errors: {
             encoding: {
