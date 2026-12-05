@@ -48,6 +48,7 @@ import {useWidgetStore} from "@/providers/WidgetsContextProvider"
 import {ETasksExecution} from "@/types/tasksExecution"
 import type {IMiruTransmissionPackageData} from "@/types/miru"
 import {SEND_TRANSMISSION_PACKAGE} from "@/queries/SendTransmissionPackage"
+import {onlyManualReceipt} from "@/services/transmissionPackage"
 import {signedView} from "@/lib/signing/request"
 import {ruleOf} from "@/resources/ElectionEvent/Signatures/signingSettings"
 import {DownloadDocument} from "@/resources/User/DownloadDocument"
@@ -387,9 +388,25 @@ export const TransmissionCompletionActions: React.FC<IReportCompletionActionsPro
             context: {headers: {"x-hasura-role": IPermissions.MIRU_SEND}},
         }
     )
+    const [sendError, setSendError] = useState<string | null>(null)
+    const executedTransmit =
+        data.request.action === SigningAction.TransmitResults &&
+        data.request.status === SigningRequestStatus.Executed &&
+        auth.isAuthorized(true, tenantId, IPermissions.MIRU_SEND)
+    // The package this request signed: when every destination receives it
+    // by hand there is nothing to send, only a file to download.
+    const {requests: held} = useHeldReportRequests(
+        data.request.election_event_id,
+        executedTransmit
+    )
+    const signedPackage = held.find(
+        (row) => row.transmission_package?.signing_request?.id === data.request.id
+    )?.transmission_package
+    const manualReceipt = onlyManualReceipt(signedPackage?.servers ?? [])
     useEffect(() => {
         setConfirm(false)
         setSent(false)
+        setSendError(null)
     }, [data.request.id])
     const target = useMemo(() => {
         try {
@@ -428,17 +445,39 @@ export const TransmissionCompletionActions: React.FC<IReportCompletionActionsPro
                 },
             })
             if (response.errors?.length || !response.data?.send_transmission_package?.id) {
-                notify(t("miruExport.send.error"), {type: "error"})
+                const message = response.errors?.[0]?.message || t("miruExport.send.error")
+                setSendError(message)
+                notify(message, {type: "error"})
                 return
             }
+            setSendError(null)
             setSent(true)
             notify(t("miruExport.send.success"), {type: "success"})
-        } catch {
-            notify(t("miruExport.send.error"), {type: "error"})
+        } catch (error) {
+            // The server's reason (e.g. a hand-delivery-only package's 409).
+            const message =
+                (error as {graphQLErrors?: Array<{message?: string}>})?.graphQLErrors?.[0]
+                    ?.message ||
+                (error instanceof Error && error.message) ||
+                t("miruExport.send.error")
+            setSendError(message)
+            notify(message, {type: "error"})
         }
+    }
+    if (manualReceipt) {
+        return (
+            <Alert severity="info" data-testid="transmission-hand-over">
+                {t("tally.transmissionPackage.destinationServers.handOver")}
+            </Alert>
+        )
     }
     return (
         <>
+            {sendError ? (
+                <Alert severity="error" data-testid="transmission-send-error">
+                    {sendError}
+                </Alert>
+            ) : null}
             <Button variant="contained" disabled={loading || sent} onClick={() => setConfirm(true)}>
                 {t("signing.results.sendTo", {count: target.count})}
             </Button>
