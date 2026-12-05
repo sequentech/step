@@ -1,0 +1,147 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OCR result</title>
+<style>
+  :root { --bg:#fafafa; --fg:#111; --mut:#666; --card:#fff; --line:#ddd; --ok:#0a7d32; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151515; --fg:#eee; --mut:#999; --card:#1f1f1f; --line:#333; --ok:#5cd17f; --bad:#ff8a80; } }
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 0; padding: 16px; background: var(--bg); color: var(--fg); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; overflow-x: auto; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  td, th { border-bottom: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .mut { color: var(--mut); font-size: 13px; }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; margin: 0; }
+  img { max-width: 100%; border: 1px solid var(--line); }
+  button, select { font-size: 15px; padding: 6px 10px; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<p><a href="/">← home</a></p>
+<div class="card">
+  <h2 style="margin-top:0" id="title">…</h2>
+  <label>Pipeline <select id="pipe"><option value="">auto (viz_ocr → inline)</option><option value="viz_ocr">viz_ocr</option><option value="inline">inline MVP</option><option value="rust">rust service</option></select></label>
+  <button id="rerun">Re-run with current config.yaml</button> <span id="rstat" class="mut"></span>
+</div>
+<div class="card" id="labelcard"><h3 style="margin-top:0">Ground truth <span class=mut>(confirm or correct, then save; used by <a href="/backtest">backtest</a>)</span></h3>
+  <table id="labeltab"></table>
+  <p><button id="labelsave">Save label</button> <span id="lstat" class="mut"></span></p>
+</div>
+<div id="body"></div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const cid = location.pathname.split("/").pop();
+const LFIELDS = [["surname", "Surname"], ["given_names", "Given names"], ["middle_name", "Middle name"],
+                 ["date_of_birth", "Date of birth (YYYY-MM-DD)"], ["document_number", "Passport no."], ["nationality", "Nationality (MRZ code)"]];
+let labelInit = false;
+async function load() {
+  const d = await (await fetch("/api/captures/" + cid)).json();
+  render(d.result, d.meta);
+  if (!labelInit) { labelInit = true; initLabel(d.result); }
+}
+async function initLabel(res) {
+  const saved = await (await fetch(`/api/captures/${cid}/label`)).json();
+  const sf = saved.fields || {}, f = res.fields || {}, m = res.mrz || {};
+  const guess = {surname: f.surname, given_names: f.given_names, middle_name: f.middle_name,
+                 date_of_birth: f.date_of_birth, document_number: f.document_number || m.document_number,
+                 nationality: f.nationality || m.nationality};
+  const has = k => Object.prototype.hasOwnProperty.call(sf, k);
+  $("labeltab").innerHTML = "<tr><th>field</th><th>value</th><th>label?</th></tr>" + LFIELDS.map(([k, n]) => {
+    const v = has(k) ? sf[k] : guess[k];
+    const none = k === "middle_name" ? (has(k) ? sf[k] === null : f.middle_name_present === false) : false;
+    return `<tr><td>${esc(n)}</td><td><input id="lv_${k}" value="${esc(v ?? "")}" style="width:95%;font-size:15px" ${none ? "disabled" : ""}>
+      ${k === "middle_name" ? `<br><label><input type=checkbox id="lnone" ${none ? "checked" : ""}> none (no middle name)</label>` : ""}</td>
+      <td><input type=checkbox id="lon_${k}" ${has(k) || !Object.keys(sf).length ? "checked" : ""}></td></tr>`;
+  }).join("");
+  $("lnone").onchange = () => { $("lv_middle_name").disabled = $("lnone").checked; };
+  $("lstat").textContent = saved.saved_at ? "saved " + saved.saved_at : "not labelled yet (prefilled from the OCR result)";
+}
+$("labelsave").onclick = async () => {
+  const fields = {};
+  for (const [k] of LFIELDS) {
+    if (!$("lon_" + k).checked) continue;
+    if (k === "middle_name" && $("lnone").checked) { fields[k] = null; continue; }
+    const v = $("lv_" + k).value.trim();
+    if (v) fields[k] = v;
+  }
+  const r = await fetch(`/api/captures/${cid}/label`, {method: "PUT", headers: {"Content-Type": "application/json"},
+                                                     body: JSON.stringify({fields, confirmed: Object.keys(fields)})});
+  const j = await r.json();
+  $("lstat").textContent = r.ok ? "saved " + j.saved_at + " (" + Object.keys(j.fields).length + " fields)" : "error " + r.status;
+};
+$("rerun").onclick = async () => {
+  $("rstat").textContent = "running…";
+  const q = $("pipe").value ? "?pipeline=" + encodeURIComponent($("pipe").value) : "";
+  const r = await fetch(`/api/captures/${cid}/rerun${q}`, {method: "POST"});
+  await load();
+  $("rstat").textContent = r.ok ? "done " + new Date().toLocaleTimeString() : "error " + r.status;
+};
+function kv(o) { return "<table>" + Object.entries(o || {}).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${typeof v === "object" && v !== null ? "<pre>" + esc(JSON.stringify(v, null, 1)) + "</pre>" : esc(v)}</td></tr>`).join("") + "</table>"; }
+function middleText(f) {
+  if (f.middle_name) return null;
+  return f.middle_name_present === false ? "No middle name / not applicable" : "Couldn't determine the middle name";
+}
+let META = {};
+function cameraLine() {
+  const m = META || {};
+  if (!m.camera_label && !m.mode) return "";
+  return `<br><span style="font-size:16px">Camera: <b>${esc(m.camera_label || m.camera?.track_label || m.mode)}</b>
+    <span class=mut>${m.camera_id_hash ? "#" + esc(m.camera_id_hash) : ""} ${esc(m.facing_mode || "")} · ${esc(m.capture_mode || m.mode || "")}
+    ${m.track_w ? "· track " + m.track_w + "×" + m.track_h : ""} ${m.frame ? "· frame " + m.frame.w + "×" + m.frame.h : ""} ${esc(m.device_label || "")}</span></span>`;
+}
+function middleBanner(res) {
+  const f = res.fields || {}, m = res.mrz || {};
+  const issuer = f.issuing_state || m.issuing_state || (m.line1 ? m.line1.slice(2, 5) : "") || "?";
+  const status = f.middle_name_status || (res.fields_detail?.middle_name?.source) || "";
+  const mid = f.middle_name
+    ? `Middle name: <b>${esc(f.middle_name)}</b>`
+    : `<b class="${f.middle_name_present === false ? "" : "bad"}">${esc(middleText(f))}</b>`;
+  return `${mid} <span class=mut>${esc(status)}</span><br>MRZ issuing state: <b>${esc(issuer)}</b>
+    &nbsp; Surname <b>${esc(f.surname)}</b> &nbsp; Given <b>${esc(f.given_names)}</b>${cameraLine()}`;
+}
+function render(res, meta) {
+  META = meta || {};
+  $("title").innerHTML = `${esc(cid)} — tier <b>${esc(res.tier)}</b> <span class=mut>${esc(res.pipeline)} · ${res.image?.w}×${res.image?.h} · ${esc(res._wall_ms)} ms${res._rerun_at ? " · re-run " + esc(res._rerun_at) : ""}</span>`;
+  const m = res.mrz;
+  const mrzHtml = m ? `<pre>${esc(m.line1)}\n${esc(m.line2)}</pre>` + kv(Object.fromEntries(Object.entries(m).filter(([k]) => !["line1", "line2", "check_digits_ok"].includes(k)))) +
+      "<p>" + Object.entries(m.check_digits_ok || {}).map(([k, v]) => `<span class="${v ? "ok" : "bad"}">${v ? "✓" : "✗"} ${esc(k)}</span>`).join(" &nbsp; ") + "</p>" : "<p class=bad>No MRZ parsed</p>";
+  const stages = (res.stages || []).map(s => `<div class="card"><h3 style="margin-top:0">${esc(s.id)} <span class=mut>${esc(s.ms)} ms</span></h3>
+      ${s.error ? '<pre class=bad>' + esc(s.error) + '</pre>' : ''}
+      <pre>${esc((Array.isArray(s.notes) ? s.notes : [s.notes]).filter(x => x != null).join("\n"))}</pre>
+      ${Object.entries(s.images || {}).map(([n, b]) => `<p class=mut>${esc(n)}</p><img src="data:image/png;base64,${b}">`).join("")}</div>`).join("");
+  $("body").innerHTML = `
+    ${res.error ? '<div class="card"><pre class=bad>' + esc(res.error) + "</pre></div>" : ""}
+    ${(res._notes || []).length ? '<div class="card"><pre class=mut>' + esc(res._notes.join("\n")) + "</pre></div>" : ""}
+    <div class="card" style="font-size:20px">${middleBanner(res)}</div>
+    <div class="grid">
+      <div class="card"><h3 style="margin-top:0">Fields</h3>${kv(res.fields)}</div>
+      <div class="card"><h3 style="margin-top:0">MRZ</h3>${mrzHtml}</div>
+      <div class="card"><h3 style="margin-top:0">VIZ lines</h3><table><tr><th>text</th><th>conf</th><th>box</th></tr>
+        ${(res.lines || []).map(l => `<tr><td>${esc(l.text)}</td><td>${esc(l.conf)}</td><td class=mut>${esc(JSON.stringify(l.box))}</td></tr>`).join("")}</table></div>
+    </div>
+    ${["fields_detail", "reasons", "calibration", "quality", "timings_ms", "pipeline_info"].some(k => res[k] != null) ?
+      '<div class="card"><h3 style="margin-top:0">viz_ocr details</h3>' + kv(Object.fromEntries(["fields_detail", "reasons", "calibration", "quality", "timings_ms", "pipeline_info"].filter(k => res[k] != null).map(k => [k, res[k]]))) + "</div>" : ""}
+    <div class="card"><h3 style="margin-top:0">Input</h3><img src="/captures/${esc(cid)}/input.jpg" style="max-height:500px"></div>
+    ${stages}
+    <div class="grid">
+      <div class="card"><h3 style="margin-top:0">Device / capture metadata</h3>${kv(meta)}</div>
+      <div class="card"><h3 style="margin-top:0">Config used</h3><pre>${esc(JSON.stringify(res._config, null, 1))}</pre></div>
+    </div>`;
+}
+load();
+
+fetch("/api/info").then(r => r.json()).then(i => {
+  const p = i.pipelines || {}, o = document.querySelector('#pipe option[value=""]');
+  if (o) o.textContent = `${p.default || "auto"} (server default: ${p.default_resolved || "?"})`;
+}).catch(() => {});
+</script>
+</body>
+</html>

@@ -1,0 +1,390 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000">
+<title>OCR capture</title>
+<style>
+  :root { --fg:#fff; --mut:#bbb; --panel:#1c1c1e; --line:#3a3a3c; --ok:#30d158; --bad:#ff453a; --warn:#ffd60a; --acc:#0a84ff;
+          --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px); --sar: env(safe-area-inset-right, 0px); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--fg); font: 16px/1.4 system-ui, -apple-system, sans-serif; overflow: hidden; }
+  button, select, input { font: inherit; color: inherit; }
+  .hidden { display: none !important; }
+
+  /* camera view */
+  #cam { position: fixed; inset: 0; height: 100vh; height: 100dvh; width: 100vw; overflow: hidden; background: #000; }
+  #frame { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+  #frame.mirror { transform: translate(-50%, -50%) scaleX(-1); }
+  #frame video { width: 100%; height: 100%; display: block; object-fit: fill; }
+  /* passport data page ~125 x 88 mm; symmetric, mirrors with the video */
+  #guide { position: absolute; left: 50%; top: 50%; width: 88%; aspect-ratio: 125 / 88; max-height: 90%; transform: translate(-50%, -50%);
+           border: 3px solid rgba(255,255,255,.95); border-radius: 14px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); pointer-events: none; }
+  #guide::after { content: ""; position: absolute; left: 5%; right: 5%; bottom: 6%; height: 18%; border: 2px dashed rgba(255,255,255,.55); border-radius: 6px; }
+  #hint { position: absolute; left: 0; right: 0; top: 0; padding: calc(12px + var(--sat)) calc(72px + var(--sar)) 12px calc(16px + var(--sal));
+          text-align: center; font-size: 17px; font-weight: 600; text-shadow: 0 1px 3px #000; pointer-events: none; }
+  #camPill { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(150px + var(--sab)); max-width: calc(100% - 32px);
+             padding: 8px 16px; border-radius: 999px; background: rgba(10,132,255,.9); color: #fff; font-weight: 600; font-size: 15px;
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 0; min-height: 40px; cursor: pointer; }
+  #camInfo { position: absolute; left: 0; right: 0; bottom: calc(118px + var(--sab)); text-align: center; color: var(--mut); font-size: 12px; text-shadow: 0 1px 2px #000; padding: 0 16px; pointer-events: none; }
+  #bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px calc(24px + var(--sar)) calc(20px + var(--sab)) calc(24px + var(--sal));
+         display: flex; align-items: center; justify-content: space-between; background: linear-gradient(transparent, rgba(0,0,0,.6)); }
+  .icon { width: 56px; height: 56px; border-radius: 50%; border: 0; background: rgba(40,40,40,.75); display: grid; place-items: center; cursor: pointer; }
+  .icon svg { width: 28px; height: 28px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .icon.on { background: var(--acc); }
+  #shutter { width: 80px; height: 80px; border-radius: 50%; border: 5px solid #fff; background: transparent; padding: 5px; cursor: pointer; }
+  #shutter::before { content: ""; display: block; width: 100%; height: 100%; border-radius: 50%; background: #fff; }
+  #shutter:active::before { background: #ccc; }
+  #gear { position: absolute; top: calc(10px + var(--sat)); right: calc(12px + var(--sar)); }
+  #noCam { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; }
+  #noCam p { max-width: 460px; }
+
+  /* sheets */
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; max-height: 92dvh; overflow-y: auto; background: var(--panel); border-radius: 18px 18px 0 0;
+           padding: 12px calc(16px + var(--sar)) calc(20px + var(--sab)) calc(16px + var(--sal)); z-index: 10; box-shadow: 0 -8px 30px rgba(0,0,0,.5); }
+  .sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: #555; margin: 0 auto 12px; }
+  .sheet h2 { margin: 4px 0 12px; font-size: 20px; }
+  .field { display: block; margin: 0 0 14px; }
+  .field > span { display: block; color: var(--mut); font-size: 14px; margin-bottom: 6px; }
+  .seg { display: flex; flex-wrap: wrap; gap: 8px; }
+  .seg button, .btn { min-height: 44px; padding: 10px 16px; border-radius: 12px; border: 1px solid var(--line); background: #2c2c2e; cursor: pointer; }
+  .seg button.on { background: var(--acc); border-color: var(--acc); }
+  .btn.primary { background: var(--acc); border-color: var(--acc); font-weight: 600; }
+  a.btn { color: #fff; text-decoration: none; }
+  select, input[type=text] { width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: #2c2c2e; }
+  .filebtn { display: flex; align-items: center; justify-content: center; min-height: 56px; border-radius: 14px; background: var(--acc); font-weight: 600; cursor: pointer; padding: 0 16px; }
+  .filebtn input { display: none; }
+  #scrim { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 9; }
+
+  /* busy + result */
+  #busy { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.7); display: grid; place-items: center; text-align: center; font-size: 18px; }
+  .spin { width: 56px; height: 56px; border: 5px solid rgba(255,255,255,.25); border-top-color: #fff; border-radius: 50%; animation: s 0.8s linear infinite; margin: 0 auto 16px; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  #result { position: fixed; inset: 0; z-index: 30; background: #000; overflow-y: auto; padding: calc(16px + var(--sat)) calc(16px + var(--sar)) calc(24px + var(--sab)) calc(16px + var(--sal)); }
+  .card { max-width: 640px; margin: 0 auto; background: var(--panel); border-radius: 18px; padding: 20px; }
+  .badge { display: inline-block; padding: 6px 14px; border-radius: 999px; font-weight: 700; font-size: 18px; background: #444; }
+  .badge.A, .badge.ok { background: var(--ok); color: #000; } .badge.B, .badge.warn { background: var(--warn); color: #000; } .badge.C, .badge.bad { background: var(--bad); color: #000; }
+  .big { font-size: 30px; font-weight: 700; margin: 6px 0 2px; word-break: break-word; }
+  .lbl { color: var(--mut); font-size: 14px; margin-top: 16px; }
+  .val { font-size: 20px; font-weight: 600; word-break: break-word; }
+  .cds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .cds span { padding: 4px 10px; border-radius: 8px; background: #2c2c2e; font-size: 15px; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .mut { color: var(--mut); }
+  .actions { display: flex; gap: 12px; margin-top: 24px; }
+  .actions > * { flex: 1; min-height: 52px; font-size: 18px; text-align: center; text-decoration: none; display: grid; place-items: center; }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+  #thumb { width: 100%; border-radius: 10px; margin-top: 16px; }
+</style>
+</head>
+<body>
+<div id="cam">
+  <div id="frame"><video id="v" playsinline muted autoplay></video><div id="guide"></div></div>
+  <div id="hint">Fit the photo page inside the frame, avoid glare</div>
+  <button class="icon" id="gear" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+  <div id="noCam" class="hidden">
+    <div>
+      <p id="noCamMsg"></p>
+      <label class="filebtn">Take photo with the camera app<input type="file" accept="image/*" capture="environment" class="fileIn"></label>
+      <p class="mut" style="font-size:14px">The live camera needs the https:// address (accept the certificate warning).</p>
+    </div>
+  </div>
+  <button id="camPill" class="hidden" aria-label="Choose camera"></button>
+  <div id="camInfo"></div>
+  <div id="bar">
+    <button class="icon" id="switch" aria-label="Switch camera"><svg viewBox="0 0 24 24"><path d="M20 7h-3l-2-3H9L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><path d="M9 13.5a3 3 0 0 1 5.2-2M15 12.5a3 3 0 0 1-5.2 2"/><path d="M14.5 9.5v2h-2M9.5 16.5v-2h2"/></svg></button>
+    <button id="shutter" aria-label="Take photo"></button>
+    <button class="icon" id="mirror" aria-label="Mirror preview"><svg viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M8 7 3 12l5 5V7z"/><path d="M16 7l5 5-5 5V7z"/></svg></button>
+  </div>
+</div>
+
+<div id="scrim" class="hidden"></div>
+<div id="sheet" class="sheet hidden" role="dialog" aria-label="Settings">
+  <div class="grab"></div>
+  <h2>Capture settings</h2>
+  <div class="field"><span>Camera mode</span>
+    <div class="seg" id="modes">
+      <button data-mode="max" class="on">Max resolution (4K ideal)</button>
+      <button data-mode="scanovate">Scanovate-like 1280×720</button>
+      <button data-mode="hd">1080p + zoom 2 (front)</button>
+      <button data-mode="file">File / camera app</button>
+    </div>
+  </div>
+  <label class="field"><span>Camera</span>
+    <select id="camSel"><option value="">default (facing: rear)</option></select></label>
+  <div class="field" id="fileField"><span>Native camera at full resolution (works over http too)</span>
+    <label class="filebtn">Take photo / choose file<input type="file" accept="image/*" capture="environment" class="fileIn"></label>
+  </div>
+  <label class="field"><span>Pipeline</span>
+    <select id="pipe"><option value="">auto (viz_ocr → inline)</option><option value="viz_ocr">viz_ocr</option><option value="inline">inline MVP</option><option value="rust">rust service</option></select></label>
+  <label class="field"><span>Device label</span><input type="text" id="label" placeholder="e.g. Galaxy A54, iPad Air"></label>
+  <label class="field" style="display:flex;align-items:center;gap:12px;min-height:44px"><input type="checkbox" id="mirrorChk" style="width:24px;height:24px"> <span style="margin:0;color:var(--fg)">Mirror preview (capture is never mirrored)</span></label>
+  <button class="btn primary" id="closeSheet" style="width:100%">Done</button>
+</div>
+
+<div id="busy" class="hidden"><div><div class="spin"></div><div id="busyMsg">Reading the passport…</div></div></div>
+<div id="result" class="hidden"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+};
+
+let facing = store.get("ocrFacing") || "environment";
+let mode = store.get("ocrMode") || "max";
+let deviceId = store.get("ocrDeviceId") || "", cams = [];
+let stream = null, track = null, zoomed = false, mirrored = false;
+$("label").value = store.get("ocrDeviceLabel") || "";
+$("label").onchange = () => store.set("ocrDeviceLabel", $("label").value);
+$("pipe").value = store.get("ocrPipe") || "";
+$("pipe").onchange = () => store.set("ocrPipe", $("pipe").value);
+
+// ---------- sheet
+function openSheet(open) { $("sheet").classList.toggle("hidden", !open); $("scrim").classList.toggle("hidden", !open); }
+$("gear").onclick = () => openSheet(true);
+$("closeSheet").onclick = $("scrim").onclick = () => openSheet(false);
+function setMode(m) {
+  mode = m; store.set("ocrMode", m);
+  document.querySelectorAll("#modes button").forEach(b => b.classList.toggle("on", b.dataset.mode === m));
+  if (m === "file") { stop(); showNoCam("File mode: use the camera app for a full-resolution photo."); }
+  else start();
+}
+document.querySelectorAll("#modes button").forEach(b => b.onclick = () => setMode(b.dataset.mode));
+
+// ---------- mirror (preview only)
+function trackFacing() {
+  const s = track?.getSettings?.() || {};
+  return s.facingMode || "";
+}
+function autoMirror() {
+  const f = trackFacing();
+  return f === "user" || f === "" ;  // missing facingMode = laptop/desktop webcam
+}
+function camKey() { return deviceId ? "dev" + shortHash(deviceId) : (trackFacing() || "none") + "_" + facing; }
+function mirrorKey() { return "ocrMirror_" + camKey(); }
+function shortHash(str) {  // FNV-1a, 8 hex chars: compare cameras without storing raw deviceIds
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, "0");
+}
+function applyMirror() {
+  const saved = store.get(mirrorKey());
+  mirrored = saved === null ? autoMirror() : saved === "1";
+  $("frame").classList.toggle("mirror", mirrored);
+  $("mirror").classList.toggle("on", mirrored);
+  $("mirrorChk").checked = mirrored;
+}
+function setMirror(on) { store.set(mirrorKey(), on ? "1" : "0"); applyMirror(); }
+$("mirror").onclick = () => setMirror(!mirrored);
+$("mirrorChk").onchange = e => setMirror(e.target.checked);
+
+// ---------- layout: fit the video (contain) so the guide matches what is captured
+function layout() {
+  const v = $("v"), vw = v.videoWidth || 16, vh = v.videoHeight || 9;
+  const W = innerWidth, H = innerHeight;
+  const s = Math.min(W / vw, H / vh);
+  $("frame").style.width = Math.round(vw * s) + "px";
+  $("frame").style.height = Math.round(vh * s) + "px";
+}
+addEventListener("resize", layout);
+addEventListener("orientationchange", () => setTimeout(layout, 300));
+$("v").addEventListener("loadedmetadata", layout);
+$("v").addEventListener("resize", layout);
+
+// ---------- camera
+function stop() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; track = null; }
+function showNoCam(msg) { $("noCamMsg").textContent = msg; $("noCam").classList.remove("hidden"); $("frame").classList.add("hidden"); $("camInfo").textContent = ""; }
+
+function constraints(withSize = true, withDevice = true) {
+  // "scanovate": same as the Scanovate flow (ideal 1280x720); "hd": 1920x1080 (+ zoom 2 on front, camera.ts);
+  // "max": ideal 3840x2160, the browser picks the largest it can.
+  const v = {};
+  if (withDevice && deviceId) v.deviceId = {exact: deviceId};
+  else v.facingMode = mode === "hd" && facing === "user" ? {ideal: "user"} : facing;
+  if (withSize) {
+    const [w, h] = mode === "max" ? [3840, 2160] : mode === "hd" ? [1920, 1080] : [1280, 720];
+    v.width = {ideal: w}; v.height = {ideal: h};
+  }
+  return {audio: false, video: v};
+}
+let usedConstraints = null;
+
+async function openCamera() {
+  // graceful fallback: asked size -> no size -> no deviceId
+  const tries = [[true, true], [false, true], [true, false], [false, false]];
+  let last;
+  for (const [sz, dev] of tries) {
+    if (!dev && !deviceId) continue;  // same as the first two tries
+    const c = constraints(sz, dev);
+    try { const st = await navigator.mediaDevices.getUserMedia(c); usedConstraints = c; return st; }
+    catch (e) { last = e; console.warn("getUserMedia failed", JSON.stringify(c), e.name); if (e.name === "NotAllowedError") break; }
+  }
+  throw last;
+}
+
+async function listCams() {
+  try {
+    cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+  } catch (e) { cams = []; }
+  const sel = $("camSel");
+  sel.innerHTML = '<option value="">default (facing: ' + (facing === "user" ? "front" : "rear") + ')</option>' +
+    cams.map((d, i) => `<option value="${esc(d.deviceId)}">${esc(d.label || "camera " + (i + 1))}</option>`).join("");
+  sel.value = cams.some(d => d.deviceId === deviceId) ? deviceId : "";
+}
+$("camSel").onchange = e => { deviceId = e.target.value; store.set("ocrDeviceId", deviceId); start(); };
+
+async function start() {
+  stop();
+  if (mode === "file") return;
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    showNoCam("No live camera on this address.");
+    return;
+  }
+  try {
+    stream = await openCamera();
+    track = stream.getVideoTracks()[0];
+    zoomed = false;
+    const fm = track.getSettings?.().facingMode;
+    if (mode === "hd" && (fm === "user" || (!deviceId && facing === "user"))) {
+      const caps = track.getCapabilities?.() || {};
+      if (caps.zoom && caps.zoom.max >= 1) {
+        const z = Math.min(Math.max(2, caps.zoom.min ?? 1), caps.zoom.max);
+        const cur = track.getSettings().zoom ?? caps.zoom.min ?? 1;
+        if (z > cur) { try { await track.applyConstraints({...track.getConstraints(), advanced: [{zoom: z}]}); zoomed = true; } catch (e) { console.warn(e); } }
+      }
+    }
+    $("noCam").classList.add("hidden"); $("frame").classList.remove("hidden");
+    $("v").srcObject = stream;
+    await $("v").play().catch(() => {});
+    await listCams();   // labels are only available after permission
+    applyMirror(); layout(); showCam();
+  } catch (e) {
+    showNoCam("Camera error: " + e.name + " — " + e.message);
+  }
+}
+function camLabel() { return track?.label || "camera"; }
+function showCam() {
+  if (!track) return;
+  const s = track.getSettings?.() || {};
+  const idx = cams.findIndex(d => d.deviceId === s.deviceId);
+  $("camPill").textContent = (cams.length > 1 ? `${idx + 1}/${cams.length} · ` : "") + camLabel();
+  $("camPill").classList.remove("hidden");
+  $("camInfo").textContent = `${s.width}×${s.height} · ${s.facingMode || "no facingMode"} · ${mode}${s.zoom ? " · zoom " + s.zoom : ""}${zoomed ? " (zoomed)" : ""}${mirrored ? " · preview mirrored" : ""}`;
+}
+$("camPill").onclick = () => openSheet(true);
+$("switch").onclick = () => {
+  if (cams.length > 1) {  // cycle through every camera (front, wide, ultra-wide, tele, ...)
+    const cur = track?.getSettings?.().deviceId || deviceId;
+    const i = cams.findIndex(d => d.deviceId === cur);
+    deviceId = cams[(i + 1) % cams.length].deviceId;
+    store.set("ocrDeviceId", deviceId);
+  } else {
+    deviceId = ""; store.set("ocrDeviceId", "");
+    facing = facing === "environment" ? "user" : "environment"; store.set("ocrFacing", facing);
+  }
+  start();
+};
+
+// ---------- capture
+function baseMeta(m) {
+  return {mode: m, capture_mode: mode, device_label: $("label").value, user_agent: navigator.userAgent,
+          screen: {w: screen.width, h: screen.height, dpr: devicePixelRatio, inner_w: innerWidth, inner_h: innerHeight, orientation: screen.orientation?.type},
+          secure_context: isSecureContext, client_time: new Date().toISOString()};
+}
+$("shutter").onclick = async () => {
+  if (mode === "file" || !track) { if (mode !== "file") await start(); if (!track) { openSheet(true); return; } }
+  const v = $("v");
+  const cv = document.createElement("canvas");
+  cv.width = v.videoWidth; cv.height = v.videoHeight;          // native resolution, raw (never mirrored)
+  cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height);
+  const blob = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.92));
+  const st = track.getSettings?.() || {};
+  const meta = {...baseMeta("getUserMedia"), preview_mirrored: mirrored, frame: {w: cv.width, h: cv.height},
+                camera_label: track.label, camera_id_hash: st.deviceId ? shortHash(st.deviceId) : null,
+                facing_mode: st.facingMode || null, track_w: st.width, track_h: st.height, cameras_available: cams.length,
+                camera: {constraints: usedConstraints, settings: st, capabilities: track.getCapabilities?.() || {}, track_label: track.label, zoomed}};
+  upload(blob, "frame.jpg", meta);
+};
+document.querySelectorAll(".fileIn").forEach(inp => inp.onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  openSheet(false);
+  upload(f, f.name || "photo.jpg", {...baseMeta("file-input"), file: {name: f.name, type: f.type, size: f.size, lastModified: f.lastModified}});
+  e.target.value = "";
+});
+
+async function upload(blob, name, meta) {
+  $("busyMsg").textContent = `Reading the passport… (${Math.round(blob.size / 1024)} KB)`;
+  $("busy").classList.remove("hidden");
+  const fd = new FormData();
+  fd.append("file", blob, name);
+  fd.append("meta", JSON.stringify(meta));
+  if ($("pipe").value) fd.append("pipeline", $("pipe").value);
+  const t0 = performance.now();
+  try {
+    const r = await fetch("/api/capture", {method: "POST", body: fd});
+    if (!r.ok) throw new Error(r.status + " " + await r.text());
+    const res = await r.json();
+    showResult(res, Math.round(performance.now() - t0), URL.createObjectURL(blob));
+  } catch (e) {
+    showResult({error: e.message, tier: "error"}, 0, null);
+  } finally {
+    $("busy").classList.add("hidden");
+  }
+}
+
+function middleText(f) {
+  if (f.middle_name) return null;
+  return f.middle_name_present === false ? "No middle name / not applicable" : "Couldn't determine the middle name";
+}
+function tierClass(t) {
+  t = String(t || "");
+  if (t === "A" || t === "mrz_ok+middle" || t === "mrz_ok+no_middle") return "ok";
+  if (t === "B" || t === "mrz_ok") return "warn";
+  return "bad";
+}
+function showResult(res, ms, thumbUrl) {
+  const f = res.fields || {}, m = res.mrz || null;
+  const issuer = f.issuing_state || m?.issuing_state || (m?.line1 ? m.line1.slice(2, 5) : "");
+  const cd = m?.check_digits_ok;
+  const allOk = cd && Object.values(cd).every(Boolean);
+  const mid = f.middle_name
+    ? `<div class="big">${esc(f.middle_name)}</div>`
+    : `<div class="big ${f.middle_name_present === false ? "" : "bad"}" style="font-size:24px">${esc(middleText(f))}</div>`;
+  $("result").innerHTML = `<div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <span class="badge ${tierClass(res.tier)}">Tier ${esc(res.tier)}</span>
+      <span class="mut" style="font-size:14px">${esc(res.pipeline || "")} · ${res.image?.w || "?"}×${res.image?.h || "?"} · ${ms} ms</span>
+    </div>
+    ${res.error ? `<pre class="bad">${esc(res.error)}</pre>` : ""}
+    <div class="lbl">Middle name</div>${mid}
+    ${f.middle_name_status ? `<div class="mut" style="font-size:14px">${esc(f.middle_name_status)}</div>` : ""}
+    <div class="lbl">Surname</div><div class="val">${esc(f.surname) || "—"}</div>
+    <div class="lbl">Given names</div><div class="val">${esc(f.given_names) || "—"}</div>
+    <div class="lbl">MRZ ${issuer ? "· issuing state <b>" + esc(issuer) + "</b>" : ""}</div>
+    <div class="val ${m ? (allOk ? "ok" : "bad") : "bad"}">${m ? (allOk ? "✓ All check digits OK" : "✗ Check digit failure") : "✗ No MRZ found"}</div>
+    ${cd ? `<div class="cds">${Object.entries(cd).map(([k, v]) => `<span class="${v ? "ok" : "bad"}">${v ? "✓" : "✗"} ${esc(k.replace(/_/g, " "))}</span>`).join("")}</div>` : ""}
+    ${thumbUrl ? `<img id="thumb" src="${thumbUrl}" alt="captured frame">` : ""}
+    <div class="actions">
+      <button class="btn" id="retake">Retake</button>
+      ${res.id ? `<a class="btn primary" href="/captures/${esc(res.id)}">View details</a>` : ""}
+    </div></div>`;
+  $("result").classList.remove("hidden");
+  $("retake").onclick = () => { $("result").classList.add("hidden"); $("result").innerHTML = ""; if (!track && mode !== "file") start(); };
+}
+
+setMode(mode);
+
+fetch("/api/info").then(r => r.json()).then(i => {
+  const p = i.pipelines || {}, o = document.querySelector('#pipe option[value=""]');
+  if (o) o.textContent = `${p.default || "auto"} (server default: ${p.default_resolved || "?"})`;
+}).catch(() => {});
+</script>
+</body>
+</html>
