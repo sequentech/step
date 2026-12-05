@@ -151,6 +151,7 @@ pub fn init() -> Result<()> {
     ocr::init(
         &dir,
         env_usize("VIZ_OCR_WORKERS", 1),
+        env_usize("VIZ_OCR_SPARE", env_usize("VIZ_OCR_WORKERS", 1)),
         env_usize("VIZ_OCR_THREADS", 2),
     )?;
     let mut h = Sha256::new();
@@ -511,13 +512,26 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     };
     ctx.lap("rectify", t);
 
-    // MRZ read (line 2 by check digits; line 1 chosen later by filler noise).
-    let t = Instant::now();
-    let (mut mrz, line1s) = read_mrz(
-        eng,
-        &geo,
-        Instant::now() + std::time::Duration::from_millis(ctx.cfg.mrz_read_budget_ms),
-    );
+    // MRZ read (line 2 by check digits; line 1 chosen later by filler noise) and the page
+    // OCR (VIZ only: lines above the MRZ) are independent: the page OCR runs on a spare
+    // engine in a second thread when one is free, else after the MRZ read.
+    let mrz_top_px = (geo.mrz_top_mm + pad) * p;
+    let read_until = Instant::now() + std::time::Duration::from_millis(ctx.cfg.mrz_read_budget_ms);
+    let (mrz_res, side) = std::thread::scope(|s| {
+        let c: &Ctx = ctx;
+        let page_ref = &page;
+        let h = s.spawn(move || {
+            let t = Instant::now();
+            ocr::try_with_spare(|e| page_ocr(c, e, page_ref, mrz_top_px - p))
+                .map(|l| (l, t.elapsed().as_millis() as u64))
+        });
+        let t = Instant::now();
+        let r = read_mrz(eng, &geo, read_until);
+        let r_ms = t.elapsed().as_millis() as u64;
+        ((r, r_ms), h.join().ok().flatten())
+    });
+    let ((mut mrz, line1s), read_ms) = mrz_res;
+    ctx.timings.insert("mrz_read".into(), read_ms);
     trace!(
         "mrz best {:?} line1s {:?} ppm {:.2} top {:.1}",
         mrz.as_ref().map(|m| (&m.raw_lines, m.checks.count())),
@@ -525,17 +539,22 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
         geo.map.ppm,
         geo.mrz_top_mm
     );
-    ctx.lap("mrz_read", t);
     if ctx.late() {
         ctx.reason("timeout");
         return Outcome::default();
     }
-
-    // Page OCR (VIZ only: lines above the MRZ).
-    let t = Instant::now();
-    let mrz_top_px = (geo.mrz_top_mm + pad) * p;
-    let lines = page_ocr(ctx, eng, &page, mrz_top_px - p);
-    ctx.lap("ocr", t);
+    let lines = match side {
+        Some((l, ms)) => {
+            ctx.timings.insert("ocr".into(), ms);
+            l
+        }
+        None => {
+            let t = Instant::now();
+            let l = page_ocr(ctx, eng, &page, mrz_top_px - p);
+            ctx.lap("ocr", t);
+            l
+        }
+    };
 
     if let Some(m) = &mut mrz {
         // Pick line 1 separately: plausible first (a name in it), then lowest filler noise

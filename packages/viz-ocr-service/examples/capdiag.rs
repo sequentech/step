@@ -16,6 +16,13 @@ fn main() -> anyhow::Result<()> {
         .split(',')
         .map(str::to_string)
         .collect();
+    // CAPDIAG_IDS=a,b: only these ids (substring match), for short loops.
+    let only: Vec<String> = std::env::var("CAPDIAG_IDS")
+        .unwrap_or_default()
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
     let mut ids: Vec<_> = std::fs::read_dir(&dir)?
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -30,7 +37,7 @@ fn main() -> anyhow::Result<()> {
     let mut tally = std::collections::BTreeMap::<String, usize>::new();
     let mut ms = Vec::new();
     for id in ids {
-        if skip.contains(&id) {
+        if skip.contains(&id) || (!only.is_empty() && !only.iter().any(|o| id.contains(o))) {
             continue;
         }
         let Ok(bytes) = std::fs::read(format!("{dir}/{id}/input.jpg")) else {

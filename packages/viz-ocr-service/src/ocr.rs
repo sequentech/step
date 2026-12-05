@@ -336,12 +336,15 @@ pub struct Pool {
 }
 
 static POOL: OnceLock<Pool> = OnceLock::new();
+/// Spare engines (one per worker) for a request's second, independent read (the page OCR
+/// runs beside the MRZ read).
+static SPARE: OnceLock<Mutex<Vec<Engine>>> = OnceLock::new();
 
 /// Initialise the global pool.
 ///
 /// # Errors
 /// When the models cannot be loaded.
-pub fn init(dir: &Path, workers: usize, threads: usize) -> Result<()> {
+pub fn init(dir: &Path, workers: usize, spare: usize, threads: usize) -> Result<()> {
     if POOL.get().is_some() {
         return Ok(());
     }
@@ -353,7 +356,22 @@ pub fn init(dir: &Path, workers: usize, threads: usize) -> Result<()> {
         engines: Mutex::new(v),
         cv: Condvar::new(),
     });
+    let mut s = Vec::new();
+    for _ in 0..spare {
+        s.push(Engine::load(dir, threads)?);
+    }
+    let _ = SPARE.set(Mutex::new(s));
     Ok(())
+}
+
+/// Run `f` with a spare engine when one is free right now (never waits); `None` otherwise.
+pub fn try_with_spare<T>(f: impl FnOnce(&mut Engine) -> T) -> Option<T> {
+    let mut eng = SPARE.get()?.lock().ok()?.pop()?;
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut eng)));
+    if let Some(Ok(mut g)) = SPARE.get().map(Mutex::lock) {
+        g.push(eng);
+    }
+    r.ok()
 }
 
 /// Run `f` with an engine from the pool.
