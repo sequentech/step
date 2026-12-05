@@ -231,6 +231,12 @@ export interface ListUsersProps {
     aside?: ReactElement
     electionEventId?: string
     electionId?: string
+    /**
+     * The election's `authorized-election-ids` value (external_id or id). When
+     * set, the list shows only voters eligible for that election, and starts
+     * on enabled voters to match the dashboard's Eligible Voters count.
+     */
+    authorizedElectionAlias?: string
     /** The username of the voter a link asked to show. */
     linkedVoter?: string | null
     /** Called once the list shows the linked voter. */
@@ -241,6 +247,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
     aside,
     electionEventId,
     electionId,
+    authorizedElectionAlias,
     linkedVoter,
     onLinkedVoterHandled,
 }) => {
@@ -1103,6 +1110,9 @@ export const ListUsers: React.FC<ListUsersProps> = ({
         tenant_id: tenantId,
         election_event_id: electionEventId,
         election_id: electionId,
+        ...(authorizedElectionAlias
+            ? {authorized_to_election_alias: authorizedElectionAlias}
+            : {}),
     }
 
     useEffect(() => {
@@ -1716,6 +1726,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
                     }}
                     aside={aside}
                     filters={Filters}
+                    filterDefaultValues={authorizedElectionAlias ? {enabled: true} : undefined}
                     disableSyncWithLocation
                 >
                     <LinkedVoterFilter username={linkedVoter} onHandled={onLinkedVoterHandled} />
