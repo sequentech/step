@@ -29,6 +29,20 @@ def test_build_td3_roundtrip():
     assert p["surname"] == "DELA CRUZ"
 
 
+def test_mrz_line1_filler_misread_as_letters():
+    # '<' read as K: the line with letters in the filler / long K runs must rank worse, and
+    # given names stop at the '<<' that starts the filler.
+    p = synth.Person()
+    l1, l2 = mrz.build_td3(p.surname, p.given_names, p.document_number, "PHL",
+                           p.date_of_birth, p.sex, p.expiry)
+    all_k = l1[:5] + l1[5:].replace("<", "K")
+    noisy = l1[:-8] + "K<<S<<K<"
+    assert mrz.line1_noise(l1) == 0
+    assert mrz.line1_noise(l1) < mrz.line1_noise(noisy) < mrz.line1_noise(all_k)
+    q = mrz.parse_td3(noisy, l2)
+    assert q["surname"] == p.surname and q["given_names"] == p.given_names
+
+
 def test_bad_input_does_not_raise():
     r = viz_ocr.run(b"not an image")
     assert set(r) >= KEYS

@@ -82,6 +82,9 @@ def parse_td3(l1: str, l2: str) -> dict:
     name_part = l1[5:]
     if "<<" in name_part:
         sur, given = name_part.split("<<", 1)
+        # ICAO 9303: given names use single '<' separators; the next '<<' starts the filler,
+        # so anything after it is OCR noise in the filler ('<' misread as K, S...).
+        given = given.split("<<", 1)[0]
     else:
         sur, given = name_part, ""
     surname = _fix(sur, False).replace("<", " ").strip()
@@ -107,6 +110,19 @@ def parse_td3(l1: str, l2: str) -> dict:
         "expiry": exp,
         "check_digits_ok": checks,
     }
+
+
+def line1_noise(l1: str) -> int:
+    """Implausibility of an MRZ line 1, which has no check digits. A '<' misread as a letter
+    (typically K) leaves letters in the filler after the given names, or runs of 3+ equal
+    letters, which real names do not have. Returns the number of such characters."""
+    name_part = (clean(l1) + "<" * TD3_LEN)[5:TD3_LEN]
+    runs = sum(len(m.group()) for m in re.finditer(r"([A-Z0-9])\1{2,}", name_part))
+    if "<<" not in name_part:
+        return runs + len(name_part)
+    rest = name_part.split("<<", 1)[1]
+    filler = rest[len(rest.split("<<", 1)[0]):]
+    return runs + sum(c != "<" for c in filler)
 
 
 def empty_mrz() -> dict:
