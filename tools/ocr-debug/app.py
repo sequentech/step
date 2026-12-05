@@ -144,6 +144,40 @@ def load_viz_ocr(cfg: dict):
         return None, f"{type(e).__name__}: {e}"
 
 
+def viz_ocr_config(mod, cfg: dict):
+    """viz_ocr's own pipeline YAML, re-read on every request (hot reload). config.yaml
+    `viz_ocr_config:` may point at another file; default is the package's pipeline.yaml."""
+    path = cfg.get("viz_ocr_config") or str(Path(mod.__file__).parent / "pipeline.yaml")
+    p = Path(path)
+    if not p.is_absolute():
+        p = HERE / p
+    try:
+        return yaml.safe_load(p.read_text()), str(p)
+    except Exception as e:
+        return None, f"default (could not read {p}: {e})"
+
+
+def normalize_viz_result(res: dict) -> dict:
+    """Map viz_ocr's richer result onto what the pages show (keeps the originals)."""
+    info = res.get("pipeline")
+    if isinstance(info, dict):
+        res["pipeline_info"] = info
+        res["pipeline"] = f"viz_ocr {info.get('version', '')}".strip()
+    else:
+        res.setdefault("pipeline", "viz_ocr")
+    fields = res.get("fields") or {}
+    if any(isinstance(v, dict) for v in fields.values()):
+        res["fields_detail"] = fields
+        res["fields"] = {k: (v.get("value") if isinstance(v, dict) else v) or None for k, v in fields.items()}
+    mrz = res.get("mrz")
+    if isinstance(mrz, dict) and mrz.get("raw_lines") and not mrz.get("line1"):
+        rl = mrz["raw_lines"]
+        mrz["line1"], mrz["line2"] = (rl + ["", ""])[:2]
+    if isinstance(mrz, dict) and not mrz.get("raw_lines") and not mrz.get("surname"):
+        res["mrz"] = None  # empty MRZ -> "no MRZ" in the UI
+    return res
+
+
 def available_pipelines() -> dict:
     mod, err = load_viz_ocr(load_config())
     return {"inline": True, "viz_ocr": mod is not None, "viz_ocr_error": err,
@@ -153,16 +187,20 @@ def available_pipelines() -> dict:
 def run_pipeline(image: bytes, choice: str | None) -> dict:
     cfg = load_config()
     choice = (choice or cfg.get("pipeline") or "auto").lower()
+    if choice == "inline-mvp":
+        choice = "inline"
     notes = []
     t = time.perf_counter()
     if choice in ("auto", "viz_ocr"):
         mod, err = load_viz_ocr(cfg)
         if mod is not None:
             try:
-                res = mod.run(image, cfg)
-                res.setdefault("pipeline", "viz_ocr")
+                vcfg, vsrc = viz_ocr_config(mod, cfg)
+                res = mod.run(image, vcfg)
+                res = normalize_viz_result(res)
                 res["_wall_ms"] = round((time.perf_counter() - t) * 1000, 1)
-                res["_config"] = cfg
+                res["_config"] = {"source": vsrc, "viz_ocr": vcfg}
+                res["_notes"] = notes
                 return res
             except Exception:
                 tb = traceback.format_exc()

@@ -27,7 +27,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <p><a href="/">← home</a></p>
 <div class="card">
   <h2 style="margin-top:0" id="title">…</h2>
-  <label>Pipeline <select id="pipe"><option value="">config default</option><option value="viz_ocr">viz_ocr</option><option value="inline">inline MVP</option></select></label>
+  <label>Pipeline <select id="pipe"><option value="">auto (viz_ocr → inline)</option><option value="viz_ocr">viz_ocr</option><option value="inline">inline MVP</option></select></label>
   <button id="rerun">Re-run with current config.yaml</button> <span id="rstat" class="mut"></span>
 </div>
 <div id="body"></div>
@@ -43,8 +43,8 @@ $("rerun").onclick = async () => {
   $("rstat").textContent = "running…";
   const q = $("pipe").value ? "?pipeline=" + encodeURIComponent($("pipe").value) : "";
   const r = await fetch(`/api/captures/${cid}/rerun${q}`, {method: "POST"});
+  await load();
   $("rstat").textContent = r.ok ? "done " + new Date().toLocaleTimeString() : "error " + r.status;
-  load();
 };
 function kv(o) { return "<table>" + Object.entries(o || {}).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${typeof v === "object" && v !== null ? "<pre>" + esc(JSON.stringify(v, null, 1)) + "</pre>" : esc(v)}</td></tr>`).join("") + "</table>"; }
 function render(res, meta) {
@@ -53,6 +53,7 @@ function render(res, meta) {
   const mrzHtml = m ? `<pre>${esc(m.line1)}\n${esc(m.line2)}</pre>` + kv(Object.fromEntries(Object.entries(m).filter(([k]) => !["line1", "line2", "check_digits_ok"].includes(k)))) +
       "<p>" + Object.entries(m.check_digits_ok || {}).map(([k, v]) => `<span class="${v ? "ok" : "bad"}">${v ? "✓" : "✗"} ${esc(k)}</span>`).join(" &nbsp; ") + "</p>" : "<p class=bad>No MRZ parsed</p>";
   const stages = (res.stages || []).map(s => `<div class="card"><h3 style="margin-top:0">${esc(s.id)} <span class=mut>${esc(s.ms)} ms</span></h3>
+      ${s.error ? '<pre class=bad>' + esc(s.error) + '</pre>' : ''}
       <pre>${esc((Array.isArray(s.notes) ? s.notes : [s.notes]).filter(x => x != null).join("\n"))}</pre>
       ${Object.entries(s.images || {}).map(([n, b]) => `<p class=mut>${esc(n)}</p><img src="data:image/png;base64,${b}">`).join("")}</div>`).join("");
   $("body").innerHTML = `
@@ -64,6 +65,8 @@ function render(res, meta) {
       <div class="card"><h3 style="margin-top:0">VIZ lines</h3><table><tr><th>text</th><th>conf</th><th>box</th></tr>
         ${(res.lines || []).map(l => `<tr><td>${esc(l.text)}</td><td>${esc(l.conf)}</td><td class=mut>${esc(JSON.stringify(l.box))}</td></tr>`).join("")}</table></div>
     </div>
+    ${["fields_detail", "reasons", "calibration", "quality", "timings_ms", "pipeline_info"].some(k => res[k] != null) ?
+      '<div class="card"><h3 style="margin-top:0">viz_ocr details</h3>' + kv(Object.fromEntries(["fields_detail", "reasons", "calibration", "quality", "timings_ms", "pipeline_info"].filter(k => res[k] != null).map(k => [k, res[k]]))) + "</div>" : ""}
     <div class="card"><h3 style="margin-top:0">Input</h3><img src="/captures/${esc(cid)}/input.jpg" style="max-height:500px"></div>
     ${stages}
     <div class="grid">
