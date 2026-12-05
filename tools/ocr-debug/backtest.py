@@ -160,10 +160,23 @@ def _pipe_cols(res: dict, label: dict | None) -> dict:
     """Per-pipeline columns for the side-by-side table (no values)."""
     pr = predicted(res)
     lab = (label or {}).get("fields") or {}
-    return {"tier": res.get("tier"), "middle_present": pr.get("middle_present"),
+    out = {"tier": res.get("tier"), "middle_present": pr.get("middle_present"),
             "middle_match": field_match("middle_name", lab["middle_name"], pr)
             if "middle_name" in lab else None,
-            "error": bool(res.get("error"))}
+            "error": bool(res.get("error")),
+            # Rust reads no MRZ: it gets the Python MRZ as `expect`, so its x/4 is the check
+            # digits of the MRZ it was given (run_rust stores that MRZ under "mrz").
+            "mrz_checks": checks_ok(res)}
+    if res.get("rust") is not None or str(res.get("pipeline") or "").startswith("rust"):
+        cal = res.get("calibration") or {}
+        d = [(cal.get(k) or {}).get("distance") for k in ("surname", "given_names")]
+        out.update({
+            # visual-zone names agreeing exactly with the expected (MRZ) names: x/2
+            "calib_exact": [sum(x == 0 for x in d), sum(x is not None for x in d)],
+            "reasons": [str(x) for x in (res.get("reasons") or [])],
+            "ms_total": (res.get("timings_ms") or {}).get("total"),
+            "cap_height_px": (res.get("image") or {}).get("cap_height_px")})
+    return out
 
 
 # ------------------------------------------------------------------ core
@@ -300,8 +313,9 @@ def summary_md(rep: dict) -> str:
                    + f" | {' '.join(r['flags'])} |")
     if rep.get("pipeline_choice") == "both":
         out += ["", "## viz_ocr vs rust (tier, middle present, middle correct vs label)", "",
-                "| id | device | res | py tier | py mid? | py mid ok | rs tier | rs mid? | rs mid ok |",
-                "|---|---|---|---|---|---|---|---|---|"]
+                "| id | device | res | py tier | py mid? | py mid ok | py mrz | rs tier | rs mid? | rs mid ok "
+                "| rs mrz | rs cal | rs ms | rs cap px | rs reasons |",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
         tot = {k: {"A": 0, "B": 0, "C": 0, "ok": 0, "n": 0, "err": 0} for k in ("viz_ocr", "rust")}
         for r in rep["rows"]:
             ps = r.get("pipes") or {}
@@ -315,16 +329,59 @@ def summary_md(rep: dict) -> str:
                 if c.get("middle_match") is not None:
                     t["n"] += 1
                     t["ok"] += bool(c["middle_match"])
-                cells += [str(c.get("tier") or "-"), _tf(c.get("middle_present")), _tf(c.get("middle_match"))]
+                cells += [str(c.get("tier") or "-"), _tf(c.get("middle_present")), _tf(c.get("middle_match")),
+                          _frac(c.get("mrz_checks"))]
+                if k == "rust":
+                    cells += [_frac(c.get("calib_exact")), _num(c.get("ms_total")),
+                              _num(c.get("cap_height_px")), " ".join(t for t in (c.get("reasons") or []) if _TOKEN.match(t)) or "-"]
             out.append(f"| {r['id']} | {r['device']} | {r['resolution'] or '-'} | " + " | ".join(cells) + " |")
         out.append("")
         for k, t in tot.items():
             out.append(f"{k}: tiers A/B/C {t['A']}/{t['B']}/{t['C']}, errors {t['err']}, "
                        f"middle correct vs label {t['ok']}/{t['n']}")
+        out.append("rs mrz = check digits of the Python MRZ sent to rust as expect (rust reads no "
+                   "MRZ); rs cal = names exactly equal to the expected names (x/2).")
     out.append("")
     out.append("mid? = middle name present (T/F/- uncertain); field columns = matches label "
                "(T/F, - unlabelled); mrz = check digits passed before->after.")
     return "\n".join(out) + "\n"
+
+
+def _frac(c) -> str:
+    return "-" if not c else f"{c[0]}/{c[1]}"
+
+
+def _num(v) -> str:
+    return "-" if v is None else str(round(v))
+
+
+_TOKEN = re.compile(r"^[a-z0-9_:.\-]{1,48}$")
+
+
+def anon_table(rep: dict) -> str:
+    """Compact paste-able table: ids, devices, resolutions, tiers, booleans and reason tokens
+    only (reasons that do not look like a lowercase token are dropped, so no field value can
+    leak through a free-text reason)."""
+    both = rep.get("pipeline_choice") == "both"
+    hdr = ["id", "dev", "res", "tier", "mrz", "mid?", "mid_ok"]
+    if both:
+        hdr += ["rs_tier", "rs_mid?", "rs_mid_ok", "rs_cal", "rs_cap", "rs_ms", "rs_reasons"]
+    lines = [f"# backtest {rep['created']} {rep.get('pipeline_choice') or 'default'} n={rep['n']} "
+             f"A/B/C {rep['tiers_after']['A']}/{rep['tiers_after']['B']}/{rep['tiers_after']['C']} "
+             f"mrz4/4 {rep['mrz_4of4_after']} regress {rep['regressions']}", " ".join(hdr)]
+    for r in rep["rows"]:
+        lm = r.get("label_match") or {}
+        cells = [r["id"], r["device"], r["resolution"] or "-",
+                 f"{r['tier_before'] or '-'}>{r['tier_after']}", _frac(r["mrz_ok_after"]),
+                 _tf(r["middle_present"]), _tf(lm.get("middle_name"))]
+        if both:
+            c = (r.get("pipes") or {}).get("rust") or {}
+            toks = [t for t in (c.get("reasons") or []) if _TOKEN.match(t)]
+            cells += [str(c.get("tier") or "-"), _tf(c.get("middle_present")), _tf(c.get("middle_match")),
+                      _frac(c.get("calib_exact")), _num(c.get("cap_height_px")), _num(c.get("ms_total")),
+                      ",".join(toks) or "-"]
+        lines.append(" ".join(cells))
+    return "\n".join(lines) + "\n"
 
 
 def write(rep: dict, out_dir: Path) -> tuple[Path, Path]:
@@ -343,6 +400,9 @@ def main(argv=None) -> int:
     ap.add_argument("--limit", type=int, help="only the newest N captures")
     ap.add_argument("--baseline", type=Path, help="compare with this backtest json (default: newest)")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--anon", action="store_true",
+                    help="print only the compact anonymised table (ids, devices, tiers, booleans, "
+                         "reason tokens) to paste back")
     ap.add_argument("--pipeline", choices=["viz_ocr", "rust", "inline", "both"],
                     help="default: config.yaml pipeline; both = viz_ocr and rust side by side")
     a = ap.parse_args(argv)
@@ -352,11 +412,12 @@ def main(argv=None) -> int:
         return 2
     out_dir = app.DATA / "backtest"
     rep = run_backtest(app.CAPTURES, out_dir, a.ids, a.limit, a.baseline,
-                       progress=(lambda *_: None) if a.quiet else (lambda s: print(s, flush=True)),
+                       progress=(lambda *_: None) if a.quiet or a.anon else (lambda s: print(s, flush=True)),
                        pipeline=a.pipeline)
     pj, pm = write(rep, out_dir)
+    (out_dir / f"{pj.stem}.anon.txt").write_text(anon_table(rep))
     print()
-    print(pm.read_text())
+    print(anon_table(rep) if a.anon else pm.read_text())
     print(f"wrote {pj} and {pm}")
     if rep["regressions"]:
         print(f"FAIL: {rep['regressions']} capture(s) with labelled-field regressions", file=sys.stderr)

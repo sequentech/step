@@ -179,3 +179,22 @@ def test_hires_page_edges_found_with_robust_search():
     r = viz_ocr.run(img, cfg, debug=False)
     assert r["pipeline"]["rectify_mode"] == "page-homography", name
     assert viz_ocr.run(img, debug=False)["pipeline"]["rectify_mode"] == "mrz-similarity"
+
+
+# --- round 3: confident middle names turned into "not applicable" on real hi-res frames ---
+
+def test_is_phl_unverified_or_misaligned_mrz_is_not_non_phl():
+    from viz_ocr.stages.anchor import is_phl
+
+    l1 = "P<PHLDELA<CRUZ<<JUAN" + "<" * 24
+    bad = {"document_number": False, "date_of_birth": False, "expiry": False, "composite": False}
+    good = dict.fromkeys(bad, True)
+    # 0/4 check digits: garbage codes -> unknown (PH rules), never non-PH
+    assert is_phl({"raw_lines": [l1], "issuing_state": "HSA", "nationality": "8ZL",
+                   "check_digits_ok": bad}) is None
+    # verified line 2 says PHL, line 1 shifted ('<' where the state belongs) -> PHL
+    assert is_phl({"raw_lines": [l1], "issuing_state": "<HS", "nationality": "PHL",
+                   "check_digits_ok": good}) is True
+    # a clean foreign passport stays non-PH
+    assert is_phl({"raw_lines": [l1], "issuing_state": "ESP", "nationality": "ESP",
+                   "check_digits_ok": good}) is False
