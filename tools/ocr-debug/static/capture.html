@@ -273,6 +273,10 @@ async function upload(blob, name, meta) {
   }
 }
 
+function middleText(f) {
+  if (f.middle_name) return null;
+  return f.middle_name_present === false ? "No middle name / not applicable" : "Couldn't determine the middle name";
+}
 function tierClass(t) {
   t = String(t || "");
   if (t === "A" || t === "mrz_ok+middle" || t === "mrz_ok+no_middle") return "ok";
@@ -286,7 +290,7 @@ function showResult(res, ms, thumbUrl) {
   const allOk = cd && Object.values(cd).every(Boolean);
   const mid = f.middle_name
     ? `<div class="big">${esc(f.middle_name)}</div>`
-    : `<div class="big" style="font-size:24px">No middle name / not applicable</div>`;
+    : `<div class="big ${f.middle_name_present === false ? "" : "bad"}" style="font-size:24px">${esc(middleText(f))}</div>`;
   $("result").innerHTML = `<div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
       <span class="badge ${tierClass(res.tier)}">Tier ${esc(res.tier)}</span>
@@ -310,6 +314,11 @@ function showResult(res, ms, thumbUrl) {
 }
 
 setMode(mode);
+
+fetch("/api/info").then(r => r.json()).then(i => {
+  const p = i.pipelines || {}, o = document.querySelector('#pipe option[value=""]');
+  if (o) o.textContent = `${p.default || "auto"} (server default: ${p.default_resolved || "?"})`;
+}).catch(() => {});
 </script>
 </body>
 </html>

@@ -47,13 +47,17 @@ $("rerun").onclick = async () => {
   $("rstat").textContent = r.ok ? "done " + new Date().toLocaleTimeString() : "error " + r.status;
 };
 function kv(o) { return "<table>" + Object.entries(o || {}).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${typeof v === "object" && v !== null ? "<pre>" + esc(JSON.stringify(v, null, 1)) + "</pre>" : esc(v)}</td></tr>`).join("") + "</table>"; }
+function middleText(f) {
+  if (f.middle_name) return null;
+  return f.middle_name_present === false ? "No middle name / not applicable" : "Couldn't determine the middle name";
+}
 function middleBanner(res) {
   const f = res.fields || {}, m = res.mrz || {};
   const issuer = f.issuing_state || m.issuing_state || (m.line1 ? m.line1.slice(2, 5) : "") || "?";
   const status = f.middle_name_status || (res.fields_detail?.middle_name?.source) || "";
   const mid = f.middle_name
     ? `Middle name: <b>${esc(f.middle_name)}</b>`
-    : `<b>No middle name / not applicable</b>`;
+    : `<b class="${f.middle_name_present === false ? "" : "bad"}">${esc(middleText(f))}</b>`;
   return `${mid} <span class=mut>${esc(status)}</span><br>MRZ issuing state: <b>${esc(issuer)}</b>
     &nbsp; Surname <b>${esc(f.surname)}</b> &nbsp; Given <b>${esc(f.given_names)}</b>`;
 }
@@ -86,6 +90,11 @@ function render(res, meta) {
     </div>`;
 }
 load();
+
+fetch("/api/info").then(r => r.json()).then(i => {
+  const p = i.pipelines || {}, o = document.querySelector('#pipe option[value=""]');
+  if (o) o.textContent = `${p.default || "auto"} (server default: ${p.default_resolved || "?"})`;
+}).catch(() => {});
 </script>
 </body>
 </html>

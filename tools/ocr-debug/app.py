@@ -169,7 +169,16 @@ def normalize_viz_result(res: dict) -> dict:
     if any(isinstance(v, dict) for v in fields.values()):
         res["fields_detail"] = fields
         res["fields"] = {k: (v.get("value") if isinstance(v, dict) else v) or None for k, v in fields.items()}
+        mn = fields.get("middle_name")
+        if isinstance(mn, dict):
+            res["fields"]["middle_name_present"] = mn.get("present", True if mn.get("value") else None)
+            res["fields"]["middle_name_status"] = mn.get("source")
     mrz = res.get("mrz")
+    if isinstance(mrz, dict) and isinstance(res.get("fields"), dict) and not res["fields"].get("issuing_state"):
+        rl = mrz.get("raw_lines") or []
+        st = mrz.get("issuing_state") or (rl[0][2:5] if rl and len(rl[0]) >= 5 else None)
+        if st:
+            res["fields"]["issuing_state"] = st
     if isinstance(mrz, dict) and mrz.get("raw_lines") and not mrz.get("line1"):
         rl = mrz["raw_lines"]
         mrz["line1"], mrz["line2"] = (rl + ["", ""])[:2]
@@ -179,9 +188,12 @@ def normalize_viz_result(res: dict) -> dict:
 
 
 def available_pipelines() -> dict:
-    mod, err = load_viz_ocr(load_config())
+    cfg = load_config()
+    mod, err = load_viz_ocr(cfg)
+    default = (cfg.get("pipeline") or "auto").lower()
+    resolved = ("viz_ocr" if mod is not None else "inline") if default == "auto" else default
     return {"inline": True, "viz_ocr": mod is not None, "viz_ocr_error": err,
-            "viz_ocr_file": getattr(mod, "__file__", None)}
+            "viz_ocr_file": getattr(mod, "__file__", None), "default": default, "default_resolved": resolved}
 
 
 def run_pipeline(image: bytes, choice: str | None) -> dict:
