@@ -1,0 +1,186 @@
+{
+  "scope": "all_posts",
+  "posts": [
+    {
+      "election_id": "10000000-0000-4000-8000-000000000001",
+      "election_title": "Sample Post A",
+      "post": "Post A",
+      "voted": 2,
+      "areas": 1
+    },
+    {
+      "election_id": "10000000-0000-4000-8000-000000000002",
+      "election_title": "Sample Post B",
+      "post": "Post B",
+      "voted": 1,
+      "areas": 1
+    },
+    {
+      "election_id": "10000000-0000-4000-8000-000000000003",
+      "election_title": "Sample Post C",
+      "post": "Post C",
+      "voted": 2,
+      "areas": 1
+    },
+    {
+      "election_id": "10000000-0000-4000-8000-000000000004",
+      "election_title": "Sample Post D",
+      "post": "Post D",
+      "voted": 0,
+      "areas": 1
+    }
+  ],
+  "areas": [
+    {
+      "election_id": "10000000-0000-4000-8000-000000000001",
+      "election_external_id": "",
+      "election_title": "Sample Post A",
+      "election_dates": {
+        "first_started_at": "2028-04-13T00:00:00Z",
+        "last_started_at": "2028-04-13T00:00:00Z",
+        "first_paused_at": null,
+        "last_paused_at": null,
+        "first_stopped_at": "2028-05-12T10:00:00Z",
+        "last_stopped_at": "2028-05-12T10:00:00Z",
+        "scheduled_event_dates": null
+      },
+      "post": "Post A",
+      "area_id": "20000000-0000-4000-8000-000000000001",
+      "area_name": "Area North",
+      "voters": [
+        {
+          "number": 1,
+          "last_name": "Abad",
+          "first_name": "María José",
+          "middle_name": "",
+          "suffix": "",
+          "username": "sample-voter-001",
+          "record_missing": false
+        },
+        {
+          "number": 2,
+          "last_name": "dela Cruz",
+          "first_name": "Juan",
+          "middle_name": "Santos",
+          "suffix": "Jr.",
+          "username": "sample-voter-002",
+          "record_missing": false
+        }
+      ],
+      "voted": 2,
+      "not_voted": 2,
+      "total": 4,
+      "first": 1,
+      "last": 2
+    },
+    {
+      "election_id": "10000000-0000-4000-8000-000000000002",
+      "election_external_id": "",
+      "election_title": "Sample Post B",
+      "election_dates": {
+        "first_started_at": "2028-04-13T00:00:00Z",
+        "last_started_at": "2028-04-13T00:00:00Z",
+        "first_paused_at": null,
+        "last_paused_at": null,
+        "first_stopped_at": "2028-05-12T10:00:00Z",
+        "last_stopped_at": "2028-05-12T10:00:00Z",
+        "scheduled_event_dates": null
+      },
+      "post": "Post B",
+      "area_id": "20000000-0000-4000-8000-000000000002",
+      "area_name": "Area South",
+      "voters": [
+        {
+          "number": 1,
+          "last_name": "Ölçer",
+          "first_name": "Ayşe",
+          "middle_name": "",
+          "suffix": "",
+          "username": "sample-voter-003",
+          "record_missing": false
+        }
+      ],
+      "voted": 1,
+      "not_voted": 2,
+      "total": 3,
+      "first": 1,
+      "last": 1
+    },
+    {
+      "election_id": "10000000-0000-4000-8000-000000000003",
+      "election_external_id": "",
+      "election_title": "Sample Post C",
+      "election_dates": {
+        "first_started_at": "2028-04-13T00:00:00Z",
+        "last_started_at": "2028-04-13T00:00:00Z",
+        "first_paused_at": null,
+        "last_paused_at": null,
+        "first_stopped_at": "2028-05-12T10:00:00Z",
+        "last_stopped_at": "2028-05-12T10:00:00Z",
+        "scheduled_event_dates": null
+      },
+      "post": "Post C",
+      "area_id": "20000000-0000-4000-8000-000000000003",
+      "area_name": "Area East",
+      "voters": [
+        {
+          "number": 1,
+          "last_name": "李",
+          "first_name": "小龍",
+          "middle_name": "",
+          "suffix": "",
+          "username": "sample-voter-004",
+          "record_missing": false
+        },
+        {
+          "number": 2,
+          "last_name": "Nguyễn",
+          "first_name": "Thị Hoa",
+          "middle_name": "",
+          "suffix": "",
+          "username": "sample-voter-005",
+          "record_missing": false
+        }
+      ],
+      "voted": 2,
+      "not_voted": 0,
+      "total": 2,
+      "first": 1,
+      "last": 2
+    },
+    {
+      "election_id": "10000000-0000-4000-8000-000000000004",
+      "election_external_id": "",
+      "election_title": "Sample Post D",
+      "election_dates": {
+        "first_started_at": "2028-04-13T00:00:00Z",
+        "last_started_at": "2028-04-13T00:00:00Z",
+        "first_paused_at": null,
+        "last_paused_at": null,
+        "first_stopped_at": "2028-05-12T10:00:00Z",
+        "last_stopped_at": "2028-05-12T10:00:00Z",
+        "scheduled_event_dates": null
+      },
+      "post": "Post D",
+      "area_id": "20000000-0000-4000-8000-000000000004",
+      "area_name": "Area West",
+      "voters": [],
+      "voted": 0,
+      "not_voted": 3,
+      "total": 3,
+      "first": 0,
+      "last": 0
+    }
+  ],
+  "voted_total": 5,
+  "batch": null,
+  "execution_annotations": {
+    "date_printed": "2028-05-09T18:30:00+08:00",
+    "report_hash": "sample-report-hash",
+    "software_version": "11.0.0",
+    "app_version": "11.0.0",
+    "app_hash": "sample-system-hash",
+    "executer_username": "sample.admin",
+    "results_hash": null
+  }
+}

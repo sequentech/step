@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# This is an image that builds all our crates at once. Makes it more efficient
+# for the devcontainer prebuilds. However, each package has its own Dockerfile,
+# for example packages/windmill/Dockerfile, packages/harvest/Dockerfile, etc.
+
+
+FROM rust:1.96.0-slim-bookworm
+
+WORKDIR /app
+
+COPY ./windmill/external-bin/ecies-tool.jar /usr/local/bin/
+COPY /windmill/external-bin/entrypoint.sh /usr/local/bin/entrypoint.sh
+
+# Use Docker build arguments to determine the architecture
+ARG TARGETARCH
+
+# Set Java version
+ENV JAVA_VERSION=22.0.2
+ENV JAVA_BUILD=c9ecb94cd31b495da20a27d4581645e8/9
+
+# Conditional logic to set the correct download URL and filename based on architecture
+RUN case "${TARGETARCH}" in \
+    "amd64") \
+        export JAVA_OS_ARCH=linux-x64; \
+        export JAVA_FILENAME=openjdk-${JAVA_VERSION}_linux-x64_bin.tar.gz; \
+        ;; \
+    "arm64") \
+        export JAVA_OS_ARCH=linux-aarch64; \
+        export JAVA_FILENAME=openjdk-${JAVA_VERSION}_linux-aarch64_bin.tar.gz; \
+        ;; \
+    *) \
+        echo "Unsupported architecture: ${TARGETARCH}"; \
+        exit 1; \
+        ;; \
+    esac; \
+    echo "Downloading OpenJDK for ${JAVA_OS_ARCH}"; \
+    echo "Download url https://download.java.net/java/GA/jdk${JAVA_VERSION}/${JAVA_BUILD}/GPL/${JAVA_FILENAME}"; \
+    echo "JAVA_FILENAME=${JAVA_FILENAME}" >> /etc/profile.d/java.sh; \
+    apt-get update && \
+    apt-get install -y --no-install-recommends \
+    m4 make chromium libssl-dev protobuf-compiler libprotobuf-dev curl pkg-config wget software-properties-common unzip \
+    # pdftotext, with which the backend journeys read the reports they download.
+    poppler-utils && \
+    wget https://download.java.net/java/GA/jdk${JAVA_VERSION}/${JAVA_BUILD}/GPL/${JAVA_FILENAME} \
+    && tar xvf ${JAVA_FILENAME} \
+    && mv jdk-${JAVA_VERSION} /usr/local/ \
+    && update-alternatives --install /usr/bin/java java /usr/local/jdk-${JAVA_VERSION}/bin/java 1 \
+    && update-alternatives --install /usr/bin/javac javac /usr/local/jdk-${JAVA_VERSION}/bin/javac 1 \
+    && curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash && \
+    cargo binstall -y cargo-watch && \
+    # cleanups
+    apt-get clean && \
+    apt-get autoremove
+
+# The PDF renderer starts Chrome with --single-process, which Debian's current
+# Chromium no longer starts with. Where Chrome for Testing is built, it gets the
+# headless shell pinned in .github/actions/setup-test-browser, found before
+# chromium on the PATH; chromium stays for its libraries and for arm64.
+ENV PDF_BROWSER_VERSION=153.0.8010.36
+ENV PDF_BROWSER_SHA256=a0079df5617da34bcd1debad18196568b072ec3d8ec57944008972a4fc970580
+RUN if [ "${TARGETARCH}" = "amd64" ]; then \
+        curl --fail --location --silent --show-error --output /tmp/browser.zip \
+            https://storage.googleapis.com/chrome-for-testing-public/${PDF_BROWSER_VERSION}/linux64/chrome-headless-shell-linux64.zip && \
+        echo "${PDF_BROWSER_SHA256}  /tmp/browser.zip" | sha256sum --check && \
+        unzip -q /tmp/browser.zip -d /opt && \
+        rm /tmp/browser.zip && \
+        ln -s /opt/chrome-headless-shell-linux64/chrome-headless-shell /usr/local/bin/google-chrome-stable && \
+        google-chrome-stable --version; \
+    fi

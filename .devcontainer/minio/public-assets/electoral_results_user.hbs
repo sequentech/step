@@ -1,0 +1,271 @@
+
+<div class="content">
+  <h1 class="title">{{#if execution_annotations.report_title}}{{sanitize_html execution_annotations.report_title}}{{else}}Election Results{{/if}} "{{ reports.0.election_name }}" {{#if reports.0.election_alias}}<span>("{{ reports.0.election_alias }}")<span>{{/if}}</h1>
+  <div id="dateDiv">
+    {{ timestamp }}
+  </div>
+  {{#if execution_annotations.configuration_revision}}
+  <p>Configuration revision {{sanitize_html execution_annotations.configuration_revision}}, manifest SHA-256 {{sanitize_html execution_annotations.configuration_manifest_sha256}}</p>
+  {{/if}}
+  {{#if execution_annotations.copy_total}}
+  <p>Copy {{sanitize_html execution_annotations.copy_number}} of {{sanitize_html execution_annotations.copy_total}}</p>
+  {{/if}}
+
+  {{ #each reports as |report| }}
+  <div class="page">
+    {{#if report.channel_type}}
+      <h2>Channel: {{ sanitize_html report.channel_type }}</h2>
+    {{/if}}
+    <div style="margin: 12px 0;">
+      {{#if report.election_results}}
+        <h2 style="margin: 0;">Election: {{ sanitize_html report.election_name}}</h2>
+      {{else}}
+      {{#if report.contest}}
+        <h2 style="margin: 0;">Contest: {{ sanitize_html report.contest.name }}</h2>
+      {{/if}}
+      {{#if report.area}}
+          <h2 style="margin: 0;">Area: {{ report.area.name}}</h2>
+      {{/if}}
+       {{#if report.contest}}
+      {{#if report.contest.max_votes}}
+          <p class="vote-for">Vote for {{format_u64 report.contest.max_votes}}</p>
+      {{/if}}
+      {{/if}}
+      {{/if}}
+    </div>
+    {{#if report.contest}}
+    <p class="contest-desc">{{ sanitize_html report.contest.description }}</p>
+    {{/if}}
+    {{#if report.contest.is_acclaimed}}
+    <p class="contest-acclamation">Won by acclamation. This contest was decided without a vote,
+      so no votes were recorded for it and every candidate is elected.</p>
+    {{/if}}
+    
+
+{{#if report.contest}}
+    <table>
+      <tr>
+        <th colspan="2">Configuration Data</th>
+      </tr>
+      <tr>
+        <td style="width: 55%;">Tally System</td>
+        <td style="width: 45%;">
+          {{ report.contest.counting_algorithm }}
+        </td>
+      </tr>
+      <tr>
+        <td style="width: 55%;">Minimum number of candidates a voter can select</td>
+        <td style="width: 45%;">{{ format_u64 report.contest.min_votes }}</td>
+      </tr>
+      <tr>
+        <td style="width: 55%;">Maximum number of candidates a voter can select</td>
+        <td style="width: 45%;">{{ format_u64 report.contest.max_votes }}</td>
+      </tr>
+    </table>
+    {{/if}}
+
+{{#if report.contest}}
+    {{#unless report.contest.is_acclaimed}}
+    <table>
+      <tr>
+        <th colspan="3">Participation</th>
+      </tr>
+      <tr>
+        <td style="width: 55%;">Summary</td>
+        <td style="width: 22.5%;">Total</td>
+        <td style="width: 22.5%;">%</td>
+      </tr>
+      <tr>
+        <td style="width: 55%;">Census</td>
+        <td style="width: 22.5%;">{{ format_u64 report.contest_result.census }}</td>
+        <td style="width: 22.5%;">{{ format_percentage report.contest_result.percentage_census }}%</td>
+      </tr>
+      <tr>
+        <td style="width: 55%;">Auditable votes</td>
+        <td style="width: 22.5%;">{{ format_u64 report.contest_result.auditable_votes}}</td>
+        <td style="width: 22.5%;">{{ format_percentage report.contest_result.percentage_auditable_votes }}%</td> 
+      </tr>
+      <tr>
+        <td style="width: 55%;">Total number of votes counted</td>
+        <td style="width: 22.5%;">{{ format_u64 report.contest_result.total_votes }}</td>
+        <td style="width: 22.5%;">{{ format_percentage report.contest_result.percentage_total_votes }}%</td>
+      </tr>
+      <tr>
+        <td style="width: 55%;">Total number of valid votes</td>
+        <td style="width: 22.5%;">{{ format_u64 report.contest_result.total_valid_votes }}</td>
+        <td style="width: 22.5%;">{{ format_percentage report.contest_result.percentage_total_valid_votes }}%</td>
+      </tr>
+      <tr>
+        <td style="width: 55%;">Blank votes (total)</td>
+        <td style="width: 22.5%;">{{ format_u64 report.contest_result.total_blank_votes }}</td>
+        <td style="width: 22.5%;">{{ format_percentage report.contest_result.percentage_total_blank_votes }}%</td>
+      </tr>
+      <tr>
+        <td style="width: 55%;">Explicit invalid votes</td>
+        <td style="width: 22.5%;">{{ format_u64 report.contest_result.invalid_votes.explicit }}</td>
+        <td style="width: 22.5%;">{{ format_percentage report.contest_result.percentage_invalid_votes_explicit }}%</td>
+      </tr>
+      <tr>
+        <td style="width: 55%;">Implicit invalid votes</td>
+        <td style="width: 22.5%;">{{ format_u64 report.contest_result.invalid_votes.implicit }}</td>
+        <td style="width: 22.5%;">{{ format_percentage report.contest_result.percentage_invalid_votes_implicit }}%</td> 
+      </tr>
+    </table>
+    {{/unless}}
+    {{/if}}
+
+    {{#if report.participation_by_channel}}
+    <table class="section">
+      <tr>
+        <th colspan="3">Participation by channel</th>
+      </tr>
+      <tr>
+        <td style="width: 55%;">Channel</td>
+        <td style="width: 22.5%;">Total</td>
+        <td style="width: 22.5%;">%</td>
+      </tr>
+      {{#each report.participation_by_channel}}
+      <tr>
+        <td style="width: 55%;">{{ sanitize_html label }}</td>
+        <td style="width: 22.5%;">{{ format_u64 total }}</td>
+        <td style="width: 22.5%;">{{ format_percentage_one percentage }}%</td>
+      </tr>
+      {{/each}}
+    </table>
+    {{/if}}
+
+    {{#if report.election_results}}
+    <table>
+      <tr>
+        <th colspan="3">Participation</th>
+      </tr>
+      <tr>
+        <td style="width: 55%;">Summary</td>
+        <td style="width: 22.5%;">Total</td>
+        <td style="width: 22.5%;">%</td>
+      </tr>
+      <tr>
+        <td style="width: 55%;">Eligible Voters</td>
+        <td style="width: 22.5%;">{{ format_u64 report.election_results.census }}</td>
+        <td style="width: 22.5%;">{{ format_percentage report.election_results.percentage_census }}%</td>
+      </tr>
+      <tr>
+        <td style="width: 55%;">Total Voters</td>
+        <td style="width: 22.5%;">{{ format_u64 report.election_results.total_votes}}</td>
+        <td style="width: 22.5%;">{{ format_percentage report.election_results.percentage_total_votes }}%</td> 
+      </tr>
+      {{#is_some report.election_results.total_decline_to_vote}}
+      <tr>
+        <td style="width: 55%;">Total Declined to Vote</td>
+        <td style="width: 22.5%;">{{ format_u64 report.election_results.total_decline_to_vote }}</td>
+        <td style="width: 22.5%;">{{ format_percentage report.election_results.percentage_total_decline_to_vote }}%</td>
+      </tr>
+      {{/is_some}}
+    </table>
+    {{/if}}
+
+    {{#if report.contest}}
+        {{#if report.show_candidate_results}}
+          <table class="section">
+            <tr>
+              <th colspan="4">Candidate result</th>
+            </tr>
+            <tr class="">
+              <td style="width: 55%;">Name</td>
+              <td style="width: 15%;">Votes</td>
+              <td style="width: 15%;">Percent of votes</td>
+              <td style="width: 15%;">Winning Position</td>
+            </tr>
+              {{#each report.candidate_result as |candidate|}}
+              <tr class="">
+                <td style="width: 55%;">{{{ candidate.candidate.name }}}</td>
+                <td style="width: 15%;">{{ format_u64 candidate.total_count }}</td>
+                <td style="width: 15%;">{{ format_percentage candidate.percentage_votes }}%</td>
+                <td style="width: 15%;">{{ candidate.winning_position }}</td>
+              </tr>
+              {{/each}}
+          </table>
+        {{/if}}
+        
+        {{#eq report.contest.counting_algorithm "instant-runoff"}}
+          {{#if report.contest_result.process_results}}
+            {{#with report.contest_result.process_results as |processResults|}}
+              {{#each processResults.rounds as |round1 round1Index|}}
+                {{!-- Only create table for even indices (0, 2, 4...) using modulo --}}
+                {{#eq (modulo round1Index 2) "0"}}
+                <div class="section">
+                  <h3 style="text-align: center; margin-top: 20px;">Candidate Results - Rounds {{inc round1Index}}-{{inc2 round1Index}}</h3>
+                      
+                      <table class="candidates">
+                        <thead>
+                          <tr>
+                            <td></td>
+                            <td colspan="2">Round {{inc round1Index}}</td>
+                            <td colspan="2">Round {{inc2 round1Index}}</td>
+                          </tr>
+                          <tr>
+                            <td>Candidate</td>
+                            <td>Votes</td>
+                            <td>Transfer</td>
+                            <td>Votes</td>
+                            <td>Transfer</td>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {{#each processResults.name_references as |candidate|}}
+                            <tr>
+                              <td>{{candidate.name}}</td>
+                              {{!-- Round 1 data --}}
+                              {{#with (lookup round1.candidates_wins candidate.id)}}
+                                <td class="votes">{{format_u64 wins}} ({{format_dec_percentage percentage}}%)
+                                  {{#each round1.eliminated_candidates}}
+                                    {{#eq this.id candidate.id}}
+                                      <br><span class="eliminated-text">Eliminated</span>
+                                    {{/eq}}
+                                  {{/each}}
+                                  {{#eq round1.winner.id candidate.id}}
+                                    <br><span class="winner-text">WINNER</span>
+                                  {{/eq}}
+                                </td>
+                                <td class="votes">{{transference}}</td>
+                              {{else}}
+                                <td class="votes">n/a</td>
+                                <td class="votes">n/a</td>
+                              {{/with}}
+                              {{!-- Round 2 data - access via index --}}
+                              {{#with (next processResults.rounds round1Index)}}
+                                {{#with (lookup candidates_wins candidate.id)}}
+                                  <td class="votes">{{format_u64 wins}} ({{format_dec_percentage percentage}}%)
+                                    {{#each ../eliminated_candidates}}
+                                      {{#eq this.id candidate.id}}
+                                        <br><span class="eliminated-text">Eliminated</span>
+                                      {{/eq}}
+                                    {{/each}}
+                                    {{#eq ../winner.id candidate.id}}
+                                      <br><span class="winner-text">WINNER</span>
+                                    {{/eq}}
+                                  </td>
+                                  <td class="votes">{{transference}}</td>
+                                {{else}}
+                                  <td class="votes">n/a</td>
+                                  <td class="votes">n/a</td>
+                                {{/with}}
+                              {{else}}
+                                <td class="votes">n/a</td>
+                                <td class="votes">n/a</td>
+                              {{/with}}
+                            </tr>
+                          {{/each}}
+                        </tbody>
+                      </table>
+                    </div>
+                {{/eq}}
+              {{/each}}
+            {{/with}}
+          {{/if}}
+        {{/eq}}
+      {{/if}}
+      </div>
+  {{/each}}
+
+</div>

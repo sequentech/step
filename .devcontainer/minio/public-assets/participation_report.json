@@ -1,0 +1,52 @@
+{
+  "execution_annotations": {
+    "date_printed": "2026-05-09T10:30:00+00:00",
+    "report_hash": "preview-report-hash",
+    "app_version": "preview",
+    "software_version": "preview",
+    "app_hash": "preview-app-hash",
+    "executer_username": "admin",
+    "results_hash": null
+  },
+  "participation": {
+    "scope": "election_event",
+    "tenant_id": "00000000-0000-0000-0000-000000000001",
+    "election_event_id": "00000000-0000-0000-0000-000000000002",
+    "election_id": null,
+    "election_event_name": "Election Event",
+    "election_name": null,
+    "generated_at": "2026-05-09T10:30:00+00:00",
+    "generated_timezone": "UTC",
+    "total_voters": 1250,
+    "voted_voters": 895,
+    "participation_percentage": 71.6,
+    "votes_count": 910,
+    "posts": [
+      {
+        "election_id": "00000000-0000-0000-0000-000000000003",
+        "post": "Post A",
+        "registered_voters": 14,
+        "voted_voters": 10,
+        "turnout_percentage": 71.43,
+        "contests": [
+          {
+            "contest_id": "00000000-0000-0000-0000-000000000004",
+            "name": "President",
+            "total_votes": 10,
+            "valid_votes": 9,
+            "blank_votes": 1,
+            "invalid_votes": 1
+          }
+        ]
+      },
+      {
+        "election_id": "00000000-0000-0000-0000-000000000005",
+        "post": "Post B",
+        "registered_voters": 12,
+        "voted_voters": 0,
+        "turnout_percentage": 0.0,
+        "contests": []
+      }
+    ]
+  }
+}

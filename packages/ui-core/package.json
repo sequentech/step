@@ -1,0 +1,130 @@
+{
+  "name": "@sequentech/ui-core",
+  "description": "React Typescript library, with Babel, Webpack and ESLint configuration",
+  "license": "MIT",
+  "version": "0.1.0",
+  "private": true,
+  "author": {
+    "name": "Sequent-Tech"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sequentech/ui-core.git"
+  },
+  "scripts": {
+    "build": "webpack --config webpack.config.cjs --mode production",
+    "build:dev": "webpack --config webpack.config.cjs  --mode development",
+    "prettify": "prettier --check . --ignore-path .prettierignore",
+    "prettify:fix": "prettier --write . --ignore-path .prettierignore",
+    "lint": "eslint .",
+    "lint:fix": "eslint --fix .",
+    "test": "yarn test:types && jest",
+    "dev": "NODE_OPTIONS=--openssl-legacy-provider tsc --watch",
+    "chromatic": "NODE_OPTIONS=--openssl-legacy-provider npx chromatic --project-token=%CHROMATIC_PROJECT_TOKEN%",
+    "test:coverage": "jest --coverage --runInBand",
+    "test:coverage:baseline": "jest --coverage --runInBand --coverageThreshold \"{}\"",
+    "test:browser": "node --experimental-strip-types --test tests/browser/integration.test.ts",
+    "test:types": "tsc --project tsconfig.tests.json",
+    "build:types": "tsc --emitDeclarationOnly"
+  },
+  "main": "dist/index.js",
+  "type": "module",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "dependencies": {
+    "html-react-parser": "5.2.8",
+    "i18next": "^25.5.2",
+    "i18next-browser-languagedetector": "^8.2.0",
+    "moderndash": "4.0.0",
+    "postcss": "^8.5.6",
+    "qrcode.react": "3.1.0",
+    "sanitize-html": "2.17.5",
+    "tldts": "^6.0.0"
+  },
+  "peerDependencies": {
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "react-i18next": "15.7.3",
+    "sequent-core": "file:./rust/sequent-core-0.1.0.tgz"
+  },
+  "resolutions": {
+    "**/test-exclude/minimatch/brace-expansion": "^5.0.8",
+    "braces": "^3.0.3",
+    "webpack-dev-server": "^5.2.6",
+    "micromatch": "^4.0.8",
+    "ws": "^8.21.0",
+    "follow-redirects": "^1.16.0",
+    "semver": "^7.6.4",
+    "path-to-regexp": "^0.1.13",
+    "test-exclude": "^7.0.2"
+  },
+  "devDependencies": {
+    "@babel/cli": "7.12.8",
+    "@babel/core": "7.12.9",
+    "@babel/plugin-proposal-class-properties": "7.12.1",
+    "@babel/plugin-proposal-object-rest-spread": "7.12.1",
+    "@babel/plugin-syntax-dynamic-import": "7.8.3",
+    "@babel/preset-env": "7.22.4",
+    "@babel/preset-react": "7.22.3",
+    "@babel/preset-typescript": "7.21.5",
+    "@eslint/js": "^9.39.1",
+    "@mui/material": "7.3.2",
+    "@testing-library/jest-dom": "^6.8.0",
+    "@testing-library/react": "^16.3.0",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^24.3.3",
+    "@types/react": "^19.1.13",
+    "@types/react-dom": "^19.1.9",
+    "@typescript-eslint/eslint-plugin": "^8.46.4",
+    "@typescript-eslint/parser": "^8.46.4",
+    "babel-loader": "10.0.0",
+    "chromatic": "13.3.3",
+    "eslint": "^9.39.1",
+    "eslint-config-prettier": "6.15.0",
+    "eslint-config-react-app": "^7.0.1",
+    "eslint-plugin-mdx": "^3.6.2",
+    "eslint-plugin-prettier": "5.5.4",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^7.0.1",
+    "eslint-plugin-storybook": "10.0.6",
+    "eslint-webpack-plugin": "^5.0.2",
+    "globals": "^15.9.0",
+    "jest": "30",
+    "prettier": "^3.6.2",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "react-i18next": "15.7.3",
+    "ts-loader": "9.5.4",
+    "typescript": "^5.9.2",
+    "webpack": "5.104.1",
+    "webpack-cli": "6.0.1",
+    "babel-jest": "30.2.0",
+    "jest-environment-jsdom": "30.4.1",
+    "@testing-library/dom": "10.4.1",
+    "esbuild": "0.25.12",
+    "playwright-core": "1.62.1"
+  },
+  "eslintConfig": {
+    "extends": [
+      "react-app"
+    ]
+  },
+  "browserslist": {
+    "production": [
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version"
+    ]
+  },
+  "bugs": {
+    "url": "https://github.com/sequentech/ui-core/issues"
+  },
+  "readme": "ERROR: No README data found!",
+  "homepage": "https://github.com/sequentech/ui-core#readme",
+  "_id": "ui-core@0.1.0"
+}

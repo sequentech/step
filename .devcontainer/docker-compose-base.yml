@@ -1,0 +1,1466 @@
+# SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+services:
+  devcontainer:
+    profiles: ["full", "base"]
+    image: ${DEVCONTAINER_IMAGE:-ghcr.io/cachix/devenv/devcontainer:v1.10}
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}devcontainer
+    volumes:
+    - type: bind
+      source: ../..
+      target: /workspaces
+      bind:
+        create_host_path: true
+        selinux: z
+    # The same directory again at its host path, so that host paths resolve
+    # inside the container too: the gitdir links of git worktrees, and the
+    # bind mount sources of Compose commands run from here. initialize-command.sh
+    # picks another target when the host path would hide a container directory.
+    - type: bind
+      source: ../..
+      target: ${DEVCONTAINER_HOST_PARENT:-/mnt/checkout-parent}
+      bind:
+        create_host_path: true
+        selinux: z
+    # Dependency caches shared by the devcontainers of every checkout, so that
+    # recreating the container or switching modes keeps them.
+    - devcontainer-nix:/nix
+    - devcontainer-cache:/home/vscode/.cache
+    - devcontainer-cargo:/home/vscode/.cargo
+    # Each container sharing the Nix store runs its own nix-daemon; a shared
+    # socket directory would hand every client to the last daemon started.
+    tmpfs:
+    - /nix/var/nix/daemon-socket:mode=0755
+    # support ptrace-based debuggers like C++, Go, and Rust
+    cap_add:
+     - SYS_PTRACE
+    security_opt:
+      - label:disable
+    environment:
+      # postgres database to store Hasura metadata
+      HASURA_GRAPHQL_METADATA_DATABASE_URL: ${HASURA_GRAPHQL_METADATA_DATABASE_URL}
+      # this env var can be used to add the above postgres database to Hasura
+      # as a data source. this can be removed/updated based on your needs
+      PG_DATABASE_URL: ${HASURA_PG_DATABASE_URL}
+
+
+  simplesamlphp:
+    profiles: ["full"]
+    image: sequentech.local/simplesamlphp
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}simplesamlphp
+    build:
+      context: ./simplesamlphp
+      dockerfile: Dockerfile
+    ports:
+      - "8083:8083"
+    environment:
+      # SimpleSAMLphp General Configuration
+      - SSP_ADMIN_PASSWORD=${SSP_ADMIN_PASSWORD}
+      - SSP_LOG_LEVEL=${SSP_LOG_LEVEL}
+      - SSP_LOG_HANDLER=${SSP_LOG_HANDLER}
+      - SSP_SECRET_SALT=${SSP_SECRET_SALT}
+      - SSP_ENABLED_MODULES=${SSP_ENABLED_MODULES}
+      - SSP_EXAMPLE_USERS=${SSP_EXAMPLE_USERS}
+      # IdP Deployment Configuration
+      - IDP_BASE_URL=${IDP_BASE_URL}
+      # Target Application (Voting Event) Configuration
+      - TENANT_ID=${TENANT_ID}
+      - EVENT_ID=${EVENT_ID}
+      # Service Provider (Keycloak) Configuration
+      - SP_BASE_URL=${SP_BASE_URL}
+      - SP_IDP_ALIAS=${SP_IDP_ALIAS}
+      - SP_CLIENT_ID=${SP_CLIENT_ID}
+      - SP_CERT_DATA=${SP_CERT_DATA}
+      # Voting Portal Configuration
+      - VOTING_PORTAL_URL=${VOTING_PORTAL_URL}
+      # Apache Configuration
+      - APACHE_CERT_NAME=ssl-cert-snakeoil
+
+  # Needed to set up proper permissions for non root user in postgres
+  postgres-volume-init:
+    profiles: ["full", "base"]
+    image: alpine
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}postgres-volume-init
+    volumes:
+      - db_logs:/logs
+      - keycloak_db_logs:/keycloak_logs
+      - b4v6_db_logs:/b4v6_logs
+    user: root
+    group_add:
+      - '999'
+    command: chown -R 999:999 /logs /keycloak_logs /b4v6_logs
+
+  postgres:
+    profiles: ["full", "base"]
+    # Required by VACUUM ANALYZE to work properly
+    shm_size: 256m
+    image: sequentech.local/postgresql
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}postgres
+    build:
+      context: ./postgresql
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    volumes:
+      - ./postgresql/init-electoral-log.sh:/docker-entrypoint-initdb.d/20-electoral-log.sh:ro
+      - ../packages/electoral-log/catalog.sql:/electoral-log-catalog.sql:ro
+      - ./postgresql/init-task-queues.sh:/docker-entrypoint-initdb.d/30-task-queues.sh:ro
+      - db_data:/var/lib/postgresql
+      - db_logs:/logs
+    environment:
+      POSTGRES_PASSWORD: ${HASURA_PG_PASSWORD}
+      ELECTORAL_LOG_PG_USER: ${ELECTORAL_LOG_PG_USER}
+      ELECTORAL_LOG_PG_PASSWORD: ${ELECTORAL_LOG_PG_PASSWORD}
+      ELECTORAL_LOG_PG_PROVISIONING_USER: ${ELECTORAL_LOG_PG_PROVISIONING_USER:-electoral_log_provisioner}
+      ELECTORAL_LOG_PG_PROVISIONING_PASSWORD: ${ELECTORAL_LOG_PG_PROVISIONING_PASSWORD:-electoral_log_provisioner_dev}
+      ELECTORAL_LOG_PG_READER_USER: ${ELECTORAL_LOG_PG_READER_USER:-electoral_log_reader}
+      ELECTORAL_LOG_PG_READER_PASSWORD: ${ELECTORAL_LOG_PG_READER_PASSWORD:-electoral_log_reader_dev}
+      ELECTORAL_LOG_PG_DATABASE: ${ELECTORAL_LOG_PG_DATABASE}
+      QUEUE_DB__DBNAME: ${QUEUE_DB__DBNAME}
+      QUEUE_DB_OWNER_USER: ${QUEUE_DB_OWNER_USER}
+      QUEUE_DB_OWNER_PASSWORD: ${QUEUE_DB_OWNER_PASSWORD}
+      QUEUE_DB_WORKER_USER: ${QUEUE_DB_WORKER_USER}
+      QUEUE_DB_WORKER_PASSWORD: ${QUEUE_DB_WORKER_PASSWORD}
+      QUEUE_DB_PRODUCER_USER: ${QUEUE_DB_PRODUCER_USER}
+      QUEUE_DB_PRODUCER_PASSWORD: ${QUEUE_DB_PRODUCER_PASSWORD}
+      QUEUE_DB_READER_USER: ${QUEUE_DB_READER_USER}
+      QUEUE_DB_READER_PASSWORD: ${QUEUE_DB_READER_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 10s
+      retries: 15
+      start_period: 5s
+    command: postgres -c 'config_file=/etc/postgresql/postgresql.conf'
+    depends_on:
+      - postgres-volume-init
+
+  minio:
+    profiles: ["full", "base"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}minio
+    image: docker.io/pgsty/silo:RELEASE.2026-09-16T00-00-00Z@sha256:635197cb9f36d01bee221d34d1c7d7960f6a95c48b0b6c01d99cd13bdae51a46
+    #recommend way for docker-outside-of-docker is using devcontainer.json forwardPorts
+    #More info: https://github.com/microsoft/vscode-dev-containers/blob/main/containers/docker-from-docker-compose/.devcontainer/docker-compose.yml#L28
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_storage:/data
+    environment:
+      - MINIO_ROOT_USER=${AWS_S3_ROOT_USER}
+      - MINIO_ROOT_PASSWORD=${AWS_S3_ROOT_PASSWORD}
+      - MINIO_ACCESS_KEY=${AWS_S3_ACCESS_KEY}
+      - MINIO_ACCESS_SECRET=${AWS_S3_ACCESS_SECRET}
+    #entrypoint: sh
+    #command: -c 'mc config host add minio http://localhost:9000 $MINIO_ROOT_USER $MINIO_ROOT_PASSWORD && mc admin user svcacct add --access-key "$MINIO_ACCESS_KEY" --secret-key "$MINIO_ACCESS_SECRET" minio $MINIO_ROOT_USER && server --console-address ":9001" /data'
+    command: server --console-address ":9001" /data
+    #entrypoint: /bin/bash
+    #command: -c 'minio server --console-address ":9001" /data'
+    #restart: always
+    #depends_on:
+    #  - graphql-engine
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://minio:9000/minio/health/live"]
+      interval: 5s
+      timeout: 10s
+      retries: 25
+      start_period: 5s
+
+  # used to add headers to minio
+  minio-proxy:
+    profiles: ["full", "base"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}minio-proxy
+    image: nginx:latest
+    ports:
+      - "9002:9002"
+    volumes:
+      - ./minio/nginx:/etc/nginx/conf.d
+    depends_on:
+      - minio
+
+  configure-minio:
+    profiles: ["full", "base"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}configure-minio
+    build:
+      context: ./minio
+      dockerfile: Dockerfile
+    volumes:
+      - "${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/keycloak/import:/realm-configs:ro,z"
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      - MINIO_ROOT_USER=${AWS_S3_ROOT_USER}
+      - MINIO_ROOT_PASSWORD=${AWS_S3_ROOT_PASSWORD}
+      - MINIO_ACCESS_KEY=${AWS_S3_ACCESS_KEY}
+      - MINIO_ACCESS_SECRET=${AWS_S3_ACCESS_SECRET}
+      - MINIO_PRIVATE_URI=${AWS_S3_PRIVATE_URI}
+      - MINIO_PUBLIC_BUCKET=${AWS_S3_PUBLIC_BUCKET}
+      - MINIO_BUCKET=${AWS_S3_BUCKET}
+      - KEYCLOAK_TENANT_REALM_CONFIG_S3_KEY=${KEYCLOAK_TENANT_REALM_CONFIG_S3_KEY}
+      - KEYCLOAK_ELECTION_EVENT_REALM_CONFIG_S3_KEY=${KEYCLOAK_ELECTION_EVENT_REALM_CONFIG_S3_KEY}
+    entrypoint: /scripts/entrypoint.sh
+
+  # S3 storage for wbraid (packages/wbraid): its b4v6 bulletin board keeps
+  # every message body in the wbraid-messages bucket, while postgres-b4v6 keeps
+  # only the rows that point at them. The bodies must outlive a restart, so this
+  # is MinIO with a named volume: LocalStack keeps no state across restarts
+  # without a paid license (meta#15323). The service keeps the name and address
+  # LocalStack had (port 4566, alias localhost.localstack.cloud), which the
+  # modes, forwarded ports, signed URLs and scripts already use.
+  # Removed only on purpose, e.g. with `docker compose down -v`.
+  localstack:
+    profiles: ["full", "base", "wbraid"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}localstack
+    image: docker.io/pgsty/silo:RELEASE.2026-09-16T00-00-00Z@sha256:635197cb9f36d01bee221d34d1c7d7960f6a95c48b0b6c01d99cd13bdae51a46
+    restart: unless-stopped
+    ports:
+      - "4566:4566"
+    networks:
+      default:
+        aliases:
+          # The same signed hostname reaches the forwarded port in a browser
+          # and this service inside Compose, without host-file changes.
+          - localhost.localstack.cloud
+    environment:
+      # Dev-only credentials, shared with b4v6 and configure-localstack. MinIO
+      # refuses a root password shorter than 8 characters.
+      - MINIO_ROOT_USER=wbraid-dev
+      - MINIO_ROOT_PASSWORD=wbraid-dev-storage
+    # MinIO allows browsers' CORS requests from any origin by default.
+    command: server --address :4566 /data
+    volumes:
+      - wbraid_storage:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4566/minio/health/live"]
+      interval: 5s
+      timeout: 10s
+      retries: 25
+      start_period: 5s
+
+  # Creates the wbraid-messages bucket when it is missing — the twin of what
+  # localstack.sh and localstack.ps1 do outside Compose.
+  configure-localstack:
+    profiles: ["full", "base", "wbraid"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}configure-localstack
+    image: amazon/aws-cli
+    depends_on:
+      localstack:
+        condition: service_healthy
+    environment:
+      - AWS_ACCESS_KEY_ID=wbraid-dev
+      - AWS_SECRET_ACCESS_KEY=wbraid-dev-storage
+      - AWS_DEFAULT_REGION=us-east-1
+      - AWS_ENDPOINT_URL=http://localstack:4566
+    entrypoint: /bin/sh
+    command: >-
+      -c "aws s3api head-bucket --bucket wbraid-messages 2>/dev/null ||
+      aws s3api create-bucket --bucket wbraid-messages >/dev/null ||
+      aws s3api head-bucket --bucket wbraid-messages"
+
+  postgres-b4v6:
+    profiles: ["full", "base", "wbraid"]
+    image: sequentech.local/postgresql-b4v6
+    build:
+      context: ./postgresql-b4v6
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    volumes:
+      - b4v6_db_data:/var/lib/postgresql
+      - b4v6_db_logs:/logs
+    command: postgres -c 'config_file=/etc/postgresql/postgresql.conf'
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${WBRAID_B4_PG_PASSWORD}
+    user: "999:999"  # This ensures that the postgres user inside the container is used
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready  -U postgres"]
+      interval: 5s
+      timeout: 10s
+      retries: 15
+      start_period: 5s
+    depends_on:
+      - postgres-volume-init
+
+  # The supplied wbraid board server stores protocol rows in PostgreSQL.
+  # AWS_ENDPOINT_URL is embedded in presigned URLs fetched by workers and
+  # trustees, so it must be reachable from those clients. The loopback DNS
+  # hostname localhost.localstack.cloud has a Compose alias above for container
+  # clients.
+  b4v6:
+    profiles: ["full", "base", "wbraid"]
+    image: sequentech.local/cargo-packages
+    build:
+      context: ../packages/
+      dockerfile: ./Dockerfile.cargo-packages
+    restart: unless-stopped
+    ports:
+      - "3005:3005"
+    working_dir: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/wbraid
+    entrypoint: [
+      "cargo",
+      "watch",
+      "--why",
+      "--watch", "crates/b4",
+      "--watch", "Cargo.toml",
+      "--watch", "Cargo.lock",
+      "-x",
+      "run --locked --bin b4v6 --features postgres --release"
+    ]
+    volumes:
+      - b4v6_data:/var/lib/b4v6
+      - type: bind
+        source: ../..
+        target: /workspaces
+        bind:
+          create_host_path: true
+          selinux: z
+    depends_on:
+      postgres-b4v6:
+        condition: service_healthy
+      localstack:
+        condition: service_healthy
+      configure-localstack:
+        condition: service_completed_successfully
+    environment:
+      RUSTFLAGS: ${RUSTFLAGS}
+      RUST_BACKTRACE: ${RUST_BACKTRACE}
+      CARGO_TERM_COLOR: ${CARGO_TERM_COLOR}
+      RUST_LOG: b4=info,b4v6=info
+      CARGO_TARGET_DIR: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/rust-local-target/docker-dev
+      WBRAID_B4_BIND: 0.0.0.0:3005
+      WBRAID_B4_PG_PASSWORD: ${WBRAID_B4_PG_PASSWORD}
+      DATABASE_URL: postgres://postgres@postgres-b4v6:5432/b4
+      AWS_ENDPOINT_URL: ${WBRAID_S3_ENDPOINT_URL}
+      AWS_ACCESS_KEY_ID: wbraid-dev
+      AWS_SECRET_ACCESS_KEY: wbraid-dev-storage
+      AWS_REGION: us-east-1
+      S3_BUCKET_NAME: wbraid-messages
+    healthcheck:
+      # The first start compiles a release build; give it time before failing.
+      test: [ "CMD-SHELL", "curl -sf http://127.0.0.1:3005/boards" ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 900s
+
+  # hashicorp vault to store secrets
+  # vault:
+  #   profiles: ["full", "base"]
+  #   container_name: vault
+  #   build:
+  #     context: ./vault
+  #     dockerfile: Dockerfile
+  #   restart: on-failure:10
+  #   #recommend way for docker-outside-of-docker is using devcontainer.json forwardPorts
+  #   #More info: https://github.com/microsoft/vscode-dev-containers/blob/main/containers/docker-from-docker-compose/.devcontainer/docker-compose.yml#L28
+  #   ports:
+  #     - "8201:8201"
+  #     - "8200:8200"
+  #   environment:
+  #     VAULT_API_ADDR: 'http://0.0.0.0:8200'
+  #     VAULT_ADDR: 'http://0.0.0.0:8201'
+  #     VAULT_UNSEAL_KEY: ciWE5G/CT7/uo5mfaGeRvSyuGRnbtijzvLDg3ru/jv0=
+  #     VAULT_TOKEN: hvs.s0djsk0LLBI19K0DkW4Fajs7
+  #   cap_add:
+  #     - IPC_LOCK
+  #   volumes:
+  #     - vault-volume:/vault
+  #   healthcheck:
+  #     retries: 5
+  #   entrypoint: /opt/vault/entrypoint.sh
+
+  loadtest:
+    profiles: ["full"]
+    stdin_open: true
+    image: sequentech.local/loadtest
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}loadtest
+    restart: always
+    build:
+      context: ../
+      dockerfile: ./packages/loadtesting/Dockerfile
+    volumes_from:
+      - devcontainer
+    working_dir: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/
+    entrypoint: [
+      "tail",
+      "-f",
+      "/dev/null",
+    ]
+
+  graphql-engine:
+    healthcheck:
+      # The cli-migrations entrypoint applies metadata and migrations before it
+      # serves on 8080, so healthy means the schema Harvest/Windmill check exists.
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 3s
+      timeout: 5s
+      retries: 100
+      start_period: 30s
+    profiles: ["full", "base"]
+    image: hasura/graphql-engine:v2.33.1.cli-migrations-v3
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}hasura
+    ports:
+      - "8080:8080"
+    restart: always
+    volumes_from:
+    - devcontainer
+    environment:
+      # applies migrations on start
+      HASURA_GRAPHQL_MIGRATIONS_SERVER_TIMEOUT: 60
+      HASURA_GRAPHQL_MIGRATIONS_DIR: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/hasura/migrations
+      HASURA_GRAPHQL_METADATA_DIR: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/hasura/metadata
+      ## postgres database to store Hasura metadata
+      HASURA_GRAPHQL_METADATA_DATABASE_URL: ${HASURA_GRAPHQL_METADATA_DATABASE_URL}
+      ## this env var can be used to add the above postgres database to Hasura as a data source. this can be removed/updated based on your needs
+      PG_DATABASE_URL: ${HASURA_PG_DATABASE_URL}
+      ## enable the console served by server
+      # set to "false" to disable console
+      HASURA_GRAPHQL_ENABLE_CONSOLE: ${HASURA_GRAPHQL_ENABLE_CONSOLE}
+      ## enable debugging mode. It is recommended to disable this in production
+      HASURA_GRAPHQL_DEV_MODE: ${HASURA_GRAPHQL_DEV_MODE}
+      # https://hasura.io/docs/latest/deployment/graphql-engine-flags/config-examples/#console-assets-on-server
+      ## uncomment next line to run console offline (i.e load console assets from server instead of CDN)
+      HASURA_GRAPHQL_CONSOLE_ASSETS_DIR: ${HASURA_GRAPHQL_CONSOLE_ASSETS_DIR}
+      HASURA_GRAPHQL_ENABLED_LOG_TYPES: ${HASURA_GRAPHQL_ENABLED_LOG_TYPES}
+      HASURA_GRAPHQL_METADATA_DEFAULTS: ${HASURA_GRAPHQL_METADATA_DEFAULTS}
+      # Hasura role for unauthorized users
+      HASURA_GRAPHQL_UNAUTHORIZED_ROLE: "unauthorized"
+      # keycloak jwks endpoint
+      HASURA_GRAPHQL_JWT_SECRET: ${HASURA_GRAPHQL_JWT_SECRET}
+      HASURA_GRAPHQL_ADMIN_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
+      ACTIONS_ADMIN_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
+      HARVEST_DOMAIN: ${HARVEST_DOMAIN}
+      HARVEST_BALLOT_LOG_DOMAIN: ${HARVEST_BALLOT_LOG_DOMAIN:-harvest-edge:8080}
+    depends_on:
+      devcontainer:
+        condition: service_started
+      data-connector-agent:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      configure-minio:
+        condition: service_completed_successfully
+
+  data-connector-agent:
+    profiles: ["full", "base"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}data-connector-agent
+    image: hasura/graphql-data-connector:v2.31.0
+    restart: always
+    ports:
+      - 8081:8081
+    environment:
+      QUARKUS_LOG_LEVEL: ERROR # FATAL, ERROR, WARN, INFO, DEBUG, TRACE
+      ## https://quarkus.io/guides/opentelemetry#configuration-reference
+      QUARKUS_OPENTELEMETRY_ENABLED: "false"
+      ## QUARKUS_OPENTELEMETRY_TRACER_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8081/api/v1/athena/health"]
+      interval: 5s
+      timeout: 10s
+      retries: 25
+      start_period: 5s
+
+  postgres-keycloak:
+    profiles: ["full", "base"]
+    # Required by VACUUM ANALYZE to work properly
+    shm_size: 256m
+    image: sequentech.local/postgresql
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}postgres-keycloak
+    restart: unless-stopped
+    volumes:
+      - keycloak_db_data:/var/lib/postgresql
+      - keycloak_db_logs:/logs
+    command: postgres -c 'config_file=/etc/postgresql/postgresql.conf'
+    environment:
+      POSTGRES_PASSWORD: ${KC_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready  -U postgres"]
+      interval: 5s
+      timeout: 10s
+      retries: 15
+      start_period: 5s
+    # depending on the `postgres` container to ensure that the
+    # `sequentech.local/postgresql` image is locally build, so that we can reuse
+    # it:
+    depends_on:
+      - postgres
+
+
+  # admin-portal:
+  #   profiles: ["full"]
+  #   image: sequentech.local/frontend
+  #   container_name: admin-portal
+  #   build:
+  #     context: ../packages/
+  #     dockerfile: Dockerfile
+  #   #restart: always
+  #   #recommend way for docker-outside-of-docker is using devcontainer.json forwardPorts
+  #   #More info: https://github.com/microsoft/vscode-dev-containers/blob/main/containers/docker-from-docker-compose/.devcontainer/docker-compose.yml#L28
+  #   ports:
+  #     - 3002:3000
+  #   stdin_open: true
+  #   entrypoint: ["/workspaces/step/packages/init.sh", "start:admin-portal"]
+  #   working_dir: /workspaces/step/packages
+  #   volumes_from:
+  #     - devcontainer
+  #   environment:
+  #       MAX_DIFF_LINES: ${MAX_DIFF_LINES}
+  #       SECONDS_TO_SHOW_COUNTDOWN: ${SECONDS_TO_SHOW_COUNTDOWN}
+  #       SECONDS_TO_SHOW_ALRET: ${SECONDS_TO_SHOW_ALRET}
+
+  # voting-portal:
+  #   profiles: ["full"]
+  #   image: sequentech.local/frontend
+  #   container_name: voting-portal
+  #   # depending on the `admin-portal` container to ensure that the
+  #   # `sequentech.local/frontend` image is locally build, so that we can reuse
+  #   # it:
+  #   depends_on:
+  #     - admin-portal
+  #   #restart: always
+  #   #recommend way for docker-outside-of-docker is using devcontainer.json forwardPorts
+  #   #More info: https://github.com/microsoft/vscode-dev-containers/blob/main/containers/docker-from-docker-compose/.devcontainer/docker-compose.yml#L28
+  #   ports:
+  #     - 3000:3000
+  #   stdin_open: true
+  #   entrypoint: ["./init.sh", "start"]
+  #   volumes:
+  #      - ${LOCAL_WORKSPACE_FOLDER}/packages:/usr/src/app
+
+  mock_server:
+    profiles: ["full"]
+    stdin_open: true
+    image: sequentech.local/cargo-packages
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}mock_server
+    volumes_from:
+      - devcontainer
+    depends_on:
+      - devcontainer
+    working_dir: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/e2e/src/mock_server
+    entrypoint: [
+      "cargo",
+      "watch",
+      "--why",
+      # ignoring rust-local-target/ since it's used for local builds and
+      # otherwise triggers a rebuild all the time (probably rust analyzer)
+      "--ignore",
+      "rust-local-target/",
+      "-x",
+      "run"
+    ]
+    environment:
+      ROCKET_ADDRESS: ${ROCKET_ADDRESS}
+      ROCKET_PORT: ${MOCK_SERVER_PORT}
+      MOCK_SERVER_PORT: ${MOCK_SERVER_PORT}
+    ports:
+     - ${MOCK_SERVER_PORT}:${MOCK_SERVER_PORT}
+
+  janitor:
+    profiles: ["full"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}janitor
+    build:
+      context: ../packages/windmill/external-bin/janitor/scripts
+      dockerfile: Dockerfile.janitor
+    image: sequentech.local/janitor
+    stdin_open: true
+    tty: true
+    working_dir: /opt/sequent-step
+    entrypoint: ["/bin/bash"]
+    environment:
+      - PYTHONUNBUFFERED=1
+
+  # Scanovate on-premise services (opt-in `scanovate` profile), deployed as in
+  # Scanovate's own on-premise docker-compose example: Liveness Plus with its
+  # presentation attack (PAD) and injection attack (IAD) detection servers, the
+  # OCR service, which reads the identity documents, the Document Liveness
+  # service, which checks that the document is physical, and the Face Match
+  # service, used for 1:1 comparisons. The voter goes through the capture
+  # pages of OCR and Liveness Plus, embedded in Keycloak's page under
+  # /biometric/. The images come from our private ECR mirror of
+  # Scanovate's images: pulling them needs an ECR login. See
+  # docs/docusaurus/docs/integrations/scanovate_on_premise_guide.md.
+  # Service names use hyphens: Java HTTP clients (Keycloak) reject host names
+  # with underscores.
+  scanovate-presentation-detection:
+    profiles: ["scanovate"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}scanovate-presentation-detection
+    image: 133529410358.dkr.ecr.eu-west-1.amazonaws.com/scanovate/liveness-presentation-detection-service:release_1.52.0
+    restart: unless-stopped
+    environment:
+      SERVER_ALLOW_CORS: "true"
+      # Must match the pipelines of the Liveness Plus service_config.json.
+      IDFACE_SERVER_AVAILABLE_PIPELINES: pad-r-2,dfd-3
+
+  # Checks that the frames come from a real camera: Scanovate's capture page
+  # sends them encrypted, and Liveness Plus asks this server about them.
+  scanovate-injection-detection:
+    profiles: ["scanovate"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}scanovate-injection-detection
+    image: 133529410358.dkr.ecr.eu-west-1.amazonaws.com/scanovate/liveness-injection-detection-service:release-2.6.2
+    restart: unless-stopped
+    environment:
+      SERVER_ALLOW_CORS: "true"
+
+  # Serves its capture page and its API under /biometric/liveness/, which
+  # keycloak-nginx proxies on Keycloak's origin.
+  scanovate-liveness:
+    profiles: ["scanovate"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}scanovate-liveness
+    image: 133529410358.dkr.ecr.eu-west-1.amazonaws.com/scanovate/liveness-plus-service:version_3.9.0_e0dc72e_115
+    restart: unless-stopped
+    environment:
+      MODE: onprem
+      # Presentation and injection attack detection.
+      LIVENESS_MODE: full
+      JWT_SECRET_KEY: ${SCANOVATE_LIVENESS_JWT_SECRET_KEY}
+      PRESENTATION_DETECTION_SERVER_URL: http://scanovate-presentation-detection:8080
+      INJECTION_DETECTION_SERVER_URL: http://scanovate-injection-detection:8080
+      # The voter's browser reaches the page and the API on Keycloak's origin,
+      # under /biometric/liveness/, through keycloak-nginx. The service serves
+      # them under that prefix, so the proxy passes the path unchanged. The
+      # host port is only for direct checks such as /alive.
+      CLIENT_BASE_URL_PREFIX: biometric/
+    ports:
+      - ${SCANOVATE_LIVENESS_PORT}:5050
+    # Keycloak's token verification and result callback, which carry a secret
+    # the voter's browser never sees, Sequent's theme of the capture page and
+    # its texts in Filipino, next to the image's English and Hebrew ones.
+    # The other configuration files are the image's own.
+    volumes:
+      - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/liveness/service_config.json:/app/config/service_config.json:ro,z
+      - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/liveness/sequent_ui.json:/app/config/sequent_ui.json:ro,z
+      - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/liveness/locales/tl.json:/app/config/locales/default/tl.json:ro,z
+    depends_on:
+      - scanovate-presentation-detection
+      - scanovate-injection-detection
+
+  # Keycloak calls its 1:1 API (/facematch11/) on the compose network. The host
+  # port is only for direct checks.
+  scanovate-face-match:
+    profiles: ["scanovate"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}scanovate-face-match
+    image: 133529410358.dkr.ecr.eu-west-1.amazonaws.com/scanovate/ngfacematch:version_3.9.0_ba58397_79
+    restart: unless-stopped
+    environment:
+      MODE: onprem
+    ports:
+      - ${SCANOVATE_FACE_MATCH_PORT}:3000
+
+  # Keycloak sends it the photo OCR read the document from (POST
+  # /check_liveness), on the compose network: screen replay, printed copy,
+  # portrait substitution and digital manipulation, each a pipeline that must
+  # also be in the realm's document-liveness-pipelines. Its licence is in the
+  # image. The host port is only for direct checks such as /api_version.
+  scanovate-document-liveness:
+    profiles: ["scanovate"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}scanovate-document-liveness
+    image: 133529410358.dkr.ecr.eu-west-1.amazonaws.com/scanovate/document-liveness-service:release-3.5.5
+    restart: unless-stopped
+    environment:
+      SERVER_ALLOW_CORS: "true"
+      HASP_RTE_STARTUP_TIMEOUT: "10"
+      IDLIVEDOC_SERVER_AVAILABLE_PIPELINES: default-sr,default-pc,default-ps,default-dm
+    ports:
+      - 127.0.0.1:${SCANOVATE_DOCUMENT_LIVENESS_PORT}:8080
+
+  # Serves its capture page and its API under /biometric/ocr/, which
+  # keycloak-nginx proxies on Keycloak's origin. The host port is only for
+  # direct checks such as /alive.
+  scanovate-ocr:
+    profiles: ["scanovate"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}scanovate-ocr
+    image: 133529410358.dkr.ecr.eu-west-1.amazonaws.com/scanovate/ocr:version_3.9.0_bec7df8_295
+    restart: unless-stopped
+    environment:
+      MODE: onprem
+      JWT_SECRET_KEY: ${SCANOVATE_OCR_JWT_SECRET_KEY}
+      CLIENT_BASE_URL_PREFIX: biometric/
+    ports:
+      - ${SCANOVATE_OCR_PORT}:5040
+    # Keycloak's token verification and result callback, as for Liveness Plus,
+    # Sequent's theme of the capture page and its camera settings per device
+    # (sequent_video.json), and its texts in Filipino. The page itself is the
+    # image's own (scripts/dev/test_scanovate_ocr_page.py).
+    volumes:
+      - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/ocr/service_config.json:/app/config/service_config.json:ro,z
+      - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/ocr/sequent_ui.json:/app/config/sequent_ui.json:ro,z
+      - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/ocr/sequent_video.json:/app/config/sequent_video.json:ro,z
+      - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/ocr/locales/tl.json:/app/config/locales/default/tl.json:ro,z
+
+  harvest-edge:
+    profiles: ["full", "base"]
+    image: nginx:latest
+    restart: always
+    environment:
+      HARVEST_DOMAIN: ${HARVEST_DOMAIN}
+    volumes:
+      - ./harvest-edge/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    depends_on:
+      harvest:
+        condition: service_started
+
+  harvest:
+    profiles: ["full", "base"]
+    stdin_open: true
+    image: sequentech.local/cargo-packages
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}harvest
+    build:
+      context: ../packages/
+      dockerfile: ./Dockerfile.cargo-packages
+    volumes_from:
+      - devcontainer
+    depends_on:
+      graphql-engine:
+        condition: service_healthy
+      devcontainer:
+        condition: service_started
+      task-queues-setup:
+        condition: service_started
+    working_dir: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/harvest
+    entrypoint: ["/usr/local/bin/entrypoint.sh"]
+    command: [
+      "cargo",
+      "watch",
+      "--why",
+      # ignoring rust-local-target/ since it's used for local builds and
+      # otherwise triggers a rebuild all the time (probably rust analyzer)
+      "--ignore",
+      "rust-local-target/",
+      "-x",
+      "run"
+    ]
+    environment:
+      CARGO_TARGET_DIR: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/rust-local-target/docker-dev
+      # Monitoring snapshot cadence, the same on beat, windmill and harvest:
+      # seconds between passes (5..3600), and between full voter reads.
+      MONITORING_SNAPSHOT_INTERVAL_SECONDS: ${MONITORING_SNAPSHOT_INTERVAL_SECONDS:-30}
+      MONITORING_VOTER_FULL_PASS_SECONDS: ${MONITORING_VOTER_FULL_PASS_SECONDS:-300}
+      RUST_BACKTRACE: ${RUST_BACKTRACE}
+      SUPER_ADMIN_TENANT_ID: ${SUPER_ADMIN_TENANT_ID}
+      # Signers' server-held keys: the signing service and the client
+      # certificate Harvest presents to it. Blank: no server-held keys.
+      SIGNING_HSM_URL: ${SIGNING_HSM_URL:-}
+      SIGNING_HSM_CA: ${SIGNING_HSM_CA:-}
+      SIGNING_HSM_CLIENT_CERT: ${SIGNING_HSM_CLIENT_CERT:-}
+      SIGNING_HSM_CLIENT_KEY: ${SIGNING_HSM_CLIENT_KEY:-}
+      # The HSM service that signs voter credentials, and the client
+      # certificate presented to it. Blank: events can't require them.
+      VOTER_CREDENTIAL_HSM_URL: ${VOTER_CREDENTIAL_HSM_URL:-}
+      VOTER_CREDENTIAL_HSM_CA: ${VOTER_CREDENTIAL_HSM_CA:-}
+      VOTER_CREDENTIAL_HSM_CLIENT_CERT: ${VOTER_CREDENTIAL_HSM_CLIENT_CERT:-}
+      VOTER_CREDENTIAL_HSM_CLIENT_KEY: ${VOTER_CREDENTIAL_HSM_CLIENT_KEY:-}
+      # The OVCS's identity, as the ER transmission packages it re-seals name it.
+      # A blank local value falls back to .env.development's demo identity
+      # (kept equal by scripts/dev/test_compose_environment.py); set a
+      # non-blank one to override.
+      MIRU_DEVICE_ID: ${MIRU_DEVICE_ID:-SQUNT420535311}
+      MIRU_SERIAL_NUMBER: ${MIRU_SERIAL_NUMBER:-SEQ-NT-52706782}
+      MIRU_IP_ADDRESS: ${MIRU_IP_ADDRESS:-192.168.1.67}
+      MIRU_MAC_ADDRESS: ${MIRU_MAC_ADDRESS:-3C:7E:5A:89:4D:2F}
+      WINDMILL_SECRET_EXPORT_GRANT_TTL_SECONDS: ${WINDMILL_SECRET_EXPORT_GRANT_TTL_SECONDS:-86400}
+      LOG_LEVEL: ${LOG_LEVEL}
+      ROCKET_ADDRESS: ${ROCKET_ADDRESS}
+      ROCKET_PORT: ${HARVEST_PORT}
+      RUSTFLAGS: ${RUSTFLAGS}
+      # Keep linker settings compatible for units sharing rust-local-target/docker-dev.
+      # The wrapper preserves debug flags and uses cc when bundled LLD is absent.
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/.devcontainer/scripts/rust-lld-cc.sh
+      CARGO_TERM_COLOR: ${CARGO_TERM_COLOR}
+      ELECTORAL_LOG_PG_HOST: ${ELECTORAL_LOG_PG_HOST}
+      ELECTORAL_LOG_PG_PORT: ${ELECTORAL_LOG_PG_PORT}
+      ELECTORAL_LOG_PG_USER: ${ELECTORAL_LOG_PG_USER}
+      ELECTORAL_LOG_PG_PASSWORD: ${ELECTORAL_LOG_PG_PASSWORD}
+      ELECTORAL_LOG_PG_READER_USER: ${ELECTORAL_LOG_PG_READER_USER:-electoral_log_reader}
+      ELECTORAL_LOG_PG_READER_PASSWORD: ${ELECTORAL_LOG_PG_READER_PASSWORD:-electoral_log_reader_dev}
+      ELECTORAL_LOG_PG_DATABASE: ${ELECTORAL_LOG_PG_DATABASE}
+      ELECTORAL_LOG_PG_EVENT_POOL_SIZE: ${ELECTORAL_LOG_PG_EVENT_POOL_SIZE:-4}
+      ELECTORAL_LOG_PG_OPEN_EVENTS: ${ELECTORAL_LOG_PG_OPEN_EVENTS:-16}
+      # Role of the backups, granted read access to each election event's database.
+      ELECTORAL_LOG_PG_BACKUP_USER: ${ELECTORAL_LOG_PG_BACKUP_USER:-}
+      ELECTORAL_LOG_PG_SSLMODE: ${ELECTORAL_LOG_PG_SSLMODE}
+      ELECTORAL_LOG_PG_SSLROOTCERT: ${ELECTORAL_LOG_PG_SSLROOTCERT:-}
+      SMS_TRANSPORT_NAME: ${SMS_TRANSPORT_NAME}
+      AWS_SNS_ATTRIBUTES: ${AWS_SNS_ATTRIBUTES}
+      EMAIL_TRANSPORT_NAME: ${EMAIL_TRANSPORT_NAME}
+      EMAIL_FROM: ${EMAIL_FROM}
+      KEYCLOAK_DB__USER: ${KEYCLOAK_DB__USER}
+      KEYCLOAK_DB__PASSWORD: ${KEYCLOAK_DB__PASSWORD}
+      KEYCLOAK_DB__HOST: ${KEYCLOAK_DB__HOST}
+      KEYCLOAK_DB__PORT: ${KEYCLOAK_DB__PORT}
+      KEYCLOAK_DB__DBNAME: ${KEYCLOAK_DB__DBNAME}
+      KEYCLOAK_DB__MANAGER__RECYCLING_METHOD: ${KEYCLOAK_DB__MANAGER__RECYCLING_METHOD}
+      QUEUE_DB__HOST: ${QUEUE_DB__HOST}
+      QUEUE_DB__PORT: ${QUEUE_DB__PORT}
+      QUEUE_DB__DBNAME: ${QUEUE_DB__DBNAME}
+      QUEUE_DB__USER: ${QUEUE_DB_PRODUCER_USER}
+      QUEUE_DB__PASSWORD: ${QUEUE_DB_PRODUCER_PASSWORD}
+      QUEUE_DB_READER_USER: ${QUEUE_DB_READER_USER}
+      QUEUE_DB_READER_PASSWORD: ${QUEUE_DB_READER_PASSWORD}
+      QUEUE_DB__MANAGER__RECYCLING_METHOD: ${QUEUE_DB__MANAGER__RECYCLING_METHOD}
+      KEYCLOAK_URL: ${KEYCLOAK_URL}
+      KIOSK_KEYCLOAK_URL: ${KIOSK_KEYCLOAK_URL:-}
+      HARVEST_JWT_ISSUER_URLS: ${HARVEST_JWT_ISSUER_URLS:-}
+      KEYCLOAK_PASSWORD_POLICY_CACHE_TTL_SECS: ${KEYCLOAK_PASSWORD_POLICY_CACHE_TTL_SECS:-30}
+      KEYCLOAK_ADMIN_CLIENT_ID: ${KEYCLOAK_ADMIN_CLIENT_ID}
+      KEYCLOAK_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID}
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET}
+      KEYCLOAK_IVR_SERVICE_CLIENT_ID: ${KEYCLOAK_IVR_SERVICE_CLIENT_ID}
+      KEYCLOAK_IVR_SERVICE_CLIENT_SECRET: ${KEYCLOAK_IVR_SERVICE_CLIENT_SECRET}
+      KEYCLOAK_IVR_VOTING_CLIENT_SECRET: ${KEYCLOAK_IVR_VOTING_CLIENT_SECRET}
+      HASURA_ENDPOINT: ${HASURA_ENDPOINT}
+      HASURA_DB__USER: ${HASURA_DB__USER}
+      HASURA_DB__PASSWORD: ${HASURA_DB__PASSWORD}
+      HASURA_DB__HOST: ${HASURA_DB__HOST}
+      HASURA_DB__PORT: ${HASURA_DB__PORT}
+      HASURA_DB__DBNAME: ${HASURA_DB__DBNAME}
+      HASURA_DB__MANAGER__RECYCLING_METHOD: ${HASURA_DB__MANAGER__RECYCLING_METHOD}
+      VOTING_PORTAL_URL: ${VOTING_PORTAL_URL}
+      KEYCLOAK_PUBLIC_URL: ${KEYCLOAK_PUBLIC_URL}
+      LOW_SQL_LIMIT: ${LOW_SQL_LIMIT}
+      DEFAULT_SQL_LIMIT: ${DEFAULT_SQL_LIMIT}
+      DEFAULT_SQL_BATCH_SIZE: ${DEFAULT_SQL_BATCH_SIZE}
+      HARVEST_PROBE_ADDR: ${HARVEST_PROBE_ADDR}
+      HARVEST_PROBE_LIVE_PATH: ${HARVEST_PROBE_LIVE_PATH}
+      HARVEST_PROBE_READY_PATH: ${HARVEST_PROBE_READY_PATH}
+      KEYCLOAK_VOTER_GROUP_NAME: ${KEYCLOAK_VOTER_GROUP_NAME}
+      AWS_S3_PRIVATE_URI: ${AWS_S3_PRIVATE_URI}
+      AWS_S3_PUBLIC_URI: ${AWS_S3_PUBLIC_URI}
+      AWS_S3_BUCKET: ${AWS_S3_BUCKET}
+      AWS_S3_PUBLIC_BUCKET: ${AWS_S3_PUBLIC_BUCKET}
+      AWS_S3_ACCESS_KEY: ${AWS_S3_ACCESS_KEY}
+      AWS_S3_ACCESS_SECRET: ${AWS_S3_ACCESS_SECRET}
+      PUBLIC_ASSETS_PATH: ${PUBLIC_ASSETS_PATH}
+
+      # used by AWS S3 to "load_from_env()". Don't use this in production, not
+      # needed. Instead, in production we'll use Web Identity Tokens
+      AWS_ACCESS_KEY_ID: ${AWS_S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${AWS_S3_ACCESS_SECRET}
+
+      SECRETS_BACKEND: ${SECRETS_BACKEND}
+      MASTER_SECRET: ${MASTER_SECRET}
+      AWS_SM_KEY_PREFIX: ${AWS_SM_KEY_PREFIX}
+
+      AWS_S3_UPLOAD_EXPIRATION_SECS: ${AWS_S3_UPLOAD_EXPIRATION_SECS}
+      AWS_S3_FETCH_EXPIRATION_SECS: ${AWS_S3_FETCH_EXPIRATION_SECS}
+      AWS_REGION: ${AWS_REGION}
+      AWS_S3_MAX_UPLOAD_BYTES: ${AWS_S3_MAX_UPLOAD_BYTES}
+
+      CLOUDFLARE_ZONE: ${CLOUDFLARE_ZONE}
+      CLOUDFLARE_API_KEY: ${CLOUDFLARE_API_KEY}
+      CUSTOM_URLS_IP_DNS_CONTENT: ${CUSTOM_URLS_IP_DNS_CONTENT}
+      WBRAID_B4_URL: http://b4v6:3005
+      # Other origins whose pages may read boards (`*` or a comma-separated list); empty: the admin portal only.
+      HARVEST_B4_READ_ORIGINS: ${HARVEST_B4_READ_ORIGINS:-}
+      WBRAID_BOARD_DATABASE_URL: postgres://postgres@postgres-b4v6:5432/b4
+      WBRAID_B4_PG_PASSWORD: ${WBRAID_B4_PG_PASSWORD}
+      DOC_RENDERER_BACKEND: ${DOC_RENDERER_BACKEND}
+      ENV_SLUG: ${ENV_SLUG}
+      APP_VERSION: ${APP_VERSION}
+      # The monitoring renderer (packages/monitoring-renderer), reached on
+      # the internal monitoring-renderer network only.
+      HARVEST_MONITORING_RENDERER_URL: ${HARVEST_MONITORING_RENDERER_URL:-http://monitoring-renderer:8080}
+      HARVEST_MONITORING_RENDERER_TOKEN: ${MONITORING_RENDERER_TOKEN}
+      HARVEST_MONITORING_RENDERER_TIMEOUT_MS: ${HARVEST_MONITORING_RENDERER_TIMEOUT_MS:-5000}
+      # Provider callbacks arrive only through messaging-webhooks, signed
+      # with the relay secret; harvest builds callback URLs on its address.
+      MESSAGING_RELAY_SECRET: ${MESSAGING_RELAY_SECRET}
+      # Development only: the committed relay secret is accepted here and
+      # nowhere else (any other deployment generates its own).
+      MESSAGING_RELAY_SECRET_POLICY: ALLOW_DEV_SECRET
+      MESSAGING_WEBHOOKS_PUBLIC_URL: ${MESSAGING_WEBHOOKS_PUBLIC_URL}
+      MESSAGING_WEBHOOKS_MAX_BODY_BYTES: ${MESSAGING_WEBHOOKS_MAX_BODY_BYTES:-262144}
+      MESSAGING_CALLBACK_CONNECTIONS: ${MESSAGING_CALLBACK_CONNECTIONS:-4}
+      # Development only (this file is included by docker-compose.yml alone;
+      # the remote and air-gap compose files never set it): mounts harvest's
+      # internal /fake-provider/* routes. Unset or blank means DISABLED.
+      MESSAGING_FAKE_PROVIDER_ROUTES: ${MESSAGING_FAKE_PROVIDER_ROUTES:-}
+      # Provider API addresses; the development .env points them at the
+      # fake provider routes. Unset or blank leaves each account's own.
+      MESSAGING_FAKE_PROVIDER_URL: ${MESSAGING_FAKE_PROVIDER_URL:-}
+      MESSAGING_PROVIDERS: ${MESSAGING_PROVIDERS:-ANY}
+      MESSAGING_SIMULATED_CHANNELS: ${MESSAGING_SIMULATED_CHANNELS:-}
+    networks:
+      - default
+      - monitoring-renderer
+
+    #recommend way for docker-outside-of-docker is using devcontainer.json forwardPorts
+    #More info: https://github.com/microsoft/vscode-dev-containers/blob/main/containers/docker-from-docker-compose/.devcontainer/docker-compose.yml#L28
+    ports:
+     - ${HARVEST_PORT}:${HARVEST_PORT}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3030/ready || exit 1"]
+      interval: 5s
+      timeout: 10s
+      retries: 25
+      start_period: 30s
+
+  # The one public entrypoint for messaging provider callbacks: no database,
+  # no secrets but the relay's, no verification. It relays each callback,
+  # signed, to harvest's internal /messaging/callbacks.
+  messaging-webhooks:
+    profiles: ["full", "base"]
+    stdin_open: true
+    image: sequentech.local/cargo-packages
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}messaging-webhooks
+    # Depends on `harvest`, which builds the shared
+    # `sequentech.local/cargo-packages` image this one reuses.
+    volumes_from:
+      - devcontainer
+    depends_on:
+      devcontainer:
+        condition: service_started
+      harvest:
+        condition: service_started
+    working_dir: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/messaging-webhooks
+    entrypoint: ["/usr/local/bin/entrypoint.sh"]
+    command: [
+      "cargo",
+      "watch",
+      "--why",
+      # ignoring rust-local-target/ since it's used for local builds and
+      # otherwise triggers a rebuild all the time (probably rust analyzer)
+      "--ignore",
+      "rust-local-target/",
+      "-x",
+      "run -p messaging-webhooks"
+    ]
+    environment:
+      RUST_BACKTRACE: ${RUST_BACKTRACE}
+      LOG_LEVEL: ${LOG_LEVEL}
+      ROCKET_ADDRESS: ${ROCKET_ADDRESS}
+      ROCKET_PORT: ${MESSAGING_WEBHOOKS_PORT}
+      RUSTFLAGS: ${RUSTFLAGS}
+      # Keep linker settings compatible for units sharing packages/target.
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/.devcontainer/scripts/rust-lld-cc.sh
+      CARGO_TERM_COLOR: ${CARGO_TERM_COLOR}
+      HARVEST_DOMAIN: ${HARVEST_DOMAIN}
+      MESSAGING_RELAY_SECRET: ${MESSAGING_RELAY_SECRET}
+      MESSAGING_RELAY_SECRET_POLICY: ALLOW_DEV_SECRET
+      MESSAGING_WEBHOOKS_MAX_BODY_BYTES: ${MESSAGING_WEBHOOKS_MAX_BODY_BYTES:-262144}
+      MESSAGING_WEBHOOKS_MAX_IN_FLIGHT: ${MESSAGING_WEBHOOKS_MAX_IN_FLIGHT:-16}
+    ports:
+     - ${MESSAGING_WEBHOOKS_PORT}:${MESSAGING_WEBHOOKS_PORT}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:${MESSAGING_WEBHOOKS_PORT}/healthz || exit 1"]
+      interval: 5s
+      timeout: 10s
+      retries: 25
+      start_period: 30s
+
+  # Draws monitoring widgets with dbt Charts. Internal only: no published
+  # ports, on a network with no route out, shared with harvest alone.
+  monitoring-renderer:
+    profiles: ["full", "base"]
+    image: sequentech.local/monitoring-renderer
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}monitoring-renderer
+    build:
+      context: ../packages/monitoring-renderer
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      RENDERER_TOKEN: ${MONITORING_RENDERER_TOKEN}
+      RENDERER_CONCURRENCY: ${MONITORING_RENDERER_CONCURRENCY:-2}
+    networks:
+      - monitoring-renderer
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/ready', timeout=4).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Native trustees discover their assigned boards through Harvest.
+  trustee1:
+    profiles: ["full", "base", "wbraid"]
+    stdin_open: true
+    image: sequentech.local/cargo-packages
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}trustee1
+    # make sure to depend on the `harvest` container to ensure
+    # that the `sequentech.local/cargo-packages` image is locally build, so
+    # that we can reuse it:
+    depends_on:
+      harvest:
+        condition: service_started
+      b4v6:
+        condition: service_healthy
+    volumes_from:
+      - devcontainer
+    volumes:
+      - trustee1_data:${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/trustee/message_store
+    working_dir: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/trustee
+    entrypoint: ["/usr/local/bin/entrypoint.sh"]
+    command: [
+      "cargo",
+      "watch",
+      "--why",
+      # ignoring rust-local-target/ since it's used for local builds and
+      # otherwise triggers a rebuild all the time (probably rust analyzer)
+      "--ignore",
+      "rust-local-target/",
+      # the session stores are written every cycle
+      "--ignore",
+      "message_store/",
+      "-x",
+      "run --locked --release -- start"
+    ]
+    environment:
+      RUSTFLAGS: ${RUSTFLAGS}
+      CARGO_TERM_COLOR: ${CARGO_TERM_COLOR}
+      LOG_LEVEL: ${LOG_LEVEL}
+      TRUSTEE_NAME: trustee1
+      CARGO_TARGET_DIR: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/rust-local-target/docker-dev
+      B4_URL: http://${HARVEST_DOMAIN}/b4
+      TRUSTEE_CONFIG_PATH: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/trustee/dev/trustee1.toml
+      TRUSTEE_PASSWORD: ${TRUSTEE1_PASSWORD}
+      TRUSTEE_PLATFORM_URL: ${TRUSTEE_PLATFORM_URL:-${HASURA_ENDPOINT}}
+      TRUSTEE_KEYCLOAK_URL: ${KEYCLOAK_URL}
+      TRUSTEE_KEYCLOAK_REALM: tenant-${TENANT_ID}
+      TRUSTEE_KEYCLOAK_CLIENT_ID: ${TRUSTEE_KEYCLOAK_CLIENT_ID}
+      TRUSTEE_KEYCLOAK_CLIENT_SECRET: ${TRUSTEE_KEYCLOAK_CLIENT_SECRET}
+
+  trustee2:
+    profiles: ["full", "base", "wbraid"]
+    stdin_open: true
+    image: sequentech.local/cargo-packages
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}trustee2
+    # make sure to depend on the `harvest` container to ensure
+    # that the `sequentech.local/cargo-packages` image is locally build, so
+    # that we can reuse it:
+    depends_on:
+      harvest:
+        condition: service_started
+      b4v6:
+        condition: service_healthy
+    volumes_from:
+      - devcontainer
+    volumes:
+      - trustee2_data:${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/trustee/message_store
+    working_dir: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/trustee
+    entrypoint: ["/usr/local/bin/entrypoint.sh"]
+    command: [
+      "cargo",
+      "watch",
+      "--why",
+      # ignoring rust-local-target/ since it's used for local builds and
+      # otherwise triggers a rebuild all the time (probably rust analyzer)
+      "--ignore",
+      "rust-local-target/",
+      # the session stores are written every cycle
+      "--ignore",
+      "message_store/",
+      "-x",
+      "run --locked --release -- start"
+    ]
+    environment:
+      RUSTFLAGS: ${RUSTFLAGS}
+      CARGO_TERM_COLOR: ${CARGO_TERM_COLOR}
+      LOG_LEVEL: ${LOG_LEVEL}
+      TRUSTEE_NAME: trustee2
+      CARGO_TARGET_DIR: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/rust-local-target/docker-dev
+      B4_URL: http://${HARVEST_DOMAIN}/b4
+      TRUSTEE_CONFIG_PATH: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/trustee/dev/trustee2.toml
+      TRUSTEE_PASSWORD: ${TRUSTEE2_PASSWORD}
+      TRUSTEE_PLATFORM_URL: ${TRUSTEE_PLATFORM_URL:-${HASURA_ENDPOINT}}
+      TRUSTEE_KEYCLOAK_URL: ${KEYCLOAK_URL}
+      TRUSTEE_KEYCLOAK_REALM: tenant-${TENANT_ID}
+      TRUSTEE_KEYCLOAK_CLIENT_ID: ${TRUSTEE_KEYCLOAK_CLIENT_ID}
+      TRUSTEE_KEYCLOAK_CLIENT_SECRET: ${TRUSTEE_KEYCLOAK_CLIENT_SECRET}
+
+
+  registry:
+    profiles: ["full", "lambdas"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}registry
+    image: registry:2
+    network_mode: host
+
+  openwhisk:
+    profiles: ["full", "lambdas"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}openwhisk
+    image: openwhisk/standalone:nightly
+    volumes:
+    - type: bind
+      source: /var/run/docker.sock
+      target: /var/run/docker.sock
+    network_mode: host
+
+  doc_renderer_lambda_build:
+    profiles: ["full", "lambdas"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}doc_renderer_lambda_build
+    image: ${REGISTRY}/doc_renderer:latest
+    build:
+      context: ./../packages
+      dockerfile: ./../packages/orare/doc_renderer/Dockerfile
+      network: host
+      args:
+        - BASE_IMAGE=alpine:3.17@sha256:8fc3dacfb6d69da8d44e42390de777e48577085db99aa4e4af35f483eb08b989
+        - FEATURES=openwhisk
+        - AWS_S3_PRIVATE_URI=${AWS_S3_PRIVATE_URI}
+        - AWS_S3_PUBLIC_URI=${AWS_S3_PUBLIC_URI}
+        - AWS_S3_PUBLIC_BUCKET=${AWS_S3_PUBLIC_BUCKET}
+    # This is not meant to be a running container, but rather a
+    # trigger to build the lambda to a container image that will later
+    # on be pulled by OpenWhisk
+    entrypoint: ["true"]
+    env_file:
+      - .env
+
+  doc_renderer_lambda_publish_locally:
+    profiles: ["full", "lambdas"]
+    image: docker:latest
+    command: |
+      push ${REGISTRY}/doc_renderer:latest
+    depends_on:
+      - registry
+      - doc_renderer_lambda_build
+    volumes:
+    - type: bind
+      source: /var/run/docker.sock
+      target: /var/run/docker.sock
+
+  doc_renderer:
+    profiles: ["full", "lambdas"]
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}doc_renderer
+    image: openwhisk/standalone:nightly
+    network_mode: host
+    entrypoint: /bin/deploy-doc_renderer.sh
+    volumes:
+      - ./openwhisk/deploy-doc_renderer.sh:/bin/deploy-doc_renderer.sh
+    volumes_from:
+      - devcontainer
+    depends_on:
+      - openwhisk
+      - registry
+      - doc_renderer_lambda_publish_locally
+    env_file:
+      - .env
+
+  # Installs PGMQ and the queues in the task-queue database, as the database owner, like
+  # the setup job of a deployment. It is idempotent; run it again after adding a queue.
+  # Windmill and Beat retry until it has run, so the stack does not wait for its build.
+  task-queues-setup:
+    profiles: ["full", "base"]
+    image: sequentech.local/cargo-packages
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}task-queues-setup
+    volumes_from:
+      - devcontainer
+    depends_on:
+      devcontainer:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+    working_dir: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/windmill
+    entrypoint: ["/usr/local/bin/entrypoint.sh"]
+    command: ["cargo", "run", "--bin", "main", "--", "setup-queue-database"]
+    environment:
+      CARGO_TARGET_DIR: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/rust-local-target/docker-dev
+      RUSTFLAGS: ${RUSTFLAGS}
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/.devcontainer/scripts/rust-lld-cc.sh
+      LOG_LEVEL: ${LOG_LEVEL}
+      CARGO_TERM_COLOR: ${CARGO_TERM_COLOR}
+      ENV_SLUG: ${ENV_SLUG}
+      QUEUE_DB__HOST: ${QUEUE_DB__HOST}
+      QUEUE_DB__PORT: ${QUEUE_DB__PORT}
+      QUEUE_DB__DBNAME: ${QUEUE_DB__DBNAME}
+      QUEUE_DB__USER: ${QUEUE_DB_OWNER_USER}
+      QUEUE_DB__PASSWORD: ${QUEUE_DB_OWNER_PASSWORD}
+      QUEUE_DB_WORKER_ROLE: ${QUEUE_DB_WORKER_USER}
+      QUEUE_DB_PRODUCER_ROLE: ${QUEUE_DB_PRODUCER_USER}
+      QUEUE_DB_READER_ROLE: ${QUEUE_DB_READER_USER}
+
+  windmill:
+    profiles: ["full", "base"]
+    stdin_open: true
+    image: sequentech.local/cargo-packages
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}windmill
+    # make sure to depend on the `harvest` container to ensure
+    # that the `sequentech.local/cargo-packages` image is locally build, so
+    # that we can reuse it:
+    restart: always
+    working_dir: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/windmill
+    entrypoint: ["/usr/local/bin/entrypoint.sh"]
+    command: [
+      "cargo",
+      "watch",
+      "--why",
+      # ignoring rust-local-target/ since it's used for local builds and
+      # otherwise triggers a rebuild all the time (probably rust analyzer)
+      "--ignore",
+      "rust-local-target/",
+      "--ignore",
+      "windmill/core",
+      # Build first, so a compile error waits for the next change instead of the restart loop.
+      "-x", "build --bin main",
+      "-s", "sh ../../.devcontainer/restart-worker.sh ../rust-local-target/docker-dev/debug/main consume -q beat short_queue tally_queue reports_queue communication_queue import_export_queue electoral_log_batch_queue electoral_log_beat_queue monitoring_queue --prefetch-count 1"
+    ]
+    volumes_from:
+      - devcontainer
+    depends_on:
+      graphql-engine:
+        condition: service_healthy
+      devcontainer:
+        condition: service_started
+      postgres-keycloak:
+        condition: service_healthy
+      configure-minio:
+        condition: service_completed_successfully
+      task-queues-setup:
+        condition: service_started
+      #- postgres
+      #- postgres-keycloak
+    environment:
+      CARGO_TARGET_DIR: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/rust-local-target/docker-dev
+      # Monitoring snapshot cadence, the same on beat, windmill and harvest:
+      # seconds between passes (5..3600), and between full voter reads.
+      MONITORING_SNAPSHOT_INTERVAL_SECONDS: ${MONITORING_SNAPSHOT_INTERVAL_SECONDS:-30}
+      MONITORING_VOTER_FULL_PASS_SECONDS: ${MONITORING_VOTER_FULL_PASS_SECONDS:-300}
+      RUSTFLAGS: ${RUSTFLAGS}
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/.devcontainer/scripts/rust-lld-cc.sh
+      RUST_BACKTRACE: ${RUST_BACKTRACE}
+      LOG_LEVEL: ${LOG_LEVEL}
+      CARGO_TERM_COLOR: ${CARGO_TERM_COLOR}
+      HASURA_ENDPOINT: ${HASURA_ENDPOINT}
+      KEYCLOAK_URL: ${KEYCLOAK_URL}
+      KEYCLOAK_PASSWORD_POLICY_CACHE_TTL_SECS: ${KEYCLOAK_PASSWORD_POLICY_CACHE_TTL_SECS:-30}
+      # The HSM service that signs voter credentials, and the client
+      # certificate presented to it. Blank: events can't require them.
+      VOTER_CREDENTIAL_HSM_URL: ${VOTER_CREDENTIAL_HSM_URL:-}
+      VOTER_CREDENTIAL_HSM_CA: ${VOTER_CREDENTIAL_HSM_CA:-}
+      VOTER_CREDENTIAL_HSM_CLIENT_CERT: ${VOTER_CREDENTIAL_HSM_CLIENT_CERT:-}
+      VOTER_CREDENTIAL_HSM_CLIENT_KEY: ${VOTER_CREDENTIAL_HSM_CLIENT_KEY:-}
+      ELECTORAL_LOG_PG_HOST: ${ELECTORAL_LOG_PG_HOST}
+      ELECTORAL_LOG_PG_PORT: ${ELECTORAL_LOG_PG_PORT}
+      ELECTORAL_LOG_PG_USER: ${ELECTORAL_LOG_PG_USER}
+      ELECTORAL_LOG_PG_PASSWORD: ${ELECTORAL_LOG_PG_PASSWORD}
+      # Creates and drops each election event's database, which the role above owns.
+      ELECTORAL_LOG_PG_PROVISIONING_USER: ${ELECTORAL_LOG_PG_PROVISIONING_USER:-electoral_log_provisioner}
+      ELECTORAL_LOG_PG_PROVISIONING_PASSWORD: ${ELECTORAL_LOG_PG_PROVISIONING_PASSWORD:-electoral_log_provisioner_dev}
+      ELECTORAL_LOG_PG_DATABASE: ${ELECTORAL_LOG_PG_DATABASE}
+      ELECTORAL_LOG_PG_EVENT_POOL_SIZE: ${ELECTORAL_LOG_PG_EVENT_POOL_SIZE:-4}
+      ELECTORAL_LOG_PG_OPEN_EVENTS: ${ELECTORAL_LOG_PG_OPEN_EVENTS:-16}
+      # Role of the backups, granted read access to each election event's database.
+      ELECTORAL_LOG_PG_BACKUP_USER: ${ELECTORAL_LOG_PG_BACKUP_USER:-}
+      # Granted read access to each election event's database when it is created.
+      ELECTORAL_LOG_PG_READER_USER: ${ELECTORAL_LOG_PG_READER_USER:-electoral_log_reader}
+      ELECTORAL_LOG_PG_SSLMODE: ${ELECTORAL_LOG_PG_SSLMODE}
+      ELECTORAL_LOG_TENANT_SIGNER_POLICY: ${ELECTORAL_LOG_TENANT_SIGNER_POLICY:-software}
+      ELECTORAL_LOG_PG_SSLROOTCERT: ${ELECTORAL_LOG_PG_SSLROOTCERT:-}
+      AWS_S3_PRIVATE_URI: ${AWS_S3_PRIVATE_URI}
+      AWS_S3_PUBLIC_URI: ${AWS_S3_PUBLIC_URI}
+      AWS_S3_BUCKET: ${AWS_S3_BUCKET}
+      AWS_S3_PUBLIC_BUCKET: ${AWS_S3_PUBLIC_BUCKET}
+      AWS_S3_ACCESS_KEY: ${AWS_S3_ACCESS_KEY}
+      AWS_S3_ACCESS_SECRET: ${AWS_S3_ACCESS_SECRET}
+      AWS_S3_JWKS_CACHE_POLICY: ${AWS_S3_JWKS_CACHE_POLICY}
+      WINDMILL_SECRET_EXPORT_GRANT_TTL_SECONDS: ${WINDMILL_SECRET_EXPORT_GRANT_TTL_SECONDS:-86400}
+
+      # used by AWS S3 to "load_from_env()". Don't use this in production, not
+      # needed. Instead, in production we'll use Web Identity Tokens
+      AWS_ACCESS_KEY_ID: ${AWS_S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${AWS_S3_ACCESS_SECRET}
+
+      AWS_S3_UPLOAD_EXPIRATION_SECS: ${AWS_S3_UPLOAD_EXPIRATION_SECS}
+      AWS_S3_FETCH_EXPIRATION_SECS: ${AWS_S3_FETCH_EXPIRATION_SECS}
+      AWS_REGION: ${AWS_REGION}
+      AWS_S3_MAX_UPLOAD_BYTES: ${AWS_S3_MAX_UPLOAD_BYTES}
+
+      SECRETS_BACKEND: ${SECRETS_BACKEND}
+      MASTER_SECRET: ${MASTER_SECRET}
+      AWS_SM_KEY_PREFIX: ${AWS_SM_KEY_PREFIX}
+      # Account callback URLs point at the messaging-webhooks component.
+      MESSAGING_WEBHOOKS_PUBLIC_URL: ${MESSAGING_WEBHOOKS_PUBLIC_URL}
+      # Provider API addresses, the same as harvest's: the development .env
+      # points them at harvest's fake provider routes. Unset or blank leaves
+      # each account's own.
+      MESSAGING_FAKE_PROVIDER_URL: ${MESSAGING_FAKE_PROVIDER_URL:-}
+      MESSAGING_PROVIDERS: ${MESSAGING_PROVIDERS:-ANY}
+      MESSAGING_SIMULATED_CHANNELS: ${MESSAGING_SIMULATED_CHANNELS:-}
+
+      KEYCLOAK_ELECTION_EVENT_REALM_CONFIG_S3_KEY: ${KEYCLOAK_ELECTION_EVENT_REALM_CONFIG_S3_KEY}
+      KEYCLOAK_TENANT_REALM_CONFIG_S3_KEY: ${KEYCLOAK_TENANT_REALM_CONFIG_S3_KEY}
+      KEYCLOAK_ADMIN_CLIENT_ID: ${KEYCLOAK_ADMIN_CLIENT_ID}
+      KEYCLOAK_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID}
+      KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET}
+      KEYCLOAK_IVR_SERVICE_CLIENT_ID: ${KEYCLOAK_IVR_SERVICE_CLIENT_ID}
+      KEYCLOAK_IVR_SERVICE_CLIENT_SECRET: ${KEYCLOAK_IVR_SERVICE_CLIENT_SECRET}
+      KEYCLOAK_IVR_VOTING_CLIENT_SECRET: ${KEYCLOAK_IVR_VOTING_CLIENT_SECRET}
+      SUPER_ADMIN_TENANT_ID: ${SUPER_ADMIN_TENANT_ID}
+      VOTING_PORTAL_URL: ${VOTING_PORTAL_URL}
+      ADMIN_PORTAL_URL: ${ADMIN_PORTAL_URL}
+      KIOSK_VOTING_PORTAL_URL: ${KIOSK_VOTING_PORTAL_URL:-}
+      RESULTS_PORTAL_URL: ${RESULTS_PORTAL_URL}
+      # The OVCS's identity, as its ER transmission packages name it.
+      # A blank local value falls back to .env.development's demo identity
+      # (kept equal by scripts/dev/test_compose_environment.py); set a
+      # non-blank one to override.
+      MIRU_DEVICE_ID: ${MIRU_DEVICE_ID:-SQUNT420535311}
+      MIRU_SERIAL_NUMBER: ${MIRU_SERIAL_NUMBER:-SEQ-NT-52706782}
+      MIRU_IP_ADDRESS: ${MIRU_IP_ADDRESS:-192.168.1.67}
+      MIRU_MAC_ADDRESS: ${MIRU_MAC_ADDRESS:-3C:7E:5A:89:4D:2F}
+      KEYCLOAK_PUBLIC_URL: ${KEYCLOAK_PUBLIC_URL}
+      SMS_TRANSPORT_NAME: ${SMS_TRANSPORT_NAME}
+      AWS_SNS_ATTRIBUTES: ${AWS_SNS_ATTRIBUTES}
+      EMAIL_TRANSPORT_NAME: ${EMAIL_TRANSPORT_NAME}
+      EMAIL_FROM: ${EMAIL_FROM}
+      KEYCLOAK_DB__USER: ${KEYCLOAK_DB__USER}
+      KEYCLOAK_DB__PASSWORD: ${KEYCLOAK_DB__PASSWORD}
+      KEYCLOAK_DB__HOST: ${KEYCLOAK_DB__HOST}
+      KEYCLOAK_DB__PORT: ${KEYCLOAK_DB__PORT}
+      KEYCLOAK_DB__DBNAME: ${KEYCLOAK_DB__DBNAME}
+      KEYCLOAK_DB__MANAGER__RECYCLING_METHOD: ${KEYCLOAK_DB__MANAGER__RECYCLING_METHOD}
+      HASURA_DB__USER: ${HASURA_DB__USER}
+      HASURA_DB__PASSWORD: ${HASURA_DB__PASSWORD}
+      HASURA_DB__HOST: ${HASURA_DB__HOST}
+      HASURA_DB__PORT: ${HASURA_DB__PORT}
+      HASURA_DB__DBNAME: ${HASURA_DB__DBNAME}
+      HASURA_DB__MANAGER__RECYCLING_METHOD: ${HASURA_DB__MANAGER__RECYCLING_METHOD}
+      QUEUE_DB__HOST: ${QUEUE_DB__HOST}
+      QUEUE_DB__PORT: ${QUEUE_DB__PORT}
+      QUEUE_DB__DBNAME: ${QUEUE_DB__DBNAME}
+      QUEUE_DB__USER: ${QUEUE_DB_WORKER_USER}
+      QUEUE_DB__PASSWORD: ${QUEUE_DB_WORKER_PASSWORD}
+      QUEUE_DB__MANAGER__RECYCLING_METHOD: ${QUEUE_DB__MANAGER__RECYCLING_METHOD}
+      LOW_SQL_LIMIT: ${LOW_SQL_LIMIT}
+      DEFAULT_SQL_LIMIT: ${DEFAULT_SQL_LIMIT}
+      DEFAULT_SQL_BATCH_SIZE: ${DEFAULT_SQL_BATCH_SIZE}
+      ELECTORAL_LOG_BATCH_SIZE: ${ELECTORAL_LOG_BATCH_SIZE:-1000}
+      QUEUE_ARCHIVE_RETENTION_HOURS: ${QUEUE_ARCHIVE_RETENTION_HOURS:-168}
+      ELECTORAL_LOG_BATCH_MAX_BYTES: ${ELECTORAL_LOG_BATCH_MAX_BYTES:-16777216}
+      ELECTORAL_LOG_CHECKPOINT_COPY: ${ELECTORAL_LOG_CHECKPOINT_COPY:-best-effort}
+      ELECTORAL_LOG_CHECKPOINT_BUCKET: ${ELECTORAL_LOG_CHECKPOINT_BUCKET:-electoral-log-checkpoints}
+      ELECTORAL_LOG_CHECKPOINT_LOCK_MODE: ${ELECTORAL_LOG_CHECKPOINT_LOCK_MODE:-governance}
+      ELECTORAL_LOG_CHECKPOINT_RETENTION_DAYS: ${ELECTORAL_LOG_CHECKPOINT_RETENTION_DAYS:-1}
+      WINDMILL_PROBE_ADDR: ${WINDMILL_PROBE_ADDR}
+      WINDMILL_PROBE_LIVE_PATH: ${WINDMILL_PROBE_LIVE_PATH}
+      WINDMILL_PROBE_READY_PATH: ${WINDMILL_PROBE_READY_PATH}
+      APP_VERSION: ${APP_VERSION}
+      APP_HASH: ${APP_HASH}
+      KEYCLOAK_VOTER_GROUP_NAME: ${KEYCLOAK_VOTER_GROUP_NAME}
+
+      PUBLIC_ASSETS_PATH: ${PUBLIC_ASSETS_PATH}
+       #Demo key
+      DEMO_PUBLIC_KEY: ${DEMO_PUBLIC_KEY}
+      WBRAID_B4_URL: http://b4v6:3005
+      WBRAID_BOARD_DATABASE_URL: postgres://postgres@postgres-b4v6:5432/b4
+      WBRAID_B4_PG_PASSWORD: ${WBRAID_B4_PG_PASSWORD}
+      # b4's message bodies (its S3_BUCKET_NAME, AWS_ENDPOINT_URL and keys),
+      # which a tenant reset deletes with the tenant's boards.
+      WBRAID_B4_S3_BUCKET: wbraid-messages
+      WBRAID_B4_S3_ENDPOINT_URL: ${WBRAID_S3_ENDPOINT_URL}
+      WBRAID_B4_S3_ACCESS_KEY_ID: wbraid-dev
+      WBRAID_B4_S3_SECRET_ACCESS_KEY: wbraid-dev-storage
+      # Custom URLs, which deleting an election event or resetting a tenant
+      # removes (harvest creates them with the same settings).
+      CLOUDFLARE_ZONE: ${CLOUDFLARE_ZONE}
+      CLOUDFLARE_API_KEY: ${CLOUDFLARE_API_KEY}
+      CUSTOM_URLS_IP_DNS_CONTENT: ${CUSTOM_URLS_IP_DNS_CONTENT}
+      DOC_RENDERER_BACKEND: ${DOC_RENDERER_BACKEND}
+      BALLOT_VERIFIER_URL: ${BALLOT_VERIFIER_URL}
+      ENV_SLUG: ${ENV_SLUG}
+
+  beat:
+    profiles: ["full", "base"]
+    stdin_open: true
+    image: sequentech.local/cargo-packages
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}beat
+    restart: unless-stopped
+    volumes_from:
+      - devcontainer
+    # make sure to depend on the `harvest` container to ensure
+    # that the `sequentech.local/cargo-packages` image is locally build, so
+    # that we can reuse it:
+    depends_on:
+      devcontainer:
+        condition: service_started
+      harvest:
+        condition: service_started
+      task-queues-setup:
+        condition: service_started
+    working_dir: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/windmill
+    entrypoint: ["/usr/local/bin/entrypoint.sh"]
+    command: [
+      "cargo",
+      "watch",
+      "--why",
+      # ignoring rust-local-target/ since it's used for local builds and
+      # otherwise triggers a rebuild all the time (probably rust analyzer)
+      "--ignore",
+      "rust-local-target/",
+      "-x", "build --bin beat",
+      "-s", "sh ../../.devcontainer/restart-worker.sh ../rust-local-target/docker-dev/debug/beat"
+    ]
+    environment:
+      CARGO_TARGET_DIR: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/packages/rust-local-target/docker-dev
+      # Monitoring snapshot cadence, the same on beat, windmill and harvest:
+      # seconds between passes (5..3600), and between full voter reads.
+      MONITORING_SNAPSHOT_INTERVAL_SECONDS: ${MONITORING_SNAPSHOT_INTERVAL_SECONDS:-30}
+      MONITORING_VOTER_FULL_PASS_SECONDS: ${MONITORING_VOTER_FULL_PASS_SECONDS:-300}
+      QUEUE_DB__HOST: ${QUEUE_DB__HOST}
+      QUEUE_DB__PORT: ${QUEUE_DB__PORT}
+      QUEUE_DB__DBNAME: ${QUEUE_DB__DBNAME}
+      QUEUE_DB__USER: ${QUEUE_DB_WORKER_USER}
+      QUEUE_DB__PASSWORD: ${QUEUE_DB_WORKER_PASSWORD}
+      QUEUE_DB__MANAGER__RECYCLING_METHOD: ${QUEUE_DB__MANAGER__RECYCLING_METHOD}
+      RUSTFLAGS: ${RUSTFLAGS}
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: ${DEVCONTAINER_WORKSPACE_FOLDER:-/workspaces/step}/.devcontainer/scripts/rust-lld-cc.sh
+      LOG_LEVEL: ${LOG_LEVEL}
+      CARGO_TERM_COLOR: ${CARGO_TERM_COLOR}
+      HASURA_ENDPOINT: ${HASURA_ENDPOINT}
+      BEAT_PROBE_ADDR: ${BEAT_PROBE_ADDR}
+      BEAT_PROBE_LIVE_PATH: ${BEAT_PROBE_LIVE_PATH}
+      BEAT_PROBE_READY_PATH: ${BEAT_PROBE_READY_PATH}
+      ENV_SLUG: ${ENV_SLUG}
+      # The readiness probe initializes the task registry, including S3 plugins.
+      AWS_REGION: ${AWS_REGION}
+      AWS_ACCESS_KEY_ID: ${AWS_S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${AWS_S3_ACCESS_SECRET}
+      AWS_S3_PRIVATE_URI: ${AWS_S3_PRIVATE_URI}
+      AWS_S3_PUBLIC_BUCKET: ${AWS_S3_PUBLIC_BUCKET}
+      ELECTORAL_LOG_CHECKPOINT_INTERVAL_SECS: ${ELECTORAL_LOG_CHECKPOINT_INTERVAL_SECS:-300}
+      QUEUE_ARCHIVE_PURGE_INTERVAL_SECS: ${QUEUE_ARCHIVE_PURGE_INTERVAL_SECS:-3600}
+      # Messaging, the same values as harvest and windmill.
+      MESSAGING_WEBHOOKS_PUBLIC_URL: ${MESSAGING_WEBHOOKS_PUBLIC_URL}
+      MESSAGING_FAKE_PROVIDER_URL: ${MESSAGING_FAKE_PROVIDER_URL:-}
+      MESSAGING_PROVIDERS: ${MESSAGING_PROVIDERS:-ANY}
+      MESSAGING_SIMULATED_CHANNELS: ${MESSAGING_SIMULATED_CHANNELS:-}
+
+networks:
+  # Harvest and the monitoring renderer only; no route out.
+  monitoring-renderer:
+    internal: true
+
+volumes:
+  db_data:
+  db_logs:
+  keycloak_db_logs:
+  keycloak_db_data:
+  minio_storage:
+  trustee1_data:
+  trustee2_data:
+  protocol_manager_data:
+  b4v6_data:
+  b4v6_db_data:
+  b4v6_db_logs:
+  wbraid_storage:
+  # Created by initialize-command.sh and never removed by Compose, not even by
+  # `down --volumes`.
+  devcontainer-nix:
+    name: ${DEVCONTAINER_NIX_VOLUME:?run .devcontainer/scripts/initialize-command.sh}
+    external: true
+  devcontainer-cache:
+    name: ${DEVCONTAINER_CACHE_VOLUME:?run .devcontainer/scripts/initialize-command.sh}
+    external: true
+  devcontainer-cargo:
+    name: ${DEVCONTAINER_CARGO_VOLUME:?run .devcontainer/scripts/initialize-command.sh}
+    external: true

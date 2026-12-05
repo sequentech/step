@@ -1,0 +1,46 @@
+{
+  "all_posts": false,
+  "total": 3,
+  "approved": 2,
+  "manual_verification": 0,
+  "disapproved": 1,
+  "areas": [
+    {
+      "election_id": "post-1",
+      "election_external_id": "P1",
+      "post": "Bangkok PE",
+      "area_id": "a1",
+      "area": "Thailand",
+      "approved": 2,
+      "manual_verification": 0,
+      "disapproved": 1,
+      "rows": [
+        {"number": 1, "application_id": "1", "applicant": "Bautista, Juan", "status": "APPROVED", "portal": "SBEI", "approval_mode": "SBEI", "reason": "-", "decided_by": "sbei-bkk-1"},
+        {"number": 2, "application_id": "2", "applicant": "Cruz, Ana", "status": "APPROVED", "portal": "-", "approval_mode": "System", "reason": "-", "decided_by": "-"},
+        {"number": 3, "application_id": "3", "applicant": "Abad, Jose", "status": "DISAPPROVED", "portal": "Admin", "approval_mode": "OFOV", "reason": "no-matching-voter", "decided_by": "ofov-1"}
+      ]
+    },
+    {
+      "election_id": "post-1",
+      "election_external_id": "P1",
+      "post": "Bangkok PE",
+      "area_id": "a2",
+      "area": "Laos",
+      "approved": 0,
+      "manual_verification": 1,
+      "disapproved": 0,
+      "rows": [
+        {"number": 1, "application_id": "4", "applicant": "Diaz, Maria", "status": "MANUAL VERIFICATION", "portal": "-", "approval_mode": "-", "reason": "details-differ", "decided_by": "-"}
+      ]
+    }
+  ],
+  "execution_annotations": {
+    "date_printed": "2026-12-04T00:00:00Z",
+    "report_hash": "-",
+    "app_version": "-",
+    "software_version": "-",
+    "app_hash": "-",
+    "executer_username": null,
+    "results_hash": null
+  }
+}

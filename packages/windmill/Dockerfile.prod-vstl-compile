@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+FROM windmill-dependencies
+
+WORKDIR /app
+
+#TODO: Copy only necessary files
+COPY . .
+
+
+RUN cp /app/windmill/external-bin/ecies-tool.jar /usr/local/bin/
+
+WORKDIR /app/windmill
+#RUN cargo vendor
+RUN cargo build --release --locked --frozen --offline

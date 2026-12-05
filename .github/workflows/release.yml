@@ -1,0 +1,433 @@
+# SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Automated Release Process
+run-name: 'Automated Release Process'
+on:
+  workflow_dispatch:
+    inputs:
+      createMajorReleaseBranch:
+        description: 'Create a major release branch from the main branch, then release (or pre-release) it. Run it only from the main branch'
+        required: false
+        type: boolean
+        default: false
+      createMinorReleaseBranch:
+        description: 'Create a minor release branch from the main branch, then release (or pre-release) it. Run it only from the main branch'
+        required: false
+        type: boolean
+        default: false
+      preRelease:
+        description: 'Pre-release - If true, the release will be marked as pre-release'
+        required: false
+        type: boolean
+        default: true
+      infra_only:
+        description: 'Beyond-Infra Deployment Only'
+        required: false
+        type: boolean
+        default: false
+      version:
+        description: 'Exact version to release instead of the computed one (e.g. 10.0.1-rc.3). Use it when the computed tag already exists. Leave empty for the automatic version'
+        required: false
+        type: string
+        default: ''
+
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  create-release-branch:
+    runs-on: ubuntu-24.04
+    outputs:
+      NEW_RELEASE_BRANCH: ${{ steps.CreateReleaseBranch.outputs.NEW_RELEASE_BRANCH }}
+      DEPLOYER_BRANCH: ${{ steps.CreateReleaseBranch.outputs.DEPLOYER_BRANCH }}
+    steps:
+    - name: Input Validation
+      env:
+        REQUESTED_VERSION: ${{ github.event.inputs.version }}
+      run: |
+        # Validate inputs, check its none or it is one of createMajorReleaseBranch or createMinorReleaseBranch and it is triggered from main branch
+        if [ "${{ github.event.inputs.createMajorReleaseBranch }}" = "true" ] && [ "${{ github.event.inputs.createMinorReleaseBranch }}" = "true" ]; then
+          echo "Error: Both createMajorReleaseBranch and createMinorReleaseBranch cannot be true at the same time"
+          exit 1
+        fi
+        # Detect if at least one of the inputs is true, if so, check it has been triggered from main branch
+        if [ "${{ github.event.inputs.createMajorReleaseBranch }}" = "true" ] || [ "${{ github.event.inputs.createMinorReleaseBranch }}" = "true" ]; then
+          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "Error: This action can only be triggered from the main branch"
+            exit 1
+          fi
+          # Check the preRelease input is false, otherwise, fail
+          #if [ "${{ github.event.inputs.preRelease }}" = "true" ]; then
+          #  echo "Error: Pre-release is not supported for the first release on a new release branch. Please set preRelease to false"
+          #  echo "Warning: You can set preRelease to true for the subsequent releases on the release branch"
+          #  exit 1
+          #fi
+        fi
+
+        # Validate the requested version, if any
+        version="${REQUESTED_VERSION#v}"
+        if [ -n "$version" ]; then
+          if [ "${{ github.event.inputs.createMajorReleaseBranch }}" = "true" ] || [ "${{ github.event.inputs.createMinorReleaseBranch }}" = "true" ]; then
+            echo "Error: version cannot be set when creating a release branch"
+            exit 1
+          fi
+          if ! [[ "$version" =~ ^([0-9]+\.[0-9]+)\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "Error: version must look like 10.0.1 or 10.0.1-rc.3, got '$REQUESTED_VERSION'"
+            exit 1
+          fi
+          versionMajorMinor="${BASH_REMATCH[1]}"
+          if [[ "${{ github.ref_name }}" =~ ^release/([0-9]+\.[0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" != "$versionMajorMinor" ]; then
+            echo "Error: version $version does not belong to branch ${{ github.ref_name }}"
+            exit 1
+          fi
+          if [ "${{ github.event.inputs.preRelease }}" = "true" ] && [[ "$version" != *-rc.* ]]; then
+            echo "Error: preRelease is true but version $version is not a pre-release (e.g. $version-rc.0)"
+            exit 1
+          fi
+          if [ "${{ github.event.inputs.preRelease }}" = "false" ] && [[ "$version" == *-* ]]; then
+            echo "Error: preRelease is false but version $version is a pre-release"
+            exit 1
+          fi
+        fi
+
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0 # Fetches all history for all tags and branches
+
+    - name: Configure Git
+      run: |
+        git config --local user.email "action@github.com"
+        git config --local user.name "GitHub Action"
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+
+    - name: Install release-it
+      run: sudo npm install --global release-it@19.0.3
+
+    - name: Create Release Branch if required
+      id: CreateReleaseBranch
+      run: |
+        releaseBranchVersion=""
+        if [ "${{ github.event.inputs.createMajorReleaseBranch }}" = "true" ]; then
+          releaseBranchVersion=$(release-it -i premajor --release-version --git.getLatestTagFromAllRefs --git.tagMatch=v[0-9]*\.[0-9]*\.[0-9]* --no-git.requireCommits | tail -n 1)
+        elif [ "${{ github.event.inputs.createMinorReleaseBranch }}" = "true" ]; then
+          releaseBranchVersion=$(release-it -i preminor --release-version --git.getLatestTagFromAllRefs --git.tagMatch=v[0-9]*\.[0-9]*\.[0-9]* --no-git.requireCommits | tail -n 1)
+        fi
+
+        releaseBranchName="${{ github.ref_name }}"
+        # Check if releaseBranchVersion is not empty
+        if [ ! -z "$releaseBranchVersion" ]; then
+          # Trim the patch version from $releaseBranchVersion
+          releaseBranchVersion=$(echo $releaseBranchVersion | cut -d. -f1,2)
+          releaseBranchName="release/$releaseBranchVersion"
+        fi
+        echo DEPLOYER_BRANCH=$releaseBranchName | tee -a $GITHUB_ENV $GITHUB_OUTPUT
+
+        # Create the branch if createMajorReleaseBranch or createMinorReleaseBranch is true
+        if [ "${{ github.event.inputs.createMajorReleaseBranch }}" = "true" ] || [ "${{ github.event.inputs.createMinorReleaseBranch }}" = "true" ]; then
+          # Check if the branch already exists without failing
+          branchExists=$(git ls-remote --heads origin $releaseBranchName)
+          if [ -n "$branchExists" ]; then
+            echo "Info: Branch $releaseBranchName already exists"
+            # echo "Error: You can not create a new release branch without releasing a final version on the existing release branch"
+            # exit 1
+          else
+            git checkout -b $releaseBranchName
+            # Add an empty commit to the new branch
+            git commit --allow-empty -m "Release branch $releaseBranchName"
+            git push origin $releaseBranchName
+          fi
+          echo NEW_RELEASE_BRANCH=$releaseBranchName | tee -a $GITHUB_ENV $GITHUB_OUTPUT
+        else
+          echo NEW_RELEASE_BRANCH="" | tee -a $GITHUB_ENV $GITHUB_OUTPUT
+        fi
+
+  release:
+    runs-on: ubuntu-24.04
+    needs: create-release-branch
+    outputs:
+      VERSION: ${{ steps.Release.outputs.VERSION }}
+      HASH: ${{ steps.Release.outputs.HASH }}
+    steps:
+
+    - name: Checkout new release branch
+      # If the output of the previous job is not empty, then checkout the new branch
+      if: needs.create-release-branch.outputs.NEW_RELEASE_BRANCH != ''
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0 # Fetches all history for all tags and branches
+        ref: ${{ needs.create-release-branch.outputs.NEW_RELEASE_BRANCH }}
+
+    - name: Checkout selected branch
+      # If the output of the previous job is empty, then checkout as usual
+      if: needs.create-release-branch.outputs.NEW_RELEASE_BRANCH == ''
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0 # Fetches all history for all tags and branches
+
+    - name: Fetch main branch
+      run: git fetch origin main:main
+      if: github.ref != 'refs/heads/main' || needs.create-release-branch.outputs.NEW_RELEASE_BRANCH != ''
+
+    - name: Configure Git
+      run: |
+        git config --local user.email "action@github.com"
+        git config --local user.name "GitHub Action"
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+
+    - name: Check the requested version
+      if: github.event.inputs.version != ''
+      env:
+        REQUESTED_VERSION: ${{ github.event.inputs.version }}
+      run: |
+        test "$GITHUB_REF_TYPE" = branch
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        tag="v${REQUESTED_VERSION#v}"
+        if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
+          echo "Error: tag $tag already exists. Latest tags:"
+          git ls-remote --tags --sort=-v:refname origin "refs/tags/${tag%.*}*" | grep -v '\^{}' | head -5
+          exit 1
+        fi
+        # release-it silently skips a version older than the latest tag on the branch
+        latestTag=$(git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --abbrev=0 2>/dev/null || true)
+        if ! python3 - "${tag#v}" "${latestTag#v}" <<'EOF'
+        import re, sys
+        def key(version):
+            match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?", version)
+            if match is None:
+                return None
+            major, minor, patch, rc = match.groups()
+            return (int(major), int(minor), int(patch), float("inf") if rc is None else int(rc))
+        requested, latest = key(sys.argv[1]), key(sys.argv[2])
+        sys.exit(0 if latest is None or requested > latest else 1)
+        EOF
+        then
+          echo "Error: $tag is not newer than $latestTag, the latest tag on this branch"
+          exit 1
+        fi
+
+    - name: Install release tools
+      run: |
+        sudo npm install --global release-it@16.2.1
+
+    - name: Determine Release Increment
+      if: github.event.inputs.version == ''
+      id: CheckLatestRelease
+      run: |
+        # Only check for a pre-release if we are NOT creating a new release branch
+        if [ "${{ needs.create-release-branch.outputs.NEW_RELEASE_BRANCH }}" == "" ]; then
+          # For patch releases, we need to consider if we're on main or a release branch
+          if [ "${{ github.ref }}" == "refs/heads/main" ]; then
+            # On main branch, use global latest tag to determine the correct base version
+            latestTag=$(git -c "versionsort.suffix=-" for-each-ref --count=1 --sort=-v:refname --format="%(refname:short)" refs/tags/v[0-9]*.[0-9]*.[0-9]*)
+          else
+            # On release branches, use the latest tag reachable from current branch
+            latestTag=$(git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --abbrev=0)
+          fi
+          if [[ $latestTag == *-* ]]; then
+            echo "Latest tag is a pre-release, will increment pre-release version."
+            echo "latestReleaseIsPreRelease=true" | tee -a $GITHUB_OUTPUT
+          else
+            echo "Latest tag is a final release, will create a new pre-release."
+            echo "latestReleaseIsPreRelease=false" | tee -a $GITHUB_OUTPUT
+          fi
+        else
+          # Creating a new major/minor release branch: get the global latest tag
+          latestTag=$(git -c "versionsort.suffix=-" for-each-ref --count=1 --sort=-v:refname --format="%(refname:short)" refs/tags/v[0-9]*.[0-9]*.[0-9]*)
+          if [[ $latestTag == *-rc.* ]] && [ "${{ github.event.inputs.preRelease }}" = "false" ]; then
+            echo "Error: Cannot create a final major/minor release when the latest tag is a pre-release ($latestTag)"
+            echo "Either set preRelease=true, or finalize the existing pre-release first"
+            exit 1
+          fi
+        fi
+
+    - name: Release
+      id: Release
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        REQUESTED_VERSION: ${{ github.event.inputs.version }}
+      run: |
+        requestedVersion="${REQUESTED_VERSION#v}"
+        if [ -n "$requestedVersion" ]; then
+          # Release exactly the requested version (validated in create-release-branch)
+          release-it --ci "$requestedVersion" --verbose
+          # Do not publish a version to downstream jobs without its remote tag.
+          tag="v$requestedVersion"
+          commit=$(git rev-parse HEAD)
+          test "$(git rev-parse "$tag^{commit}")" = "$commit"
+          remote=$(git ls-remote --exit-code origin "refs/tags/$tag" "refs/tags/$tag^{}")
+          remote_commit=$(printf '%s\n' "$remote" | awk '/\^\{\}$/ {peeled=$1} {direct=$1} END {print peeled ? peeled : direct}')
+          test "$remote_commit" = "$commit"
+        # If the new release branch is not created, then increment the patch version
+        elif [ "${{ needs.create-release-branch.outputs.NEW_RELEASE_BRANCH }}" == "" ]; then
+          if [ "${{ github.event.inputs.preRelease }}" = "true" ]; then
+            # Check if the latest tag is a pre-release
+            if [ "${{ steps.CheckLatestRelease.outputs.latestReleaseIsPreRelease }}" = "true" ]; then
+              # Then increment the pre-release version
+              release-it --ci --increment=pre --preRelease=rc --verbose
+            else
+              release-it --ci --increment=patch --preRelease=rc --verbose
+            fi
+          else
+            release-it --ci --increment=patch --verbose
+          fi
+        else
+          # If the new release branch is created, then increment the minor or major version
+          # Currently, no pre-release is supported for major or minor releases from the main branch
+          if [ "${{ github.event.inputs.createMajorReleaseBranch }}" = "true" ]; then
+            if [ "${{ github.event.inputs.preRelease }}" = "true" ]; then
+              release-it --ci --increment=premajor --preRelease=rc --git.tagMatch=v[0-9]*\.[0-9]*\.[0-9]* --git.getLatestTagFromAllRefs --verbose
+            else
+              release-it --ci --increment=major --git.tagMatch=v[0-9]*\.[0-9]*\.[0-9]* --git.getLatestTagFromAllRefs --verbose
+            fi
+          elif [ "${{ github.event.inputs.createMinorReleaseBranch }}" = "true" ]; then
+            if [ "${{ github.event.inputs.preRelease }}" = "true" ]; then
+              release-it --ci --increment=preminor --preRelease=rc --git.tagMatch=v[0-9]*\.[0-9]*\.[0-9]* --git.getLatestTagFromAllRefs --verbose
+            else
+              release-it --ci --increment=minor --git.tagMatch=v[0-9]*\.[0-9]*\.[0-9]* --git.getLatestTagFromAllRefs --verbose
+            fi
+          fi
+        fi
+
+        # Get the version from the newly created tag
+        # Extract major.minor version from the current branch (e.g., release/9.3 -> 9.3)
+        branchMajorMinor=""
+        if [[ "${{ github.ref_name }}" =~ ^release/([0-9]+\.[0-9]+)$ ]]; then
+          branchMajorMinor="${BASH_REMATCH[1]}"
+        fi
+        
+        # Fetch latest tags and get the most recent one for this major.minor version
+        git fetch origin --tags
+        if [ -n "$requestedVersion" ]; then
+          VERSION="v$requestedVersion"
+        elif [ -n "$branchMajorMinor" ]; then
+          # On a release branch: get latest tag for this major.minor version
+          VERSION=$(git -c "versionsort.suffix=-" for-each-ref --count=1 --sort=-v:refname --format="%(refname:short)" "refs/tags/v${branchMajorMinor}.*")
+        else
+          # On main branch: get the absolute latest tag
+          VERSION=$(git -c "versionsort.suffix=-" for-each-ref --count=1 --sort=-v:refname --format="%(refname:short)" refs/tags/v[0-9]*.[0-9]*.[0-9]*)
+        fi
+        
+        echo VERSION=$VERSION | tee -a $GITHUB_ENV $GITHUB_OUTPUT
+
+        # Get the short hash of the commit pointed to by the new tag
+        # This is the correct and reliable way to get the release hash.
+        HASH=$(git rev-parse --short $VERSION)
+        echo "HASH=$HASH" | tee -a $GITHUB_OUTPUT
+
+        echo "Release Version (is prerelease: ${{ inputs.preRelease }}): $VERSION"
+        echo "Release Hash: $HASH"
+
+  # Build & Push the images
+
+  build-and-push:
+    if: ${{ github.event.inputs.infra_only == 'false' }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/reusable_build_push.yml
+    needs: release
+    secrets:
+      PAT: ${{ secrets.PAT }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+      AWS_ACCESS_KEY_ID_GLOBALDOT: ${{ secrets.AWS_ACCESS_KEY_ID_GLOBALDOT }}
+      AWS_SECRET_ACCESS_KEY_GLOBALDOT: ${{ secrets.AWS_SECRET_ACCESS_KEY_GLOBALDOT }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+    with:
+      tag: ${{ needs.release.outputs.VERSION }}
+      push: true
+      push_root: true
+
+  trigger-beyond-release:
+    needs: [release]
+    if: ${{ always() && needs.release.result == 'success' }}
+    runs-on: ubuntu-24.04
+    environment: release
+    steps:
+    - name: Trigger Beyond Release Workflow
+      uses: the-actions-org/workflow-dispatch@v4 # https://github.com/the-actions-org/workflow-dispatch
+      with:
+        repo: 'sequentech/beyond'
+        ref: ${{ github.ref }}
+        workflow: 'release.yml'
+        token: ${{ secrets.PAT }}
+        inputs: '{"createMajorReleaseBranch":${{ github.event.inputs.createMajorReleaseBranch }}, "createMinorReleaseBranch":${{ github.event.inputs.createMinorReleaseBranch }}, "preRelease":${{ github.event.inputs.preRelease }}, "version":"${{ needs.release.outputs.VERSION }}"}'
+        wait-for-completion: true
+
+  trigger-deployer:
+    needs: [release, create-release-branch, trigger-beyond-release, build-and-push]
+    if: >-
+      ${{ always() && needs.release.result == 'success' &&
+          needs.create-release-branch.result == 'success' &&
+          needs.trigger-beyond-release.result == 'success' &&
+          (needs.build-and-push.result == 'success' ||
+           (inputs.infra_only && needs.build-and-push.result == 'skipped')) }}
+    runs-on: ubuntu-24.04
+    environment: release
+    steps:
+    - name: Trigger Deployer Workflow
+      uses: the-actions-org/workflow-dispatch@v4 # https://github.com/the-actions-org/workflow-dispatch
+      with:
+        repo: sequentech/gitops
+        ref: main # always use main for now #${{ needs.create-release-branch.outputs.DEPLOYER_BRANCH }} 
+        workflow: Deployer Workflow
+        token: ${{ secrets.PAT }}
+        inputs: '{"version":"${{ needs.release.outputs.VERSION }}", "hash":"${{ needs.release.outputs.HASH }}", "infra_only":"${{ github.event.inputs.infra_only }}" }'
+
+  cleanup:
+    if: failure()
+    # Here define the depenency jobs
+    needs: [release]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Fetches all history for all tags and branches
+
+      - name: Delete Release
+        run: |
+          echo "Version received in cleanup job: ${{ needs.release.outputs.VERSION }}"
+          gh release delete '${{ needs.release.outputs.VERSION }}' -y --cleanup-tag  || echo "Failed to delete release"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  slack-report:
+    needs: [release, trigger-deployer, cleanup]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    if: always()
+    steps:
+      - name: Slack Workflow Notification
+        uses: Gamesight/slack-workflow-status@v1.2.0
+        with:
+          # Required Input
+          repo_token: ${{secrets.GITHUB_TOKEN}}
+          slack_webhook_url: ${{secrets.SLACK_WEBHOOK_URL}}
+          # Optional Input
+          name: 'Github Actions'
+
+      - name: Slack additional info
+        # Don't send slack notification if cleanup job deleted the release
+        if: ${{ needs.cleanup.result != 'success' }}
+        uses: slackapi/slack-github-action@v1.24.0
+        with:
+          payload: |
+            {
+              "text": "*Sequent Release Notification* :rocket:\n*Version:* ${{ needs.release.outputs.VERSION }}\n*View Release:* <https://github.com/${{ github.repository }}/releases/tag/${{ needs.release.outputs.VERSION }}|${{ needs.release.outputs.VERSION }}>"
+            }
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
