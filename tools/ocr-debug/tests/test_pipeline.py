@@ -41,6 +41,22 @@ class Synthetic(unittest.TestCase):
         self.assertEqual(r["fields"]["middle_name"], "SANTOS")
         self.assertEqual(r["tier"], "mrz_ok+middle")
 
+    def test_spanish_page_has_no_middle_name(self):
+        r = self.run_img(surname="GARCIA LOPEZ", given="MARIA ELENA", doc="PAA123456", country="ESP")
+        self.assertEqual(r["fields"]["issuing_state"], "ESP")
+        self.assertIsNone(r["fields"]["middle_name"])
+        self.assertIs(r["fields"]["middle_name_present"], False)
+
+    def test_ph_empty_middle_name(self):
+        r = self.run_img(middle="")
+        self.assertIsNone(r["fields"]["middle_name"])
+        self.assertIs(r["fields"]["middle_name_present"], False)
+
+    def test_reject_nationality_and_dates(self):
+        for t in ("FILIPINO", "ESPAÑOLA", "15 JAN 1990", "M", "P1234567A"):
+            self.assertIsNotNone(pipeline_mvp._reject_middle(t, ["DELA CRUZ", "JUAN"], 0.75), t)
+        self.assertIsNone(pipeline_mvp._reject_middle("SANTOS", ["DELA CRUZ", "JUAN"], 0.75))
+
     def test_rotated_180(self):
         r = self.run_img(rotate=180)
         self.assertEqual(r["fields"]["middle_name"], "SANTOS")

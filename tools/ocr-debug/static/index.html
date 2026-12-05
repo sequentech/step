@@ -63,7 +63,7 @@ async function rows() {
     const f = c.fields || {};
     return `<tr><td><a href="/captures/${esc(c.id)}">${esc(c.id)}</a><div class=mut>${esc(c.pipeline)} ${c.image ? c.image.w + "×" + c.image.h : ""} ${esc(c.mode)}</div></td>
       <td>${esc(c.device)}<div class=mut>${esc(c.ua)}</div></td><td class="${c.error ? "bad" : ""}">${esc(c.tier)}</td>
-      <td>${esc(f.surname)} / ${esc(f.given_names)} / <b>${esc(f.middle_name)}</b><div class=mut>${esc(f.document_number)} ${esc(f.date_of_birth)}</div></td>
+      <td>${esc(f.surname)} / ${esc(f.given_names)} / ${f.middle_name ? "<b>" + esc(f.middle_name) + "</b>" : "<i>no middle name</i>"} <span class=mut>${esc(f.issuing_state || "")}</span><div class=mut>${esc(f.document_number)} ${esc(f.date_of_birth)}</div></td>
       <td>${cds}</td><td>${esc(c.ms)}</td></tr>`;
   }).join("") || '<tr><td colspan="6" class="mut">none yet</td></tr>';
   if (html !== last) { document.getElementById("rows").innerHTML = html; last = html; }

@@ -160,68 +160,140 @@ def _bbox(box):
 
 
 _LABEL_KINDS = {
-    "surname": ("surname", "apelyido"),
-    "given": ("given name", "givenname", "mga pangalan", "mgapangalan"),
+    "surname": ("surname", "apelyido", "apellidos"),
+    "given": ("given name", "givenname", "mga pangalan", "mgapangalan", "nombre", "prenom"),
     "middle": ("middle name", "middlename", "panggitnang", "panggitna"),
+    "nationality": ("nationality", "nasyonalidad", "nacionalidad"),
+    "dob": ("date of birth", "dateofbirth", "kapanganakan", "fecha de nac"),
+    "sex": ("sex", "kasarian", "sexo"),
 }
+_KIND_ORDER = ("middle", "given", "surname", "nationality", "dob", "sex")
+
+# Values that are never a middle name
+_NATIONALITY_WORDS = {
+    "filipino", "filipina", "pilipino", "pilipina", "philippine", "philippines", "espanola", "espanol",
+    "spanish", "esp", "phl", "phi", "american", "usa", "british", "gbr",
+}
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+           "ene", "abr", "ago", "dic", "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+           "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+_SEX_MARKERS = {"m", "f", "x", "male", "female", "lalaki", "babae", "mf", "hm", "h"}
 
 
 def _label_kind(t: str):
-    n = _norm_text(t)
-    # check middle first: "Panggitnang Apelyido" contains "apelyido"
-    for kind in ("middle", "given", "surname"):
-        if any(k in n for k in _LABEL_KINDS[kind]):
-            return kind
+    n = _norm_text(t.replace("Ñ", "N").replace("ñ", "n"))
+    words = n.split()
+    for kind in _KIND_ORDER:  # middle first: "Panggitnang Apelyido" contains "apelyido"
+        for k in _LABEL_KINDS[kind]:
+            if (k in words) if len(k) <= 4 else (k.replace(" ", "") in n.replace(" ", "")):
+                return kind
     return None
 
 
+def _reject_middle(text: str, others, thr: float):
+    """Reason a line can't be a middle name, or None."""
+    t = text.strip()
+    n = _norm_text(t.replace("Ñ", "N").replace("ñ", "n"))
+    if not n:
+        return "empty"
+    if re.search(r"\d", t):
+        return "contains digits"
+    if n.replace(" ", "") in _NATIONALITY_WORDS or any(w in _NATIONALITY_WORDS for w in n.split()):
+        return "nationality word"
+    if n in _SEX_MARKERS or (len(n.replace(" ", "")) <= 1):
+        return "sex marker / single letter"
+    if any(w in _MONTHS for w in n.split()):
+        return "date"
+    for o in others:
+        if o and _ratio(t, o) >= thr:
+            return f"equals another name ({o!r})"
+    return None
+
+
+def _geom(ln):
+    """(left_x, center_y, text_height) from the quad, robust to small rotations (bbox is not)."""
+    (x0, y0), (x1, y1), (x2, y2), (x3, y3) = ln["box"]
+    h = max(((x3 - x0) ** 2 + (y3 - y0) ** 2) ** 0.5, ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5, 1.0)
+    return (x0 + x3) / 2, (y0 + y1 + y2 + y3) / 4, h
+
+
 def _same_column(a, b, h):
-    return abs(_bbox(a["box"])[0] - _bbox(b["box"])[0]) <= max(3 * h, 0.15 * (_bbox(a["box"])[2] - _bbox(a["box"])[0] + 1))
+    w = abs(a["box"][1][0] - a["box"][0][0]) + 1
+    return abs(_geom(a)[0] - _geom(b)[0]) <= max(3 * h, 0.15 * w)
 
 
 def _below(anchor, cands, max_rows=8):
-    ax0, ay0, ax1, ay1 = _bbox(anchor["box"])
-    ah = max(ay1 - ay0, 1)
+    """Lines below `anchor` in its column (left-aligned), nearest first."""
+    ax, ay, ah = _geom(anchor)
     out = []
     for ln in cands:
         if ln is anchor:
             continue
-        x0, y0, x1, y1 = _bbox(ln["box"])
-        if y0 < ay1 - ah * 0.3 or y0 - ay1 > max_rows * ah or not _same_column(anchor, ln, ah):
+        x, y, h = _geom(ln)
+        if y <= ay + 0.5 * min(ah, h) or y - ay > max_rows * max(ah, h) or not _same_column(anchor, ln, max(ah, h)):
             continue
-        out.append((y0, ln))
-    return [ln for _, ln in sorted(out, key=lambda x: x[0])]
+        out.append((y, ln))
+    return [ln for _, ln in sorted(out, key=lambda t: t[0])]
 
 
-def viz_label_values(lines, cfg):
-    """Map each VIZ value line to the label line directly above it in the same column."""
+def viz_labels(lines, cfg):
+    """{kind: (label_line, value_line_or_None)}; value = line directly below the label in its column
+    (None when the next line there is another label or nothing)."""
     labels = [s.lower() for s in cfg.get("labels", [])]
+    viz = [o for o in lines if not o.get("_mrz")]
     out = {}
-    for ln in lines:
-        if ln.get("_mrz") or not _is_label(ln["text"], labels):
+    for ln in viz:
+        if not _is_label(ln["text"], labels):
             continue
         kind = _label_kind(ln["text"])
         if not kind or kind in out:
             continue
-        nxt = _below(ln, [o for o in lines if not o.get("_mrz")], max_rows=3)
-        if nxt and not _is_label(nxt[0]["text"], labels):
-            out[kind] = nxt[0]
+        nxt = _below(ln, viz, max_rows=3)
+        out[kind] = (ln, nxt[0] if nxt and not _is_label(nxt[0]["text"], labels) else None)
     return out
 
 
-def guess_middle_name(lines, surname, given, cfg):
-    """Find VIZ lines matching the MRZ surname/given names (fuzzy); the middle name is the
-    next non-label line below in the same column. Falls back to the value under the
-    "Middle name" label."""
+def viz_label_values(lines, cfg):
+    return {k: v for k, (_, v) in viz_labels(lines, cfg).items() if v is not None}
+
+
+def guess_middle_name(lines, surname, given, cfg, issuer=None):
+    """Middle name from the VIZ. Returns (value, line, notes, by_label, present, status).
+
+    - MRZ issuer known and != PHL: not applicable (value None, present False).
+    - PHL / unknown: the value under the "Middle name" label; or, without that label, the
+      template slot (first line below the given-names value). Candidates that are labels,
+      nationality words, dates, sex markers, contain digits or repeat the other names are
+      rejected. Label present but no acceptable value: present False.
+    """
     labels = [s.lower() for s in cfg.get("labels", [])]
     thr = float(cfg.get("name_match_ratio", 0.75))
     notes = []
+    labs = viz_labels(lines, cfg)
+    by_label = {k: v for k, (_, v) in labs.items() if v is not None}
+    notes.append("labels: " + ", ".join(f"{k}={(v['text'] if v else None)!r}" for k, (_, v) in labs.items()))
+    if issuer and sum(a == b for a, b in zip(issuer, "PHL")) < 2:  # tolerate one misread letter
+        notes.append(f"MRZ issuing state {issuer}: middle name not applicable")
+        return None, None, notes, by_label, False, "not applicable"
+    others = [surname, given] + [v["text"] for k, v in by_label.items() if k in ("surname", "given")]
     cands = [ln for ln in lines if not ln.get("_mrz")]
     names = [ln for ln in cands if not _is_label(ln["text"], labels) and not re.search(r"\d", ln["text"])]
-    by_label = viz_label_values(lines, cfg)
-    notes.append("label->value: " + ", ".join(f"{k}={v['text']!r}" for k, v in by_label.items()))
-    labelled = {id(v): k for k, v in by_label.items()}
 
+    # 1. middle-name label present
+    if "middle" in labs:
+        lab_ln, _ = labs["middle"]
+        nxt = _below(lab_ln, cands, max_rows=3)
+        if not nxt or _is_label(nxt[0]["text"], labels):
+            notes.append(f"middle label {lab_ln['text']!r} has no value below it")
+            return None, None, notes, by_label, False, "label present, no value"
+        why = _reject_middle(nxt[0]["text"], others, thr)
+        if why:
+            notes.append(f"value under middle label rejected: {nxt[0]['text']!r} ({why})")
+            return None, None, notes, by_label, False, f"label present, value rejected ({why})"
+        notes.append(f"middle = value under label {lab_ln['text']!r}: {nxt[0]['text']!r}")
+        return nxt[0]["text"].strip(), nxt[0], notes, by_label, True, "found under label"
+
+    # 2. template slot: first line below the given-names value (MRZ fuzzy match or label)
     def best(target, after=None):
         if not target:
             return None, 0.0
@@ -235,29 +307,27 @@ def guess_middle_name(lines, surname, given, cfg):
     giv_ln, gr = best(given, after=sur_ln)
     notes.append(f"MRZ surname {surname!r} ~ {sur_ln['text'] if sur_ln else None!r} r={sr:.2f}")
     notes.append(f"MRZ given {given!r} ~ {giv_ln['text'] if giv_ln else None!r} r={gr:.2f}")
-    if giv_ln is None and sur_ln is not None and "given" in by_label:
+    if giv_ln is None and "given" in by_label:
         giv_ln = by_label["given"]
-        notes.append(f"given anchor from label: {giv_ln['text']!r}")
-    anchor = giv_ln or sur_ln
+    if giv_ln is None:
+        notes.append("no given-names anchor; middle name unknown")
+        return None, None, notes, by_label, None, "unknown (no anchor)"
     used = {id(x) for x in (sur_ln, giv_ln) if x}
-    if anchor is not None:
-        for ln in _below(anchor, cands):
-            if id(ln) in used or _is_label(ln["text"], labels) or re.search(r"\d", ln["text"]):
-                continue
-            if labelled.get(id(ln)) in ("surname", "given"):
-                continue
-            if _ratio(ln["text"], surname) >= thr or _ratio(ln["text"], given) >= thr:
-                continue
-            if labelled.get(id(ln)) not in (None, "middle"):
-                break
-            notes.append(f"middle = first non-label line below {anchor['text']!r}: {ln['text']!r}")
-            return ln["text"].strip(), ln, notes, by_label
-    if "middle" in by_label:
-        ln = by_label["middle"]
-        notes.append(f"middle via 'Middle name' label fallback: {ln['text']!r}")
-        return ln["text"].strip(), ln, notes, by_label
-    notes.append("middle name not found")
-    return None, None, notes, by_label
+    for ln in _below(giv_ln, cands, max_rows=4):
+        if id(ln) in used:
+            continue
+        if _is_label(ln["text"], labels):
+            kind = _label_kind(ln["text"])
+            notes.append(f"next line below given names is a label ({kind or ln['text']!r}); no middle name slot")
+            return None, None, notes, by_label, False, "no middle-name field"
+        why = _reject_middle(ln["text"], others, thr)
+        if why:
+            notes.append(f"template slot rejected: {ln['text']!r} ({why})")
+            return None, None, notes, by_label, False, f"template slot rejected ({why})"
+        notes.append(f"middle = template slot below {giv_ln['text']!r}: {ln['text']!r}")
+        return ln["text"].strip(), ln, notes, by_label, True, "template slot"
+    notes.append("nothing below given names")
+    return None, None, notes, by_label, False, "not found"
 
 
 # ---------------------------------------------------------------- run
@@ -349,7 +419,8 @@ def run(image_bytes: bytes, config: dict) -> dict:
     t = time.perf_counter()
     surname = mrz["surname"] if mrz else ""
     given = mrz["given_names"] if mrz else ""
-    middle, mid_ln, mnotes, by_label = guess_middle_name(lines, surname, given, cfg)
+    issuer = mrz["issuing_state"] if mrz else None
+    middle, mid_ln, mnotes, by_label, present, mstatus = guess_middle_name(lines, surname, given, cfg, issuer)
     if mrz and len(mrz_raw[0]) != 44:
         mnotes.insert(0, f"WARNING MRZ line 1 OCR length {len(mrz_raw[0])} != 44 (no check digit covers names)")
     crops = {}
@@ -372,7 +443,8 @@ def run(image_bytes: bytes, config: dict) -> dict:
                    "images": {"overlay": _png_b64(_thumb(ov, 1600))}})
 
     ok = mrz and all(mrz["check_digits_ok"].values())
-    tier = "mrz_ok+middle" if ok and middle else "mrz_ok" if ok else "mrz_partial" if mrz else "ocr_only"
+    tier = ("mrz_ok+middle" if ok and middle else "mrz_ok+no_middle" if ok and present is False
+            else "mrz_ok" if ok else "mrz_partial" if mrz else "ocr_only")
     for ln in lines:
         ln.pop("_mrz", None)
     return {
@@ -384,6 +456,9 @@ def run(image_bytes: bytes, config: dict) -> dict:
             "surname": surname or None,
             "given_names": given or None,
             "middle_name": middle,
+            "middle_name_present": present,
+            "middle_name_status": mstatus,
+            "issuing_state": issuer,
             "date_of_birth": mrz["date_of_birth"] if mrz else None,
             "document_number": mrz["document_number"] if mrz else None,
         },

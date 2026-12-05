@@ -47,6 +47,16 @@ $("rerun").onclick = async () => {
   $("rstat").textContent = r.ok ? "done " + new Date().toLocaleTimeString() : "error " + r.status;
 };
 function kv(o) { return "<table>" + Object.entries(o || {}).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${typeof v === "object" && v !== null ? "<pre>" + esc(JSON.stringify(v, null, 1)) + "</pre>" : esc(v)}</td></tr>`).join("") + "</table>"; }
+function middleBanner(res) {
+  const f = res.fields || {}, m = res.mrz || {};
+  const issuer = f.issuing_state || m.issuing_state || (m.line1 ? m.line1.slice(2, 5) : "") || "?";
+  const status = f.middle_name_status || (res.fields_detail?.middle_name?.source) || "";
+  const mid = f.middle_name
+    ? `Middle name: <b>${esc(f.middle_name)}</b>`
+    : `<b>No middle name / not applicable</b>`;
+  return `${mid} <span class=mut>${esc(status)}</span><br>MRZ issuing state: <b>${esc(issuer)}</b>
+    &nbsp; Surname <b>${esc(f.surname)}</b> &nbsp; Given <b>${esc(f.given_names)}</b>`;
+}
 function render(res, meta) {
   $("title").innerHTML = `${esc(cid)} — tier <b>${esc(res.tier)}</b> <span class=mut>${esc(res.pipeline)} · ${res.image?.w}×${res.image?.h} · ${esc(res._wall_ms)} ms${res._rerun_at ? " · re-run " + esc(res._rerun_at) : ""}</span>`;
   const m = res.mrz;
@@ -59,6 +69,7 @@ function render(res, meta) {
   $("body").innerHTML = `
     ${res.error ? '<div class="card"><pre class=bad>' + esc(res.error) + "</pre></div>" : ""}
     ${(res._notes || []).length ? '<div class="card"><pre class=mut>' + esc(res._notes.join("\n")) + "</pre></div>" : ""}
+    <div class="card" style="font-size:20px">${middleBanner(res)}</div>
     <div class="grid">
       <div class="card"><h3 style="margin-top:0">Fields</h3>${kv(res.fields)}</div>
       <div class="card"><h3 style="margin-top:0">MRZ</h3>${mrzHtml}</div>

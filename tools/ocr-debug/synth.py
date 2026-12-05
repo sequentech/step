@@ -3,6 +3,7 @@
 """Render a SYNTHETIC PH-passport-like data page (fake person) for testing.
 
 Usage: python synth.py [out.jpg] [--surname "DELA CRUZ"] [--given JUAN] [--middle SANTOS] [--rotate 0] [--noise 0]
+                       [--country PHL|ESP]
 """
 from __future__ import annotations
 
@@ -48,7 +49,7 @@ def td3(surname, given, doc, nat, dob, sex, exp, issuer="PHL", personal=""):
 
 
 def render(surname="DELA CRUZ", given="JUAN", middle="SANTOS", doc="P1234567A", dob="900115", sex="M",
-           exp="300101", rotate=0.0, noise=0):
+           exp="300101", rotate=0.0, noise=0, country="PHL"):
     W, H = 1600, 1100
     img = Image.new("RGB", (W, H), (236, 240, 232))
     d = ImageDraw.Draw(img)
@@ -56,21 +57,30 @@ def render(surname="DELA CRUZ", given="JUAN", middle="SANTOS", doc="P1234567A", 
     val = _font(SANS_CANDIDATES, 36)
     hdr = _font(SANS_CANDIDATES, 34)
     mono = _font(MONO_CANDIDATES, 44)
-    d.text((60, 40), "REPUBLIKA NG PILIPINAS / REPUBLIC OF THE PHILIPPINES", font=hdr, fill=(20, 30, 90))
+    esp = country == "ESP"
+    d.text((60, 40), "REINO DE ESPAÑA / KINGDOM OF SPAIN" if esp else
+           "REPUBLIKA NG PILIPINAS / REPUBLIC OF THE PHILIPPINES", font=hdr, fill=(20, 30, 90))
     d.text((60, 90), "PASAPORTE / PASSPORT  (SYNTHETIC TEST SPECIMEN)", font=lab, fill=(120, 30, 30))
     d.rectangle((60, 150, 440, 640), outline=(120, 120, 120), width=3, fill=(210, 210, 215))
     d.text((170, 380), "PHOTO", font=hdr, fill=(150, 150, 150))
     x, y = 500, 150
-    row = [("Uri/Type", "P"), ("Kodigo/Code", "PHL"), ("Pasaporte Blg./Passport No.", doc)]
+    row = ([("Tipo/Type", "P"), ("Código/Code", "ESP"), ("Pasaporte N°/Passport No.", doc)] if esp else
+           [("Uri/Type", "P"), ("Kodigo/Code", "PHL"), ("Pasaporte Blg./Passport No.", doc)])
     cx = x
     for l, v in row:
         d.text((cx, y), l, font=lab, fill=(60, 60, 60))
         d.text((cx, y + 28), v, font=val, fill=(0, 0, 0))
-        cx += 280 if l != "Kodigo/Code" else 220
+        cx += 280 if l not in ("Kodigo/Code", "Código/Code") else 220
     y += 95
     months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
     dob_h = f"{dob[4:6]} {months[int(dob[2:4]) - 1]} {1900 + int(dob[0:2]) if int(dob[0:2]) > 30 else 2000 + int(dob[0:2])}"
     fields = [
+        ("Apellidos/Surname", surname),
+        ("Nombre/Given names", given),
+        ("Nacionalidad/Nationality", "ESPAÑOLA"),
+        ("Fecha de nacimiento/Date of birth", dob_h),
+        ("Sexo/Sex", sex),
+    ] if esp else [
         ("Apelyido/Surname", surname),
         ("Mga Pangalan/Given names", given),
         ("Panggitnang Apelyido/Middle name", middle),
@@ -82,7 +92,7 @@ def render(surname="DELA CRUZ", given="JUAN", middle="SANTOS", doc="P1234567A", 
         d.text((x, y), l, font=lab, fill=(60, 60, 60))
         d.text((x, y + 28), v, font=val, fill=(0, 0, 0))
         y += 80
-    l1, l2 = td3(surname, given, doc, "PHL", dob, sex, exp)
+    l1, l2 = td3(surname, given, doc, country, dob, sex, exp, issuer=country)
     d.text((60, 900), l1, font=mono, fill=(0, 0, 0))
     d.text((60, 970), l2, font=mono, fill=(0, 0, 0))
     if rotate:
@@ -100,8 +110,13 @@ def main():
     ap.add_argument("--middle", default="SANTOS")
     ap.add_argument("--rotate", type=float, default=0.0)
     ap.add_argument("--noise", type=float, default=0.0)
+    ap.add_argument("--country", default="PHL", choices=["PHL", "ESP"],
+                    help="ESP: Spanish-style page, no middle-name field (use --middle '' for an empty PH one)")
     a = ap.parse_args()
-    img, (l1, l2) = render(a.surname, a.given, a.middle, rotate=a.rotate, noise=a.noise)
+    if a.country == "ESP" and a.surname == "DELA CRUZ":
+        a.surname, a.given = "GARCIA LOPEZ", "MARIA ELENA"
+    img, (l1, l2) = render(a.surname, a.given, a.middle, rotate=a.rotate, noise=a.noise, country=a.country,
+                           doc="PAA123456" if a.country == "ESP" else "P1234567A")
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     img.save(a.out, quality=92)
     print(a.out)
