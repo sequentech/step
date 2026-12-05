@@ -691,6 +691,31 @@ services:
       - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/ocr/sequent_video.json:/app/config/sequent_video.json:ro,z
       - ${LOCAL_WORKSPACE_FOLDER:-..}/.devcontainer/scanovate/ocr/locales/tl.json:/app/config/locales/default/tl.json:ro,z
 
+  # viz-ocr (packages/viz-ocr-service): reads the passport's printed middle
+  # name for Keycloak, which calls it at http://viz-ocr:5080 after liveness
+  # and face match (VIZ_OCR_URL). Stateless and CPU only, non-root and
+  # read-only, as in the server (beyond airgap/kubernetes/viz-ocr). With the
+  # Scanovate services, whose OCR image it reads; without it Keycloak keeps
+  # today's flow (tier C).
+  viz-ocr:
+    profiles: ["scanovate"]
+    image: sequentech.local/viz-ocr
+    container_name: ${DEVCONTAINER_NAME_PREFIX:-}viz-ocr
+    build:
+      context: ../packages/viz-ocr-service
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpus: 2
+    mem_limit: 1g
+    # No healthcheck: the image may have no shell or curl, and nothing waits
+    # on it. The server probes its GET /healthz.
+
   harvest-edge:
     profiles: ["full", "base"]
     image: nginx:latest
