@@ -143,10 +143,28 @@ fn main() -> anyhow::Result<()> {
     let mut tally: BTreeMap<String, usize> = BTreeMap::new();
     let mut times: BTreeMap<String, Vec<u64>> = BTreeMap::new();
     let mut wrong = 0;
-    for (name, jpg) in frames(&src) {
-        if let Some(o) = &out {
-            std::fs::write(format!("{o}/{name}.jpg"), &jpg)?;
+    // Frames from `out_dir` when it already holds them (same frames for the Python side),
+    // else generated (and written there when given).
+    let mut set: Vec<(String, Vec<u8>)> = Vec::new();
+    if let Some(o) = &out {
+        let mut names: Vec<_> = std::fs::read_dir(o)?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jpg")).collect();
+        names.sort();
+        for p in names {
+            set.push((p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), std::fs::read(&p)?));
         }
+    }
+    if set.is_empty() {
+        set = frames(&src);
+        if let Some(o) = &out {
+            for (name, jpg) in &set {
+                std::fs::write(format!("{o}/{name}.jpg"), jpg)?;
+            }
+        }
+    }
+    if std::env::var("REALFRAMES_GEN_ONLY").is_ok() {
+        return Ok(());
+    }
+    for (name, jpg) in set {
         let r = viz_ocr::pipeline::run(&req, &jpg);
         let mid = r
             .fields
