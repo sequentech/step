@@ -433,10 +433,10 @@ fn an_existing_project_keeps_its_zone_whatever_the_signed_package_names() {
 fn a_workbook_only_package_still_names_its_signed_primary_zone() {
     // An event without a scheduled-events member still names its primary
     // zone, read from the signed event document.
-    let zip = event_zip_in(None, manila_event());
-    assert!(matches!(read_zip_schedule(&zip), Err(PackageScheduleError::Absent(_))));
+    let event_archive = event_zip_in(None, manila_event());
+    assert!(matches!(read_zip_schedule(&event_archive), Err(PackageScheduleError::Absent(_))));
     assert_eq!(
-        event_primary_timezone(&zip).unwrap().as_deref(),
+        event_primary_timezone(&event_archive).unwrap().as_deref(),
         Some("Asia/Manila")
     );
     assert_eq!(
