@@ -36,7 +36,7 @@ CERTS = DATA / "certs"
 STATIC = HERE / "static"
 CONFIG = HERE / "config.yaml"
 
-STATE = {"host_ip": "127.0.0.1", "https_port": 8443, "http_port": 8080}
+STATE = {"host_ip": "127.0.0.1", "targets": [], "https_port": 8443, "http_port": 8080}
 
 
 # ------------------------------------------------------------------ network / certs
@@ -51,7 +51,31 @@ def detect_lan_ip() -> str:
         s.close()
 
 
-def ensure_cert(ip: str) -> tuple[Path, Path]:
+def interface_ips() -> list[tuple[str, str]]:
+    """Every non-loopback, non-link-local IPv4 as (interface, ip); primary route first."""
+    out = []
+    try:
+        import psutil
+
+        for iface, addrs in psutil.net_if_addrs().items():
+            for a in addrs:
+                if a.family != socket.AF_INET:
+                    continue
+                ip = ipaddress.ip_address(a.address)
+                if ip.is_loopback or ip.is_link_local:
+                    continue
+                out.append((iface, a.address))
+    except Exception as e:  # psutil missing or failing: fall back to the default-route IP
+        print(f"interface enumeration failed: {e}", flush=True)
+    primary = detect_lan_ip()
+    if primary != "127.0.0.1" and primary not in [ip for _, ip in out]:
+        out.append(("default", primary))
+    out.sort(key=lambda t: (t[1] != primary, t[0], t[1]))
+    return out
+
+
+def ensure_cert(ips: list[str]) -> tuple[Path, Path]:
+    """Self-signed cert with localhost + every given IP as SANs; regenerated when the IP set changes."""
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -59,13 +83,14 @@ def ensure_cert(ip: str) -> tuple[Path, Path]:
 
     CERTS.mkdir(parents=True, exist_ok=True)
     cert_p, key_p, ip_p = CERTS / "cert.pem", CERTS / "key.pem", CERTS / "ips.txt"
-    if cert_p.exists() and key_p.exists() and ip_p.exists() and ip_p.read_text().strip() == ip:
+    ips = sorted({i for i in ips if i and i != "127.0.0.1"})
+    want = ",".join(ips)
+    if cert_p.exists() and key_p.exists() and ip_p.exists() and ip_p.read_text().strip() == want:
         return cert_p, key_p
     key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"ocr-debug {ip}")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"ocr-debug {ips[0] if ips else 'localhost'}")])
     sans = [x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
-    if ip != "127.0.0.1":
-        sans.append(x509.IPAddress(ipaddress.ip_address(ip)))
+    sans += [x509.IPAddress(ipaddress.ip_address(i)) for i in ips]
     now = dt.datetime.now(dt.timezone.utc)
     cert = (
         x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
@@ -78,7 +103,8 @@ def ensure_cert(ip: str) -> tuple[Path, Path]:
     key_p.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                         serialization.NoEncryption()))
     cert_p.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    ip_p.write_text(ip)
+    ip_p.write_text(want)
+    print(f"generated self-signed cert for localhost, 127.0.0.1, {want}", flush=True)
     return cert_p, key_p
 
 
@@ -240,7 +266,11 @@ def info():
     ip, hp, sp = STATE["host_ip"], STATE["http_port"], STATE["https_port"]
     url = f"https://{ip}:{sp}/capture"
     qr = segno.make(url, error="m").svg_inline(scale=10, border=2)
-    return {"capture_url": url, "http_capture_url": f"http://{ip}:{hp}/capture", "home_https": f"https://{ip}:{sp}/",
+    targets = [{"iface": iface, "ip": tip, "capture_url": f"https://{tip}:{sp}/capture",
+                "http_capture_url": f"http://{tip}:{hp}/capture",
+                "qr_svg": segno.make(f"https://{tip}:{sp}/capture", error="m").svg_inline(scale=10, border=2)}
+               for iface, tip in STATE["targets"]]
+    return {"targets": targets, "capture_url": url, "http_capture_url": f"http://{ip}:{hp}/capture", "home_https": f"https://{ip}:{sp}/",
             "home_http": f"http://{ip}:{hp}/", "qr_svg": qr, "pipelines": available_pipelines(),
             "config_error": load_config().get("_config_error")}
 
@@ -297,7 +327,7 @@ async def api_capture(request: Request, file: UploadFile = File(...), meta: str 
 
 # ------------------------------------------------------------------ main
 async def serve(args):
-    cert, key = ensure_cert(STATE["host_ip"])
+    cert, key = ensure_cert([STATE["host_ip"]] + [ip for _, ip in STATE["all_ips"]])
     servers = [
         uvicorn.Server(uvicorn.Config(app, host=args.bind, port=args.https_port, ssl_certfile=str(cert),
                                       ssl_keyfile=str(key), log_level="info")),
@@ -309,16 +339,25 @@ async def serve(args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--host-ip", help="LAN IP put in the QR code and cert (default: auto-detect)")
+    ap.add_argument("--host-ip", help="show a single QR for this IP (default: one QR per interface IPv4)")
     ap.add_argument("--bind", default="0.0.0.0")
     ap.add_argument("--https-port", type=int, default=8443)
     ap.add_argument("--http-port", type=int, default=8080, help="0 disables plain HTTP")
     args = ap.parse_args()
-    STATE.update(host_ip=args.host_ip or detect_lan_ip(), https_port=args.https_port, http_port=args.http_port)
+    all_ips = interface_ips()
+    if args.host_ip:
+        targets = [("--host-ip", args.host_ip)]
+    else:
+        # QR per interface, minus container/VPN-tunnel bridges (still in the cert SANs)
+        virt = ("docker", "br-", "veth", "virbr", "cni", "flannel", "vmnet", "utun", "awdl", "llw", "lo")
+        targets = [t for t in all_ips if not t[0].startswith(virt)] or all_ips or [("localhost", "127.0.0.1")]
+    STATE.update(host_ip=targets[0][1], targets=targets, all_ips=all_ips, https_port=args.https_port,
+                 http_port=args.http_port)
     CAPTURES.mkdir(parents=True, exist_ok=True)
     ip = STATE["host_ip"]
     print(f"\n  OCR debug tool\n  Laptop:  http://localhost:{args.http_port}/   or  https://localhost:{args.https_port}/"
-          f"\n  Phones:  https://{ip}:{args.https_port}/capture  (scan the QR on the home page)\n"
+          + "".join(f"\n  Phones:  https://{tip}:{args.https_port}/capture  ({iface})" for iface, tip in targets)
+          + "\n  (scan a QR on the home page)\n"
           f"  viz_ocr: {available_pipelines()}\n", flush=True)
     pipeline_mvp._engine()  # warm the OCR models
     asyncio.run(serve(args))

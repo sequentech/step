@@ -4,16 +4,61 @@
 # Creates a local venv (once) and starts the OCR debug server.
 # Works on macOS (Apple Silicon) and Linux. Extra args go to app.py,
 # e.g. ./run.sh --host-ip 192.168.1.23
+# Python 3.10-3.12 recommended (PYTHON=/path/to/python3.12 ./run.sh to choose).
 set -euo pipefail
 cd "$(dirname "$0")"
-PY="${PYTHON:-python3}"
+
+pyver() { "$1" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null; }
+supported() { case "$1" in 3.10|3.11|3.12) return 0 ;; *) return 1 ;; esac; }
+newer() { "$1" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 13) else 1)' 2>/dev/null; }
+
+pick_python() {
+  local c v fallback=""
+  local cands=()
+  if [ -n "${PYTHON:-}" ]; then cands+=("$PYTHON"); fi
+  for n in python3.12 python3.11 python3.10; do
+    cands+=("$n" "/opt/homebrew/bin/$n" "/usr/local/bin/$n")
+  done
+  cands+=(python3 /opt/homebrew/bin/python3 /usr/local/bin/python3)
+  for c in "${cands[@]}"; do
+    command -v "$c" >/dev/null 2>&1 || continue
+    v=$(pyver "$c") || continue
+    if supported "$v"; then echo "$c"; return 0; fi
+    if [ -n "${PYTHON:-}" ] && [ "$c" = "$PYTHON" ]; then
+      echo "WARNING: PYTHON=$PYTHON is Python $v (3.10-3.12 recommended); trying it anyway" >&2
+      echo "$c"; return 0
+    fi
+    if [ -z "$fallback" ] && newer "$c"; then fallback="$c"; fi
+  done
+  if [ -n "$fallback" ]; then
+    echo "WARNING: no Python 3.10-3.12 found; using $fallback ($(pyver "$fallback")) with the rapidocr+onnxruntime fallback." >&2
+    echo "         If the install fails: brew install python@3.12  (or PYTHON=/opt/homebrew/bin/python3.12 ./run.sh)" >&2
+    echo "$fallback"; return 0
+  fi
+  echo "ERROR: need Python 3.10-3.12. Install one: brew install python@3.12" >&2
+  echo "       then rerun, or point at it: PYTHON=/opt/homebrew/bin/python3.12 ./run.sh" >&2
+  return 1
+}
+
+PY=$(pick_python)
+WANT=$(pyver "$PY")
+if [ -x .venv/bin/python ] && [ "$(pyver .venv/bin/python)" != "$WANT" ]; then
+  echo "Recreating .venv for Python $WANT (was $(pyver .venv/bin/python || echo broken))"
+  rm -rf .venv
+fi
 if [ ! -x .venv/bin/python ]; then
+  echo "Creating .venv with $PY (Python $WANT)"
+  rm -rf .venv
   "$PY" -m venv .venv
   .venv/bin/python -m pip install --upgrade pip >/dev/null
 fi
 if [ ! -f .venv/.req-stamp ] || [ requirements.txt -nt .venv/.req-stamp ]; then
-  .venv/bin/python -m pip install -r requirements.txt
-  # rapidocr pulls in opencv-python (GUI build, needs libGL on Linux); keep only headless.
+  if ! .venv/bin/python -m pip install -r requirements.txt; then
+    echo "ERROR: dependency install failed on Python $WANT. Use Python 3.10-3.12:" >&2
+    echo "       brew install python@3.12 && rm -rf .venv && PYTHON=/opt/homebrew/bin/python3.12 ./run.sh" >&2
+    exit 1
+  fi
+  # rapidocr-onnxruntime pulls in opencv-python (GUI build, needs libGL on Linux); keep only headless.
   if .venv/bin/python -m pip show opencv-python >/dev/null 2>&1; then
     .venv/bin/python -m pip uninstall -y opencv-python opencv-python-headless
     .venv/bin/python -m pip install --no-deps opencv-python-headless

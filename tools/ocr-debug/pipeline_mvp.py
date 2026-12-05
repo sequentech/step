@@ -18,11 +18,29 @@ _ENGINE = None
 
 
 def _engine():
+    """RapidOCR callable returning [(box, text, score)]. Python <=3.12: rapidocr-onnxruntime;
+    3.13+: rapidocr (v3, models also bundled in the wheel) + onnxruntime."""
     global _ENGINE
     if _ENGINE is None:
-        from rapidocr_onnxruntime import RapidOCR
+        try:
+            from rapidocr_onnxruntime import RapidOCR
 
-        _ENGINE = RapidOCR()
+            eng = RapidOCR()
+
+            def call(img, use_cls=True, text_score=0.5):
+                res, _ = eng(img, use_cls=use_cls, text_score=text_score)
+                return res or []
+        except ImportError:
+            from rapidocr import RapidOCR
+
+            eng = RapidOCR()
+
+            def call(img, use_cls=True, text_score=0.5):
+                out = eng(img, use_cls=use_cls, text_score=text_score)
+                if out.boxes is None:
+                    return []
+                return [(b.tolist(), t, float(sc)) for b, t, sc in zip(out.boxes, out.txts, out.scores)]
+        _ENGINE = call
     return _ENGINE
 
 
@@ -267,10 +285,10 @@ def run(image_bytes: bytes, config: dict) -> dict:
     min_conf = float(cfg.get("min_conf", 0.3))
 
     def ocr(im):
-        res, _el = _engine()(im, use_cls=bool(ocr_opts.get("use_cls", True)),
-                             text_score=float(ocr_opts.get("text_score", 0.5)))
+        res = _engine()(im, use_cls=bool(ocr_opts.get("use_cls", True)),
+                        text_score=float(ocr_opts.get("text_score", 0.5)))
         out = []
-        for box, text, conf in res or []:
+        for box, text, conf in res:
             conf = float(conf)
             if conf >= min_conf:
                 out.append({"text": text, "conf": round(conf, 3),

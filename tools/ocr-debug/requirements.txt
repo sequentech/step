@@ -7,6 +7,11 @@ segno>=1.6
 opencv-python-headless>=4.8
 numpy>=1.24
 pillow>=10.0
-rapidocr-onnxruntime>=1.3
+# Python 3.10-3.12 (recommended): rapidocr-onnxruntime has no wheels for 3.13+.
+rapidocr-onnxruntime>=1.3; python_version < "3.13"
+# Python 3.13+: rapidocr v3 (models bundled) + onnxruntime.
+rapidocr>=3.0; python_version >= "3.13"
+onnxruntime>=1.20; python_version >= "3.13"
 cryptography>=42
 pyyaml>=6.0
+psutil>=5.9
