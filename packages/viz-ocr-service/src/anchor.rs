@@ -512,7 +512,14 @@ impl Anchor<'_> {
         d.surname = sur.cloned();
         d.given = giv.cloned();
 
-        match is_phl(mrz) {
+        // A non-PHL code is only trusted when the check digits pass: on a soft real frame a
+        // misread line 1 (P<PH1, P<RHL...) must not turn a PH passport into not-applicable.
+        // The PHL label rules still need the printed label, and tier A still needs checks.
+        let phl = match is_phl(mrz) {
+            Some(false) if !mrz.checks.all() => None,
+            x => x,
+        };
+        match phl {
             Some(false) => {
                 d.source = Source::NotApplicable;
                 d.why = "not_applicable";
@@ -698,6 +705,15 @@ mod tests {
         );
         assert_eq!(d.source, Source::NotApplicable);
         assert_eq!(d.present, None);
+    }
+
+    #[test]
+    fn non_phl_with_failed_checks_is_not_trusted() {
+        let p = AnchorParams::default();
+        let mut m = mrz("DELA CRUZ", "JUAN", "ESP");
+        m.checks.composite = false;
+        let d = anchor(&p).run(&page(0.0, true, Some("SANTOS")), &m, &none);
+        assert_ne!(d.source, Source::NotApplicable);
     }
 
     #[test]
