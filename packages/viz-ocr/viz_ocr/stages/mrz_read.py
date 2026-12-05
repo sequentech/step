@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+from rapidfuzz import fuzz
 
 from .. import mrz as mrzlib
 from .. import ocr_engine
+from ..text import fold, norm_name
 from .base import Stage, StageError
 
 
@@ -117,6 +119,17 @@ def _read_by_cells(img, rows, line_texts, filler_ncc):
     return out
 
 
+def _printed_agreement(l1: str, texts: list[str]) -> float:
+    """How well the line-1 names match some printed VIZ line (0..200, higher is better)."""
+    p = mrzlib.parse_td3(l1, "")
+    folded = [fold(norm_name(t)) for t in texts]
+    score = 0.0
+    for name in (p["surname"], p["given_names"]):
+        if name and folded:
+            score += max(fuzz.ratio(name, t) for t in folded)
+    return score
+
+
 def _n_ok(parsed):
     return sum(parsed["check_digits_ok"].values())
 
@@ -186,8 +199,11 @@ class MrzRead(Stage):
             ctx.reasons.append("mrz_read: could not read two MRZ lines")
             return notes
         # Check digits only validate line 2; pick line 1 separately, by filler plausibility.
-        m1, l1 = min(line1s, key=lambda c: mrzlib.line1_noise(c[1]))
-        if mrzlib.line1_noise(l1) < mrzlib.line1_noise(best["raw_lines"][0]):
+        # Ties on noise are broken by agreement of the names with the printed (VIZ) text.
+        texts = [ln["text"] for ln in ctx.get("lines", [])]
+        key = lambda l1: (mrzlib.line1_noise(l1), -_printed_agreement(l1, texts))  # noqa: E731
+        m1, l1 = min(line1s, key=lambda c: key(c[1]))
+        if key(l1) < key(best["raw_lines"][0]):
             method = best["method"]
             best = mrzlib.parse_td3(l1, best["raw_lines"][1])
             best["method"] = f"{method}, line 1 {m1}"

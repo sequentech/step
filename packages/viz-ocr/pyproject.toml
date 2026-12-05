@@ -35,3 +35,5 @@ viz_ocr = ["pipeline.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# import viz_ocr from the source tree without installing (also when run from tools/ocr-debug)
+pythonpath = ["."]

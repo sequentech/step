@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 #
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Accuracy over the synthetic variant suite: python -m viz_ocr.bench [N]."""
+"""Accuracy over the synthetic variant suite: python -m viz_ocr.bench [N] [--hard|--device]."""
 
 from __future__ import annotations
 
@@ -59,5 +59,6 @@ def bench(n: int = 30, seed: int = 1, verbose: bool = True, kinds=None) -> dict:
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     hard = "--hard" in sys.argv
-    bench(int(args[0]) if args else (20 if hard else 30),
-          kinds=synth.HARD_KINDS if hard else None)
+    device = "--device" in sys.argv
+    kinds = synth.HARD_KINDS if hard else synth.DEVICE_KINDS if device else None
+    bench(int(args[0]) if args else (20 if hard or device else 30), kinds=kinds)

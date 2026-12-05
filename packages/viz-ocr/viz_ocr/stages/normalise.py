@@ -14,11 +14,23 @@ def _date(yymmdd: str) -> str:
     return f"{1900 + yy if yy > 40 else 2000 + yy}-{yymmdd[2:4]}-{yymmdd[4:]}"
 
 
+# The composite check digit does not cover MRZ line 1 (the names): full confidence only when
+# the MRZ names also agree with the printed VIZ names (calibration distance 0).
+NAME_CONF_UNCONFIRMED = 0.85
+
+
+def _name_conf(ok: dict, cal: dict) -> float:
+    if not ok.get("composite"):
+        return 0.5
+    d = (cal.get("surname_distance"), cal.get("given_names_distance"))
+    return 1.0 if d == (0, 0) else NAME_CONF_UNCONFIRMED
+
+
 class Normalise(Stage):
     def run(self, ctx):
         mrz = ctx.get("mrz") or {}
         ok = mrz.get("check_digits_ok", {})
-        name_conf = 1.0 if ok.get("composite") else 0.5
+        name_conf = _name_conf(ok, ctx.get("calibration") or {})
         f = lambda v, c, s, **kw: {"value": v, "conf": round(float(c), 4), "source": s, **kw}  # noqa
         fields = {
             "surname": f(norm_name(mrz.get("surname", "")), name_conf if mrz.get("surname") else 0, "mrz"),
