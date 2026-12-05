@@ -94,7 +94,19 @@ def is_phl(mrz: dict) -> bool | None:
         return True
     # one OCR slip in the issuing state and at most one in the nationality (e.g. PHI / 9HL):
     # no other ISO 3166 code is that close to PHL in both fields
-    return bool(Levenshtein.distance(st, "PHL") <= 1 and Levenshtein.distance(nat, "PHL") <= 1)
+    if Levenshtein.distance(st, "PHL") <= 1 and Levenshtein.distance(nat, "PHL") <= 1:
+        return True
+    # Never call a passport non-PH on an unverified read: with every check digit failing the
+    # codes are as unreliable as the rest (soft hi-res frames now yield such reads instead of
+    # none), so apply the PH rules as when the MRZ is not read.
+    ok = mrz.get("check_digits_ok")
+    if isinstance(ok, dict) and ok and not any(ok.values()):
+        return None
+    # Line 2 says PHL but line 1 is misaligned (a dropped/merged leading character leaves
+    # '<' or digits where the issuing state belongs): trust line 2.
+    if nat == "PHL" and not re.fullmatch(r"[A-Z]{3}", (mrz.get("issuing_state") or "")):
+        return True
+    return False
 
 
 class Anchor(Stage):
