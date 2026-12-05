@@ -88,26 +88,28 @@ interface ElectionSearchParams {
 }
 /**
  * Answers an election search as Hasura would, from the filter alone: the
- * scope must be the story's tenant and event, without a ceremony, and the
- * typed text must come as `electionSearchFilter`'s `_or` raw query. Anything
- * else is an unexpected read, and matches nothing.
+ * scope must be the story's tenant and an event, without a ceremony. The
+ * picker lists its first page on open, without text (#4871); typed text must
+ * come as `electionSearchFilter`'s `_or` raw query. Anything else is an
+ * unexpected read, and matches nothing.
  */
 function searchElections({filter}: ElectionSearchParams): Sequent_Backend_Election[] {
     const search = filter?._or
     const scoped =
         filter?.tenant_id === TENANT_ID &&
-        filter?.election_event_id === EVENT_ID &&
+        typeof filter?.election_event_id === "string" &&
         filter?.keys_ceremony_id?.format === "hasura-raw-query" &&
         filter?.keys_ceremony_id?.value?._is_null === true
+    const firstPage = search === undefined
     const typed =
         search?.format === "hasura-raw-query" &&
         Array.isArray(search.value) &&
-        (search.text ?? "").trim().length >= 3
-    if (!scoped || !typed) {
+        (search.text ?? "").trim().length > 0
+    if (!scoped || !(firstPage || typed)) {
         unexpectedReads.push(`sequent_backend_election search ${JSON.stringify(filter)}`)
         return []
     }
-    const text = (search.text ?? "").trim().toLowerCase()
+    const text = (search?.text ?? "").trim().toLowerCase()
     // As `electionSearchQuery`'s `_or`: `external_id` ILIKE, or `presentation`
     // cast to a string ILIKE (where the translated alias and name live).
     return ELECTIONS.filter(
@@ -405,20 +407,16 @@ async function expectTrustees(canvasElement: HTMLElement, names: string[]) {
 }
 /**
  * Types into the election autocomplete as a user does and picks the search
- * result: nothing is searched under three characters, and the results are
- * the scoped matches only.
+ * result. The picker lists its first page on open and searches what is typed
+ * (#4871); every read is scoped to the event's elections without a ceremony,
+ * and the results are the scoped matches only.
  */
 async function chooseElection(canvasElement: HTMLElement) {
     const canvas = within(canvasElement)
     const combobox = canvas.getByRole("combobox")
     const listReads = () =>
         electionRead.mock.calls.filter(([params]) => params && "filter" in params)
-    await userEvent.type(combobox, "Ge")
-    await delay(300)
-    expect(listReads()).toEqual([])
-
-    await userEvent.type(combobox, "neral")
-    const option = await within(document.body).findByRole("option", {name: "General Election"})
+    await userEvent.type(combobox, "General")
     await waitFor(() =>
         expect(listReads().map(([params]) => params.filter._or?.text)).toContain("General")
     )
@@ -428,20 +426,24 @@ async function chooseElection(canvasElement: HTMLElement) {
                 tenant_id: TENANT_ID,
                 election_event_id: EVENT_ID,
                 keys_ceremony_id: {format: "hasura-raw-query", value: {_is_null: true}},
-                _or: expect.objectContaining({format: "hasura-raw-query"}),
             })
         )
-        expect(params.filter._or.text.trim().length).toBeGreaterThanOrEqual(3)
+        if (params.filter._or) {
+            expect(params.filter._or).toEqual(expect.objectContaining({format: "hasura-raw-query"}))
+        }
     }
     const body = within(document.body)
-    for (const name of [
-        "General Election of another event",
-        "General Election of another tenant",
-        "General Election with a ceremony",
-        "Regional Election",
-    ]) {
-        expect(body.queryByRole("option", {name})).not.toBeInTheDocument()
-    }
+    await waitFor(() => {
+        for (const name of [
+            "General Election of another event",
+            "General Election of another tenant",
+            "General Election with a ceremony",
+            "Regional Election",
+        ]) {
+            expect(body.queryByRole("option", {name})).not.toBeInTheDocument()
+        }
+    })
+    const option = await body.findByRole("option", {name: "General Election"})
     await userEvent.click(option)
     await waitFor(() => expect(combobox).toHaveValue("General Election"))
 }
@@ -795,7 +797,10 @@ export const HiddenPickerUnrestrictedDefaults: Story = {
                 headers: {"x-hasura-role": "admin-ceremony"},
             },
         ])
-        expect(electionRead).not.toHaveBeenCalled()
+        // The picker lists its first page (#4871); no election is searched or read.
+        expect(
+            electionRead.mock.calls.filter(([params]) => !params?.filter || params.filter._or)
+        ).toEqual([])
         expect(boundary.unexpected).toEqual([])
         expect(unexpectedReads).toEqual([])
     },
