@@ -158,10 +158,23 @@ pub(crate) fn voter_restriction_is_blank(value: &Value) -> bool {
 pub(crate) fn voter_election_keys(
     value: &Value,
 ) -> Result<Vec<&str>, &'static str> {
-    const INVALID: &str = "an explicit voter restriction needs nonempty election identifiers; null, empty lists and malformed members are not blank restrictions";
     if voter_restriction_is_blank(value) {
         return Ok(Vec::new());
     }
+    explicit_voter_election_keys(value)
+}
+
+/// The strict half of [`voter_election_keys`]: every member must be a
+/// nonempty identifier. Census text uses it directly, because there a cell of
+/// only separators (`||`) is malformed rather than blank.
+#[cfg(any(
+    feature = "election_config_templates",
+    all(feature = "election_config_xlsx", feature = "election_config_archive")
+))]
+fn explicit_voter_election_keys(
+    value: &Value,
+) -> Result<Vec<&str>, &'static str> {
+    const INVALID: &str = "an explicit voter restriction needs nonempty election identifiers; null, empty lists and malformed members are not blank restrictions";
     let items = match value {
         Value::String(_) => std::slice::from_ref(value),
         Value::Array(items) if !items.is_empty() => items.as_slice(),
@@ -198,10 +211,8 @@ pub(crate) fn voter_restriction_text(
             .map(super::paths::coerce_scalar)
             .collect(),
     );
-    Ok(
-        voter_election_keys(&members)?
-            .join(super::paths::MULTI_VALUE_SEPARATOR),
-    )
+    Ok(explicit_voter_election_keys(&members)?
+        .join(super::paths::MULTI_VALUE_SEPARATOR))
 }
 
 /// `"Admin Users"` -> `"adminusers"`.
@@ -831,6 +842,20 @@ mod tests {
             Ok(vec!["e1", "e2"])
         );
         assert_eq!(voter_election_keys(&json!("e1")), Ok(vec!["e1"]));
+    }
+
+    /// Census text: a blank cell is no restriction, but a cell of only
+    /// separators is malformed, not blank.
+    #[cfg(feature = "election_config_templates")]
+    #[test]
+    fn census_restriction_text_blank_is_none_but_separators_are_refused() {
+        for blank in ["", "   ", "\t"] {
+            assert_eq!(voter_restriction_text(blank), Ok(String::new()));
+        }
+        for malformed in ["||", "|", "e1|", "null", "[]"] {
+            assert!(voter_restriction_text(malformed).is_err(), "{malformed}");
+        }
+        assert_eq!(voter_restriction_text("e1|e2"), Ok("e1||e2".to_string()));
     }
 
     fn text(value: &str) -> Cell {
