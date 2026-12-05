@@ -3,7 +3,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React, {useContext, useState} from "react"
-import {Alert, Box, Button, Drawer} from "@mui/material"
+import {
+    Alert,
+    AlertTitle,
+    Box,
+    Button,
+    Dialog,
+    DialogActions,
+    DialogContent,
+    DialogContentText,
+    DialogTitle,
+    Drawer,
+    FormControlLabel,
+    Link,
+    Radio,
+    RadioGroup,
+    Typography,
+} from "@mui/material"
+import LockIcon from "@mui/icons-material/Lock"
 import {useGetList, useNotify, useRefresh} from "react-admin"
 import {useMutation} from "@apollo/client"
 import {MANAGE_ELECTION_DATES} from "@/queries/ManageElectionDates"
@@ -48,6 +65,8 @@ export const LockdownBanner: React.FC<{event: Sequent_Backend_Election_Event}> =
     const {t} = useTranslation()
     const auth = useContext(AuthContext)
     const [editingEnd, setEditingEnd] = useState(false)
+    const [choosingEnd, setChoosingEnd] = useState(false)
+    const [endChoice, setEndChoice] = useState<"now" | "scheduled">("now")
     const notify = useNotify()
     const refresh = useRefresh()
     const [manageDates, {loading: cancelling}] = useMutation<
@@ -119,18 +138,19 @@ export const LockdownBanner: React.FC<{event: Sequent_Backend_Election_Event}> =
         auth.isAuthorized(true, event.tenant_id, IPermissions.SCHEDULED_EVENT_WRITE)
     const canScheduleEnd = canManageEnd && !ambiguous
 
-    const cancelEnd = async () => {
+    const runEnd = async (scheduledDate: string | null, success?: string) => {
         try {
             const {data} = await manageDates({
                 variables: {
                     electionEventId: event.id,
                     electionId: null,
                     eventProcessor: EventProcessors.END_LOCKDOWN_PERIOD,
-                    scheduledDate: null,
+                    scheduledDate,
                 },
             })
             const error = data?.manage_election_dates?.error_msg
             if (error) notify(error, {type: "error"})
+            else if (success) notify(success, {type: "info"})
             refresh()
         } catch (error) {
             notify(getGraphQLActionErrorReason(error) ?? t("eventsScreen.messages.editError"), {
@@ -138,38 +158,95 @@ export const LockdownBanner: React.FC<{event: Sequent_Backend_Election_Event}> =
             })
         }
     }
+    const cancelEnd = () => runEnd(null)
+    const confirmEnd = () => {
+        setChoosingEnd(false)
+        if (endChoice === "now") {
+            // Same call the former "End lockdown now" button made: an end at this instant.
+            void runEnd(new Date().toISOString(), t(`${prefix}.now.endScheduled`))
+        } else {
+            setEditingEnd(true)
+        }
+    }
 
     return (
         <Alert
             severity="warning"
-            icon={false}
+            icon={<LockIcon fontSize="inherit" />}
             role="status"
             aria-label={t(`${prefix}.policyLabel`)}
             sx={{mx: 2, mb: 2, border: "1px solid", borderColor: "warning.light"}}
         >
-            <Box component="strong">
-                {started ? t(`${prefix}.since`, {date: format(started)}) : t(`${prefix}.banner`)}
-            </Box>
+            <AlertTitle>
+                {started ? t(`${prefix}.title`, {date: format(started)}) : t(`${prefix}.titleUnknown`)}
+            </AlertTitle>
+            <Typography variant="body2">{t(`${prefix}.lockedList`)}</Typography>
+            <Typography variant="body2">{t(`${prefix}.hiddenList`)}</Typography>
+            <Typography variant="body2">{t(`${prefix}.stillWorks`)}</Typography>
             {canReadSchedule && scheduleLoaded && (
-                <>
-                    {" "}
+                <Typography variant="body2" sx={{mt: 1, fontWeight: "bold"}}>
                     {ambiguous
                         ? t(`${prefix}.ambiguousEnd`)
                         : end
-                          ? t(`${prefix}.scheduledEnd`, {date: format(end)})
-                          : t(`${prefix}.noScheduledEnd`)}
-                </>
+                          ? t(`${prefix}.endsAt`, {date: format(end)})
+                          : t(`${prefix}.noEnd`)}
+                </Typography>
             )}
-            {canScheduleEnd && (
-                <Button size="small" disabled={cancelling} onClick={() => setEditingEnd(true)}>
-                    {t(end ? `${prefix}.replaceEnd` : `${prefix}.scheduleEnd`)}
-                </Button>
+            {canManageEnd && (
+                <Box sx={{mt: 1, display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap"}}>
+                    <Button
+                        size="small"
+                        variant="contained"
+                        disabled={cancelling}
+                        onClick={() => {
+                            setEndChoice("now")
+                            setChoosingEnd(true)
+                        }}
+                    >
+                        {t(`${prefix}.endAction`)}
+                    </Button>
+                    {(ambiguous || end) && (
+                        <Link
+                            component="button"
+                            variant="body2"
+                            disabled={cancelling}
+                            onClick={cancelEnd}
+                        >
+                            {t(ambiguous ? `${prefix}.cancelInvalidEnds` : `${prefix}.cancelEnd`)}
+                        </Link>
+                    )}
+                </Box>
             )}
-            {canManageEnd && (ambiguous || end) && (
-                <Button size="small" disabled={cancelling} onClick={cancelEnd}>
-                    {t(ambiguous ? `${prefix}.cancelInvalidEnds` : `${prefix}.cancelEnd`)}
-                </Button>
-            )}
+            <Dialog open={choosingEnd} onClose={() => setChoosingEnd(false)}>
+                <DialogTitle>{t(`${prefix}.endDialogTitle`)}</DialogTitle>
+                <DialogContent>
+                    <RadioGroup
+                        value={endChoice}
+                        onChange={(_e, value) => setEndChoice(value as "now" | "scheduled")}
+                    >
+                        <FormControlLabel
+                            value="now"
+                            control={<Radio />}
+                            label={t(`${prefix}.endNowOption`)}
+                        />
+                        <FormControlLabel
+                            value="scheduled"
+                            control={<Radio />}
+                            disabled={!canScheduleEnd}
+                            label={t(`${prefix}.endAtOption`)}
+                        />
+                    </RadioGroup>
+                    <DialogContentText sx={{mt: 1}}>{t(`${prefix}.endConfirm`)}</DialogContentText>
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => setChoosingEnd(false)}>
+                        {t("common.label.cancel")}
+                    </Button>
+                    <Button onClick={confirmEnd} variant="contained">
+                        {t(endChoice === "now" ? `${prefix}.now.endOk` : `${prefix}.endContinue`)}
+                    </Button>
+                </DialogActions>
+            </Dialog>
             {canScheduleEnd && editingEnd && (
                 <Drawer
                     anchor="right"
