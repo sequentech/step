@@ -9,6 +9,9 @@ max_side: 2000
 try_rotations: true
 # Re-import viz_ocr on every request so its edits apply without a restart.
 reload_viz_ocr: true
+# viz_ocr stage config (re-read per request). Empty = packages/viz-ocr/viz_ocr/pipeline.yaml.
+# The keys below (max_side, labels, ocr, ...) apply to the inline MVP only.
+viz_ocr_config: ""
 # Minimum OCR line confidence kept in `lines`.
 min_conf: 0.3
 # Fuzzy match threshold (0..1) for locating the MRZ surname/given names in the VIZ.
