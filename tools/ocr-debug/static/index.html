@@ -25,7 +25,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 </style>
 </head>
 <body>
-<h1 style="margin-top:0">OCR debug tool <small style="font-size:14px;font-weight:normal"><a href="/backtest">backtest</a></small></h1>
+<h1 style="margin-top:0">OCR debug tool <small style="font-size:14px;font-weight:normal"><a href="/backtest">backtest</a> · <a href="/camera-debug">camera debug</a></small></h1>
 <div class="wrap">
   <div class="card">
     <p><b>Scan with the phone</b> (use the QR for the network the phone is on):</p>
@@ -47,7 +47,7 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;
 async function info() {
   const r = await (await fetch("/api/info")).json();
   document.getElementById("qrs").innerHTML = r.targets.map(t =>
-    `<div class="qr"><div><b>${esc(t.iface)}</b> · ${esc(t.ip)}</div>${t.qr_svg}<code>${esc(t.capture_url)}</code></div>`).join("");
+    `<div class="qr"><div><b>${esc(t.iface)}</b> · ${esc(t.ip)}</div>${t.qr_svg}<code>${esc(t.capture_url)}</code><div><a href="${esc(t.camdebug_url)}">${esc(t.camdebug_url)}</a></div></div>`).join("");
   document.getElementById("httpurl").textContent = r.targets.map(t => t.http_capture_url).join("  ·  ");
   const p = r.pipelines;
   document.getElementById("pipes").innerHTML = "Pipelines: inline MVP ✓, viz_ocr " +
