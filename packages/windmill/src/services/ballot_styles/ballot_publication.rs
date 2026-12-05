@@ -1752,7 +1752,10 @@ mod tests {
         let previous = json!([keyed_style("election-1", "key-a", false, Some("c-1"))]);
         let current = json!([keyed_style("election-1", "key-b", false, Some("c-1"))]);
 
-        assert_eq!(validation_reasons(previous, current), vec![KEY_CHANGE.to_string()]);
+        assert_eq!(
+            validation_reasons(previous, current),
+            vec![KEY_CHANGE.to_string()]
+        );
     }
 
     #[test]
@@ -1760,14 +1763,18 @@ mod tests {
         let previous = json!([keyed_style("election-1", "key-a", false, Some("c-1"))]);
         let current = json!([keyed_style("election-1", "key-a", false, Some("c-2"))]);
 
-        assert_eq!(validation_reasons(previous, current), vec![KEY_CHANGE.to_string()]);
+        assert_eq!(
+            validation_reasons(previous, current),
+            vec![KEY_CHANGE.to_string()]
+        );
     }
 
     #[test]
-    fn election_not_started_may_change_its_key() {
-        // Only started elections have a previous publication to compare with.
-        let previous = json!([keyed_style("election-2", "key-a", false, None)]);
+    fn other_started_election_does_not_block_a_not_started_elections_key_change() {
+        // election-2 (Y) started; election-1 (X) has not, so only Y is checked.
+        let previous = json!([keyed_style("election-2", "key-a", false, Some("c-2"))]);
         let current = json!([
+            keyed_style("election-2", "key-a", false, Some("c-2")),
             keyed_style("election-1", "key-b", false, Some("c-1")),
         ]);
 
@@ -1797,7 +1804,10 @@ mod tests {
         let previous = json!([keyed_style("election-1", "joint-key", false, Some("c-1"))]);
         let current = json!([keyed_style("election-1", "demo-key", true, None)]);
 
-        assert_eq!(validation_reasons(previous, current), vec![KEY_CHANGE.to_string()]);
+        assert_eq!(
+            validation_reasons(previous, current),
+            vec![KEY_CHANGE.to_string()]
+        );
     }
 
     #[test]
