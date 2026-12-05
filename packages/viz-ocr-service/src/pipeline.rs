@@ -78,6 +78,8 @@ pub struct Config {
     pub min_line_conf: f32,
     /// Internal deadline (ms); the caller times out at 4 s.
     pub deadline_ms: u64,
+    /// MRZ read stage budget (ms): no new variant or run re-read starts after it.
+    pub mrz_read_budget_ms: u64,
     /// Anchor parameters.
     pub anchor: AnchorParams,
     /// Tier thresholds.
@@ -105,6 +107,7 @@ impl Default for Config {
             pad_mm: 2.0,
             reread_height_px: 72,
             min_line_conf: 0.3,
+            mrz_read_budget_ms: 1100,
             deadline_ms: std::env::var("VIZ_OCR_DEADLINE_MS")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -477,7 +480,11 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
 
     // MRZ read (line 2 by check digits; line 1 chosen later by filler noise).
     let t = Instant::now();
-    let (mut mrz, line1s) = read_mrz(eng, &geo);
+    let (mut mrz, line1s) = read_mrz(
+        eng,
+        &geo,
+        Instant::now() + std::time::Duration::from_millis(ctx.cfg.mrz_read_budget_ms),
+    );
     trace!(
         "mrz best {:?} line1s {:?} ppm {:.2} top {:.1}",
         mrz.as_ref().map(|m| (&m.raw_lines, m.checks.count())),
@@ -973,9 +980,12 @@ fn pad_white(img: &RgbImage, p: u32) -> RgbImage {
 
 /// Recognise a run of `n` non-filler MRZ cells; retry rescalings and keep the
 /// first read of length n.
-fn read_run(eng: &mut Engine, crop: &RgbImage, n: usize) -> Option<String> {
+fn read_run(eng: &mut Engine, crop: &RgbImage, n: usize, until: Instant) -> Option<String> {
     let mut first = None;
     for v in 0..4 {
+        if v > 0 && Instant::now() > until {
+            break;
+        }
         let img = match v {
             1 => scale_rgb(crop, 1.5),
             2 => scale_rgb(crop, 0.75),
@@ -1000,6 +1010,7 @@ fn read_by_cells(
     img: &RgbImage,
     geo: &MrzGeo,
     whole: &[String; 2],
+    until: Instant,
 ) -> Option<[String; 2]> {
     let (w, h) = (img.width(), img.height());
     let (f, p) = (geo.ink_first, geo.pitch);
@@ -1034,7 +1045,7 @@ fn read_by_cells(
             let (a, b) = (cx(i), cx(j));
             if b > a + 1 {
                 let crop = image::imageops::crop_imm(strip, a, 0, b - a, strip.height()).to_image();
-                let t = read_run(eng, &crop, j - i).unwrap_or_default();
+                let t = read_run(eng, &crop, j - i, until).unwrap_or_default();
                 let wl: Vec<char> = whole[r].chars().collect();
                 let tc: Vec<char> = if t.chars().count() == j - i {
                     t.chars().collect()
@@ -1054,12 +1065,16 @@ fn read_by_cells(
     Some(out)
 }
 
-fn read_mrz(eng: &mut Engine, geo: &MrzGeo) -> (Option<Mrz>, Vec<String>) {
+fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec<String>) {
     let crop = &geo.crop;
     let (w, h) = (crop.width(), crop.height());
     let mut best: Option<Mrz> = None;
     let mut line1s = Vec::new();
     for variant in ["raw", "clahe", "sharp"] {
+        // Budget: the first variant always runs; later ones only while time is left.
+        if best.is_some() && Instant::now() > until {
+            break;
+        }
         let img = match variant {
             "clahe" => to_rgb(&clahe(&gray(crop), 2.0, 8)),
             "sharp" => unsharp(crop, 2.0),
@@ -1075,7 +1090,7 @@ fn read_mrz(eng: &mut Engine, geo: &MrzGeo) -> (Option<Mrz>, Vec<String>) {
             fit44(&mrz::clean(&b.text), true),
         ];
         let mut cands = vec![whole.clone()];
-        if let Some(c) = read_by_cells(eng, &img, geo, &whole) {
+        if let Some(c) = read_by_cells(eng, &img, geo, &whole, until) {
             cands.insert(0, c);
         }
         for [l1, l2] in cands {

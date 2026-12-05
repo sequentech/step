@@ -186,8 +186,8 @@ fn main() -> anyhow::Result<()> {
         }
         let t = r.timings_ms.get("total").copied().unwrap_or(0);
         println!(
-            "{name:28} tier {} middle {:10} {:5}ms {:?}",
-            r.tier, mid, t, r.reasons
+            "{name:28} tier {} middle {:10} {:5}ms {:?} {:?}",
+            r.tier, mid, t, r.reasons, r.timings_ms
         );
         *tally.entry(r.tier.clone()).or_default() += 1;
         times
