@@ -126,7 +126,11 @@ final class EarlyVizReads {
             if (!started.startedMs().complete(clock.millis())) {
               return; // Cancelled before it ran.
             }
-            started.result().complete(entry.client().read(photo, reading, entry.documentType()));
+            try {
+              started.result().complete(entry.client().read(photo, reading, entry.documentType()));
+            } catch (RuntimeException e) {
+              started.result().completeExceptionally(e); // The capture reads it.
+            }
           });
     } catch (RejectedExecutionException e) {
       log.info("viz-ocr early read: pool full, the capture reads it");
