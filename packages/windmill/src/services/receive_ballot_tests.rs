@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
+use sequent_core::ballot::PublicKeyConfig;
 use chrono::Duration;
 use sequent_core::ballot_receipt::verify_received_ballot;
 use voting_crypto::signing::VerificationKey;
@@ -262,3 +263,42 @@ fn private_received_envelope_drops_unsigned_identity_fields_without_changing_has
     assert_eq!(typed.contests, "opaque encrypted contests");
     assert!(!clean.contains("private-account"));
 }
+
+fn style_with_key(public_key: Option<PublicKeyConfig>) -> BallotStyle {
+    let mut style: BallotStyle = serde_json::from_value(serde_json::json!({
+        "id": "00000000-0000-4000-8000-000000000001",
+        "tenant_id": "00000000-0000-4000-8000-000000000002",
+        "election_event_id": "00000000-0000-4000-8000-000000000003",
+        "election_id": "00000000-0000-4000-8000-000000000004",
+        "area_id": "00000000-0000-4000-8000-000000000005",
+        "contests": []
+    }))
+    .expect("synthetic ballot style");
+    style.public_key = public_key;
+    style
+}
+
+fn key(is_demo: bool) -> PublicKeyConfig {
+    PublicKeyConfig {
+        public_key: "synthetic-key".into(),
+        is_demo,
+        keys_ceremony_id: None,
+        configuration_id: None,
+    }
+}
+
+#[test]
+fn a_ballot_cast_against_a_demo_key_is_refused() {
+    assert!(matches!(
+        refuse_demo_publication(&style_with_key(Some(key(true)))),
+        Err(CastVoteError::DemoPublication)
+    ));
+}
+
+#[test]
+fn a_ballot_cast_against_a_real_key_passes_the_demo_check() {
+    assert!(refuse_demo_publication(&style_with_key(Some(key(false)))).is_ok());
+    // A style without a key is left to the ciphertext checks that follow.
+    assert!(refuse_demo_publication(&style_with_key(None)).is_ok());
+}
+

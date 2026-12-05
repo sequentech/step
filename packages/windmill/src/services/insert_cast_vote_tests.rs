@@ -795,3 +795,16 @@ mod ballot_style_binding {
         ));
     }
 }
+
+#[test]
+fn the_demo_refusal_is_final_and_named() {
+    assert!(matches!(
+        skip_or_propagate(CastVoteError::DemoPublication),
+        Ok(InsertCastVoteResult::SkipRetryFailure(CastVoteError::DemoPublication))
+    ));
+    assert_eq!(
+        serde_json::to_value(CastVoteError::DemoPublication).unwrap(),
+        serde_json::json!("demo_publication")
+    );
+    assert_eq!(CastVoteError::DemoPublication.to_string(), "demo_publication");
+}
