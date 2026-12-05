@@ -743,8 +743,7 @@ public class ScanovateAuthenticator implements Authenticator {
         Optional<String> middleNameAttribute = AttributeRules.vizAttribute(storeRules.get());
         if (middleNameAttribute.isPresent()) {
           middleName =
-              readMiddleName(
-                  context, reading, photo, docType, middleNameAttribute.get(), ocrToken);
+              readMiddleName(context, reading, photo, docType, middleNameAttribute.get(), ocrToken);
           reading = middleName.merged(reading);
         }
       }

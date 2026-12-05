@@ -64,13 +64,11 @@ class EarlyVizReadsTest {
 
       reads.expect(TOKEN, OWNER, DOC, stub.client(2000));
       reads.start(TOKEN, PHOTO, reading("SURNAME"));
-      assertTrue(
-          reads.take(TOKEN, OWNER, new byte[] {9}, reading("SURNAME"), DOC, 2000).isEmpty());
+      assertTrue(reads.take(TOKEN, OWNER, new byte[] {9}, reading("SURNAME"), DOC, 2000).isEmpty());
 
       reads.expect(TOKEN, OWNER, DOC, stub.client(2000));
       reads.start(TOKEN, PHOTO, reading("SURNAME"));
-      assertTrue(
-          reads.take(TOKEN, "other/tab", PHOTO, reading("SURNAME"), DOC, 2000).isEmpty());
+      assertTrue(reads.take(TOKEN, "other/tab", PHOTO, reading("SURNAME"), DOC, 2000).isEmpty());
 
       // Registered but never started, such as when the callback reached another node.
       reads.expect(TOKEN, OWNER, DOC, stub.client(2000));

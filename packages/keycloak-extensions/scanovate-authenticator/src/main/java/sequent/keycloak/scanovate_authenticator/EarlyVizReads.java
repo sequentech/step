@@ -135,9 +135,9 @@ final class EarlyVizReads {
   }
 
   /**
-   * The early read of the token, if it was started for this owner from exactly this request, waiting
-   * for it at most until the client's timeout from when it started. Empty otherwise: the caller then
-   * reads synchronously. Removes the entry.
+   * The early read of the token, if it was started for this owner from exactly this request,
+   * waiting for it at most until the client's timeout from when it started. Empty otherwise: the
+   * caller then reads synchronously. Removes the entry.
    */
   Optional<VizOcrClient.Result> take(
       String token,
