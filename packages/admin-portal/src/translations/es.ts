@@ -3906,7 +3906,7 @@ const spanishTranslation: TranslationType = {
                 hsmUnavailable:
                     "El HSM no pudo abrir ahora tu archivo de custodia. Inténtalo de nuevo en unos minutos.",
                 wrongFile:
-                    "Este no es el archivo de custodia de tu custodio para esta ceremonia de claves.",
+                    "Este no es el archivo de custodia de tu custodio para esta ceremonia de claves. Sube {{filename}}.",
                 custodyMismatch:
                     "Este archivo no corresponde a cómo guarda las claves tu custodio. Carga el archivo de custodia que descargaste en la ceremonia de claves.",
                 sealedKeysPending:

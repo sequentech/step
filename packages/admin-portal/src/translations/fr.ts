@@ -3518,7 +3518,7 @@ const frenchTranslation: TranslationType = {
                 hsmUnavailable:
                     "Le HSM n’a pas pu ouvrir votre fichier de garde pour le moment. Réessayez dans quelques minutes.",
                 wrongFile:
-                    "Ce n’est pas le fichier de garde de votre dépositaire pour cette cérémonie des clés.",
+                    "Ce n’est pas le fichier de garde de votre dépositaire pour cette cérémonie des clés. Téléversez {{filename}}.",
                 custodyMismatch:
                     "Ce fichier ne correspond pas à la façon dont votre dépositaire garde ses clés. Importez le fichier de garde téléchargé lors de la cérémonie des clés.",
                 sealedKeysPending:

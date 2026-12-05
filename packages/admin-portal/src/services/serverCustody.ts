@@ -86,6 +86,17 @@ export class ServerCustodyError extends Error {
     }
 }
 
+/** What to tell the member about a failed upload. A wrong file names the
+ * custody file the member should upload instead. */
+export const serverCustodyFailureMessage = (
+    error: ServerCustodyError,
+    t: (key: string, options?: Record<string, unknown>) => string,
+    expectedFilename: string
+): string =>
+    error.reason === EServerCustodyFailure.WrongFile
+        ? t("keysGeneration.serverCustody.wrongFile", {filename: expectedFilename})
+        : error.message
+
 /** Whether signing in again, with a fresh step-up, can get past the failure. */
 export const offersStepUp = (reason: EServerCustodyFailure | null | undefined): boolean =>
     reason === EServerCustodyFailure.StepUpRequired || reason === EServerCustodyFailure.SignInAgain
