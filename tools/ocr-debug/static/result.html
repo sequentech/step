@@ -51,6 +51,14 @@ function middleText(f) {
   if (f.middle_name) return null;
   return f.middle_name_present === false ? "No middle name / not applicable" : "Couldn't determine the middle name";
 }
+let META = {};
+function cameraLine() {
+  const m = META || {};
+  if (!m.camera_label && !m.mode) return "";
+  return `<br><span style="font-size:16px">Camera: <b>${esc(m.camera_label || m.camera?.track_label || m.mode)}</b>
+    <span class=mut>${m.camera_id_hash ? "#" + esc(m.camera_id_hash) : ""} ${esc(m.facing_mode || "")} · ${esc(m.capture_mode || m.mode || "")}
+    ${m.track_w ? "· track " + m.track_w + "×" + m.track_h : ""} ${m.frame ? "· frame " + m.frame.w + "×" + m.frame.h : ""} ${esc(m.device_label || "")}</span></span>`;
+}
 function middleBanner(res) {
   const f = res.fields || {}, m = res.mrz || {};
   const issuer = f.issuing_state || m.issuing_state || (m.line1 ? m.line1.slice(2, 5) : "") || "?";
@@ -59,9 +67,10 @@ function middleBanner(res) {
     ? `Middle name: <b>${esc(f.middle_name)}</b>`
     : `<b class="${f.middle_name_present === false ? "" : "bad"}">${esc(middleText(f))}</b>`;
   return `${mid} <span class=mut>${esc(status)}</span><br>MRZ issuing state: <b>${esc(issuer)}</b>
-    &nbsp; Surname <b>${esc(f.surname)}</b> &nbsp; Given <b>${esc(f.given_names)}</b>`;
+    &nbsp; Surname <b>${esc(f.surname)}</b> &nbsp; Given <b>${esc(f.given_names)}</b>${cameraLine()}`;
 }
 function render(res, meta) {
+  META = meta || {};
   $("title").innerHTML = `${esc(cid)} — tier <b>${esc(res.tier)}</b> <span class=mut>${esc(res.pipeline)} · ${res.image?.w}×${res.image?.h} · ${esc(res._wall_ms)} ms${res._rerun_at ? " · re-run " + esc(res._rerun_at) : ""}</span>`;
   const m = res.mrz;
   const mrzHtml = m ? `<pre>${esc(m.line1)}\n${esc(m.line2)}</pre>` + kv(Object.fromEntries(Object.entries(m).filter(([k]) => !["line1", "line2", "check_digits_ok"].includes(k)))) +

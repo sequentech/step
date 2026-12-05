@@ -38,7 +38,7 @@ SPDX-License-Identifier: AGPL-3.0-only
   </div>
   <div class="card">
     <h2 style="margin-top:0">Recent captures</h2>
-    <table><thead><tr><th>Capture</th><th>Device</th><th>Tier</th><th>Fields</th><th>Check digits</th><th>ms</th></tr></thead>
+    <table><thead><tr><th>Capture</th><th>Device / camera</th><th>Tier</th><th>Fields</th><th>Check digits</th><th>ms</th></tr></thead>
       <tbody id="rows"><tr><td colspan="6" class="mut">none yet</td></tr></tbody></table>
   </div>
 </div>
@@ -62,7 +62,7 @@ async function rows() {
     const cds = cd ? Object.entries(cd).map(([k, v]) => `<span class="${v ? "ok" : "bad"}">${v ? "✓" : "✗"}${esc(k.replace(/_/g, " "))}</span>`).join(" ") : "<span class=mut>no MRZ</span>";
     const f = c.fields || {};
     return `<tr><td><a href="/captures/${esc(c.id)}">${esc(c.id)}</a><div class=mut>${esc(c.pipeline)} ${c.image ? c.image.w + "×" + c.image.h : ""} ${esc(c.mode)}</div></td>
-      <td>${esc(c.device)}<div class=mut>${esc(c.ua)}</div></td><td class="${c.error ? "bad" : ""}">${esc(c.tier)}</td>
+      <td>${esc(c.device)}${c.camera ? `<div><b>${esc(c.camera)}</b> <span class=mut>#${esc(c.camera_id || "")} ${esc(c.facing || "")}</span></div>` : ""}<div class=mut>${esc(c.capture_mode || "")} ${esc(c.track || "")}</div><div class=mut>${esc(c.ua)}</div></td><td class="${c.error ? "bad" : ""}">${esc(c.tier)}</td>
       <td>${esc(f.surname)} / ${esc(f.given_names)} / ${f.middle_name ? "<b>" + esc(f.middle_name) + "</b>" : (f.middle_name_present === false ? "<i>no middle name</i>" : "<i class=bad>undetermined</i>")} <span class=mut>${esc(f.issuing_state || "")}</span><div class=mut>${esc(f.document_number)} ${esc(f.date_of_birth)}</div></td>
       <td>${cds}</td><td>${esc(c.ms)}</td></tr>`;
   }).join("") || '<tr><td colspan="6" class="mut">none yet</td></tr>';

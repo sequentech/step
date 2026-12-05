@@ -28,6 +28,9 @@ SPDX-License-Identifier: AGPL-3.0-only
   #guide::after { content: ""; position: absolute; left: 5%; right: 5%; bottom: 6%; height: 18%; border: 2px dashed rgba(255,255,255,.55); border-radius: 6px; }
   #hint { position: absolute; left: 0; right: 0; top: 0; padding: calc(12px + var(--sat)) calc(72px + var(--sar)) 12px calc(16px + var(--sal));
           text-align: center; font-size: 17px; font-weight: 600; text-shadow: 0 1px 3px #000; pointer-events: none; }
+  #camPill { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(150px + var(--sab)); max-width: calc(100% - 32px);
+             padding: 8px 16px; border-radius: 999px; background: rgba(10,132,255,.9); color: #fff; font-weight: 600; font-size: 15px;
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 0; min-height: 40px; cursor: pointer; }
   #camInfo { position: absolute; left: 0; right: 0; bottom: calc(118px + var(--sab)); text-align: center; color: var(--mut); font-size: 12px; text-shadow: 0 1px 2px #000; padding: 0 16px; pointer-events: none; }
   #bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px calc(24px + var(--sar)) calc(20px + var(--sab)) calc(24px + var(--sal));
          display: flex; align-items: center; justify-content: space-between; background: linear-gradient(transparent, rgba(0,0,0,.6)); }
@@ -90,6 +93,7 @@ SPDX-License-Identifier: AGPL-3.0-only
       <p class="mut" style="font-size:14px">The live camera needs the https:// address (accept the certificate warning).</p>
     </div>
   </div>
+  <button id="camPill" class="hidden" aria-label="Choose camera"></button>
   <div id="camInfo"></div>
   <div id="bar">
     <button class="icon" id="switch" aria-label="Switch camera"><svg viewBox="0 0 24 24"><path d="M20 7h-3l-2-3H9L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><path d="M9 13.5a3 3 0 0 1 5.2-2M15 12.5a3 3 0 0 1-5.2 2"/><path d="M14.5 9.5v2h-2M9.5 16.5v-2h2"/></svg></button>
@@ -104,11 +108,14 @@ SPDX-License-Identifier: AGPL-3.0-only
   <h2>Capture settings</h2>
   <div class="field"><span>Camera mode</span>
     <div class="seg" id="modes">
-      <button data-mode="scanovate" class="on">Scanovate-like 720p</button>
+      <button data-mode="max" class="on">Max resolution (4K ideal)</button>
+      <button data-mode="scanovate">Scanovate-like 1280×720</button>
       <button data-mode="hd">1080p + zoom 2 (front)</button>
       <button data-mode="file">File / camera app</button>
     </div>
   </div>
+  <label class="field"><span>Camera</span>
+    <select id="camSel"><option value="">default (facing: rear)</option></select></label>
   <div class="field" id="fileField"><span>Native camera at full resolution (works over http too)</span>
     <label class="filebtn">Take photo / choose file<input type="file" accept="image/*" capture="environment" class="fileIn"></label>
   </div>
@@ -131,7 +138,8 @@ const store = {
 };
 
 let facing = store.get("ocrFacing") || "environment";
-let mode = store.get("ocrMode") || "scanovate";
+let mode = store.get("ocrMode") || "max";
+let deviceId = store.get("ocrDeviceId") || "", cams = [];
 let stream = null, track = null, zoomed = false, mirrored = false;
 $("label").value = store.get("ocrDeviceLabel") || "";
 $("label").onchange = () => store.set("ocrDeviceLabel", $("label").value);
@@ -159,7 +167,13 @@ function autoMirror() {
   const f = trackFacing();
   return f === "user" || f === "" ;  // missing facingMode = laptop/desktop webcam
 }
-function mirrorKey() { return "ocrMirror_" + (trackFacing() || "none") + "_" + facing; }
+function camKey() { return deviceId ? "dev" + shortHash(deviceId) : (trackFacing() || "none") + "_" + facing; }
+function mirrorKey() { return "ocrMirror_" + camKey(); }
+function shortHash(str) {  // FNV-1a, 8 hex chars: compare cameras without storing raw deviceIds
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, "0");
+}
 function applyMirror() {
   const saved = store.get(mirrorKey());
   mirrored = saved === null ? autoMirror() : saved === "1";
@@ -188,12 +202,43 @@ $("v").addEventListener("resize", layout);
 function stop() { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; track = null; }
 function showNoCam(msg) { $("noCamMsg").textContent = msg; $("noCam").classList.remove("hidden"); $("frame").classList.add("hidden"); $("camInfo").textContent = ""; }
 
-function constraints() {
-  // Same as the Scanovate flow: rear/front, ideal 1280x720; "hd" = 1920x1080 (camera.ts FRONT_SIZE).
-  const v = {facingMode: facing, width: {ideal: 1280}, height: {ideal: 720}};
-  if (mode === "hd") { v.width = {ideal: 1920}; v.height = {ideal: 1080}; if (facing === "user") v.facingMode = {ideal: "user"}; }
+function constraints(withSize = true, withDevice = true) {
+  // "scanovate": same as the Scanovate flow (ideal 1280x720); "hd": 1920x1080 (+ zoom 2 on front, camera.ts);
+  // "max": ideal 3840x2160, the browser picks the largest it can.
+  const v = {};
+  if (withDevice && deviceId) v.deviceId = {exact: deviceId};
+  else v.facingMode = mode === "hd" && facing === "user" ? {ideal: "user"} : facing;
+  if (withSize) {
+    const [w, h] = mode === "max" ? [3840, 2160] : mode === "hd" ? [1920, 1080] : [1280, 720];
+    v.width = {ideal: w}; v.height = {ideal: h};
+  }
   return {audio: false, video: v};
 }
+let usedConstraints = null;
+
+async function openCamera() {
+  // graceful fallback: asked size -> no size -> no deviceId
+  const tries = [[true, true], [false, true], [true, false], [false, false]];
+  let last;
+  for (const [sz, dev] of tries) {
+    if (!dev && !deviceId) continue;  // same as the first two tries
+    const c = constraints(sz, dev);
+    try { const st = await navigator.mediaDevices.getUserMedia(c); usedConstraints = c; return st; }
+    catch (e) { last = e; console.warn("getUserMedia failed", JSON.stringify(c), e.name); if (e.name === "NotAllowedError") break; }
+  }
+  throw last;
+}
+
+async function listCams() {
+  try {
+    cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+  } catch (e) { cams = []; }
+  const sel = $("camSel");
+  sel.innerHTML = '<option value="">default (facing: ' + (facing === "user" ? "front" : "rear") + ')</option>' +
+    cams.map((d, i) => `<option value="${esc(d.deviceId)}">${esc(d.label || "camera " + (i + 1))}</option>`).join("");
+  sel.value = cams.some(d => d.deviceId === deviceId) ? deviceId : "";
+}
+$("camSel").onchange = e => { deviceId = e.target.value; store.set("ocrDeviceId", deviceId); start(); };
 
 async function start() {
   stop();
@@ -203,10 +248,11 @@ async function start() {
     return;
   }
   try {
-    stream = await navigator.mediaDevices.getUserMedia(constraints());
+    stream = await openCamera();
     track = stream.getVideoTracks()[0];
     zoomed = false;
-    if (mode === "hd" && facing === "user") {
+    const fm = track.getSettings?.().facingMode;
+    if (mode === "hd" && (fm === "user" || (!deviceId && facing === "user"))) {
       const caps = track.getCapabilities?.() || {};
       if (caps.zoom && caps.zoom.max >= 1) {
         const z = Math.min(Math.max(2, caps.zoom.min ?? 1), caps.zoom.max);
@@ -217,17 +263,34 @@ async function start() {
     $("noCam").classList.add("hidden"); $("frame").classList.remove("hidden");
     $("v").srcObject = stream;
     await $("v").play().catch(() => {});
+    await listCams();   // labels are only available after permission
     applyMirror(); layout(); showCam();
   } catch (e) {
     showNoCam("Camera error: " + e.name + " — " + e.message);
   }
 }
+function camLabel() { return track?.label || "camera"; }
 function showCam() {
   if (!track) return;
   const s = track.getSettings?.() || {};
-  $("camInfo").textContent = `${track.label || "camera"} · ${s.width}×${s.height} · ${s.facingMode || "no facingMode"}${s.zoom ? " · zoom " + s.zoom : ""}${mirrored ? " · preview mirrored" : ""}`;
+  const idx = cams.findIndex(d => d.deviceId === s.deviceId);
+  $("camPill").textContent = (cams.length > 1 ? `${idx + 1}/${cams.length} · ` : "") + camLabel();
+  $("camPill").classList.remove("hidden");
+  $("camInfo").textContent = `${s.width}×${s.height} · ${s.facingMode || "no facingMode"} · ${mode}${s.zoom ? " · zoom " + s.zoom : ""}${zoomed ? " (zoomed)" : ""}${mirrored ? " · preview mirrored" : ""}`;
 }
-$("switch").onclick = () => { facing = facing === "environment" ? "user" : "environment"; store.set("ocrFacing", facing); start(); };
+$("camPill").onclick = () => openSheet(true);
+$("switch").onclick = () => {
+  if (cams.length > 1) {  // cycle through every camera (front, wide, ultra-wide, tele, ...)
+    const cur = track?.getSettings?.().deviceId || deviceId;
+    const i = cams.findIndex(d => d.deviceId === cur);
+    deviceId = cams[(i + 1) % cams.length].deviceId;
+    store.set("ocrDeviceId", deviceId);
+  } else {
+    deviceId = ""; store.set("ocrDeviceId", "");
+    facing = facing === "environment" ? "user" : "environment"; store.set("ocrFacing", facing);
+  }
+  start();
+};
 
 // ---------- capture
 function baseMeta(m) {
@@ -242,8 +305,11 @@ $("shutter").onclick = async () => {
   cv.width = v.videoWidth; cv.height = v.videoHeight;          // native resolution, raw (never mirrored)
   cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height);
   const blob = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.92));
+  const st = track.getSettings?.() || {};
   const meta = {...baseMeta("getUserMedia"), preview_mirrored: mirrored, frame: {w: cv.width, h: cv.height},
-                camera: {constraints: constraints(), settings: track.getSettings?.() || {}, capabilities: track.getCapabilities?.() || {}, track_label: track.label, zoomed}};
+                camera_label: track.label, camera_id_hash: st.deviceId ? shortHash(st.deviceId) : null,
+                facing_mode: st.facingMode || null, track_w: st.width, track_h: st.height, cameras_available: cams.length,
+                camera: {constraints: usedConstraints, settings: st, capabilities: track.getCapabilities?.() || {}, track_label: track.label, zoomed}};
   upload(blob, "frame.jpg", meta);
 };
 document.querySelectorAll(".fileIn").forEach(inp => inp.onchange = e => {
