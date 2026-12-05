@@ -172,12 +172,43 @@ fn spaced(s: &str) -> String {
         .join(" ")
 }
 
+/// Re-anchor a misaligned line 1 on its issuing state (Python reference
+/// `mrz.realign_line1`). A dropped leading 'P', or noise read before it at the page edge,
+/// shifts the line: when line 1 does not show 'P<' + the line-2 nationality but that code
+/// sits within its first 8 characters, the start is rebuilt as 'P<' + code; a line starting
+/// '<' + 3 letters gets its 'P' back. Aligned lines are untouched.
+pub fn realign_line1(l1: &str, nationality: &str) -> String {
+    let c: Vec<char> = clean(l1).chars().collect();
+    let code3 =
+        nationality.chars().count() == 3 && nationality.chars().all(|ch| ch.is_ascii_uppercase());
+    if code3 {
+        let st: String = c.iter().skip(2).take(3).collect();
+        if st != nationality {
+            let head: String = c.iter().take(8).collect();
+            if let Some(k) = head.find(nationality) {
+                // `head` is ASCII after clean(), so the byte index is the char index.
+                if k != 2 {
+                    let rest: String = c[k..].iter().collect();
+                    return format!("P<{rest}");
+                }
+            }
+        }
+    }
+    let starts_lt_code =
+        c.len() >= 4 && c[0] == '<' && c[1..4].iter().all(char::is_ascii_uppercase);
+    if starts_lt_code && (c.len() < TD3_LEN || c.last() == Some(&'<')) {
+        let rest: String = c.iter().take(TD3_LEN - 1).collect();
+        return format!("P{rest}");
+    }
+    c.into_iter().collect()
+}
+
 /// Parse both TD3 lines with positional repair.
 pub fn parse_td3(l1: &str, l2: &str) -> Mrz {
-    let l1 = pad44(&clean(l1));
     let l2 = pad44(&clean(l2));
     let c2: Vec<char> = l2.chars().collect();
     let sub = |a: usize, b: usize| -> String { c2[a..b].iter().collect() };
+    let l1 = pad44(&realign_line1(l1, &fix(&sub(10, 13), false)));
     let doc = sub(0, 9);
     let doc_cd = fix(&sub(9, 10), true);
     let nat = fix(&sub(10, 13), false);
@@ -228,8 +259,45 @@ pub fn line1_plausible(l1: &str) -> bool {
         >= 3
 }
 
+/// Letters this line-1 read lost compared with another clean (noise 0) read: its name
+/// letters are a strict subsequence of theirs (the whole-line recogniser drops letters
+/// next to '<', which can make the filler start early and look clean). Python `_dropped`.
+pub fn dropped(l1: &str, others: &[String]) -> usize {
+    let letters = |t: &str| -> Vec<char> {
+        clean(t)
+            .chars()
+            .skip(5)
+            .filter(char::is_ascii_uppercase)
+            .collect()
+    };
+    let a = letters(l1);
+    let mut worst = 0;
+    for o in others {
+        if line1_noise(o) > 0 {
+            continue;
+        }
+        let b = letters(o);
+        if b.len() > a.len() {
+            let mut it = b.iter();
+            if a.iter().all(|ch| it.any(|x| x == ch)) {
+                worst = worst.max(b.len() - a.len());
+            }
+        }
+    }
+    worst
+}
+
+/// Line 1 shows 'P<' + the line-2 nationality as its issuing state (after re-anchoring).
+/// A line whose leading letters were dropped ('<HDEA<R<<N...') is re-anchored to 'P<' by
+/// `realign_line1` and looks clean, but its "issuing state" is name letters: it must not
+/// stop the read early nor win the line-1 choice over a read with the real header.
+pub fn line1_header_ok(l1: &str, nationality: &str) -> bool {
+    let s = realign_line1(l1, nationality);
+    s.starts_with("P<") && s.get(2..5) == Some(nationality)
+}
+
 pub fn line1_noise(l1: &str) -> usize {
-    let s = pad44(&clean(l1));
+    let s = pad44(&realign_line1(l1, ""));
     let name: Vec<char> = s.chars().skip(5).collect();
     let mut runs = 0;
     let mut i = 0;
@@ -340,6 +408,35 @@ mod tests {
     }
 
     #[test]
+    fn header_must_match_nationality() {
+        assert!(line1_header_ok(
+            "P<PHLDELA<CRUZ<<JUAN<<<<<<<<<<<<<<<<<<<<<<<<",
+            "PHL"
+        ));
+        assert!(line1_header_ok(
+            "<PHLDELA<CRUZ<<JUAN<<<<<<<<<<<<<<<<<<<<<<<<",
+            "PHL"
+        ));
+        assert!(!line1_header_ok(
+            "<HDEA<R<<N<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<",
+            "PHL"
+        ));
+        assert!(!line1_header_ok(
+            "P<HREES<<D<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<",
+            "PHL"
+        ));
+    }
+
+    #[test]
+    fn dropped_letters_lose_to_full_read() {
+        let full = "P<PHLDELA<CRUZ<<JUAN<CARLOS<<<<<<<<<<<<<<<<<".to_string();
+        let lost = "P<PHLDELA<CRUZ<<JUAN<CAR<<<<<<<<<<<<<<<<<<<<".to_string();
+        let all = [full.clone(), lost.clone()];
+        assert_eq!(dropped(&lost, &all), 3);
+        assert_eq!(dropped(&full, &all), 0);
+    }
+
+    #[test]
     fn given_names_stop_at_next_double_filler() {
         let (_, l2) = sample();
         let l1 = "P<PHLDELA<CRUZ<<JUAN<CARLOS<<<<<<KK<<<<K<<<<";
@@ -357,8 +454,9 @@ mod tests {
         assert!(line1_noise("P<PHLDELA<CRUZ<<JUAN<<<<<<<<<<<<<<<<<<<<<<<<") == 0);
         assert!(line1_noise("P<PHLDELA<CRU2<<JUAN<<<<<<<<<<<<<<<<<<<<<<<<") >= 1);
         assert!(line1_noise("P<PHLDELA<CRUZ<<JUANKKK<<<<<<<<<<<<<<<<<<<<<") >= 3);
-        // dropped letters shift the header
-        assert!(line1_noise("<HDA<R<<N<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<") >= 5);
+        // a broken header (no 'P', digit in the state) stays noisy; '<' + 3 letters is
+        // now a dropped 'P' and is realigned first (Python reference realign_line1)
+        assert!(line1_noise("1H8A<R<<N<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<") >= 5);
     }
 
     #[test]
@@ -411,5 +509,25 @@ mod tests {
         assert!(!line1_plausible(
             "P<PHL<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<A"
         ));
+    }
+
+    #[test]
+    fn realign_line1_on_nationality() {
+        // noise before the code, dropped 'P', aligned line untouched
+        assert_eq!(
+            &realign_line1("X<KPHLDELA<CRUZ<<JUAN", "PHL")[..9],
+            "P<PHLDELA"
+        );
+        assert_eq!(
+            &realign_line1("<PHLDELA<CRUZ<<JUAN<<", "PHL")[..9],
+            "P<PHLDELA"
+        );
+        assert_eq!(
+            realign_line1("P<PHLDELA<CRUZ<<JUAN", "PHL"),
+            "P<PHLDELA<CRUZ<<JUAN"
+        );
+        // a real non-PH line with no nearby PHL is left alone
+        assert_eq!(realign_line1("P<ESPGARCIA<<ANA", "ESP"), "P<ESPGARCIA<<ANA");
+        assert_eq!(realign_line1("P<ESPGARCIA<<ANA", "PHL"), "P<ESPGARCIA<<ANA");
     }
 }

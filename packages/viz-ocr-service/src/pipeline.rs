@@ -538,13 +538,16 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     ctx.lap("ocr", t);
 
     if let Some(m) = &mut mrz {
-        // Pick line 1 separately: plausible first (a name in it), then lowest filler noise,
+        // Pick line 1 separately: plausible first (a name in it), then lowest filler noise
+        // plus letters dropped against another clean read (Python `_dropped`),
         // ties by agreement with the VIZ.
         let texts: Vec<String> = lines.iter().map(|l| key(&l.text)).collect();
+        let nat = m.nationality.clone();
         let score = |l1: &str| {
             (
                 !mrz::line1_plausible(l1),
-                mrz::line1_noise(l1),
+                !mrz::line1_header_ok(l1, &nat),
+                mrz::line1_noise(l1) + mrz::dropped(l1, &line1s),
                 -(printed_agreement(l1, &texts) as i64),
             )
         };
@@ -1131,26 +1134,96 @@ fn read_by_cells(
     Some(out)
 }
 
+/// Text segments on `img` detected at `scale` (boxes mapped back to `img`).
+fn mrz_segments(eng: &mut Engine, img: &RgbImage, scale: f32) -> Vec<DetBox> {
+    let src = if (scale - 1.0).abs() > 1e-3 {
+        scale_rgb(img, scale)
+    } else {
+        img.clone()
+    };
+    let p = DetParams {
+        min_side: 64,
+        max_side: 2048,
+        ..DetParams::default()
+    };
+    let Ok(mut boxes) = eng.detect(&src, p) else {
+        return Vec::new();
+    };
+    if (scale - 1.0).abs() > 1e-3 {
+        for b in &mut boxes {
+            b.cx /= scale;
+            b.cy /= scale;
+            b.w /= scale;
+            b.h /= scale;
+            for q in &mut b.quad {
+                q.0 /= scale;
+                q.1 /= scale;
+            }
+        }
+    }
+    boxes
+}
+
 /// Detect text segments on the MRZ crop, read each and place it at its character index
 /// (left edge relative to the first ink column, at the measured pitch); unread cells are
-/// filler. Row by the segment centre against the row split.
+/// filler. Row by the segment centre against the row split. As in the Python reference:
+/// detection at scales 1.0 / 0.6 / 0.8 until both rows have segments (soft crops merge
+/// both lines or lose one at some scales), then each line detected on its own with the
+/// other painted over with the background.
 fn read_assembled(eng: &mut Engine, img: &RgbImage, geo: &MrzGeo) -> Option<[String; 2]> {
-    let boxes = eng
-        .detect(
-            img,
-            DetParams {
-                min_side: 64,
-                max_side: 2048,
-                ..DetParams::default()
-            },
-        )
-        .ok()?;
+    let split = geo.split as f32;
+    let row_of = |b: &DetBox| usize::from(b.cy >= split);
+    let mut found: Option<Vec<DetBox>> = None;
+    for sc in [1.0f32, 0.6, 0.8] {
+        let boxes = mrz_segments(eng, img, sc);
+        let rows = [
+            boxes.iter().any(|b| row_of(b) == 0),
+            boxes.iter().any(|b| row_of(b) == 1),
+        ];
+        // A box spanning both rows (merged lines) does not count as a row.
+        let merged = boxes
+            .iter()
+            .any(|b| b.h > 1.4 * split.min(img.height() as f32 - split));
+        if rows[0] && rows[1] && !merged {
+            found = Some(boxes);
+            break;
+        }
+    }
+    if found.is_none() {
+        let bg = {
+            let g = gray(img);
+            let mut v: Vec<u8> = g.pixels().map(|p| p[0]).collect();
+            v.sort_unstable();
+            v[v.len() / 2]
+        };
+        'sc: for sc in [1.0f32, 0.6] {
+            let mut all = Vec::new();
+            for r in 0..2usize {
+                let mut painted = img.clone();
+                for (_, y, px) in painted.enumerate_pixels_mut() {
+                    let row = usize::from(y as f32 >= split);
+                    if row != r {
+                        *px = image::Rgb([bg, bg, bg]);
+                    }
+                }
+                let segs: Vec<DetBox> = mrz_segments(eng, &painted, sc)
+                    .into_iter()
+                    .filter(|b| row_of(b) == r)
+                    .collect();
+                if segs.is_empty() {
+                    continue 'sc;
+                }
+                all.extend(segs);
+            }
+            found = Some(all);
+            break;
+        }
+    }
+    let boxes = found?;
     let mut rows = [vec!['<'; 44], vec!['<'; 44]];
-    let mut any = [false, false];
-    let mut segs: Vec<_> = boxes.iter().map(|b| (b.aabb(), b)).collect();
+    let mut segs: Vec<_> = boxes.iter().map(|b| (b.aabb(), row_of(b))).collect();
     segs.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0));
-    for ((x, y, w, h), _) in segs {
-        let r = usize::from(y + h / 2.0 >= geo.split as f32);
+    for ((x, y, w, h), r) in segs {
         let x0 = x.max(0.0) as u32;
         let y0 = y.max(0.0) as u32;
         let x1 = ((x + w).ceil() as u32).min(img.width());
@@ -1177,10 +1250,6 @@ fn read_assembled(eng: &mut Engine, img: &RgbImage, geo: &MrzGeo) -> Option<[Str
                 rows[r][i as usize] = c;
             }
         }
-        any[r] = true;
-    }
-    if !(any[0] && any[1]) {
-        return None;
     }
     Some([rows[0].iter().collect(), rows[1].iter().collect()])
 }
@@ -1210,6 +1279,17 @@ fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec
             fit44(&mrz::clean(&b.text), true),
         ];
         let mut cands = vec![whole.clone()];
+        // Early stop: the plain row read is verified (4/4) and line 1 is clean.
+        let wm = mrz::parse_td3(&whole[0], &whole[1]);
+        if wm.checks.all()
+            && mrz::line1_noise(&wm.raw_lines[0]) == 0
+            && mrz::line1_plausible(&wm.raw_lines[0])
+            && mrz::line1_header_ok(&wm.raw_lines[0], &wm.nationality)
+        {
+            line1s.push(wm.raw_lines[0].clone());
+            best = Some(wm);
+            break;
+        }
         // Segments placed by x at the character pitch (Python `_assemble`): a whole-row read
         // collapses long filler runs on soft frames and shifts the name fields.
         // Extra detector + recogniser passes: only while the read budget lasts.
@@ -1220,8 +1300,19 @@ fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec
                 }
             }
         }
-        if let Some(c) = read_by_cells(eng, &img, geo, &whole, until) {
-            cands.insert(0, c);
+        // Early stop: the assembled read is already verified with a clean line 1, so the
+        // per-cell pass cannot improve it.
+        let asm_ok = cands.len() > 1 && {
+            let m = mrz::parse_td3(&cands[1][0], &cands[1][1]);
+            m.checks.all()
+                && mrz::line1_noise(&m.raw_lines[0]) == 0
+                && mrz::line1_plausible(&m.raw_lines[0])
+                && mrz::line1_header_ok(&m.raw_lines[0], &m.nationality)
+        };
+        if !asm_ok {
+            if let Some(c) = read_by_cells(eng, &img, geo, &whole, until) {
+                cands.insert(0, c);
+            }
         }
         for [l1, l2] in cands {
             let m = mrz::parse_td3(&l1, &l2);
@@ -1255,7 +1346,7 @@ fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec
             if x.checks.all()
                 && line1s
                     .iter()
-                    .any(|l| mrz::line1_noise(l) == 0 && l.starts_with("P<"))
+                    .any(|l| mrz::line1_noise(l) == 0 && mrz::line1_header_ok(l, &x.nationality))
             {
                 break;
             }
@@ -1287,7 +1378,6 @@ fn page_ocr(ctx: &Ctx, eng: &mut Engine, page: &RgbImage, y_max_px: f32) -> Vec<
         return Vec::new();
     };
     let mut lines = Vec::new();
-    #[cfg_attr(not(feature = "debug-trace"), allow(unused_variables))]
     let n_boxes = boxes.len();
     let (mut n_above, mut n_col) = (0usize, 0usize);
     for b in boxes {
@@ -1328,6 +1418,7 @@ fn page_ocr(ctx: &Ctx, eng: &mut Engine, page: &RgbImage, y_max_px: f32) -> Vec<
         });
     }
     lines.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+    let _ = (n_boxes, n_above, n_col); // read only by the debug-trace line below
     trace!(
         "diag page_ocr boxes {n_boxes} above_mrz {n_above} in_column {n_col} kept {}",
         lines.len()
