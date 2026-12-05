@@ -74,9 +74,26 @@ def _repair_personal(pers: str, pers_cd: str) -> tuple[str, str]:
     return pers, pers_cd
 
 
+def realign_line1(l1: str, nationality: str = "") -> str:
+    """Re-anchor a misaligned line 1 on its issuing state. A dropped leading 'P', or noise
+    read before it at the page edge, shifts the line ('<PHLSURNAME...', 'X<KPHLSURNAME...'):
+    the issuing state then reads as 'HL?' and the surname gains or loses letters. When
+    line 1 does not show 'P<' + the line-2 nationality but that code sits a few characters
+    off, rebuild the start as 'P<' + code (issuing state = nationality for the passports we
+    read; a mismatch with no nearby code is left alone)."""
+    c = clean(l1)
+    if re.fullmatch(r"[A-Z]{3}", nationality or "") and c[2:5] != nationality:
+        k = c.find(nationality, 0, 8)
+        if k >= 0 and k != 2:
+            return "P<" + c[k:]
+    if re.match(r"<[A-Z]{3}", c) and (len(c) < TD3_LEN or c.endswith("<")):
+        return "P" + c[: TD3_LEN - 1]
+    return c
+
+
 def parse_td3(l1: str, l2: str) -> dict:
-    l1 = (clean(l1) + "<" * TD3_LEN)[:TD3_LEN]
     l2 = (clean(l2) + "<" * TD3_LEN)[:TD3_LEN]
+    l1 = (realign_line1(l1, _fix(l2[10:13], False)) + "<" * TD3_LEN)[:TD3_LEN]
     # Line 2 positional repair: digits where digits must be, letters where letters must be.
     doc = l2[0:9]
     doc_cd = _fix(l2[9], True)
@@ -130,7 +147,7 @@ def line1_noise(l1: str) -> int:
     (typically K) leaves letters in the filler after the given names, or runs of 3+ equal
     letters, which real names do not have; digits after the document code are misreads too.
     Returns the number of such characters."""
-    l1 = (clean(l1) + "<" * TD3_LEN)[:TD3_LEN]
+    l1 = (realign_line1(l1) + "<" * TD3_LEN)[:TD3_LEN]
     name_part = l1[5:]
     runs = sum(len(m.group()) for m in re.finditer(r"([A-Z0-9])\1{2,}", name_part))
     # Line 1 after the document code (issuing state + names) has no digits: each digit is a

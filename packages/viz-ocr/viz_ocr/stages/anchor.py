@@ -104,7 +104,9 @@ def is_phl(mrz: dict) -> bool | None:
         return None
     # Line 2 says PHL but line 1 is misaligned (a dropped/merged leading character leaves
     # '<' or digits where the issuing state belongs): trust line 2.
-    if nat == "PHL" and not re.fullmatch(r"[A-Z]{3}", (mrz.get("issuing_state") or "")):
+    l1 = ((mrz.get("raw_lines") or [""])[0] or "")
+    if nat == "PHL" and (not re.fullmatch(r"[A-Z]{3}", (mrz.get("issuing_state") or ""))
+                         or not l1.startswith("P<")):
         return True
     return False
 
