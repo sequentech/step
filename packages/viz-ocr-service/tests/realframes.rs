@@ -8,10 +8,12 @@
 use viz_ocr::api::ReadRequest;
 
 /// Minimum number of frames at tier A or B (raise it as the port catches up).
-const FLOOR_AB: usize = 0;
+const FLOOR_AB: usize = 2;
 
 #[test]
 fn realframes_tier_floor() {
+    // Accuracy only: a loaded CI host must not turn this into a timing test.
+    std::env::set_var("VIZ_OCR_DEADLINE_MS", "60000");
     viz_ocr::pipeline::init().expect("init");
     let dir =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/realframes");
