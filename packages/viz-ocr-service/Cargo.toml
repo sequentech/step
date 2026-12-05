@@ -30,11 +30,12 @@ imageproc = { version = "0.25", default-features = false }
 unicode-normalization = "0.1"
 sha2 = "0.10"
 ndarray = "0.16"
-ort = { version = "=2.0.0-rc.10", default-features = false, features = ["ndarray", "download-binaries", "copy-dylibs"] }
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "ndarray", "download-binaries"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
 tower-http = { version = "0.6", default-features = false, features = ["limit"] }
 anyhow = "1"
+regex = { version = "1", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
