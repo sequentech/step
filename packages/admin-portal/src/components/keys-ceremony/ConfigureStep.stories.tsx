@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import React, {useEffect, useState} from "react"
+import {GraphQLError} from "graphql"
 import type {Meta, StoryObj} from "@storybook/react-vite"
 import {expect, fn, userEvent, waitFor, within} from "storybook/test"
 import {RecordContextProvider, testDataProvider, type RaRecord} from "react-admin"
@@ -264,7 +265,7 @@ const meta = {
         boundary = graphqlBoundary({
             CreateKeysCeremony: () =>
                 args.outcome === "graphql-error"
-                    ? {errors: [{message: GRAPHQL_ERROR}]}
+                    ? {errors: [new GraphQLError(GRAPHQL_ERROR)]}
                     : {
                           data: {
                               create_keys_ceremony: {
