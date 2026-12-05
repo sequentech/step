@@ -567,7 +567,7 @@ const dutchTranslation: TranslationType = {
             },
             alerts: {
                 noElections:
-                    "Er zijn geen verkiezingen waarvoor u kunt stemmen. Dit kan zijn omdat het gebied geen bijbehorende stemmingen heeft. Probeer het later opnieuw of neem contact op met ondersteuning voor hulp.",
+                    "Er zijn nog geen verkiezingen waarvoor u kunt stemmen. Uw verkiezingen hebben nog geen gepubliceerd stembiljet. Probeer het later opnieuw of neem contact op met ondersteuning voor hulp.",
                 electionEventNotPublished:
                     "De kiesgebeurtenis is nog niet gepubliceerd. Probeer het later opnieuw of neem contact op met ondersteuning voor hulp.",
             },

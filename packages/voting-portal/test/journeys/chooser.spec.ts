@@ -128,6 +128,11 @@ test("unpublished event explains why voting is unavailable", async ({page, porta
 })
 
 test("no eligible elections explains the empty chooser", async ({page, portal}) => {
+    Object.assign(portal.data.event.presentation.language_conf, {
+        default_language_code: "en",
+        enabled_language_codes: ["en", "tl"],
+    })
+    portal.publish()
     portal.graphql.on("GetVoterStatus", () => ({
         data: {
             get_ballot_files_urls: {
@@ -141,6 +146,10 @@ test("no eligible elections explains the empty chooser", async ({page, portal}) 
     await page.goto(`${portal.origin}${eventPath}?lang=en`)
     await expect(page.getByText(/There are no elections you can vote for/)).toBeVisible()
     await expect(page.getByRole("button", {name: /click to vote/i})).toHaveCount(0)
+    // Without published ballots the public event config still sets the languages.
+    await page.getByTestId("lang-button-test").click()
+    await expect(page.getByRole("menuitemradio", {name: "English"})).toBeVisible()
+    await expect(page.getByRole("menuitemradio", {name: "Tagalog"})).toBeVisible()
 })
 
 test("closed event exposes scoped results links", async ({page, portal}) => {
