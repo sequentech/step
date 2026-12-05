@@ -6,7 +6,10 @@ import {electionAuthorizationAlias} from "./electionAuthorizationAlias"
 describe("electionAuthorizationAlias", () => {
     it("uses the external_id when it is set", () => {
         expect(
-            electionAuthorizationAlias({id: "election", external_id: " center:1:context:POST:test "})
+            electionAuthorizationAlias({
+                id: "election",
+                external_id: " center:1:context:POST:test ",
+            })
         ).toBe("center:1:context:POST:test")
     })
 

@@ -28,7 +28,10 @@ for (const operation of ["select", "insert", "update"]) {
     for (const {role, permission} of permissions) {
         test(`${role} cannot ${operation} applications.credentials`, () => {
             const columns = permission.columns
-            assert.ok(Array.isArray(columns), "an explicit column list, not '*'")
+            assert.ok(
+                Array.isArray(columns),
+                "an explicit column list, not '*'"
+            )
             assert.ok(!columns.includes("credentials"))
         })
     }

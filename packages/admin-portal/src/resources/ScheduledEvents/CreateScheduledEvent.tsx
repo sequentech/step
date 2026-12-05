@@ -433,15 +433,13 @@ const CreateEvent: FC<CreateEventProps> = ({
                         {Object.values(EventProcessors)
                             .filter(
                                 (processor) =>
-                                    !lockedDown ||
-                                    isEditEvent ||
-                                    isVotingWindowProcessor(processor)
+                                    !lockedDown || isEditEvent || isVotingWindowProcessor(processor)
                             )
                             .map((processor) => (
-                            <MenuItem key={processor} value={processor}>
-                                {t(`eventsScreen.eventType.${processor}`)}
-                            </MenuItem>
-                        ))}
+                                <MenuItem key={processor} value={processor}>
+                                    {t(`eventsScreen.eventType.${processor}`)}
+                                </MenuItem>
+                            ))}
                     </Select>
                 </FormControl>
                 <FormControl fullWidth>

@@ -15,9 +15,9 @@ describe("the event's Dashboard tab", () => {
     })
 
     it("hides from a Post-limited user, even with admin-dashboard-view", () => {
-        expect(
-            showEventDashboardTab(holding(IPermissions.ADMIN_DASHBOARD_VIEW), ["post-a"])
-        ).toBe(false)
+        expect(showEventDashboardTab(holding(IPermissions.ADMIN_DASHBOARD_VIEW), ["post-a"])).toBe(
+            false
+        )
     })
 
     it("hides without admin-dashboard-view", () => {
