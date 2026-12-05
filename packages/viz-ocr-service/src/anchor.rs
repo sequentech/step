@@ -284,7 +284,22 @@ pub fn is_phl(mrz: &Mrz) -> Option<bool> {
     if st == "PHL" {
         return Some(true);
     }
-    Some(levenshtein(&st, "PHL") <= 1 && levenshtein(&nat, "PHL") <= 1)
+    if levenshtein(&st, "PHL") <= 1 && levenshtein(&nat, "PHL") <= 1 {
+        return Some(true);
+    }
+    // Never call a passport non-PH on an unverified read: with every check digit failing
+    // the codes are as unreliable as the rest, so the PH rules apply as when the MRZ is
+    // not read (Python reference round 3, anchor.is_phl).
+    if mrz.checks.count() == 0 {
+        return None;
+    }
+    // Line 2 says PHL but line 1 is misaligned ('<' or digits where the issuing state
+    // belongs): trust line 2.
+    let raw_st = &mrz.issuing_state;
+    if nat == "PHL" && !(raw_st.len() == 3 && raw_st.chars().all(|c| c.is_ascii_uppercase())) {
+        return Some(true);
+    }
+    Some(false)
 }
 
 fn iso3_nationality(code: &str) -> &'static [&'static str] {
@@ -512,14 +527,7 @@ impl Anchor<'_> {
         d.surname = sur.cloned();
         d.given = giv.cloned();
 
-        // A non-PHL code is only trusted when the check digits pass: on a soft real frame a
-        // misread line 1 (P<PH1, P<RHL...) must not turn a PH passport into not-applicable.
-        // The PHL label rules still need the printed label, and tier A still needs checks.
-        let phl = match is_phl(mrz) {
-            Some(false) if !mrz.checks.all() => None,
-            x => x,
-        };
-        match phl {
+        match is_phl(mrz) {
             Some(false) => {
                 d.source = Source::NotApplicable;
                 d.why = "not_applicable";
@@ -708,10 +716,10 @@ mod tests {
     }
 
     #[test]
-    fn non_phl_with_failed_checks_is_not_trusted() {
+    fn non_phl_with_all_checks_failing_is_not_trusted() {
         let p = AnchorParams::default();
         let mut m = mrz("DELA CRUZ", "JUAN", "ESP");
-        m.checks.composite = false;
+        m.checks = Default::default();
         let d = anchor(&p).run(&page(0.0, true, Some("SANTOS")), &m, &none);
         assert_ne!(d.source, Source::NotApplicable);
     }
