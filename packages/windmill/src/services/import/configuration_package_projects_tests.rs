@@ -676,6 +676,11 @@ fn only_a_finished_import_or_an_explicit_absence_settles_projects() {
         },
         ProjectsStatus::Unknown {
             error: "lost".into(),
+            step: Some(ProjectsStep::Write),
+        },
+        ProjectsStatus::Unknown {
+            error: "lost".into(),
+            step: Some(ProjectsStep::Preview),
         },
     ];
     for status in unsettled {
@@ -705,6 +710,44 @@ fn the_record_reads_as_tagged_json_for_the_receipt() {
         serde_json::from_value(json!({"choice": "skip", "status": {"state": "not-selected"}}))
             .unwrap();
     assert_eq!(older.history, ProjectsHistory::default());
+}
+
+#[test]
+fn an_unknown_result_is_a_maybe_saved_write_only_after_a_write_began() {
+    // Recorded with its step, the step decides and reads back unchanged.
+    let preview = ProjectsStatus::Unknown {
+        error: "e".into(),
+        step: Some(ProjectsStep::Preview),
+    };
+    let value = serde_json::to_value(&preview).unwrap();
+    assert_eq!(value["state"], "unknown");
+    assert_eq!(value["step"], "preview");
+    assert_eq!(
+        serde_json::from_value::<ProjectsStatus>(value).unwrap(),
+        preview
+    );
+    // Written before the step was recorded: still readable, and the
+    // record's write marker (saved before any write begins, kept while its
+    // result is unknown) tells a stopped preview from a stopped write.
+    let legacy = |in_flight: bool| -> ProjectsRecord {
+        serde_json::from_value(json!({
+            "choice": "import",
+            "status": {"state": "unknown", "error": "e"},
+            "history": {"applied": false, "inFlight": in_flight},
+        }))
+        .unwrap()
+    };
+    assert_eq!(legacy(false).stop(), Some(ProjectsStop::NotPreviewed));
+    assert!(!legacy(false).write_unconfirmed());
+    assert_eq!(legacy(true).stop(), Some(ProjectsStop::NotConfirmed));
+    assert!(legacy(true).write_unconfirmed());
+    // A recorded write is never taken for a preview, marker or not.
+    let mut write = legacy(false);
+    write.status = ProjectsStatus::Unknown {
+        error: "e".into(),
+        step: Some(ProjectsStep::Write),
+    };
+    assert_eq!(write.stop(), Some(ProjectsStop::NotConfirmed));
 }
 
 #[test]
@@ -763,6 +806,24 @@ fn a_projects_stop_is_typed_and_names_no_cause() {
         (
             ProjectsStatus::Unknown {
                 error: cause.into(),
+                step: Some(ProjectsStep::Write),
+            },
+            ProjectsStop::NotConfirmed,
+            "not-confirmed",
+        ),
+        (
+            ProjectsStatus::Unknown {
+                error: cause.into(),
+                step: Some(ProjectsStep::Preview),
+            },
+            ProjectsStop::NotPreviewed,
+            "not-previewed",
+        ),
+        // A status alone, without its step, never claims nothing was written.
+        (
+            ProjectsStatus::Unknown {
+                error: cause.into(),
+                step: None,
             },
             ProjectsStop::NotConfirmed,
             "not-confirmed",
@@ -784,6 +845,12 @@ fn a_projects_stop_is_typed_and_names_no_cause() {
         unknown.contains("already applied stay applied"),
         "{unknown}"
     );
+    // Not previewed is a read that stopped: nothing written, no "maybe saved".
+    let unread = ProjectsStop::NotPreviewed.detail();
+    assert!(unread.contains("wrote nothing"), "{unread}");
+    assert!(!unread.contains("saved"), "{unread}");
+    assert!(!unread.contains("not known"), "{unread}");
+    assert!(unread.contains("applied earlier stays"), "{unread}");
     for not_stopped in [
         ProjectsStatus::NotSelected,
         ProjectsStatus::Pending,

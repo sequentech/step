@@ -20,7 +20,7 @@
 //! wizard's review shows.
 
 use super::configuration_package_projects::{
-    ProjectsChoice, ProjectsRecord, ProjectsRequest, ProjectsStatus,
+    ProjectsChoice, ProjectsRecord, ProjectsRequest, ProjectsStatus, ProjectsStep,
 };
 pub use super::configuration_package_selection::Selection;
 use anyhow::{anyhow, Result};
@@ -539,12 +539,10 @@ impl ApplicationRecord {
             )
         }) && !(self.mode == ApplyMode::Apply
             && self.projects.as_ref().is_some_and(|projects| {
-                matches!(
-                    projects.status,
-                    ProjectsStatus::Applied { .. }
-                        | ProjectsStatus::Failed { .. }
-                        | ProjectsStatus::Unknown { .. }
-                ) || (self.outcome == Outcome::Running && projects.history.in_flight)
+                // A preview (an Apply's preflight) that stopped wrote
+                // nothing: only a write counts, finished or not.
+                projects.write_attempted()
+                    || (self.outcome == Outcome::Running && projects.history.in_flight)
             }))
     }
 
@@ -618,6 +616,7 @@ async fn preview_projects_into(
             tracing::error!("Projects preview stopped: {error:#}");
             projects.status = ProjectsStatus::Unknown {
                 error: PROJECTS_PREVIEW_UNKNOWN.into(),
+                step: Some(ProjectsStep::Preview),
             };
             None
         }
@@ -674,6 +673,7 @@ async fn apply_projects_into(
             tracing::error!("Projects import stopped: {error:#}");
             ProjectsStatus::Unknown {
                 error: PROJECTS_APPLY_UNKNOWN.into(),
+                step: Some(ProjectsStep::Write),
             }
         }
     };

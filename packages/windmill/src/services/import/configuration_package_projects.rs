@@ -274,8 +274,28 @@ pub enum ProjectsStatus {
     Applied { result: ProjectsApplied },
     /// The import failed and was rolled back: Projects is as it was.
     Failed { error: String },
-    /// Whether the import committed is not known; the next run settles it.
-    Unknown { error: String },
+    /// The step stopped on an internal error and what it did is not known.
+    /// At `Write`, whether the import committed is not known (the next run
+    /// settles it); at `Preview`, nothing was written by this run.
+    Unknown {
+        error: String,
+        /// Absent in records written by earlier releases: the record's
+        /// in-flight marker tells then (see [`ProjectsRecord::stop`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<ProjectsStep>,
+    },
+}
+
+/// The Projects step a run stopped in with an unknown result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectsStep {
+    /// The read-only preview (a Preview, or an Apply's preflight): nothing
+    /// was written to Projects by this run.
+    Preview,
+    /// The write (an Apply's import, begun after its in-flight marker was
+    /// saved): it may or may not have committed.
+    Write,
 }
 
 /// Why a run's Projects step stopped it: a typed reason with fixed wording,
@@ -291,6 +311,8 @@ pub enum ProjectsStop {
     Failed,
     /// Whether the import was saved is not known.
     NotConfirmed,
+    /// The read-only preview stopped: this run wrote nothing to Projects.
+    NotPreviewed,
 }
 
 impl ProjectsStop {
@@ -301,6 +323,7 @@ impl ProjectsStop {
             ProjectsStop::NeedsTimezone => "needs-timezone",
             ProjectsStop::Failed => "failed",
             ProjectsStop::NotConfirmed => "not-confirmed",
+            ProjectsStop::NotPreviewed => "not-previewed",
         }
     }
 
@@ -311,6 +334,7 @@ impl ProjectsStop {
             ProjectsStop::NeedsTimezone => STOP_NEEDS_TIMEZONE,
             ProjectsStop::Failed => STOP_FAILED,
             ProjectsStop::NotConfirmed => STOP_NOT_CONFIRMED,
+            ProjectsStop::NotPreviewed => STOP_NOT_PREVIEWED,
         }
     }
 }
@@ -321,14 +345,22 @@ const STOP_NEEDS_TIMEZONE: &str =
     "Projects needs a timezone chosen for the new project; preview again with one";
 const STOP_FAILED: &str = "Projects import failed and was rolled back: Projects is as it was. Sections already applied stay applied";
 const STOP_NOT_CONFIRMED: &str = "Projects import was not confirmed: whether it was saved is not known. Sections already applied stay applied";
+const STOP_NOT_PREVIEWED: &str = "Projects could not be previewed: this run wrote nothing to Projects. Anything applied earlier stays as it was";
 
 impl ProjectsStatus {
-    /// The typed reason this status stops a run with, if it does.
+    /// The typed reason this status stops a run with, if it does. An
+    /// unknown result without its recorded step is taken as a write (never
+    /// claimed to have written nothing); [`ProjectsRecord::stop`] also reads
+    /// the record's in-flight marker.
     pub fn stop(&self) -> Option<ProjectsStop> {
         match self {
             ProjectsStatus::Blocked { .. } => Some(ProjectsStop::Blocked),
             ProjectsStatus::NeedsTimezone { .. } => Some(ProjectsStop::NeedsTimezone),
             ProjectsStatus::Failed { .. } => Some(ProjectsStop::Failed),
+            ProjectsStatus::Unknown {
+                step: Some(ProjectsStep::Preview),
+                ..
+            } => Some(ProjectsStop::NotPreviewed),
             ProjectsStatus::Unknown { .. } => Some(ProjectsStop::NotConfirmed),
             _ => None,
         }
@@ -410,6 +442,35 @@ impl ProjectsRecord {
             record.operator = request.operator.clone();
         }
         record
+    }
+
+    /// The typed reason this record's Projects step stops its run, if it
+    /// does. An unknown result is "not confirmed" only when a write may have
+    /// happened: its recorded step or, for a record from before the step was
+    /// recorded, the in-flight marker (saved before any write begins and
+    /// kept while its result is unknown). A preview that stopped with no
+    /// write marker wrote nothing, whatever the run's mode.
+    pub fn stop(&self) -> Option<ProjectsStop> {
+        match &self.status {
+            ProjectsStatus::Unknown { step: None, .. } if !self.history.in_flight => {
+                Some(ProjectsStop::NotPreviewed)
+            }
+            status => status.stop(),
+        }
+    }
+
+    /// Whether the Projects result is unknown after a write may have begun.
+    pub fn write_unconfirmed(&self) -> bool {
+        self.stop() == Some(ProjectsStop::NotConfirmed)
+    }
+
+    /// Whether this record's Projects write ran: committed, rolled back, or
+    /// of unknown result after it began. A stopped preview is not a write.
+    pub fn write_attempted(&self) -> bool {
+        match self.status {
+            ProjectsStatus::Applied { .. } | ProjectsStatus::Failed { .. } => true,
+            _ => self.write_unconfirmed(),
+        }
     }
 
     /// Whether a run that chose to import has nothing left to do for

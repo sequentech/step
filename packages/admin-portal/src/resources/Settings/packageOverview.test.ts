@@ -126,6 +126,8 @@ describe("the Projects row reads only the record's Projects status", () => {
         // Never reached: the sections before it say what was applied.
         ["pending", {}, false, "notStarted"],
         ["unknown", {}, false, "notConfirmed"],
+        // The preview stopped: nothing was written, so never "not confirmed".
+        ["not-previewed", {}, false, "failed"],
         ["applied", {inFlight: true}, false, "notConfirmed"],
         ["pending", {inFlight: true}, true, "applying"],
         ["something-new", {}, false, "notConfirmed"],
@@ -159,6 +161,13 @@ describe("the Projects row reads only the record's Projects status", () => {
         expect(projectsRow(unsettled, false, "FAILED").view?.state).toBe("unknown")
         // While its run is still writing it is not called unknown yet.
         expect(projectsRow(unsettled, true, "IN_PROGRESS").view?.state).toBe("pending")
+        // A stopped preview wrote nothing: it is never shown as "not known
+        // whether it was imported", in a Preview or an Apply's preflight.
+        const stoppedPreview = {...view, projects: projects("not-previewed")}
+        expect(projectsRow(stoppedPreview, false, "FAILED")).toMatchObject({
+            badge: "failed",
+            view: {state: "not-previewed"},
+        })
     })
 
     it("is a presentation row only: never a package section", () => {

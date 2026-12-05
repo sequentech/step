@@ -645,6 +645,23 @@ describe("the Settings defaults and the Projects choice", () => {
         ).toEqual(["lost"])
     })
 
+    it("never reads a stopped read-only preview as an import that may have been saved", () => {
+        const unknown = (step: string | undefined, inFlight: boolean) =>
+            readProjects({
+                choice: "import",
+                status: {state: "unknown", error: "e", ...(step ? {step} : {})},
+                history: {applied: false, inFlight},
+            })?.state
+        // Recorded at the preview step (a Preview or an Apply's preflight).
+        expect(unknown("preview", false)).toBe("not-previewed")
+        // An earlier record without the step: its write marker tells.
+        expect(unknown(undefined, false)).toBe("not-previewed")
+        expect(unknown(undefined, true)).toBe("unknown")
+        // A write whose result is not known is always "unknown".
+        expect(unknown("write", false)).toBe("unknown")
+        expect(unknown("write", true)).toBe("unknown")
+    })
+
     it("reads the project's resolved timezone and where the platform took it from", () => {
         const preview = {
             projectId: "p-1",

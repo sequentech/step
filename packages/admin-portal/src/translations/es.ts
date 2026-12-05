@@ -190,6 +190,7 @@ const spanishTranslation: TranslationType = {
                     "unchanged": "ya está al día",
                     "applied": "importado",
                     "failed": "falló, sin cambios",
+                    "not-previewed": "no se pudo previsualizar, no se escribió nada",
                     "unknown": "no se sabe si se importó",
                 },
             },

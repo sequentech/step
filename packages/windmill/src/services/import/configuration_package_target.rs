@@ -1241,7 +1241,7 @@ impl PlatformTarget {
     ) -> Result<super::configuration_package_projects::ProjectsStatus> {
         use super::configuration_package_projects::{
             apply_in, preview_in, registry, settings_availability, with_timezone_source,
-            Availability, ProjectsChoice, ProjectsStatus,
+            Availability, ProjectsChoice, ProjectsStatus, ProjectsStep,
         };
         let context = &self.context;
         if context.projects != ProjectsChoice::Import {
@@ -1398,6 +1398,7 @@ impl PlatformTarget {
                 tracing::error!("committing the Projects import: {error}");
                 Ok(ProjectsStatus::Unknown {
                     error: PROJECTS_COMMIT_UNKNOWN.into(),
+                    step: Some(ProjectsStep::Write),
                 })
             }
         }

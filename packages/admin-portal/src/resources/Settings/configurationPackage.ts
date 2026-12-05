@@ -204,8 +204,9 @@ export interface ProjectsCounts {
 /** The record's Projects result (annotations.application.projects). */
 export interface ProjectsView {
     choice: ProjectsChoice
-    /** not-selected, pending, no-schedule, blocked, previewed, unchanged,
-     * applied, failed or unknown. */
+    /** not-selected, pending, no-schedule, blocked, needs-timezone, previewed,
+     * unchanged, applied, failed, not-previewed (the preview stopped: nothing
+     * written) or unknown (a write's result is not known). */
     state: string
     projectId?: string
     projectExists?: boolean
@@ -274,11 +275,20 @@ export const readProjects = (raw: unknown): ProjectsView | undefined => {
     const record = asObject(raw)
     if (record.choice !== "import" && record.choice !== "skip") return undefined
     const status = asObject(record.status)
-    const state = typeof status.state === "string" ? status.state : "unknown"
+    const history = asObject(record.history)
+    const recorded = typeof status.state === "string" ? status.state : "unknown"
+    // An unknown result of the read-only preview (a Preview or an Apply's
+    // preflight) wrote nothing: recorded at the preview step or, in a record
+    // from before the step was recorded, with no write marker. Only an
+    // unknown write is "not known whether it was imported".
+    const state =
+        recorded === "unknown" &&
+        (status.step === "preview" || (status.step === undefined && history.inFlight !== true))
+            ? "not-previewed"
+            : recorded
     const preview = asObject(status.preview)
     const result = asObject(status.result)
     const detail = state === "applied" ? result : preview
-    const history = asObject(record.history)
     return {
         choice: record.choice,
         state,

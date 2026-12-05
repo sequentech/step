@@ -163,6 +163,8 @@ export const projectsBadge = (
         case "applied":
             return "applied"
         case "failed":
+        case "not-previewed":
+            // Rolled back, or a preview that stopped: nothing was written.
             return "failed"
         default:
             // "unknown", or a state this portal does not know: never claim success.

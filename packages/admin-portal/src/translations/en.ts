@@ -181,6 +181,7 @@ const englishTranslation = {
                     "unchanged": "already up to date",
                     "applied": "imported",
                     "failed": "failed, nothing changed",
+                    "not-previewed": "could not be previewed, nothing was written",
                     "unknown": "not known whether it was imported",
                 },
             },

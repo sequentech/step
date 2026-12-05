@@ -138,12 +138,10 @@ struct TaskRowStore<'a> {
     retry_document: Option<RetryDocument<'a>>,
 }
 
-/// The typed reason the run's Projects step stopped it, if it did.
+/// The typed reason the run's Projects step stopped it, if it did: an
+/// unknown preview (nothing written) is never logged as an unconfirmed write.
 fn projects_stop(record: &ApplicationRecord) -> Option<ProjectsStop> {
-    record
-        .projects
-        .as_ref()
-        .and_then(|projects| projects.status.stop())
+    record.projects.as_ref().and_then(ProjectsRecord::stop)
 }
 
 /// An outcome with a Projects stop's fixed code and wording (never the
@@ -827,6 +825,9 @@ fn incomplete_projects(record: &ApplicationRecord) -> Option<&'static str> {
     }
     Some(match projects.status {
         ProjectsStatus::Failed { .. } => "failed and was rolled back",
+        ProjectsStatus::Unknown { .. } if !projects.write_unconfirmed() => {
+            "not previewed: nothing was written to Projects"
+        }
         ProjectsStatus::Unknown { .. } => "of unknown outcome",
         ProjectsStatus::Blocked { .. } | ProjectsStatus::NeedsTimezone { .. } => "refused",
         _ => "pending",
@@ -1701,6 +1702,7 @@ mod tests {
     use super::*;
     use crate::postgres::trustee::{get_all_trustees, insert_trustee};
     use crate::services::import::configuration_package_apply::{ApplyMode, Outcome};
+    use crate::services::import::configuration_package_projects::ProjectsStep;
     use sequent_core::election_config::package_contract::Coverage;
     use std::collections::BTreeMap;
 
@@ -1808,9 +1810,17 @@ mod tests {
     #[test]
     fn the_task_log_names_a_projects_stop_without_its_cause() {
         let mut stopped = record(Outcome::Unknown);
-        let mut projects = ProjectsRecord::new(ProjectsChoice::Import, ProjectsHistory::default());
+        // A write begun (its marker saved first) whose result is unknown.
+        let mut projects = ProjectsRecord::new(
+            ProjectsChoice::Import,
+            ProjectsHistory {
+                in_flight: true,
+                ..ProjectsHistory::default()
+            },
+        );
         projects.status = ProjectsStatus::Unknown {
             error: "db-host:5432 refused".into(),
+            step: Some(ProjectsStep::Write),
         };
         stopped.projects = Some(projects);
         let line = outcome_log(&stopped);
@@ -1829,6 +1839,60 @@ mod tests {
             terminal_error(Outcome::Failed, None).to_string(),
             "configuration package Failed"
         );
+    }
+
+    /// A read-only Projects preview that stopped on an internal error, in a
+    /// Preview or in an Apply's preflight: nothing was written, so the log
+    /// never says the import may have been saved.
+    #[test]
+    fn an_unknown_projects_preview_is_logged_as_not_previewed_not_as_maybe_saved() {
+        let preview_unknown = |mode: ApplyMode, step: Option<ProjectsStep>| {
+            let mut stopped = record(Outcome::Unknown);
+            stopped.mode = mode;
+            let mut projects =
+                ProjectsRecord::new(ProjectsChoice::Import, ProjectsHistory::default());
+            projects.status = ProjectsStatus::Unknown {
+                error: "db-host:5432 refused".into(),
+                step,
+            };
+            stopped.projects = Some(projects);
+            stopped
+        };
+        // Recorded at the preview step, or (a record from before the step
+        // was recorded) with no write marker: the mode does not decide.
+        for mode in [ApplyMode::Preview, ApplyMode::Apply] {
+            for step in [Some(ProjectsStep::Preview), None] {
+                let stopped = preview_unknown(mode, step);
+                assert_eq!(projects_stop(&stopped), Some(ProjectsStop::NotPreviewed));
+                let line = outcome_log(&stopped);
+                assert!(line.contains("not-previewed"), "{line}");
+                assert!(line.contains("wrote nothing"), "{line}");
+                assert!(!line.contains("not-confirmed"), "{line}");
+                assert!(!line.contains("saved"), "{line}");
+                assert!(!line.contains("db-host"), "{line}");
+                assert_eq!(
+                    terminal_error(Outcome::Unknown, projects_stop(&stopped)).to_string(),
+                    format!("configuration package {line}"),
+                );
+                // It submitted nothing: an earlier receipt stays the receipt.
+                assert!(stopped.submitted_nothing(), "{mode:?} {step:?}");
+            }
+        }
+        // A record from before the step was recorded, with its write marker
+        // still set: a write may have happened, so it is not confirmed.
+        let mut legacy_write = preview_unknown(ApplyMode::Apply, None);
+        legacy_write.projects.as_mut().unwrap().history.in_flight = true;
+        assert_eq!(
+            projects_stop(&legacy_write),
+            Some(ProjectsStop::NotConfirmed)
+        );
+        assert!(!legacy_write.submitted_nothing());
+        // An unknown write is never taken for a preview, marker or not.
+        let mut write = preview_unknown(ApplyMode::Apply, Some(ProjectsStep::Write));
+        assert_eq!(projects_stop(&write), Some(ProjectsStop::NotConfirmed));
+        assert!(!write.submitted_nothing());
+        write.projects.as_mut().unwrap().history.in_flight = true;
+        assert_eq!(projects_stop(&write), Some(ProjectsStop::NotConfirmed));
     }
 
     #[test]
@@ -2786,8 +2850,17 @@ mod tests {
             (
                 ProjectsStatus::Unknown {
                     error: "lost".into(),
+                    step: Some(ProjectsStep::Write),
                 },
                 "unknown",
+            ),
+            // A preview that stopped wrote nothing: never "unknown outcome".
+            (
+                ProjectsStatus::Unknown {
+                    error: "lost".into(),
+                    step: Some(ProjectsStep::Preview),
+                },
+                "nothing was written",
             ),
             (ProjectsStatus::Pending, "pending"),
             (ProjectsStatus::Blocked { errors: vec![] }, "refused"),
