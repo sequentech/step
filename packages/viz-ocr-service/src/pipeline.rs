@@ -1167,7 +1167,7 @@ fn read_assembled(eng: &mut Engine, img: &RgbImage, geo: &MrzGeo) -> Option<[Str
             continue;
         }
         let start = ((x - geo.ink_first) / geo.pitch).round();
-        let n_exp = ((w / geo.pitch).round() as usize).max(1);
+        let n_exp = ((w / geo.pitch).round() as usize).clamp(1, 44);
         if t.len().abs_diff(n_exp) > 2 && t.iter().all(|&c| c == '<') {
             t = vec!['<'; n_exp];
         }
@@ -1212,9 +1212,12 @@ fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec
         let mut cands = vec![whole.clone()];
         // Segments placed by x at the character pitch (Python `_assemble`): a whole-row read
         // collapses long filler runs on soft frames and shifts the name fields.
-        if let Some(asm) = read_assembled(eng, &img, geo) {
-            if asm != whole {
-                cands.push(asm);
+        // Extra detector + recogniser passes: only while the read budget lasts.
+        if Instant::now() <= until {
+            if let Some(asm) = read_assembled(eng, &img, geo) {
+                if asm != whole {
+                    cands.push(asm);
+                }
             }
         }
         if let Some(c) = read_by_cells(eng, &img, geo, &whole, until) {
@@ -1284,6 +1287,7 @@ fn page_ocr(ctx: &Ctx, eng: &mut Engine, page: &RgbImage, y_max_px: f32) -> Vec<
         return Vec::new();
     };
     let mut lines = Vec::new();
+    #[cfg_attr(not(feature = "debug-trace"), allow(unused_variables))]
     let n_boxes = boxes.len();
     let (mut n_above, mut n_col) = (0usize, 0usize);
     for b in boxes {
