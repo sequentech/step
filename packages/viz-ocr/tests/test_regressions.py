@@ -198,3 +198,22 @@ def test_is_phl_unverified_or_misaligned_mrz_is_not_non_phl():
     # a clean foreign passport stays non-PH
     assert is_phl({"raw_lines": [l1], "issuing_state": "ESP", "nationality": "ESP",
                    "check_digits_ok": good}) is False
+
+
+def test_realign_line1_on_line2_nationality():
+    from viz_ocr import mrz as M
+
+    good = M.build_td3("DELA CRUZ", "JUAN", "P1234567A", "PHL", "900115", "M", "300101")
+    l1, l2 = good[0], good[1]
+    base = M.parse_td3(l1, l2)
+    # dropped leading 'P', and page-edge noise before the issuing state
+    for bad in (l1[1:], "X<K" + l1[2:43], "<" + l1[2:]):
+        p = M.parse_td3(bad, l2)
+        assert (p["issuing_state"], p["surname"], p["given_names"]) == \
+            (base["issuing_state"], base["surname"], base["given_names"]), bad
+    assert M.parse_td3(l1, l2)["raw_lines"][0] == l1  # aligned lines are untouched
+    # PHL in line 2, garbage before line 1's names: still a PH passport
+    from viz_ocr.stages.anchor import is_phl
+    ok = dict.fromkeys(("document_number", "date_of_birth", "expiry", "composite"), True)
+    assert is_phl({"raw_lines": ["PH1L9" + l1[5:], l2], "issuing_state": "1L9",
+                   "nationality": "PHL", "check_digits_ok": ok}) is True
