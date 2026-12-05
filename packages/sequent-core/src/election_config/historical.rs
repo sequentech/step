@@ -1487,7 +1487,7 @@ fn election_post(id: &str, election: Option<&Row>) -> String {
 /// an official voter is dropped, unless the voter's area holds elections of
 /// more than one Post: there the restriction is what picks the Post, so it is
 /// kept as written and counted in [`Summary::multi_post_restricted_voters`].
-/// Synthetic ERT voters, eligible for test twins only, are never passed here.
+/// Synthetic ERT voters are never passed here; their restriction is kept.
 fn area_voter_restrictions(
     voters: &mut [Row],
     elections: &BTreeMap<String, Row>,
@@ -1533,9 +1533,11 @@ fn area_voter_restrictions(
     }
 }
 
-/// Each synthetic ERT voter is eligible only for test twins, explicitly, and
-/// each one it names has a contest in its own area: a test voter never gets
-/// an official election, and never a twin it could not be given a ballot of.
+/// Each election a synthetic ERT voter names exists and has a contest in its
+/// own area, so it is never given an election it could not be given a ballot
+/// of. It may name the real ERT election, its TEST twin or both (meta#15703);
+/// a blank cell is no restriction, so the voter's area decides and gives it
+/// both elections of the area's Post.
 fn check_ert_eligibility(
     voters: &[Row],
     twins_generated: bool,
@@ -1563,14 +1565,11 @@ fn check_ert_eligibility(
                 ert_problem(voter, "authorized-election-ids", why)
             })?;
         for key in keys {
-            let is_twin = elections
-                .get(key)
-                .is_some_and(|election| election.get(TEST_TWIN_OF).is_some());
-            if !is_twin {
+            if !elections.contains_key(key) {
                 return Err(ert_problem(
                     voter,
                     "authorized-election-ids",
-                    &format!("'{key}' is not an ERT test election; a synthetic ERT voter may only be eligible for test elections"),
+                    &format!("'{key}' is not an election of this event"),
                 ));
             }
             let in_area = links.keys().any(|(linked_area, contest)| {
@@ -1584,7 +1583,7 @@ fn check_ert_eligibility(
                 return Err(ert_problem(
                     voter,
                     "authorized-election-ids",
-                    &format!("the test election '{key}' has no contest in the voter's area"),
+                    &format!("the election '{key}' has no contest in the voter's area"),
                 ));
             }
         }
