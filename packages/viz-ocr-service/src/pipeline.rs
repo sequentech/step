@@ -733,6 +733,10 @@ fn locate(
     // at working widths 1000 / 1600 / 700.
     for ww in [1000u32, 1600, 700] {
         if let Some(b) = pair(ctx, work, crate::morph::lines(work, ww)).filter(ok) {
+            trace!(
+                "diag locate morph{ww} l1 ({:.0},{:.0}) w {:.0} h {:.0} | l2 ({:.0},{:.0}) w {:.0} h {:.0} | work {}x{}",
+                b.l1.cx, b.l1.cy, b.l1.w, b.l1.h, b.l2.cx, b.l2.cy, b.l2.w, b.l2.h, work.width(), work.height()
+            );
             return Some(b);
         }
         if ctx.late() || Instant::now() > until {
@@ -980,6 +984,12 @@ fn mrz_geometry(ctx: &Ctx, native: &RgbImage, band: &Band, f: f32) -> Option<Mrz
     };
     let mrz_top_mm = mrz_bottom_y_mm - (ink_bottom - ink_top) as f32 / ppm_c;
     let ink = (rows[..split].iter().sum(), rows[split..].iter().sum());
+    trace!(
+        "diag geo spacing/h {:.2} h {} split {split} ink_top {ink_top} ink_bottom {ink_bottom} ink {:?}",
+        spacing / ((band.l1.h + band.l2.h) / 2.0 * f),
+        h,
+        ink
+    );
     Some(MrzGeo {
         ink,
         crop,
@@ -1273,12 +1283,29 @@ fn read_assembled(eng: &mut Engine, img: &RgbImage, geo: &MrzGeo) -> Option<[Str
     Some([rows[0].iter().collect(), rows[1].iter().collect()])
 }
 
+/// Read-budget extension (ms) for one more variant when only line 1 is unreadable.
+const LINE1_RESCUE_MS: u64 = 900;
+
 fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec<String>) {
     let crop = &geo.crop;
     let (w, h) = (crop.width(), crop.height());
     let mut best: Option<Mrz> = None;
     let mut line1s = Vec::new();
     for variant in ["raw", "clahe", "sharp"] {
+        // Line 1 rescue: line 2 is verified (4/4) but no read of line 1 is a plausible
+        // name line (whole-row reads collapse it on some soft frames); the next variant
+        // gets a short extension, as the names (and so the middle name) hang on line 1.
+        let need_l1 = best.as_ref().is_some_and(|x| {
+            x.checks.all()
+                && !line1s.iter().any(|l: &String| {
+                    mrz::line1_plausible(l) && mrz::line1_header_ok(l, &x.nationality)
+                })
+        });
+        let until = if need_l1 {
+            until + std::time::Duration::from_millis(LINE1_RESCUE_MS)
+        } else {
+            until
+        };
         // Budget: the first variant always runs; later ones only while time is left.
         if best.is_some() && Instant::now() > until {
             break;

@@ -76,6 +76,33 @@ fn main() -> anyhow::Result<()> {
             }
             _ => "-",
         };
+        // Evidence when the Python result has no present value: does the Rust middle name
+        // appear (folded, letters only) in a Python VIZ OCR line? Boolean only.
+        let fold = |t: &str| -> String {
+            t.chars()
+                .filter(char::is_ascii_alphabetic)
+                .map(|c| c.to_ascii_uppercase())
+                .collect()
+        };
+        let in_py_lines = match &rs {
+            Some(b) if !b.is_empty() => std::fs::read(format!("{dir}/{id}/result.json"))
+                .ok()
+                .and_then(|x| serde_json::from_slice::<serde_json::Value>(&x).ok())
+                .and_then(|v| v["lines"].as_array().cloned())
+                .map(|ls| {
+                    let b = fold(b);
+                    if ls
+                        .iter()
+                        .any(|l| fold(l["text"].as_str().unwrap_or("")).contains(&b))
+                    {
+                        "T"
+                    } else {
+                        "F"
+                    }
+                })
+                .unwrap_or("-"),
+            _ => "-",
+        };
         let laps: Vec<String> = r
             .timings_ms
             .iter()
@@ -83,7 +110,7 @@ fn main() -> anyhow::Result<()> {
             .map(|(k, v)| format!("{k}={v}"))
             .collect();
         println!(
-            "{id} {}x{} tier {} present {:?} {}ms read {}ms {} laps {} py_eq {py_eq}",
+            "{id} {}x{} tier {} present {:?} {}ms read {}ms {} laps {} py_eq {py_eq} in_py_lines {in_py_lines}",
             r.image.width,
             r.image.height,
             r.tier,
