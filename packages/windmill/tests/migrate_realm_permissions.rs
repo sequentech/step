@@ -70,7 +70,7 @@ fn migrated_labels_in_the_portal() -> BTreeMap<String, String> {
 #[test]
 fn the_migration_adds_release_permissions_with_their_labels() {
     let expected = migrated_labels_in_the_portal();
-    assert_eq!(expected.len(), 31, "{expected:?}");
+    assert_eq!(expected.len(), 32, "{expected:?}");
     let roles: BTreeMap<String, String> = migrated_roles()
         .into_iter()
         .map(|role| (role.name.unwrap(), role.description.unwrap()))
