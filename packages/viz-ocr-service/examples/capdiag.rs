@@ -1,0 +1,65 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Anonymised run over a captures folder (`<dir>/<id>/input.jpg`, read in place): prints
+//! only the capture id, size, tier, middle-name presence, reason tokens and ms. Never
+//! prints names, numbers, dates or images. `cargo run --release --example capdiag -- <dir>`
+
+use viz_ocr::api::ReadRequest;
+
+fn main() -> anyhow::Result<()> {
+    viz_ocr::pipeline::init()?;
+    let dir = std::env::args()
+        .nth(1)
+        .ok_or_else(|| anyhow::anyhow!("usage: capdiag <dir>"))?;
+    let skip: Vec<String> = std::env::var("CAPDIAG_SKIP")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::to_string)
+        .collect();
+    let mut ids: Vec<_> = std::fs::read_dir(&dir)?
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    ids.sort();
+    let req = ReadRequest {
+        document_type: Some("philippinePassport".into()),
+        image: String::new(),
+        expect: None,
+        fields: Some(vec!["middle_name".into()]),
+    };
+    let mut tally = std::collections::BTreeMap::<String, usize>::new();
+    let mut ms = Vec::new();
+    for id in ids {
+        if skip.contains(&id) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(format!("{dir}/{id}/input.jpg")) else {
+            continue;
+        };
+        eprintln!("diag id {id}");
+        let r = viz_ocr::pipeline::run(&req, &bytes);
+        let present = r.fields.get("middle_name").and_then(|f| f.present);
+        let t = r.timings_ms.get("total").copied().unwrap_or(0);
+        println!(
+            "{id} {}x{} tier {} present {:?} {}ms read {}ms {}",
+            r.image.width,
+            r.image.height,
+            r.tier,
+            present,
+            t,
+            r.timings_ms.get("mrz_read").copied().unwrap_or(0),
+            r.reasons.join(",")
+        );
+        *tally.entry(r.tier).or_default() += 1;
+        ms.push(t);
+    }
+    ms.sort();
+    if !ms.is_empty() {
+        println!(
+            "tiers {tally:?} p50 {}ms p95 {}ms",
+            ms[ms.len() / 2],
+            ms[(ms.len() * 95 / 100).min(ms.len() - 1)]
+        );
+    }
+    Ok(())
+}
