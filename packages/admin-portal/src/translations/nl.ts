@@ -4635,6 +4635,9 @@ const dutchTranslation: TranslationType = {
                 policyTag: "Door het beleid van dit evenement naar een persoon gestuurd",
                 registryNow: "Register nu",
                 alreadyEnrolledBy: "Al ingeschreven · {{source}}",
+                notCompared: "Niet vergeleken",
+                middleNameNotRead: "Niet gelezen uit het paspoort",
+                middleNameOcr: "Gelezen uit het paspoort (niveau {{tier}})",
                 sameWithoutMiddle: "Gelijk (geen tweede voornaam op paspoort)",
                 passportFirstName:
                     "Het paspoort heeft geen tweede voornaam, dus alleen de voornaam wordt vergeleken: {{enrollment}} = {{registry}} (tweede voornaam {{middle}} niet gecontroleerd).",

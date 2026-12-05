@@ -5163,6 +5163,9 @@ const englishTranslation = {
                 policyTag: "Sent to a person by this event's policy",
                 registryNow: "Registry now",
                 alreadyEnrolledBy: "Already enrolled · {{source}}",
+                notCompared: "Not compared",
+                middleNameNotRead: "Not read from the passport",
+                middleNameOcr: "Read from the passport (tier {{tier}})",
                 sameWithoutMiddle: "Same (middle name not on passport)",
                 passportFirstName:
                     "The passport has no middle name, so it's compared on the first name alone: {{enrollment}} = {{registry}} (middle name {{middle}} not checked).",

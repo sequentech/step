@@ -20,6 +20,8 @@ import {
     initials,
     joinList,
     middleNameNotChecked,
+    middleNameNotRead,
+    middleNameOcrTier,
     voterName,
     voterValue,
 } from "./approvalReview"
@@ -277,42 +279,85 @@ export const ApprovalVoterStep: React.FC<ApprovalVoterStepProps> = ({
                                     compared.voter,
                                     detail
                                 )
+                                const notRead = middleNameNotRead(
+                                    application ?? {},
+                                    compared.voter,
+                                    detail
+                                )
+                                const tier = middleNameOcrTier(application ?? {})
+                                const ocrNote =
+                                    tier &&
+                                    detail.fields.length === 1 &&
+                                    detail.fields[0] === "middleName" ? (
+                                        <Box sx={{marginTop: "4px"}}>
+                                            <Muted>
+                                                {t("approvalsScreen.review.middleNameOcr", {tier})}
+                                            </Muted>
+                                        </Box>
+                                    ) : null
                                 return (
-                                    <tr key={detail.fields.join("+")} data-same={detail.same}>
-                                        <th scope="row">
-                                            {joinList(detail.fields.map(fieldLabel), t)}
-                                        </th>
-                                        <td>{displayValue(detail.enrollment, i18n.language)}</td>
-                                        <td>
-                                            {registryCell(detail, compared.voter)}
-                                            {omitted && (
-                                                <Box sx={{marginTop: "4px"}}>
+                                    <React.Fragment key={detail.fields.join("+")}>
+                                        <tr data-same={detail.same}>
+                                            <th scope="row">
+                                                {joinList(detail.fields.map(fieldLabel), t)}
+                                            </th>
+                                            <td>
+                                                {displayValue(detail.enrollment, i18n.language)}
+                                                {ocrNote}
+                                            </td>
+                                            <td>
+                                                {registryCell(detail, compared.voter)}
+                                                {omitted && (
+                                                    <Box sx={{marginTop: "4px"}}>
+                                                        <Muted>
+                                                            {firstNameOnlyText(
+                                                                detail,
+                                                                compared.voter,
+                                                                omitted,
+                                                                t
+                                                            )}
+                                                        </Muted>
+                                                    </Box>
+                                                )}
+                                            </td>
+                                            <td>
+                                                <Result data-same={detail.same}>
+                                                    {detail.same ? (
+                                                        <CheckIcon aria-hidden />
+                                                    ) : (
+                                                        <CloseIcon aria-hidden />
+                                                    )}
+                                                    {omitted
+                                                        ? t(
+                                                              "approvalsScreen.review.sameWithoutMiddle"
+                                                          )
+                                                        : detail.same
+                                                          ? t("approvalsScreen.review.same")
+                                                          : t("approvalsScreen.review.differs")}
+                                                </Result>
+                                            </td>
+                                        </tr>
+                                        {notRead !== null && (
+                                            // PQRI Annex A scores the middle name on its own row,
+                                            // even when the passport's wasn't read.
+                                            <tr data-same="true" data-not-compared="true">
+                                                <th scope="row">{fieldLabel("middleName")}</th>
+                                                <td>
                                                     <Muted>
-                                                        {firstNameOnlyText(
-                                                            detail,
-                                                            compared.voter,
-                                                            omitted,
-                                                            t
+                                                        {t(
+                                                            "approvalsScreen.review.middleNameNotRead"
                                                         )}
                                                     </Muted>
-                                                </Box>
-                                            )}
-                                        </td>
-                                        <td>
-                                            <Result data-same={detail.same}>
-                                                {detail.same ? (
-                                                    <CheckIcon aria-hidden />
-                                                ) : (
-                                                    <CloseIcon aria-hidden />
-                                                )}
-                                                {omitted
-                                                    ? t("approvalsScreen.review.sameWithoutMiddle")
-                                                    : detail.same
-                                                      ? t("approvalsScreen.review.same")
-                                                      : t("approvalsScreen.review.differs")}
-                                            </Result>
-                                        </td>
-                                    </tr>
+                                                </td>
+                                                <td>{displayValue(notRead, i18n.language)}</td>
+                                                <td>
+                                                    <Result>
+                                                        {t("approvalsScreen.review.notCompared")}
+                                                    </Result>
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </React.Fragment>
                                 )
                             })}
                         </tbody>

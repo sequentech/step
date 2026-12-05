@@ -31,6 +31,12 @@ const PASSPORT = "philippinePassport"
 const ID_CARD_TYPE_FIELD = "sequent.read-only.id-card-type"
 const FIRST_NAME = "firstName"
 const MIDDLE_NAME = "middleName"
+/** Whether viz-ocr found a middle name in the passport's visual zone ("true" / "false"). */
+const MIDDLE_NAME_OCR_PRESENT = "middleNameOcrPresent"
+/** How confident that reading is: A, B, or C when it wasn't read. */
+const MIDDLE_NAME_OCR_TIER = "middleNameOcrTier"
+/** Registry values that mean "no middle name" (`MATERNALNAME` may be empty or a placeholder). */
+const NO_MIDDLE_NAME = ["", "n/a", "na", "-", "_"]
 
 /** The voter attributes the registry lookup filters by name instead of as an attribute. */
 const VOTER_COLUMNS: Record<string, "first_name" | "last_name" | "email" | "username"> = {
@@ -278,6 +284,35 @@ export const comparable = (value: string): string =>
 export const sameValue = (enrollment: string, registry: string): boolean =>
     comparable(enrollment) === comparable(registry)
 
+/**
+ * A middle name as the rules compare it: without accents (Ñ is N), any case, trimmed and
+ * with single spaces; the registry's placeholders for "no middle name" are empty.
+ */
+export function foldMiddleName(value: string): string {
+    const folded = value
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toUpperCase()
+    return NO_MIDDLE_NAME.includes(folded.toLowerCase()) ? "" : folded
+}
+
+/** Whether two middle names are the same once folded; empty and "N/A" are the same. */
+export const sameMiddleName = (enrollment: string, registry: string): boolean =>
+    foldMiddleName(enrollment) === foldMiddleName(registry)
+
+/** Whether viz-ocr read the passport and found no middle name there (tier A or B). */
+const ocrReadNoMiddleName = (data: Record<string, string | undefined>): boolean =>
+    (data[MIDDLE_NAME_OCR_PRESENT] ?? "").toLowerCase() === "false" &&
+    ["A", "B"].includes((data[MIDDLE_NAME_OCR_TIER] ?? "").toUpperCase())
+
+/** The viz-ocr tier of the enrollment's middle name (A, B or C); empty when it has none. */
+export function middleNameOcrTier(application: IApplication): string {
+    const tier = (applicantData(application)[MIDDLE_NAME_OCR_TIER] ?? "").toUpperCase()
+    return ["A", "B", "C"].includes(tier) ? tier : ""
+}
+
 /** A registry voter's value of a compared field. */
 export function voterValue(voter: IRegistryVoter, field: string): string {
     const column = VOTER_COLUMNS[field]
@@ -293,7 +328,7 @@ export function jointNames(data: Record<string, string | undefined>): boolean {
     const document = data[ID_CARD_TYPE_FIELD] ?? ""
     return (
         JOINT_NAME_DOCUMENTS.includes(document) ||
-        (document === PASSPORT && !(data[MIDDLE_NAME] ?? "").trim())
+        (document === PASSPORT && !(data[MIDDLE_NAME] ?? "").trim() && !ocrReadNoMiddleName(data))
     )
 }
 
@@ -329,7 +364,9 @@ export function compareWithVoter(
             .join(" ")
             .trim()
         const same =
-            sameValue(enrollment, registry) ||
+            (field === MIDDLE_NAME
+                ? sameMiddleName(enrollment, registry)
+                : sameValue(enrollment, registry)) ||
             (joint &&
                 field === FIRST_NAME &&
                 mayOmitMiddleName(data) &&
@@ -587,6 +624,24 @@ export function middleNameNotChecked(
         sameValue(detail.enrollment, voterValue(voter, FIRST_NAME))
         ? middle
         : ""
+}
+
+/**
+ * The registry voter's middle name, when a passport's given names were compared with the
+ * first and middle names together because its middle name wasn't read: the Middle name row
+ * then shows it as not compared. `null` for any other detail.
+ */
+export function middleNameNotRead(
+    application: IApplication,
+    voter: IRegistryVoter,
+    detail: IComparedDetail
+): string | null {
+    return detail.fields.length === 2 &&
+        detail.fields[0] === FIRST_NAME &&
+        detail.fields[1] === MIDDLE_NAME &&
+        mayOmitMiddleName(applicantData(application))
+        ? foldMiddleName(voterValue(voter, MIDDLE_NAME)) && voterValue(voter, MIDDLE_NAME)
+        : null
 }
 
 /** "The passport has no middle name, so it's compared on the first name alone: …". */

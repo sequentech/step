@@ -4607,6 +4607,9 @@ const basqueTranslation: TranslationType = {
                 policyTag: "Gertaera honen politikak pertsona bati bidalia",
                 registryNow: "Erregistroa orain",
                 alreadyEnrolledBy: "Dagoeneko izena emanda · {{source}}",
+                notCompared: "Ez da alderatu",
+                middleNameNotRead: "Ez da pasaportetik irakurri",
+                middleNameOcr: "Pasaportetik irakurria ({{tier}} maila)",
                 sameWithoutMiddle: "Berdina (pasaporteak ez du bigarren izenik)",
                 passportFirstName:
                     "Pasaporteak ez du bigarren izenik, beraz izenarekin bakarrik alderatzen da: {{enrollment}} = {{registry}} ({{middle}} bigarren izena ez da egiaztatzen).",

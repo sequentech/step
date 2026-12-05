@@ -4616,6 +4616,9 @@ const galegoTranslation: TranslationType = {
                 policyTag: "Enviada a unha persoa pola política deste evento",
                 registryNow: "Rexistro agora",
                 alreadyEnrolledBy: "Xa inscrito · {{source}}",
+                notCompared: "Non comparado",
+                middleNameNotRead: "Non lido do pasaporte",
+                middleNameOcr: "Lido do pasaporte (nivel {{tier}})",
                 sameWithoutMiddle: "Igual (o pasaporte non ten segundo nome)",
                 passportFirstName:
                     "O pasaporte non ten segundo nome, así que se compara só co nome: {{enrollment}} = {{registry}} (o segundo nome {{middle}} non se comproba).",

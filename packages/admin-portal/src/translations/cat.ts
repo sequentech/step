@@ -4638,6 +4638,9 @@ const catalanTranslation: TranslationType = {
                 policyTag: "Enviada a una persona per la política d'aquest esdeveniment",
                 registryNow: "Registre ara",
                 alreadyEnrolledBy: "Ja inscrit · {{source}}",
+                notCompared: "No comparat",
+                middleNameNotRead: "No llegit del passaport",
+                middleNameOcr: "Llegit del passaport (nivell {{tier}})",
                 sameWithoutMiddle: "Igual (el passaport no té segon nom)",
                 passportFirstName:
                     "El passaport no té segon nom, així que es compara només amb el nom: {{enrollment}} = {{registry}} (el segon nom {{middle}} no es comprova).",
