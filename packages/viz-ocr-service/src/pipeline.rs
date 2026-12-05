@@ -142,7 +142,9 @@ fn env_usize(k: &str, d: usize) -> usize {
 }
 
 /// Load the models into the engine pool (`VIZ_OCR_WORKERS`, default 1;
-/// `VIZ_OCR_THREADS` intra-op threads, default 2) and hash config + models.
+/// `VIZ_OCR_SPARE` spare engines for the parallel page OCR, default one per worker,
+/// 0 reads sequentially; `VIZ_OCR_THREADS` intra-op threads, default 2) and hash
+/// config + models.
 ///
 /// # Errors
 /// When the models cannot be loaded.
@@ -517,6 +519,7 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     // engine in a second thread when one is free, else after the MRZ read.
     let mrz_top_px = (geo.mrz_top_mm + pad) * p;
     let read_until = Instant::now() + std::time::Duration::from_millis(ctx.cfg.mrz_read_budget_ms);
+    let hard_until = ctx.t0 + std::time::Duration::from_millis(ctx.cfg.deadline_ms);
     let (mrz_res, side) = std::thread::scope(|s| {
         let c: &Ctx = ctx;
         let page_ref = &page;
@@ -526,7 +529,7 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
                 .map(|l| (l, t.elapsed().as_millis() as u64))
         });
         let t = Instant::now();
-        let r = read_mrz(eng, &geo, read_until);
+        let r = read_mrz(eng, &geo, read_until, hard_until);
         let r_ms = t.elapsed().as_millis() as u64;
         ((r, r_ms), h.join().ok().flatten())
     });
@@ -1286,7 +1289,12 @@ fn read_assembled(eng: &mut Engine, img: &RgbImage, geo: &MrzGeo) -> Option<[Str
 /// Read-budget extension (ms) for one more variant when only line 1 is unreadable.
 const LINE1_RESCUE_MS: u64 = 900;
 
-fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec<String>) {
+fn read_mrz(
+    eng: &mut Engine,
+    geo: &MrzGeo,
+    until: Instant,
+    hard_until: Instant,
+) -> (Option<Mrz>, Vec<String>) {
     let crop = &geo.crop;
     let (w, h) = (crop.width(), crop.height());
     let mut best: Option<Mrz> = None;
@@ -1298,8 +1306,12 @@ fn read_mrz(eng: &mut Engine, geo: &MrzGeo, until: Instant) -> (Option<Mrz>, Vec
         let need_l1 = best.as_ref().is_some_and(|x| {
             x.checks.all() && !line1s.iter().any(|l: &String| mrz::line1_plausible(l))
         });
+        // The extension never passes the request deadline: a later read is discarded
+        // as a timeout anyway.
         let until = if need_l1 {
-            until + std::time::Duration::from_millis(LINE1_RESCUE_MS)
+            (until + std::time::Duration::from_millis(LINE1_RESCUE_MS))
+                .min(hard_until)
+                .max(until)
         } else {
             until
         };
