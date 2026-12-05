@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "viz-ocr-service"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Reads the printed (VIZ) middle name on Philippine passports (contract: viz-ocr v1)"
+publish = false
+
+# Standalone: its ONNX Runtime dependency stays out of the shared workspace lock.
+[workspace]
+
+[lib]
+name = "viz_ocr"
+path = "src/lib.rs"
+
+[[bin]]
+name = "viz-ocr"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+imageproc = { version = "0.25", default-features = false }
+unicode-normalization = "0.1"
+sha2 = "0.10"
+ndarray = "0.16"
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "ndarray", "download-binaries"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+tower-http = { version = "0.6", default-features = false, features = ["limit"] }
+anyhow = "1"
+regex = { version = "1", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
+
+[features]
+# Developer-only: prints intermediate OCR text to stderr. Never enable in images
+# (logs must carry no names, numbers or dates); used with synthetic fixtures only.
+debug-trace = []
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+
+# Image ops are unusably slow unoptimised; keep tests fast.
+[profile.dev.package."*"]
+opt-level = 3
+[profile.dev]
+opt-level = 2

@@ -1,0 +1,1005 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Pipeline: decode → quality → MRZ locate (downscaled) → MRZ crop + page
+//! rectification from the full-resolution original (MRZ similarity) → MRZ read →
+//! page OCR → anchor → re-read (raw + CLAHE) and vote → normalise → tier.
+//!
+//! Never panics on bad input and never returns an error: anything unreadable is
+//! tier C with a reason code. Reasons and logs carry no names, numbers, dates or
+//! images.
+
+use crate::anchor::{Anchor, AnchorParams, Decision, Line, PageGeo, Source};
+use crate::api::{Distance, FieldOut, ImageOut, PipelineOut, ReadRequest, ReadResponse};
+use crate::imgops::{clahe, glare_share, gray, laplacian_var, scale_rgb, to_rgb, unsharp, warp_quad, Pt};
+use crate::mrz::{self, Mrz};
+use crate::ocr::{self, DetBox, DetParams, Engine};
+use crate::reread;
+use crate::text::{fold, key, norm_name, ratio};
+use crate::tier::{self, TierInput, TierParams};
+use anyhow::Result;
+use image::{GrayImage, RgbImage};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::time::Instant;
+
+/// Version string reported in responses.
+pub const VERSION: &str = concat!("viz-ocr-rs ", env!("CARGO_PKG_VERSION"));
+
+/// ID-3 page size (mm).
+const PAGE_W_MM: f32 = 125.0;
+/// ID-3 page size (mm).
+const PAGE_H_MM: f32 = 88.0;
+/// MRZ character pitch (mm).
+const MRZ_PITCH_MM: f32 = 2.54;
+
+/// Pipeline configuration (hashed into `config_sha256`).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Config {
+    /// Accepted document type.
+    pub document_type: &'static str,
+    /// Min image side.
+    pub min_side: u32,
+    /// Max pixels.
+    pub max_pixels: u64,
+    /// Long side of the working copy used for detection and quality.
+    pub work_max_side: u32,
+    /// Blur threshold (Laplacian variance on the working copy).
+    pub blur_min: f64,
+    /// Glare: min HSV value.
+    pub glare_v_min: u8,
+    /// Glare: max HSV saturation.
+    pub glare_s_max: u8,
+    /// Glare: max image share.
+    pub glare_max_share: f64,
+    /// Glare: max share on/next to the field.
+    pub field_glare_max_share: f64,
+    /// MRZ line pairing: max relative width difference.
+    pub pair_width_tol: f32,
+    /// MRZ crop: line pitch in pixels (text ~32 px high).
+    pub mrz_line_px: f32,
+    /// Canonical page px/mm (VIZ names ~24 px cap height).
+    pub page_ppm: f32,
+    /// MRZ ink left offset from the page edge (mm).
+    pub mrz_left_mm: f32,
+    /// MRZ line-2 ink bottom offset from the page bottom (mm).
+    pub mrz_bottom_mm: f32,
+    /// Canonical page padding (mm).
+    pub pad_mm: f32,
+    /// Re-read crop height (px).
+    pub reread_height_px: u32,
+    /// Min recognition confidence for a page line.
+    pub min_line_conf: f32,
+    /// Internal deadline (ms); the caller times out at 4 s.
+    pub deadline_ms: u64,
+    /// Anchor parameters.
+    pub anchor: AnchorParams,
+    /// Tier thresholds.
+    pub tier: TierParams,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            document_type: "philippinePassport",
+            min_side: 400,
+            max_pixels: 40_000_000,
+            work_max_side: 1280,
+            blur_min: 60.0,
+            glare_v_min: 252,
+            glare_s_max: 20,
+            glare_max_share: 0.04,
+            field_glare_max_share: 0.10,
+            pair_width_tol: 0.30,
+            mrz_line_px: 56.0,
+            page_ppm: 12.0,
+            mrz_left_mm: 6.6,
+            mrz_bottom_mm: 6.4,
+            pad_mm: 2.0,
+            reread_height_px: 72,
+            min_line_conf: 0.3,
+            deadline_ms: std::env::var("VIZ_OCR_DEADLINE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(3500),
+            anchor: AnchorParams::default(),
+            tier: TierParams::default(),
+        }
+    }
+}
+
+static CONFIG_SHA: OnceLock<String> = OnceLock::new();
+
+fn models_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("VIZ_OCR_MODELS") {
+        return PathBuf::from(d);
+    }
+    let baked = PathBuf::from("/opt/viz-ocr/models");
+    if baked.join("det.onnx").exists() {
+        return baked;
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("models")
+}
+
+fn env_usize(k: &str, d: usize) -> usize {
+    std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
+}
+
+/// Load the models into the engine pool (`VIZ_OCR_WORKERS`, default 1;
+/// `VIZ_OCR_THREADS` intra-op threads, default 2) and hash config + models.
+///
+/// # Errors
+/// When the models cannot be loaded.
+pub fn init() -> Result<()> {
+    let dir = models_dir();
+    ocr::init(&dir, env_usize("VIZ_OCR_WORKERS", 1), env_usize("VIZ_OCR_THREADS", 2))?;
+    let mut h = Sha256::new();
+    h.update(serde_json::to_vec(&Config::default())?);
+    for f in ["det.onnx", "rec.onnx"] {
+        h.update(std::fs::read(dir.join(f))?);
+    }
+    let _ = CONFIG_SHA.set(format!("{:x}", h.finalize()));
+    Ok(())
+}
+
+/// Developer trace (feature `debug-trace`, synthetic fixtures only).
+macro_rules! trace {
+    ($($t:tt)*) => {
+        #[cfg(feature = "debug-trace")]
+        eprintln!($($t)*);
+    };
+}
+
+/// Per-request state.
+struct Ctx {
+    cfg: Config,
+    t0: Instant,
+    reasons: Vec<String>,
+    timings: BTreeMap<String, u64>,
+    width: u32,
+    height: u32,
+}
+
+impl Ctx {
+    fn lap(&mut self, name: &str, since: Instant) {
+        self.timings.insert(name.into(), since.elapsed().as_millis() as u64);
+    }
+    fn late(&self) -> bool {
+        self.t0.elapsed().as_millis() as u64 > self.cfg.deadline_ms
+    }
+    fn reason(&mut self, r: &str) {
+        if !self.reasons.iter().any(|x| x == r) {
+            self.reasons.push(r.into());
+        }
+    }
+}
+
+/// MRZ band geometry in native pixels.
+#[derive(Debug, Clone, Copy)]
+struct Frame {
+    /// Unit vector along the MRZ lines.
+    u: Pt,
+    /// Unit normal (downwards).
+    v: Pt,
+}
+
+/// Mapping between canonical page mm and native pixels (similarity).
+#[derive(Debug, Clone, Copy)]
+struct PageMap {
+    frame: Frame,
+    /// Native point of (mrz_left_mm, PAGE_H_MM - mrz_bottom_mm).
+    origin: Pt,
+    /// Native px per mm.
+    ppm: f32,
+    mrz_left_mm: f32,
+    mrz_bottom_y_mm: f32,
+}
+
+impl PageMap {
+    fn native(&self, x_mm: f32, y_mm: f32) -> Pt {
+        let dx = (x_mm - self.mrz_left_mm) * self.ppm;
+        let dy = (y_mm - self.mrz_bottom_y_mm) * self.ppm;
+        (
+            self.origin.0 + dx * self.frame.u.0 + dy * self.frame.v.0,
+            self.origin.1 + dx * self.frame.u.1 + dy * self.frame.v.1,
+        )
+    }
+}
+
+/// Run on decoded request bytes.
+pub fn run(req: &ReadRequest, bytes: &[u8]) -> ReadResponse {
+    let mut ctx = Ctx {
+        cfg: Config::default(),
+        t0: Instant::now(),
+        reasons: Vec::new(),
+        timings: BTreeMap::new(),
+        width: 0,
+        height: 0,
+    };
+    let mut out = Outcome::default();
+    if req.document_type.as_deref().is_some_and(|d| d != ctx.cfg.document_type) {
+        ctx.reason("not_applicable");
+    } else {
+        match ocr::with_engine(|eng| Ok(process(&mut ctx, eng, req, bytes))) {
+            Ok(o) => out = o,
+            Err(_) => ctx.reason("ocr_unavailable"),
+        }
+    }
+    finish(ctx, out)
+}
+
+/// A tier-C response with one reason.
+pub fn run_failed(_req: &ReadRequest, reason: &str) -> ReadResponse {
+    let mut ctx = Ctx { cfg: Config::default(), t0: Instant::now(), reasons: Vec::new(), timings: BTreeMap::new(), width: 0, height: 0 };
+    ctx.reason(reason);
+    finish(ctx, Outcome::default())
+}
+
+/// What the stages produced.
+#[derive(Debug, Default)]
+struct Outcome {
+    tier: Option<char>,
+    field: Option<FieldOut>,
+    surname_distance: Option<usize>,
+    given_distance: Option<usize>,
+    cap_height_px: Option<f64>,
+}
+
+fn finish(mut ctx: Ctx, o: Outcome) -> ReadResponse {
+    let mut fields = BTreeMap::new();
+    fields.insert("middle_name".to_string(), o.field.unwrap_or_else(FieldOut::uncertain));
+    let mut calibration = BTreeMap::new();
+    calibration.insert("surname".into(), Distance { distance: o.surname_distance });
+    calibration.insert("given_names".into(), Distance { distance: o.given_distance });
+    ctx.timings.insert("total".into(), ctx.t0.elapsed().as_millis() as u64);
+    ReadResponse {
+        tier: o.tier.unwrap_or('C').to_string(),
+        reasons: ctx.reasons,
+        fields,
+        calibration,
+        image: ImageOut { cap_height_px: o.cap_height_px.map(|c| (c * 10.0).round() / 10.0), width: ctx.width, height: ctx.height },
+        timings_ms: ctx.timings,
+        pipeline: PipelineOut { version: VERSION.into(), config_sha256: CONFIG_SHA.get().cloned().unwrap_or_default() },
+    }
+}
+
+fn decode(ctx: &mut Ctx, bytes: &[u8]) -> Option<RgbImage> {
+    use image::ImageDecoder;
+    let cur = std::io::Cursor::new(bytes);
+    let reader = image::ImageReader::new(cur).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(12_000);
+    limits.max_image_height = Some(12_000);
+    limits.max_alloc = Some(512 * 1024 * 1024);
+    let mut dec = reader.into_decoder().ok()?;
+    dec.set_limits(limits).ok()?;
+    let orientation = dec.orientation().ok();
+    let (w, h) = dec.dimensions();
+    if u64::from(w) * u64::from(h) > ctx.cfg.max_pixels {
+        ctx.reason("image_too_large");
+        return None;
+    }
+    let mut img = image::DynamicImage::from_decoder(dec).ok()?;
+    if let Some(o) = orientation {
+        img.apply_orientation(o);
+    }
+    Some(img.into_rgb8())
+}
+
+fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> Outcome {
+    let t = Instant::now();
+    let Some(mut native) = decode(ctx, bytes) else {
+        ctx.reason("decode_failed");
+        return Outcome::default();
+    };
+    ctx.width = native.width();
+    ctx.height = native.height();
+    if native.width().min(native.height()) < ctx.cfg.min_side {
+        ctx.reason("image_too_small");
+        return Outcome::default();
+    }
+    ctx.lap("decode", t);
+
+    // Working copy (detection + quality).
+    let t = Instant::now();
+    let ws = (ctx.cfg.work_max_side as f32 / native.width().max(native.height()) as f32).min(1.0);
+    let mut work = if ws < 1.0 { scale_rgb(&native, ws) } else { native.clone() };
+    let blur = laplacian_var(&gray(&work));
+    let glare = glare_share(&work, ctx.cfg.glare_v_min, ctx.cfg.glare_s_max);
+    if blur < ctx.cfg.blur_min {
+        ctx.reason("quality_blurry");
+    }
+    let page_glare = glare > ctx.cfg.glare_max_share;
+    if page_glare {
+        ctx.reason("quality_glare");
+    }
+    ctx.lap("quality", t);
+
+    // MRZ locate, trying 0 / 90cw / 90ccw, then 180 by reading line 2.
+    let t = Instant::now();
+    let mut found = None;
+    for rot in 0..3 {
+        let (n, w) = match rot {
+            0 => (None, None),
+            1 => (Some(image::imageops::rotate90(&native)), Some(image::imageops::rotate90(&work))),
+            _ => (Some(image::imageops::rotate270(&native)), Some(image::imageops::rotate270(&work))),
+        };
+        let wref = w.as_ref().unwrap_or(&work);
+        if let Some(b) = locate(ctx, eng, wref) {
+            if let (Some(n), Some(w)) = (n, w) {
+                native = n;
+                work = w;
+            }
+            found = Some(b);
+            break;
+        }
+        if ctx.late() {
+            break;
+        }
+    }
+    let Some(mut band) = found else {
+        ctx.lap("mrz_locate", t);
+        ctx.reason("mrz_not_found");
+        return Outcome::default();
+    };
+    let f = native.width() as f32 / work.width() as f32;
+    let mut geo = mrz_geometry(ctx, &native, &band, f);
+    if let Some(g) = &geo {
+        if upside_down(eng, &g.crop) {
+            native = image::imageops::rotate180(&native);
+            work = image::imageops::rotate180(&work);
+            geo = None;
+            if let Some(b) = locate(ctx, eng, &work) {
+                band = b;
+                geo = mrz_geometry(ctx, &native, &band, f);
+            }
+        }
+    }
+    ctx.lap("mrz_locate", t);
+    let Some(geo) = geo else {
+        ctx.reason("mrz_not_found");
+        return Outcome::default();
+    };
+
+    // Canonical page from the full-resolution original.
+    let t = Instant::now();
+    let p = ctx.cfg.page_ppm;
+    let pad = ctx.cfg.pad_mm;
+    let pm = geo.map;
+    let quad = [pm.native(-pad, -pad), pm.native(PAGE_W_MM + pad, -pad), pm.native(PAGE_W_MM + pad, PAGE_H_MM + pad), pm.native(-pad, PAGE_H_MM + pad)];
+    let pw = ((PAGE_W_MM + 2.0 * pad) * p).round() as u32;
+    let ph = ((PAGE_H_MM + 2.0 * pad) * p).round() as u32;
+    let Some(page) = warp_quad(&native, quad, pw, ph) else {
+        ctx.reason("rectify_failed");
+        return Outcome::default();
+    };
+    ctx.lap("rectify", t);
+
+    // MRZ read (line 2 by check digits; line 1 chosen later by filler noise).
+    let t = Instant::now();
+    let (mut mrz, line1s) = read_mrz(eng, &geo);
+    trace!("mrz best {:?} line1s {:?} ppm {:.2} top {:.1}", mrz.as_ref().map(|m| (&m.raw_lines, m.checks.count())), line1s, geo.map.ppm, geo.mrz_top_mm);
+    ctx.lap("mrz_read", t);
+    if ctx.late() {
+        ctx.reason("timeout");
+        return Outcome::default();
+    }
+
+    // Page OCR (VIZ only: lines above the MRZ).
+    let t = Instant::now();
+    let mrz_top_px = (geo.mrz_top_mm + pad) * p;
+    let lines = page_ocr(ctx, eng, &page, mrz_top_px - p);
+    ctx.lap("ocr", t);
+
+    if let Some(m) = &mut mrz {
+        // Pick line 1 separately: lowest filler noise, ties by agreement with the VIZ.
+        let texts: Vec<String> = lines.iter().map(|l| key(&l.text)).collect();
+        let score = |l1: &str| (mrz::line1_noise(l1), -(printed_agreement(l1, &texts) as i64));
+        if let Some(best) = line1s.iter().min_by_key(|l| score(l)) {
+            if score(best) < score(&m.raw_lines[0]) {
+                let l2 = m.raw_lines[1].clone();
+                *m = mrz::parse_td3(best, &l2);
+            }
+        }
+        if !m.checks.all() {
+            ctx.reason("mrz_check_digits");
+        }
+    } else {
+        ctx.reason("mrz_unreadable");
+    }
+    let mrz = mrz.unwrap_or_default();
+
+    // Anchor.
+    let t = Instant::now();
+    let page_gray = gray(&page);
+    let ap = ctx.cfg.anchor.clone();
+    let anchor = Anchor { p: &ap, geo: PageGeo { ppm: p, pad: pad * p, mrz_top_mm: Some(geo.mrz_top_mm) } };
+    let ink = |label: &Line, lines: &[Line]| ink_under(&page_gray, label, lines, p, &ap);
+    let d = anchor.run(&lines, &mrz, &ink);
+    #[cfg(feature = "debug-trace")]
+    for l in &lines {
+        trace!("line {:?} conf {:.2} at ({:.1},{:.1}) mm", l.text, l.conf, l.x / p - pad, l.y / p - pad);
+    }
+    trace!("decision present {:?} src {:?} why {} line {:?} d=({:?},{:?})", d.present, d.source, d.why, d.line.as_ref().map(|l| &l.text), d.surname_distance, d.given_distance);
+    ctx.lap("anchor", t);
+    let mut out = Outcome { surname_distance: d.surname_distance, given_distance: d.given_distance, ..Default::default() };
+    if d.source == Source::NotApplicable {
+        ctx.reason("not_applicable");
+        out.tier = Some('C');
+        return out;
+    }
+    if d.present.is_none() {
+        ctx.reason(&format!("middle_uncertain:{}", d.why));
+    }
+
+    // Re-read and vote.
+    let t = Instant::now();
+    let mut ti = TierInput {
+        present: d.present,
+        surname_distance: d.surname_distance,
+        given_distance: d.given_distance,
+        checks_ok: mrz.checks.all(),
+        expect_ok: expect_ok(req, &mrz),
+        expect_names_ok: expect_names_ok(req, &mrz),
+        names_from_viz: d.names_from_viz,
+        glare: page_glare,
+        ..Default::default()
+    };
+    let field = match d.present {
+        Some(true) => match reread_middle(ctx, eng, &native, &page, &pm, &d, &mut ti) {
+            Some(f) => Some(f),
+            None => {
+                ti.present = None;
+                ctx.reason("reread_unreadable");
+                None
+            }
+        },
+        Some(false) => {
+            if let Some(g) = label_glare(ctx, &page, &d, &lines) {
+                ti.glare |= g;
+            }
+            let conf = if ti.checks_ok { 0.95 } else { 0.5 };
+            Some(FieldOut { value: Some(String::new()), folded: Some(String::new()), present: Some(false), confidence: conf })
+        }
+        None => None,
+    };
+    ctx.lap("reread", t);
+    if ctx.late() {
+        ctx.reason("timeout");
+        return out;
+    }
+    out.cap_height_px = ti.cap_height_px;
+    let tier = tier::decide(&ti, &ctx.cfg.tier, &mut ctx.reasons);
+    out.tier = Some(tier);
+    out.field = if ti.present.is_none() { Some(FieldOut::uncertain()) } else { field };
+    out
+}
+
+/// Two MRZ lines found by the detector on the working copy.
+#[derive(Debug, Clone)]
+struct Band {
+    l1: DetBox,
+    l2: DetBox,
+}
+
+fn locate(ctx: &Ctx, eng: &mut Engine, work: &RgbImage) -> Option<Band> {
+    let boxes = eng.detect(work, DetParams { min_side: 640, max_side: 1280, ..DetParams::default() }).ok()?;
+    let ww = work.width() as f32;
+    let lines: Vec<&DetBox> = boxes.iter().filter(|b| b.w / b.h >= 10.0 && b.w >= 0.3 * ww).collect();
+    let tol = ctx.cfg.pair_width_tol;
+    let mut best: Option<(Band, f32)> = None;
+    for a in &lines {
+        for b in &lines {
+            if std::ptr::eq(*a, *b) {
+                continue;
+            }
+            if (a.w - b.w).abs() > tol * a.w.max(b.w) || (a.angle - b.angle).abs() > 4.0 {
+                continue;
+            }
+            let t = a.angle.to_radians();
+            let (dxw, dyw) = (b.cx - a.cx, b.cy - a.cy);
+            let dy = -dxw * t.sin() + dyw * t.cos();
+            // left ends aligned (MRZ lines both start at character 0)
+            let la = a.cx - a.w / 2.0 * t.cos();
+            let lb = b.cx - b.w / 2.0 * t.cos();
+            let lh = a.h.max(b.h);
+            if !(0.8 * lh < dy && dy < 4.0 * lh) || (la - lb).abs() > 0.1 * a.w.max(b.w) {
+                continue;
+            }
+            let score = a.w + b.w + 0.1 * (a.cy + b.cy);
+            if best.as_ref().is_none_or(|x| score > x.1) {
+                best = Some((Band { l1: (*a).clone(), l2: (*b).clone() }, score));
+            }
+        }
+    }
+    if let Some((b, _)) = best {
+        return Some(b);
+    }
+    // Both lines merged into one box.
+    let merged = boxes
+        .iter()
+        .filter(|b| (5.0..16.0).contains(&(b.w / b.h)) && b.w >= 0.4 * ww)
+        .max_by(|a, b| a.cy.total_cmp(&b.cy))?;
+    let t = merged.angle.to_radians();
+    let (nx, ny) = (-t.sin(), t.cos());
+    let q = merged.h / 4.0;
+    let mk = |s: f32| {
+        let mut d = merged.clone();
+        d.cx += s * q * nx;
+        d.cy += s * q * ny;
+        d.h = merged.h / 2.0;
+        d
+    };
+    Some(Band { l1: mk(-1.0), l2: mk(1.0) })
+}
+
+/// MRZ crop and the page mapping measured from its ink.
+struct MrzGeo {
+    crop: RgbImage,
+    /// Row split (crop y).
+    split: u32,
+    map: PageMap,
+    mrz_top_mm: f32,
+    /// First ink column (crop px): left edge of character 0.
+    ink_first: f32,
+    /// Character pitch (crop px).
+    pitch: f32,
+}
+
+fn mrz_geometry(ctx: &Ctx, native: &RgbImage, band: &Band, f: f32) -> Option<MrzGeo> {
+    let a = ((band.l1.angle + band.l2.angle) / 2.0).to_radians();
+    let u = (a.cos(), a.sin());
+    let v = (-a.sin(), a.cos());
+    let c = ((band.l1.cx + band.l2.cx) / 2.0 * f, (band.l1.cy + band.l2.cy) / 2.0 * f);
+    let spacing = ((band.l2.cx - band.l1.cx) * v.0 + (band.l2.cy - band.l1.cy) * v.1) * f;
+    if spacing < 4.0 {
+        return None;
+    }
+    let wn = band.l1.w.max(band.l2.w) * f * 1.04;
+    let hn = spacing + 1.3 * (band.l1.h + band.l2.h) / 2.0 * f;
+    let s = ctx.cfg.mrz_line_px / spacing;
+    let (ow, oh) = ((wn * s).round() as u32, (hn * s).round() as u32);
+    let corner = |sx: f32, sy: f32| (c.0 + sx * wn / 2.0 * u.0 + sy * hn / 2.0 * v.0, c.1 + sx * wn / 2.0 * u.1 + sy * hn / 2.0 * v.1);
+    let crop = warp_quad(native, [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)], ow, oh)?;
+    // Ink extents.
+    let g = gray(&crop);
+    let lvl = crate::imgops::otsu(&g);
+    let (w, h) = (g.width() as usize, g.height() as usize);
+    let dark = |x: usize, y: usize| g.get_pixel(x as u32, y as u32)[0] <= lvl;
+    let rows: Vec<usize> = (0..h).map(|y| (0..w).filter(|&x| dark(x, y)).count()).collect();
+    let (lo, hi) = (h * 3 / 10, h * 7 / 10);
+    let mut split = lo;
+    let mut minv = usize::MAX;
+    for (y, r) in rows.iter().enumerate().take(hi).skip(lo) {
+        let sm = r + rows.get(y.wrapping_sub(1)).copied().unwrap_or(*r) + rows.get(y + 1).copied().unwrap_or(*r);
+        if sm < minv {
+            minv = sm;
+            split = y;
+        }
+    }
+    let row_min = (w as f32 * 0.01) as usize;
+    let ink_top = rows.iter().position(|&r| r > row_min)?;
+    let ink_bottom = rows.iter().rposition(|&r| r > row_min)?;
+    let col_min = ((h as f32 * 0.5 * 0.08) as usize).max(2);
+    let mut first = usize::MAX;
+    let mut last = 0usize;
+    for (y0, y1) in [(0, split), (split, h)] {
+        let cols: Vec<usize> = (0..w).filter(|&x| (y0..y1).filter(|&y| dark(x, y)).count() > col_min).collect();
+        if let (Some(&a), Some(&b)) = (cols.first(), cols.last()) {
+            first = first.min(a);
+            last = last.max(b);
+        }
+    }
+    if first >= last {
+        return None;
+    }
+    let ink_w = (last - first) as f32;
+    let ppm_c = ink_w / 43.6 / MRZ_PITCH_MM;
+    let ppm = ppm_c / s;
+    if !(3.0..=80.0).contains(&ppm) {
+        return None;
+    }
+    let to_native = |x: f32, y: f32| {
+        let (dx, dy) = ((x - ow as f32 / 2.0) / s, (y - oh as f32 / 2.0) / s);
+        (c.0 + dx * u.0 + dy * v.0, c.1 + dx * u.1 + dy * v.1)
+    };
+    let mrz_bottom_y_mm = PAGE_H_MM - ctx.cfg.mrz_bottom_mm;
+    let map = PageMap { frame: Frame { u, v }, origin: to_native(first as f32, ink_bottom as f32), ppm, mrz_left_mm: ctx.cfg.mrz_left_mm, mrz_bottom_y_mm };
+    let mrz_top_mm = mrz_bottom_y_mm - (ink_bottom - ink_top) as f32 / ppm_c;
+    Some(MrzGeo { crop, split: split as u32, map, mrz_top_mm, ink_first: first as f32, pitch: ink_w / 43.6 })
+}
+
+fn mrz_score(r: &ocr::Rec) -> f32 {
+    let n = r.text.chars().filter(|c| !c.is_whitespace()).count().max(1);
+    let ok = mrz::clean(&r.text).chars().count() as f32 / n as f32;
+    let digits = r.text.chars().filter(char::is_ascii_digit).count() as f32;
+    r.conf * ok + 0.01 * digits
+}
+
+fn upside_down(eng: &mut Engine, crop: &RgbImage) -> bool {
+    let h = crop.height();
+    let bottom = image::imageops::crop_imm(crop, 0, h / 2, crop.width(), h - h / 2).to_image();
+    let flipped = image::imageops::rotate180(crop);
+    let fb = image::imageops::crop_imm(&flipped, 0, h / 2, flipped.width(), h - h / 2).to_image();
+    match (eng.recognise(&bottom), eng.recognise(&fb)) {
+        (Ok(a), Ok(b)) => mrz_score(&b) > mrz_score(&a) + 0.1,
+        _ => false,
+    }
+}
+
+fn fit44(t: &str, line2: bool) -> String {
+    let n = t.chars().count();
+    if n == mrz::TD3_LEN {
+        return t.to_string();
+    }
+    let c: Vec<char> = t.chars().collect();
+    if line2 && (30..mrz::TD3_LEN).contains(&n) {
+        // '<' runs collapsed in the personal-number filler: keep the fixed fields and
+        // the two trailing check digits.
+        let head: String = c[..28].iter().collect();
+        return format!("{head}{}{}{}", "<".repeat(14), c[n - 2], c[n - 1]);
+    }
+    let mut s: String = c.iter().take(mrz::TD3_LEN).collect();
+    while s.chars().count() < mrz::TD3_LEN {
+        s.push('<');
+    }
+    s
+}
+
+fn cell_vec(bin: &GrayImage, x0: u32, x1: u32) -> Option<Vec<f32>> {
+    if x1 <= x0 + 1 || x1 > bin.width() {
+        return None;
+    }
+    let cell = image::imageops::crop_imm(bin, x0, 0, x1 - x0, bin.height()).to_image();
+    let small = image::imageops::resize(&cell, 20, 28, image::imageops::FilterType::Triangle);
+    let mut v: Vec<f32> = small.pixels().map(|p| f32::from(p[0])).collect();
+    let m = v.iter().sum::<f32>() / v.len() as f32;
+    v.iter_mut().for_each(|x| *x -= m);
+    let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if n < 1e-6 {
+        return None;
+    }
+    v.iter_mut().for_each(|x| *x /= n);
+    Some(v)
+}
+
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// Binarised (ink = 255) copy of a row strip.
+fn binarise(g: &GrayImage) -> GrayImage {
+    let lvl = crate::imgops::otsu(g);
+    GrayImage::from_fn(g.width(), g.height(), |x, y| image::Luma([if g.get_pixel(x, y)[0] <= lvl { 255 } else { 0 }]))
+}
+
+fn pad_white(img: &RgbImage, p: u32) -> RgbImage {
+    let mut bg: Vec<[u8; 3]> = img.pixels().map(|q| q.0).collect();
+    bg.sort_by_key(|q| u32::from(q[0]) + u32::from(q[1]) + u32::from(q[2]));
+    let fill = bg.get(bg.len() * 3 / 4).copied().unwrap_or([255, 255, 255]);
+    let mut out = RgbImage::from_pixel(img.width() + 2 * p, img.height() + 2 * p, image::Rgb(fill));
+    image::imageops::overlay(&mut out, img, i64::from(p), i64::from(p));
+    out
+}
+
+/// Recognise a run of `n` non-filler MRZ cells; retry rescalings and keep the
+/// first read of length n.
+fn read_run(eng: &mut Engine, crop: &RgbImage, n: usize) -> Option<String> {
+    let mut first = None;
+    for v in 0..4 {
+        let img = match v {
+            1 => scale_rgb(crop, 1.5),
+            2 => scale_rgb(crop, 0.75),
+            3 => unsharp(crop, 2.0),
+            _ => crop.clone(),
+        };
+        let t = mrz::clean(&eng.recognise(&pad_white(&img, 8)).ok()?.text);
+        if t.chars().count() == n {
+            return Some(t);
+        }
+        first.get_or_insert(t);
+    }
+    first
+}
+
+/// Fixed-pitch reconstruction: cut each row into 44 cells, mark filler cells by
+/// correlation with the '<' glyph (learned from the last cell of line 1, which is
+/// filler for any name shorter than the field), and recognise only the
+/// non-filler runs. The recogniser is unreliable on long '<' runs read whole.
+fn read_by_cells(eng: &mut Engine, img: &RgbImage, geo: &MrzGeo, whole: &[String; 2]) -> Option<[String; 2]> {
+    let (w, h) = (img.width(), img.height());
+    let (f, p) = (geo.ink_first, geo.pitch);
+    let rows = [(0, geo.split), (geo.split, h - geo.split)];
+    let cx = |i: usize| ((f - 0.2 * p + i as f32 * p).max(0.0) as u32).min(w);
+    let mut bins = Vec::new();
+    for (y, hh) in rows {
+        let strip = image::imageops::crop_imm(img, 0, y, w, hh).to_image();
+        bins.push((strip.clone(), binarise(&gray(&strip))));
+    }
+    let tmpl = cell_vec(&bins[0].1, cx(43), cx(44))?;
+    let like = |b: &GrayImage, i: usize| cell_vec(b, cx(i), cx(i + 1)).is_some_and(|v| dot(&v, &tmpl) > 0.6);
+    if !whole[0].ends_with("<<<") && (0..43).filter(|&i| like(&bins[0].1, i)).count() < 12 {
+        return None;
+    }
+    let mut out: [String; 2] = [String::new(), String::new()];
+    for (r, (strip, bin)) in bins.iter().enumerate() {
+        let filler: Vec<bool> = (0..44).map(|i| like(bin, i)).collect();
+        let mut chars = vec!['<'; 44];
+        let mut i = 0;
+        while i < 44 {
+            if filler[i] {
+                i += 1;
+                continue;
+            }
+            let mut j = i;
+            while j < 44 && !filler[j] {
+                j += 1;
+            }
+            let (a, b) = (cx(i), cx(j));
+            if b > a + 1 {
+                let crop = image::imageops::crop_imm(strip, a, 0, b - a, strip.height()).to_image();
+                let t = read_run(eng, &crop, j - i).unwrap_or_default();
+                let wl: Vec<char> = whole[r].chars().collect();
+                let tc: Vec<char> = if t.chars().count() == j - i {
+                    t.chars().collect()
+                } else if wl.len() == 44 {
+                    wl[i..j].to_vec()
+                } else {
+                    let mut v: Vec<char> = t.chars().take(j - i).collect();
+                    v.resize(j - i, '<');
+                    v
+                };
+                chars[i..j].copy_from_slice(&tc);
+            }
+            i = j;
+        }
+        out[r] = chars.into_iter().collect();
+    }
+    Some(out)
+}
+
+fn read_mrz(eng: &mut Engine, geo: &MrzGeo) -> (Option<Mrz>, Vec<String>) {
+    let crop = &geo.crop;
+    let (w, h) = (crop.width(), crop.height());
+    let mut best: Option<Mrz> = None;
+    let mut line1s = Vec::new();
+    for variant in ["raw", "clahe", "sharp"] {
+        let img = match variant {
+            "clahe" => to_rgb(&clahe(&gray(crop), 2.0, 8)),
+            "sharp" => unsharp(crop, 2.0),
+            _ => crop.clone(),
+        };
+        let r1 = image::imageops::crop_imm(&img, 0, 0, w, geo.split).to_image();
+        let r2 = image::imageops::crop_imm(&img, 0, geo.split, w, h - geo.split).to_image();
+        let (Ok(a), Ok(b)) = (eng.recognise(&r1), eng.recognise(&r2)) else { continue };
+        let whole = [fit44(&mrz::clean(&a.text), false), fit44(&mrz::clean(&b.text), true)];
+        let mut cands = vec![whole.clone()];
+        if let Some(c) = read_by_cells(eng, &img, geo, &whole) {
+            cands.insert(0, c);
+        }
+        for [l1, l2] in cands {
+            let m = mrz::parse_td3(&l1, &l2);
+            line1s.push(m.raw_lines[0].clone());
+            if best.as_ref().is_none_or(|x| m.checks.count() > x.checks.count()) {
+                best = Some(m);
+            }
+        }
+        if let Some(x) = &best {
+            if x.checks.all() && line1s.iter().any(|l| mrz::line1_noise(l) == 0 && l.starts_with("P<")) {
+                break;
+            }
+        }
+    }
+    (best, line1s)
+}
+
+fn printed_agreement(l1: &str, texts: &[String]) -> f64 {
+    let p = mrz::parse_td3(l1, "");
+    let mut s = 0.0;
+    for name in [p.surname.replace(' ', ""), p.given_names.replace(' ', "")] {
+        if !name.is_empty() {
+            s += texts.iter().map(|t| ratio(&name, t)).fold(0.0, f64::max);
+        }
+    }
+    s
+}
+
+fn page_ocr(ctx: &Ctx, eng: &mut Engine, page: &RgbImage, y_max_px: f32) -> Vec<Line> {
+    let Ok(boxes) = eng.detect(page, DetParams { min_side: 736, max_side: 1600, ..DetParams::default() }) else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    for b in boxes {
+        let (x, y, w, h) = b.aabb();
+        if y + h / 2.0 >= y_max_px || w < 4.0 || h < 4.0 {
+            continue;
+        }
+        // Only the names column (left edge 28-75 mm, keystone shifts included) can
+        // hold the names, their labels and the fields right under them.
+        let left_mm = x / ctx.cfg.page_ppm - ctx.cfg.pad_mm;
+        if !(28.0..=75.0).contains(&left_mm) {
+            continue;
+        }
+        let x0 = x.max(0.0) as u32;
+        let y0 = y.max(0.0) as u32;
+        let x1 = ((x + w).ceil() as u32).min(page.width());
+        let y1 = ((y + h).ceil() as u32).min(page.height());
+        if x1 <= x0 + 2 || y1 <= y0 + 2 {
+            continue;
+        }
+        let crop = image::imageops::crop_imm(page, x0, y0, x1 - x0, y1 - y0).to_image();
+        let Ok(r) = eng.recognise(&crop) else { continue };
+        if r.text.is_empty() || r.conf < ctx.cfg.min_line_conf {
+            continue;
+        }
+        lines.push(Line { text: r.text, conf: r.conf, min_conf: r.min_conf, x, y, w, h });
+    }
+    lines.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+    lines
+}
+
+fn ink_under(g: &GrayImage, label: &Line, lines: &[Line], ppm: f32, p: &AnchorParams) -> usize {
+    let y0 = label.y + label.h + 0.2 * ppm;
+    let next = lines
+        .iter()
+        .filter(|l| l.y > label.y + label.h && (l.x - label.x).abs() <= p.column_tol_mm * ppm && crate::anchor::label_kind(&l.text).is_some())
+        .map(|l| l.y)
+        .fold(f32::MAX, f32::min);
+    let y1 = next.min(label.y + label.h + 6.0 * ppm).min(g.height() as f32);
+    let x0 = (label.x - ppm).max(0.0);
+    let x1 = (label.x + label.w).min(g.width() as f32);
+    if y1 <= y0 + 1.0 || x1 <= x0 + 1.0 {
+        return 0;
+    }
+    let sub = image::imageops::crop_imm(g, x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32).to_image();
+    let min_h = p.ink_min_glyph_mm * ppm;
+    crate::imgops::dark_components(&sub, p.ink_dark_max).iter().filter(|c| c.3 as f32 >= min_h).count()
+}
+
+fn region_glare(ctx: &Ctx, page: &RgbImage, x: f32, y: f32, w: f32, h: f32) -> f64 {
+    let x0 = x.max(0.0) as u32;
+    let y0 = y.max(0.0) as u32;
+    let x1 = ((x + w) as u32).min(page.width());
+    let y1 = ((y + h) as u32).min(page.height());
+    if x1 <= x0 || y1 <= y0 {
+        return 0.0;
+    }
+    let sub = image::imageops::crop_imm(page, x0, y0, x1 - x0, y1 - y0).to_image();
+    glare_share(&sub, ctx.cfg.glare_v_min, ctx.cfg.glare_s_max)
+}
+
+fn label_glare(ctx: &Ctx, page: &RgbImage, d: &Decision, lines: &[Line]) -> Option<bool> {
+    let label = lines.iter().find(|l| crate::anchor::label_kind(&l.text) == Some(crate::anchor::LabelKind::Middle))?;
+    let p = ctx.cfg.page_ppm;
+    let _ = d;
+    Some(region_glare(ctx, page, label.x, label.y, label.w.max(40.0 * p), label.h + 6.0 * p) > ctx.cfg.field_glare_max_share)
+}
+
+fn expect_ok(req: &ReadRequest, m: &Mrz) -> bool {
+    let Some(e) = &req.expect else { return true };
+    let dob_ok = e.date_of_birth.as_deref().is_none_or(|d| d.trim().is_empty() || d.trim() == m.date_of_birth);
+    let doc_ok = e
+        .document_number
+        .as_deref()
+        .is_none_or(|d| d.trim().is_empty() || d.trim().to_uppercase().replace('<', "") == m.document_number);
+    dob_ok && doc_ok
+}
+
+fn expect_names_ok(req: &ReadRequest, m: &Mrz) -> bool {
+    let Some(e) = &req.expect else { return true };
+    if m.names_unsplit {
+        return true; // names_from_viz caps the tier instead
+    }
+    let same = |exp: &Option<String>, got: &str| exp.as_deref().is_none_or(|s| s.trim().is_empty() || key(s) == got.replace(' ', ""));
+    same(&e.surname, &m.surname) && same(&e.given_names, &m.given_names)
+}
+
+/// One OCR read of the middle-name box.
+struct Vote {
+    text: String,
+    conf: f32,
+    min_conf: f32,
+}
+
+fn reread_middle(ctx: &mut Ctx, eng: &mut Engine, native: &RgbImage, page: &RgbImage, pm: &PageMap, d: &Decision, ti: &mut TierInput) -> Option<FieldOut> {
+    let mid = d.line.as_ref()?;
+    let p = ctx.cfg.page_ppm;
+    let pad = ctx.cfg.pad_mm;
+    // mm around the box: wide sideways (a cut-off tail), tight vertically (the
+    // label sits ~1 mm above the value).
+    let (padx, pady) = (1.0, 0.2);
+    // page px -> page mm
+    let mm = |px: f32| px / p - pad;
+    let (x0, y0) = (mm(mid.x) - padx, mm(mid.y) - pady);
+    let (x1, y1) = (mm(mid.x + mid.w) + padx, mm(mid.y + mid.h) + pady);
+    let quad = [pm.native(x0, y0), pm.native(x1, y0), pm.native(x1, y1), pm.native(x0, y1)];
+    let hh = ctx.cfg.reread_height_px;
+    let ww = (((x1 - x0) / (y1 - y0)) * hh as f32).round() as u32;
+    let crop = warp_quad(native, quad, ww, hh)?;
+    let native_h = (y1 - y0) * pm.ppm; // native px of the crop height
+    let g = gray(&crop);
+    let cl = to_rgb(&clahe(&g, 2.0, 4));
+    let mut votes = vec![Vote { text: mid.text.clone(), conf: mid.conf, min_conf: mid.min_conf }];
+    for im in [&crop, &cl] {
+        if let Ok(r) = eng.recognise(im) {
+            votes.push(Vote { text: r.text, conf: r.conf, min_conf: r.min_conf });
+        }
+    }
+    // Vote on the folded form, weighted by confidence.
+    let mut groups: BTreeMap<String, Vec<&Vote>> = BTreeMap::new();
+    for v in &votes {
+        let k = key(&v.text);
+        if !k.is_empty() {
+            groups.entry(k).or_default().push(v);
+        }
+    }
+    #[cfg(feature = "debug-trace")]
+    for v in &votes {
+        trace!("vote {:?} conf {:.3} min {:.3}", v.text, v.conf, v.min_conf);
+    }
+    let total: f32 = votes.iter().map(|v| v.conf).sum::<f32>().max(1e-6);
+    let (_, winners) = groups.iter().max_by(|a, b| {
+        let sa: f32 = a.1.iter().map(|v| v.conf).sum();
+        let sb: f32 = b.1.iter().map(|v| v.conf).sum();
+        sa.total_cmp(&sb)
+    })?;
+    let geo = reread::letter_geometry(&g);
+    let mut cands: Vec<String> = winners.iter().map(|v| norm_name(&v.text)).collect();
+    let mut spacing_inferred = false;
+    let mut printed;
+    if let Some(gm) = &geo {
+        let nw = reread::word_count(gm);
+        let m: Vec<String> = cands.iter().filter(|c| c.split(' ').count() == nw).cloned().collect();
+        if !m.is_empty() {
+            cands = m;
+        }
+        printed = best_printed(&cands, winners);
+        if nw != printed.split(' ').count() {
+            spacing_inferred = true;
+            if let Some(fx) = reread::insert_spaces(&printed, gm) {
+                if fx.split(' ').count() == nw {
+                    printed = fx;
+                }
+            }
+        }
+    } else {
+        printed = best_printed(&cands, winners);
+    }
+    let mut enye = false;
+    if let Some(gm) = &geo {
+        if !printed.contains('Ñ') {
+            let (t, n) = reread::restore_enye(&printed, gm);
+            if n > 0 {
+                printed = t;
+                enye = true;
+            }
+        }
+        ti.cap_height_px = Some(f64::from(gm.cap_h * native_h / hh as f32));
+    }
+    let wsum: f32 = winners.iter().map(|v| v.conf).sum();
+    let wmax = winners.iter().map(|v| v.conf).fold(0.0, f32::max);
+    let conf = f64::from(wsum / total * wmax);
+    // Reads agree on the text; the best read's weakest character must clear the bar.
+    let min_char = winners.iter().map(|v| v.min_conf).fold(0.0, f32::max);
+    let fg = region_glare(ctx, page, mid.x, mid.y - 0.2 * mid.h, mid.w * 1.6, mid.h * 1.4);
+    if fg > ctx.cfg.field_glare_max_share {
+        ctx.reason("glare_near_field");
+        ti.glare = true;
+    }
+    ti.has_value = !printed.is_empty();
+    ti.reads_agree = winners.len() >= 2;
+    ti.conf = conf;
+    ti.min_char_conf = f64::from(min_char);
+    ti.enye_restored = enye;
+    ti.spacing_inferred = spacing_inferred;
+    let printed = norm_name(&printed);
+    Some(FieldOut { folded: Some(fold(&printed)), value: Some(printed), present: Some(true), confidence: (conf * 1000.0).round() / 1000.0 })
+}
+
+/// Printed form: prefer a reading that kept diacritics, else the most confident.
+fn best_printed(cands: &[String], winners: &[&Vote]) -> String {
+    let conf_of = |c: &str| winners.iter().filter(|v| norm_name(&v.text) == c).map(|v| v.conf).fold(0.0, f32::max);
+    cands
+        .iter()
+        .max_by(|a, b| (fold(a) != **a, conf_of(a)).partial_cmp(&(fold(b) != **b, conf_of(b))).unwrap_or(std::cmp::Ordering::Equal))
+        .cloned()
+        .unwrap_or_default()
+}
