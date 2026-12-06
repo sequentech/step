@@ -696,6 +696,12 @@ type Query {
 }
 
 type Query {
+    getElectionEventDashboardScope(
+        election_event_id: uuid!
+    ): ElectionEventDashboardScopeOutput
+}
+
+type Query {
     getElectionStats(object: ElectionStatsInput!): ElectionStatsOutput
 }
 
@@ -1571,6 +1577,15 @@ type CastVotesPerDay {
 type VotersByChannel {
     channel: String!
     count: Int!
+}
+
+enum ElectionEventDashboardScope {
+    EVENT
+    ELECTION
+}
+
+type ElectionEventDashboardScopeOutput {
+    scope: ElectionEventDashboardScope!
 }
 
 type ElectionEventStatsOutput {

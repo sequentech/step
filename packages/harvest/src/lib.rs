@@ -199,6 +199,7 @@ fn build_application_with(
                 routes::elections::create_election,
                 routes::areas::upsert_area,
                 routes::election_event_stats::get_election_event_stats,
+                routes::election_event_stats::get_election_event_dashboard_scope,
                 routes::election_stats::get_election_stats,
                 routes::scheduled_event::create_scheduled_event,
                 routes::import_areas::import_areas_route,

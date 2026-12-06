@@ -15,7 +15,9 @@ import React, {
     useCallback,
 } from "react"
 import {useRecordContext, useSidebarState, RecordContextProvider} from "react-admin"
+import {useQuery} from "@apollo/client"
 import {Sequent_Backend_Election_Event} from "@/gql/graphql"
+import {GET_ELECTION_EVENT_DASHBOARD_SCOPE} from "@/queries/GetElectionEventDashboardScope"
 import ElectionHeader from "@/components/ElectionHeader"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {IPermissions} from "@/types/keycloak"
@@ -38,7 +40,12 @@ import {LOGS_TAB_ID} from "@/components/logs/messagingLogFilters"
 import {VOTERS_TAB_ID, VOTER_LINK_PARAM, voterInLink} from "../User/voterLink"
 import {KEYS_TAB_ID, TALLY_TAB_ID} from "@/services/trusteeKeysStepUp"
 import {showMessagingTab} from "./messagingTabAccess"
-import {showEventDashboardTab} from "./dashboardTabAccess"
+import {
+    EEventDashboardScope,
+    IEventDashboardScopeQuery,
+    needsEventDashboardScope,
+    showEventDashboardTab,
+} from "./dashboardTabAccess"
 import {LockdownBanner} from "./LockdownBanner"
 import {LockdownNowButton} from "./LockdownNowButton"
 import {ElectionEventDataTab} from "./ElectionEventDataTab"
@@ -240,7 +247,9 @@ const ApprovalsTab: React.FC<{showList: string | undefined}> = ({showList}) => {
 // ---------------------------------------------------------------------
 // Main Component
 // ---------------------------------------------------------------------
-export const ElectionEventTabs: React.FC = () => {
+const ElectionEventTabsContent: React.FC<{dashboardScope?: EEventDashboardScope}> = ({
+    dashboardScope,
+}) => {
     const record = useRecordContext<Sequent_Backend_Election_Event>()
     const authContext = useContext(AuthContext)
     const {globalSettings: localSettings} = useContext(SettingsContext)
@@ -328,7 +337,8 @@ export const ElectionEventTabs: React.FC = () => {
     // Post-limited users see the Dashboard of their own election only.
     const showDashboard = showEventDashboardTab(
         (permissions) => authContext.isAuthorized(true, authContext.tenantId, permissions),
-        authContext.permissionLabels
+        authContext.permissionLabels,
+        dashboardScope
     )
     const showData = dataMode === EEventDataMode.EDIT || dataMode === EEventDataMode.LOCKED_DOWN
     const showTextData =
@@ -736,4 +746,36 @@ export const ElectionEventTabs: React.FC = () => {
             </Box>
         </Box>
     )
+}
+
+/**
+ * A user with permission labels sees the event's Dashboard only when harvest
+ * says their labels reach every election of the event. The tabs wait for its
+ * answer, so they don't shift when the Dashboard joins them.
+ */
+export const ElectionEventTabs: React.FC = () => {
+    const record = useRecordContext<Sequent_Backend_Election_Event>()
+    const authContext = useContext(AuthContext)
+    const needsScope = needsEventDashboardScope(
+        (permissions) => authContext.isAuthorized(true, authContext.tenantId, permissions),
+        authContext.permissionLabels
+    )
+    const {data, loading} = useQuery<IEventDashboardScopeQuery>(
+        GET_ELECTION_EVENT_DASHBOARD_SCOPE,
+        {
+            variables: {electionEventId: record?.id},
+            skip: !needsScope || !record?.id,
+            fetchPolicy: "network-only",
+        }
+    )
+
+    if (loading) {
+        return (
+            <Box>
+                <CircularProgress />
+            </Box>
+        )
+    }
+
+    return <ElectionEventTabsContent dashboardScope={data?.dashboardScope?.scope} />
 }

@@ -254,7 +254,7 @@ fn permitted_election_ids(
     (permitted.len() < elections.len()).then_some(permitted)
 }
 
-async fn event_elections_permission_labels(
+pub(crate) async fn event_elections_permission_labels(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,

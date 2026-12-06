@@ -84,9 +84,10 @@ fn the_dashboard_counts_the_events_voters_elections_and_areas() {
 }
 
 /// As Hasura scoped the cast vote rows, the dashboards count only the ballots
-/// of the elections the admin's permission labels allow. A Post-limited admin
-/// reads them per election only: the event-level dashboard refuses them, as
-/// its election, area and voter counts are event-wide.
+/// of the elections the admin's permission labels allow. An admin whose
+/// labels miss an election of the event reads them per election only: the
+/// event-level dashboard refuses them, as its election, area and voter counts
+/// are event-wide.
 #[test]
 fn the_dashboards_count_only_the_ballots_of_permitted_elections() {
     rows::run(async {
@@ -114,19 +115,30 @@ fn the_dashboards_count_only_the_ballots_of_permitted_elections() {
         let south = dashboard(&event).permission_labels(&["south"]);
         let north = dashboard(&event).permission_labels(&["north"]);
 
-        for claims in [&south, &north] {
-            let (status, message) = text(
-                post(
-                    &client,
-                    "/election-event/stats",
-                    claims,
-                    &stats_request(&event),
-                )
-                .await,
+        let (status, message) = text(
+            post(
+                &client,
+                "/election-event/stats",
+                &south,
+                &stats_request(&event),
             )
-            .await;
-            assert_eq!(status, Status::Forbidden, "{message}");
-        }
+            .await,
+        )
+        .await;
+        assert_eq!(status, Status::Forbidden, "{message}");
+        // North reaches both elections, the open one and its own.
+        let (status, body) = json(
+            post(
+                &client,
+                "/election-event/stats",
+                &north,
+                &stats_request(&event),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, Status::Ok, "{body}");
+        assert_eq!(body["total_distinct_voters"], 3);
 
         let mut labelled_stats = stats_request(&event);
         labelled_stats["election_id"] = json!(labelled);
@@ -141,6 +153,71 @@ fn the_dashboards_count_only_the_ballots_of_permitted_elections() {
         .await;
         assert_eq!(status, Status::Ok, "{body}");
         assert_eq!(body["total_distinct_voters"], 2);
+    })
+}
+
+/// The admin of the demo holds the label of every Post, so the event-level
+/// dashboard is theirs, as `/election-event/dashboard-scope` tells the Admin
+/// Portal. A caller missing a Post's label reads it per election only; one
+/// without labels, as before.
+#[test]
+fn a_caller_with_every_posts_label_reads_the_event_dashboard() {
+    rows::run(async {
+        let services = Services::on_test_database().await;
+        let client = services.client().await;
+        let event = rows::event(&services.hasura).await;
+        let posts = ["BANGKOK", "HONGKONG", "CANBERRA", "MELBOURNE"];
+        for post in posts {
+            let election = event.election(&services.hasura).await;
+            rows::execute(
+                &services.hasura,
+                "UPDATE sequent_backend.election SET permission_label = $2 WHERE id = $1",
+                &[&uuid::Uuid::parse_str(&election).unwrap(), &post],
+            )
+            .await;
+        }
+        let _ballot_box = event.ballot_box(&services.hasura).await;
+        let scope_request =
+            json!({"election_event_id": event.election_event_id});
+        for (labels, stats, scope) in [
+            (&posts[..], Status::Ok, "EVENT"),
+            (&posts[..1], Status::Forbidden, "ELECTION"),
+            (&posts[..3], Status::Forbidden, "ELECTION"),
+            (&[][..], Status::Ok, "EVENT"),
+        ] {
+            let claims = if labels.is_empty() {
+                dashboard(&event)
+            } else {
+                dashboard(&event).permission_labels(labels)
+            };
+            let response = post(
+                &client,
+                "/election-event/stats",
+                &claims,
+                &stats_request(&event),
+            )
+            .await;
+            if stats == Status::Ok {
+                let (status, body) = json(response).await;
+                assert_eq!(status, stats, "{labels:?}: {body}");
+                assert_eq!(body["total_elections"], 4, "{labels:?}");
+            } else {
+                let (status, message) = text(response).await;
+                assert_eq!(status, stats, "{labels:?}: {message}");
+            }
+            let (status, body) = json(
+                post(
+                    &client,
+                    "/election-event/dashboard-scope",
+                    &claims,
+                    &scope_request,
+                )
+                .await,
+            )
+            .await;
+            assert_eq!(status, Status::Ok, "{labels:?}: {body}");
+            assert_eq!(body["scope"], scope, "{labels:?}");
+        }
     })
 }
 
@@ -192,7 +269,13 @@ fn dashboard_routes_answer_500_when_the_database_is_unreachable() {
             tenant_id: uuid::Uuid::new_v4().to_string(),
             election_event_id: uuid::Uuid::new_v4().to_string(),
         };
-        for (path, body) in [("/election-event/stats", stats_request(&event))] {
+        for (path, body) in [
+            ("/election-event/stats", stats_request(&event)),
+            (
+                "/election-event/dashboard-scope",
+                json!({"election_event_id": event.election_event_id}),
+            ),
+        ] {
             let (status, message) =
                 text(post(&client, path, &dashboard(&event), &body).await)
                     .await;
