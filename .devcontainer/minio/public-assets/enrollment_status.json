@@ -5,6 +5,13 @@
   "approved": 2,
   "manual_verification": 0,
   "disapproved": 1,
+  "approved_system": 1,
+  "approved_ofov": 0,
+  "approved_sbei": 1,
+  "disapproved_system": 0,
+  "disapproved_ofov": 1,
+  "disapproved_sbei": 0,
+  "decided_manually": 2,
   "areas": [
     {
       "election_id": "post-1",
@@ -15,6 +22,13 @@
       "approved": 2,
       "manual_verification": 0,
       "disapproved": 1,
+      "approved_system": 1,
+      "approved_ofov": 0,
+      "approved_sbei": 1,
+      "disapproved_system": 0,
+      "disapproved_ofov": 1,
+      "disapproved_sbei": 0,
+      "decided_manually": 2,
       "sbei_members": [
         {"role": "Chairperson", "name": "Maria L. Santos"},
         {"role": "Poll Clerk", "name": "Jose R. Dela Cruz"}
@@ -34,6 +48,13 @@
       "approved": 0,
       "manual_verification": 1,
       "disapproved": 0,
+      "approved_system": 0,
+      "approved_ofov": 0,
+      "approved_sbei": 0,
+      "disapproved_system": 0,
+      "disapproved_ofov": 0,
+      "disapproved_sbei": 0,
+      "decided_manually": 0,
       "sbei_members": [],
       "rows": [
         {"number": 1, "application_id": "4", "applicant": "Diaz, Maria", "status": "MANUAL VERIFICATION", "portal": "-", "approval_mode": "-", "reason": "details-differ", "decided_by": "-"}
