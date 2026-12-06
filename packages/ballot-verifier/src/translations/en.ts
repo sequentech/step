@@ -41,6 +41,8 @@ const englishTranslation = {
                 "The ballots published for this election event could not be loaded, so this auditable ballot cannot be verified yet. Please try again.",
             styleErrorDescription:
                 "The ballot style in this auditable ballot is not the one published for the election: its public key or its contests and candidates differ, or it is not published. The ballot cannot be trusted.",
+            voterSignatureErrorDescription:
+                "This election event requires every ballot to carry its voter's signature and voter credential, and this auditable ballot lacks one of them. The ballot cannot be trusted.",
             legacyBallotWarning:
                 "This auditable ballot uses an older ballot format whose Ballot ID does not cover the ballot style. Its Ballot ID cannot confirm that the ballot was encrypted with the published election key.",
             useSampleLink: "Use a sample ballot",
@@ -92,6 +94,11 @@ const englishTranslation = {
             blankBallot: "Blank ballot",
             acclamationDescription:
                 "This contest was decided by acclamation. Its candidates are elected without a vote, so no option can be selected and no vote is recorded for it.",
+            voterSignatureValid: "Voter signature: valid",
+            voterCredentialValid:
+                "Voter credential: valid, issued by the event's published credential issuer",
+            voterCredentialDescription:
+                "In this election event, the Voting Portal signs each ballot with a non-exportable browser key, and the credential binds that key to a voter of the event. The credential names the voter only by an event-scoped hash, so it does not show who the voter is.",
         },
         footer: {
             poweredBy: "Powered by <1></1>",

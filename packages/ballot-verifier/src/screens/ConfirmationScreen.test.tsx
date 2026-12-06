@@ -18,7 +18,7 @@ import {
 import "../services/i18n"
 import {ConfirmationScreen} from "./ConfirmationScreen"
 import {IConfirmationBallot} from "../services/BallotService"
-import {EVoterSignatureCheck} from "../services/voterSignature"
+import {AcceptedVoterSignature, EVoterSignatureCheck} from "../services/voterSignature"
 import {TenantEventProvider} from "../providers/TenantEventContext"
 import {resetSequentCore, sequentCore} from "../__mocks__/sequentCore"
 import {ballotStyle, firstCandidateChosen, IDS} from "../__mocks__/auditableBallots"
@@ -141,7 +141,7 @@ describe("the voter signature result", () => {
         expect(result()).not.toHaveTextContent("non-exportable browser key")
     })
 
-    it.each([
+    it.each<[string, AcceptedVoterSignature | undefined]>([
         ["an unsigned ballot", EVoterSignatureCheck.UNSIGNED],
         ["a ballot whose signature was not checked", undefined],
     ])("shows no voter signature result for %s", (_case, voterSignature) => {

@@ -186,8 +186,7 @@ const confirmationOf = (
 const voterSignatureError = () => screen.getByTestId("voter-signature-error")
 const voterSignatureResult = () => screen.findByTestId("voter-signature-result")
 const SIGNATURE_LINE = "Voter signature: valid"
-const CREDENTIAL_LINE =
-    "Voter credential: valid, issued by the event's published credential issuer"
+const CREDENTIAL_LINE = "Voter credential: valid, issued by the event's published credential issuer"
 
 const expectVoterSignatureRefused = async () => {
     await waitFor(() => expect(voterSignatureError()).toBeVisible())
@@ -623,7 +622,10 @@ describe("requiring the voter signature and credential that the event's ballot s
         ["its voter signature", ["voter_signing_pk", "voter_ballot_signature"]],
         ["the public key of its voter signature", ["voter_signing_pk"]],
         ["its voter credential", ["voter_credential"]],
-        ["its voter signature and credential", ["voter_signing_pk", "voter_ballot_signature", "voter_credential"]],
+        [
+            "its voter signature and credential",
+            ["voter_signing_pk", "voter_ballot_signature", "voter_credential"],
+        ],
     ] as const)(
         "refuses a ballot without %s when the published ballot style names a credential issuer",
         async (_case, fields) => {
@@ -644,7 +646,10 @@ describe("requiring the voter signature and credential that the event's ballot s
         const valid = credentialBallot()
         recordSequentCore(valid)
         const {lastReported} = renderImportStep(valid)
-        await importFile(JSON.stringify(without(valid.ballot, ["voter_credential"])), "stripped.json")
+        await importFile(
+            JSON.stringify(without(valid.ballot, ["voter_credential"])),
+            "stripped.json"
+        )
         await expectVoterSignatureRefused()
 
         await importFile(JSON.stringify(valid.ballot))
@@ -667,7 +672,11 @@ describe("requiring the voter signature and credential that the event's ballot s
 
         await importFile(
             JSON.stringify(
-                without(demo.ballot, ["voter_signing_pk", "voter_ballot_signature", "voter_credential"])
+                without(demo.ballot, [
+                    "voter_signing_pk",
+                    "voter_ballot_signature",
+                    "voter_credential",
+                ])
             )
         )
 

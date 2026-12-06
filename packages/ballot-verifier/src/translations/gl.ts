@@ -44,6 +44,8 @@ const galegoTranslation: TranslationType = {
                 "Non se puideron cargar as papeletas publicadas para este evento electoral, polo que esta papeleta auditábel aínda non se pode verificar. Por favor, ténteo de novo.",
             styleErrorDescription:
                 "O estilo de papeleta desta papeleta auditábel non é o publicado para a elección: a súa chave pública ou os seus concursos e candidaturas difiren, ou non está publicado. Non se pode confiar na papeleta.",
+            voterSignatureErrorDescription:
+                "Este evento electoral esixe que cada papeleta leve a sinatura e a credencial do seu votante, e a esta papeleta auditábel fáltalle algunha das dúas. Non se pode confiar na papeleta.",
             legacyBallotWarning:
                 "Esta papeleta auditábel usa un formato anterior cuxo ID de papeleta non cobre o estilo de papeleta. O seu ID non pode confirmar que se cifrou coa chave publicada da elección.",
             useSampleLink: "Usar unha papeleta de exemplo",
@@ -92,6 +94,11 @@ const galegoTranslation: TranslationType = {
             blankBallot: "Papeleta en branco",
             acclamationDescription:
                 "Esta pregunta resolveuse por aclamación. As súas candidaturas resultan elixidas sen votación, polo que non se pode seleccionar ningunha opción nin se rexistra ningún voto.",
+            voterSignatureValid: "Sinatura do votante: válida",
+            voterCredentialValid:
+                "Credencial do votante: válida, emitida polo emisor de credenciais publicado para o evento",
+            voterCredentialDescription:
+                "Neste evento electoral, o Portal de Votación asina cada papeleta cunha chave do navegador non exportábel, e a credencial vincula esa chave a un votante do evento. A credencial só identifica o votante mediante un hash propio do evento, polo que non mostra quen é.",
         },
         footer: {
             poweredBy: "Impulsado por <1></1>",
