@@ -6,6 +6,7 @@ import type {DeepPartial} from "keycloakify/tools/DeepPartial"
 import {createKcPageStory} from "../KcPageStory"
 import type {KcContext} from "../KcContext"
 import {CameraChoice} from "../scanovate/camera"
+import {orientationOf, userAgentClass} from "../scanovate/device"
 import {ScanovateErrorCode} from "../scanovate/types"
 
 const {KcPageStory} = createKcPageStory({pageId: "scanovate-capture.ftl"})
@@ -203,15 +204,24 @@ function keepSubmissions() {
 // document scan used, for Keycloak's log. With no camera chosen on the device
 // and none set by the realm the scan asks for the back one, and the page can't
 // see the camera it opened, so no label or detail of the device is sent. Then
-// what the desktop site check found: nothing, on a desktop.
-const CAPTURED = [
+// the device as this browser tells it, what the checks of its settings found
+// (nothing, on a desktop), and the camera the face check's page showed: here
+// a canvas stream, which Chrome names at random.
+const captured = () => [
     ["action", "capture"],
     ["camera_requested", "back"],
     ["camera_facing", "unknown"],
     ["camera_label", ""],
     ["camera_zoom", "false"],
     ["camera_detail", ""],
+    ["device_ua", userAgentClass()],
+    ["device_touch", String(navigator.maxTouchPoints)],
+    ["device_ipad", "false"],
+    ["device_orientation", orientationOf()],
     ["device_desktop_site", "no"],
+    ["device_ipad_browser", "no"],
+    ["face_camera_label", expect.any(String)],
+    ["face_camera_detail", "640x360"],
 ]
 
 // Starts as a device where no camera was chosen for the document scan.
@@ -662,7 +672,7 @@ export const Checking: Story = {
         await expect(canvas.getByText("ID scan and face check finished")).toBeVisible()
         await expect(canvas.getByText("Checking your ID and your face")).toBeVisible()
         await waitFor(() => expect(submissions).toHaveLength(1))
-        await expect([...submissions[0].entries()]).toEqual(CAPTURED)
+        await expect([...submissions[0].entries()]).toEqual(captured())
     },
 }
 
@@ -987,7 +997,7 @@ export const HoldingStep: Story = {
         await userEvent.click(canvas.getByRole("button", {name: "Use this photo"}))
 
         await waitFor(() => expect(submissions).toHaveLength(1))
-        await expect([...submissions[0].entries()]).toEqual(CAPTURED)
+        await expect([...submissions[0].entries()]).toEqual(captured())
         await expect(uploads).toHaveLength(1)
         const {init} = uploads[0]
         await expect(init.method).toBe("PUT")

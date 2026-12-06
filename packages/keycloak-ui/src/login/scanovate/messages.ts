@@ -32,6 +32,12 @@ export const scanovateEnglish = {
     scanovateIPadTip:
         "If the camera keeps zooming or moving, turn off Center Stage in Control Center.",
     scanovateIPadTipClose: "Close tip",
+    scanovateFaceRetryTitle: "The face check didn’t work",
+    scanovateFaceRetryText:
+        "Turn off Center Stage in Control Center, find good light, and hold the iPad close enough that your face fills the frame. You can try once more.",
+    scanovateCameraDismissedTitle: "Allow the camera",
+    scanovateCameraDismissedText:
+        "The camera was not allowed for this site. Allow it, then start over: in Chrome, tap the icon at the left of the address bar; in Safari, tap aA > Website Settings > Camera. If that doesn’t help, check the iPad’s Settings > Chrome or Safari > Camera.",
     scanovateDesktopSiteTitle: "Turn off Desktop site",
     scanovateDesktopSiteText:
         "This tablet is opening the desktop version of websites, and the face check can’t start that way.",
@@ -170,6 +176,12 @@ export const scanovateSpanish: Record<keyof typeof scanovateEnglish, string> = {
     scanovateIPadTip:
         "Si la cámara no deja de acercarse o moverse, desactive Encuadre centrado en el Centro de control.",
     scanovateIPadTipClose: "Cerrar consejo",
+    scanovateFaceRetryTitle: "La comprobación de su cara no funcionó",
+    scanovateFaceRetryText:
+        "Desactive Encuadre centrado en el Centro de control, busque buena luz y sostenga el iPad lo bastante cerca para que su cara llene el recuadro. Puede intentarlo una vez más.",
+    scanovateCameraDismissedTitle: "Permita la cámara",
+    scanovateCameraDismissedText:
+        "No se permitió la cámara para este sitio. Permítala y vuelva a empezar: en Chrome, toque el icono a la izquierda de la barra de direcciones; en Safari, toque aA > Ajustes del sitio web > Cámara. Si no basta, revise Ajustes del iPad > Chrome o Safari > Cámara.",
     scanovateDesktopSiteTitle: "Desactive «Sitio de escritorio»",
     scanovateDesktopSiteText:
         "Esta tableta abre la versión de escritorio de los sitios web, y así no puede empezar la comprobación de su cara.",
