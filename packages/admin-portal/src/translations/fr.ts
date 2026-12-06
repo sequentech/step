@@ -7362,6 +7362,9 @@ const frenchTranslation: TranslationType = {
                 WORKER_STOPPED_AFTER_SENDING:
                     "Le processus s'est arrêté avant d'enregistrer le résultat",
                 CODE_EXPIRED_BEFORE_SENDING: "Le code a expiré avant de pouvoir être envoyé",
+                CODE_EXPIRED_UNCONFIRMED: "Le code a expiré avant que sa remise soit confirmée",
+                CODE_REPLACED_UNCONFIRMED:
+                    "Un code plus récent a été envoyé avant que celui-ci soit confirmé",
                 CAPACITY_BUSY:
                     "Non envoyé : le compte est resté trop longtemps à sa limite d'envoi",
                 PROVIDER_ANSWER_LATE:

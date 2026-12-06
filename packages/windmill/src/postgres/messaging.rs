@@ -12,7 +12,7 @@ use sequent_core::types::messaging::{
     AccountCheck, AccountIdentity, AccountLimits, AccountSender, BillingCategory, CredentialName,
     CredentialRecord, MessageAttemptState, MessageChannel, MessageDirection, MessagePurpose,
     MessageReason, MessagingProvider, MessengerLinkState, ProviderApproval, ProviderSupport,
-    ReadinessPolicy,
+    ReadinessPolicy, REASON_SEPARATOR,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -779,6 +779,8 @@ pub struct NewMessage {
     pub error: Option<String>,
     pub failure: Option<FailureKind>,
     pub billing_category: Option<BillingCategory>,
+    /// Codes only: when the code stops being valid.
+    pub expires_at: Option<DateTime<Utc>>,
 }
 
 /// Inserts an outgoing attempt. With a logical key, a second insert of the
@@ -796,9 +798,9 @@ pub async fn insert_message(
                 (tenant_id, election_event_id, voter_id, account_id, channel, direction,
                  purpose, template_alias, language, masked_destination, destination_digest,
                  destination_country, logical_key, attempt, state, provider_message_id,
-                 error, failure, billing_category, failed_at)
+                 error, failure, billing_category, expires_at, failed_at)
             VALUES ($1, $2, $3, $4, $5, 'OUTBOUND', $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                    $15, $16, $17, $18, CASE WHEN $14 = 'FAILED' THEN now() END)
+                    $15, $16, $17, $18, $19, CASE WHEN $14 = 'FAILED' THEN now() END)
             ON CONFLICT (tenant_id, logical_key, attempt) DO NOTHING
             RETURNING *
             "#,
@@ -821,6 +823,7 @@ pub async fn insert_message(
                 &message.error,
                 &message.failure.map(|f| f.to_string()),
                 &message.billing_category.map(|c| c.to_string()),
+                &message.expires_at,
             ],
         )
         .await?
@@ -1180,6 +1183,109 @@ pub async fn list_reconcilable_unknown(
         )
         .await?;
     ledger_page(rows, "created_at")
+}
+
+/// Whether a newer code than `record` went to the same recipient in the same
+/// scope: the newer one replaces it, so it is never sent again.
+#[instrument(skip(tx, record), err)]
+pub async fn newer_code_exists(tx: &Transaction<'_>, record: &MessageRecord) -> Result<bool> {
+    Ok(tx
+        .query_one(
+            r#"
+            SELECT EXISTS (
+                SELECT 1 FROM sequent_backend.message AS newer
+                WHERE newer.tenant_id = $1 AND newer.destination_digest = $2
+                  AND newer.purpose = 'OTP' AND newer.direction = 'OUTBOUND'
+                  AND newer.election_event_id IS NOT DISTINCT FROM $3
+                  AND newer.logical_key IS DISTINCT FROM $4
+                  AND (newer.created_at, newer.id) > ($5, $6)
+            )
+            "#,
+            &[
+                &record.tenant_id,
+                &record.destination_digest,
+                &record.election_event_id,
+                &record.logical_key,
+                &record.created_at,
+                &record.id,
+            ],
+        )
+        .await?
+        .get(0))
+}
+
+/// Closes unknown codes that can't be used any more, at most `limit` per
+/// call: expired (at `now`, or created before `expired_before` when their
+/// expiry wasn't kept), or replaced by a newer code to the same recipient in
+/// the same scope. Each becomes FAILED, never retried, with why after its
+/// own reason, and counts as reconciled. Codes are never sent again, so a
+/// code that may have reached the voter can't go twice. Returns each closed
+/// attempt and why.
+#[instrument(skip(tx), err)]
+pub async fn close_unknown_codes(
+    tx: &Transaction<'_>,
+    now: DateTime<Utc>,
+    expired_before: DateTime<Utc>,
+    limit: i64,
+) -> Result<Vec<(Uuid, MessageReason)>> {
+    let expired = MessageReason::CODE_EXPIRED_UNCONFIRMED.as_str();
+    let replaced = MessageReason::CODE_REPLACED_UNCONFIRMED.as_str();
+    let rows = tx
+        .query(
+            r#"
+            WITH due AS (
+                SELECT code.id,
+                       CASE WHEN code.expires_at <= $1 OR code.created_at < $2 THEN $3
+                            ELSE $4 END AS reason
+                FROM sequent_backend.message AS code
+                WHERE code.state = 'UNKNOWN' AND code.direction = 'OUTBOUND'
+                  AND code.purpose = 'OTP'
+                  AND (code.expires_at <= $1 OR code.created_at < $2 OR EXISTS (
+                      SELECT 1 FROM sequent_backend.message AS newer
+                      WHERE newer.tenant_id = code.tenant_id
+                        AND newer.destination_digest = code.destination_digest
+                        AND newer.purpose = 'OTP' AND newer.direction = 'OUTBOUND'
+                        AND newer.election_event_id IS NOT DISTINCT FROM code.election_event_id
+                        AND newer.logical_key IS DISTINCT FROM code.logical_key
+                        AND (newer.created_at, newer.id) > (code.created_at, code.id)))
+                ORDER BY code.created_at, code.id
+                LIMIT $5
+                FOR UPDATE OF code SKIP LOCKED
+            )
+            UPDATE sequent_backend.message AS message
+            SET state = 'FAILED',
+                failure = 'PERMANENT',
+                next_retry_at = NULL,
+                error = CASE WHEN COALESCE(message.error, '') = '' THEN due.reason
+                             ELSE message.error || $6 || due.reason END,
+                failed_at = $1,
+                last_reconciled_at = $1,
+                updated_at = $1
+            FROM due
+            WHERE message.id = due.id AND message.state = 'UNKNOWN'
+            RETURNING message.id, due.reason
+            "#,
+            &[
+                &now,
+                &expired_before,
+                &expired,
+                &replaced,
+                &limit,
+                &REASON_SEPARATOR,
+            ],
+        )
+        .await?;
+    rows.iter()
+        .map(|row| {
+            let reason: String = row.try_get("reason")?;
+            Ok((
+                row.try_get("id")?,
+                reason
+                    .parse()
+                    .map_err(|_| anyhow!("unexpected closing reason {reason}"))?,
+            ))
+        })
+        .collect()
 }
 
 /// Notes that the provider was asked about an attempt, for the backoff.

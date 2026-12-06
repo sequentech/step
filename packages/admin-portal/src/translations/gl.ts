@@ -7269,6 +7269,9 @@ const galegoTranslation: TranslationType = {
                 WORKER_STOPPED_BEFORE_SENDING: "O proceso detívose antes de enviar",
                 WORKER_STOPPED_AFTER_SENDING: "O proceso detívose antes de rexistrar o resultado",
                 CODE_EXPIRED_BEFORE_SENDING: "O código caducou antes de poder enviarse",
+                CODE_EXPIRED_UNCONFIRMED: "O código caducou antes de confirmarse a súa entrega",
+                CODE_REPLACED_UNCONFIRMED:
+                    "Enviouse un código máis recente antes de confirmarse este",
                 CAPACITY_BUSY:
                     "Non enviado: a conta estivo no seu límite de envío durante demasiado tempo",
                 PROVIDER_ANSWER_LATE:

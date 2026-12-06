@@ -7317,6 +7317,9 @@ const catalanTranslation: TranslationType = {
                 WORKER_STOPPED_AFTER_SENDING:
                     "El procés s'ha aturat abans de registrar el resultat",
                 CODE_EXPIRED_BEFORE_SENDING: "El codi ha caducat abans que es pogués enviar",
+                CODE_EXPIRED_UNCONFIRMED: "El codi ha caducat abans de confirmar-ne el lliurament",
+                CODE_REPLACED_UNCONFIRMED:
+                    "S'ha enviat un codi més recent abans de confirmar aquest",
                 CAPACITY_BUSY: "No enviat: el compte ha estat al seu límit d'enviament massa temps",
                 PROVIDER_ANSWER_LATE:
                     "El proveïdor no ha respost a temps: potser s'ha enviat el missatge",
