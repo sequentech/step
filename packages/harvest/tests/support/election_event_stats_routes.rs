@@ -176,6 +176,7 @@ fn a_caller_with_every_posts_label_reads_the_event_dashboard() {
             )
             .await;
         }
+        let _ballot_box = event.ballot_box(&services.hasura).await;
         let scope_request =
             json!({"election_event_id": event.election_event_id});
         for (labels, stats, scope) in [
@@ -189,17 +190,21 @@ fn a_caller_with_every_posts_label_reads_the_event_dashboard() {
             } else {
                 dashboard(&event).permission_labels(labels)
             };
-            let (status, message) = text(
-                post(
-                    &client,
-                    "/election-event/stats",
-                    &claims,
-                    &stats_request(&event),
-                )
-                .await,
+            let response = post(
+                &client,
+                "/election-event/stats",
+                &claims,
+                &stats_request(&event),
             )
             .await;
-            assert_eq!(status, stats, "{labels:?}: {message}");
+            if stats == Status::Ok {
+                let (status, body) = json(response).await;
+                assert_eq!(status, stats, "{labels:?}: {body}");
+                assert_eq!(body["total_elections"], 4, "{labels:?}");
+            } else {
+                let (status, message) = text(response).await;
+                assert_eq!(status, stats, "{labels:?}: {message}");
+            }
             let (status, body) = json(
                 post(
                     &client,
