@@ -15,8 +15,11 @@
 # Action handlers use {{HARVEST_DOMAIN}} resolved by the engine from env
 # (set HARVEST_DOMAIN=harvest:8400 on the pod — no sed at apply time).
 #
-# Pin matches gitops hasura engine version.
-ARG HASURA_VERSION=v2.33.1
+# Pin matches gitops hasura engine version. v2.51.9 is Ubuntu 24.04 with
+# ca-certificates 20260816ubuntu0.24.04.2, which no longer trusts the roots
+# behind the compromised eMudhra intermediates
+# (https://github.com/sequentech/meta/issues/14445).
+ARG HASURA_VERSION=v2.51.9
 FROM hasura/graphql-engine:${HASURA_VERSION}.cli-migrations-v3
 
 # Upstream image includes user/group hasura (UID/GID 1001). Prefer non-root
