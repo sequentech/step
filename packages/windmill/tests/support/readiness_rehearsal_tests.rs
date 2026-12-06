@@ -529,6 +529,36 @@ fn lifecycle_direction_is_by_role_and_rehearsals_are_not_production_zero() {
 }
 
 #[test]
+fn an_unverifiable_rehearsal_election_is_a_lifecycle_issue() {
+    use RehearsalCheckKind::{Lifecycle, Seal};
+    // A complete ERT whose second election has no status and no ballot.
+    let (official, mut ert, _) = lineage();
+    ert["elections"].as_array_mut().unwrap().push(json!({
+        "election_id": "imported", "status": null, "activity": "indeterminate"
+    }));
+    let report = compare(RehearsalComparison::OfficialErt, official, ert);
+    let lifecycle = check(&report, Lifecycle);
+    assert_eq!(
+        lifecycle.verdict,
+        RehearsalVerdict::NotVerified,
+        "{:#?}",
+        lifecycle.findings
+    );
+    assert!(
+        lifecycle.findings.iter().all(|finding| {
+            finding.code == FindingCode::StatusMissing
+                && finding.event == EventRole::Ert
+                && finding.election_id.as_deref() == Some("imported")
+        }),
+        "{:#?}",
+        lifecycle.findings
+    );
+    assert!(!lifecycle.findings.is_empty());
+    assert_eq!(check(&report, Seal).verdict, RehearsalVerdict::Consistent);
+    assert_ne!(report.verdict, RehearsalVerdict::Consistent);
+}
+
+#[test]
 fn no_publication_is_compared_across_events() {
     // An untouched official event has no publication of its own to compare;
     // each rehearsal event only answers for its own publication.
@@ -660,6 +690,83 @@ fn only_an_official_event_and_its_own_packages_ert_companion_may_share_a_revisio
         let report = compare(comparison, official.clone(), ert.clone());
         assert!(revision_not_distinct(&report), "{comparison:?}");
     }
+}
+
+fn role_incompatible(report: &RehearsalReport) -> Vec<(EventRole, String)> {
+    check(report, RehearsalCheckKind::Configuration)
+        .findings
+        .iter()
+        .filter(|finding| finding.code == FindingCode::RoleIncompatible)
+        .map(|finding| (finding.event, finding.values["recorded"].clone()))
+        .collect()
+}
+
+#[test]
+fn a_known_contradictory_signed_role_is_refused_on_distinct_revisions() {
+    // Each event keeps its own distinct revision, so the revision exception
+    // never applies; the recorded signed role alone must refuse the pair.
+    use EventRole::{Ert, Official, Stl};
+    use RehearsalComparison as C;
+    // (comparison, compared side, recorded signed role, refused position)
+    let cases: [(C, bool, &str, EventRole); 7] = [
+        (C::OfficialErt, false, "final-test", Official),
+        (C::OfficialErt, false, "ert", Official),
+        (C::OfficialErt, true, "final-test", Ert),
+        (C::OfficialStl, false, "ert", Official),
+        (C::OfficialStl, true, "final-test", Stl),
+        (C::ErtStl, false, "final-test", Ert),
+        (C::ErtStl, true, "ert", Stl),
+    ];
+    for (comparison, compared_side, role, refused) in cases {
+        let (mut reference, mut compared) = pair(comparison);
+        let target = if compared_side {
+            &mut compared
+        } else {
+            &mut reference
+        };
+        target["configuration"]["companion_role"] = json!(role);
+        let report = compare(comparison, reference, compared);
+        assert!(!revision_not_distinct(&report), "{comparison:?} {role}");
+        assert_eq!(
+            role_incompatible(&report),
+            [(refused, role.to_string())],
+            "{comparison:?} {role}"
+        );
+        assert_eq!(
+            check(&report, RehearsalCheckKind::Configuration).verdict,
+            RehearsalVerdict::Inconsistent
+        );
+        assert_eq!(report.verdict, RehearsalVerdict::Inconsistent);
+    }
+}
+
+#[test]
+fn resolved_null_and_compatible_signed_roles_still_compare() {
+    // Legacy events no package made a companion record no role and compare
+    // in every mode, as does a signed ERT in the ERT position.
+    for comparison in ALL {
+        let (reference, compared) = pair(comparison);
+        assert!(reference["configuration"].get("companion_role").is_none());
+        assert!(compared["configuration"].get("companion_role").is_none());
+        let report = compare(comparison, reference, compared);
+        assert!(role_incompatible(&report).is_empty(), "{comparison:?}");
+        assert_eq!(
+            check(&report, RehearsalCheckKind::Configuration).verdict,
+            RehearsalVerdict::Consistent
+        );
+    }
+    let (_, mut ert, stl) = lineage();
+    ert["configuration"]["companion_role"] = json!("ert");
+    let report = compare(RehearsalComparison::ErtStl, ert.clone(), stl);
+    assert!(role_incompatible(&report).is_empty());
+    assert_eq!(report.verdict, RehearsalVerdict::Consistent);
+    let (official, _, _) = lineage();
+    let report = compare(RehearsalComparison::OfficialErt, official, ert);
+    assert!(role_incompatible(&report).is_empty());
+    assert_eq!(report.verdict, RehearsalVerdict::Consistent);
+    let (official, ert) = common_signed_pair();
+    let report = compare(RehearsalComparison::OfficialErt, official, ert);
+    assert!(role_incompatible(&report).is_empty());
 }
 
 #[test]

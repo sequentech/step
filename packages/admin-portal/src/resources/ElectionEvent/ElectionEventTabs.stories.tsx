@@ -300,7 +300,13 @@ const meta = {
                           }),
                           // Every election is within the admin's permission labels.
                           ReadinessPreflight: () => ({
-                              data: {readiness_check: {preflight: true, unreachable: []}},
+                              data: {
+                                  readiness_check: {
+                                      preflight: true,
+                                      roles: {official: null, tested: null},
+                                      unreachable: [],
+                                  },
+                              },
                           }),
                           ReadinessCheck: () => ({
                               data: {
@@ -479,21 +485,32 @@ export const LockedDownEvent: Story = {
     args: {lockedDown: true},
     parameters: spinnerDefects("The election event dashboard"),
     play: async ({canvasElement}) => {
+        // Lockdown freezes the setup only (meta#15671): texts, areas, messaging and Publish go.
         expect(await tabNames(canvasElement)).toEqual([
             "Dashboard",
             "Data",
             "IVR",
             "Voters",
+            "Keys",
             "Signatures",
             "Certificates",
+            "Tally",
+            "Tally sheet imports",
+            "Tasks",
             "Logs",
+            "Scheduled Events",
             "Reports",
+            "Approvals",
         ])
         await dashboardLoads(canvasElement)
         const canvas = within(canvasElement)
         const banner = canvas.getByRole("status", {name: "Lockdown Status"})
-        expect(banner).toHaveTextContent("This election event is in lockdown.")
-        expect(banner).not.toHaveTextContent("No end of lockdown is scheduled.")
+        expect(banner).toHaveTextContent("Setup locked")
+        expect(banner).toHaveTextContent(
+            "Hidden during lockdown: areas, texts, messaging and the Publish tab."
+        )
+        expect(banner).not.toHaveTextContent("Setup locked since")
+        expect(banner).not.toHaveTextContent("No end scheduled.")
         expect(banner).toBeVisible()
         await openTab(canvasElement, "Logs")
         expect(banner).toBeVisible()
@@ -508,10 +525,9 @@ export const LockdownWithScheduledEnd: Story = {
     play: async ({canvasElement}) => {
         await dashboardLoads(canvasElement)
         const banner = within(canvasElement).getByRole("status", {name: "Lockdown Status"})
-        await waitFor(() => expect(banner).toHaveTextContent("Locked down since"))
+        await waitFor(() => expect(banner).toHaveTextContent("Setup locked since"))
         expect(banner).toHaveTextContent("Apr 22, 2028, 08:00")
-        expect(banner).toHaveTextContent("End of lockdown scheduled for")
-        expect(banner).toHaveTextContent("May 08, 2028, 08:00")
+        expect(banner).toHaveTextContent("Ends May 08, 2028, 08:00")
         expect(banner).toHaveTextContent("PhST")
     },
 }
@@ -522,8 +538,8 @@ export const LockdownWithoutScheduledEnd: Story = {
     play: async ({canvasElement}) => {
         await dashboardLoads(canvasElement)
         const banner = within(canvasElement).getByRole("status", {name: "Lockdown Status"})
-        await waitFor(() => expect(banner).toHaveTextContent("No end of lockdown is scheduled."))
-        expect(banner).toHaveTextContent("Apr 22, 2028, 08:00")
+        await waitFor(() => expect(banner).toHaveTextContent("No end scheduled."))
+        expect(banner).toHaveTextContent("Setup locked since Apr 22, 2028, 08:00")
     },
 }
 
@@ -533,7 +549,9 @@ export const LockdownWithoutTimingPermissions: Story = {
     play: async ({canvasElement}) => {
         await dashboardLoads(canvasElement)
         const banner = within(canvasElement).getByRole("status", {name: "Lockdown Status"})
-        expect(banner).toHaveTextContent("This election event is in lockdown.")
+        expect(banner).toHaveTextContent("Setup locked")
+        expect(banner).not.toHaveTextContent("Setup locked since")
+        expect(banner).not.toHaveTextContent("No end scheduled.")
         expect(readsOf(data)).not.toContain("getList electoral_log")
         expect(readsOf(data)).not.toContain("getList sequent_backend_scheduled_event")
     },

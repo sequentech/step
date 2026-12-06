@@ -729,6 +729,10 @@ const CompactRequestActions: React.FC<{
             <Chip
                 size="small"
                 color="warning"
+                variant="outlined"
+                // White on the warning fill fails contrast; the border carries it,
+                // as the request panel's waiting status does.
+                sx={{color: "text.primary"}}
                 label={t("signing.results.awaitingChip", {
                     signatures: pending.signatures ?? 0,
                     required: pending.required ?? needs ?? "?",
@@ -750,7 +754,8 @@ const CompactRequestActions: React.FC<{
                 <Button
                     size="small"
                     variant="outlined"
-                    sx={{minWidth: 0, py: 0, whiteSpace: "nowrap"}}
+                    // One line, as tall as the other rows: not the theme's 44px minimum.
+                    sx={{minWidth: 0, minHeight: 0, py: 0, whiteSpace: "nowrap"}}
                     onClick={() => onOpenRequest(pending.request_id)}
                 >
                     {t("signing.results.sign")}

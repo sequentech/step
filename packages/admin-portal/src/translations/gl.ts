@@ -212,6 +212,22 @@ const galegoTranslation: TranslationType = {
             noDetail: "O servidor non deu máis detalle sobre esta comprobación.",
             reasons: "Por que fallou",
             noArea: "ningunha área ou unha área descoñecida",
+            peer: {
+                ambiguous:
+                    "Varios eventos teñen o id externo {{externalId}}, así que non se preseleccionou ningún. Escolla o evento correcto polo seu ID.",
+                refused:
+                    "{{event}} non pode ser o evento {{slot}} desta comparación: {{reason}}. Escolla outro evento ou outra comparación.",
+                signed: "o seu paquete asinado importouno como {{role}}",
+                externalId: "o seu id externo {{externalId}} identifícao como {{role}}",
+                pending:
+                    "Lendo como importaron ambos eventos os seus paquetes asinados. A comparación poderá executarse cando se coñeza.",
+                unresolved:
+                    "Non se puido ler como importaron estes eventos os seus paquetes asinados, así que a comparación non se pode executar. Ténteo de novo ou escolla outro evento.",
+                roles: {
+                    finalTest: "unha proba final",
+                    ert: "un ensaio ERT",
+                },
+            },
             rehearsal: {
                 label: "Comparación",
                 readOnly:
@@ -312,15 +328,19 @@ const galegoTranslation: TranslationType = {
                 voting_started: "{{scope}}: a canle {{channel}} está en {{status}}.",
                 voting_dates_recorded:
                     "{{scope}}: a canle {{channel}} ten datas de votación rexistradas.",
+                lifecycle_unverifiable:
+                    "{{scope}} non ten papeletas nin estado de votación, ou ten un que o seu ciclo de vida non pode producir: non se pode verificar se tivo votación.",
                 no_elections: "O evento {{event}} non ten eleccións.",
                 publication_missing: "O evento {{event}} non ten ningunha publicación activa.",
                 publication_mismatch:
-                    "Os {{design_count}} deseños de papeleta publicados do evento {{event}} non coinciden con todos os deseños da súa configuración asinada.",
+                    "Os {{design_count}} deseños de papeleta publicados do evento {{event}} non son exactamente os deseños asinados das eleccións que publican.",
                 publication_empty:
                     "Os deseños de papeleta publicados do evento {{event}} non se puideron comprobar cunha configuración asinada.",
-                channels_open: "O evento de proba aínda ten canles de votación sen pechar.",
+                channels_open: "{{scope}} abriu a votación e aínda non rematou de pechala.",
                 seal_at_close_off: "O evento de proba non sela as urnas ao peche.",
-                no_expected_boxes: "A publicación do evento de proba non espera ningunha urna.",
+                no_expected_boxes: "{{scope}} non ten ningunha urna que selar.",
+                no_election_voted:
+                    "Ningunha elección do evento {{event}} chegou a abrir a votación.",
                 boxes_unsealed:
                     "A elección {{election}} do evento de proba ten {{unsealed}} urnas sen selar.",
             },
@@ -825,7 +845,7 @@ const galegoTranslation: TranslationType = {
                         "O evento oficial nunca abriu a votación e non ten votos nin sesións de reconto.",
                     publication: "A publicación oficial coincide coa súa configuración asinada.",
                     tested_finished:
-                        "As canles de votación do evento probado están pechadas e todas as urnas previstas están seladas.",
+                        "Cada elección probada que abriu a votación está pechada e as súas urnas están seladas; as eleccións sen usar non o precisan.",
                 },
                 fields: {
                     report: "Informe de preparación",

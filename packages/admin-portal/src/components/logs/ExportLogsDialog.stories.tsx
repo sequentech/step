@@ -93,7 +93,18 @@ type Story = StoryObj<Scenario>
 
 const options = {t: i18n.t.bind(i18n), lang: i18n.language}
 const dialog = async () => within(await within(document.body).findByRole("dialog"))
-const WHOLE_EVENT = {scope: "ALL", electionId: null, areaId: null, username: null}
+/** The whole event as CSV or PDF is the activity logs report: its filters, none chosen. */
+const WHOLE_EVENT = {
+    scope: "ALL",
+    electionId: null,
+    areaId: null,
+    username: null,
+    areaIds: null,
+    accountKind: null,
+    tallyAuthorization: false,
+}
+/** Any other export takes no report filters. */
+const NO_REPORT_FILTERS = {areaIds: null, accountKind: null, tallyAuthorization: null}
 
 const choose = async (view: Awaited<ReturnType<typeof dialog>>, label: string, option: string) => {
     await userEvent.click(view.getByRole("combobox", {name: new RegExp(`^${label}`)}))
@@ -219,6 +230,7 @@ export const OneElectionAsSql: Story = {
                     electionId: STORY_IDS.election,
                     areaId: null,
                     username: null,
+                    ...NO_REPORT_FILTERS,
                     createdFrom: null,
                     createdTo: null,
                     timeZone: "Asia/Manila",
@@ -341,6 +353,7 @@ export const OneAccountInElectionEvent: Story = {
                         electionId: null,
                         areaId: null,
                         username: "alice",
+                        ...NO_REPORT_FILTERS,
                         createdFrom: null,
                         createdTo: null,
                         timeZone: "Asia/Manila",

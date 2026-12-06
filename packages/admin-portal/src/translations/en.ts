@@ -799,6 +799,22 @@ const englishTranslation = {
             noDetail: "The server reported no further detail for this check.",
             reasons: "Why it failed",
             noArea: "no or an unknown area",
+            peer: {
+                ambiguous:
+                    "Several events have the external id {{externalId}}, so none was preselected. Choose the intended event by its ID.",
+                refused:
+                    "{{event}} can’t be the {{slot}} event of this comparison: {{reason}}. Choose another event or comparison.",
+                signed: "its signed package imported it as {{role}}",
+                externalId: "its external id {{externalId}} marks it as {{role}}",
+                pending:
+                    "Reading how the signed packages imported both events. The comparison can run once they are known.",
+                unresolved:
+                    "How the signed packages imported these events could not be read, so the comparison can’t run. Retry, or choose another event.",
+                roles: {
+                    finalTest: "a final test",
+                    ert: "an ERT rehearsal",
+                },
+            },
             rehearsal: {
                 label: "Comparison",
                 readOnly:
@@ -897,15 +913,18 @@ const englishTranslation = {
                 voting_started: "{{scope}}: the {{channel}} channel is {{status}}.",
                 voting_dates_recorded:
                     "{{scope}}: the {{channel}} channel has recorded voting dates.",
+                lifecycle_unverifiable:
+                    "{{scope}} has no ballot and no voting status, or one its lifecycle can’t produce: whether it took voting can’t be verified.",
                 no_elections: "The {{event}} event has no elections.",
                 publication_missing: "The {{event}} event has no active publication.",
                 publication_mismatch:
-                    "The {{event}} event’s {{design_count}} published ballot designs do not match every design of its signed configuration.",
+                    "The {{event}} event’s {{design_count}} published ballot designs are not exactly the signed designs of the Posts they publish.",
                 publication_empty:
                     "The {{event}} event’s published ballot designs could not be checked against a signed configuration.",
-                channels_open: "The tested event still has voting channels that have not closed.",
+                channels_open: "{{scope}} opened voting and has not finished closing it.",
                 seal_at_close_off: "The tested event does not seal ballot boxes at close.",
-                no_expected_boxes: "The tested event’s publication expects no ballot boxes.",
+                no_expected_boxes: "{{scope}} has no ballot box to seal.",
+                no_election_voted: "No election of the {{event}} event ever opened voting.",
                 boxes_unsealed:
                     "Election {{election}} of the tested event has {{unsealed}} unsealed ballot boxes.",
             },
@@ -1418,7 +1437,7 @@ const englishTranslation = {
                         "The official event has never opened voting and has no ballots or tally sessions.",
                     publication: "The official publication matches its signed configuration.",
                     tested_finished:
-                        "The tested event’s voting channels are closed and all expected ballot boxes are sealed.",
+                        "Each tested election that opened voting is closed and its ballot boxes are sealed; untouched elections need neither.",
                 },
                 fields: {
                     report: "Readiness report",

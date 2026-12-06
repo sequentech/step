@@ -213,6 +213,22 @@ const catalanTranslation: TranslationType = {
             noDetail: "El servidor no ha donat més detalls sobre aquesta comprovació.",
             reasons: "Per què ha fallat",
             noArea: "cap àrea o una àrea desconeguda",
+            peer: {
+                ambiguous:
+                    "Diversos esdeveniments tenen l’id extern {{externalId}}, així que no se n’ha preseleccionat cap. Trieu l’esdeveniment correcte pel seu ID.",
+                refused:
+                    "{{event}} no pot ser l’esdeveniment {{slot}} d’aquesta comparació: {{reason}}. Trieu un altre esdeveniment o una altra comparació.",
+                signed: "el seu paquet signat l’ha importat com a {{role}}",
+                externalId: "el seu id extern {{externalId}} l’identifica com a {{role}}",
+                pending:
+                    "S’està llegint com van importar tots dos esdeveniments els seus paquets signats. La comparació es podrà executar quan es conegui.",
+                unresolved:
+                    "No s’ha pogut llegir com van importar aquests esdeveniments els seus paquets signats, així que la comparació no es pot executar. Torneu-ho a provar o trieu un altre esdeveniment.",
+                roles: {
+                    finalTest: "una prova final",
+                    ert: "un assaig ERT",
+                },
+            },
             rehearsal: {
                 label: "Comparació",
                 readOnly:
@@ -314,15 +330,19 @@ const catalanTranslation: TranslationType = {
                 voting_started: "{{scope}}: el canal {{channel}} és {{status}}.",
                 voting_dates_recorded:
                     "{{scope}}: el canal {{channel}} té dates de votació registrades.",
+                lifecycle_unverifiable:
+                    "{{scope}} no té paperetes ni estat de votació, o en té un que el seu cicle de vida no pot produir: no es pot verificar si ha tingut votació.",
                 no_elections: "L'esdeveniment {{event}} no té eleccions.",
                 publication_missing: "L'esdeveniment {{event}} no té cap publicació activa.",
                 publication_mismatch:
-                    "Els {{design_count}} dissenys de papereta publicats de l'esdeveniment {{event}} no coincideixen amb tots els dissenys de la seva configuració signada.",
+                    "Els {{design_count}} dissenys de papereta publicats de l'esdeveniment {{event}} no són exactament els dissenys signats de les eleccions que publiquen.",
                 publication_empty:
                     "Els dissenys de papereta publicats de l'esdeveniment {{event}} no s'han pogut comprovar amb una configuració signada.",
-                channels_open: "L'esdeveniment de prova encara té canals de votació sense tancar.",
+                channels_open: "{{scope}} va obrir la votació i encara no l'ha acabat de tancar.",
                 seal_at_close_off: "L'esdeveniment de prova no segella les urnes en tancar.",
-                no_expected_boxes: "La publicació de l'esdeveniment de prova no espera cap urna.",
+                no_expected_boxes: "{{scope}} no té cap urna per segellar.",
+                no_election_voted:
+                    "Cap elecció de l'esdeveniment {{event}} no va arribar a obrir la votació.",
                 boxes_unsealed:
                     "L'elecció {{election}} de l'esdeveniment de prova té {{unsealed}} urnes sense segellar.",
             },
@@ -909,7 +929,7 @@ const catalanTranslation: TranslationType = {
                     publication:
                         "La publicació oficial coincideix amb la seva configuració signada.",
                     tested_finished:
-                        "Els canals de votació de l’esdeveniment provat estan tancats i totes les urnes previstes estan segellades.",
+                        "Cada elecció provada que va obrir la votació està tancada i les seves urnes estan segellades; les eleccions sense usar no ho necessiten.",
                 },
                 fields: {
                     report: "Informe de preparació",

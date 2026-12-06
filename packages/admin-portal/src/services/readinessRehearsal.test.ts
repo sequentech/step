@@ -122,4 +122,14 @@ it("explains the missing subset proof in the portal's words", async () => {
             message: "Server words",
         })
     ).toBe("Server words")
+    // An ERT election whose lifecycle can't be verified, in the lifecycle check.
+    expect(
+        rehearsalFindingText(i18n.t.bind(i18n), {
+            code: "status_missing",
+            event: "ert",
+            election_id: "imported",
+            values: {lifecycle: "unverifiable"},
+            message: "Server words",
+        })
+    ).toMatch(/^Election imported has no ballot.*can’t be verified\.$/)
 })

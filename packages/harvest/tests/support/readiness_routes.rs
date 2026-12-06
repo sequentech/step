@@ -310,3 +310,58 @@ fn readiness_returns_failed_checks_without_recording_a_success() {
         assert_eq!(audit_entries(&services, &official.tenant_id).await, before);
     });
 }
+
+#[test]
+fn readiness_preflight_names_elections_out_of_reach_and_both_events_roles() {
+    rows::run(async {
+        let services = Services::on_test_database().await;
+        let official = rows::event(&services.hasura).await;
+        let tested =
+            rows::event_of(&services.hasura, &official.tenant_id).await;
+        official
+            .labelled_election(&services.hasura, "official-area")
+            .await;
+        let out_of_reach = tested
+            .labelled_election(&services.hasura, "tested-area")
+            .await;
+        let client = services.client().await;
+        let mut body =
+            request(&official.election_event_id, &tested.election_event_id);
+        body["preflight"] = json!(true);
+        let before = audit_entries(&services, &official.tenant_id).await;
+        // Neither event was imported from a signed package, so neither is a
+        // companion: both roles are known, and null.
+        let full = Claims::new(&official.tenant_id, "operator")
+            .roles([Permissions::READINESS_CHECK])
+            .permission_labels(&["official-area", "tested-area"]);
+        let (status, answer) =
+            json(post(&client, "/readiness-check", &full, &body).await).await;
+        assert_eq!(status, Status::Ok, "{answer}");
+        assert_eq!(
+            answer,
+            json!({
+                "preflight": true,
+                "unreachable": [],
+                "roles": {"official": null, "tested": null},
+            })
+        );
+        // Without the tested election's label the pre-flight names it,
+        // rather than refusing as the check itself would.
+        let restricted = Claims::new(&official.tenant_id, "restricted")
+            .roles([Permissions::READINESS_CHECK])
+            .permission_labels(&["official-area"]);
+        let (status, answer) =
+            json(post(&client, "/readiness-check", &restricted, &body).await)
+                .await;
+        assert_eq!(status, Status::Ok, "{answer}");
+        let unreachable = answer["unreachable"].as_array().unwrap();
+        assert_eq!(unreachable.len(), 1, "{answer}");
+        assert_eq!(unreachable[0]["event"], "tested");
+        assert_eq!(unreachable[0]["event_id"], tested.election_event_id);
+        assert_eq!(unreachable[0]["election_id"], out_of_reach);
+        assert_eq!(unreachable[0]["permission_label"], "tested-area");
+        assert_eq!(answer["roles"], json!({"official": null, "tested": null}));
+        // Read-only: neither answer records anything.
+        assert_eq!(audit_entries(&services, &official.tenant_id).await, before);
+    });
+}

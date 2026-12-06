@@ -10,7 +10,7 @@ import {storyId} from "@/__stories__/fixtures"
 import {atViewport} from "../../../../test-support/storybook/viewport"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {SettingsConfigurationPackage} from "./SettingsConfigurationPackage"
-import {COMPLETE_DELIVERY, PACKAGE_PERMISSIONS} from "./configurationPackage"
+import {DEFAULT_REQUIREMENTS, PACKAGE_PERMISSIONS} from "./configurationPackage"
 import {record, refusedPreview} from "./configurationPackage.fixture"
 
 interface Scenario {
@@ -64,8 +64,9 @@ const meta = {
         }
         tenantSection.status.preview.changes = [{action: "update", keys: ["language_conf"]}]
         if (!args.blocked && args.replaceMessagingAccount) {
+            // The messaging plan is bound to the requirements the Preview ran with: the defaults.
             Object.assign(annotations.application, {
-                managedRequirements: COMPLETE_DELIVERY,
+                managedRequirements: DEFAULT_REQUIREMENTS,
                 messagingPlanSha256: "cd".repeat(32),
             })
             Object.assign(annotations.application.coverage.sections, {

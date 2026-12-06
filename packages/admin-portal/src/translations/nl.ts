@@ -215,6 +215,22 @@ const dutchTranslation: TranslationType = {
             noDetail: "De server gaf geen verdere details voor deze controle.",
             reasons: "Waarom het mislukte",
             noArea: "geen of een onbekend gebied",
+            peer: {
+                ambiguous:
+                    "Meerdere evenementen hebben de externe id {{externalId}}, dus er is geen voorgeselecteerd. Kies het juiste evenement op zijn ID.",
+                refused:
+                    "{{event}} kan niet het {{slot}} evenement van deze vergelijking zijn: {{reason}}. Kies een ander evenement of een andere vergelijking.",
+                signed: "het ondertekende pakket heeft het geïmporteerd als {{role}}",
+                externalId: "de externe id {{externalId}} markeert het als {{role}}",
+                pending:
+                    "Bezig met lezen hoe de ondertekende pakketten beide evenementen hebben geïmporteerd. De vergelijking kan worden uitgevoerd zodra dat bekend is.",
+                unresolved:
+                    "Kon niet lezen hoe de ondertekende pakketten deze evenementen hebben geïmporteerd, dus de vergelijking kan niet worden uitgevoerd. Probeer het opnieuw of kies een ander evenement.",
+                roles: {
+                    finalTest: "een eindtest",
+                    ert: "een ERT-oefening",
+                },
+            },
             rehearsal: {
                 label: "Vergelijking",
                 readOnly:
@@ -318,18 +334,20 @@ const dutchTranslation: TranslationType = {
                 voting_started: "{{scope}}: het kanaal {{channel}} is {{status}}.",
                 voting_dates_recorded:
                     "{{scope}}: het kanaal {{channel}} heeft vastgelegde stemdatums.",
+                lifecycle_unverifiable:
+                    "{{scope}} heeft geen stembiljetten en geen stemstatus, of een status die de levenscyclus niet kan opleveren: niet te verifiëren of er gestemd is.",
                 no_elections: "Het {{event}} evenement heeft geen verkiezingen.",
                 publication_missing: "Het {{event}} evenement heeft geen actieve publicatie.",
                 publication_mismatch:
-                    "De {{design_count}} gepubliceerde stembiljetontwerpen van het {{event}} evenement komen niet overeen met alle ontwerpen van de ondertekende configuratie.",
+                    "De {{design_count}} gepubliceerde stembiljetontwerpen van het {{event}} evenement zijn niet precies de ondertekende ontwerpen van de verkiezingen die ze publiceren.",
                 publication_empty:
                     "De gepubliceerde stembiljetontwerpen van het {{event}} evenement konden niet worden gecontroleerd aan de hand van een ondertekende configuratie.",
-                channels_open:
-                    "Het geteste evenement heeft nog stemkanalen die niet gesloten zijn.",
+                channels_open: "{{scope}} heeft de stemming geopend en nog niet volledig gesloten.",
                 seal_at_close_off:
                     "Het geteste evenement verzegelt de stembussen niet bij sluiting.",
-                no_expected_boxes:
-                    "De publicatie van het geteste evenement verwacht geen stembussen.",
+                no_expected_boxes: "{{scope}} heeft geen stembus om te verzegelen.",
+                no_election_voted:
+                    "Geen enkele verkiezing van het {{event}} evenement heeft ooit de stemming geopend.",
                 boxes_unsealed:
                     "Verkiezing {{election}} van het geteste evenement heeft {{unsealed}} onverzegelde stembussen.",
             },
@@ -838,7 +856,7 @@ const dutchTranslation: TranslationType = {
                     publication:
                         "De officiële publicatie komt overeen met de ondertekende configuratie.",
                     tested_finished:
-                        "De stemkanalen van het geteste evenement zijn gesloten en alle verwachte stembussen zijn verzegeld.",
+                        "Elke geteste verkiezing die de stemming opende is gesloten en haar stembussen zijn verzegeld; ongebruikte verkiezingen hoeven dat niet.",
                 },
                 fields: {
                     report: "Gereedheidsrapport",

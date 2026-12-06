@@ -49,6 +49,38 @@ export const preflightGaps = (value: unknown): IUnreachableElection[] | null => 
     return gaps
 }
 
+/** The companion roles a signed package declares (sequent-core `CompanionRole`). */
+export type CompanionRole = "final-test" | "ert"
+
+/**
+ * The companion role each event was imported as, from the signed package
+ * recorded for it: null for an event imported as its configuration's own.
+ */
+export interface IPreflightRoles {
+    official: CompanionRole | null
+    tested: CompanionRole | null
+}
+
+const companionRole = (value: unknown): CompanionRole | null | undefined =>
+    value === null ? null : value === "final-test" || value === "ert" ? value : undefined
+
+/**
+ * The pre-flight's companion roles, or `null` when the server didn't send
+ * them (an older server, or roles it couldn't read) or sent a role this
+ * client doesn't know: unknown is never read as "not a companion".
+ */
+export const preflightRoles = (value: unknown): IPreflightRoles | null => {
+    if (!value || typeof value !== "object") return null
+    const answer = value as {preflight?: unknown; roles?: unknown}
+    if (answer.preflight !== true || !answer.roles || typeof answer.roles !== "object") return null
+    const roles = answer.roles as Record<string, unknown>
+    if (!("official" in roles) || !("tested" in roles)) return null
+    const official = companionRole(roles.official)
+    const tested = companionRole(roles.tested)
+    if (official === undefined || tested === undefined) return null
+    return {official, tested}
+}
+
 /** The distinct labels the admin would need, in a stable order. */
 export const missingLabels = (gaps: IUnreachableElection[]): string[] =>
     Array.from(new Set(gaps.map((gap) => gap.permission_label))).sort()

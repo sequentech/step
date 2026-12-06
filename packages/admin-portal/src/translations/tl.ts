@@ -211,6 +211,22 @@ const tagalogTranslation: TranslationType = {
             noDetail: "Walang ibinigay na karagdagang detalye ang server para sa pagsusuring ito.",
             reasons: "Bakit ito pumalya",
             noArea: "walang area o hindi kilalang area",
+            peer: {
+                ambiguous:
+                    "Maraming event ang may external id na {{externalId}}, kaya walang napiling pauna. Piliin ang tamang event ayon sa ID nito.",
+                refused:
+                    "Hindi maaaring {{slot}} event ng paghahambing na ito ang {{event}}: {{reason}}. Pumili ng ibang event o paghahambing.",
+                signed: "in-import ito ng signed package nito bilang {{role}}",
+                externalId: "minamarkahan ito ng external id nitong {{externalId}} bilang {{role}}",
+                pending:
+                    "Binabasa kung paano in-import ng mga signed package ang dalawang event. Maaaring patakbuhin ang paghahambing kapag nalaman na ito.",
+                unresolved:
+                    "Hindi mabasa kung paano in-import ng mga signed package ang mga event na ito, kaya hindi mapapatakbo ang paghahambing. Subukang muli, o pumili ng ibang event.",
+                roles: {
+                    finalTest: "isang final test",
+                    ert: "isang ERT rehearsal",
+                },
+            },
             rehearsal: {
                 label: "Paghahambing",
                 readOnly:
@@ -313,18 +329,19 @@ const tagalogTranslation: TranslationType = {
                 voting_started: "{{scope}}: ang channel na {{channel}} ay {{status}}.",
                 voting_dates_recorded:
                     "{{scope}}: may naitalang petsa ng pagboto ang channel na {{channel}}.",
+                lifecycle_unverifiable:
+                    "{{scope}}: walang balota at walang voting status, o may status na hindi magagawa ng lifecycle nito: hindi ma-verify kung nagkaroon ito ng botohan.",
                 no_elections: "Walang halalan ang {{event}} na event.",
                 publication_missing: "Walang aktibong publikasyon ang {{event}} na event.",
                 publication_mismatch:
-                    "Hindi tumutugma ang {{design_count}} nailathalang disenyo ng balota ng {{event}} na event sa lahat ng disenyo ng pinirmahang configuration nito.",
+                    "Ang {{design_count}} nailathalang disenyo ng balota ng {{event}} na event ay hindi eksaktong ang mga pinirmahang disenyo ng mga halalang inilalathala nito.",
                 publication_empty:
                     "Hindi masuri ang mga nailathalang disenyo ng balota ng {{event}} na event laban sa isang pinirmahang configuration.",
-                channels_open:
-                    "May mga channel pa ng pagboto ang sinubukang event na hindi pa sarado.",
+                channels_open: "{{scope}}: nagbukas ng botohan at hindi pa ito tapos na isara.",
                 seal_at_close_off:
                     "Hindi sinesilyuhan ng sinubukang event ang mga ballot box sa pagsasara.",
-                no_expected_boxes:
-                    "Walang inaasahang ballot box ang publikasyon ng sinubukang event.",
+                no_expected_boxes: "{{scope}}: walang ballot box na sesilyuhan.",
+                no_election_voted: "Walang halalan ng {{event}} na event na nagbukas ng botohan.",
                 boxes_unsealed:
                     "May {{unsealed}} hindi nasesilyuhang ballot box ang halalang {{election}} ng sinubukang event.",
             },
@@ -837,7 +854,7 @@ const tagalogTranslation: TranslationType = {
                     publication:
                         "Tugma ang opisyal na paglalathala sa nilagdaang configuration nito.",
                     tested_finished:
-                        "Sarado ang mga channel ng sinubukang botohan at selyado ang lahat ng inaasahang kahon ng balota.",
+                        "Sarado ang bawat sinubukang halalang nagbukas ng botohan at selyado ang mga kahon ng balota nito; hindi ito kailangan ng mga halalang hindi ginamit.",
                 },
                 fields: {
                     report: "Ulat ng kahandaan",

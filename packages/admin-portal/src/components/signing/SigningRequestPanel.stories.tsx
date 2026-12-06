@@ -304,6 +304,62 @@ export const Expired: Story = {
     },
 }
 
+export const ActionRefused: Story = {
+    args: {
+        viewer: JOSE,
+        panel: {
+            status: SigningRequestStatus.Failed,
+            signed: [MARIA, JOSE, ANA],
+            executionResult: {
+                error: {
+                    reasons: [
+                        "The election event is not locked down.",
+                        "The ballot publication changed after it was requested.",
+                    ],
+                },
+            },
+        },
+    },
+    parameters: {widgets: ["StatusLine", "SignerList", "FailedRequestAlert"]},
+    play: async () => {
+        const view = await panel()
+        await expect(view.getByTestId("signing-status")).toHaveTextContent(/^Failed/)
+        const refused = view.getByTestId("signing-request-refused")
+        await expect(refused).toHaveTextContent(
+            "All signatures are in, but the action was refused:"
+        )
+        await expect(
+            within(refused)
+                .getAllByRole("listitem")
+                .map((item) => item.textContent)
+        ).toEqual([
+            "The election event is not locked down.",
+            "The ballot publication changed after it was requested.",
+        ])
+        await expect(view.queryByRole("button", {name: "Sign"})).toBeNull()
+    },
+}
+
+export const ActionFailed: Story = {
+    args: {
+        viewer: JOSE,
+        panel: {
+            status: SigningRequestStatus.Failed,
+            signed: [MARIA, JOSE, ANA],
+            executionResult: {error: "Synthetic action failure"},
+        },
+    },
+    parameters: {widgets: ["StatusLine", "SignerList", "FailedRequestAlert"]},
+    play: async () => {
+        const view = await panel()
+        await expect(
+            view.getByText("All signatures are in, but the action failed. The log has the details.")
+        ).toBeVisible()
+        await expect(view.queryByTestId("signing-request-refused")).toBeNull()
+        await expect(view.queryByText("Synthetic action failure")).toBeNull()
+    },
+}
+
 export const CancelByRequester: Story = {
     parameters: {widgets: ["StatusLine", "SignerList", "CancelRequestDialog"]},
     play: async ({args}) => {
