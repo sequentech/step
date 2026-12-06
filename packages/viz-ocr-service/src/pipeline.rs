@@ -417,11 +417,13 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     let t = Instant::now();
     let loc_until = t + std::time::Duration::from_millis(ctx.cfg.mrz_locate_budget_ms);
     let mut found = None;
-    // Turned copies, made when a step first needs them.
+    // Turned copies, made when a step first needs them and dropped after the last step at
+    // that rotation.
     let mut copies = std::collections::HashMap::new();
     let mut steps = search_steps();
     let mut level0 = None;
     while let Some((q, finder)) = steps.pop_front() {
+        copies.retain(|k, _| *k == q || steps.iter().any(|s| s.0 == *k));
         let (w, n) = match q {
             Quarter::None => (&work, &native),
             Quarter::Cw | Quarter::Ccw => {
@@ -462,6 +464,7 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
         ctx.reason("mrz_not_found");
         return Outcome::default();
     };
+    drop(copies);
     let band = unhalve(ctx, eng, &work, &native, band);
     // Upright or upside down, from both MRZ rows read as taken and turned. Upside down,
     // the image turns and the same band is used turned with it (a second detector run on
