@@ -16,6 +16,14 @@
     {{/if}}
     <tr><td class="key">Produced at</td><td class="value">{{produced_at}}</td></tr>
   </table>
+  {{#if sections}}
+  <table class="stats-table">
+    <tr><td><strong>Section</strong></td><td><strong>Rows</strong></td></tr>
+    {{#each sections}}
+    <tr><td class="key">{{section}}</td><td class="value">{{count}}</td></tr>
+    {{/each}}
+  </table>
+  {{/if}}
   <table class="table-section">
     <tr>
       <td><strong>Section</strong></td>

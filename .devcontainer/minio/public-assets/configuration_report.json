@@ -12,6 +12,11 @@
     {"section": "Report", "item": "ENROLLMENT_STATUS", "detail": "formats pdf csv, copies 1, template enroll, template sha256 ddd"},
     {"section": "File", "item": "event.zip", "detail": "sha256 aaa (10 bytes)"}
   ],
+  "sections": [
+    {"section": "Ballot design", "count": 1},
+    {"section": "Report", "count": 1},
+    {"section": "File", "count": 1}
+  ],
   "execution_annotations": {
     "date_printed": "2026-12-04T00:00:00Z",
     "report_hash": "-",

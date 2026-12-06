@@ -124,6 +124,22 @@ refused rather than widened to every area.
   `{"log_view": "TALLY_AUTHORIZATION"}` prints each tally and closure of
   voting with the SBEI signatures that authorized it.
 
+### Enrollment Status List and EMS-OV Configuration Report
+
+Besides each application's status, portal, mode of approval, reason and
+officer, a template for these reports can print:
+
+- **Enrollment Status List:** `election_event_name`, the election event's
+  name. Each area (`areas`) has its `sbei_members`, each with a `name` and a
+  `role`, from the SBEI users the area's annotations name. Each application
+  (`rows`) has `decided_at`, the time of its decision as shown in the
+  Approvals tab, as an RFC 3339 instant: `{{datetime_zone decided_at}}` prints
+  it in the election event's time zone. An application awaiting a manual
+  verification has none. The CSV ends with a `decided_at` column, `-` for an
+  application not decided yet.
+- **EMS-OV Configuration Report:** `sections`, each with its `section` name
+  and its `count` of rows, in the order the rows list the sections.
+
 ### Repeatable Reports
 
 Enabling the **Repeatable** option allows generating and sending reports repeatedly according to a schedule (Cron expression).
