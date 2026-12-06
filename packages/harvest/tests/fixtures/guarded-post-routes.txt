@@ -229,6 +229,7 @@
 /signing-requests/cancel
 /signing-requests/archive
 /signing-requests/export
+/signing-requests/waiting
 /signing-rules/put
 /signing-rules/capacity
 /signing-event-info
