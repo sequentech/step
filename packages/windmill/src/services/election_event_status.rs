@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::ballot::*;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
+use sequent_core::signing::{SigningAction, SigningRequirement};
 use sequent_core::types::hasura::core::{ElectionEvent, VotingChannels};
 use serde_json::value::Value;
 use tracing::{event, info, instrument, warn, Level};
@@ -19,6 +20,8 @@ use super::ballot_box_seal::{self, CloseProvenance};
 use super::initialization_scope::{
     initialization_refusal_for, initialization_refusals, name_list, post_display_name,
 };
+use super::signing::actions::event_ids;
+use super::signing::guard::effective_rule;
 use super::voting_status::{
     queue_voting_checkpoint, update_board_on_status_change, voting_checkpoint_reason,
 };
@@ -127,8 +130,9 @@ pub async fn close_event_status_without_open_posts(
 }
 
 /// A manual event-wide voting status change. Returns the event and the
-/// Posts it left as they were (with Seal at close, an opening leaves closed
-/// Posts closed).
+/// Posts it left as they were: with Seal at close, an opening leaves closed
+/// Posts closed; with Do not seal, so does one while closing needs
+/// signatures, and it is refused when it would open no Post in a channel.
 #[instrument(err)]
 pub async fn update_event_voting_status(
     hasura_transaction: &Transaction<'_>,
@@ -237,6 +241,22 @@ async fn update_event_voting_status_impl(
     // Posts an event-wide opening still waits for (I, §9); all when `None`.
     only: Option<&HashSet<String>>,
 ) -> Result<(ElectionEvent, BTreeMap<String, (String, TransitionRefusal)>)> {
+    // Read before the status locks, as the route reads the opening rule.
+    let closing = match event_ids(tenant_id, election_event_id) {
+        Some((tenant, event))
+            if source == VotingStatusUpdateSource::Manual && *new_status == VotingStatus::OPEN =>
+        {
+            effective_rule(
+                hasura_transaction,
+                tenant,
+                event,
+                SigningAction::CloseVoting,
+            )
+            .await?
+            .requirement
+        }
+        _ => SigningRequirement::NotRequired,
+    };
     // Read-modify-write of the event's and every Post's status: lock them
     // (the event row and the election rows) before reading.
     lock_status_rows(hasura_transaction, tenant_id, election_event_id, None).await?;
@@ -409,6 +429,7 @@ async fn update_event_voting_status_impl(
 
     // The board learns of the change once it is saved (and its seals made).
     let mut board_posts: Vec<(VotingStatusChannel, Vec<String>)> = vec![];
+    let mut kept_under_signatures: Vec<(VotingStatusChannel, Vec<String>)> = vec![];
 
     let mut logged_changes = 0_usize;
     for channel in channels {
@@ -490,6 +511,7 @@ async fn update_event_voting_status_impl(
             }
             let change = manual_post_change(
                 ballot_box_seal::seal_policy(&election_event),
+                closing,
                 &election.id,
                 election.voting_channels.as_ref(),
                 election_status,
@@ -509,11 +531,13 @@ async fn update_event_voting_status_impl(
         status.set_status_by_channel(channel, new_status.clone());
 
         let mut elections_ids: Vec<String> = Vec::new();
+        let mut kept: Vec<String> = vec![];
         if *new_status == VotingStatus::OPEN || *new_status == VotingStatus::CLOSED {
             for election in &elections {
                 if let Some(status) = elections_status.get_mut(&election.id) {
                     match manual_post_change(
                         ballot_box_seal::seal_policy(&election_event),
+                        closing,
                         &election.id,
                         election.voting_channels.as_ref(),
                         status,
@@ -548,12 +572,30 @@ async fn update_event_voting_status_impl(
                             });
                             continue;
                         }
+                        ManualPostChange::ClosedUnderSignatures => {
+                            info!(
+                                election_id = %election.id,
+                                ?channel,
+                                refusal = TransitionRefusal::ClosedUnderSignatures.code(),
+                                "Not opening this Post: while closing needs signatures, voting \
+                                 closed under signatures stays closed"
+                            );
+                            let name = post_display_name(election, &language);
+                            kept.push(name.clone());
+                            skipped.entry(election.id.clone()).or_insert_with(|| {
+                                (name, TransitionRefusal::ClosedUnderSignatures)
+                            });
+                            continue;
+                        }
                     }
                     status.close_early_voting_if_online_status_change(channel, new_status.clone());
                     status.set_status_by_channel(channel, new_status.clone());
                 }
                 elections_ids.push(election.id.clone());
             }
+        }
+        if !kept.is_empty() {
+            kept_under_signatures.push((channel, kept));
         }
 
         board_posts.push((channel, elections_ids));
@@ -575,6 +617,20 @@ async fn update_event_voting_status_impl(
             );
         }
         board_posts.retain(|(_, ids)| !ids.is_empty());
+    }
+
+    // The event never shows voting open in a channel where no Post opens.
+    for (channel, names) in &kept_under_signatures {
+        if !elections_status
+            .values()
+            .any(|status| status.status_by_channel(*channel) == VotingStatus::OPEN)
+        {
+            return Err(VotingTransitionError(format!(
+                "Voting can't start: no Post would open in the {channel} channel. While closing needs signatures, voting closed under signatures stays closed: {}.",
+                name_list(names)
+            ))
+            .into());
+        }
     }
 
     if matches!(*new_status, VotingStatus::OPEN | VotingStatus::CLOSED) && !board_posts.is_empty() {
@@ -966,6 +1022,9 @@ pub enum TransitionRefusal {
     /// event: in the official event, its final test or any other it stays
     /// unopened and ballot-free.
     TestCopyOutsideRehearsal,
+    /// With Do not seal, while closing needs signatures, voting closed
+    /// under signatures stays closed, as at the Post's own Start.
+    ClosedUnderSignatures,
 }
 
 impl TransitionRefusal {
@@ -980,6 +1039,7 @@ impl TransitionRefusal {
             TransitionRefusal::CountriesNotInitialized { .. } => "countries-not-initialized",
             TransitionRefusal::BallotBoxSealPolicy => "ballot-box-seal-policy",
             TransitionRefusal::TestCopyOutsideRehearsal => "test-copy-outside-rehearsal",
+            TransitionRefusal::ClosedUnderSignatures => "closed-under-signatures",
         }
     }
 
@@ -1013,6 +1073,7 @@ impl TransitionRefusal {
             TransitionRefusal::TestCopyOutsideRehearsal => format!(
                 "election {election_id:?} is an ERT test election: it opens only in the ERT event, never in the official event or its final test"
             ),
+            TransitionRefusal::ClosedUnderSignatures => "Voting can't start again: while closing needs signatures, voting closed under signatures stays closed.".to_string(),
         }
     }
 }
@@ -1298,17 +1359,24 @@ pub enum ManualPostChange {
     /// With Seal at close, a Start leaves a Post whose channel is CLOSED, or
     /// that has seals, closed.
     KeptClosed,
+    /// With Do not seal, while closing needs signatures, a Start leaves a
+    /// Post whose channel is CLOSED closed, as the Post's own Start does.
+    ClosedUnderSignatures,
 }
 
 /// What an event-wide manual change of `channel` to `new_status` does at the
 /// Post `election_id`, with raw `voting_channels` (NULL enables ONLINE only,
-/// `VotingChannels::default()`), `status` and whether it has seals. Policy
-/// off, or not a Start: [`ManualPostChange::Apply`], without reading the
-/// Post's channels, as before VOTE-FREEZE. The not-enabled check comes
-/// before the closed one, so a Post is never reported as kept closed for a
-/// channel it doesn't offer (R11 N3).
+/// `VotingChannels::default()`), `status` and whether it has seals. Not a
+/// Start: [`ManualPostChange::Apply`]. Policy off: a Start leaves a CLOSED
+/// channel closed while `closing` (the Close voting rule) needs signatures,
+/// and otherwise applies, without reading the Post's channels, as before
+/// VOTE-FREEZE. With Seal at close the not-enabled check comes before the
+/// closed one, so a Post is never reported as kept closed for a channel it
+/// doesn't offer (R11 N3).
+#[allow(clippy::too_many_arguments)]
 pub fn manual_post_change(
     seal_policy: BallotBoxSealPolicy,
+    closing: SigningRequirement,
     election_id: &str,
     voting_channels: Option<&Value>,
     status: &ElectionStatus,
@@ -1316,7 +1384,15 @@ pub fn manual_post_change(
     channel: VotingStatusChannel,
     new_status: &VotingStatus,
 ) -> Result<ManualPostChange> {
-    if seal_policy != BallotBoxSealPolicy::SEAL_AT_CLOSE || *new_status != VotingStatus::OPEN {
+    if *new_status != VotingStatus::OPEN {
+        return Ok(ManualPostChange::Apply);
+    }
+    if seal_policy != BallotBoxSealPolicy::SEAL_AT_CLOSE {
+        if closing == SigningRequirement::Required
+            && status.status_by_channel(channel) == VotingStatus::CLOSED
+        {
+            return Ok(ManualPostChange::ClosedUnderSignatures);
+        }
         return Ok(ManualPostChange::Apply);
     }
     let configured: VotingChannels = voting_channels
@@ -1514,6 +1590,7 @@ mod scheduled_channel_tests {
     ) -> Result<ManualPostChange> {
         manual_post_change(
             seal_policy,
+            SigningRequirement::NotRequired,
             "post",
             channels.as_ref(),
             status,
@@ -1672,6 +1749,84 @@ mod scheduled_channel_tests {
             )
             .unwrap(),
             ManualPostChange::KeptClosed
+        );
+    }
+
+    /// With Do not seal, while closing needs signatures, a Start leaves a
+    /// closed channel closed and opens the others; other changes, or no
+    /// closing signatures, apply as before. Seal at close is unchanged.
+    #[test]
+    fn while_closing_needs_signatures_a_start_leaves_a_closed_channel_closed() {
+        let change = |seal_policy, closing, status: &ElectionStatus, new_status| {
+            manual_post_change(
+                seal_policy,
+                closing,
+                "post",
+                None,
+                status,
+                false,
+                VotingStatusChannel::ONLINE,
+                &new_status,
+            )
+            .unwrap()
+        };
+        let do_not_seal = BallotBoxSealPolicy::DO_NOT_SEAL;
+        let required = SigningRequirement::Required;
+        let mut closed = ElectionStatus::default();
+        ran(
+            &mut closed,
+            VotingStatusChannel::ONLINE,
+            VotingStatus::CLOSED,
+        );
+        let mut paused = ElectionStatus::default();
+        ran(
+            &mut paused,
+            VotingStatusChannel::ONLINE,
+            VotingStatus::PAUSED,
+        );
+        assert_eq!(
+            change(do_not_seal, required, &closed, VotingStatus::OPEN),
+            ManualPostChange::ClosedUnderSignatures
+        );
+        for status in [&paused, &ElectionStatus::default()] {
+            assert_eq!(
+                change(do_not_seal, required, status, VotingStatus::OPEN),
+                ManualPostChange::Apply
+            );
+        }
+        assert_eq!(
+            change(
+                do_not_seal,
+                SigningRequirement::NotRequired,
+                &closed,
+                VotingStatus::OPEN
+            ),
+            ManualPostChange::Apply
+        );
+        for new_status in [VotingStatus::PAUSED, VotingStatus::CLOSED] {
+            assert_eq!(
+                change(do_not_seal, required, &closed, new_status),
+                ManualPostChange::Apply
+            );
+        }
+        assert_eq!(
+            change(
+                BallotBoxSealPolicy::SEAL_AT_CLOSE,
+                required,
+                &closed,
+                VotingStatus::OPEN
+            ),
+            ManualPostChange::KeptClosed
+        );
+    }
+
+    /// An event-wide Start reports the same reason the Post's own Start is
+    /// refused with.
+    #[test]
+    fn closed_under_signatures_has_the_signing_refusal_code() {
+        assert_eq!(
+            TransitionRefusal::ClosedUnderSignatures.code(),
+            crate::services::signing::InvalidReason::ClosedUnderSignatures.to_string()
         );
     }
 
