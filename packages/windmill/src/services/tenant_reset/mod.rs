@@ -54,8 +54,9 @@ use crate::tasks::insert_tenant::{prepare_new_tenant_realm, read_default_tenant_
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use realm::{
-    capture_realm, check_caller, event_realms, new_tenant_realm, orphan_event_realms,
-    restore_realm, RealmBaseline, RealmRestoreSummary, RealmTarget,
+    caller_kept, caller_refusal, capture_realm, check_caller, event_realms, new_tenant_realm,
+    orphan_event_realms, restore_realm, CallerKept, CallerRefusal, RealmBaseline,
+    RealmRestoreSummary, RealmTarget,
 };
 use sequent_core::services::keycloak::{get_event_realm, get_tenant_realm, KeycloakAdminClient};
 use sequent_core::services::s3;
@@ -72,6 +73,8 @@ pub const ENABLED_ENV: &str = "TENANT_RESET_ENABLED";
 /// admin types `ERASE_BALLOTS_PHRASE`.
 pub const ALLOW_BALLOTS_ENV: &str = "TENANT_RESET_ALLOW_BALLOTS";
 pub const ERASE_BALLOTS_PHRASE: &str = "ERASE BALLOTS";
+/// What the admin types to confirm a reset.
+pub const CONFIRMATION_PHRASE: &str = "RESET";
 /// The task's annotation with what the external cleanup needs.
 pub const MANIFEST_ANNOTATION: &str = "reset_manifest";
 /// The task's annotation with the other tenants a super-admin reset deletes:
@@ -112,20 +115,114 @@ pub enum Refusal {
     NothingToReset,
     /// Another task of the tenant is running.
     TaskRunning { task_id: String, name: String },
-    /// An election event has voting open on some channel.
-    VotingOpen { election_event_id: String },
+    /// An election event has voting open on some channel, in the event
+    /// itself or in `elections`.
+    VotingOpen {
+        election_event_id: String,
+        #[serde(default)]
+        election_event: Option<Named>,
+        #[serde(default)]
+        elections: Vec<Named>,
+    },
     /// An election event is locked down.
-    LockedDown { election_event_id: String },
-    /// Ballots were cast or sealed. `overridable` when the deployment lets
-    /// an admin erase them by typing `ERASE_BALLOTS_PHRASE`.
+    LockedDown {
+        election_event_id: String,
+        #[serde(default)]
+        election_event: Option<Named>,
+    },
+    /// Ballots were cast, or ballot boxes sealed. `overridable` when the
+    /// deployment lets an admin erase them by typing `ERASE_BALLOTS_PHRASE`.
     Ballots {
         cast: u64,
         sealed: u64,
         overridable: bool,
+        /// The elections that hold them. The ballots of deleted events are
+        /// counted in `cast` only.
+        #[serde(default)]
+        elections: Vec<ElectionBallots>,
     },
     /// The ballots in the tenant's event databases can't be counted now, so
     /// it isn't known whether deleting it would erase any.
     BallotsUnknown,
+    /// The admin doing the reset would lose their account or access.
+    CallerAccess { access: CallerRefusal },
+}
+
+/// An election event or election, with what the Admin Portal names it by:
+/// its presentation (alias, else name) and its labels (display suffix).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Named {
+    pub id: String,
+    pub presentation: Option<Value>,
+    pub labels: Option<Value>,
+}
+
+impl Named {
+    /// A record no longer found, known by its ID only.
+    pub fn unnamed(id: &str) -> Self {
+        Named {
+            id: id.to_string(),
+            presentation: None,
+            labels: None,
+        }
+    }
+}
+
+/// The ballots of one election that a reset would erase.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ElectionBallots {
+    pub election_event: Named,
+    pub election: Named,
+    pub cast: u64,
+    pub sealed: u64,
+}
+
+/// Ballot counts by (election event ID, election ID).
+pub type ByElection = BTreeMap<(String, String), u64>;
+
+/// The ballots cast in a tenant's event databases.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CastBallots {
+    pub total: u64,
+    /// For the events that still exist.
+    pub by_election: ByElection,
+}
+
+impl From<u64> for CastBallots {
+    fn from(total: u64) -> Self {
+        CastBallots {
+            total,
+            by_election: ByElection::new(),
+        }
+    }
+}
+
+/// The elections that hold the `cast` ballots and the `seals`, named from
+/// `events` and `elections` by ID.
+pub fn election_ballots(
+    cast: &CastBallots,
+    seals: &ByElection,
+    events: &BTreeMap<String, Named>,
+    elections: &BTreeMap<String, Named>,
+) -> Vec<ElectionBallots> {
+    let keys: BTreeSet<&(String, String)> = cast.by_election.keys().chain(seals.keys()).collect();
+    keys.into_iter()
+        .map(|key| {
+            let (event, election) = key;
+            ElectionBallots {
+                election_event: events
+                    .get(event)
+                    .cloned()
+                    .unwrap_or_else(|| Named::unnamed(event)),
+                election: elections
+                    .get(election)
+                    .cloned()
+                    .unwrap_or_else(|| Named::unnamed(election)),
+                cast: cast.by_election.get(key).copied().unwrap_or(0),
+                sealed: seals.get(key).copied().unwrap_or(0),
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,27 +418,60 @@ async fn tenant_events(tx: &Transaction<'_>, tenant: &Uuid) -> Result<Vec<EventS
 /// Ballots cast in the tenant's election events, from their electoral-log
 /// databases. As the application role: windmill, which runs the reset, has
 /// no reader-role credentials (only harvest does).
-async fn cast_ballots(tenant_id: &str) -> Result<u64> {
+async fn count_cast(tenant_id: &str) -> Result<CastBallots> {
     let databases = get_event_databases().await?;
     let tenant = Uuid::parse_str(tenant_id)?;
-    let mut cast = 0u64;
+    let mut cast = CastBallots::default();
     for event in databases.events().await? {
         if Uuid::parse_str(&event.tenant_id)? != tenant {
             continue;
         }
         let store = databases.store(&event.election_event_id).await?;
         let client = store.client().await?;
-        let count: i64 = client
-            .query_one("SELECT count(*) FROM ballot_box_ballot", &[])
+        let rows = client
+            .query(
+                "SELECT election_id::text, count(*) FROM ballot_box_ballot GROUP BY election_id",
+                &[],
+            )
             .await
-            .with_context(|| format!("Error counting the ballots of {}", event.election_event_id))?
-            .get(0);
-        cast += count as u64;
+            .with_context(|| {
+                format!("Error counting the ballots of {}", event.election_event_id)
+            })?;
+        for row in rows {
+            let count = row.get::<_, i64>(1) as u64;
+            cast.total += count;
+            *cast
+                .by_election
+                .entry((event.election_event_id.to_string(), row.get(0)))
+                .or_default() += count;
+        }
     }
     // Deleted events' retired copies keep their ballots until erased, and a
     // reset drops them: they count, so erasing them needs ERASE_BALLOTS too.
-    cast += databases.retired_ballots(tenant_id).await?;
+    cast.total += databases.retired_ballots(tenant_id).await?;
     Ok(cast)
+}
+
+async fn cast_ballots(tenant_id: &str) -> Result<u64> {
+    Ok(count_cast(tenant_id).await?.total)
+}
+
+/// The tenant's election events, with what the Admin Portal names them by.
+async fn named_events(tx: &Transaction<'_>, tenant: &Uuid) -> Result<Vec<Named>> {
+    Ok(tx
+        .query(
+            "SELECT id::text, presentation, labels FROM sequent_backend.election_event \
+             WHERE tenant_id = $1 ORDER BY created_at, id",
+            &[tenant],
+        )
+        .await?
+        .iter()
+        .map(|row| Named {
+            id: row.get(0),
+            presentation: row.get(1),
+            labels: row.get(2),
+        })
+        .collect())
 }
 
 /// Whether the tenant is the deployment's super-admin tenant, whose realm
@@ -419,7 +549,7 @@ async fn refusals(
     tx: &Transaction<'_>,
     tenant_id: &str,
     super_admin: bool,
-    cast: u64,
+    cast: &CastBallots,
     options: &ResetOptions,
     keep_task: Option<&Uuid>,
     retry: bool,
@@ -477,7 +607,7 @@ async fn refusals(
         };
         let take_lock = claiming && refused.is_empty() && why.is_empty();
         let (activity, _) =
-            activity_refusals(tx, &other_id, other_cast, options, None, take_lock).await?;
+            activity_refusals(tx, &other_id, &other_cast.into(), options, None, take_lock).await?;
         why.extend(activity);
         if chosen(&other) {
             refused.extend(why.iter().cloned().map(|refusal| Refusal::OtherTenant {
@@ -489,6 +619,21 @@ async fn refusals(
         read.push((other, slug, why));
     }
     Ok((refused, sealed, read))
+}
+
+/// The tenant's sealed ballot boxes, by election.
+async fn seals_by_election(tx: &Transaction<'_>, tenant: &Uuid) -> Result<ByElection> {
+    Ok(tx
+        .query(
+            "SELECT election_event_id::text, election_id::text, count(*) \
+             FROM sequent_backend.ballot_box_seal WHERE tenant_id = $1 \
+             GROUP BY election_event_id, election_id",
+            &[tenant],
+        )
+        .await?
+        .iter()
+        .map(|row| ((row.get(0), row.get(1)), row.get::<_, i64>(2) as u64))
+        .collect())
 }
 
 /// The tenant's sealed ballot boxes.
@@ -511,7 +656,7 @@ async fn sealed_ballots(tx: &Transaction<'_>, tenant: &Uuid) -> Result<u64> {
 async fn activity_refusals(
     tx: &Transaction<'_>,
     tenant_id: &str,
-    cast: u64,
+    cast: &CastBallots,
     options: &ResetOptions,
     keep_task: Option<&Uuid>,
     take_application_lock: bool,
@@ -555,38 +700,55 @@ async fn activity_refusals(
     }
 
     use crate::services::delete_election_event::{
-        find_election_event_deletion_refusal, ElectionEventDeletionRefusal,
+        elections_with_voting_open, find_election_event_deletion_refusal,
+        ElectionEventDeletionRefusal,
     };
-    for event in tenant_events(tx, &tenant).await? {
+    let mut events = BTreeMap::new();
+    let mut named_elections = BTreeMap::new();
+    for event in named_events(tx, &tenant).await? {
+        let elections = crate::postgres::election::get_elections(tx, tenant_id, &event.id).await?;
         // Permission labels don't limit a reset, which is the whole
         // tenant's: every election's label is passed.
-        let labels: Vec<String> =
-            crate::postgres::election::get_elections(tx, tenant_id, &event.id)
-                .await?
-                .into_iter()
-                .filter_map(|e| e.permission_label)
-                .collect();
+        let labels: Vec<String> = elections
+            .iter()
+            .filter_map(|e| e.permission_label.clone())
+            .collect();
+        let named = |election: &sequent_core::types::hasura::core::Election| Named {
+            id: election.id.clone(),
+            presentation: election.presentation.clone(),
+            labels: election.labels.clone(),
+        };
         match find_election_event_deletion_refusal(tx, tenant_id, &event.id, &labels).await? {
             Some(ElectionEventDeletionRefusal::VotingInProgress) => {
                 refused.push(Refusal::VotingOpen {
-                    election_event_id: event.id,
+                    election_event_id: event.id.clone(),
+                    election_event: Some(event.clone()),
+                    elections: elections_with_voting_open(&elections)?
+                        .into_iter()
+                        .map(named)
+                        .collect(),
                 })
             }
             Some(ElectionEventDeletionRefusal::LockedDown) => refused.push(Refusal::LockedDown {
-                election_event_id: event.id,
+                election_event_id: event.id.clone(),
+                election_event: Some(event.clone()),
             }),
             _ => {}
         }
+        named_elections.extend(elections.iter().map(|e| (e.id.clone(), named(e))));
+        events.insert(event.id.clone(), event);
     }
 
-    let sealed = sealed_ballots(tx, &tenant).await?;
-    if cast > 0 || sealed > 0 {
+    let seals = seals_by_election(tx, &tenant).await?;
+    let sealed: u64 = seals.values().sum();
+    if cast.total > 0 || sealed > 0 {
         let overridable = ballots_override_allowed();
         if !(overridable && options.erase_ballots) {
             refused.push(Refusal::Ballots {
-                cast,
+                cast: cast.total,
                 sealed,
                 overridable,
+                elections: election_ballots(cast, &seals, &events, &named_elections),
             });
         }
     }
@@ -635,10 +797,11 @@ async fn other_tenant_casts(
 /// they can't be counted now.
 pub type OtherCasts = BTreeMap<String, Option<u64>>;
 
-/// What a reset of the tenant would do, and why it would be refused.
+/// What a reset of the tenant would do, and why it would be refused, also
+/// to `caller`, the admin who would do it, when given.
 #[instrument(err)]
-pub async fn preview(tenant_id: &str) -> Result<Preview> {
-    let cast = cast_ballots(tenant_id).await?;
+pub async fn preview(tenant_id: &str, caller: Option<&str>) -> Result<Preview> {
+    let cast = count_cast(tenant_id).await?;
     let other_casts = other_tenant_casts(tenant_id, None).await?;
     let mut client = hasura_client().await?;
     let tx = client.build_transaction().read_only(true).start().await?;
@@ -674,7 +837,23 @@ pub async fn preview(tenant_id: &str) -> Result<Preview> {
     preview.leftovers.event_realms = orphan_realms(tenant_id, &preview.election_events).await?;
     preview.refusals =
         settle_nothing_to_reset(std::mem::take(&mut preview.refusals), &preview.leftovers);
+    if let Some(caller) = caller {
+        if let Some(access) = caller_check(tenant_id, caller).await? {
+            preview.refusals.push(Refusal::CallerAccess { access });
+        }
+    }
     Ok(preview)
+}
+
+/// Why restoring the tenant's realm would cost `caller` their account or
+/// access, if it would: the check a reset makes before it claims the tenant.
+async fn caller_check(tenant_id: &str, caller: &str) -> Result<Option<CallerRefusal>> {
+    let (_, realm) = realm_to_restore(tenant_id).await?;
+    let Some(realm) = realm else {
+        return Ok(None);
+    };
+    let keycloak = KeycloakAdminClient::pub_new().await?;
+    caller_refusal(&keycloak, &get_tenant_realm(tenant_id), &realm, caller).await
 }
 
 /// `preview` inside `tx`, with `cast` ballots counted in the tenant's event
@@ -684,9 +863,10 @@ pub async fn preview_in(
     tx: &Transaction<'_>,
     tenant_id: &str,
     super_admin: bool,
-    cast: u64,
+    cast: impl Into<CastBallots>,
     other_casts: &OtherCasts,
 ) -> Result<Preview> {
+    let cast = cast.into();
     let tenant = Uuid::parse_str(tenant_id)?;
     let resetting = lifecycle_state(tx, tenant_id).await? == LifecycleState::Resetting;
     // One read of the other tenants for the refusals and the list.
@@ -694,7 +874,7 @@ pub async fn preview_in(
         tx,
         tenant_id,
         super_admin,
-        cast,
+        &cast,
         &ResetOptions::default(),
         None,
         resetting,
@@ -733,7 +913,7 @@ pub async fn preview_in(
         resetting,
         election_events: tenant_events(tx, &tenant).await?,
         rows: count_tenant_rows(tx, tenant_id).await?,
-        cast_ballots: cast,
+        cast_ballots: cast.total,
         sealed_ballots: sealed,
         // The ballot refusal is shown, but an admin can still confirm past
         // it when the deployment allows.
@@ -977,6 +1157,7 @@ pub fn pending_cleanup_refusals(
                     cast,
                     sealed: 0,
                     overridable,
+                    elections: vec![],
                 },
             };
             Some(Refusal::OtherTenant {
@@ -1218,6 +1399,13 @@ async fn delete_files(tenant_id: &str, manifest: &Manifest) -> Result<()> {
     Ok(())
 }
 
+/// Locks the tenant for its reset: it becomes RESETTING, and takes no new
+/// rows until the reset finishes. Only once the caller check passed.
+async fn claim(tx: &Transaction<'_>, tenant_id: &str, _kept: &CallerKept) -> Result<()> {
+    claim_reset(tx, tenant_id, is_super_admin_tenant(tenant_id)).await?;
+    Ok(())
+}
+
 /// Runs, or finishes, the reset of `tenant_id` for the task `task`.
 /// `keep_user` is the Keycloak id of the admin doing it, who stays as they
 /// are in the tenant realm.
@@ -1238,13 +1426,18 @@ pub async fn run_reset(
         return Ok(summary);
     }
     // The admin doing it keeps their account and access: checked before
-    // anything changes.
+    // anything changes, the claim included, which needs `kept`. The roles
+    // may have changed since the preview checked them.
     let (recorded, realm) = realm_to_restore(tenant_id).await?;
-    if let Some(realm) = &realm {
-        let keycloak = KeycloakAdminClient::pub_new().await?;
-        check_caller(&keycloak, &get_tenant_realm(tenant_id), realm, keep_user).await?;
-    }
-    let cast = cast_ballots(tenant_id).await?;
+    let kept = match &realm {
+        Some(realm) => {
+            let keycloak = KeycloakAdminClient::pub_new().await?;
+            check_caller(&keycloak, &get_tenant_realm(tenant_id), realm, keep_user).await?
+        }
+        // The realm is not restored: the admin's account stays as it is.
+        None => caller_kept(None)?,
+    };
+    let cast = count_cast(tenant_id).await?;
     let other_casts = other_tenant_casts(tenant_id, Some(&options.delete_tenants)).await?;
     let mut summary = ResetSummary::default();
     // Every event realm of the tenant, read before the claim: those of an
@@ -1264,7 +1457,7 @@ pub async fn run_reset(
             &tx,
             tenant_id,
             is_super_admin_tenant(tenant_id),
-            cast,
+            &cast,
             options,
             Some(&task_id),
             retry,
@@ -1297,7 +1490,7 @@ pub async fn run_reset(
                 serde_json::to_string(&refused)?
             ));
         }
-        claim_reset(&tx, tenant_id, is_super_admin_tenant(tenant_id)).await?;
+        claim(&tx, tenant_id, &kept).await?;
         let baseline = get_baseline(&tx, tenant_id).await?;
         // What the realm goes back to was read before the claim: a baseline
         // recorded since then (an Apply that finished meanwhile) is checked
@@ -1363,6 +1556,7 @@ pub async fn run_reset(
                 cast: late,
                 sealed: 0,
                 overridable: ballots_override_allowed(),
+                elections: vec![],
             });
         }
         for deleted in &deleted_tenants {
@@ -1376,6 +1570,7 @@ pub async fn run_reset(
                         cast: late,
                         sealed: 0,
                         overridable: ballots_override_allowed(),
+                        elections: vec![],
                     }),
                 });
             }
@@ -1536,7 +1731,7 @@ pub async fn run_reset(
         "board_bodies_deleted": summary.board_bodies_deleted,
         "custom_urls": summary.custom_urls,
         "erase_ballots": options.erase_ballots,
-        "cast_ballots": cast,
+        "cast_ballots": cast.total,
         "tenants_deleted": summary.tenants_deleted,
         "returned_to": if recorded { "baseline" } else { "new_tenant" },
     });
@@ -1662,6 +1857,7 @@ mod tests {
                         cast: 3,
                         sealed: 0,
                         overridable: true,
+                        elections: vec![],
                     }
                 ),
                 other("c", Refusal::BallotsUnknown),
@@ -1827,12 +2023,102 @@ mod tests {
         }
     }
 
+    fn named(id: &str, name: &str) -> Named {
+        Named {
+            id: id.to_string(),
+            presentation: Some(json!({"i18n": {"en": {"name": name}}})),
+            labels: None,
+        }
+    }
+
+    #[test]
+    fn ballots_are_named_by_the_election_that_holds_them() {
+        let events = BTreeMap::from([("e1".to_string(), named("e1", "General"))]);
+        let elections = BTreeMap::from([
+            ("a".to_string(), named("a", "Mayor")),
+            ("b".to_string(), named("b", "Council")),
+        ]);
+        let cast = CastBallots {
+            // One more in a deleted event's retired copy.
+            total: 4,
+            by_election: ByElection::from([(("e1".to_string(), "a".to_string()), 3)]),
+        };
+        let seals = ByElection::from([
+            (("e1".to_string(), "a".to_string()), 1),
+            (("e1".to_string(), "b".to_string()), 2),
+            (("gone".to_string(), "c".to_string()), 1),
+        ]);
+        assert_eq!(
+            election_ballots(&cast, &seals, &events, &elections),
+            [
+                ElectionBallots {
+                    election_event: named("e1", "General"),
+                    election: named("a", "Mayor"),
+                    cast: 3,
+                    sealed: 1,
+                },
+                ElectionBallots {
+                    election_event: named("e1", "General"),
+                    election: named("b", "Council"),
+                    cast: 0,
+                    sealed: 2,
+                },
+                ElectionBallots {
+                    election_event: Named::unnamed("gone"),
+                    election: Named::unnamed("c"),
+                    cast: 0,
+                    sealed: 1,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn an_older_refusal_without_names_still_reads() {
+        let refusal: Refusal = serde_json::from_value(json!({
+            "kind": "voting_open",
+            "election_event_id": "e1"
+        }))
+        .unwrap();
+        assert_eq!(
+            refusal,
+            Refusal::VotingOpen {
+                election_event_id: "e1".to_string(),
+                election_event: None,
+                elections: vec![],
+            }
+        );
+        let refusal: Refusal = serde_json::from_value(json!({
+            "kind": "ballots", "cast": 1, "sealed": 0, "overridable": false
+        }))
+        .unwrap();
+        assert!(matches!(refusal, Refusal::Ballots { elections, .. } if elections.is_empty()));
+    }
+
+    #[test]
+    fn a_caller_refusal_names_what_the_admin_would_lose() {
+        let value = serde_json::to_value(Refusal::CallerAccess {
+            access: CallerRefusal::RolesLost {
+                roles: vec!["publish-election-write".to_string()],
+            },
+        })
+        .unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "kind": "caller_access",
+                "access": {"reason": "roles_lost", "roles": ["publish-election-write"]}
+            })
+        );
+    }
+
     #[test]
     fn refusals_read_as_tagged_json() {
         let value = serde_json::to_value(Refusal::Ballots {
             cast: 2,
             sealed: 0,
             overridable: false,
+            elections: vec![],
         })
         .unwrap();
         assert_eq!(value["kind"], "ballots");
