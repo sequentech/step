@@ -749,10 +749,10 @@ How it is done, and its limits:
   opens the camera (`keycloak-ui`, `login/scanovate/camera.ts`): a request
   that names a side gets the front one, as a preference, and no longer
   requires the rear camera the page picked. For the front camera it also
-  shows that camera as a mirror, and zooms an ultra wide one in (see below).
-  Nothing else of Scanovate's page is copied or changed. **With Scanovate's
-  pages on another origin the browser allows none of it, and the choice isn't
-  offered.**
+  shows that camera as a mirror, and zooms an ultra wide one in (see below),
+  and it shows either camera filling the window (see below). Nothing else of
+  Scanovate's page is copied or changed. **With Scanovate's pages on another
+  origin the browser allows none of it, and the choice isn't offered.**
 - It follows what `version_3.9.0_bec7df8_295` asks the browser for, and how
   it shows the camera: the video in a box of its own (`div.video-container`,
   which has no transform), with the canvas of the photo and the frame of the
@@ -772,6 +772,16 @@ How it is done, and its limits:
   they were. Scanovate's page only gets attributes and a style of the login
   page's: nothing is added to it or moved in it. A video with no box of its
   own is mirrored itself.
+- Scanovate's page fits its camera into its window whole, so a camera held
+  upright, as on a tablet in portrait, leaves wide bands at its sides. The
+  login page scales the box the video is in up, about the middle of the
+  window, until the camera covers the window, and the frame the document goes
+  in grows with it, as far as that frame stays 120 px clear of the top and
+  bottom of the window, where Scanovate draws its title and its tips
+  (`fillFrame` in `login/scanovate/camera.ts`). In landscape that frame
+  usually stops the growth early. Only what is shown changes: the frames sent
+  to the service stay as the camera gives them. The face check is left as
+  Scanovate draws it.
 - A front camera usually has a lower resolution and a fixed focus. Scanovate
   advises a rear camera for documents: expect more failed scans, and don't
   relax the document checks to make up for it.
@@ -849,10 +859,12 @@ Each step's camera is opened by whichever page owns the step:
 | Check your face | Liveness Plus's own page (in the iframe) | Scanovate's choice | None: see below |
 | Photo holding the ID | Our capture page (`scanovate/HoldingCamera.tsx`) | The front camera first (`HOLDING_CAMERA` in `scanovate/cameraSession.ts`) | Yes, whenever the browser gives more than one camera |
 
-The document scan and the holding photo show the same switch button, in the
-same place: top left, across from the close button, and under the Sequent mark
-where that corner shows it (windows wider than 720 px). It is placed in the
-window, over the camera, and keeps its place when the device is turned.
+The document scan and the holding photo show the same switch button, at the
+top left, across from the close button. On the document scan it sits beside
+the Sequent mark, in a slim bar across the top of the window, above
+Scanovate's page and its camera; on the holding photo it sits under the mark,
+over the camera. It is placed in the window and keeps its place when the
+device is turned.
 
 On the holding photo, the switch appears only when the browser lists more than one camera the page can
 open, whatever the device or browser, without looking at the user agent: a

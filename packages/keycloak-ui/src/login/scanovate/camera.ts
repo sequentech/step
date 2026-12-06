@@ -438,13 +438,49 @@ const MIRROR_BACK = "data-sequent-mirror-back"
 const MIRROR_SELF = "data-sequent-mirrored"
 const UNMIRRORED = "data-sequent-unmirrored"
 const MIRROR_SHIFT = "--sequent-mirror-shift"
-const MIRROR_STYLE = "sequent-front-camera-mirror"
-const MIRROR_RULES = [
-    `[${MIRROR_BOX}] { scale: -1 1 !important; }`,
+
+// The document scan's camera fills the frame. Scanovate's page fits the
+// camera into its window whole, so a camera held upright (9:16) in a window
+// nearly as wide as it is high leaves wide bands at its sides. The box the
+// video is in is scaled up about the middle of the window until the camera
+// covers the window, and the frame the document goes in grows with it, as far
+// as that frame keeps clear of the page's title above and its tips below.
+// Only what is shown changes: the photo is taken from the camera as it
+// delivers.
+const FILL_BOX = "data-sequent-fill-box"
+const FILLED = "data-sequent-filled"
+const FILL_SCALE = "--sequent-fill-scale"
+const FILL_X = "--sequent-fill-x"
+const FILL_Y = "--sequent-fill-y"
+
+/**
+ * How far the frame the document goes in keeps from the top and the bottom of
+ * the window as the camera grows: clear of Scanovate's title, 60 px down on a
+ * phone or tablet, 25 px high and padded 10 px, and of its tips at the bottom.
+ */
+export const FILL_CLEAR_Y = 120
+/**
+ * How far it keeps from the sides of the window: on a phone held upright the
+ * frame is nearly as wide as the camera, and the camera covers the window's
+ * height only if the frame may come close to its sides.
+ */
+export const FILL_CLEAR_X = 4
+/** Less growth than this is not worth a change. */
+const FILL_LEAST = 1.001
+/** How far past each edge of the window the camera reaches, so that no hairline is left at it. */
+const FILL_BLEED = 1
+/** A part of the box this much of its size, a shade over the camera, grows with it whatever it reaches. */
+const FILL_SHADE = 0.95
+
+const CAMERA_STYLE = "sequent-camera-view"
+const CAMERA_RULES = [
+    `[${FILL_BOX}] { scale: var(${FILL_SCALE}, 1) !important; translate: var(${FILL_X}, 0px) var(${FILL_Y}, 0px) !important; }`,
+    `[${MIRROR_BOX}] { scale: calc(-1 * var(${FILL_SCALE}, 1)) var(${FILL_SCALE}, 1) !important; }`,
     `[${MIRROR_VIDEO}] { transform: none !important; translate: var(${MIRROR_SHIFT}, 0px) 0 !important; }`,
     `[${MIRROR_BACK}] { scale: -1 1 !important; translate: var(${MIRROR_SHIFT}, 0px) 0 !important; }`,
     `[${MIRROR_SELF}] { transform: scaleX(-1) !important; }`,
     `[${UNMIRRORED}] { transform: none !important; }`,
+    `html[${FILLED}], html[${FILLED}] body { overflow: hidden !important; }`,
 ].join("\n")
 
 function mark(element: Element, name: string, on: boolean): void {
@@ -539,15 +575,15 @@ export function mirrorFrontCamera(target: Window | null | undefined): void {
             shiftBack(part, line, !video)
         }
     }
-    if (boxes.size > 0 || shown.querySelector(`[${MIRROR_SELF}]`) !== null) addMirrorStyle(shown)
+    if (boxes.size > 0 || shown.querySelector(`[${MIRROR_SELF}]`) !== null) addCameraStyle(shown)
 }
 
-/** Gives the page the mirror's style, once. */
-function addMirrorStyle(shown: Document): void {
-    if (shown.getElementById(MIRROR_STYLE) !== null || shown.head === null) return
+/** Gives the page the style of the mirror and of the fill, once. */
+function addCameraStyle(shown: Document): void {
+    if (shown.getElementById(CAMERA_STYLE) !== null || shown.head === null) return
     const style = shown.createElement("style")
-    style.id = MIRROR_STYLE
-    style.textContent = MIRROR_RULES
+    style.id = CAMERA_STYLE
+    style.textContent = CAMERA_RULES
     shown.head.append(style)
 }
 
@@ -573,7 +609,119 @@ export function unmirrorRearCamera(target: Window | null | undefined): void {
         mark(video, UNMIRRORED, rear)
         any = any || rear
     }
-    if (any) addMirrorStyle(shown)
+    if (any) addCameraStyle(shown)
+}
+
+/** A number the page's style holds for an element, set by this page; 0 if none. */
+function ownNumber(element: HTMLElement, name: string): number {
+    const value = Number.parseFloat(element.style.getPropertyValue(name))
+    return Number.isFinite(value) ? value : 0
+}
+
+function setOwn(element: HTMLElement, name: string, value: string): void {
+    if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value)
+}
+
+/**
+ * How much a part from `low` to `high`, about the middle of a window `size`
+ * long, can be scaled and keep `clear` of both ends.
+ */
+function room(size: number, low: number, high: number, clear: number): number {
+    const half = size / 2 - clear
+    return Math.min(low < 0 ? half / -low : Infinity, high > 0 ? half / high : Infinity)
+}
+
+/**
+ * Scales `box` so that the camera in it covers a window `width` by `height`,
+ * moved to its middle, as far as the frame the document goes in allows.
+ * False if the box is better left as the page laid it out.
+ *
+ * Measured as drawn, less what this page drew: what the page itself turns or
+ * moves is measured in place, and a page that moves the box again is
+ * followed on the next look.
+ */
+function fill(box: HTMLElement, width: number, height: number): boolean {
+    const filled = box.hasAttribute(FILL_BOX)
+    const scaled = (filled && ownNumber(box, FILL_SCALE)) || 1
+    const area = box.getBoundingClientRect()
+    const boxWidth = area.width / scaled
+    const boxHeight = area.height / scaled
+    if (!(boxWidth > 0 && boxHeight > 0 && width > 0 && height > 0)) return false
+    const middleX = area.left + area.width / 2
+    const middleY = area.top + area.height / 2
+    if (Math.max(width / boxWidth, height / boxHeight) < FILL_LEAST) return false
+    let scale = Math.max((width + 2 * FILL_BLEED) / boxWidth, (height + 2 * FILL_BLEED) / boxHeight)
+    for (const part of box.children) {
+        if (part.localName === "video" || part.localName === "canvas") continue
+        const shape = part.getBoundingClientRect()
+        if (shape.width === 0 || shape.height === 0) continue
+        if (shape.width >= area.width * FILL_SHADE && shape.height >= area.height * FILL_SHADE) {
+            continue
+        }
+        scale = Math.min(
+            scale,
+            room(
+                width,
+                (shape.left - middleX) / scaled,
+                (shape.right - middleX) / scaled,
+                FILL_CLEAR_X
+            ),
+            room(
+                height,
+                (shape.top - middleY) / scaled,
+                (shape.bottom - middleY) / scaled,
+                FILL_CLEAR_Y
+            )
+        )
+    }
+    if (scale < FILL_LEAST) return false
+    const laidX = middleX - (filled ? ownNumber(box, FILL_X) : 0)
+    const laidY = middleY - (filled ? ownNumber(box, FILL_Y) : 0)
+    setOwn(box, FILL_SCALE, `${Math.round(scale * 10000) / 10000}`)
+    setOwn(box, FILL_X, `${Math.round((width / 2 - laidX) * 100) / 100}px`)
+    setOwn(box, FILL_Y, `${Math.round((height / 2 - laidY) * 100) / 100}px`)
+    mark(box, FILL_BOX, true)
+    return true
+}
+
+function unfill(box: Element): void {
+    box.removeAttribute(FILL_BOX)
+    if (!laidOut(box)) return
+    for (const name of [FILL_SCALE, FILL_X, FILL_Y]) box.style.removeProperty(name)
+}
+
+/**
+ * Fills the window of the page in `target` with the camera it shows (see
+ * above), and puts back a box that no longer shows one.
+ */
+export function fillFrame(target: Window | null | undefined): void {
+    let shown: Document | undefined
+    try {
+        shown = target?.document
+    } catch {
+        return
+    }
+    const root = shown?.documentElement
+    if (shown === undefined || root === undefined || root === null) return
+    const filled = new Set<Element>()
+    for (const video of shown.querySelectorAll("video")) {
+        const box = video.parentElement
+        if (
+            box === null ||
+            box === shown.body ||
+            box === root ||
+            !laidOut(box) ||
+            shownTrack(video) === undefined
+        ) {
+            continue
+        }
+        if (fill(box, root.clientWidth, root.clientHeight)) filled.add(box)
+    }
+    for (const box of shown.querySelectorAll(`[${FILL_BOX}]`)) {
+        if (!filled.has(box)) unfill(box)
+    }
+    mark(root, FILLED, filled.size > 0)
+    if (filled.size > 0) addCameraStyle(shown)
 }
 
 /** Calls back again and again; returns how to stop. */
@@ -585,7 +733,8 @@ const everyFrame: Repeat = (callback) => {
 }
 
 /**
- * Keeps the chosen camera in whatever document the frame shows.
+ * Keeps the chosen camera, mirrored if it is the front one and filling the
+ * frame, in whatever document the frame shows.
  *
  * A frame gets a new window with each page it loads, and the page opens its
  * camera some time after it starts (it first reaches its service and shows
@@ -603,20 +752,25 @@ export function watchFrame(
     const apply = () => {
         chooseCamera(frame.contentWindow, facing, report)
         mirrorFrontCamera(frame.contentWindow)
+        fillFrame(frame.contentWindow)
     }
     apply()
     return repeat(apply)
 }
 
 /**
- * Keeps a rear camera unmirrored in whatever document the frame shows; its
- * camera access is left as the page has it. Returns how to stop.
+ * Keeps a rear camera unmirrored and filling the frame in whatever document
+ * the frame shows; its camera access is left as the page has it. Returns how
+ * to stop.
  */
 export function watchRearCamera(
     frame: Pick<HTMLIFrameElement, "contentWindow">,
     repeat: Repeat = everyFrame
 ): () => void {
-    const apply = () => unmirrorRearCamera(frame.contentWindow)
+    const apply = () => {
+        unmirrorRearCamera(frame.contentWindow)
+        fillFrame(frame.contentWindow)
+    }
     apply()
     return repeat(apply)
 }

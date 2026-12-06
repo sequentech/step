@@ -37,6 +37,56 @@ const FAKE_LAYOUT = {
 }
 const FAKE_TITLES = {OCR: "Scan Your Passport", "Liveness Plus": "Center Your Face"}
 
+// OCR's page shows its camera as Scanovate's does: the video in a box of its
+// own, fitted whole into the window (upright on a window higher than wide),
+// with the frame the document goes in over it, fitted again 50 ms after each
+// resize. The picture is a plain pattern.
+const FAKE_CAMERA = `<div class="video-container" style="position: absolute; overflow: hidden; background: #000000">
+<video class="video-element" autoplay muted playsinline style="display: block; width: 100%; height: 100%"></video>
+<canvas class="capture-canvas" style="display: none"></canvas>
+<div class="frame-overlay" style="position: absolute; box-sizing: border-box; border: 3px solid #ffffff; border-radius: 12px"></div>
+</div>
+<script>
+    const cameraBox = document.querySelector(".video-container")
+    const cameraCard = cameraBox.querySelector(".frame-overlay")
+    const picture = document.createElement("canvas")
+    cameraBox.querySelector("video").srcObject = picture.captureStream()
+    function fitCamera() {
+        const [across, down] = innerHeight > innerWidth ? [9, 16] : [16, 9]
+        const scale = Math.min(innerWidth / across, innerHeight / down)
+        const [width, height] = [across * scale, down * scale]
+        Object.assign(cameraBox.style, {
+            left: (innerWidth - width) / 2 + "px",
+            top: (innerHeight - height) / 2 + "px",
+            width: width + "px",
+            height: height + "px",
+        })
+        const cardWidth = Math.min(width * 0.85, height * 0.6 * 1.586)
+        const cardHeight = cardWidth / 1.586
+        Object.assign(cameraCard.style, {
+            left: (width - cardWidth) / 2 + "px",
+            top: (height - cardHeight) / 2 + "px",
+            width: cardWidth + "px",
+            height: cardHeight + "px",
+        })
+        picture.width = across * 40
+        picture.height = down * 40
+        const paint = picture.getContext("2d")
+        const shade = paint.createLinearGradient(0, 0, picture.width, picture.height)
+        shade.addColorStop(0, "#4a5d6e")
+        shade.addColorStop(1, "#1f2b36")
+        paint.fillStyle = shade
+        paint.fillRect(0, 0, picture.width, picture.height)
+        paint.strokeStyle = "rgba(255, 255, 255, 0.18)"
+        for (let at = 0; at <= Math.max(picture.width, picture.height); at += 40) {
+            paint.strokeRect(at, -1, 0, picture.height + 2)
+            paint.strokeRect(-1, at, picture.width + 2, 0)
+        }
+    }
+    fitCamera()
+    addEventListener("resize", () => setTimeout(fitCamera, 50))
+</script>`
+
 function fakeScanovatePage(
     service: keyof typeof FAKE_LAYOUT,
     title: string = FAKE_TITLES[service]
@@ -48,8 +98,10 @@ function fakeScanovatePage(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Fake Scanovate ${service}</title>
+<style>body > h1, body > button, .title, .instruction { position: relative; z-index: 1 } .title, .instruction { color: #ffffff; text-shadow: 0 1px 2px #000000 }</style>
 </head>
 <body style="font-family: sans-serif; margin: 16px">
+${service === "OCR" ? FAKE_CAMERA : ""}
 <h1>Fake Scanovate ${service}</h1>
 <div class="title" style="position: absolute; ${layout.title}; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 120px); font: 700 22px/1.3 sans-serif; text-align: center">${title}</div>
 <button type="button" class="close" aria-label="Close" style="position: absolute; top: 20px; right: 20px; width: 32px; height: 32px">X</button>
@@ -228,15 +280,10 @@ async function heading(canvasElement: HTMLElement, name: string) {
 }
 
 /**
- * Every camera step covers the whole window, so that the camera is what the
- * voter sees from the start and the steps don't change layout between them.
- * ID R&D's face capture also needs it: it takes a frame much smaller than the
- * window for open DevTools and refuses to start.
- */
-/**
- * The document scan's frame spans the window's width, between the mark and
- * the switch (when there is one) and the other edge: Scanovate's page draws
- * its text at the frame's top and bottom, and nothing of ours is over it.
+ * The document scan's frame spans the window's width, from just under a slim
+ * bar at the top that holds the mark and the switch (when there is one) down
+ * to the window's bottom, or to the note when there is one: Scanovate's page
+ * draws its text at the frame's top and bottom, and nothing of ours is over it.
  */
 async function expectFrameClearOfOverlays(canvasElement: HTMLElement) {
     await waitFor(() => {
@@ -244,18 +291,50 @@ async function expectFrameClearOfOverlays(canvasElement: HTMLElement) {
         const frame = document.querySelector(".scanovate-window iframe")!.getBoundingClientRect()
         expect([frame.left, frame.width]).toEqual([0, window.innerWidth])
         const mark = document.querySelector(".auth-fullscreen-brand")!.getBoundingClientRect()
-        if ((mark.top + mark.bottom) / 2 < window.innerHeight / 2) {
-            expect(frame.top).toBeGreaterThanOrEqual(mark.bottom)
-        } else {
-            expect(frame.bottom).toBeLessThanOrEqual(mark.top)
-        }
+        expect(mark.bottom).toBeLessThan(window.innerHeight / 2)
         const switchButton = document.querySelector(".scanovate-camera-switch")
-        if (switchButton !== null) {
-            expect(frame.top).toBeGreaterThanOrEqual(switchButton.getBoundingClientRect().bottom)
+        const bar = Math.max(mark.bottom, switchButton?.getBoundingClientRect().bottom ?? 0)
+        expect(frame.top).toBeGreaterThanOrEqual(bar)
+        expect(frame.top).toBeLessThanOrEqual(bar + 16)
+        const note = document.querySelector(".scanovate-window-note")
+        if (note === null) {
+            expect(frame.bottom).toBeCloseTo(window.innerHeight, 0)
+        } else {
+            const noteBox = note.getBoundingClientRect()
+            expect(frame.bottom).toBeLessThanOrEqual(noteBox.top)
+            expect(noteBox.bottom).toBeLessThanOrEqual(window.innerHeight)
         }
     })
 }
 
+/**
+ * On a window higher than wide the camera of Scanovate's page covers its
+ * frame, however Scanovate fitted it, and the frame the document goes in,
+ * grown with it, stays clear of Scanovate's text.
+ */
+async function expectCameraFillsFrame(frame: HTMLIFrameElement) {
+    await waitFor(() => {
+        const shown = frame.contentDocument!
+        const view = shown.documentElement
+        const video = shown.querySelector("video")!.getBoundingClientRect()
+        expect(video.left).toBeLessThanOrEqual(0)
+        expect(video.top).toBeLessThanOrEqual(0)
+        expect(video.right).toBeGreaterThanOrEqual(view.clientWidth)
+        expect(video.bottom).toBeGreaterThanOrEqual(view.clientHeight)
+        const card = shown.querySelector(".frame-overlay")!.getBoundingClientRect()
+        for (const selector of [".title", ".instruction", ".close"]) {
+            const text = shown.querySelector(selector)!.getBoundingClientRect()
+            expect(overlaps(card, text), `the document's frame clear of ${selector}`).toBe(false)
+        }
+    })
+}
+
+/**
+ * Every camera step covers the whole window, so that the camera is what the
+ * voter sees from the start and the steps don't change layout between them.
+ * ID R&D's face capture also needs it: it takes a frame much smaller than the
+ * window for open DevTools and refuses to start.
+ */
 async function expectFillsWindow(canvasElement: HTMLElement, selector: string) {
     await waitFor(() => {
         const element = canvasElement.querySelector(selector)
@@ -1375,9 +1454,8 @@ function atWidth(width: number) {
 }
 
 /**
- * Windows wider than 720 px (tablets, computers, phones held sideways) show
- * the mark in the top left corner, over the camera: the switch sits under it,
- * where it can be seen. Narrow windows show the mark at the bottom.
+ * Every window shows the mark in the top left corner, over the camera: the
+ * switch sits under it, where it can be seen.
  */
 function holdingSwitchClearOfMark(width: number): Story {
     return {
@@ -1392,6 +1470,10 @@ function holdingSwitchClearOfMark(width: number): Story {
             await throughScanovate(canvasElement)
             const switchButton = await canvas.findByRole("button", {name: "Switch camera"})
             const mark = box(canvasElement, ".auth-fullscreen-brand")
+            await expect([mark.left, mark.top]).toEqual([16, 16])
+            await expect(switchButton.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+                mark.bottom
+            )
             await expect(overlaps(switchButton.getBoundingClientRect(), mark)).toBe(false)
             await expect(
                 overlaps(
@@ -1549,6 +1631,7 @@ function documentRealmMarkHeld(
             await expect([window.innerWidth, window.innerHeight]).toEqual([width, height])
             const frame = await scanovateFrame(canvasElement, url)
             await expectFrameClearOfOverlays(canvasElement)
+            if (height > width) await expectCameraFillsFrame(frame)
             const document = canvasElement.ownerDocument
             const ours = Object.fromEntries(
                 [".auth-fullscreen-brand", ".scanovate-camera-switch", ".scanovate-window-note"]
