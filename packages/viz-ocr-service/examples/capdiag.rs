@@ -5,8 +5,9 @@
 //! prints names, numbers, dates or images. `cargo run --release --example capdiag -- <dir>`
 //! `CAPDIAG_ROTATE=90|180|270` turns each capture clockwise (in memory) before the run, to
 //! check that the orientation search gives the same answer as on the capture as taken.
+//! `CAPDIAG_ENCODE=stored|jpeg95|png` says how each capture reaches the run, see [`Encode`].
 
-use image::ImageDecoder;
+use image::{ImageDecoder, ImageEncoder};
 use viz_ocr::api::ReadRequest;
 
 /// Turns accepted by `CAPDIAG_ROTATE` (degrees clockwise).
@@ -31,9 +32,33 @@ impl std::str::FromStr for Turn {
     }
 }
 
-/// The capture turned as asked (EXIF orientation applied first), as a JPEG at quality 95.
-fn turned(bytes: Vec<u8>, turn: Turn) -> anyhow::Result<Vec<u8>> {
-    if turn == Turn::None {
+/// How each capture reaches the run (`CAPDIAG_ENCODE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Encode {
+    /// As stored; a turned capture is written as a JPEG at quality 95.
+    Stored,
+    /// Every capture, turned or not, written as a JPEG at quality 95: the capture as taken
+    /// with the same encoding loss as a turned one.
+    Jpeg95,
+    /// Every capture written as a PNG, so a turn loses nothing.
+    Png,
+}
+
+impl std::str::FromStr for Encode {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> anyhow::Result<Self> {
+        match s {
+            "" | "stored" => Ok(Self::Stored),
+            "jpeg95" => Ok(Self::Jpeg95),
+            "png" => Ok(Self::Png),
+            _ => anyhow::bail!("CAPDIAG_ENCODE must be stored, jpeg95 or png"),
+        }
+    }
+}
+
+/// The capture turned as asked (EXIF orientation applied first) and encoded as asked.
+fn turned(bytes: Vec<u8>, turn: Turn, encode: Encode) -> anyhow::Result<Vec<u8>> {
+    if turn == Turn::None && encode == Encode::Stored {
         return Ok(bytes);
     }
     let mut dec = image::ImageReader::new(std::io::Cursor::new(&bytes))
@@ -48,9 +73,24 @@ fn turned(bytes: Vec<u8>, turn: Turn) -> anyhow::Result<Vec<u8>> {
         Turn::Cw270 => img.rotate270(),
         Turn::None => img,
     };
+    let img = img.into_rgb8();
     let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95)
-        .encode_image(&img.into_rgb8())?;
+    match encode {
+        Encode::Png => image::codecs::png::PngEncoder::new_with_quality(
+            &mut out,
+            image::codecs::png::CompressionType::Fast,
+            image::codecs::png::FilterType::Adaptive,
+        )
+        .write_image(
+            &img,
+            img.width(),
+            img.height(),
+            image::ExtendedColorType::Rgb8,
+        )?,
+        Encode::Stored | Encode::Jpeg95 => {
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95).encode_image(&img)?
+        }
+    }
     Ok(out)
 }
 
@@ -90,6 +130,9 @@ fn main() -> anyhow::Result<()> {
     let turn: Turn = std::env::var("CAPDIAG_ROTATE")
         .unwrap_or_default()
         .parse()?;
+    let encode: Encode = std::env::var("CAPDIAG_ENCODE")
+        .unwrap_or_default()
+        .parse()?;
     let mut ids: Vec<_> = std::fs::read_dir(&dir)?
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -110,7 +153,7 @@ fn main() -> anyhow::Result<()> {
         let Ok(bytes) = std::fs::read(format!("{dir}/{id}/input.jpg")) else {
             continue;
         };
-        let bytes = turned(bytes, turn)?;
+        let bytes = turned(bytes, turn, encode)?;
         eprintln!("diag id {id}");
         let r = viz_ocr::pipeline::run(&req, &bytes);
         let present = r.fields.get("middle_name").and_then(|f| f.present);
