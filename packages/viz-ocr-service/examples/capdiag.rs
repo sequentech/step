@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Anonymised run over a captures folder (`<dir>/<id>/input.jpg`, read in place): prints
-//! only the capture id, size, tier, middle-name presence, reason tokens and ms. Never
-//! prints names, numbers, dates or images. `cargo run --release --example capdiag -- <dir>`
+//! only the capture id, size, tier, middle-name presence, reason tokens, ms and a digest
+//! of the answer. Never prints names, numbers, dates or images.
+//! `cargo run --release --example capdiag -- <dir>`
 //! `CAPDIAG_ROTATE=90|180|270` turns each capture clockwise (in memory) before the run, to
 //! check that the orientation search gives the same answer as on the capture as taken.
 //! `CAPDIAG_ENCODE=stored|jpeg95|png` says how each capture reaches the run, see [`Encode`].
@@ -269,13 +270,14 @@ fn main() -> anyhow::Result<()> {
             }
             _ => "-".to_string(),
         };
-        // Digest of the answer without its timings: equal digests on two runs mean equal
-        // answers, and nothing of the answer is printed.
+        // Digest of the answer without its timings and the pipeline identity: equal digests
+        // mean equal answers, also between builds, and nothing of the answer is printed.
         let ans = {
             use sha2::Digest;
             let mut v = serde_json::to_value(&r)?;
             if let Some(o) = v.as_object_mut() {
                 o.remove("timings_ms");
+                o.remove("pipeline");
             }
             let d = sha2::Sha256::digest(v.to_string().as_bytes());
             d.iter()

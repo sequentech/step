@@ -508,10 +508,7 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
         let again = match ctx.cfg.upside_down {
             UpsideDown::SearchAgain => {
                 searched_again = true;
-                // A working copy made again from the turned original, as from a photo taken
-                // upright: the old copy turned would not have the same pixels, since the
-                // downscale groups pixels from the top left corner.
-                search_again(ctx, eng, &working_copy(&native, ws), &native)
+                search_again(ctx, eng, &native, ws)
             }
             UpsideDown::KeepBand => None,
         };
@@ -862,18 +859,17 @@ fn read_window(
     (until.min(cap), cap)
 }
 
-/// The frame turned upright, searched from the start as a photo taken upright is (lap
+/// The original turned upright, searched from the start as a photo taken upright is (lap
 /// `mrz_relocate`). None when no time is left, nothing is found, or the rows read upside
 /// down here too.
-fn search_again(
-    ctx: &mut Ctx,
-    eng: &mut Engine,
-    work: &RgbImage,
-    native: &RgbImage,
-) -> Option<Located> {
+fn search_again(ctx: &mut Ctx, eng: &mut Engine, native: &RgbImage, ws: f32) -> Option<Located> {
     let t = Instant::now();
     let until = search_again_until(&ctx.cfg, ctx.t0, t)?;
-    let found = locate(ctx, eng, work, native, until).filter(|l| l.facing == Facing::Upright);
+    // A working copy made again from the turned original, as from a photo taken upright:
+    // the old copy turned would not have the same pixels, since the downscale groups pixels
+    // from the top left corner.
+    let work = working_copy(native, ws);
+    let found = locate(ctx, eng, &work, native, until).filter(|l| l.facing == Facing::Upright);
     trace!("diag search again found {}", found.is_some());
     ctx.lap("mrz_relocate", t);
     found
