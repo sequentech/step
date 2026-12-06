@@ -19,8 +19,10 @@ export type DeviceSignals = NavigatorLike & {
 // The user agent Chrome on Android sends for "Desktop site": a Linux
 // desktop's, or behind one of its flags a Chromebook's.
 const DESKTOP_X86 = /\bX11; (?:Linux|CrOS) x86_64\b/
-// A processor Android tablets have; x86_64 desktops and Chromebooks report none.
-const ARM = /\b(?:arm|aarch64)/i
+// Android's platform, which Desktop site leaves as it is: "Linux armv81" as
+// Chrome reduces it, or the real ARM processor. Desktops, laptops and
+// Chromebooks report "Linux x86_64", Macs and iPads "MacIntel" or "iPad".
+const ANDROID_PLATFORM = /^Linux (?:arm|aarch64)/i
 
 /**
  * Whether this is an Android tablet showing the desktop site, which keeps
@@ -35,7 +37,9 @@ export function showsDesktopSite(device: DeviceSignals = navigator): boolean {
         const agent = device.userAgent
         if (!DESKTOP_X86.test(agent) || /\bAndroid\b/.test(agent)) return false
         if (!(device.maxTouchPoints > 1)) return false
-        return ARM.test(device.platform) || device.userAgentData?.platform === "Android"
+        return (
+            ANDROID_PLATFORM.test(device.platform) || device.userAgentData?.platform === "Android"
+        )
     } catch {
         return false
     }

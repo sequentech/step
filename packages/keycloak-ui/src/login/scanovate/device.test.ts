@@ -16,6 +16,11 @@ const IPAD_UA =
     "Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
 const MAC_UA =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
+// Chrome on an iPad, with Request desktop site on and off.
+const IPAD_CHROME_DESKTOP_UA =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Safari/604.1"
+const IPAD_CHROME_UA =
+    "Mozilla/5.0 (iPad; CPU OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1"
 const ANDROID_UA =
     "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 // Chrome on an Android tablet with "Desktop site" on.
@@ -216,8 +221,33 @@ describe("showsDesktopSite", () => {
         ],
         ["a Mac", {userAgent: MAC_UA, platform: "MacIntel", maxTouchPoints: 0}, false],
         [
-            "an iPad, which shows itself as a Mac",
+            "an iPad in Safari, which shows itself as a Mac",
             {userAgent: MAC_UA, platform: "MacIntel", maxTouchPoints: 5},
+            false,
+        ],
+        [
+            "an iPad in Safari asking for the mobile site",
+            {userAgent: IPAD_UA, platform: "iPad", maxTouchPoints: 5},
+            false,
+        ],
+        [
+            "an iPad in Chrome with Request desktop site on",
+            {userAgent: IPAD_CHROME_DESKTOP_UA, platform: "MacIntel", maxTouchPoints: 5},
+            false,
+        ],
+        [
+            "an iPad in Chrome with Request desktop site off",
+            {userAgent: IPAD_CHROME_UA, platform: "iPad", maxTouchPoints: 5},
+            false,
+        ],
+        [
+            "a touch device that says MacIntel, whatever its user agent",
+            {
+                userAgent: DESKTOP_SITE_UA,
+                platform: "MacIntel",
+                maxTouchPoints: 5,
+                userAgentData: {mobile: false, platform: "Android"},
+            },
             false,
         ],
         [
