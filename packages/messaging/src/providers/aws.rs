@@ -564,4 +564,149 @@ mod tests {
         assert!(body.contains("COMELEC"));
         assert!(body.contains("Transactional"));
     }
+
+    const PHONE: &str = "+639171234567";
+    const CODE: &str = "482913";
+
+    fn sns_account() -> Account {
+        account(AccountSender::AWS_SNS {
+            provider_endpoint: Default::default(),
+            sender_id: Some("Sequent".to_string()),
+            origination_number: None,
+            region: Some("us-east-1".to_string()),
+        })
+    }
+
+    fn otp() -> OutboundMessage {
+        let mut otp = message(MessageChannel::SMS, PHONE);
+        otp.purpose = MessagePurpose::OTP;
+        otp.content.text = format!("Your code is {CODE}");
+        otp.content.code = Some(CODE.to_string());
+        otp
+    }
+
+    /// No phone number (in any form), code, message text or credential.
+    fn assert_private(reason: &str) {
+        for private in [
+            PHONE,
+            &PHONE[1..],
+            &PHONE[PHONE.len() - 7..],
+            CODE,
+            "Your code is",
+            "AKIDEXAMPLE",
+        ] {
+            assert!(!reason.contains(private), "{reason}");
+        }
+    }
+
+    fn sns_error(code: &str) -> String {
+        format!(
+            r#"<ErrorResponse xmlns="http://sns.amazonaws.com/doc/2010-03-31/"><Error><Type>Sender</Type><Code>{code}</Code><Message>Invalid parameter: PhoneNumber Reason: {PHONE} is not valid</Message></Error><RequestId>req-7f3a</RequestId></ErrorResponse>"#
+        )
+    }
+
+    /// The incident's case: the request never left, so it is safe to send
+    /// again, and the reason says why.
+    #[tokio::test]
+    async fn an_sms_that_never_left_is_not_sent_with_its_cause() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        let sender = SnsSender::new(&sns_account(), Some(&address))
+            .await
+            .unwrap();
+        let outcome = sender.send(&otp()).await;
+        let SendOutcome::NotSent { reason } = &outcome else {
+            panic!("{outcome:?}");
+        };
+        assert!(reason.starts_with(AWS_NOT_REACHED), "{reason}");
+        assert!(reason.to_lowercase().contains("connect"), "{reason}");
+        assert_private(reason);
+        assert_eq!(outcome.state(), MessageAttemptState::FAILED);
+    }
+
+    #[tokio::test]
+    async fn a_lost_answer_is_unknown_with_its_cause() {
+        let server = TestServer::start(vec![Reply::Drop]).await;
+        let sender = SnsSender::new(&sns_account(), Some(&server.base_url))
+            .await
+            .unwrap();
+        let outcome = sender.send(&otp()).await;
+        let SendOutcome::Unknown { reason } = &outcome else {
+            panic!("{outcome:?}");
+        };
+        assert!(reason.starts_with(AWS_NO_ANSWER), "{reason}");
+        assert_ne!(reason, AWS_NO_ANSWER);
+        assert_private(reason);
+        assert_eq!(server.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn aws_answers_keep_their_status_code_and_request_id_never_their_text() {
+        let server = TestServer::start(vec![
+            Reply::Raw(400, "text/xml", sns_error("InvalidParameter")),
+            Reply::Raw(500, "text/xml", sns_error("InternalError")),
+        ])
+        .await;
+        let sender = SnsSender::new(&sns_account(), Some(&server.base_url))
+            .await
+            .unwrap();
+        let outcome = sender.send(&otp()).await;
+        let SendOutcome::Rejected(failure) = &outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(failure.kind, FailureKind::PERMANENT);
+        assert_eq!(failure.code.as_deref(), Some("InvalidParameter"));
+        assert!(failure.reason.contains("HTTP 400"), "{}", failure.reason);
+        assert!(failure.reason.contains("req-7f3a"), "{}", failure.reason);
+        assert_private(&failure.reason);
+        let outcome = sender.send(&otp()).await;
+        let SendOutcome::Unknown { reason } = &outcome else {
+            panic!("{outcome:?}");
+        };
+        for part in ["HTTP 500", "InternalError", "req-7f3a"] {
+            assert!(reason.contains(part), "{reason}");
+        }
+        assert_private(reason);
+    }
+
+    #[test]
+    fn failures_before_sending_are_not_sent_and_timeouts_unknown() {
+        use aws_sdk_sns::operation::publish::PublishError;
+        use aws_smithy_runtime_api::client::orchestrator::HttpResponse;
+        type Error = SdkError<PublishError, HttpResponse>;
+        let signing: Error = SdkError::dispatch_failure(
+            aws_smithy_runtime_api::client::result::ConnectorError::other(
+                "failed to sign the request".into(),
+                None,
+            ),
+        );
+        let outcome = outcome_from_sdk(&signing, false, &otp());
+        assert!(
+            matches!(&outcome, SendOutcome::NotSent { reason } if reason.contains("failed to sign")),
+            "{outcome:?}"
+        );
+        let timeout: Error = SdkError::timeout_error("operation timeout occurred after 15s");
+        let outcome = outcome_from_sdk(&timeout, true, &otp());
+        assert!(
+            matches!(&outcome, SendOutcome::Unknown { reason } if reason.contains("timeout")),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn causes_drop_private_values_and_proxy_credentials() {
+        let cause = sanitized_cause(
+            &format!(
+                "proxy http://user:hunter2@proxy.internal:3128 refused {PHONE} for {CODE}"
+            ),
+            &otp(),
+        );
+        assert!(!cause.contains("hunter2"), "{cause}");
+        assert!(!cause.contains("user:"), "{cause}");
+        assert!(cause.contains("proxy.internal:3128"), "{cause}");
+        assert_private(&cause);
+        let long = sanitized_cause(&"x".repeat(4 * MAX_CAUSE_CHARS), &otp());
+        assert!(long.chars().count() <= MAX_CAUSE_CHARS + 1);
+    }
 }
