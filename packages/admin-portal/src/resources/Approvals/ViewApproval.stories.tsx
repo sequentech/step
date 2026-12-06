@@ -84,6 +84,13 @@ type Story = StoryObj<Scenario>
 
 const SEARCH = "Not in the list? Search the registry by name or email"
 
+/** What the rules decided shows twice: in the decision row and in the enrollment's record. */
+const expectDecided = async (canvas: ReturnType<typeof within>, decided: string) => {
+    const lines = canvas.getAllByText(decided)
+    expect(lines).toHaveLength(2)
+    for (const line of lines) await expect(line).toBeVisible()
+}
+
 /** The enrollment once it has loaded. */
 const opened = (canvasElement: HTMLElement, name: string) =>
     within(canvasElement).findByRole("heading", {name, level: 2})
@@ -138,9 +145,7 @@ export const OneDetailDiffers: Story = {
                     "to check this enrollment."
             )
         ).toBeVisible()
-        await expect(
-            canvas.getByText("Rule 5 of matrix version 1 · Send to a person")
-        ).toBeVisible()
+        await expectDecided(canvas, "Rule 5 of matrix version 1 · Send to a person")
         await expect(canvas.getByText("Exactly 1 detail differs")).toBeVisible()
         await expect(canvas.getByText("Embassy matches")).toBeVisible()
 
@@ -458,9 +463,7 @@ export const TypedByHand: Story = {
         await expect(
             canvas.getByText(/^The voter typed their details by hand instead of scanning an ID\./)
         ).toBeVisible()
-        await expect(
-            canvas.getByText("Rule 2 of matrix version 1 · Send to a person")
-        ).toBeVisible()
+        await expectDecided(canvas, "Rule 2 of matrix version 1 · Send to a person")
         await expect(canvas.getByText("Identity typed by hand")).toBeVisible()
         await expect(canvas.getByText("Check them face to face before approving")).toBeVisible()
         const checked = canvas.getByRole("checkbox", {
@@ -736,7 +739,7 @@ export const RejectedEnrollment: Story = {
                 "The approval rules rejected this enrollment automatically: no matching voter."
             )
         ).toBeVisible()
-        await expect(canvas.getByText("Last rule of matrix version 1 · Reject")).toBeVisible()
+        await expectDecided(canvas, "Last rule of matrix version 1 · Reject")
         await userEvent.click(canvas.getByRole("button", {name: "See the rule"}))
         expect(args.onViewRule).toHaveBeenCalledWith(
             expect.objectContaining({
