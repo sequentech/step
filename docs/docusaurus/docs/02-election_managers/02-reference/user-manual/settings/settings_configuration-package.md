@@ -115,8 +115,10 @@ Its first package upload after the reset records its state, as for a new tenant.
 ### Running a reset
 
 1. Select **Reset tenant…**. The dialog shows how many election events and stored records
-   would be deleted, and any reason the reset can't run now.
-2. Type the tenant's slug to confirm.
+   would be deleted, and any reason the reset can't run now. A reason about an election event
+   names the event, and the elections in it where voting is open or ballots were cast, as the
+   sidebar names them. The dialog checks again every 10 seconds while it is open.
+2. Type `RESET` to confirm.
 3. Select **Verify with Gold and reset**. A reset needs a Gold step-up made in the Admin Portal
    less than a minute ago, as publishing does: you confirm with your second factor (the code
    from your authenticator app, or your passkey). Back on this page, the reset starts if it is
@@ -128,8 +130,11 @@ Its first package upload after the reset records its state, as for a new tenant.
    its roster can be imported again.
 
 While a reset is running, the tenant takes no changes: no ballots, no imports and no other
-edits. If a reset fails, the tenant stays locked and the card says that a reset did not finish.
-Select **Finish the reset…** to run it again; it picks up what the earlier attempt left.
+edits. If a reset fails, the dialog says why. A reset refused before it locked the tenant, for
+example because your roles changed since the dialog opened, changes nothing and leaves the
+tenant unlocked. A reset that fails later leaves the tenant locked, and the card says that a
+reset did not finish. Select **Finish the reset…** to run it again; it picks up what the
+earlier attempt left.
 
 ### Resetting the administration tenant
 
@@ -138,7 +143,7 @@ they are by default: nothing of theirs changes, and they keep working. The dialo
 with their election events and stored records, so that you can also delete some of them with
 the reset, with everything in them: their election events, voters, accounts, logs and files.
 
-To delete a tenant, tick it and type its slug as well as the administration tenant's. The reset
+To delete a tenant, tick it and type its slug, as well as `RESET`. The reset
 deletes exactly the tenants you ticked; a tenant created after you opened the dialog is kept.
 Deleting tenants needs the tenant-delete permission, besides the reset permission: without
 it, the dialog doesn't list them and the reset keeps them all. No tenant can be created while
@@ -161,9 +166,9 @@ The dialog lists every reason that applies:
 | Wait for the running task to finish. | Another task of the tenant is running. Try again when it ends. |
 | Voting is open in an election event. | Close voting first. |
 | An election event is locked down. | A locked-down event can't be reset. |
-| Ballots were cast or sealed. | By default, a tenant with ballots can't be reset. A deployment can allow it; the dialog then asks you to type `ERASE BALLOTS` to erase them too. The count includes the ballots kept from election events deleted earlier, whose electoral-log copies the reset also erases. |
+| Ballots were cast or ballot boxes sealed. | The dialog lists the elections that hold them. By default, a tenant with ballots can't be reset. A deployment can allow it; the dialog then asks you to type `ERASE BALLOTS` to erase them too. The count includes the ballots kept from election events deleted earlier, whose electoral-log copies the reset also erases. |
 | Its ballots can't be counted now. | A tenant you ticked to delete has election-event databases that can't be read now, so it isn't known what deleting it would erase. Typing `ERASE BALLOTS` doesn't lift it. Untick the tenant to keep it, or try again later. The same applies to a tenant an unfinished reset already deleted, whose ballots running the reset again erases. |
-| You would lose a role, or a sign-in setting stops the reset. | The reset keeps your account and the roles your groups give you today. It refuses if restoring the recorded groups would take one of them away, or if the realm's sign-in settings would not let it restore the recorded accounts. |
+| You would lose a role, or a sign-in setting stops the reset. | The reset keeps your account and the roles your groups give you today. It refuses if restoring the recorded groups would take one of them away, or if the realm's sign-in settings would not let it restore the recorded accounts. The dialog names the groups, roles or emails, and the reset can't start while that applies. The reset checks again before it locks the tenant. |
 
 ### Deployment settings
 
