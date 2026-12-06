@@ -300,7 +300,13 @@ const meta = {
                           }),
                           // Every election is within the admin's permission labels.
                           ReadinessPreflight: () => ({
-                              data: {readiness_check: {preflight: true, unreachable: []}},
+                              data: {
+                                  readiness_check: {
+                                      preflight: true,
+                                      roles: {official: null, tested: null},
+                                      unreachable: [],
+                                  },
+                              },
                           }),
                           ReadinessCheck: () => ({
                               data: {
