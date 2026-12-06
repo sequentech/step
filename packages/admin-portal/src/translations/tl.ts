@@ -3701,6 +3701,39 @@ const tagalogTranslation: TranslationType = {
                     incomplete: "Kulang sa board ang mga kinakailangang publikasyon.",
                 },
                 download: "I-download ang ebidensya",
+                actions: "Mga aksyon sa pagpapatunay",
+                inclusion: {
+                    title: "Suriin kung kasama ang isang balota",
+                    close: "Isara",
+                    description:
+                        "Ilagay ang Ballot ID na nakalimbag sa resibo ng isang botante, o ang buong ballot hash, upang suriin kung kasama ang balota nito sa mga input na itinala ng tally na ito na binilang nito. Hindi kailanman ipinapakita ng sagot ang botante o ang mga pinili sa balota. Ang paghahanap ng balota sa Voting Portal ay nagpapakita lamang na ito ay naiboto, hindi na binilang ito ng tally na ito.",
+                    ballotId: "Ballot ID",
+                    check: "Suriin kung kasama",
+                    checking: "Sinusuri ang mga input ng tally…",
+                    included:
+                        "Kasama: binibilang ito ng bawat contest area ng tally na ito na kinabibilangan ng balota, sa ballot box seal na itinala ng tally na pinagbilangan nito, sa mga pinirmahang input ng mga tally board nito, o sa pareho. Ang seal lamang ay nagpapakita ng pagiging kasapi sa frozen na manifest ng seal, hindi na umabot ang balota sa mga board ng mga trustee.",
+                    absent: "Hindi kasama: walang contest area ng tally na ito na kinabibilangan ng balota ang bumibilang nito, ayon sa ballot box seal na itinala ng tally na pinagbilangan nito, ayon sa kumpletong pinirmahang input ng mga tally board nito, o ayon sa pareho. Ang seal lamang ay nagpapakita lang na hindi inililista ng frozen na manifest ng seal ang balota bilang binilang, hindi na hinanap ito sa mga board ng mga trustee o na wala ito roon.",
+                    malformed:
+                        "Hindi ito Ballot ID o buong ballot hash. Ang Ballot ID ay may walong karakter sa dalawang grupo ng apat, gaya ng FTBE-MHRX; ang buong ballot hash ay may eksaktong 64 na hexadecimal na digit.",
+                    unavailable: {
+                        unresolved:
+                            "Hindi masuri kung kasama: ang reference na ito ay hindi tumutukoy sa iisang balota ng mga halalan at area ng tally na ito, hindi sa pamamagitan ng iisang tunay na pinirmahang resibo at, para sa buong ballot hash habang naka-off ang mga resibo, hindi rin bilang iisang balotang direktang naiboto sa ilalim ng hash na iyon.",
+                        not_cast:
+                            "Hindi masuri kung kasama: natanggap ang balotang may ganitong ID ngunit hindi kailanman naiboto.",
+                        not_electoral:
+                            "Hindi masuri kung kasama: ang tally na ito ay isang initialization report, na hindi bumibilang ng mga naibotong balota.",
+                        sealed: "Hindi masuri kung kasama: ang balotang ito ay selyado sa HSM key ng election event, at walang itinagong seal ng ballot box ang tally na ito para suriin ito.",
+                        inconsistent:
+                            "Hindi masuri kung kasama: hindi nagtutugma ang mga talaan ng mga input ng tally na ito. Iulat ito sa mga auditor ng halalan.",
+                        partial:
+                            "Hindi makumpirma kung kasama: ilan lamang sa mga tanong ng balotang ito ang kabilang sa mga input ng tally na ito.",
+                        no_evidence:
+                            "Hindi masuri kung kasama: walang itinagong talaan ng mga input ang tally na ito.",
+                        incomplete:
+                            "Hindi masuri kung kasama: hindi kumpleto ang talaan ng mga input ng tally na ito, kaya hindi masasabing wala ito.",
+                        error: "Hindi masuri kung kasama. Subukang muli mamaya.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "I-publish sa website ng mga resulta",

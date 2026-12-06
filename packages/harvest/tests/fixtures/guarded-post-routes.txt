@@ -199,6 +199,7 @@
 /staff-certificates
 /staff-certificates/<id>/revoke
 /submit-tally-resolution
+/tally-ballot-inclusion
 /tally-public-verification-boards
 /tally-public-verification-transcript
 /trustee/action-result
