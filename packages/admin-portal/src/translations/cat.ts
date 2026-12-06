@@ -3674,8 +3674,10 @@ const catalanTranslation: TranslationType = {
                     incomplete: "Falten publicacions necessàries al tauler.",
                 },
                 download: "Descarregar les evidències",
+                actions: "Accions de verificació",
                 inclusion: {
                     title: "Comprovar la inclusió d'una papereta",
+                    close: "Tancar",
                     description:
                         "Introdueix l'ID de papereta imprès al rebut d'un votant per comprovar si la seva papereta és entre les entrades que ha comptat aquest escrutini. La resposta mai no mostra el votant ni les opcions de la papereta. Localitzar una papereta al Portal de Votació només mostra que es va emetre, no que aquest escrutini la va comptar.",
                     ballotId: "ID de papereta",

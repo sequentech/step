@@ -4127,8 +4127,10 @@ const spanishTranslation: TranslationType = {
                     incomplete: "Faltan publicaciones necesarias en el tablón.",
                 },
                 download: "Descargar las evidencias",
+                actions: "Acciones de verificación",
                 inclusion: {
                     title: "Comprobar la inclusión de una papeleta",
+                    close: "Cerrar",
                     description:
                         "Introduce el ID de papeleta impreso en el recibo de un votante para comprobar si su papeleta está entre las entradas que contó este recuento. La respuesta nunca muestra al votante ni las opciones de la papeleta. Localizar una papeleta en el Portal de Votación solo muestra que se emitió, no que este recuento la contó.",
                     ballotId: "ID de papeleta",

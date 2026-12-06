@@ -3670,8 +3670,10 @@ const dutchTranslation: TranslationType = {
                     incomplete: "Vereiste publicaties ontbreken op het prikbord.",
                 },
                 download: "Bewijs downloaden",
+                actions: "Verificatieacties",
                 inclusion: {
                     title: "Opname van een stembiljet controleren",
+                    close: "Sluiten",
                     description:
                         "Voer de stembiljet-ID in die op het ontvangstbewijs van een kiezer staat om te controleren of het stembiljet tot de invoer behoort die deze telling heeft geteld. Het antwoord toont nooit de kiezer of de keuzes op het stembiljet. Een stembiljet terugvinden in het stemportaal toont alleen dat het is uitgebracht, niet dat deze telling het heeft geteld.",
                     ballotId: "Stembiljet-ID",

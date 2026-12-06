@@ -3701,8 +3701,10 @@ const tagalogTranslation: TranslationType = {
                     incomplete: "Kulang sa board ang mga kinakailangang publikasyon.",
                 },
                 download: "I-download ang ebidensya",
+                actions: "Mga aksyon sa pagpapatunay",
                 inclusion: {
                     title: "Suriin kung kasama ang isang balota",
+                    close: "Isara",
                     description:
                         "Ilagay ang Ballot ID na nakalimbag sa resibo ng isang botante upang suriin kung kasama ang balota nito sa mga input na binilang ng tally na ito. Hindi kailanman ipinapakita ng sagot ang botante o ang mga pinili sa balota. Ang paghahanap ng balota sa Voting Portal ay nagpapakita lamang na ito ay naiboto, hindi na binilang ito ng tally na ito.",
                     ballotId: "Ballot ID",

@@ -4246,8 +4246,10 @@ const englishTranslation = {
                     incomplete: "Required publications are missing from the board.",
                 },
                 download: "Download evidence",
+                actions: "Verification actions",
                 inclusion: {
                     title: "Check a ballot's inclusion",
+                    close: "Close",
                     description:
                         "Enter the Ballot ID printed on a voter's receipt to check whether its ballot is among the inputs this tally counted. The answer never shows the voter or the ballot's choices. Locating a ballot in the Voting Portal shows only that it was cast, not that this tally counted it.",
                     ballotId: "Ballot ID",

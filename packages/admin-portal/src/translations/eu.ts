@@ -3646,8 +3646,10 @@ const basqueTranslation: TranslationType = {
                     incomplete: "Beharrezko argitalpenak falta dira iragarki-taulan.",
                 },
                 download: "Deskargatu frogak",
+                actions: "Egiaztapen-ekintzak",
                 inclusion: {
                     title: "Egiaztatu boto-txartel baten inklusioa",
+                    close: "Itxi",
                     description:
                         "Idatzi hautesle baten ordainagirian inprimatutako boto-txartelaren IDa, zenbaketa honek kontatutako sarreren artean dagoen egiaztatzeko. Erantzunak ez du inoiz hauteslea ez boto-txartelaren aukerak erakusten. Boto-txartel bat Bozketa Atarian aurkitzeak emana izan zela baino ez du erakusten, ez zenbaketa honek kontatu zuela.",
                     ballotId: "Boto-txartelaren IDa",

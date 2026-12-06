@@ -3652,8 +3652,10 @@ const galegoTranslation: TranslationType = {
                     incomplete: "Faltan publicacións necesarias no taboleiro.",
                 },
                 download: "Descargar as evidencias",
+                actions: "Accións de verificación",
                 inclusion: {
                     title: "Comprobar a inclusión dunha papeleta",
+                    close: "Pechar",
                     description:
                         "Introduce o ID de papeleta impreso no recibo dun votante para comprobar se a súa papeleta está entre as entradas que contou este reconto. A resposta nunca mostra o votante nin as opcións da papeleta. Localizar unha papeleta no Portal de Votación só mostra que se emitiu, non que este reconto a contou.",
                     ballotId: "ID de papeleta",

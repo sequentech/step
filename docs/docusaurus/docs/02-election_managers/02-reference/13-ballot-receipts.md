@@ -103,7 +103,7 @@ It signs the cast receipt, then stores the cast vote with the content of the rec
 
 ## Checking that a tally counted a ballot
 
-**Locate your ballot** shows that a ballot was cast. It does not show that a tally counted it. To check that, open the tally in the **Tally** tab, expand **Cryptographic verification** and type, under **Check a ballot's inclusion**, either the Ballot ID from the voter's receipt (`FTBE-MHRX`) or the full ballot hash the receipt signs (exactly 64 hexadecimal digits; a prefix is not accepted). It needs the tally results read permission and the labels of every election of the tally.
+**Locate your ballot** shows that a ballot was cast. It does not show that a tally counted it. To check that, open the tally in the **Tally** tab, expand **Cryptographic verification**, choose **Check a ballot's inclusion** from the section's actions menu (top right), and type in the drawer that opens either the Ballot ID from the voter's receipt (`FTBE-MHRX`) or the full ballot hash the receipt signs (exactly 64 hexadecimal digits, surrounding spaces ignored; a prefix is not accepted). Closing the drawer, or switching to another tally or event, clears the answer. It needs the tally results read permission and the labels of every election of the tally.
 
 The answer is one of:
 
@@ -111,9 +111,13 @@ The answer is one of:
 | --- | --- |
 | Included | Every contest area of the tally the ballot belongs to counted it. |
 | Not included | None did, and the evidence of every one of them is complete. |
-| Cannot be checked | The reference names no single authentic receipt of an election and area of this tally, the ballot was never cast, the tally is an initialization report, the tally has not finished, the ballot is sealed to the event's HSM key and the tally kept no ballot box seal for it, the tally recorded too little or an unreadable part of its inputs, only some of the ballot's contest areas counted it, the tally's records disagree, or the check failed. |
+| Cannot be checked | The reference names no single authentic receipt of an election and area of this tally, the ballot was never cast, the tally is an initialization report, the tally has not finished, the run is not proven to be this tally session's (an imported or older tally), the ballot is sealed to the event's HSM key and the tally kept no ballot box seal for it, the tally recorded too little or an unreadable part of its inputs, only some of the ballot's contest areas counted it, the tally's records disagree, or the check failed. |
 
-The platform resolves the reference to its received ballot (a Ballot ID within the event, a full ballot hash only when exactly one received ballot of the tally's elections has it) and checks the ballot box's signature on the receipt. It then checks each contest area (election, contest and area) of the tally that the ballot belongs to, each against its own evidence:
+The platform resolves the reference to its received ballot (a Ballot ID within the event, a full ballot hash only when exactly one received ballot of the tally's elections has it) and checks the ballot box's signature on the receipt against the public ballot box key retained for the event under the receipt's key ID; the signing key is never read. It reads only the receipt, the ballot's content and its status, never who cast it.
+
+The tally must be proven to be this tally session's own run: the tally worker must have recorded results for this exact tally session id that count the ballot's election. An imported tally, or one from before those records existed, gets a new local id that is not the one its run signed, so it cannot be checked. A board's inputs count only when the board is named for this session and batch and its `Ballots` message was signed for that very board.
+
+It then checks each contest area (election, contest and area) of the tally that the ballot belongs to, each against its own evidence:
 
 - A contest area counted from a sealed ballot box is checked against the stored seal whose hash the tally recorded when it counted the box. The ballot is counted when that manifest lists its ballot hash as counted. This also covers events that seal cast votes to their HSM key, whose ballots are never opened for the check.
 - When the ballot is stored readable, its ciphertext for the contest area (the whole ballot's under multiple-contest encryption, the contest's under single-contest encryption) is looked for among the ciphertexts of the `Ballots` messages of that area's own batches, as the protocol manager signed and stored them. A sealed area's seal and boards must agree.

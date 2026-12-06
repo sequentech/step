@@ -3693,8 +3693,10 @@ const frenchTranslation: TranslationType = {
                     incomplete: "Des publications requises manquent sur le tableau.",
                 },
                 download: "Télécharger les preuves",
+                actions: "Actions de vérification",
                 inclusion: {
                     title: "Vérifier l'inclusion d'un bulletin",
+                    close: "Fermer",
                     description:
                         "Saisissez l'identifiant de bulletin imprimé sur le reçu d'un électeur pour vérifier si son bulletin fait partie des entrées comptées par ce dépouillement. La réponse ne montre jamais l'électeur ni les choix du bulletin. Localiser un bulletin dans le portail de vote montre seulement qu'il a été déposé, pas que ce dépouillement l'a compté.",
                     ballotId: "Identifiant de bulletin",
