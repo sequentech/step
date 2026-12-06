@@ -46,6 +46,7 @@
 /delete-users
 /design-publish-ballot
 /edit-user
+/election-event/dashboard-scope
 /election-event/stats
 /election-event/top-votes-by-ip
 /election/stats
