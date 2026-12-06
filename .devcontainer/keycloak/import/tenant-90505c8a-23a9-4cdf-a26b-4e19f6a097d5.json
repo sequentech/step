@@ -1412,7 +1412,7 @@
       {
         "id": "88621c13-eb24-44a3-8cea-b47fd1e755d5",
         "name": "publish-election-write",
-        "description": "",
+        "description": "Publish an Election",
         "composite": false,
         "clientRole": false,
         "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
