@@ -109,7 +109,7 @@ The answer is one of:
 
 | Answer | Meaning |
 | --- | --- |
-| Included | Every contest area of the tally the ballot belongs to counted it. |
+| Included | Every contest area of the tally the ballot belongs to counts it, each by its own evidence below. An area answered by its seal alone shows membership in the frozen manifest, not presence on the trustees' boards. |
 | Not included | None did, and the evidence of every one of them is complete. |
 | Cannot be checked | The reference names no single authentic receipt or (receipts off) directly cast ballot of an election and area of this tally, the ballot was never cast, the tally is an initialization report, the tally has not finished, the run is not proven to be this tally session's (an imported or older tally), the ballot is sealed to the event's HSM key and the tally kept no ballot box seal for it, the tally recorded too little or an unreadable part of its inputs, only some of the ballot's contest areas counted it, the tally's records disagree, or the check failed. |
 

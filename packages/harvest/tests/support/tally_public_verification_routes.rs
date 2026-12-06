@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 const PATH: &str = "/tally-public-verification-boards";
 const TRANSCRIPT: &str = "/tally-public-verification-transcript";
+const INCLUSION: &str = "/tally-ballot-inclusion";
 const UNREADABLE: &str = "the tally session's boards could not be read";
 
 fn admin(tenant_id: &str, permissions: &[Permissions]) -> Claims {
@@ -32,6 +33,15 @@ fn body(election_event_id: &str, tally_session_id: &str) -> Value {
     json!({
         "election_event_id": election_event_id,
         "tally_session_id": tally_session_id,
+    })
+}
+
+/// A synthetic short Ballot ID: no ballot of any test session has it.
+fn inclusion_body(election_event_id: &str, tally_session_id: &str) -> Value {
+    json!({
+        "election_event_id": election_event_id,
+        "tally_session_id": tally_session_id,
+        "ballot_id": "0123456789abcdef",
     })
 }
 
@@ -145,27 +155,30 @@ async fn callers_without_a_token_or_the_permission_are_refused() {
     let client = Services::without_database().client().await;
     let tenant_id = Uuid::new_v4().to_string();
     let id = Uuid::new_v4().to_string();
-    let request = body(&id, &id);
+    for (path, request) in [
+        (PATH, body(&id, &id)),
+        (INCLUSION, inclusion_body(&id, &id)),
+    ] {
+        let response = client
+            .post(path)
+            .header(ContentType::JSON)
+            .body(request.to_string())
+            .dispatch()
+            .await;
+        assert_eq!(response.status(), Status::Unauthorized, "{path}");
 
-    let response = client
-        .post(PATH)
-        .header(ContentType::JSON)
-        .body(request.to_string())
-        .dispatch()
-        .await;
-    assert_eq!(response.status(), Status::Unauthorized);
-
-    let (status, _) = text(
-        post(
-            &client,
-            PATH,
-            &admin(&tenant_id, &[Permissions::TALLY_READ]),
-            &request,
+        let (status, _) = text(
+            post(
+                &client,
+                path,
+                &admin(&tenant_id, &[Permissions::TALLY_READ]),
+                &request,
+            )
+            .await,
         )
-        .await,
-    )
-    .await;
-    assert_eq!(status, Status::Unauthorized);
+        .await;
+        assert_eq!(status, Status::Unauthorized, "{path}");
+    }
 }
 
 #[rocket::async_test]
@@ -380,6 +393,7 @@ async fn callers_whose_labels_exclude_an_election_of_the_session_are_forbidden()
     for (path, request) in [
         (PATH, body(&event.election_event_id, &session)),
         (TRANSCRIPT, transcript_body(&event, &session, &tally)),
+        (INCLUSION, inclusion_body(&event.election_event_id, &session)),
     ] {
         let response = post(&client, path, &south, &request).await;
         assert_eq!(response.status(), Status::Forbidden, "{path}");

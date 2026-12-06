@@ -3675,18 +3675,18 @@ const dutchTranslation: TranslationType = {
                     title: "Opname van een stembiljet controleren",
                     close: "Sluiten",
                     description:
-                        "Voer de stembiljet-ID in die op het ontvangstbewijs van een kiezer staat om te controleren of het stembiljet tot de invoer behoort die deze telling heeft geteld. Het antwoord toont nooit de kiezer of de keuzes op het stembiljet. Een stembiljet terugvinden in het stemportaal toont alleen dat het is uitgebracht, niet dat deze telling het heeft geteld.",
+                        "Voer de stembiljet-ID in die op het ontvangstbewijs van een kiezer staat, of de volledige stembiljet-hash, om te controleren of het stembiljet tot de invoer behoort die deze telling heeft vastgelegd als geteld. Het antwoord toont nooit de kiezer of de keuzes op het stembiljet. Een stembiljet terugvinden in het stemportaal toont alleen dat het is uitgebracht, niet dat deze telling het heeft geteld.",
                     ballotId: "Stembiljet-ID",
                     check: "Opname controleren",
                     checking: "De invoer van de telling wordt gecontroleerd…",
                     included:
-                        "Opgenomen: dit stembiljet behoort tot de invoer die deze telling heeft geteld.",
+                        "Opgenomen: elk wedstrijdgebied van deze telling waartoe het stembiljet behoort telt het, in de stembuszegel waarvan de telling vastlegde te tellen, in de ondertekende invoer van haar tellingsborden, of in beide. Een zegel alleen toont lidmaatschap van het bevroren manifest van de zegel, niet dat het stembiljet de borden van de beheerders heeft bereikt.",
                     absent: "Niet opgenomen: dit stembiljet behoort niet tot de invoer van deze telling, en het overzicht van die invoer is volledig.",
                     malformed:
                         "Dit is geen stembiljet-ID en geen volledige stembiljet-hash. Een stembiljet-ID heeft acht tekens in twee groepen van vier, zoals FTBE-MHRX; een volledige hash heeft precies 64 hexadecimale cijfers.",
                     unavailable: {
                         unresolved:
-                            "Opname kan niet worden gecontroleerd: deze stembiljet-ID wijst niet één ondertekend ontvangstbewijs van dit verkiezingsevenement aan.",
+                            "Opname kan niet worden gecontroleerd: deze verwijzing wijst geen enkel stembiljet van de verkiezingen en gebieden van deze telling aan, niet via één authentiek ondertekend ontvangstbewijs en, voor een volledige hash terwijl ontvangstbewijzen uit staan, ook niet als één stembiljet dat rechtstreeks onder die hash is uitgebracht.",
                         not_cast:
                             "Opname kan niet worden gecontroleerd: het stembiljet met deze ID is ontvangen maar nooit uitgebracht.",
                         not_electoral:

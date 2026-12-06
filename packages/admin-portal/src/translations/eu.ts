@@ -3651,18 +3651,18 @@ const basqueTranslation: TranslationType = {
                     title: "Egiaztatu boto-txartel baten inklusioa",
                     close: "Itxi",
                     description:
-                        "Idatzi hautesle baten ordainagirian inprimatutako boto-txartelaren IDa, zenbaketa honek kontatutako sarreren artean dagoen egiaztatzeko. Erantzunak ez du inoiz hauteslea ez boto-txartelaren aukerak erakusten. Boto-txartel bat Bozketa Atarian aurkitzeak emana izan zela baino ez du erakusten, ez zenbaketa honek kontatu zuela.",
+                        "Idatzi hautesle baten ordainagirian inprimatutako boto-txartelaren IDa, edo boto-txartelaren hash osoa, zenbaketa honek kontatu zituela erregistratu zituen sarreren artean dagoen egiaztatzeko. Erantzunak ez du inoiz hauteslea ez boto-txartelaren aukerak erakusten. Boto-txartel bat Bozketa Atarian aurkitzeak emana izan zela baino ez du erakusten, ez zenbaketa honek kontatu zuela.",
                     ballotId: "Boto-txartelaren IDa",
                     check: "Egiaztatu inklusioa",
                     checking: "Zenbaketaren sarrerak egiaztatzen…",
                     included:
-                        "Barne: boto-txartel hau zenbaketa honek kontatutako sarreren artean dago.",
+                        "Barne: boto-txartela dagokion zenbaketa honetako lehia-eremu bakoitzak kontatzen du, zenbaketak kontatzeko erregistratu zuen hautetsontziaren zigiluan, bere zenbaketa-taulen sarrera sinatuetan, edo bietan. Zigiluak berak bakarrik zigiluaren manifestu izoztuko kidetasuna erakusten du, ez boto-txartela zaintzaileen tauletara iritsi zela.",
                     absent: "Ez dago barne: boto-txartel hau ez dago zenbaketa honen sarreren artean, eta sarrera horien erregistroa osoa da.",
                     malformed:
                         "Hau ez da ez boto-txartel baten IDa ez boto-txartelaren hash osoa. IDak zortzi karaktere ditu, lauko bi taldetan, adibidez FTBE-MHRX; hash osoak 64 digitu hamaseitar ditu zehazki.",
                     unavailable: {
                         unresolved:
-                            "Ezin da inklusioa egiaztatu: ID honek ez du hauteskunde-gertaera honetako sinatutako ordainagiri bakar bat izendatzen.",
+                            "Ezin da inklusioa egiaztatu: erreferentzia honek ez du zenbaketa honetako hauteskunde eta eremuetako boto-txartel bakar bat izendatzen, ez sinatutako ordainagiri benetako bakar baten bidez, ez eta, ordainagiriak desgaituta dauden bitartean hash oso baterako, hash horren pean zuzenean emandako boto-txartel bakar gisa ere.",
                         not_cast:
                             "Ezin da inklusioa egiaztatu: ID hau duen boto-txartela jaso zen, baina ez zen inoiz eman.",
                         not_electoral:

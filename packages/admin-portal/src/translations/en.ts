@@ -4251,17 +4251,18 @@ const englishTranslation = {
                     title: "Check a ballot's inclusion",
                     close: "Close",
                     description:
-                        "Enter the Ballot ID printed on a voter's receipt to check whether its ballot is among the inputs this tally counted. The answer never shows the voter or the ballot's choices. Locating a ballot in the Voting Portal shows only that it was cast, not that this tally counted it.",
+                        "Enter the Ballot ID printed on a voter's receipt, or the full ballot hash, to check whether its ballot is among the inputs this tally recorded counting. The answer never shows the voter or the ballot's choices. Locating a ballot in the Voting Portal shows only that it was cast, not that this tally counted it.",
                     ballotId: "Ballot ID",
                     check: "Check inclusion",
                     checking: "Checking the tally's inputs…",
-                    included: "Included: this ballot is among the inputs this tally counted.",
+                    included:
+                        "Included: every contest area of this tally that the ballot belongs to counts it, in the ballot box seal the tally recorded counting from, in the signed inputs of its tally boards, or both. A seal alone shows membership in the seal's frozen manifest, not that the ballot reached the trustees' boards.",
                     absent: "Not included: this ballot is not among this tally's inputs, and the record of those inputs is complete.",
                     malformed:
                         "This is neither a Ballot ID nor a full ballot hash. A Ballot ID has eight characters in two groups of four, such as FTBE-MHRX; a full ballot hash has exactly 64 hexadecimal digits.",
                     unavailable: {
                         unresolved:
-                            "Inclusion cannot be checked: this Ballot ID does not name a single signed receipt of this election event.",
+                            "Inclusion cannot be checked: this reference names no single ballot of this tally's elections and areas, neither through one authentic signed receipt nor, for a full ballot hash while receipts are off, as one ballot cast directly under it.",
                         not_cast:
                             "Inclusion cannot be checked: the ballot with this Ballot ID was received but never cast.",
                         not_electoral:

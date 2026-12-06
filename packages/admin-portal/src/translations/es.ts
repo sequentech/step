@@ -4132,18 +4132,18 @@ const spanishTranslation: TranslationType = {
                     title: "Comprobar la inclusión de una papeleta",
                     close: "Cerrar",
                     description:
-                        "Introduce el ID de papeleta impreso en el recibo de un votante para comprobar si su papeleta está entre las entradas que contó este recuento. La respuesta nunca muestra al votante ni las opciones de la papeleta. Localizar una papeleta en el Portal de Votación solo muestra que se emitió, no que este recuento la contó.",
+                        "Introduce el ID de papeleta impreso en el recibo de un votante, o el hash completo de la papeleta, para comprobar si su papeleta está entre las entradas que este recuento registró haber contado. La respuesta nunca muestra al votante ni las opciones de la papeleta. Localizar una papeleta en el Portal de Votación solo muestra que se emitió, no que este recuento la contó.",
                     ballotId: "ID de papeleta",
                     check: "Comprobar inclusión",
                     checking: "Comprobando las entradas del recuento…",
                     included:
-                        "Incluida: esta papeleta está entre las entradas que contó este recuento.",
+                        "Incluida: cada área de contienda de este recuento a la que pertenece la papeleta la cuenta, en el sello de la urna desde el que el recuento registró contar, en las entradas firmadas de sus tableros de recuento, o en ambos. Un sello por sí solo muestra la pertenencia al manifiesto congelado del sello, no que la papeleta llegara a los tableros de los custodios.",
                     absent: "No incluida: esta papeleta no está entre las entradas de este recuento, y el registro de esas entradas está completo.",
                     malformed:
                         "Esto no es ni un ID de papeleta ni un hash completo de papeleta. Un ID de papeleta tiene ocho caracteres en dos grupos de cuatro, como FTBE-MHRX; un hash completo tiene exactamente 64 dígitos hexadecimales.",
                     unavailable: {
                         unresolved:
-                            "No se puede comprobar la inclusión: este ID de papeleta no identifica un único recibo firmado de este evento electoral.",
+                            "No se puede comprobar la inclusión: esta referencia no identifica una única papeleta de las elecciones y áreas de este recuento, ni mediante un único recibo firmado auténtico ni, para un hash completo con los recibos desactivados, como una única papeleta emitida directamente con ese hash.",
                         not_cast:
                             "No se puede comprobar la inclusión: la papeleta con este ID se recibió pero nunca se emitió.",
                         not_electoral:

@@ -3679,18 +3679,18 @@ const catalanTranslation: TranslationType = {
                     title: "Comprovar la inclusió d'una papereta",
                     close: "Tancar",
                     description:
-                        "Introdueix l'ID de papereta imprès al rebut d'un votant per comprovar si la seva papereta és entre les entrades que ha comptat aquest escrutini. La resposta mai no mostra el votant ni les opcions de la papereta. Localitzar una papereta al Portal de Votació només mostra que es va emetre, no que aquest escrutini la va comptar.",
+                        "Introdueix l'ID de papereta imprès al rebut d'un votant, o el hash complet de la papereta, per comprovar si la seva papereta és entre les entrades que aquest escrutini va registrar haver comptat. La resposta mai no mostra el votant ni les opcions de la papereta. Localitzar una papereta al Portal de Votació només mostra que es va emetre, no que aquest escrutini la va comptar.",
                     ballotId: "ID de papereta",
                     check: "Comprovar la inclusió",
                     checking: "S'estan comprovant les entrades de l'escrutini…",
                     included:
-                        "Inclosa: aquesta papereta és entre les entrades que ha comptat aquest escrutini.",
+                        "Inclosa: cada àrea de contesa d'aquest escrutini a la qual pertany la papereta la compta, al segell de l'urna des del qual l'escrutini va registrar comptar, a les entrades signades dels seus taulers d'escrutini, o a tots dos. Un segell sol mostra la pertinença al manifest congelat del segell, no que la papereta arribés als taulers dels custodis.",
                     absent: "No inclosa: aquesta papereta no és entre les entrades d'aquest escrutini, i el registre d'aquestes entrades és complet.",
                     malformed:
                         "Això no és ni un ID de papereta ni un hash complet de papereta. Un ID de papereta té vuit caràcters en dos grups de quatre, com FTBE-MHRX; un hash complet té exactament 64 dígits hexadecimals.",
                     unavailable: {
                         unresolved:
-                            "No es pot comprovar la inclusió: aquest ID de papereta no identifica un únic rebut signat d'aquest esdeveniment electoral.",
+                            "No es pot comprovar la inclusió: aquesta referència no identifica una única papereta de les eleccions i àrees d'aquest escrutini, ni mitjançant un únic rebut signat autèntic ni, per a un hash complet amb els rebuts desactivats, com una única papereta emesa directament amb aquest hash.",
                         not_cast:
                             "No es pot comprovar la inclusió: la papereta amb aquest ID es va rebre però no es va emetre mai.",
                         not_electoral:

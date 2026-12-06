@@ -3657,18 +3657,18 @@ const galegoTranslation: TranslationType = {
                     title: "Comprobar a inclusión dunha papeleta",
                     close: "Pechar",
                     description:
-                        "Introduce o ID de papeleta impreso no recibo dun votante para comprobar se a súa papeleta está entre as entradas que contou este reconto. A resposta nunca mostra o votante nin as opcións da papeleta. Localizar unha papeleta no Portal de Votación só mostra que se emitiu, non que este reconto a contou.",
+                        "Introduce o ID de papeleta impreso no recibo dun votante, ou o hash completo da papeleta, para comprobar se a súa papeleta está entre as entradas que este reconto rexistrou ter contado. A resposta nunca mostra o votante nin as opcións da papeleta. Localizar unha papeleta no Portal de Votación só mostra que se emitiu, non que este reconto a contou.",
                     ballotId: "ID de papeleta",
                     check: "Comprobar a inclusión",
                     checking: "Comprobando as entradas do reconto…",
                     included:
-                        "Incluída: esta papeleta está entre as entradas que contou este reconto.",
+                        "Incluída: cada área de contenda deste reconto á que pertence a papeleta cóntaa, no selo da urna desde o que o reconto rexistrou contar, nas entradas asinadas dos seus taboleiros de reconto, ou en ambos. Un selo por si só mostra a pertenza ao manifesto conxelado do selo, non que a papeleta chegase aos taboleiros dos custodios.",
                     absent: "Non incluída: esta papeleta non está entre as entradas deste reconto, e o rexistro desas entradas está completo.",
                     malformed:
                         "Isto non é nin un ID de papeleta nin un hash completo de papeleta. Un ID de papeleta ten oito caracteres en dous grupos de catro, como FTBE-MHRX; un hash completo ten exactamente 64 díxitos hexadecimais.",
                     unavailable: {
                         unresolved:
-                            "Non se pode comprobar a inclusión: este ID de papeleta non identifica un único recibo asinado deste evento electoral.",
+                            "Non se pode comprobar a inclusión: esta referencia non identifica unha única papeleta das eleccións e áreas deste reconto, nin mediante un único recibo asinado auténtico nin, para un hash completo cos recibos desactivados, como unha única papeleta emitida directamente con ese hash.",
                         not_cast:
                             "Non se pode comprobar a inclusión: a papeleta con este ID recibiuse pero nunca se emitiu.",
                         not_electoral:

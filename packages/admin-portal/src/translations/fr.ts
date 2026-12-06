@@ -3698,18 +3698,18 @@ const frenchTranslation: TranslationType = {
                     title: "Vérifier l'inclusion d'un bulletin",
                     close: "Fermer",
                     description:
-                        "Saisissez l'identifiant de bulletin imprimé sur le reçu d'un électeur pour vérifier si son bulletin fait partie des entrées comptées par ce dépouillement. La réponse ne montre jamais l'électeur ni les choix du bulletin. Localiser un bulletin dans le portail de vote montre seulement qu'il a été déposé, pas que ce dépouillement l'a compté.",
+                        "Saisissez l'identifiant de bulletin imprimé sur le reçu d'un électeur, ou le hachage complet du bulletin, pour vérifier si son bulletin fait partie des entrées que ce dépouillement a enregistré avoir comptées. La réponse ne montre jamais l'électeur ni les choix du bulletin. Localiser un bulletin dans le portail de vote montre seulement qu'il a été déposé, pas que ce dépouillement l'a compté.",
                     ballotId: "Identifiant de bulletin",
                     check: "Vérifier l'inclusion",
                     checking: "Vérification des entrées du dépouillement…",
                     included:
-                        "Inclus : ce bulletin fait partie des entrées comptées par ce dépouillement.",
+                        "Inclus : chaque zone de scrutin de ce dépouillement à laquelle appartient le bulletin le compte, dans le scellé de l'urne à partir duquel le dépouillement a enregistré compter, dans les entrées signées de ses tableaux de dépouillement, ou dans les deux. Un scellé seul montre l'appartenance au manifeste figé du scellé, pas que le bulletin a atteint les tableaux des dépositaires.",
                     absent: "Non inclus : ce bulletin ne fait pas partie des entrées de ce dépouillement, et le registre de ces entrées est complet.",
                     malformed:
                         "Ceci n'est ni un identifiant de bulletin ni un hachage complet de bulletin. L'identifiant compte huit caractères en deux groupes de quatre, par exemple FTBE-MHRX ; le hachage complet compte exactement 64 chiffres hexadécimaux.",
                     unavailable: {
                         unresolved:
-                            "L'inclusion ne peut pas être vérifiée : cet identifiant ne désigne pas un reçu signé unique de cet événement électoral.",
+                            "L'inclusion ne peut pas être vérifiée : cette référence ne désigne aucun bulletin unique des élections et zones de ce dépouillement, ni par un reçu signé authentique unique ni, pour un hachage complet lorsque les reçus sont désactivés, comme un bulletin unique déposé directement sous ce hachage.",
                         not_cast:
                             "L'inclusion ne peut pas être vérifiée : le bulletin portant cet identifiant a été reçu mais jamais déposé.",
                         not_electoral:
