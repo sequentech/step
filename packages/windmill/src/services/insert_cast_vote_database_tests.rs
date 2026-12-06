@@ -85,6 +85,7 @@ impl ElectionFixture {
             VotingStatusChannel::ONLINE,
             CastVoteStatus::Valid,
             ciphertext_fingerprints,
+            None,
         )
         .await
     }

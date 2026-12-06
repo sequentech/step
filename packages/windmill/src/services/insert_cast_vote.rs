@@ -16,6 +16,7 @@ use crate::services::electoral_log::ElectoralLog;
 use crate::services::electoral_log_outbox::{deliver_log_event, store_log_event, PendingLogEvent};
 use crate::services::pg_lock::PgLock;
 use crate::services::protocol_manager::get_protocol_manager;
+use crate::services::voter_event_outbox::{publishes_voter_events, store_voter_event};
 use crate::tasks::electoral_log::LogEventInput;
 use anyhow::{anyhow, Context, Result};
 use b3::messages::message::Signer;
@@ -837,6 +838,23 @@ pub async fn insert_cast_vote_and_commit<'a>(
     )
     .await
     .map_err(|err| CastVoteError::InsertFailed(format!("{err:#}")))?;
+    // The voter event names its vote by ID, so the ID is chosen here, before
+    // the INSERT that stays last.
+    let voter_event_vote_id = publishes_voter_events(&election_event).then(Uuid::new_v4);
+    if let Some(cast_vote_id) = &voter_event_vote_id {
+        store_voter_event(
+            &hasura_transaction,
+            &tenant_uuid,
+            &election_event_uuid,
+            &election_uuid,
+            &area_uuid,
+            ids.voter_id,
+            audit.username,
+            cast_vote_id,
+        )
+        .await
+        .map_err(|err| CastVoteError::InsertFailed(format!("{err:#}")))?;
+    }
 
     let insert_phase = CastVotePhase::start("insert");
     let insert = postgres::cast_vote::insert_cast_vote(
@@ -854,6 +872,7 @@ pub async fn insert_cast_vote_and_commit<'a>(
         effective_voting_channel,
         initial_status,
         ciphertext_fingerprints,
+        voter_event_vote_id.as_ref(),
     );
 
     let cast_vote = insert.await.map_err(map_insert_error)?;
@@ -1386,3 +1405,7 @@ mod tests;
 #[cfg(test)]
 #[path = "insert_cast_vote_outbox_tests.rs"]
 mod outbox_tests;
+
+#[cfg(test)]
+#[path = "insert_cast_vote_voter_event_tests.rs"]
+mod voter_event_tests;

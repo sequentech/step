@@ -171,6 +171,7 @@ pub async fn insert_cast_vote(
     voting_channel: VotingStatusChannel,
     initial_status: CastVoteStatus,
     ciphertext_fingerprints: &[String],
+    id: Option<&Uuid>,
 ) -> Result<CastVote> {
     let status = initial_status.to_string();
     let statement = hasura_transaction
@@ -178,7 +179,7 @@ pub async fn insert_cast_vote(
             r#"
                 INSERT INTO
                     sequent_backend.cast_vote
-                (tenant_id, election_event_id, election_id, area_id, voter_id_string, ballot_id, content, cast_ballot_signature, annotations, status, ciphertext_fingerprints)
+                (tenant_id, election_event_id, election_id, area_id, voter_id_string, ballot_id, content, cast_ballot_signature, annotations, status, ciphertext_fingerprints, id)
                 VALUES(
                     $1,
                     $2,
@@ -190,7 +191,8 @@ pub async fn insert_cast_vote(
                     $8,
                     COALESCE($9::jsonb, '{}'),
                     $10,
-                    $11
+                    $11,
+                    COALESCE($12::uuid, gen_random_uuid())
                 )
                 RETURNING
                     id, ballot_id, election_id, election_event_id, tenant_id,
@@ -217,6 +219,7 @@ pub async fn insert_cast_vote(
                 &annotations,
                 &status,
                 &ciphertext_fingerprints,
+                &id,
             ],
         )
         .await

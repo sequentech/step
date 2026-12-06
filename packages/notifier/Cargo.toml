@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+[package]
+name = "notifier"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Delivers notifications built by plugins from the voter events queue"
+
+[dependencies]
+anyhow = "1.0"
+aws-lc-rs = "1.18"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.4", features = ["derive", "env"] }
+deadpool-postgres = { version = "0.14", features = ["rt_tokio_1"] }
+futures = "0.3"
+jsonwebtoken = { version = "10.3", features = ["aws_lc_rs"] }
+lapin = "2.5"
+pem = "3.0"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+strum = "0.27"
+strum_macros = "0.27"
+tokio = { version = "1", features = ["full"] }
+tokio-postgres = { version = "0.7", features = ["with-uuid-1", "with-chrono-0_4", "with-serde_json-1"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+wasmtime = "44.0.3"
+windmill = { path = "../windmill" }
+wasmtime-wasi = "44.0.3"
