@@ -30,6 +30,22 @@ test("a demo tiles the bundled banner, not one at the host's root", () => {
     expect(stylesheet()).not.toContain("/demo-banner.png")
 })
 
+test("the banner is fixed to the viewport, not as tall as the ballot", () => {
+    // iOS Safari can drop the backing store of a layer as tall as a long ballot, which
+    // leaves the ballot white at the end of the scroll.
+    mockDemo = true
+    const {container} = render(
+        <MemoryRouter>
+            <WatermarkBackground />
+        </MemoryRouter>
+    )
+    const banner = container.querySelector<HTMLElement>(".watermark-background")
+    expect(banner).not.toBeNull()
+    const style = getComputedStyle(banner as HTMLElement)
+    expect(style.position).toBe("fixed")
+    expect(style.height).not.toBe("100%")
+})
+
 test("an election that is not a demo has no watermark", () => {
     mockDemo = false
     const {container} = render(
