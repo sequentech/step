@@ -4895,7 +4895,7 @@ const spanishTranslation: TranslationType = {
                 communicationMethod: "Método",
                 reportOptions: "Opciones de Informe",
                 activityLogsReportOptionsHint:
-                    'Registros de actividad: "country" conserva solo las entradas de un país (su nombre o id de área) y "account_kind" solo las de "SBEI", "OFOV" o "VOTER". Omítelos para conservar todas las entradas del informe.',
+                    'Registros de actividad: "country" conserva solo las entradas de un país (su nombre o id de área) y "account_kind" solo las de "SBEI", "OFOV" o "VOTER". "log_view": "TALLY_AUTHORIZATION" imprime cada escrutinio y cierre de la votación con las firmas de la SBEI que lo autorizaron. Omítelos para conservar todas las entradas del informe.',
             },
             type: {
                 CREDENTIALS: "Credenciales",

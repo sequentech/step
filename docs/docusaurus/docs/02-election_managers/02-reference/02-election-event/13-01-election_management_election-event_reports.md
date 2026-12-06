@@ -95,6 +95,35 @@ The CSV is UTF-8 with a header row, quoted as RFC 4180. Its columns are
 `record` (`found` or `missing`). A cell that starts with `=`, `+`, `-` or `@`
 is written after a `'`, so a spreadsheet does not run it as a formula.
 
+### All Posts, one Post or one country
+
+Leave **Election** blank for **All Posts**, or choose one Post. To keep one
+country's areas in each Post, set `country` in the **Report Options** of the
+report's template (Templates tab), for example `{"country": "Japan"}`. The
+country is matched against each area's country annotation, its name or its
+id, ignoring case. A country that none of the report's Posts has an area of is
+refused rather than widened to every area.
+
+- **Statistical Report:** with a `country`, each Post's turnout and contest
+  totals, and the totals at the top, count that country's areas only, and the
+  report names the country. `{"by_country": true}` instead adds each Post's
+  figures per country.
+- **Ballot Receipt:** generated from its row after the tally, it prints the
+  receipt of every counted ballot of its Post, or of every Post. Each receipt
+  names its Post and the country of its area; with a `country`, only the
+  ballots of that country's areas are printed.
+- **List of Voters who Actually Voted:** with a `country`, each Post lists
+  only that country's areas, and the PDF names the country.
+- **Ballot images and VVPAT:** generated from the tally's results. The event's
+  **Actions** menu generates them for All Posts, a Post's menu for that Post.
+  A run follows the Post's report row (encryption included), else the row
+  without an election; All Posts follows the row without an election. If a
+  Post's row encrypts its file and that row does not, All Posts is refused:
+  generate it per Post, or encrypt the row without an election too.
+- **Activity Logs:** with a `country`, the entries of that country's areas.
+  `{"log_view": "TALLY_AUTHORIZATION"}` prints each tally and closure of
+  voting with the SBEI signatures that authorized it.
+
 ### Repeatable Reports
 
 Enabling the **Repeatable** option allows generating and sending reports repeatedly according to a schedule (Cron expression).

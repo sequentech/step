@@ -4420,7 +4420,7 @@ const galegoTranslation: TranslationType = {
                 communicationMethod: "Método",
                 reportOptions: "Opciones de Informe",
                 activityLogsReportOptionsHint:
-                    'Rexistros de actividade: "country" conserva só as entradas dun país (o seu nome ou id de área) e "account_kind" só as de "SBEI", "OFOV" ou "VOTER". Omíteos para conservar todas as entradas do informe.',
+                    'Rexistros de actividade: "country" conserva só as entradas dun país (o seu nome ou id de área) e "account_kind" só as de "SBEI", "OFOV" ou "VOTER". "log_view": "TALLY_AUTHORIZATION" imprime cada escrutinio e peche da votación coas sinaturas da SBEI que o autorizaron. Omíteos para conservar todas as entradas do informe.',
             },
             type: {
                 CREDENTIALS: "Credenciales",

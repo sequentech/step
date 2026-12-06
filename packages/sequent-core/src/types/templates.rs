@@ -277,20 +277,48 @@ pub struct CommunicationTemplatesExtraConfig {
     pub sms_config: SmsConfig,
 }
 
+/// The entries an Activity Logs report prints.
+#[allow(non_camel_case_types)]
+#[derive(
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    Copy,
+    EnumString,
+    Default,
+)]
+pub enum ActivityLogView {
+    /// Every entry its other options keep.
+    #[default]
+    ALL_ENTRIES,
+    /// Each tally and closure of voting with the SBEI signatures and
+    /// certificates that authorized it.
+    TALLY_AUTHORIZATION,
+}
+
 /// Struct for DEFAULT ReportOptions in extra_config JSON file.
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct ReportOptions {
     pub max_items_per_report: Option<usize>,
     pub max_threads: Option<usize>,
-    /// The Transmission Report: keep only this country's page of each Post,
-    /// matched against the area's country annotation, name or id. The
-    /// Activity Logs report: keep only the entries of that country's areas.
+    /// Keep only this country, matched against each area's country
+    /// annotation, name or id: the Transmission Report's page of each Post,
+    /// the Activity Logs entries of its areas, and the vote receipts, ballot
+    /// images, VVPAT, list of OVs who voted and Statistical Report of its
+    /// areas in each Post.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub country: Option<String>,
     /// The Activity Logs report: keep only the entries of this kind of
     /// account, `SBEI`, `OFOV` or `VOTER` (any case); every kind when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_kind: Option<String>,
+    /// The Activity Logs report's entries; every entry when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_view: Option<ActivityLogView>,
     /// The Statistical Report: add each Post's per-country breakdown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by_country: Option<bool>,

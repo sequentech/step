@@ -4997,7 +4997,7 @@ const englishTranslation = {
                 pdfOptions: "PDF Options",
                 reportOptions: "Report Options",
                 activityLogsReportOptionsHint:
-                    'Activity Logs: "country" keeps only one country\'s entries (its name or area id) and "account_kind" keeps only "SBEI", "OFOV" or "VOTER" entries. Leave them out to keep every entry the report keeps without them.',
+                    'Activity Logs: "country" keeps only one country\'s entries (its name or area id) and "account_kind" keeps only "SBEI", "OFOV" or "VOTER" entries. "log_view": "TALLY_AUTHORIZATION" prints each tally and closure of voting with the SBEI signatures that authorized it. Leave them out to keep every entry the report keeps without them.',
                 name: "Template Name",
                 alias: "Template Alias",
                 type: "Type",

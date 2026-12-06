@@ -4405,7 +4405,7 @@ const basqueTranslation: TranslationType = {
                 pdfOptions: "PDF Aukerak",
                 reportOptions: "Txosten Aukerak",
                 activityLogsReportOptionsHint:
-                    'Jarduera-erregistroak: "country"-k herrialde bateko sarrerak soilik gordetzen ditu (bere izena edo eremuaren id-a) eta "account_kind"-ek "SBEI", "OFOV" edo "VOTER" sarrerak soilik. Utzi kanpoan txostenaren sarrera guztiak gordetzeko.',
+                    'Jarduera-erregistroak: "country"-k herrialde bateko sarrerak soilik gordetzen ditu (bere izena edo eremuaren id-a) eta "account_kind"-ek "SBEI", "OFOV" edo "VOTER" sarrerak soilik. "log_view": "TALLY_AUTHORIZATION"-ek zenbaketa eta bozketa-itxiera bakoitza inprimatzen du, baimendu zuten SBEIren sinadurekin. Utzi kanpoan txostenaren sarrera guztiak gordetzeko.',
                 name: "Txantiloi Izena",
                 alias: "Txantiloi Ezizena",
                 type: "Mota",
