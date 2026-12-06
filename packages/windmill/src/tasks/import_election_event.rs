@@ -4,7 +4,7 @@
 
 use crate::postgres::election_event::get_election_event_by_id_if_exist;
 use crate::postgres::maintenance::vacuum_analyze_direct;
-use crate::services::audit_log::{stage, AdminAction, AdminChange, AuditActor, AuditObject};
+use crate::services::audit_log::{stage, AdminAction, AdminChange, AuditObject};
 use crate::services::delete_election_event::drop_uncommitted_event_database;
 use crate::services::electoral_log::ElectoralLogAdminContext;
 use crate::services::import::configuration_package::PackageMember;
@@ -80,11 +80,10 @@ fn imported_entry(
     name: Option<&str>,
     imported: &ImportedElectionEvent,
 ) -> anyhow::Result<AdminChange> {
-    let actor = object.importer.as_ref().map(|importer| AuditActor {
-        user_id: Some(importer.user_id.clone()),
-        username: importer.username.clone(),
-        role: None,
-    });
+    let actor = object
+        .importer
+        .as_ref()
+        .map(ElectoralLogAdminContext::audit_actor);
     let mut extra = task_audit::imported_document(
         &object.document_id,
         &imported.file_sha256,
@@ -275,6 +274,7 @@ pub(crate) async fn execute_with_package_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::audit_log::AuditActor;
     use crate::services::import::import_election_event::ImportedCounts;
 
     const TENANT_ID: &str = "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61";

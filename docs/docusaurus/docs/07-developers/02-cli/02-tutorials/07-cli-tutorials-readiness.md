@@ -51,6 +51,14 @@ transmittal. Count-map keys are trimmed `area.name` values matched to
 `manifest.content.ballot_designs[].area`. Do not substitute the last delta file
 for a full certified registry.
 
+When the official event and its final test are imported from a signed
+configuration package whose event archive carries the voter file, the package
+import loads that file into both events and records the same `VotersImported`
+entry for each, with the SHA-256 the signed manifest declares for the file as
+the declared hash. Readiness accepts those entries as the events' certified
+imports, so these events need no separate `import-voters` run. The ERT event's
+entry from its package is valid only for the read-only ERT rehearsal comparison.
+
 A `FAILED` task is terminal. Fix the reported cause and submit a new import
 command to create a new task; do not retry the old task. A failure during voter
 commit or completed-import receipt persistence requires reconciling the current
