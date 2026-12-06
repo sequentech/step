@@ -269,10 +269,10 @@ public class ScanovateAuthenticator implements Authenticator {
       case CONFIRM -> confirm(context);
       case RETRY -> {
         log.infov(
-            "record: start over of case {0}: desktop_site={1}",
+            "record: start over of case {0}: {1}",
             ScanovateDiagnostics.caseId(
                 context.getAuthenticationSession().getAuthNote(CASE_ID_NOTE)),
-            ScanCamera.desktopSite(formData.getFirst(ScanCamera.DESKTOP_SITE_PARAM)));
+            ScanCamera.device(formData));
         startVerification(context);
       }
       case CAPTURE -> capture(context);
