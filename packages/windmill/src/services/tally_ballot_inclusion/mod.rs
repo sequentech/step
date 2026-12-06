@@ -63,7 +63,7 @@ use crate::postgres::tally_provenance::latest_session_results_event;
 use crate::postgres::tally_session::get_tally_session_by_id_if_exist;
 use crate::postgres::tally_session_contest::get_tally_session_contests;
 use crate::services::ballot_box_key::receipts_policy;
-use crate::services::ballot_box_reads::get_event_ballot_box;
+use crate::services::ballot_box_reads::get_event_ballot_box_read_only;
 use crate::services::cast_vote_seal::{sealing, Sealing};
 use crate::services::ceremonies::tally_boards::area_ballot;
 use crate::services::public_ballot_keys;
@@ -448,9 +448,12 @@ async fn inclusion(
     // Resolve the reference: one ballot of an election and area this
     // session counts. A receipt must verify against the public ballot box
     // key retained for the event under the receipt's key ID; the signing key
-    // is never read. A directly cast ballot is bound to its hash below.
+    // is never read. A directly cast ballot is bound to its hash below. The
+    // event's ballot box is opened read-only: a lookup never initializes or
+    // writes its schema.
     let election_ids = session.election_ids.clone().unwrap_or_default();
-    let ballot_box = get_event_ballot_box(hasura_transaction, tenant_id, election_event_id).await?;
+    let ballot_box =
+        get_event_ballot_box_read_only(hasura_transaction, tenant_id, election_event_id).await?;
     let store = ballot_box.store;
     let named = resolve(
         hasura_transaction,
