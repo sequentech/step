@@ -3670,6 +3670,32 @@ const dutchTranslation: TranslationType = {
                     incomplete: "Vereiste publicaties ontbreken op het prikbord.",
                 },
                 download: "Bewijs downloaden",
+                inclusion: {
+                    title: "Opname van een stembiljet controleren",
+                    description:
+                        "Voer de stembiljet-ID in die op het ontvangstbewijs van een kiezer staat om te controleren of het stembiljet tot de invoer behoort die deze telling heeft geteld. Het antwoord toont nooit de kiezer of de keuzes op het stembiljet. Een stembiljet terugvinden in het stemportaal toont alleen dat het is uitgebracht, niet dat deze telling het heeft geteld.",
+                    ballotId: "Stembiljet-ID",
+                    check: "Opname controleren",
+                    checking: "De invoer van de telling wordt gecontroleerd…",
+                    included: "Opgenomen: dit stembiljet behoort tot de invoer die deze telling heeft geteld.",
+                    absent: "Niet opgenomen: dit stembiljet behoort niet tot de invoer van deze telling, en het overzicht van die invoer is volledig.",
+                    malformed:
+                        "Dit is geen stembiljet-ID. Een stembiljet-ID heeft acht tekens in twee groepen van vier, zoals FTBE-MHRX.",
+                    unavailable: {
+                        unresolved:
+                            "Opname kan niet worden gecontroleerd: deze stembiljet-ID wijst niet één ondertekend ontvangstbewijs van dit verkiezingsevenement aan.",
+                        not_cast:
+                            "Opname kan niet worden gecontroleerd: het stembiljet met deze ID is ontvangen maar nooit uitgebracht.",
+                        sealed: "Opname kan niet worden gecontroleerd: de stembus van dit verkiezingsevenement is verzegeld met zijn HSM-sleutel.",
+                        partial:
+                            "Opname kan niet worden bevestigd: slechts enkele vragen van dit stembiljet behoren tot de invoer van deze telling.",
+                        no_evidence:
+                            "Opname kan niet worden gecontroleerd: deze telling heeft geen overzicht van haar invoer bewaard.",
+                        incomplete:
+                            "Opname kan niet worden gecontroleerd: het overzicht van de invoer van deze telling is onvolledig, dus afwezigheid kan niet worden vastgesteld.",
+                        error: "Opname kon niet worden gecontroleerd. Probeer het later opnieuw.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "Publiceren op de resultatenwebsite",

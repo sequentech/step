@@ -9,6 +9,7 @@ import type {TallyVerificationBoard} from "@/services/TallyPublicVerification"
 import {workerVerifier, type Verifier} from "@/services/VerifierWorker"
 import {GET_TALLY_PUBLIC_VERIFICATION_BOARDS} from "@/queries/GetTallyPublicVerificationBoards"
 import {GET_TALLY_PUBLIC_VERIFICATION_TRANSCRIPT} from "@/queries/GetTallyPublicVerificationTranscript"
+import {GET_TALLY_BALLOT_INCLUSION} from "@/queries/GetTallyBallotInclusion"
 
 const mockQuery = jest.fn()
 jest.mock("@apollo/client", () => ({
@@ -313,4 +314,35 @@ it("downloads the run's evidence", async () => {
     expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob))
     await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith("blob:evidence"))
     click.mockRestore()
+})
+
+it("asks the platform about a Ballot ID with the tally results role, and shows only its status", async () => {
+    mockQuery.mockImplementation(async (options: {query: unknown}) =>
+        options.query === GET_TALLY_BALLOT_INCLUSION
+            ? {
+                  data: {
+                      get_tally_ballot_inclusion: {
+                          status: "included",
+                          reason: null,
+                          voter_id: "synthetic-voter-17",
+                      },
+                  },
+              }
+            : answerBoards()
+    )
+    renderWidget()
+    fireEvent.change(screen.getByLabelText(`${KEY}.inclusion.ballotId`), {
+        target: {value: "ftbe-mhrx"},
+    })
+    fireEvent.click(screen.getByRole("button", {name: `${KEY}.inclusion.check`}))
+    expect(await screen.findByText(`${KEY}.inclusion.included`)).toBeTruthy()
+    expect(screen.queryByText(/synthetic-voter-17/)).toBeNull()
+    expect(mockQuery).toHaveBeenCalledWith(
+        expect.objectContaining({
+            query: GET_TALLY_BALLOT_INCLUSION,
+            variables: {electionEventId: EVENT, tallySessionId: SESSION, ballotId: "FTBE-MHRX"},
+            fetchPolicy: "no-cache",
+            context: {headers: {"x-hasura-role": "tally-results-read"}},
+        })
+    )
 })

@@ -3646,6 +3646,32 @@ const basqueTranslation: TranslationType = {
                     incomplete: "Beharrezko argitalpenak falta dira iragarki-taulan.",
                 },
                 download: "Deskargatu frogak",
+                inclusion: {
+                    title: "Egiaztatu boto-txartel baten inklusioa",
+                    description:
+                        "Idatzi hautesle baten ordainagirian inprimatutako boto-txartelaren IDa, zenbaketa honek kontatutako sarreren artean dagoen egiaztatzeko. Erantzunak ez du inoiz hauteslea ez boto-txartelaren aukerak erakusten. Boto-txartel bat Bozketa Atarian aurkitzeak emana izan zela baino ez du erakusten, ez zenbaketa honek kontatu zuela.",
+                    ballotId: "Boto-txartelaren IDa",
+                    check: "Egiaztatu inklusioa",
+                    checking: "Zenbaketaren sarrerak egiaztatzen…",
+                    included: "Barne: boto-txartel hau zenbaketa honek kontatutako sarreren artean dago.",
+                    absent: "Ez dago barne: boto-txartel hau ez dago zenbaketa honen sarreren artean, eta sarrera horien erregistroa osoa da.",
+                    malformed:
+                        "Hau ez da boto-txartel baten IDa. IDak zortzi karaktere ditu, lauko bi taldetan, adibidez FTBE-MHRX.",
+                    unavailable: {
+                        unresolved:
+                            "Ezin da inklusioa egiaztatu: ID honek ez du hauteskunde-gertaera honetako sinatutako ordainagiri bakar bat izendatzen.",
+                        not_cast:
+                            "Ezin da inklusioa egiaztatu: ID hau duen boto-txartela jaso zen, baina ez zen inoiz eman.",
+                        sealed: "Ezin da inklusioa egiaztatu: hauteskunde-gertaera honen hautetsontzia bere HSM gakoarekin zigilatuta dago.",
+                        partial:
+                            "Ezin da inklusioa berretsi: boto-txartel honen galdera batzuk baino ez daude zenbaketa honen sarreren artean.",
+                        no_evidence:
+                            "Ezin da inklusioa egiaztatu: zenbaketa honek ez zuen bere sarreren erregistrorik gorde.",
+                        incomplete:
+                            "Ezin da inklusioa egiaztatu: zenbaketa honen sarreren erregistroa ez dago osorik, eta ezin da ondorioztatu falta dela.",
+                        error: "Ezin izan da inklusioa egiaztatu. Saiatu berriro geroago.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "Argitaratu emaitzen webgunean",

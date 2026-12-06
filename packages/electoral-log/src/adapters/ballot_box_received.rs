@@ -398,6 +398,30 @@ impl PostgresStore {
             .transpose()
     }
 
+    /// The received ballot with this short Ballot ID in an election event,
+    /// whoever's it is. A Ballot ID is unique in its event, so there is at
+    /// most one.
+    pub async fn received_ballot_in_event(
+        &self,
+        election_event_id: &str,
+        ballot_id: &str,
+    ) -> Result<Option<ReceivedBallot>> {
+        self.client()
+            .await?
+            .query_opt(
+                &format!(
+                    "SELECT {RECEIVED_COLUMNS} FROM ballot_box_received \
+                     WHERE election_event_id = $1::text::uuid AND ballot_id = $2"
+                ),
+                &[&election_event_id, &ballot_id],
+            )
+            .await
+            .context("Error reading the received ballot")?
+            .as_ref()
+            .map(received_ballot)
+            .transpose()
+    }
+
     /// The voter's cast received ballots in an election whose short Ballot ID
     /// matches, with their stored ballots, in acceptance order.
     pub async fn received_cast_ballots(

@@ -374,6 +374,7 @@ fn build_application_with(
                 routes::export_tally_results::export_tally_results_route,
                 routes::tally_public_verification::tally_public_verification_boards,
                 routes::tally_public_verification::tally_public_verification_transcript,
+                routes::tally_public_verification::tally_ballot_inclusion_route,
                 routes::google_meet::generate_google_meeting,
                 routes::google_meet::set_google_service_account_key,
                 routes::architect_approval_policy::get_architect_approval_policy,

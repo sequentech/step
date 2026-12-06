@@ -3701,6 +3701,32 @@ const tagalogTranslation: TranslationType = {
                     incomplete: "Kulang sa board ang mga kinakailangang publikasyon.",
                 },
                 download: "I-download ang ebidensya",
+                inclusion: {
+                    title: "Suriin kung kasama ang isang balota",
+                    description:
+                        "Ilagay ang Ballot ID na nakalimbag sa resibo ng isang botante upang suriin kung kasama ang balota nito sa mga input na binilang ng tally na ito. Hindi kailanman ipinapakita ng sagot ang botante o ang mga pinili sa balota. Ang paghahanap ng balota sa Voting Portal ay nagpapakita lamang na ito ay naiboto, hindi na binilang ito ng tally na ito.",
+                    ballotId: "Ballot ID",
+                    check: "Suriin kung kasama",
+                    checking: "Sinusuri ang mga input ng tally…",
+                    included: "Kasama: ang balotang ito ay kabilang sa mga input na binilang ng tally na ito.",
+                    absent: "Hindi kasama: ang balotang ito ay wala sa mga input ng tally na ito, at kumpleto ang talaan ng mga input na iyon.",
+                    malformed:
+                        "Hindi ito Ballot ID. Ang Ballot ID ay may walong karakter sa dalawang grupo ng apat, gaya ng FTBE-MHRX.",
+                    unavailable: {
+                        unresolved:
+                            "Hindi masuri kung kasama: ang Ballot ID na ito ay hindi tumutukoy sa iisang pinirmahang resibo ng election event na ito.",
+                        not_cast:
+                            "Hindi masuri kung kasama: natanggap ang balotang may ganitong ID ngunit hindi kailanman naiboto.",
+                        sealed: "Hindi masuri kung kasama: ang ballot box ng election event na ito ay selyado sa HSM key nito.",
+                        partial:
+                            "Hindi makumpirma kung kasama: ilan lamang sa mga tanong ng balotang ito ang kabilang sa mga input ng tally na ito.",
+                        no_evidence:
+                            "Hindi masuri kung kasama: walang itinagong talaan ng mga input ang tally na ito.",
+                        incomplete:
+                            "Hindi masuri kung kasama: hindi kumpleto ang talaan ng mga input ng tally na ito, kaya hindi masasabing wala ito.",
+                        error: "Hindi masuri kung kasama. Subukang muli mamaya.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "I-publish sa website ng mga resulta",

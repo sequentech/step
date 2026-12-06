@@ -27,6 +27,12 @@ import {IPermissions} from "@/types/keycloak"
 import {verifierThreads, workerVerifier, type Verifier} from "@/services/VerifierWorker"
 import {usePresentationName} from "@/hooks/usePresentationName"
 import {
+    GET_TALLY_BALLOT_INCLUSION,
+    type GetTallyBallotInclusionQuery,
+} from "@/queries/GetTallyBallotInclusion"
+import type {InclusionLookup} from "@/services/TallyBallotInclusion"
+import {TallyBallotInclusion} from "./TallyBallotInclusion"
+import {
     GET_TALLY_PUBLIC_VERIFICATION_BOARDS,
     type GetTallyPublicVerificationBoardsQuery,
 } from "@/queries/GetTallyPublicVerificationBoards"
@@ -96,6 +102,8 @@ export interface TallyPublicVerificationProps {
     finished: boolean
     /** Starts a verifier for a run; the worker unless a story or test supplies one. */
     verifier?: () => Verifier
+    /** Asks whether a Ballot ID's ballot is among the tally's inputs. */
+    inclusionLookup?: InclusionLookup
 }
 
 /**
@@ -109,6 +117,7 @@ export const TallyPublicVerification: React.FC<TallyPublicVerificationProps> = (
     tallySessionId,
     finished,
     verifier = startVerifier,
+    inclusionLookup,
 }) => {
     const {t} = useTranslation()
     const client = useApolloClient()
@@ -136,6 +145,17 @@ export const TallyPublicVerification: React.FC<TallyPublicVerificationProps> = (
             context: role,
         })
         return data.get_tally_public_verification_transcript
+    }
+
+    // Only the status and reason are asked for; the answer is never cached.
+    const askInclusion: InclusionLookup = async (query) => {
+        const {data} = await client.query<GetTallyBallotInclusionQuery>({
+            query: GET_TALLY_BALLOT_INCLUSION,
+            variables: query,
+            fetchPolicy: "no-cache",
+            context: role,
+        })
+        return data.get_tally_ballot_inclusion
     }
 
     const verify = async () => {
@@ -246,6 +266,12 @@ export const TallyPublicVerification: React.FC<TallyPublicVerificationProps> = (
                     onDownload={() => download(state.batches)}
                 />
             ) : null}
+            <TallyBallotInclusion
+                electionEventId={electionEventId}
+                tallySessionId={tallySessionId}
+                finished={finished}
+                lookup={inclusionLookup ?? askInclusion}
+            />
         </Stack>
     )
 }

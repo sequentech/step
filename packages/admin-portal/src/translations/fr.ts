@@ -3693,6 +3693,32 @@ const frenchTranslation: TranslationType = {
                     incomplete: "Des publications requises manquent sur le tableau.",
                 },
                 download: "Télécharger les preuves",
+                inclusion: {
+                    title: "Vérifier l'inclusion d'un bulletin",
+                    description:
+                        "Saisissez l'identifiant de bulletin imprimé sur le reçu d'un électeur pour vérifier si son bulletin fait partie des entrées comptées par ce dépouillement. La réponse ne montre jamais l'électeur ni les choix du bulletin. Localiser un bulletin dans le portail de vote montre seulement qu'il a été déposé, pas que ce dépouillement l'a compté.",
+                    ballotId: "Identifiant de bulletin",
+                    check: "Vérifier l'inclusion",
+                    checking: "Vérification des entrées du dépouillement…",
+                    included: "Inclus : ce bulletin fait partie des entrées comptées par ce dépouillement.",
+                    absent: "Non inclus : ce bulletin ne fait pas partie des entrées de ce dépouillement, et le registre de ces entrées est complet.",
+                    malformed:
+                        "Ceci n'est pas un identifiant de bulletin. Il compte huit caractères en deux groupes de quatre, par exemple FTBE-MHRX.",
+                    unavailable: {
+                        unresolved:
+                            "L'inclusion ne peut pas être vérifiée : cet identifiant ne désigne pas un reçu signé unique de cet événement électoral.",
+                        not_cast:
+                            "L'inclusion ne peut pas être vérifiée : le bulletin portant cet identifiant a été reçu mais jamais déposé.",
+                        sealed: "L'inclusion ne peut pas être vérifiée : l'urne de cet événement électoral est scellée par sa clé HSM.",
+                        partial:
+                            "L'inclusion ne peut pas être confirmée : seules certaines questions de ce bulletin font partie des entrées de ce dépouillement.",
+                        no_evidence:
+                            "L'inclusion ne peut pas être vérifiée : ce dépouillement n'a conservé aucun registre de ses entrées.",
+                        incomplete:
+                            "L'inclusion ne peut pas être vérifiée : le registre des entrées de ce dépouillement est incomplet, l'absence ne peut donc pas être conclue.",
+                        error: "L'inclusion n'a pas pu être vérifiée. Réessayez plus tard.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "Publier sur le site web des résultats",

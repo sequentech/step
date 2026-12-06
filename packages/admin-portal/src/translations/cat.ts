@@ -3674,6 +3674,32 @@ const catalanTranslation: TranslationType = {
                     incomplete: "Falten publicacions necessàries al tauler.",
                 },
                 download: "Descarregar les evidències",
+                inclusion: {
+                    title: "Comprovar la inclusió d'una papereta",
+                    description:
+                        "Introdueix l'ID de papereta imprès al rebut d'un votant per comprovar si la seva papereta és entre les entrades que ha comptat aquest escrutini. La resposta mai no mostra el votant ni les opcions de la papereta. Localitzar una papereta al Portal de Votació només mostra que es va emetre, no que aquest escrutini la va comptar.",
+                    ballotId: "ID de papereta",
+                    check: "Comprovar la inclusió",
+                    checking: "S'estan comprovant les entrades de l'escrutini…",
+                    included: "Inclosa: aquesta papereta és entre les entrades que ha comptat aquest escrutini.",
+                    absent: "No inclosa: aquesta papereta no és entre les entrades d'aquest escrutini, i el registre d'aquestes entrades és complet.",
+                    malformed:
+                        "Això no és un ID de papereta. Un ID de papereta té vuit caràcters en dos grups de quatre, com FTBE-MHRX.",
+                    unavailable: {
+                        unresolved:
+                            "No es pot comprovar la inclusió: aquest ID de papereta no identifica un únic rebut signat d'aquest esdeveniment electoral.",
+                        not_cast:
+                            "No es pot comprovar la inclusió: la papereta amb aquest ID es va rebre però no es va emetre mai.",
+                        sealed: "No es pot comprovar la inclusió: l'urna d'aquest esdeveniment electoral està segellada amb la seva clau HSM.",
+                        partial:
+                            "No es pot confirmar la inclusió: només algunes de les preguntes d'aquesta papereta són entre les entrades d'aquest escrutini.",
+                        no_evidence:
+                            "No es pot comprovar la inclusió: aquest escrutini no va guardar cap registre de les seves entrades amb què comprovar-la.",
+                        incomplete:
+                            "No es pot comprovar la inclusió: el registre de les entrades d'aquest escrutini és incomplet, i no es pot concloure l'absència.",
+                        error: "No s'ha pogut comprovar la inclusió. Torna-ho a provar més tard.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "Publicar al lloc web de resultats",

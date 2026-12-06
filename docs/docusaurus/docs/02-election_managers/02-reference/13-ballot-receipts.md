@@ -101,6 +101,22 @@ It signs the cast receipt, then stores the cast vote with the content of the rec
 
 ---
 
+## Checking that a tally counted a ballot
+
+**Locate your ballot** shows that a ballot was cast. It does not show that a tally counted it. To check that, open the tally in the **Tally** tab, expand **Cryptographic verification** and type the Ballot ID from the voter's receipt under **Check a ballot's inclusion**. It needs the tally results read permission and the labels of every election of the tally.
+
+The answer is one of:
+
+| Answer | Meaning |
+| --- | --- |
+| Included | Every ciphertext of the ballot is among the inputs of the tally's bulletin boards. |
+| Not included | None is, and every board's inputs were read. |
+| Cannot be checked | The Ballot ID names no single authentic receipt of an election and area of this tally, the ballot was never cast, the ballot box is sealed to its HSM key, the tally has not finished, a board's inputs could not be read, only some of the ballot's contests were found, or the check failed. |
+
+The platform resolves the Ballot ID to its received ballot, checks the ballot box's signature and that the stored ballot hashes to the signed ballot hash, and looks for the ballot's ciphertexts (the whole ballot's under multiple-contest encryption, each contest's under single-contest encryption) among the ciphertexts of each board's `Ballots` message, as the protocol manager signed and stored it. The answer gives no voter, area, contest or choice.
+
+---
+
 ## For auditors: verifying a receipt
 
 The ballot box key is an Ed25519 key, one per election event, separate from the key that signs the event's log. The ballot style publishes it as `ballot_box_key`:

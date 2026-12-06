@@ -4246,6 +4246,32 @@ const englishTranslation = {
                     incomplete: "Required publications are missing from the board.",
                 },
                 download: "Download evidence",
+                inclusion: {
+                    title: "Check a ballot's inclusion",
+                    description:
+                        "Enter the Ballot ID printed on a voter's receipt to check whether its ballot is among the inputs this tally counted. The answer never shows the voter or the ballot's choices. Locating a ballot in the Voting Portal shows only that it was cast, not that this tally counted it.",
+                    ballotId: "Ballot ID",
+                    check: "Check inclusion",
+                    checking: "Checking the tally's inputs…",
+                    included: "Included: this ballot is among the inputs this tally counted.",
+                    absent: "Not included: this ballot is not among this tally's inputs, and the record of those inputs is complete.",
+                    malformed:
+                        "This is not a Ballot ID. A Ballot ID has eight characters in two groups of four, such as FTBE-MHRX.",
+                    unavailable: {
+                        unresolved:
+                            "Inclusion cannot be checked: this Ballot ID does not name a single signed receipt of this election event.",
+                        not_cast:
+                            "Inclusion cannot be checked: the ballot with this Ballot ID was received but never cast.",
+                        sealed: "Inclusion cannot be checked: this election event's ballot box is sealed to its HSM key.",
+                        partial:
+                            "Inclusion cannot be confirmed: only some of this ballot's contests are among this tally's inputs.",
+                        no_evidence:
+                            "Inclusion cannot be checked: this tally kept no record of its inputs to check against.",
+                        incomplete:
+                            "Inclusion cannot be checked: this tally's record of its inputs is incomplete, so absence cannot be concluded.",
+                        error: "Inclusion could not be checked. Try again later.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "Publish to results website",

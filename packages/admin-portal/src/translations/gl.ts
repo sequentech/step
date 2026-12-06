@@ -3652,6 +3652,32 @@ const galegoTranslation: TranslationType = {
                     incomplete: "Faltan publicacións necesarias no taboleiro.",
                 },
                 download: "Descargar as evidencias",
+                inclusion: {
+                    title: "Comprobar a inclusión dunha papeleta",
+                    description:
+                        "Introduce o ID de papeleta impreso no recibo dun votante para comprobar se a súa papeleta está entre as entradas que contou este reconto. A resposta nunca mostra o votante nin as opcións da papeleta. Localizar unha papeleta no Portal de Votación só mostra que se emitiu, non que este reconto a contou.",
+                    ballotId: "ID de papeleta",
+                    check: "Comprobar a inclusión",
+                    checking: "Comprobando as entradas do reconto…",
+                    included: "Incluída: esta papeleta está entre as entradas que contou este reconto.",
+                    absent: "Non incluída: esta papeleta non está entre as entradas deste reconto, e o rexistro desas entradas está completo.",
+                    malformed:
+                        "Isto non é un ID de papeleta. Un ID de papeleta ten oito caracteres en dous grupos de catro, como FTBE-MHRX.",
+                    unavailable: {
+                        unresolved:
+                            "Non se pode comprobar a inclusión: este ID de papeleta non identifica un único recibo asinado deste evento electoral.",
+                        not_cast:
+                            "Non se pode comprobar a inclusión: a papeleta con este ID recibiuse pero nunca se emitiu.",
+                        sealed: "Non se pode comprobar a inclusión: a urna deste evento electoral está selada coa súa clave HSM.",
+                        partial:
+                            "Non se pode confirmar a inclusión: só algunhas das preguntas desta papeleta están entre as entradas deste reconto.",
+                        no_evidence:
+                            "Non se pode comprobar a inclusión: este reconto non gardou un rexistro das súas entradas co que comprobala.",
+                        incomplete:
+                            "Non se pode comprobar a inclusión: o rexistro das entradas deste reconto está incompleto, así que non se pode concluír a ausencia.",
+                        error: "Non se puido comprobar a inclusión. Téntao máis tarde.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "Publicar no sitio web de resultados",

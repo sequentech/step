@@ -4127,6 +4127,32 @@ const spanishTranslation: TranslationType = {
                     incomplete: "Faltan publicaciones necesarias en el tablón.",
                 },
                 download: "Descargar las evidencias",
+                inclusion: {
+                    title: "Comprobar la inclusión de una papeleta",
+                    description:
+                        "Introduce el ID de papeleta impreso en el recibo de un votante para comprobar si su papeleta está entre las entradas que contó este recuento. La respuesta nunca muestra al votante ni las opciones de la papeleta. Localizar una papeleta en el Portal de Votación solo muestra que se emitió, no que este recuento la contó.",
+                    ballotId: "ID de papeleta",
+                    check: "Comprobar inclusión",
+                    checking: "Comprobando las entradas del recuento…",
+                    included: "Incluida: esta papeleta está entre las entradas que contó este recuento.",
+                    absent: "No incluida: esta papeleta no está entre las entradas de este recuento, y el registro de esas entradas está completo.",
+                    malformed:
+                        "Esto no es un ID de papeleta. Un ID de papeleta tiene ocho caracteres en dos grupos de cuatro, como FTBE-MHRX.",
+                    unavailable: {
+                        unresolved:
+                            "No se puede comprobar la inclusión: este ID de papeleta no identifica un único recibo firmado de este evento electoral.",
+                        not_cast:
+                            "No se puede comprobar la inclusión: la papeleta con este ID se recibió pero nunca se emitió.",
+                        sealed: "No se puede comprobar la inclusión: la urna de este evento electoral está sellada con su clave HSM.",
+                        partial:
+                            "No se puede confirmar la inclusión: solo algunas de las preguntas de esta papeleta están entre las entradas de este recuento.",
+                        no_evidence:
+                            "No se puede comprobar la inclusión: este recuento no guardó un registro de sus entradas con el que comprobarla.",
+                        incomplete:
+                            "No se puede comprobar la inclusión: el registro de las entradas de este recuento está incompleto, así que no se puede concluir la ausencia.",
+                        error: "No se pudo comprobar la inclusión. Inténtalo más tarde.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "Publicar en el sitio web de resultados",
