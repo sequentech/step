@@ -7285,6 +7285,8 @@ const basqueTranslation: TranslationType = {
                 WORKER_STOPPED_BEFORE_SENDING: "Prozesua bidali aurretik gelditu da",
                 WORKER_STOPPED_AFTER_SENDING: "Prozesua emaitza erregistratu aurretik gelditu da",
                 CODE_EXPIRED_BEFORE_SENDING: "Kodea iraungi egin da bidali ahal izan aurretik",
+                CODE_EXPIRED_UNCONFIRMED: "Kodea iraungi egin da entrega berretsi aurretik",
+                CODE_REPLACED_UNCONFIRMED: "Kode berriago bat bidali da hau berretsi aurretik",
                 CAPACITY_BUSY: "Ez da bidali: kontuak denbora luzeegia eman du bidalketa-mugan",
                 PROVIDER_ANSWER_LATE:
                     "Hornitzaileak ez du garaiz erantzun: baliteke mezua bidali izana",

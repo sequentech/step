@@ -7820,6 +7820,9 @@ const spanishTranslation: TranslationType = {
                 WORKER_STOPPED_AFTER_SENDING:
                     "El proceso se detuvo antes de registrar el resultado",
                 CODE_EXPIRED_BEFORE_SENDING: "El código caducó antes de poder enviarse",
+                CODE_EXPIRED_UNCONFIRMED: "El código caducó antes de confirmarse su entrega",
+                CODE_REPLACED_UNCONFIRMED:
+                    "Se envió un código más reciente antes de confirmarse este",
                 CAPACITY_BUSY:
                     "No enviado: la cuenta estuvo en su límite de envío durante demasiado tiempo",
                 PROVIDER_ANSWER_LATE:

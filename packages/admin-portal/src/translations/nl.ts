@@ -7336,6 +7336,9 @@ const dutchTranslation: TranslationType = {
                 WORKER_STOPPED_AFTER_SENDING:
                     "Het proces stopte voordat de uitkomst was vastgelegd",
                 CODE_EXPIRED_BEFORE_SENDING: "De code verliep voordat hij kon worden verzonden",
+                CODE_EXPIRED_UNCONFIRMED: "De code verliep voordat de bezorging werd bevestigd",
+                CODE_REPLACED_UNCONFIRMED:
+                    "Er is een nieuwere code verzonden voordat deze werd bevestigd",
                 CAPACITY_BUSY: "Niet verzonden: het account zat te lang aan zijn verzendlimiet",
                 PROVIDER_ANSWER_LATE:
                     "De provider antwoordde niet op tijd: het bericht is mogelijk verzonden",

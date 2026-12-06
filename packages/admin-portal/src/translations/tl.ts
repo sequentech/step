@@ -7429,6 +7429,9 @@ const tagalogTranslation: TranslationType = {
                 WORKER_STOPPED_BEFORE_SENDING: "Huminto ang proseso bago magpadala",
                 WORKER_STOPPED_AFTER_SENDING: "Huminto ang proseso bago maitala ang resulta",
                 CODE_EXPIRED_BEFORE_SENDING: "Nag-expire ang code bago ito maipadala",
+                CODE_EXPIRED_UNCONFIRMED: "Nag-expire ang code bago makumpirma ang paghahatid nito",
+                CODE_REPLACED_UNCONFIRMED:
+                    "May naipadalang mas bagong code bago makumpirma ang isang ito",
                 CAPACITY_BUSY:
                     "Hindi naipadala: masyadong matagal na nasa limitasyon ng pagpapadala ang account",
                 PROVIDER_ANSWER_LATE:

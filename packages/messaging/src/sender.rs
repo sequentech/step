@@ -229,13 +229,11 @@ pub(crate) fn outcome_from_http(
         Err(error) if error.is_connect() => SendOutcome::NotSent {
             reason: "provider unreachable".to_string(),
         },
-        Err(error) if error.is_builder() => {
-            SendOutcome::Rejected(ProviderFailure {
-                kind: FailureKind::TRANSIENT,
-                code: None,
-                reason: "provider unreachable".to_string(),
-            })
-        }
+        Err(error) if error.is_builder() => SendOutcome::Rejected(ProviderFailure {
+            kind: FailureKind::TRANSIENT,
+            code: None,
+            reason: "provider unreachable".to_string(),
+        }),
         Err(_) => SendOutcome::Unknown {
             reason: "no answer from the provider".to_string(),
         },
@@ -290,7 +288,11 @@ mod tests {
 
         async fn send(&self, _message: &OutboundMessage) -> SendOutcome {
             *self.1.lock().unwrap() += 1;
-            self.0.lock().unwrap().pop_front().expect("a scripted outcome")
+            self.0
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("a scripted outcome")
         }
 
         async fn check(&self) -> AccountCheck {
@@ -335,7 +337,13 @@ mod tests {
         for outcome in [unclear, refused] {
             let sender = Scripted::new(vec![outcome.clone()]);
             let report = send_resending_once_if_not_sent(&sender, &code, || async { true }).await;
-            assert_eq!(report, SendReport { outcome, resent_after: None });
+            assert_eq!(
+                report,
+                SendReport {
+                    outcome,
+                    resent_after: None
+                }
+            );
             assert_eq!(sender.sends(), 1);
         }
     }

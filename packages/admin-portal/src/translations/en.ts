@@ -7887,6 +7887,8 @@ const englishTranslation = {
                 WORKER_STOPPED_BEFORE_SENDING: "The worker stopped before sending",
                 WORKER_STOPPED_AFTER_SENDING: "The worker stopped before recording the outcome",
                 CODE_EXPIRED_BEFORE_SENDING: "The code expired before it could be sent",
+                CODE_EXPIRED_UNCONFIRMED: "The code expired before its delivery was confirmed",
+                CODE_REPLACED_UNCONFIRMED: "A newer code was sent before this one was confirmed",
                 CAPACITY_BUSY: "Not sent: the account stayed at its sending limit for too long",
                 PROVIDER_ANSWER_LATE:
                     "The provider didn't answer in time: the message may have been sent",

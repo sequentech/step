@@ -832,7 +832,11 @@ mod tests {
         assert_eq!(failure.kind, FailureKind::PERMANENT);
         assert_eq!(failure.code.as_deref(), Some("InvalidParameter"));
         assert!(failure.reason.contains("HTTP 400"), "{}", failure.reason);
-        assert!(failure.reason.contains(TEST_REQUEST_ID), "{}", failure.reason);
+        assert!(
+            failure.reason.contains(TEST_REQUEST_ID),
+            "{}",
+            failure.reason
+        );
         assert_private(&failure.reason);
         let outcome = sender.send(&otp()).await;
         let SendOutcome::Unknown { reason } = &outcome else {
@@ -871,9 +875,7 @@ mod tests {
     #[test]
     fn causes_drop_private_values_and_proxy_credentials() {
         let cause = sanitized_cause(
-            &format!(
-                "proxy http://user:hunter2@proxy.internal:3128 refused {PHONE} for {CODE}"
-            ),
+            &format!("proxy http://user:hunter2@proxy.internal:3128 refused {PHONE} for {CODE}"),
             &otp(),
         );
         assert!(!cause.contains("hunter2"), "{cause}");
