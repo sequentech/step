@@ -46,6 +46,7 @@ export const useDismissedRequests = (userId: string | undefined) => {
         isDismissed: (requestId: string) => ids.includes(requestId),
         dismiss: (requestId: string) =>
             change((current) => (current.includes(requestId) ? current : [...current, requestId])),
-        restore: (requestId: string) => change((current) => current.filter((id) => id !== requestId)),
+        restore: (requestId: string) =>
+            change((current) => current.filter((id) => id !== requestId)),
     }
 }

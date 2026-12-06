@@ -1067,6 +1067,40 @@ const galegoTranslation: TranslationType = {
                         text: "Plan ilexible — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Tipo de tarefa descoñecido",
+                        text: "Tipo de tarefa descoñecido — o tipo é task ou milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Ficheiro de tarefas do proxecto rexeitado",
+                        text: "Ficheiro de tarefas do proxecto rexeitado — as tarefas do proxecto do paquete non superaron as súas comprobacións: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Columna de tarefas ausente ou repetida",
+                        text: "Columna de tarefas ausente ou repetida — a lapela ProjectTasks precisa cada unha de id, kind, title, start, end exactamente unha vez.",
+                    },
+                    "text-required": {
+                        lead: "Valor de tarefa que non é texto",
+                        text: "Valor de tarefa que non é texto — as celas de ProjectTasks deben ser texto. Escribe as datas como marcas de tempo ISO 8601 con desprazamento, como 2027-03-01T09:00:00+01:00, para que a folla de cálculo non as converta en datas.",
+                    },
+                    "too-many": {
+                        lead: "Demasiadas tarefas do proxecto",
+                        text: "Demasiadas tarefas do proxecto — {{message}}. Reparte o traballo en menos tarefas.",
+                    },
+                    "unheaded-data": {
+                        lead: "Datos de tarefas sen cabeceira",
+                        text: "Datos de tarefas sen cabeceira — {{message}}. Pon unha cabeceira a esa columna ou baléiraa.",
+                    },
+                    "unknown-column": {
+                        lead: "Columna de ProjectTasks descoñecida",
+                        text: "Columna de ProjectTasks descoñecida — a lapela ProjectTasks só ten as columnas id, kind, title, start, end. Renoméaa ou elimínaa.",
+                    },
+                    "unreadable": {
+                        lead: "Tarefas do proxecto ilexibles",
+                        text: "Tarefas do proxecto ilexibles — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Informe configurado dúas veces",

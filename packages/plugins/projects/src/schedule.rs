@@ -192,6 +192,10 @@ pub struct Mapping {
     pub errors: Vec<RowError>,
     /// The single timezone every scheduled event names, when they agree.
     pub timezone: Option<String>,
+    /// How many distinct timezones the scheduled events name: 0 when none
+    /// names one, so a caller can tell absent zones from zones that
+    /// disagree or are only partly named.
+    pub zones_named: usize,
 }
 
 fn json_field(record: &csv::StringRecord, index: Option<usize>) -> Result<Value, String> {
@@ -487,8 +491,9 @@ pub fn map(text: &str, elections: &HashMap<String, String>) -> Result<Mapping, P
         .iter()
         .filter_map(|entry| entry.timezone.as_deref())
         .collect();
+    let zones_named = zones.len();
     let timezone = match (
-        zones.len(),
+        zones_named,
         entries.iter().all(|entry| entry.timezone.is_some()),
     ) {
         (1, true) => zones.into_iter().next().map(str::to_owned),
@@ -499,6 +504,7 @@ pub fn map(text: &str, elections: &HashMap<String, String>) -> Result<Mapping, P
         skipped,
         errors,
         timezone,
+        zones_named,
     })
 }
 

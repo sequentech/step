@@ -23,7 +23,7 @@ use crate::services::import::configuration_package_demo_credentials::VerifiedDem
 use crate::services::import::configuration_package_messaging::PackageMessaging;
 use crate::services::import::configuration_package_projects::{
     ConfirmedProjects, ProjectsChoice, ProjectsHistory, ProjectsOperator, ProjectsRecord,
-    ProjectsStatus,
+    ProjectsStatus, ProjectsStop,
 };
 use crate::services::import::configuration_package_sections::{read_admin_rows, read_group_roles};
 use crate::services::import::configuration_package_selection::Selection;
@@ -138,6 +138,33 @@ struct TaskRowStore<'a> {
     retry_document: Option<RetryDocument<'a>>,
 }
 
+/// The typed reason the run's Projects step stopped it, if it did: an
+/// unknown preview (nothing written) is never logged as an unconfirmed write.
+fn projects_stop(record: &ApplicationRecord) -> Option<ProjectsStop> {
+    record.projects.as_ref().and_then(ProjectsRecord::stop)
+}
+
+/// An outcome with a Projects stop's fixed code and wording (never the
+/// recorded cause): what the task's log and its error detail say.
+fn outcome_text(outcome: Outcome, stop: Option<ProjectsStop>) -> String {
+    match stop {
+        Some(stop) if outcome != Outcome::Running => {
+            format!("{outcome:?} · Projects {}: {}", stop.code(), stop.detail())
+        }
+        _ => format!("{outcome:?}"),
+    }
+}
+
+/// The task log line for a saved record.
+fn outcome_log(record: &ApplicationRecord) -> String {
+    outcome_text(record.outcome, projects_stop(record))
+}
+
+/// The task wrapper's error for a run that did not preview or apply.
+fn terminal_error(outcome: Outcome, stop: Option<ProjectsStop>) -> anyhow::Error {
+    anyhow!("configuration package {}", outcome_text(outcome, stop))
+}
+
 /// What a run's task row keeps with its record.
 fn saved_annotations(record: &ApplicationRecord, document_id: &str) -> serde_json::Value {
     json!({
@@ -165,11 +192,9 @@ impl ProgressStore for TaskRowStore<'_> {
             Outcome::Refused | Outcome::Failed | Outcome::Unknown => TasksExecutionStatus::FAILED,
         };
         let mut logs = self.logs.lock().await;
-        let updated =
-            serde_json::to_value(crate::services::serialize_tasks_logs::append_general_log(
-                &logs,
-                &format!("{:?}", record.outcome),
-            ))?;
+        let updated = serde_json::to_value(
+            crate::services::serialize_tasks_logs::append_general_log(&logs, &outcome_log(record)),
+        )?;
         update_with_annotations(
             &self.task.tenant_id,
             &self.task.id,
@@ -800,6 +825,9 @@ fn incomplete_projects(record: &ApplicationRecord) -> Option<&'static str> {
     }
     Some(match projects.status {
         ProjectsStatus::Failed { .. } => "failed and was rolled back",
+        ProjectsStatus::Unknown { .. } if !projects.write_unconfirmed() => {
+            "not previewed: nothing was written to Projects"
+        }
         ProjectsStatus::Unknown { .. } => "of unknown outcome",
         ProjectsStatus::Blocked { .. } | ProjectsStatus::NeedsTimezone { .. } => "refused",
         _ => "pending",
@@ -1148,7 +1176,7 @@ fn require_unwrapped_package(bytes: &[u8]) -> anyhow::Result<()> {
 async fn execute(
     body: &ApplyConfigurationPackageBody,
     task_execution: &TasksExecution,
-) -> anyhow::Result<Outcome> {
+) -> anyhow::Result<(Outcome, Option<ProjectsStop>)> {
     // The application's claim first: one package application per tenant at a
     // time, whatever the package. Held by an open transaction on a connection
     // of its own, so it ends with the run, or with the worker if that dies;
@@ -1190,7 +1218,8 @@ async fn execute(
     // Leave a finished task's successful receipt or replay explanation intact.
     // Failed and unfinished applications still use the existing exact retry path.
     if let Some(outcome) = finished_delivery(&task_execution) {
-        return Ok(outcome);
+        // The original delivery's outcome: no Projects step ran here.
+        return Ok((outcome, None));
     }
     let mut annotations = task_execution
         .annotations
@@ -1422,7 +1451,8 @@ async fn execute(
         )
         .await?
         {
-            Some(Completed::Historical(outcome)) => return Ok(outcome),
+            // A report of an earlier application: no Projects step ran here.
+            Some(Completed::Historical(outcome)) => return Ok((outcome, None)),
             Some(Completed::Resume { task, record }) => resume = Some((task, record)),
             None => {
                 // Not a finished receipt. If the event was committed by
@@ -1632,7 +1662,7 @@ async fn execute(
     };
     drop(store);
     claim.rollback().await?;
-    record.map(|record| record.outcome)
+    record.map(|record| (record.outcome, projects_stop(&record)))
 }
 
 #[instrument(err, skip(body))]
@@ -1645,9 +1675,9 @@ pub async fn apply_configuration_package(
     task_execution: TasksExecution,
 ) -> Result<()> {
     match execute(&body, &task_execution).await {
-        Ok(outcome) => match outcome {
+        Ok((outcome, stop)) => match outcome {
             Outcome::Previewed | Outcome::Applied => Ok(()),
-            outcome => Err(anyhow!("configuration package {outcome:?}").into()),
+            outcome => Err(terminal_error(outcome, stop).into()),
         },
         Err(error) => {
             let mut db: DbClient = get_hasura_pool()
@@ -1672,6 +1702,7 @@ mod tests {
     use super::*;
     use crate::postgres::trustee::{get_all_trustees, insert_trustee};
     use crate::services::import::configuration_package_apply::{ApplyMode, Outcome};
+    use crate::services::import::configuration_package_projects::ProjectsStep;
     use sequent_core::election_config::package_contract::Coverage;
     use std::collections::BTreeMap;
 
@@ -1774,6 +1805,94 @@ mod tests {
             projects: None,
             resumed_from: None,
         }
+    }
+
+    #[test]
+    fn the_task_log_names_a_projects_stop_without_its_cause() {
+        let mut stopped = record(Outcome::Unknown);
+        // A write begun (its marker saved first) whose result is unknown.
+        let mut projects = ProjectsRecord::new(
+            ProjectsChoice::Import,
+            ProjectsHistory {
+                in_flight: true,
+                ..ProjectsHistory::default()
+            },
+        );
+        projects.status = ProjectsStatus::Unknown {
+            error: "db-host:5432 refused".into(),
+            step: Some(ProjectsStep::Write),
+        };
+        stopped.projects = Some(projects);
+        let line = outcome_log(&stopped);
+        assert!(line.starts_with("Unknown · "), "{line}");
+        assert!(line.contains("not-confirmed"), "{line}");
+        assert!(line.contains("not known"), "{line}");
+        assert!(!line.contains("db-host"), "{line}");
+        // The task wrapper's error carries the same fixed reason.
+        assert_eq!(
+            terminal_error(Outcome::Unknown, projects_stop(&stopped)).to_string(),
+            format!("configuration package {line}"),
+        );
+        // No Projects stop: the outcome alone, as before.
+        assert_eq!(outcome_log(&record(Outcome::Failed)), "Failed");
+        assert_eq!(
+            terminal_error(Outcome::Failed, None).to_string(),
+            "configuration package Failed"
+        );
+    }
+
+    /// A read-only Projects preview that stopped on an internal error, in a
+    /// Preview or in an Apply's preflight: nothing was written, so the log
+    /// never says the import may have been saved.
+    #[test]
+    fn an_unknown_projects_preview_is_logged_as_not_previewed_not_as_maybe_saved() {
+        let preview_unknown = |mode: ApplyMode, step: Option<ProjectsStep>| {
+            let mut stopped = record(Outcome::Unknown);
+            stopped.mode = mode;
+            let mut projects =
+                ProjectsRecord::new(ProjectsChoice::Import, ProjectsHistory::default());
+            projects.status = ProjectsStatus::Unknown {
+                error: "db-host:5432 refused".into(),
+                step,
+            };
+            stopped.projects = Some(projects);
+            stopped
+        };
+        // Recorded at the preview step, or (a record from before the step
+        // was recorded) with no write marker: the mode does not decide.
+        for mode in [ApplyMode::Preview, ApplyMode::Apply] {
+            for step in [Some(ProjectsStep::Preview), None] {
+                let stopped = preview_unknown(mode, step);
+                assert_eq!(projects_stop(&stopped), Some(ProjectsStop::NotPreviewed));
+                let line = outcome_log(&stopped);
+                assert!(line.contains("not-previewed"), "{line}");
+                assert!(line.contains("wrote nothing"), "{line}");
+                assert!(!line.contains("not-confirmed"), "{line}");
+                assert!(!line.contains("saved"), "{line}");
+                assert!(!line.contains("db-host"), "{line}");
+                assert_eq!(
+                    terminal_error(Outcome::Unknown, projects_stop(&stopped)).to_string(),
+                    format!("configuration package {line}"),
+                );
+                // It submitted nothing: an earlier receipt stays the receipt.
+                assert!(stopped.submitted_nothing(), "{mode:?} {step:?}");
+            }
+        }
+        // A record from before the step was recorded, with its write marker
+        // still set: a write may have happened, so it is not confirmed.
+        let mut legacy_write = preview_unknown(ApplyMode::Apply, None);
+        legacy_write.projects.as_mut().unwrap().history.in_flight = true;
+        assert_eq!(
+            projects_stop(&legacy_write),
+            Some(ProjectsStop::NotConfirmed)
+        );
+        assert!(!legacy_write.submitted_nothing());
+        // An unknown write is never taken for a preview, marker or not.
+        let mut write = preview_unknown(ApplyMode::Apply, Some(ProjectsStep::Write));
+        assert_eq!(projects_stop(&write), Some(ProjectsStop::NotConfirmed));
+        assert!(!write.submitted_nothing());
+        write.projects.as_mut().unwrap().history.in_flight = true;
+        assert_eq!(projects_stop(&write), Some(ProjectsStop::NotConfirmed));
     }
 
     #[test]
@@ -2566,6 +2685,7 @@ mod tests {
                 plugin_enabled: enabled,
                 plugin_version: version,
                 identical: false,
+                timezone_source: None,
             },
         }
     }
@@ -2730,8 +2850,17 @@ mod tests {
             (
                 ProjectsStatus::Unknown {
                     error: "lost".into(),
+                    step: Some(ProjectsStep::Write),
                 },
                 "unknown",
+            ),
+            // A preview that stopped wrote nothing: never "unknown outcome".
+            (
+                ProjectsStatus::Unknown {
+                    error: "lost".into(),
+                    step: Some(ProjectsStep::Preview),
+                },
+                "nothing was written",
             ),
             (ProjectsStatus::Pending, "pending"),
             (ProjectsStatus::Blocked { errors: vec![] }, "refused"),

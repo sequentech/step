@@ -395,10 +395,7 @@ export const TransmissionCompletionActions: React.FC<IReportCompletionActionsPro
         auth.isAuthorized(true, tenantId, IPermissions.MIRU_SEND)
     // The package this request signed: when every destination receives it
     // by hand there is nothing to send, only a file to download.
-    const {requests: held} = useHeldReportRequests(
-        data.request.election_event_id,
-        executedTransmit
-    )
+    const {requests: held} = useHeldReportRequests(data.request.election_event_id, executedTransmit)
     const signedPackage = held.find(
         (row) => row.transmission_package?.signing_request?.id === data.request.id
     )?.transmission_package

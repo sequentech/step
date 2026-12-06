@@ -37,7 +37,8 @@ export const EditElectionEventUsers: React.FC<EditElectionEventUsersProps> = ({
 
     // The server lists a Post-limited user's voters per election only (meta#15728):
     // the event-level list has no election alias, so it would be refused.
-    const eventLevelForLabelled = !authorizedElectionAlias && authContext.permissionLabels.length > 0
+    const eventLevelForLabelled =
+        !authorizedElectionAlias && authContext.permissionLabels.length > 0
 
     if (!showUsers || eventLevelForLabelled) {
         return null

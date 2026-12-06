@@ -101,9 +101,7 @@ export const LockdownNowButton: React.FC<{
                     <DialogContentText>{t(`${prefix}.${action}Confirm`)}</DialogContentText>
                 </DialogContent>
                 <DialogActions>
-                    <Button onClick={() => setConfirming(false)}>
-                        {t("common.label.cancel")}
-                    </Button>
+                    <Button onClick={() => setConfirming(false)}>{t("common.label.cancel")}</Button>
                     <Button onClick={confirm} variant="contained">
                         {t(`${prefix}.${action}Ok`)}
                     </Button>

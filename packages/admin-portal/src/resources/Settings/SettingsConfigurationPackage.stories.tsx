@@ -23,7 +23,11 @@ interface Scenario {
     unavailable: boolean
     managedRoster: boolean
     replaceMessagingAccount: boolean
+    /** Whether the previewed run imports the package's schedule into Projects. */
+    projects: boolean
 }
+/** The tasks a previewed Projects import would write. */
+const PROJECT_COUNTS = {create: 35, update: 0, unchanged: 0, delete: 0, kept: 0}
 const DOCUMENT_ID = storyId(41, 1)
 const TASK_ID = storyId(41, 2)
 let graphql: ReturnType<typeof graphqlBoundary>
@@ -39,6 +43,7 @@ const meta = {
         unavailable: false,
         managedRoster: false,
         replaceMessagingAccount: false,
+        projects: false,
     },
     beforeEach: async ({args}) => {
         sessionStorage.clear()
@@ -86,6 +91,28 @@ const meta = {
                             },
                         ],
                     },
+                },
+            })
+        }
+        if (!args.blocked && args.projects) {
+            Object.assign(annotations.application, {
+                projects: {
+                    choice: "import",
+                    status: {
+                        state: "previewed",
+                        preview: {
+                            projectId: storyId(41, 4),
+                            projectExists: false,
+                            name: "Overseas voting",
+                            timezone: "Asia/Manila",
+                            timezoneSource: "signed-event-primary",
+                            source: {},
+                            counts: PROJECT_COUNTS,
+                            pluginEnabled: true,
+                            identical: false,
+                        },
+                    },
+                    history: {applied: false},
                 },
             })
         }
@@ -242,6 +269,27 @@ export const PreviewAndConfirm: Story = {
                 .filter(({name}) => name === "ApplyConfigurationPackage")
                 .map(({variables}) => variables.mode)
         ).toEqual(["preview"])
+        expect(graphql.unexpected).toEqual([])
+    },
+}
+
+export const ProjectsRow: Story = {
+    args: {projects: true},
+    parameters: {widgets: ["ProjectsSectionRow"]},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await preview(canvasElement)
+        const row = () => canvas.getByTestId("package-section-row-projects")
+        // After the package sections: the import would write tasks.
+        await waitFor(() =>
+            expect(row().querySelector("[data-badge]")).toHaveAttribute("data-badge", "willChange")
+        )
+        await expect(row()).toHaveTextContent(i18n.t("configurationPackage.projects.title"))
+        await expect(canvas.getByTestId("package-section-row-projects-summary")).toHaveTextContent(
+            i18n.t("configurationPackage.projects.counts", PROJECT_COUNTS)
+        )
+        await userEvent.click(row())
+        await expect(await canvas.findByTestId("package-section-panel-projects")).toBeVisible()
         expect(graphql.unexpected).toEqual([])
     },
 }

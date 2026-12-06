@@ -20,7 +20,7 @@
 //! wizard's review shows.
 
 use super::configuration_package_projects::{
-    ProjectsChoice, ProjectsRecord, ProjectsRequest, ProjectsStatus,
+    ProjectsChoice, ProjectsRecord, ProjectsRequest, ProjectsStatus, ProjectsStep,
 };
 pub use super::configuration_package_selection::Selection;
 use anyhow::{anyhow, Result};
@@ -539,12 +539,10 @@ impl ApplicationRecord {
             )
         }) && !(self.mode == ApplyMode::Apply
             && self.projects.as_ref().is_some_and(|projects| {
-                matches!(
-                    projects.status,
-                    ProjectsStatus::Applied { .. }
-                        | ProjectsStatus::Failed { .. }
-                        | ProjectsStatus::Unknown { .. }
-                ) || (self.outcome == Outcome::Running && projects.history.in_flight)
+                // A preview (an Apply's preflight) that stopped wrote
+                // nothing: only a write counts, finished or not.
+                projects.write_attempted()
+                    || (self.outcome == Outcome::Running && projects.history.in_flight)
             }))
     }
 
@@ -615,13 +613,20 @@ async fn preview_projects_into(
             Some(refuses)
         }
         Err(error) => {
+            tracing::error!("Projects preview stopped: {error:#}");
             projects.status = ProjectsStatus::Unknown {
-                error: format!("{error:#}"),
+                error: PROJECTS_PREVIEW_UNKNOWN.into(),
+                step: Some(ProjectsStep::Preview),
             };
             None
         }
     }
 }
+
+/// What the record says when the Projects step stops on an internal error:
+/// which step, what is known, and what to do. The cause is logged instead.
+const PROJECTS_APPLY_UNKNOWN: &str = "The Projects import stopped on an internal error; whether it was saved is not known. Sections already applied stay applied. Preview and apply the same package again with Import Projects: only Projects runs again";
+const PROJECTS_PREVIEW_UNKNOWN: &str = "Projects could not be previewed because of an internal error; nothing was changed. Preview again, or clear Import Projects to continue without it";
 
 /// Runs the Projects step of an Apply whose sections converged, records it,
 /// and returns the outcome it stops the run with, if any.
@@ -663,9 +668,14 @@ async fn apply_projects_into(
     let carries_event = plan.payloads.contains_key(&Section::ElectionEvent);
     let status = match target.apply_projects(carries_event).await {
         Ok(status) => status,
-        Err(error) => ProjectsStatus::Unknown {
-            error: format!("{error:#}"),
-        },
+        Err(error) => {
+            // The cause may name internals: logged, never recorded.
+            tracing::error!("Projects import stopped: {error:#}");
+            ProjectsStatus::Unknown {
+                error: PROJECTS_APPLY_UNKNOWN.into(),
+                step: Some(ProjectsStep::Write),
+            }
+        }
     };
     let stop_with = match &status {
         status if status.settled() => None,

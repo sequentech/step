@@ -1044,6 +1044,12 @@ impl PlatformTarget {
 }
 
 const PROJECTS_RIGHTS: &str = "Importing Projects needs a current Admin Portal administrator with tenant-write and projects-manage on this tenant. Ask for them, or clear Import Projects";
+/// A Projects write that failed inside its own transaction, which was rolled
+/// back: Projects is as it was. The cause is logged, not recorded.
+const PROJECTS_FAILED: &str = "The Projects import failed on an internal error and was rolled back: Projects is as it was. Sections already applied stay applied. Preview and apply the same package again with Import Projects to retry only Projects";
+/// The Projects commit returned an error, which is not classified: it may or
+/// may not have landed, so the record states only that uncertainty.
+pub(crate) const PROJECTS_COMMIT_UNKNOWN: &str = "Saving the Projects import did not confirm; whether it was saved is not known. Sections already applied stay applied. Preview and apply the same package again with Import Projects: it finds out and imports only what is missing";
 
 /// The head of one revision chain an applied package's events were recorded
 /// on: the event this application derives for the chain, and the newest
@@ -1234,18 +1240,21 @@ impl PlatformTarget {
         apply: bool,
     ) -> Result<super::configuration_package_projects::ProjectsStatus> {
         use super::configuration_package_projects::{
-            apply_in, availability, preview_in, registry, Availability, ProjectsChoice,
-            ProjectsStatus,
+            apply_in, preview_in, registry, settings_availability, with_timezone_source,
+            Availability, ProjectsChoice, ProjectsStatus, ProjectsStep,
         };
         let context = &self.context;
         if context.projects != ProjectsChoice::Import {
             return Ok(ProjectsStatus::NotSelected);
         }
-        let input = match availability(
+        // Preview and Apply resolve the same input (and the same zone) from
+        // the same verified package and the same recorded choice.
+        let (availability, timezone_source) = settings_availability(
             context.verified.as_deref(),
             carries_event,
             context.projects_timezone.as_deref(),
-        ) {
+        );
+        let input = match availability {
             Availability::Absent(reason) => return Ok(ProjectsStatus::NoSchedule { reason }),
             Availability::Invalid(reason) => {
                 return Ok(ProjectsStatus::Blocked {
@@ -1308,9 +1317,9 @@ impl PlatformTarget {
             .await?;
         }
         if !apply {
-            let (status, _) = preview_in(&transaction, &registry, &identity, input).await?;
+            let (status, _) = preview_in(&transaction, &registry, &identity, input.clone()).await?;
             transaction.rollback().await?;
-            return Ok(status);
+            return Ok(with_timezone_source(status, timezone_source));
         }
         // Every opt-in Apply is bound to its operator's confirmed Preview.
         let Some(confirmed) = context.projects_confirmed.as_ref() else {
@@ -1361,16 +1370,19 @@ impl PlatformTarget {
                 errors: vec![PROJECTS_RIGHTS.into()],
             });
         }
-        let status = match apply_in(&transaction, &registry, &identity, input, confirmed).await {
-            Ok(status) => status,
-            Err(error) => {
-                // Nothing committed: the transaction is rolled back.
-                transaction.rollback().await.ok();
-                return Ok(ProjectsStatus::Failed {
-                    error: format!("{error:#}"),
-                });
-            }
-        };
+        let status =
+            match apply_in(&transaction, &registry, &identity, input.clone(), confirmed).await {
+                Ok(status) => with_timezone_source(status, timezone_source),
+                Err(error) => {
+                    // Nothing committed: the transaction is rolled back. The
+                    // cause may name internals: logged, never recorded.
+                    transaction.rollback().await.ok();
+                    tracing::error!("Projects import failed: {error:#}");
+                    return Ok(ProjectsStatus::Failed {
+                        error: PROJECTS_FAILED.into(),
+                    });
+                }
+            };
         if !matches!(status, ProjectsStatus::Applied { .. }) {
             transaction.rollback().await?;
             return Ok(status);
@@ -1380,11 +1392,15 @@ impl PlatformTarget {
                 crate::tasks::audit_log_outbox::kick_audit_log_outbox();
                 Ok(status)
             }
-            // The commit's reply was lost: it may or may not have landed. The
+            // The commit returned an error: it may or may not have landed. The
             // next run's preview finds out (the same package is `identical`).
-            Err(error) => Ok(ProjectsStatus::Unknown {
-                error: format!("committing the Projects import: {error}"),
-            }),
+            Err(error) => {
+                tracing::error!("committing the Projects import: {error}");
+                Ok(ProjectsStatus::Unknown {
+                    error: PROJECTS_COMMIT_UNKNOWN.into(),
+                    step: Some(ProjectsStep::Write),
+                })
+            }
         }
     }
 }

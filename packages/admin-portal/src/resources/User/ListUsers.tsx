@@ -1110,9 +1110,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
         tenant_id: tenantId,
         election_event_id: electionEventId,
         election_id: electionId,
-        ...(authorizedElectionAlias
-            ? {authorized_to_election_alias: authorizedElectionAlias}
-            : {}),
+        ...(authorizedElectionAlias ? {authorized_to_election_alias: authorizedElectionAlias} : {}),
     }
 
     useEffect(() => {

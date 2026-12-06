@@ -116,6 +116,79 @@ pub struct ProjectsPreview {
     /// writes nothing, so planners' edits stay as they are, and the plugin
     /// is left in whatever state the tenant chose for it.
     pub identical: bool,
+    /// Where `timezone` came from, so a surprising zone can be traced.
+    /// Absent in records written before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone_source: Option<TimezoneSource>,
+}
+
+/// Where a Projects import's project timezone comes from. Never the
+/// browser's zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TimezoneSource {
+    /// The project exists: it keeps its established zone.
+    ExistingProject,
+    /// Every signed scheduled event names this one zone.
+    Schedule,
+    /// The operator chose it explicitly in the Preview.
+    Operator,
+    /// The signed election event's primary timezone.
+    SignedEventPrimary,
+    /// A Settings application of a signed package that carries no timezone
+    /// at all (no scheduled event names one and the event names no primary):
+    /// the platform's default, [`SETTINGS_DEFAULT_TIMEZONE`].
+    SettingsDefault,
+}
+
+/// A new project's zone when a signed package applied in Settings carries
+/// no timezone information at all.
+pub const SETTINGS_DEFAULT_TIMEZONE: &str = "Asia/Manila";
+
+/// How a new project's zone is decided when the signed data names none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimezonePolicy {
+    /// The manual (Harvest) schedule import: the operator's explicit choice,
+    /// else the signed event's primary zone, else the plugin asks for one.
+    OperatorDecides,
+    /// A signed package applied in Settings: a valid signed zone binds (an
+    /// operator's different choice is refused, never preferred); invalid or
+    /// conflicting signed zones are never replaced by a default; with no
+    /// signed zone information at all, [`SETTINGS_DEFAULT_TIMEZONE`].
+    SettingsSignedPackage,
+}
+
+/// Records where a previewed project's zone came from: `source` (from
+/// [`classify_plan_with`]) for a new project, its own for an existing one.
+pub fn with_timezone_source(status: ProjectsStatus, source: TimezoneSource) -> ProjectsStatus {
+    let traced = |mut preview: ProjectsPreview| {
+        preview.timezone_source = Some(if preview.project_exists {
+            TimezoneSource::ExistingProject
+        } else {
+            source
+        });
+        preview
+    };
+    match status {
+        ProjectsStatus::Previewed { preview } => ProjectsStatus::Previewed {
+            preview: traced(preview),
+        },
+        ProjectsStatus::Unchanged { preview } => ProjectsStatus::Unchanged {
+            preview: traced(preview),
+        },
+        other => other,
+    }
+}
+
+/// A plain reason when an import's zone is not a known IANA zone (the plugin
+/// only says to choose one), naming the zone so the signed data can be fixed.
+pub fn unknown_zone_problem(input: &Value) -> Option<String> {
+    let zone = input.get("timezone").and_then(Value::as_str)?;
+    crate::services::time_zones::parse_zone(zone).is_err().then(|| {
+        format!(
+            "The project timezone {zone} is not a known IANA timezone. Correct the signed election event's primary timezone, or choose one"
+        )
+    })
 }
 
 impl ProjectsPreview {
@@ -184,9 +257,11 @@ pub enum ProjectsStatus {
     /// malformed, a timezone to choose, missing rights). Before any section
     /// is applied this refuses the application.
     Blocked { errors: Vec<String> },
-    /// Chosen, and the schedule names no single timezone for a new project:
-    /// the operator must choose one in the Preview (it is then bound to the
-    /// Apply). Nothing is guessed. Refuses like `Blocked`.
+    /// Chosen, and the signed zones for a new project conflict (the
+    /// scheduled events disagree and the event names no primary): the
+    /// operator must choose one in the Preview (it is then bound to the
+    /// Apply). A package naming no zone at all gets the Settings default
+    /// instead. Refuses like `Blocked`.
     NeedsTimezone { errors: Vec<String> },
     /// Preview: what applying would do. Nothing was changed.
     Previewed { preview: ProjectsPreview },
@@ -199,11 +274,98 @@ pub enum ProjectsStatus {
     Applied { result: ProjectsApplied },
     /// The import failed and was rolled back: Projects is as it was.
     Failed { error: String },
-    /// Whether the import committed is not known; the next run settles it.
-    Unknown { error: String },
+    /// The step stopped on an internal error and what it did is not known.
+    /// At `Write`, whether the import committed is not known (the next run
+    /// settles it); at `Preview`, nothing was written by this run.
+    Unknown {
+        error: String,
+        /// Absent in records written by earlier releases: the record's
+        /// in-flight marker tells then (see [`ProjectsRecord::stop`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<ProjectsStep>,
+    },
 }
 
+/// The Projects step a run stopped in with an unknown result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectsStep {
+    /// The read-only preview (a Preview, or an Apply's preflight): nothing
+    /// was written to Projects by this run.
+    Preview,
+    /// The write (an Apply's import, begun after its in-flight marker was
+    /// saved): it may or may not have committed.
+    Write,
+}
+
+/// Why a run's Projects step stopped it: a typed reason with fixed wording,
+/// safe for the task's own log and error detail (never the recorded cause,
+/// an internal error or package data).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectsStop {
+    /// The package or its schedule cannot be planned as it is.
+    Blocked,
+    /// A new project needs the operator's explicit timezone.
+    NeedsTimezone,
+    /// The import failed and was rolled back.
+    Failed,
+    /// Whether the import was saved is not known.
+    NotConfirmed,
+    /// The read-only preview stopped: this run wrote nothing to Projects.
+    NotPreviewed,
+}
+
+impl ProjectsStop {
+    /// A stable code for logs.
+    pub fn code(self) -> &'static str {
+        match self {
+            ProjectsStop::Blocked => "blocked",
+            ProjectsStop::NeedsTimezone => "needs-timezone",
+            ProjectsStop::Failed => "failed",
+            ProjectsStop::NotConfirmed => "not-confirmed",
+            ProjectsStop::NotPreviewed => "not-previewed",
+        }
+    }
+
+    /// What is known, in fixed words; the run's record has the details.
+    pub fn detail(self) -> &'static str {
+        match self {
+            ProjectsStop::Blocked => STOP_BLOCKED,
+            ProjectsStop::NeedsTimezone => STOP_NEEDS_TIMEZONE,
+            ProjectsStop::Failed => STOP_FAILED,
+            ProjectsStop::NotConfirmed => STOP_NOT_CONFIRMED,
+            ProjectsStop::NotPreviewed => STOP_NOT_PREVIEWED,
+        }
+    }
+}
+
+const STOP_BLOCKED: &str =
+    "Projects could not be planned from this package; see the run's Projects result";
+const STOP_NEEDS_TIMEZONE: &str =
+    "Projects needs a timezone chosen for the new project; preview again with one";
+const STOP_FAILED: &str = "Projects import failed and was rolled back: Projects is as it was. Sections already applied stay applied";
+const STOP_NOT_CONFIRMED: &str = "Projects import was not confirmed: whether it was saved is not known. Sections already applied stay applied";
+const STOP_NOT_PREVIEWED: &str = "Projects could not be previewed: this run wrote nothing to Projects. Anything applied earlier stays as it was";
+
 impl ProjectsStatus {
+    /// The typed reason this status stops a run with, if it does. An
+    /// unknown result without its recorded step is taken as a write (never
+    /// claimed to have written nothing); [`ProjectsRecord::stop`] also reads
+    /// the record's in-flight marker.
+    pub fn stop(&self) -> Option<ProjectsStop> {
+        match self {
+            ProjectsStatus::Blocked { .. } => Some(ProjectsStop::Blocked),
+            ProjectsStatus::NeedsTimezone { .. } => Some(ProjectsStop::NeedsTimezone),
+            ProjectsStatus::Failed { .. } => Some(ProjectsStop::Failed),
+            ProjectsStatus::Unknown {
+                step: Some(ProjectsStep::Preview),
+                ..
+            } => Some(ProjectsStop::NotPreviewed),
+            ProjectsStatus::Unknown { .. } => Some(ProjectsStop::NotConfirmed),
+            _ => None,
+        }
+    }
+
     /// Settled for a run that chose to import: nothing remains to do.
     pub fn settled(&self) -> bool {
         matches!(
@@ -282,6 +444,35 @@ impl ProjectsRecord {
         record
     }
 
+    /// The typed reason this record's Projects step stops its run, if it
+    /// does. An unknown result is "not confirmed" only when a write may have
+    /// happened: its recorded step or, for a record from before the step was
+    /// recorded, the in-flight marker (saved before any write begins and
+    /// kept while its result is unknown). A preview that stopped with no
+    /// write marker wrote nothing, whatever the run's mode.
+    pub fn stop(&self) -> Option<ProjectsStop> {
+        match &self.status {
+            ProjectsStatus::Unknown { step: None, .. } if !self.history.in_flight => {
+                Some(ProjectsStop::NotPreviewed)
+            }
+            status => status.stop(),
+        }
+    }
+
+    /// Whether the Projects result is unknown after a write may have begun.
+    pub fn write_unconfirmed(&self) -> bool {
+        self.stop() == Some(ProjectsStop::NotConfirmed)
+    }
+
+    /// Whether this record's Projects write ran: committed, rolled back, or
+    /// of unknown result after it began. A stopped preview is not a write.
+    pub fn write_attempted(&self) -> bool {
+        match self.status {
+            ProjectsStatus::Applied { .. } | ProjectsStatus::Failed { .. } => true,
+            _ => self.write_unconfirmed(),
+        }
+    }
+
     /// Whether a run that chose to import has nothing left to do for
     /// Projects. A run that did not choose it is never pending.
     pub fn pending(&self) -> bool {
@@ -345,47 +536,74 @@ pub fn import_input(schedule: &PackageSchedule, name: &str, timezone: Option<&st
 const NO_EVENT: &str = "The package carries no election event, so it has no schedule to plan";
 const NOTHING_TO_CLEAR: &str = "The package's task list is empty and there are no earlier package tasks in Projects to remove; nothing is turned on and no project is created";
 
-/// Classifies what a delivery offers Projects. `carries_event` is whether
-/// the delivery has an applicable election event (its schedule lives there);
-/// `timezone` is the operator's explicit choice, if any. The workbook task
-/// list is read only from a verified package's signed members.
+/// Classifies what a delivery offers Projects in a Settings application.
+/// `carries_event` is whether the delivery has an applicable election event
+/// (its schedule lives there); `timezone` is the operator's explicit choice,
+/// if any. The workbook task list is read only from a verified package's
+/// signed members.
 pub fn availability(
     verified: Option<&VerifiedPackage>,
     carries_event: bool,
     timezone: Option<&str>,
 ) -> Availability {
+    settings_availability(verified, carries_event, timezone).0
+}
+
+/// [`availability`] with where a new project's zone comes from. Preview and
+/// Apply both call this with the same verified package and the same
+/// recorded choice, so they plan the same input.
+pub fn settings_availability(
+    verified: Option<&VerifiedPackage>,
+    carries_event: bool,
+    timezone: Option<&str>,
+) -> (Availability, TimezoneSource) {
     let Some(verified) = verified else {
-        if !carries_event {
-            return Availability::Absent(NO_EVENT.into());
-        }
-        return Availability::Invalid(
-            "Projects are imported only from a signed configuration package, whose revision and digest the plan is bound to. Apply a signed package, or clear Import Projects".into(),
-        );
+        let availability = if carries_event {
+            Availability::Invalid(
+                "Projects are imported only from a signed configuration package, whose revision and digest the plan is bound to. Apply a signed package, or clear Import Projects".into(),
+            )
+        } else {
+            Availability::Absent(NO_EVENT.into())
+        };
+        return (availability, TimezoneSource::Schedule);
     };
-    classify_plan(
+    classify_plan_with(
         plan_from_verified(verified, carries_event),
         &project_name(verified),
         timezone,
+        TimezonePolicy::SettingsSignedPackage,
     )
 }
 
 /// Classifies a verified package's schedule alone (no task list), as read
-/// from its event.
+/// from its event, as the manual import does.
 pub fn classify(
     schedule: Result<PackageSchedule, PackageScheduleError>,
     name: &str,
     timezone: Option<&str>,
 ) -> Availability {
-    classify_plan(
+    classify_with(schedule, name, timezone, TimezonePolicy::OperatorDecides).0
+}
+
+/// [`classify`] under `policy`, with where a new project's zone comes from.
+pub fn classify_with(
+    schedule: Result<PackageSchedule, PackageScheduleError>,
+    name: &str,
+    timezone: Option<&str>,
+    policy: TimezonePolicy,
+) -> (Availability, TimezoneSource) {
+    classify_plan_with(
         schedule.map(|schedule| PackagePlan {
             external_id: schedule.external_id.clone(),
             revision: schedule.revision,
             manifest_sha256: schedule.manifest_sha256.clone(),
+            primary_timezone: schedule.primary_timezone.clone(),
             schedule: ScheduleMember::Carried(schedule),
             tasks: None,
         }),
         name,
         timezone,
+        policy,
     )
 }
 
@@ -402,11 +620,26 @@ pub fn classify(
 /// plans. Whether an empty list may write anything is decided against the
 /// tenant's Projects in `preview_in`: it never turns Projects on or creates
 /// a blank project.
+///
+/// This is the manual (Harvest) import's classification: a new project's
+/// zone is never defaulted here (see [`TimezonePolicy::OperatorDecides`]).
 pub fn classify_plan(
     plan: Result<PackagePlan, PackageScheduleError>,
     name: &str,
     timezone: Option<&str>,
 ) -> Availability {
+    classify_plan_with(plan, name, timezone, TimezonePolicy::OperatorDecides).0
+}
+
+/// [`classify_plan`] under `policy`, with where a new project's zone comes
+/// from (an existing project keeps its own whatever this says).
+pub fn classify_plan_with(
+    plan: Result<PackagePlan, PackageScheduleError>,
+    name: &str,
+    timezone: Option<&str>,
+    policy: TimezonePolicy,
+) -> (Availability, TimezoneSource) {
+    let unplanned = |availability: Availability| (availability, TimezoneSource::Schedule);
     let predates = |message: &str| {
         format!(
             "{message}: this signed package predates schedules, so there is nothing to plan; no project is created and an existing plan is left as it is"
@@ -415,18 +648,29 @@ pub fn classify_plan(
     let plan = match plan {
         Ok(plan) => plan,
         Err(PackageScheduleError::Absent(message)) => {
-            return Availability::Absent(predates(&message))
+            return unplanned(Availability::Absent(predates(&message)))
         }
-        Err(PackageScheduleError::Refused(message)) => return Availability::Invalid(message),
+        Err(PackageScheduleError::Refused(message)) => {
+            return unplanned(Availability::Invalid(message))
+        }
         Err(PackageScheduleError::Unavailable(error)) => {
-            return Availability::Invalid(format!("{error:#}"))
+            return unplanned(Availability::Invalid(format!("{error:#}")))
         }
     };
-    // Whether the schedule instructs anything, the zone it names, and why
-    // not if it doesn't.
-    let (schedule_plans, named, absence) = match &plan.schedule {
-        ScheduleMember::NoEvent => (false, None, NO_EVENT.to_owned()),
-        ScheduleMember::Absent(message) => (false, None, predates(message)),
+    // The signed event's primary zone, whenever the event is carried (even
+    // without a scheduled-events member).
+    let primary = plan
+        .primary_timezone
+        .clone()
+        .or_else(|| match &plan.schedule {
+            ScheduleMember::Carried(schedule) => schedule.primary_timezone.clone(),
+            _ => None,
+        });
+    // Whether the schedule instructs anything, the zone it names, how many
+    // distinct zones its rows name, and why not if it instructs nothing.
+    let (schedule_plans, named, zones_named, absence) = match &plan.schedule {
+        ScheduleMember::NoEvent => (false, None, 0, NO_EVENT.to_owned()),
+        ScheduleMember::Absent(message) => (false, None, 0, predates(message)),
         ScheduleMember::Carried(schedule) => {
             let elections: HashMap<String, String> = schedule
                 .elections
@@ -434,32 +678,97 @@ pub fn classify_plan(
                 .map(|(id, name)| (id.clone(), name.clone()))
                 .collect();
             match sequent_plugin_projects::schedule::map(&schedule.schedule, &elections) {
-                Err(error) => return Availability::Invalid(error.to_string()),
+                Err(error) => return unplanned(Availability::Invalid(error.to_string())),
                 Ok(mapping) => (
                     !(mapping.tasks.is_empty() && mapping.errors.is_empty()),
                     mapping.timezone,
+                    mapping.zones_named,
                     "The package's schedule has no scheduled events to plan; no project is created and an existing plan is left as it is".to_owned(),
                 ),
             }
         }
     };
     if !schedule_plans && plan.tasks.is_none() {
-        return Availability::Absent(absence);
+        return unplanned(Availability::Absent(absence));
     }
     // A verified schedule that names one zone decides it; an operator's
     // different choice would move its dates, so it is refused rather than
-    // silently preferred or ignored. Without one, only the operator's
-    // explicit choice (or an existing project's own zone) is used.
-    let timezone = match (named.as_deref(), timezone) {
-        (Some(named), Some(chosen)) if schedule_plans && named != chosen => {
-            return Availability::Invalid(format!(
+    // silently preferred or ignored. An existing project keeps its own zone
+    // whatever is sent (the plugin ignores this then). Signed instants are
+    // never reinterpreted: the zone only labels a new project.
+    if let (Some(named), true) = (named.as_deref(), schedule_plans) {
+        return match timezone {
+            Some(chosen) if chosen != named => unplanned(Availability::Invalid(format!(
                 "The signed schedule names the timezone {named}; clear the chosen timezone {chosen}"
-            ))
+            ))),
+            _ => (
+                Availability::Ready(plan_input(&plan, schedule_plans, name, None)),
+                TimezoneSource::Schedule,
+            ),
+        };
+    }
+    let decided = match policy {
+        TimezonePolicy::OperatorDecides => operator_decides(timezone, primary.as_deref()),
+        TimezonePolicy::SettingsSignedPackage => {
+            // Only scheduled rows that plan count: an empty schedule names
+            // nothing for this import.
+            let rows_name_zones = schedule_plans && zones_named > 0;
+            signed_package_zone(timezone, primary.as_deref(), rows_name_zones)
         }
-        (Some(_), _) if schedule_plans => None,
-        (_, chosen) => chosen,
     };
-    Availability::Ready(plan_input(&plan, schedule_plans, name, timezone))
+    match decided {
+        Ok((zone, source)) => (
+            Availability::Ready(plan_input(&plan, schedule_plans, name, zone)),
+            source,
+        ),
+        Err(problem) => unplanned(Availability::Invalid(problem)),
+    }
+}
+
+/// The manual import: the operator's explicit choice, else the signed
+/// event's primary zone; with neither nothing is guessed and the plugin
+/// asks for one.
+fn operator_decides<'a>(
+    chosen: Option<&'a str>,
+    primary: Option<&'a str>,
+) -> Result<(Option<&'a str>, TimezoneSource), String> {
+    Ok(match (chosen, primary) {
+        (Some(chosen), _) => (Some(chosen), TimezoneSource::Operator),
+        (None, Some(primary)) => (Some(primary), TimezoneSource::SignedEventPrimary),
+        (None, None) => (None, TimezoneSource::Schedule),
+    })
+}
+
+/// A Settings application of a signed package, where the schedule names no
+/// single zone for this import:
+/// - a valid signed primary zone binds; a different choice is refused;
+/// - an invalid signed primary is never replaced by a default: only an
+///   explicit choice corrects it, else the plugin refuses it by name;
+/// - rows that name zones without agreeing are a conflict, not an absence:
+///   the operator's explicit choice, else the plugin asks for one;
+/// - with no signed zone at all, the explicit choice, else
+///   [`SETTINGS_DEFAULT_TIMEZONE`].
+fn signed_package_zone<'a>(
+    chosen: Option<&'a str>,
+    primary: Option<&'a str>,
+    rows_name_zones: bool,
+) -> Result<(Option<&'a str>, TimezoneSource), String> {
+    let valid = |zone: &str| crate::services::time_zones::parse_zone(zone).is_ok();
+    match (primary, chosen) {
+        (Some(primary), Some(chosen)) if valid(primary) && chosen != primary => Err(format!(
+            "The signed election event's primary timezone is {primary}; clear the chosen timezone {chosen}"
+        )),
+        (Some(primary), _) if valid(primary) => {
+            Ok((Some(primary), TimezoneSource::SignedEventPrimary))
+        }
+        (_, Some(chosen)) => Ok((Some(chosen), TimezoneSource::Operator)),
+        (Some(invalid), None) => Ok((Some(invalid), TimezoneSource::SignedEventPrimary)),
+        (None, None) if rows_name_zones => Ok((None, TimezoneSource::Schedule)),
+        (None, None) => Ok((
+            Some(SETTINGS_DEFAULT_TIMEZONE),
+            TimezoneSource::SettingsDefault,
+        )),
+    }
 }
 
 /// Whether an import only clears: no schedule instruction and an explicit
@@ -567,6 +876,48 @@ struct PluginRowError {
     message: String,
 }
 
+/// Why a new project's timezone must be chosen, whatever the cause (the
+/// signed zones conflict, only some scheduled events name one, or none is
+/// named): the same decision for the operator, never a claimed absence.
+pub const NO_CONSISTENT_TIMEZONE: &str = "One consistent, valid timezone for the new project could not be determined from the signed schedule and the signed election event. Choose one and preview again";
+
+/// The status of a plugin preview that cannot be imported as it is: a new
+/// project without a settled zone needs the operator's explicit timezone
+/// (nothing is guessed); anything else is blocked.
+fn unplannable(
+    project_exists: bool,
+    timezone_settled: bool,
+    problems: Vec<PluginRowError>,
+    unknown_zone: Option<String>,
+) -> ProjectsStatus {
+    let needs_timezone = !project_exists && !timezone_settled;
+    let errors = problems
+        .into_iter()
+        .map(|problem| {
+            if problem.line > 0 {
+                format!("line {}: {}", problem.line, problem.message)
+            } else {
+                problem.message
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut errors = if errors.is_empty() {
+        vec!["The schedule can't be imported into Projects".into()]
+    } else {
+        errors
+    };
+    // Only a new project takes the zone: name the one that was refused.
+    if let (false, Some(problem)) = (project_exists, unknown_zone) {
+        errors.insert(0, problem);
+    }
+    if needs_timezone {
+        errors.push(NO_CONSISTENT_TIMEZONE.into());
+        ProjectsStatus::NeedsTimezone { errors }
+    } else {
+        ProjectsStatus::Blocked { errors }
+    }
+}
+
 fn blocked(message: impl Into<String>) -> ProjectsStatus {
     ProjectsStatus::Blocked {
         errors: vec![message.into()],
@@ -604,6 +955,7 @@ pub async fn preview_in(
         return refusal(PluginError::Incompatible).map(|status| (status, false));
     }
     let clear_only = clears_only(&input);
+    let unknown_zone = unknown_zone_problem(&input);
     // Read before this transaction (rolled back for a Preview) turns it on.
     let snapshot = plugin_snapshot(tx, identity.tenant_id).await?;
     let enabled_now = match registry
@@ -646,33 +998,13 @@ pub async fn preview_in(
         }
     }
     if !preview.valid && !identical {
-        // A new project whose schedule names no single zone: the operator
-        // decides in the Preview, nothing is guessed.
-        let needs_timezone = !preview.project_exists && preview.timezone.is_none();
-        let errors = preview
-            .errors
-            .into_iter()
-            .map(|problem| {
-                if problem.line > 0 {
-                    format!("line {}: {}", problem.line, problem.message)
-                } else {
-                    problem.message
-                }
-            })
-            .collect::<Vec<_>>();
-        let errors = if errors.is_empty() {
-            vec!["The schedule can't be imported into Projects".into()]
-        } else {
-            errors
-        };
-        return Ok((
-            if needs_timezone {
-                ProjectsStatus::NeedsTimezone { errors }
-            } else {
-                ProjectsStatus::Blocked { errors }
-            },
-            enabled_now,
-        ));
+        let status = unplannable(
+            preview.project_exists,
+            preview.timezone.is_some(),
+            preview.errors,
+            unknown_zone,
+        );
+        return Ok((status, enabled_now));
     }
     Ok((
         ProjectsStatus::Previewed {
@@ -687,6 +1019,7 @@ pub async fn preview_in(
                 plugin_enabled: state == PluginState::Enabled,
                 plugin_version: snapshot.version,
                 identical,
+                timezone_source: None,
             },
         },
         enabled_now,

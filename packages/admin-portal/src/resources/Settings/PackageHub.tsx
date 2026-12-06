@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Layout pieces of the configuration package page: the compact status header,
-// the inner rail (Overview, the seven sections in apply order, Signing trust,
-// History), section badges, the run's stages and the tenant receipt.
+// the inner rail (Overview, the sections in apply order and Projects, Signing
+// trust, History), section badges, the package options, the run's stages and
+// the tenant receipt.
 // Presentation only: every action is passed in by the page, which keeps its gates.
 
 import React, {useId, useState} from "react"
@@ -24,14 +25,17 @@ import {
     MenuItem,
     Paper,
     Stack,
+    Tooltip,
     Typography,
 } from "@mui/material"
 import type {ChipProps} from "@mui/material"
+import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined"
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz"
 import {useTranslation} from "react-i18next"
 import {
     NEEDS_EVENT,
     PACKAGE_SECTIONS,
+    safeText,
     type ImportSelection,
     type PackageRequirements,
     type PackageSection,
@@ -39,9 +43,16 @@ import {
     type ProjectsView,
 } from "./configurationPackage"
 import type {PackageImportPhase} from "./PackageImportWorkflow"
-import type {AppliedReceipt, RunStage, SectionBadge, SectionRow} from "./packageOverview"
+import {
+    PROJECTS_ROW,
+    type AppliedReceipt,
+    type RunStage,
+    type SectionBadge,
+    type SectionRow,
+} from "./packageOverview"
 
-export type HubTab = "overview" | PackageSection | "trust" | "history"
+/** The Projects (Gantt) row is a ninth presentation tab, not a package section. */
+export type HubTab = "overview" | PackageSection | typeof PROJECTS_ROW | "trust" | "history"
 
 export const isSectionTab = (tab: HubTab): tab is PackageSection =>
     (PACKAGE_SECTIONS as readonly string[]).includes(tab)
@@ -226,13 +237,15 @@ export const PackageStatusHeader: React.FC<{
     )
 }
 
-/** Overview, the seven sections in apply order, then Signing trust and History. */
+/** Overview, the sections in apply order and Projects, then Signing trust and History. */
 export const PackageRail: React.FC<{
     tab: HubTab
     onTab: (tab: HubTab) => void
     sections: SectionRow[]
+    /** The Projects row's badge; absent leaves the row out (older callers). */
+    projects?: SectionBadge
     trustBlocked: boolean
-}> = ({tab, onTab, sections, trustBlocked}) => {
+}> = ({tab, onTab, sections, projects, trustBlocked}) => {
     const {t} = useTranslation()
     const item = (id: HubTab, label: string, lead: React.ReactNode, trail?: React.ReactNode) => (
         <ListItemButton
@@ -331,6 +344,19 @@ export const PackageRail: React.FC<{
                         </Box>
                     )
                 )}
+                {projects &&
+                    item(
+                        PROJECTS_ROW,
+                        String(t("configurationPackage.projects.title")),
+                        sections.length + 1,
+                        <Box
+                            component="span"
+                            sx={{display: {xs: "none", md: "inline-flex"}}}
+                            title={String(t(`configurationPackage.hub.badge.${projects}`))}
+                        >
+                            <BadgeDot badge={projects} />
+                        </Box>
+                    )}
                 <Divider sx={{my: 0.75, display: {xs: "none", md: "block"}}} />
                 {item(
                     "trust",
@@ -573,71 +599,175 @@ export const RequirementsSummary: React.FC<{
 }
 
 /**
- * The choice to import the package's signed schedule into Projects (the
- * Gantt). It is not a requirement: it decides whether Projects is touched at
- * all. Offered only to an operator who already manages Projects.
+ * An information button immediately to the right of a control's label: its
+ * help shows on hover and on keyboard focus, and a tap or click (Enter or
+ * Space too) toggles it, for touch. It sits outside the label, so using it
+ * never toggles the checkbox.
  */
-export const ProjectsPicker: React.FC<{
-    choice: ProjectsChoice
-    permitted: boolean
-    onToggle: () => void
-    disabled?: boolean
-    testId?: string
-    /** The election event is not selected for import: nothing to plan from. */
-    eventSkipped?: boolean
-}> = ({choice, permitted, onToggle, disabled, testId, eventSkipped}) => {
-    const {t} = useTranslation()
-    const headingId = useId()
+export const InfoTip: React.FC<{label: string; help: string; testId?: string}> = ({
+    label,
+    help,
+    testId,
+}) => {
+    const [open, setOpen] = useState(false)
     return (
-        <Box
-            role="group"
-            aria-labelledby={headingId}
-            data-testid={testId ?? "package-projects-picker"}
-            sx={{display: "grid", mt: 1.5}}
+        <Tooltip
+            title={help}
+            open={open}
+            onOpen={() => setOpen(true)}
+            onClose={() => setOpen(false)}
+            describeChild
+            enterTouchDelay={0}
+            leaveTouchDelay={8000}
+            arrow
         >
-            <Typography id={headingId} variant="subtitle1" component="h4">
-                {t("configurationPackage.projects.title")}
-            </Typography>
-            <FormControlLabel
-                disabled={disabled || !permitted || eventSkipped}
-                control={
-                    <Checkbox
-                        checked={permitted && !eventSkipped && choice === "import"}
-                        onChange={onToggle}
-                        inputProps={{"aria-label": "projects"}}
-                    />
-                }
-                label={String(t("configurationPackage.projects.import"))}
-            />
-            <Typography variant="body2" color="text.secondary">
-                {t(
-                    !permitted
-                        ? "configurationPackage.projects.notPermitted"
-                        : eventSkipped
-                          ? "configurationPackage.importChoice.needsEvent"
-                          : "configurationPackage.projects.help"
-                )}
-            </Typography>
-        </Box>
+            <IconButton
+                size="small"
+                aria-label={label}
+                data-testid={testId}
+                onClick={(event) => {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    setOpen((shown) => !shown)
+                }}
+                sx={{p: 0.5, color: "text.secondary"}}
+            >
+                <InfoOutlinedIcon sx={{fontSize: 18}} />
+            </IconButton>
+        </Tooltip>
     )
 }
 
+/** Short, generic help for each section's row. */
+const SECTION_HELP: Record<PackageSection, string> = {
+    "tenant-configuration": "configurationPackage.sectionHelp.tenant-configuration",
+    "tenant-settings": "configurationPackage.sectionHelp.tenant-settings",
+    "role-permissions": "configurationPackage.sectionHelp.role-permissions",
+    "admin-accounts": "configurationPackage.sectionHelp.admin-accounts",
+    "trustees": "configurationPackage.importChoice.trusteesHelp",
+    "message-templates": "configurationPackage.sectionHelp.message-templates",
+    "messaging-accounts": "configurationPackage.sectionHelp.messaging-accounts",
+    "election-event": "configurationPackage.sectionHelp.election-event",
+}
+
 /**
- * What to import from the package: the actual choice the platform honors.
- * A cleared section is neither previewed nor changed and is reported as
- * skipped. The census follows the election event (the signed event is
- * imported whole), and messaging accounts need the event: both are shown
- * with their prerequisite rather than silently changed.
+ * The package options as one list: one row per section in apply order, the
+ * census right after the election event it comes with, then Projects. Each
+ * row has its import checkbox (what the preview and application actually
+ * import; a cleared section is reported as skipped) and, separately, a
+ * compact Required checkbox (what the package must carry, a strictness
+ * check). Projects is a choice only: an absent schedule is never a blocker.
+ * The census follows the election event (the signed event is imported
+ * whole); messaging accounts and Projects need the event.
  */
-export const ImportPicker: React.FC<{
+export const PackageOptions: React.FC<{
     selection: ImportSelection
-    onToggle: (section: PackageSection) => void
+    onToggleImport: (section: PackageSection) => void
+    requirements: PackageRequirements
+    onToggleRequirement: (section: PackageSection) => void
+    onCensus: (census: PackageRequirements["census"]) => void
+    projects: ProjectsChoice
+    /** The operator already manages Projects; the import never grants it. */
+    projectsPermitted: boolean
+    onToggleProjects: () => void
     disabled?: boolean
     testId?: string
-}> = ({selection, onToggle, disabled, testId}) => {
+}> = ({
+    selection,
+    onToggleImport,
+    requirements,
+    onToggleRequirement,
+    onCensus,
+    projects,
+    projectsPermitted,
+    onToggleProjects,
+    disabled,
+    testId,
+}) => {
     const {t} = useTranslation()
     const headingId = useId()
+    const requiredId = useId()
     const withEvent = selection.includes("election-event")
+    const row = (
+        key: string,
+        importControl: React.ReactNode,
+        help: string,
+        label: string,
+        required: React.ReactNode
+    ) => (
+        <Box
+            key={key}
+            data-testid={`package-option-${key}`}
+            sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+                minHeight: 40,
+                borderBottom: 1,
+                borderColor: "divider",
+            }}
+        >
+            <Box sx={{display: "flex", alignItems: "center", flex: "1 1 auto", minWidth: 0}}>
+                {importControl}
+                <InfoTip
+                    label={String(t("configurationPackage.options.about", {item: label}))}
+                    help={help}
+                    testId={`package-option-help-${key}`}
+                />
+            </Box>
+            <Box sx={{flex: "0 0 96px", display: "flex", justifyContent: "center"}}>{required}</Box>
+        </Box>
+    )
+    const requiredBox = (checked: boolean, name: string, onChange: (checked: boolean) => void) => (
+        <Checkbox
+            size="small"
+            checked={checked}
+            disabled={disabled}
+            onChange={(event) => onChange(event.target.checked)}
+            inputProps={{"aria-label": name, "aria-describedby": requiredId}}
+        />
+    )
+    const sectionRow = (section: PackageSection) => {
+        const label = String(t(`configurationPackage.sections.${section}`))
+        const blocked = NEEDS_EVENT.includes(section) && !withEvent
+        return row(
+            section,
+            <FormControlLabel
+                disabled={disabled || blocked}
+                sx={{mr: 0}}
+                control={
+                    <Checkbox
+                        checked={selection.includes(section)}
+                        onChange={() => onToggleImport(section)}
+                        inputProps={{"aria-label": `import ${section}`}}
+                    />
+                }
+                label={label}
+            />,
+            String(t(SECTION_HELP[section])),
+            label,
+            requiredBox(requirements.sections.includes(section), section, () =>
+                onToggleRequirement(section)
+            )
+        )
+    }
+    const censusLabel = String(t("configurationPackage.importChoice.census"))
+    // The census is imported with the signed event, never alone; requiring it is separate.
+    const censusRow = row(
+        "census",
+        <FormControlLabel
+            disabled
+            sx={{mr: 0}}
+            control={<Checkbox checked={withEvent} inputProps={{"aria-label": "import census"}} />}
+            label={censusLabel}
+        />,
+        String(t("configurationPackage.importChoice.censusHelp")),
+        censusLabel,
+        requiredBox(requirements.census === "required", "census", (checked) =>
+            onCensus(checked ? "required" : "optional")
+        )
+    )
+    const projectsLabel = String(t("configurationPackage.projects.title"))
     return (
         <Box
             role="group"
@@ -646,53 +776,84 @@ export const ImportPicker: React.FC<{
             sx={{display: "grid", mb: 1.5}}
         >
             <Typography id={headingId} variant="subtitle1" component="h4">
-                {t("configurationPackage.importChoice.title")}
+                {t("configurationPackage.options.title")}
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{mb: 0.5}}>
-                {t("configurationPackage.importChoice.help")}
+                {t("configurationPackage.options.help")}
             </Typography>
-            {PACKAGE_SECTIONS.map((section) => {
-                const blocked = NEEDS_EVENT.includes(section) && !withEvent
-                return (
-                    <React.Fragment key={section}>
-                        <FormControlLabel
-                            disabled={disabled || blocked}
-                            control={
-                                <Checkbox
-                                    checked={selection.includes(section)}
-                                    onChange={() => onToggle(section)}
-                                    inputProps={{"aria-label": `import ${section}`}}
-                                />
-                            }
-                            label={String(
-                                t("configurationPackage.importChoice.section", {
-                                    section: t(`configurationPackage.sections.${section}`),
-                                })
-                            )}
+            <Box
+                aria-hidden="true"
+                sx={{
+                    display: "flex",
+                    gap: 1,
+                    borderBottom: 1,
+                    borderColor: "divider",
+                    typography: "overline",
+                    color: "text.secondary",
+                    lineHeight: 2,
+                }}
+            >
+                <Box sx={{flex: "1 1 auto"}}>{t("configurationPackage.options.import")}</Box>
+                <Box sx={{flex: "0 0 96px", textAlign: "center"}}>
+                    {t("configurationPackage.options.required")}
+                </Box>
+            </Box>
+            <Box sx={{display: "flex", alignItems: "center", justifyContent: "flex-end"}}>
+                <Typography
+                    id={requiredId}
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{flex: "1 1 auto"}}
+                >
+                    {t("configurationPackage.options.requiredMeans")}
+                </Typography>
+                <InfoTip
+                    label={String(
+                        t("configurationPackage.options.about", {
+                            item: t("configurationPackage.options.required"),
+                        })
+                    )}
+                    help={String(t("configurationPackage.hub.requirementsHelp"))}
+                    testId="package-option-help-required"
+                />
+            </Box>
+            {PACKAGE_SECTIONS.flatMap((section) =>
+                section === "election-event"
+                    ? [sectionRow(section), censusRow]
+                    : [sectionRow(section)]
+            )}
+            {row(
+                "projects",
+                <FormControlLabel
+                    disabled={disabled || !projectsPermitted || !withEvent}
+                    sx={{mr: 0}}
+                    control={
+                        <Checkbox
+                            checked={projectsPermitted && withEvent && projects === "import"}
+                            onChange={onToggleProjects}
+                            inputProps={{"aria-label": "projects"}}
                         />
-                        {section === "trustees" && (
-                            <Typography variant="caption" color="text.secondary" sx={{ml: 4}}>
-                                {t("configurationPackage.importChoice.trusteesHelp")}
-                            </Typography>
-                        )}
-                        {blocked && (
-                            <Typography variant="caption" color="text.secondary" sx={{ml: 4}}>
-                                {t("configurationPackage.importChoice.needsEvent")}
-                            </Typography>
-                        )}
-                    </React.Fragment>
-                )
-            })}
-            <FormControlLabel
-                disabled
-                control={
-                    <Checkbox checked={withEvent} inputProps={{"aria-label": "import census"}} />
-                }
-                label={String(t("configurationPackage.importChoice.census"))}
-            />
-            <Typography variant="caption" color="text.secondary" sx={{ml: 4}}>
-                {t("configurationPackage.importChoice.censusHelp")}
-            </Typography>
+                    }
+                    label={projectsLabel}
+                />,
+                String(t("configurationPackage.projects.help")),
+                projectsLabel,
+                // A choice, never a requirement: an absent schedule is not a blocker.
+                <Typography variant="caption" color="text.secondary">
+                    {t("configurationPackage.options.neverRequired")}
+                </Typography>
+            )}
+            {/* Why a control is disabled: said once, not as per-row help. */}
+            {!withEvent && (
+                <Typography variant="caption" color="text.secondary" sx={{mt: 0.5}}>
+                    {t("configurationPackage.importChoice.needsEvent")}
+                </Typography>
+            )}
+            {!projectsPermitted && (
+                <Typography variant="caption" color="text.secondary" sx={{mt: 0.5}}>
+                    {t("configurationPackage.projects.notPermitted")}
+                </Typography>
+            )}
         </Box>
     )
 }
@@ -729,10 +890,14 @@ export const ProjectsResult: React.FC<{projects: ProjectsView; testId?: string}>
 }) => {
     const {t} = useTranslation()
     const counts = projects.counts
+    const zoneSource = projects.timezoneSource
+        ? ` (${t(`configurationPackage.projects.timezoneSource.${projects.timezoneSource}`)})`
+        : ""
     // Uncertain/pending states use text.primary: warning.main is below 4.5:1 for normal-size
     // text. The state wording itself carries the warning.
-    const severity =
-        projects.state === "blocked" || projects.state === "failed" ? "error.main" : "text.primary"
+    const severity = ["blocked", "failed", "not-previewed"].includes(projects.state)
+        ? "error.main"
+        : "text.primary"
     return (
         <Box data-testid={testId ?? "package-projects-result"} data-state={projects.state}>
             <Typography variant="body2" sx={{fontWeight: 500, color: severity}}>
@@ -772,64 +937,22 @@ export const ProjectsResult: React.FC<{projects: ProjectsView; testId?: string}>
                     )}
                 </Typography>
             )}
-            {projects.reason && <Typography variant="body2">{projects.reason}</Typography>}
+            {projects.projectTimezone && (
+                <Typography variant="body2" data-testid="package-projects-timezone-resolved">
+                    {t("configurationPackage.projects.projectTimezone", {
+                        zone: projects.projectTimezone,
+                    })}
+                    {zoneSource}
+                </Typography>
+            )}
+            {projects.reason && (
+                <Typography variant="body2">{safeText(projects.reason)}</Typography>
+            )}
             {projects.errors.map((error, index) => (
                 <Typography key={index} variant="body2" color="text.secondary">
-                    {error}
+                    {safeText(error)}
                 </Typography>
             ))}
-        </Box>
-    )
-}
-
-/**
- * The required sections, in apply order, and the census. Changing them is the
- * page's changeRequirements, which also clears the current preview.
- */
-export const RequirementsPicker: React.FC<{
-    requirements: PackageRequirements
-    onToggleSection: (section: PackageSection) => void
-    onCensus: (census: PackageRequirements["census"]) => void
-    disabled?: boolean
-    testId?: string
-}> = ({requirements, onToggleSection, onCensus, disabled, testId}) => {
-    const {t} = useTranslation()
-    const headingId = useId()
-    return (
-        <Box role="group" aria-labelledby={headingId} data-testid={testId} sx={{display: "grid"}}>
-            <Typography id={headingId} variant="subtitle1" component="h4">
-                {t("configurationPackage.requirements")}
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{mb: 0.5}}>
-                {t("configurationPackage.hub.requirementsHelp")}
-            </Typography>
-            {PACKAGE_SECTIONS.map((section, index) => (
-                <FormControlLabel
-                    key={section}
-                    disabled={disabled}
-                    control={
-                        <Checkbox
-                            checked={requirements.sections.includes(section)}
-                            onChange={() => onToggleSection(section)}
-                            inputProps={{"aria-label": section}}
-                        />
-                    }
-                    label={`${index + 1}. ${t(`configurationPackage.sections.${section}`)}`}
-                />
-            ))}
-            <FormControlLabel
-                disabled={disabled}
-                control={
-                    <Checkbox
-                        checked={requirements.census === "required"}
-                        onChange={(event) =>
-                            onCensus(event.target.checked ? "required" : "optional")
-                        }
-                        inputProps={{"aria-label": "census"}}
-                    />
-                }
-                label={String(t("configurationPackage.censusRequired"))}
-            />
         </Box>
     )
 }

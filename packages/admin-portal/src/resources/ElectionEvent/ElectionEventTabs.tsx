@@ -359,8 +359,11 @@ export const ElectionEventTabs: React.FC = () => {
             IPermissions.TALLY_START,
         ]) &&
         authContext.isAuthorized(true, authContext.tenantId, IPermissions.ELECTION_EVENT_TALLY_TAB)
-    const showTallySheetImports =
-        authContext.isAuthorized(true, authContext.tenantId, IPermissions.TALLY_SHEET_IMPORT_VIEW)
+    const showTallySheetImports = authContext.isAuthorized(
+        true,
+        authContext.tenantId,
+        IPermissions.TALLY_SHEET_IMPORT_VIEW
+    )
     const showPublish =
         !isElectionEventLocked &&
         authContext.isAuthorized(
@@ -373,25 +376,26 @@ export const ElectionEventTabs: React.FC = () => {
         authContext.tenantId,
         IPermissions.ELECTION_EVENT_LOGS_TAB
     )
-    const showTasksExecution =
-        authContext.isAuthorized(true, authContext.tenantId, IPermissions.ELECTION_EVENT_TASKS_TAB)
-    const showEvents =
-        authContext.isAuthorized(
-            true,
-            authContext.tenantId,
-            IPermissions.ELECTION_EVENT_SCHEDULED_TAB
-        )
+    const showTasksExecution = authContext.isAuthorized(
+        true,
+        authContext.tenantId,
+        IPermissions.ELECTION_EVENT_TASKS_TAB
+    )
+    const showEvents = authContext.isAuthorized(
+        true,
+        authContext.tenantId,
+        IPermissions.ELECTION_EVENT_SCHEDULED_TAB
+    )
     const showReports = authContext.isAuthorized(
         true,
         authContext.tenantId,
         IPermissions.ELECTION_EVENT_REPORTS_TAB
     )
-    const showApprovalsExecution =
-        authContext.isAuthorized(
-            true,
-            authContext.tenantId,
-            IPermissions.ELECTION_EVENT_APPROVALS_TAB
-        )
+    const showApprovalsExecution = authContext.isAuthorized(
+        true,
+        authContext.tenantId,
+        IPermissions.ELECTION_EVENT_APPROVALS_TAB
+    )
     // The tab and at least one of its sub-tabs; each sub-tab checks its own read permission.
     const showSignatures =
         authContext.isAuthorized(

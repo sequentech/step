@@ -29,7 +29,8 @@ export const scanovateEnglish = {
     scanovateFaceStepLead:
         "Your ID is scanned. Follow the instructions on the screen so we can confirm it is you in front of the camera.",
     scanovateFaceFrameTitle: "Face check",
-    scanovateIPadTip: "If the camera keeps zooming or moving, turn off Center Stage in Control Center.",
+    scanovateIPadTip:
+        "If the camera keeps zooming or moving, turn off Center Stage in Control Center.",
     scanovateIPadTipClose: "Close tip",
     scanovateIPadOtherDevice: "Continue on another device",
     scanovateIPadLead: "Scan this code with your phone to start your enrollment there.",

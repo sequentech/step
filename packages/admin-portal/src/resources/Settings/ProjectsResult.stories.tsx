@@ -73,8 +73,9 @@ export const Applied: Story = {
     },
 }
 
+/** A write whose result is not known (an unknown preview wrote nothing: "not-previewed"). */
 export const Unconfirmed: Story = {
-    args: {status: {state: "unknown", error: unknownError}},
+    args: {status: {state: "unknown", step: "write", error: unknownError}},
     play: async ({canvasElement}) => {
         const receipt = result(canvasElement)
         await expect(receipt).toHaveAttribute("data-state", "unknown")

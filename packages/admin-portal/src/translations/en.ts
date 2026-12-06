@@ -156,11 +156,21 @@ const englishTranslation = {
                 counts: "Tasks: {{create}} new, {{update}} changed, {{unchanged}} unchanged, {{delete}} removed, {{kept}} added by people kept",
                 willEnable: "Applying turns Projects on for this tenant.",
                 enabled: "Projects was turned on for this tenant.",
-                retry: "The package's sections were applied, but its Projects import did not finish. Preview and apply the same package again with Projects selected: only the Projects import runs again.",
+                retry: "The Projects import did not finish or is not confirmed. Sections already applied stay applied (each row shows its state); nothing was undone. Preview and apply the same package again with Projects selected: only the Projects import runs again.",
                 timezoneNeeded:
-                    "The signed schedule does not name a single timezone for the new project. Choose one and preview again; nothing is guessed from this browser.",
+                    "One consistent, valid timezone for the new project could not be determined from the signed schedule and the signed election event. Choose one and preview again; nothing is guessed from this browser.",
+                timezoneChosen:
+                    "Your chosen timezone for a new project. The preview shows which timezone is used; change or clear it and preview again.",
                 timezone: "Project timezone",
                 timezoneNone: "Choose a timezone",
+                projectTimezone: "Project timezone: {{zone}}",
+                timezoneSource: {
+                    "existing-project": "the existing project's",
+                    "schedule": "from the signed schedule",
+                    "operator": "chosen by you",
+                    "signed-event-primary": "the signed election event's primary timezone",
+                    "settings-default": "the default, as the signed package names no timezone",
+                },
                 state: {
                     "not-selected": "not imported",
                     "needs-timezone": "needs a timezone",
@@ -171,8 +181,30 @@ const englishTranslation = {
                     "unchanged": "already up to date",
                     "applied": "imported",
                     "failed": "failed, nothing changed",
+                    "not-previewed": "could not be previewed, nothing was written",
                     "unknown": "not known whether it was imported",
                 },
+            },
+            options: {
+                title: "Package sections",
+                help: "Tick what is imported; a cleared section is not previewed or changed and is reported as skipped. Changing anything clears the current preview.",
+                import: "Import",
+                required: "Required",
+                requiredMeans: "Required: the preview is refused when the package lacks it.",
+                about: "About {{item}}",
+                neverRequired: "Optional",
+            },
+            sectionHelp: {
+                "tenant-configuration":
+                    "The tenant's platform configuration that the signed package carries.",
+                "tenant-settings": "The tenant settings that the signed package carries.",
+                "role-permissions": "The permissions of the tenant's roles.",
+                "admin-accounts": "Administrator accounts and their roles, without credentials.",
+                "message-templates":
+                    "Message templates. Not required by default: older packages carry none.",
+                "messaging-accounts":
+                    "Portable messaging accounts. They are bound to the election event, so it must be imported too. Not required by default.",
+                "election-event": "The signed election event, imported whole with its census.",
             },
             importChoice: {
                 title: "Import from this package",

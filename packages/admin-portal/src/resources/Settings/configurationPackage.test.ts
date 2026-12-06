@@ -645,6 +645,63 @@ describe("the Settings defaults and the Projects choice", () => {
         ).toEqual(["lost"])
     })
 
+    it("never reads a stopped read-only preview as an import that may have been saved", () => {
+        const unknown = (step: string | undefined, inFlight: boolean) =>
+            readProjects({
+                choice: "import",
+                status: {state: "unknown", error: "e", ...(step ? {step} : {})},
+                history: {applied: false, inFlight},
+            })?.state
+        // Recorded at the preview step (a Preview or an Apply's preflight).
+        expect(unknown("preview", false)).toBe("not-previewed")
+        // An earlier record without the step: its write marker tells.
+        expect(unknown(undefined, false)).toBe("not-previewed")
+        expect(unknown(undefined, true)).toBe("unknown")
+        // A write whose result is not known is always "unknown".
+        expect(unknown("write", false)).toBe("unknown")
+        expect(unknown("write", true)).toBe("unknown")
+    })
+
+    it("reads the project's resolved timezone and where the platform took it from", () => {
+        const preview = {
+            projectId: "p-1",
+            projectExists: false,
+            name: "General",
+            timezone: "Asia/Manila",
+            timezoneSource: "signed-event-primary",
+            source: {},
+            counts: {create: 35, update: 0, unchanged: 0, delete: 0, kept: 0},
+            pluginEnabled: false,
+            identical: false,
+        }
+        expect(
+            readProjects({choice: "import", status: {state: "previewed", preview}})
+        ).toMatchObject({projectTimezone: "Asia/Manila", timezoneSource: "signed-event-primary"})
+        // A signed package naming no timezone at all: the Settings default.
+        expect(
+            readProjects({
+                choice: "import",
+                status: {
+                    state: "previewed",
+                    preview: {...preview, timezoneSource: "settings-default"},
+                },
+            })
+        ).toMatchObject({projectTimezone: "Asia/Manila", timezoneSource: "settings-default"})
+        // A source this portal does not know, or an older record: not shown.
+        const odd = readProjects({
+            choice: "import",
+            status: {state: "previewed", preview: {...preview, timezoneSource: "browser"}},
+        })
+        expect(odd?.timezoneSource).toBeUndefined()
+        expect(odd?.projectTimezone).toBe("Asia/Manila")
+        const older: Record<string, unknown> = {...preview}
+        delete older.timezoneSource
+        expect(
+            readProjects({choice: "import", status: {state: "previewed", preview: older}})
+                ?.timezoneSource
+        ).toBeUndefined()
+    })
+
     it("counts a blocked Projects import as a blocker of the run, and nothing else", () => {
         const blocked = record("previewed") as any
         blocked.application.projects = {

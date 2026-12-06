@@ -111,9 +111,7 @@ export default function ScanovateConfirmation(
                         <dt lang={row.label.lang}>{row.label.text}</dt>
                         <dd className={row.none ? "empty" : undefined}>
                             {row.value}
-                            {row.review && (
-                                <small lang={reviewHint.lang}>{reviewHint.text}</small>
-                            )}
+                            {row.review && <small lang={reviewHint.lang}>{reviewHint.text}</small>}
                         </dd>
                     </div>
                 ))}

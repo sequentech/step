@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import React, {useEffect, useState} from "react"
+import {GraphQLError} from "graphql"
 import type {Meta, StoryObj} from "@storybook/react-vite"
 import {expect, fn, userEvent, waitFor, within} from "storybook/test"
 import {RecordContextProvider, testDataProvider, type RaRecord} from "react-admin"
@@ -87,26 +88,28 @@ interface ElectionSearchParams {
 }
 /**
  * Answers an election search as Hasura would, from the filter alone: the
- * scope must be the story's tenant and event, without a ceremony, and the
- * typed text must come as `electionSearchFilter`'s `_or` raw query. Anything
- * else is an unexpected read, and matches nothing.
+ * scope must be the story's tenant and an event, without a ceremony. The
+ * picker lists its first page on open, without text (#4871); typed text must
+ * come as `electionSearchFilter`'s `_or` raw query. Anything else is an
+ * unexpected read, and matches nothing.
  */
 function searchElections({filter}: ElectionSearchParams): Sequent_Backend_Election[] {
     const search = filter?._or
     const scoped =
         filter?.tenant_id === TENANT_ID &&
-        filter?.election_event_id === EVENT_ID &&
+        typeof filter?.election_event_id === "string" &&
         filter?.keys_ceremony_id?.format === "hasura-raw-query" &&
         filter?.keys_ceremony_id?.value?._is_null === true
+    const firstPage = search === undefined
     const typed =
         search?.format === "hasura-raw-query" &&
         Array.isArray(search.value) &&
-        (search.text ?? "").trim().length >= 3
-    if (!scoped || !typed) {
+        (search.text ?? "").trim().length > 0
+    if (!scoped || !(firstPage || typed)) {
         unexpectedReads.push(`sequent_backend_election search ${JSON.stringify(filter)}`)
         return []
     }
-    const text = (search.text ?? "").trim().toLowerCase()
+    const text = (search?.text ?? "").trim().toLowerCase()
     // As `electionSearchQuery`'s `_or`: `external_id` ILIKE, or `presentation`
     // cast to a string ILIKE (where the translated alias and name live).
     return ELECTIONS.filter(
@@ -264,7 +267,7 @@ const meta = {
         boundary = graphqlBoundary({
             CreateKeysCeremony: () =>
                 args.outcome === "graphql-error"
-                    ? {errors: [{message: GRAPHQL_ERROR}]}
+                    ? {errors: [new GraphQLError(GRAPHQL_ERROR)]}
                     : {
                           data: {
                               create_keys_ceremony: {
@@ -404,20 +407,16 @@ async function expectTrustees(canvasElement: HTMLElement, names: string[]) {
 }
 /**
  * Types into the election autocomplete as a user does and picks the search
- * result: nothing is searched under three characters, and the results are
- * the scoped matches only.
+ * result. The picker lists its first page on open and searches what is typed
+ * (#4871); every read is scoped to the event's elections without a ceremony,
+ * and the results are the scoped matches only.
  */
 async function chooseElection(canvasElement: HTMLElement) {
     const canvas = within(canvasElement)
     const combobox = canvas.getByRole("combobox")
     const listReads = () =>
         electionRead.mock.calls.filter(([params]) => params && "filter" in params)
-    await userEvent.type(combobox, "Ge")
-    await delay(300)
-    expect(listReads()).toEqual([])
-
-    await userEvent.type(combobox, "neral")
-    const option = await within(document.body).findByRole("option", {name: "General Election"})
+    await userEvent.type(combobox, "General")
     await waitFor(() =>
         expect(listReads().map(([params]) => params.filter._or?.text)).toContain("General")
     )
@@ -427,20 +426,24 @@ async function chooseElection(canvasElement: HTMLElement) {
                 tenant_id: TENANT_ID,
                 election_event_id: EVENT_ID,
                 keys_ceremony_id: {format: "hasura-raw-query", value: {_is_null: true}},
-                _or: expect.objectContaining({format: "hasura-raw-query"}),
             })
         )
-        expect(params.filter._or.text.trim().length).toBeGreaterThanOrEqual(3)
+        if (params.filter._or) {
+            expect(params.filter._or).toEqual(expect.objectContaining({format: "hasura-raw-query"}))
+        }
     }
     const body = within(document.body)
-    for (const name of [
-        "General Election of another event",
-        "General Election of another tenant",
-        "General Election with a ceremony",
-        "Regional Election",
-    ]) {
-        expect(body.queryByRole("option", {name})).not.toBeInTheDocument()
-    }
+    await waitFor(() => {
+        for (const name of [
+            "General Election of another event",
+            "General Election of another tenant",
+            "General Election with a ceremony",
+            "Regional Election",
+        ]) {
+            expect(body.queryByRole("option", {name})).not.toBeInTheDocument()
+        }
+    })
+    const option = await body.findByRole("option", {name: "General Election"})
     await userEvent.click(option)
     await waitFor(() => expect(combobox).toHaveValue("General Election"))
 }
@@ -487,6 +490,7 @@ function assertNoRequests() {
 }
 
 export const ManualCeremony: Story = {
+    parameters: {widgets: ["ConfigureStepForEvent"]},
     play: async ({canvasElement, args}) => {
         await selectTrustees(canvasElement)
         const dialog = await openConfirmation(canvasElement)
@@ -794,7 +798,10 @@ export const HiddenPickerUnrestrictedDefaults: Story = {
                 headers: {"x-hasura-role": "admin-ceremony"},
             },
         ])
-        expect(electionRead).not.toHaveBeenCalled()
+        // The picker lists its first page (#4871); no election is searched or read.
+        expect(
+            electionRead.mock.calls.filter(([params]) => !params?.filter || params.filter._or)
+        ).toEqual([])
         expect(boundary.unexpected).toEqual([])
         expect(unexpectedReads).toEqual([])
     },
@@ -952,6 +959,7 @@ export const AnotherEventStartsAfresh: Story = {
 /** A failed read of the trustees says why and offers a retry. */
 export const TrusteesLoadFailure: Story = {
     args: {trusteeFailures: 1},
+    parameters: {widgets: ["TrusteesLoadError", "TrusteeSelectionSummary"]},
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
         await expect(
@@ -983,6 +991,7 @@ async function retryTrustees(canvasElement: HTMLElement) {
  * before the failure sends anything until a retry succeeds.
  */
 export const FailedRefetchBlocksCreation: Story = {
+    parameters: {widgets: ["TrusteesLoadError", "RefusedTrustees"]},
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
         const body = within(document.body)
@@ -1052,6 +1061,7 @@ const CAROL_GONE =
  * place, and the user removes it and chooses again.
  */
 export const RemovedTrusteeRequiresReselection: Story = {
+    parameters: {widgets: ["TrusteeSelectionSummary"]},
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
         const body = within(document.body)
@@ -1104,6 +1114,7 @@ export const RemovedTrusteeRequiresReselection: Story = {
  * or fix trustees, never to lower the threshold below the minimum.
  */
 export const TooFewEligibleTrustees: Story = {
+    parameters: {widgets: ["TrusteeSelectionSummary"]},
     args: {trusteeFixture: [trustees[0]]},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)

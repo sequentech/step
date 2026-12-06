@@ -84,7 +84,9 @@ fn the_dashboard_counts_the_events_voters_elections_and_areas() {
 }
 
 /// As Hasura scoped the cast vote rows, the dashboards count only the ballots
-/// of the elections the admin's permission labels allow.
+/// of the elections the admin's permission labels allow. A Post-limited admin
+/// reads them per election only: the event-level dashboard refuses them, as
+/// its election, area and voter counts are event-wide.
 #[test]
 fn the_dashboards_count_only_the_ballots_of_permitted_elections() {
     rows::run(async {
@@ -111,17 +113,9 @@ fn the_dashboards_count_only_the_ballots_of_permitted_elections() {
         }
         let south = dashboard(&event).permission_labels(&["south"]);
         let north = dashboard(&event).permission_labels(&["north"]);
-        let votes = |body: &serde_json::Value| -> i64 {
-            body["votes_per_day"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|day| day["day_count"].as_i64().unwrap_or_default())
-                .sum()
-        };
 
-        for (claims, voters) in [(&south, 1), (&north, 3)] {
-            let (status, body) = json(
+        for claims in [&south, &north] {
+            let (status, message) = text(
                 post(
                     &client,
                     "/election-event/stats",
@@ -131,9 +125,7 @@ fn the_dashboards_count_only_the_ballots_of_permitted_elections() {
                 .await,
             )
             .await;
-            assert_eq!(status, Status::Ok, "{body}");
-            assert_eq!(body["total_distinct_voters"], voters, "{body}");
-            assert_eq!(votes(&body), voters, "{body}");
+            assert_eq!(status, Status::Forbidden, "{message}");
         }
 
         let mut labelled_stats = stats_request(&event);

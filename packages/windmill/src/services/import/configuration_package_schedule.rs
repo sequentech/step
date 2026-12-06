@@ -56,6 +56,10 @@ pub struct PackageSchedule {
     pub schedule: String,
     /// The package's election names by id, for task titles.
     pub elections: BTreeMap<String, String>,
+    /// The signed event's primary timezone (`presentation.timezones.primary`),
+    /// when it names one: a new project's zone where the schedule names no
+    /// single one. Never a default or a browser's zone.
+    pub primary_timezone: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -120,6 +124,22 @@ pub fn schedule_from_event_zip(
     let schedule = String::from_utf8(schedule.bytes.clone())
         .map_err(|_| refused("The package's scheduled-events file is not UTF-8"))?;
 
+    let document = event_document(&members)?;
+    Ok(PackageSchedule {
+        external_id: external_id.to_owned(),
+        revision,
+        manifest_sha256: manifest_sha256.to_owned(),
+        schedule,
+        elections: election_names(&document),
+        primary_timezone: primary_timezone(&document),
+    })
+}
+
+/// The event document among an event archive's members, as the importer
+/// finds it. A missing or unreadable one is malformed, never "no zone".
+fn event_document(
+    members: &[sequent_core::election_config::archive::Artifact],
+) -> Result<Value, PackageScheduleError> {
     let document = members
         .iter()
         .find(|member| {
@@ -129,15 +149,27 @@ pub fn schedule_from_event_zip(
                 && member.name.ends_with(".json")
         })
         .ok_or_else(|| refused("The package's event has no event document"))?;
-    let document: Value = serde_json::from_slice(&document.bytes)
-        .map_err(|_| refused("The package's event document is not JSON"))?;
-    Ok(PackageSchedule {
-        external_id: external_id.to_owned(),
-        revision,
-        manifest_sha256: manifest_sha256.to_owned(),
-        schedule,
-        elections: election_names(&document),
-    })
+    serde_json::from_slice(&document.bytes)
+        .map_err(|_| refused("The package's event document is not JSON"))
+}
+
+/// The signed event's primary timezone from its event archive alone, read
+/// whether or not the event carries a scheduled-events member: a package
+/// that plans only its workbook task list still names its zone there.
+pub fn event_primary_timezone(event_zip: &[u8]) -> Result<Option<String>, PackageScheduleError> {
+    let members = read_zip(event_zip, "election event").map_err(|p| refused(p.to_string()))?;
+    Ok(primary_timezone(&event_document(&members)?))
+}
+
+/// The signed event document's primary timezone, as signed (trimmed), or
+/// none when it names none.
+fn primary_timezone(document: &Value) -> Option<String> {
+    document
+        .pointer("/election_event/presentation/timezones/primary")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|zone| !zone.is_empty())
+        .map(str::to_owned)
 }
 
 /// Election ids to the names the Admin Portal shows: alias, else name, in the
@@ -214,6 +246,10 @@ pub struct PackagePlan {
     /// SHA-256 of the signed manifest, lowercase hex.
     pub manifest_sha256: String,
     pub schedule: ScheduleMember,
+    /// The signed event's primary timezone, read from the event document
+    /// whenever the package carries an event, even one without a
+    /// scheduled-events member. `None`: no event, or it names none.
+    pub primary_timezone: Option<String>,
     /// The workbook task list. `None`: the package carries none, so the
     /// tasks earlier imports planned from one are left as they are.
     /// `Some` (even empty): the authenticated list they now follow.
@@ -286,12 +322,23 @@ pub fn plan_from_verified(
     carries_event: bool,
 ) -> Result<PackagePlan, PackageScheduleError> {
     let tasks = tasks_from_verified(verified)?;
-    let schedule = if !carries_event {
-        ScheduleMember::NoEvent
+    let (schedule, primary_timezone) = if !carries_event {
+        (ScheduleMember::NoEvent, None)
     } else {
         match schedule_from_verified(verified) {
-            Ok(schedule) => ScheduleMember::Carried(schedule),
-            Err(PackageScheduleError::Absent(message)) => ScheduleMember::Absent(message),
+            Ok(schedule) => {
+                let primary = schedule.primary_timezone.clone();
+                (ScheduleMember::Carried(schedule), primary)
+            }
+            // No scheduled-events member: the event's own primary zone is
+            // still the signed zone a workbook-only plan is labelled with.
+            Err(PackageScheduleError::Absent(message)) => {
+                let event_zip = importable_member(verified).map_err(|p| refused(p.to_string()))?;
+                (
+                    ScheduleMember::Absent(message),
+                    event_primary_timezone(event_zip)?,
+                )
+            }
             Err(error) => return Err(error),
         }
     };
@@ -301,6 +348,7 @@ pub fn plan_from_verified(
         revision: configuration.revision,
         manifest_sha256: verified.manifest_sha256.clone(),
         schedule,
+        primary_timezone,
         tasks,
     })
 }

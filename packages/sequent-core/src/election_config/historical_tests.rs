@@ -7737,11 +7737,11 @@ fn a_synthetic_ert_voter_may_be_eligible_for_the_real_and_test_elections_of_its_
     // Explicit real + test, as the release roster writes it (`||`).
     let (_, election, area) = ert_overlay(&sql, json!("official"));
     let twin = format!("{election}:test");
-    let (xlsx, _, _) =
-        ert_overlay(&sql, json!(format!("{election}||{twin}")));
+    let (xlsx, _, _) = ert_overlay(&sql, json!(format!("{election}||{twin}")));
     let adapted = adapt(&sql, &xlsx, &with_twins()).unwrap();
     let keys = ert_restriction(&adapted.workbook).unwrap();
-    let keys = crate::election_config::sheet::voter_election_keys(&keys).unwrap();
+    let keys =
+        crate::election_config::sheet::voter_election_keys(&keys).unwrap();
     assert_eq!(keys, vec![election.as_str(), twin.as_str()]);
     // Explicit real only.
     let (xlsx, _, _) = ert_overlay(&sql, json!("official"));
@@ -7770,14 +7770,13 @@ fn a_synthetic_ert_voter_may_be_eligible_for_the_real_and_test_elections_of_its_
     let (xlsx, _, _) = ert_overlay(&sql, json!(["center:none:context:x"]));
     let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
     assert!(
-        refused.report.problems[0]
-            .message
-            .contains("'center:none:context:x' is not an election of this event"),
+        refused.report.problems[0].message.contains(
+            "'center:none:context:x' is not an election of this event"
+        ),
         "{}",
         refused.report.problems[0].message
     );
-    let (xlsx, _, _) =
-        ert_overlay(&sql, json!(["center:none:context:x:test"]));
+    let (xlsx, _, _) = ert_overlay(&sql, json!(["center:none:context:x:test"]));
     let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
     assert!(refused.report.problems[0]
         .message

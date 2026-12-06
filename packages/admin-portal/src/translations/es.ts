@@ -164,11 +164,22 @@ const spanishTranslation: TranslationType = {
                 counts: "Tareas: {{create}} nuevas, {{update}} cambiadas, {{unchanged}} sin cambios, {{delete}} eliminadas, {{kept}} añadidas por personas conservadas",
                 willEnable: "Al aplicar se activa Proyectos en este inquilino.",
                 enabled: "Se activó Proyectos en este inquilino.",
-                retry: "Las secciones del paquete se aplicaron, pero su importación en Proyectos no terminó. Previsualice y aplique de nuevo el mismo paquete con Proyectos seleccionado: solo se repite la importación en Proyectos.",
+                retry: "La importación en Proyectos no terminó o no está confirmada. Las secciones ya aplicadas siguen aplicadas (vea su estado en cada fila); nada se deshizo. Previsualice y aplique de nuevo el mismo paquete con Proyectos seleccionado: solo se repite la importación en Proyectos.",
                 timezoneNeeded:
-                    "El calendario firmado no indica una única zona horaria para el proyecto nuevo. Elija una y previsualice de nuevo; no se toma la de este navegador.",
+                    "No se pudo determinar una zona horaria única y válida para el proyecto nuevo a partir del calendario firmado y del evento electoral firmado. Elija una y previsualice de nuevo; no se toma la de este navegador.",
+                timezoneChosen:
+                    "Zona horaria elegida para un proyecto nuevo. La previsualización indica cuál se usa; cámbiela o quítela y previsualice de nuevo.",
                 timezone: "Zona horaria del proyecto",
                 timezoneNone: "Elija una zona horaria",
+                projectTimezone: "Zona horaria del proyecto: {{zone}}",
+                timezoneSource: {
+                    "existing-project": "la del proyecto existente",
+                    "schedule": "del calendario firmado",
+                    "operator": "elegida por usted",
+                    "signed-event-primary": "zona principal del evento electoral firmado",
+                    "settings-default":
+                        "la predeterminada, pues el paquete firmado no indica zona horaria",
+                },
                 state: {
                     "not-selected": "no se importa",
                     "needs-timezone": "necesita una zona horaria",
@@ -179,8 +190,31 @@ const spanishTranslation: TranslationType = {
                     "unchanged": "ya está al día",
                     "applied": "importado",
                     "failed": "falló, sin cambios",
+                    "not-previewed": "no se pudo previsualizar, no se escribió nada",
                     "unknown": "no se sabe si se importó",
                 },
+            },
+            options: {
+                title: "Secciones del paquete",
+                help: "Marque lo que se importa; una sección desmarcada no se previsualiza ni se cambia y figura como omitida. Cambiar algo descarta la previsualización actual.",
+                import: "Importar",
+                required: "Obligatoria",
+                requiredMeans:
+                    "Obligatoria: la previsualización se rechaza si el paquete no la trae.",
+                about: "Acerca de {{item}}",
+                neverRequired: "Opcional",
+            },
+            sectionHelp: {
+                "tenant-configuration":
+                    "La configuración de plataforma del cliente que trae el paquete firmado.",
+                "tenant-settings": "Los ajustes del cliente que trae el paquete firmado.",
+                "role-permissions": "Los permisos de los roles del cliente.",
+                "admin-accounts": "Las cuentas de administración y sus roles, sin credenciales.",
+                "message-templates":
+                    "Las plantillas de mensajes. No obligatorias por defecto: los paquetes antiguos no las traen.",
+                "messaging-accounts":
+                    "Las cuentas de mensajería portables. Van ligadas al evento electoral, que también debe importarse. No obligatorias por defecto.",
+                "election-event": "El evento electoral firmado, importado completo con su censo.",
             },
             importChoice: {
                 title: "Importar de este paquete",

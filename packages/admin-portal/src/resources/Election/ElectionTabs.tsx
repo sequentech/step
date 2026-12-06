@@ -226,8 +226,11 @@ export const ElectionTabs: React.FC = () => {
     )
 
     // Approvals go on until voting stops, lockdown or not (meta#15671).
-    const showApprovalsExecution =
-        authContext.isAuthorized(true, authContext.tenantId, IPermissions.ELECTION_APPROVALS_TAB)
+    const showApprovalsExecution = authContext.isAuthorized(
+        true,
+        authContext.tenantId,
+        IPermissions.ELECTION_APPROVALS_TAB
+    )
 
     const showTallySheets = authContext.isAuthorized(
         true,

@@ -6,7 +6,9 @@
 //! applied last, recorded honestly, and resumable alone.
 
 use super::*;
-use crate::services::import::configuration_package_projects::{ProjectsApplied, ProjectsPreview};
+use crate::services::import::configuration_package_projects::{
+    ProjectsApplied, ProjectsPreview, ProjectsStop,
+};
 use sequent_core::election_config::package_contract::CensusRequirement;
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -82,6 +84,8 @@ struct Fake {
     failures: Mutex<u32>,
     /// The next import's outcome cannot be known.
     lost: Mutex<bool>,
+    /// The next (read-only) Projects preview stops on an internal error.
+    preview_down: Mutex<bool>,
     /// The worker is killed during the next Projects write.
     crash: Mutex<Option<Crash>>,
     /// The next apply's recheck refuses (rights, plugin state or source
@@ -115,6 +119,7 @@ impl Fake {
             project_previews: Mutex::new(0),
             failures: Mutex::new(0),
             lost: Mutex::new(false),
+            preview_down: Mutex::new(false),
             crash: Mutex::new(None),
             refuse_apply: Mutex::new(false),
             crash_after: Mutex::new(None),
@@ -154,6 +159,7 @@ impl Fake {
             plugin_enabled: *self.enabled.lock().unwrap(),
             plugin_version: 0,
             identical,
+            timezone_source: None,
         }
     }
 
@@ -231,6 +237,9 @@ impl PackageTarget for Fake {
 
     async fn preview_projects(&self, carries_event: bool) -> Result<ProjectsStatus> {
         *self.project_previews.lock().unwrap() += 1;
+        if std::mem::take(&mut *self.preview_down.lock().unwrap()) {
+            return Err(anyhow!("db-host:5432 refused the preview"));
+        }
         if let Some(status) = self.status(carries_event) {
             return Ok(status);
         }
@@ -622,10 +631,22 @@ async fn an_import_whose_commit_is_unknown_stops_as_unknown_and_resumes() {
         .await
         .unwrap();
     assert_eq!(unknown.outcome, Outcome::Unknown);
-    assert!(matches!(
-        projects(&unknown).status,
-        ProjectsStatus::Unknown { .. }
-    ));
+    let ProjectsStatus::Unknown { error, step } = &projects(&unknown).status else {
+        panic!("the commit's outcome is not known");
+    };
+    // Recorded as a write that may have committed, with its marker kept.
+    assert_eq!(*step, Some(ProjectsStep::Write));
+    assert!(projects(&unknown).history.in_flight);
+    assert_eq!(projects(&unknown).stop(), Some(ProjectsStop::NotConfirmed));
+    assert!(!unknown.submitted_nothing());
+    // Safe and actionable: names Projects and what to do, never the
+    // internal cause (that is logged), and claims no rollback.
+    assert!(!error.contains("connection lost"), "{error}");
+    assert!(error.contains("Projects"), "{error}");
+    assert!(error.contains("again"), "{error}");
+    assert!(!error.contains("rolled back"), "{error}");
+    // The sections it applied stay applied, as their states say.
+    assert!(unknown.sections_converged());
     assert!(unknown.stopped_at_projects());
     let resumed = run_projects_only(
         &plan(true),
@@ -641,6 +662,35 @@ async fn an_import_whose_commit_is_unknown_stops_as_unknown_and_resumes() {
     // A resumed preview changes nothing either.
     assert_eq!(resumed.outcome, Outcome::Previewed);
     assert_eq!(*target.imports.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn an_unknown_projects_preview_wrote_nothing_in_a_preview_or_an_applys_preflight() {
+    for mode in [ApplyMode::Preview, ApplyMode::Apply] {
+        let target = Fake::new(ProjectsChoice::Import);
+        *target.preview_down.lock().unwrap() = true;
+        let store = Saved::default();
+        let stopped = run(&plan(true), "t1", mode, None, &target, &store)
+            .await
+            .unwrap();
+        assert_eq!(stopped.outcome, Outcome::Unknown, "{mode:?}");
+        let ProjectsStatus::Unknown { error, step } = &projects(&stopped).status else {
+            panic!("the preview's result is not known");
+        };
+        // Recorded as the read-only preview: no write marker, nothing
+        // submitted or imported, whatever the run's mode.
+        assert_eq!(*step, Some(ProjectsStep::Preview), "{mode:?}");
+        assert!(!projects(&stopped).history.in_flight, "{mode:?}");
+        assert_eq!(projects(&stopped).stop(), Some(ProjectsStop::NotPreviewed));
+        assert!(!projects(&stopped).write_unconfirmed());
+        assert!(stopped.submitted_nothing(), "{mode:?}");
+        assert!(target.submissions.lock().unwrap().is_empty(), "{mode:?}");
+        assert_eq!(*target.imports.lock().unwrap(), 0);
+        // Fixed wording: says nothing changed, never the cause.
+        assert!(error.contains("nothing was changed"), "{error}");
+        assert!(!error.contains("db-host"), "{error}");
+        assert!(!error.contains("saved"), "{error}");
+    }
 }
 
 #[tokio::test]

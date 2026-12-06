@@ -1064,6 +1064,40 @@ const catalanTranslation: TranslationType = {
                         text: "Pla il·legible — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Tipus de tasca desconegut",
+                        text: "Tipus de tasca desconegut — el tipus és task o milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Fitxer de tasques del projecte rebutjat",
+                        text: "Fitxer de tasques del projecte rebutjat — les tasques del projecte del paquet no han superat les comprovacions: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Columna de tasques absent o repetida",
+                        text: "Columna de tasques absent o repetida — la pestanya ProjectTasks necessita cadascuna de id, kind, title, start, end exactament una vegada.",
+                    },
+                    "text-required": {
+                        lead: "Valor de tasca que no és text",
+                        text: "Valor de tasca que no és text — les cel·les de ProjectTasks han de ser text. Escriu les dates com a marques de temps ISO 8601 amb desplaçament, com ara 2027-03-01T09:00:00+01:00, perquè el full de càlcul no les converteixi en dates.",
+                    },
+                    "too-many": {
+                        lead: "Massa tasques del projecte",
+                        text: "Massa tasques del projecte — {{message}}. Reparteix la feina en menys tasques.",
+                    },
+                    "unheaded-data": {
+                        lead: "Dades de tasques sense capçalera",
+                        text: "Dades de tasques sense capçalera — {{message}}. Posa una capçalera a aquesta columna o buida-la.",
+                    },
+                    "unknown-column": {
+                        lead: "Columna de ProjectTasks desconeguda",
+                        text: "Columna de ProjectTasks desconeguda — la pestanya ProjectTasks només té les columnes id, kind, title, start, end. Canvia-li el nom o elimina-la.",
+                    },
+                    "unreadable": {
+                        lead: "Tasques del projecte il·legibles",
+                        text: "Tasques del projecte il·legibles — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Informe configurat dues vegades",

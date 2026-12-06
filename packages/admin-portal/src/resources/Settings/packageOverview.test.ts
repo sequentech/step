@@ -14,10 +14,15 @@ import {
     PACKAGE_SECTIONS,
     readApplication,
     sectionsToChange,
+    type ProjectsView,
     type SectionView,
 } from "./configurationPackage"
 import {
+    PROJECTS_ROW,
+    projectsBadge,
+    projectsRow,
     readRecovery,
+    changingItems,
     changingSections,
     headerActions,
     trustBlockedHelp,
@@ -92,6 +97,82 @@ it("folds a refused preview's blocked and missing rows into the ordered sections
     const badges = orderedSectionBadges(view, false, "FAILED")
     expect(badges.find((b) => b.section === "tenant-configuration")?.badge).toBe("blocked")
     expect(badges.find((b) => b.section === "trustees")?.badge).toBe("missing")
+})
+
+describe("the Projects row reads only the record's Projects status", () => {
+    const projects = (state: string, extra: Partial<ProjectsView> = {}): ProjectsView => ({
+        choice: "import",
+        state,
+        errors: [],
+        earlierApplied: false,
+        ...extra,
+    })
+    const counts = (create: number) => ({create, update: 0, unchanged: 3, delete: 0, kept: 0})
+
+    it.each<[string, Partial<ProjectsView>, boolean, string]>([
+        // Deselected: nothing in Projects was read or changed.
+        ["not-selected", {choice: "skip"}, false, "skipped"],
+        // Optional and absent from the package: reported, never a blocker.
+        ["no-schedule", {}, false, "notInPackage"],
+        ["previewed", {counts: counts(35)}, false, "willChange"],
+        ["previewed", {counts: counts(0)}, false, "unchanged"],
+        ["previewed", {counts: counts(0), enablesPlugin: true}, false, "willChange"],
+        ["unchanged", {}, false, "unchanged"],
+        ["applied", {}, false, "applied"],
+        ["failed", {}, false, "failed"],
+        ["blocked", {}, false, "blocked"],
+        ["needs-timezone", {}, false, "blocked"],
+        ["pending", {}, true, "waiting"],
+        // Never reached: the sections before it say what was applied.
+        ["pending", {}, false, "notStarted"],
+        ["unknown", {}, false, "notConfirmed"],
+        // The preview stopped: nothing was written, so never "not confirmed".
+        ["not-previewed", {}, false, "failed"],
+        ["applied", {inFlight: true}, false, "notConfirmed"],
+        ["pending", {inFlight: true}, true, "applying"],
+        ["something-new", {}, false, "notConfirmed"],
+    ])("%s %j (running %s) → %s", (state, extra, running, expected) => {
+        expect(projectsBadge(projects(state, extra), running)).toBe(expected)
+    })
+
+    it("says nothing was run for a record without Projects", () => {
+        expect(projectsBadge(undefined, false)).toBe("notRun")
+        expect(projectsRow(null, false, undefined)).toEqual({badge: "notRun"})
+    })
+
+    it("never shows Projects applied when the task row does not confirm the run", () => {
+        const view = readApplication(record("applied"))!
+        const withProjects = {...view, projects: projects("applied")}
+        expect(projectsRow(withProjects, false, "SUCCESS").badge).toBe("applied")
+        expect(projectsRow(withProjects, false, "FAILED").badge).toBe("notConfirmed")
+        expect(projectsRow(withProjects, false, "SUCCESS").view).toBe(withProjects.projects)
+    })
+
+    it("reports an unconfirmed Projects result as not known, wherever it is shown", () => {
+        const view = readApplication(record("applied"))!
+        const withProjects = {...view, projects: projects("applied", {earlierApplied: true})}
+        const row = projectsRow(withProjects, false, "FAILED")
+        // The ProjectsResult reads this state: the same one the badge and history use.
+        expect(row.view?.state).toBe("unknown")
+        // What earlier runs applied is still reported, never rolled back.
+        expect(row.view?.earlierApplied).toBe(true)
+        expect(withProjects.projects.state).toBe("applied")
+        const unsettled = {...view, projects: projects("pending", {inFlight: true})}
+        expect(projectsRow(unsettled, false, "FAILED").view?.state).toBe("unknown")
+        // While its run is still writing it is not called unknown yet.
+        expect(projectsRow(unsettled, true, "IN_PROGRESS").view?.state).toBe("pending")
+        // A stopped preview wrote nothing: it is never shown as "not known
+        // whether it was imported", in a Preview or an Apply's preflight.
+        const stoppedPreview = {...view, projects: projects("not-previewed")}
+        expect(projectsRow(stoppedPreview, false, "FAILED")).toMatchObject({
+            badge: "failed",
+            view: {state: "not-previewed"},
+        })
+    })
+
+    it("is a presentation row only: never a package section", () => {
+        expect(PACKAGE_SECTIONS as readonly string[]).not.toContain(PROJECTS_ROW)
+    })
 })
 
 describe("runStages: Package → Preview → Review → Apply", () => {
@@ -263,6 +344,41 @@ it("lists the sections a preview would change, in apply order", () => {
     const reversed = view && {...view, sections: [...view.sections].reverse()}
     expect(changingSections(reversed)).toEqual(["tenant-configuration"])
     expect(changingSections(null)).toEqual([])
+})
+
+describe("a preview that changes only Projects", () => {
+    const projectsOnly = (counts: number, enablesPlugin = false) => {
+        const view = readApplication(record("previewed"))!
+        return {
+            ...view,
+            sections: view.sections.map((s) => ({...s, preview: undefined, state: "unchanged"})),
+            projects: {
+                choice: "import" as const,
+                state: "previewed",
+                counts: {create: counts, update: 0, unchanged: 0, delete: 0, kept: 0},
+                enablesPlugin,
+                errors: [],
+                earlierApplied: false,
+            },
+        }
+    }
+
+    it("lists Projects after the sections, in apply order, and counts it", () => {
+        const view = projectsOnly(3)
+        expect(changingSections(view)).toEqual([])
+        expect(changingItems(view)).toEqual([PROJECTS_ROW])
+        expect(changingItems(projectsOnly(0, true))).toEqual([PROJECTS_ROW])
+        const both = {...view, sections: readApplication(record("previewed"))!.sections}
+        expect(changingItems(both)).toEqual(["tenant-configuration", PROJECTS_ROW])
+    })
+
+    it("does not count Projects that change nothing or are not imported", () => {
+        expect(changingItems(projectsOnly(0))).toEqual([])
+        const skipped = projectsOnly(3)
+        skipped.projects = {...skipped.projects, choice: "skip" as never}
+        expect(changingItems(skipped)).toEqual([])
+        expect(changingItems(null)).toEqual([])
+    })
 })
 
 it("lists and counts messaging account changes the confirmation shows, even without needsApply", () => {

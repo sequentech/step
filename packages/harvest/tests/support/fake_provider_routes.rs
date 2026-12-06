@@ -453,8 +453,36 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// Serves `rocket` on a loopback port until the process ends.
-async fn serve(rocket: Rocket<Build>, port: u16) {
+/// How long one server may take to start listening.
+const READY_WITHIN: Duration = Duration::from_secs(20);
+
+/// A Rocket listening on loopback, kept so that it can be stopped.
+struct Served {
+    shutdown: rocket::Shutdown,
+    launch: tokio::task::JoinHandle<
+        Result<rocket::Rocket<rocket::Ignite>, rocket::Error>,
+    >,
+}
+
+impl Served {
+    /// Stops the server and waits until it no longer listens.
+    async fn stop(self) {
+        self.shutdown.notify();
+        tokio::time::timeout(READY_WITHIN, self.launch)
+            .await
+            .expect("the server stops in time")
+            .expect("the launch task finishes")
+            .expect("the server shuts down cleanly");
+    }
+}
+
+/// Serves `rocket` on a loopback port. A port `free_port` found can be
+/// taken by anything else on the runner before Rocket binds it; that, and
+/// only that, comes back as `Err`, so the caller can pick other ports,
+/// instead of aborting the test or answering from another server. Any other
+/// failure, or no liftoff within [`READY_WITHIN`], fails the test.
+async fn serve(rocket: Rocket<Build>, port: u16) -> Result<Served, String> {
+    let deadline = tokio::time::Instant::now() + READY_WITHIN;
     let config = rocket::Config {
         address: std::net::Ipv4Addr::LOCALHOST.into(),
         port,
@@ -468,15 +496,43 @@ async fn serve(rocket: Rocket<Build>, port: u16) {
         },
         ..rocket::Config::debug_default()
     };
-    let ignited = rocket.configure(config).ignite().await.expect("ignites");
-    tokio::spawn(ignited.launch());
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while tokio::net::TcpStream::connect(("127.0.0.1", port))
+    let (lifted_off, liftoff) = tokio::sync::oneshot::channel::<u16>();
+    let ignited = rocket
+        .configure(config)
+        .attach(rocket::fairing::AdHoc::on_liftoff("bound", move |rocket| {
+            let bound = rocket.config().port;
+            Box::pin(async move {
+                let _ = lifted_off.send(bound);
+            })
+        }))
+        .ignite()
         .await
-        .is_err()
+        .expect("ignites");
+    let shutdown = ignited.shutdown();
+    let launch = tokio::spawn(ignited.launch());
+    // Liftoff comes once Rocket listens; a failed launch drops the sender.
+    let lifted = tokio::time::timeout_at(deadline, liftoff)
+        .await
+        .unwrap_or_else(|_| panic!("port {port}: no liftoff in time"));
+    if let Ok(bound) = lifted {
+        assert_eq!(bound, port, "Rocket listens where it was asked to");
+        return Ok(Served { shutdown, launch });
+    }
+    let error = match tokio::time::timeout_at(deadline, launch)
+        .await
+        .unwrap_or_else(|_| panic!("port {port}: launch never finished"))
+        .expect("the launch task finishes")
     {
-        assert!(Instant::now() < deadline, "port {port} never opened");
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        Ok(_) => panic!("port {port}: Rocket stopped before liftoff"),
+        Err(error) => error,
+    };
+    match error.kind() {
+        rocket::error::ErrorKind::Bind(taken)
+            if taken.kind() == std::io::ErrorKind::AddrInUse =>
+        {
+            Err(format!("port {port} was taken: {taken}"))
+        }
+        other => panic!("port {port}: Rocket failed to launch: {other}"),
     }
 }
 
@@ -487,52 +543,81 @@ struct Stack {
     harvest: String,
     services: Services,
     event: Event,
+    /// Harvest's and the component's servers, which serve until the
+    /// process ends.
+    _servers: [Served; 2],
 }
 
 impl Stack {
     async fn start() -> Self {
         std::env::set_var("MASTER_SECRET", MASTER_SECRET);
-        let (harvest_port, component_port) = (free_port(), free_port());
-        let harvest = format!("http://127.0.0.1:{harvest_port}");
-        let component = format!("http://127.0.0.1:{component_port}");
-        // What the development .env sets, on loopback ports.
-        std::env::set_var(FAKE_PROVIDER_URL_ENV, format!("{harvest}{BASE}"));
-        std::env::set_var(PROVIDERS_ENV, "ANY");
-        std::env::set_var(
-            messaging::relay::WEBHOOKS_PUBLIC_URL_ENV,
-            &component,
-        );
-        let services = Services::on_test_database()
+        let mut services = Services::on_test_database()
             .await
-            .with_fake_provider_routes()
-            .with_messaging_webhooks_url(&component);
+            .with_fake_provider_routes();
         let event = rows::event(&services.hasura).await;
-        serve(
-            crate::build_application_with(services.harvest_services())
-                .manage(crate::test_claims::signing::issuers()),
-            harvest_port,
-        )
-        .await;
-        serve(
-            messaging_webhooks::build(messaging_webhooks::Config {
-                callbacks_url: format!(
-                    "{harvest}{}",
-                    messaging::relay::CALLBACKS_PATH
-                ),
-                relay_secret: RELAY_SECRET.to_vec(),
-                max_body_bytes: messaging::relay::DEFAULT_MAX_BODY_BYTES,
-                timeout: Duration::from_secs(10),
-                max_in_flight: messaging::relay::DEFAULT_MAX_IN_FLIGHT,
-            })
-            .expect("the component builds"),
-            component_port,
-        )
-        .await;
+        let mut taken = Vec::new();
+        let (harvest, servers) = loop {
+            assert!(taken.len() < 5, "no free loopback ports: {taken:?}");
+            let (harvest_port, component_port) = (free_port(), free_port());
+            let harvest = format!("http://127.0.0.1:{harvest_port}");
+            let component = format!("http://127.0.0.1:{component_port}");
+            // What the development .env sets, on loopback ports.
+            std::env::set_var(
+                FAKE_PROVIDER_URL_ENV,
+                format!("{harvest}{BASE}"),
+            );
+            std::env::set_var(PROVIDERS_ENV, "ANY");
+            std::env::set_var(
+                messaging::relay::WEBHOOKS_PUBLIC_URL_ENV,
+                &component,
+            );
+            services = services.with_messaging_webhooks_url(&component);
+            let harvest_server = match serve(
+                crate::build_application_with(services.harvest_services())
+                    .manage(crate::test_claims::signing::issuers()),
+                harvest_port,
+            )
+            .await
+            {
+                Ok(served) => served,
+                Err(error) => {
+                    taken.push(error);
+                    continue;
+                }
+            };
+            match serve(
+                messaging_webhooks::build(messaging_webhooks::Config {
+                    callbacks_url: format!(
+                        "{harvest}{}",
+                        messaging::relay::CALLBACKS_PATH
+                    ),
+                    relay_secret: RELAY_SECRET.to_vec(),
+                    max_body_bytes: messaging::relay::DEFAULT_MAX_BODY_BYTES,
+                    timeout: Duration::from_secs(10),
+                    max_in_flight: messaging::relay::DEFAULT_MAX_IN_FLIGHT,
+                })
+                .expect("the component builds"),
+                component_port,
+            )
+            .await
+            {
+                Ok(component_server) => {
+                    break (harvest, [harvest_server, component_server]);
+                }
+                Err(error) => {
+                    // Harvest relays to this component; stop it before
+                    // the next ports get a Harvest of their own.
+                    harvest_server.stop().await;
+                    taken.push(error);
+                }
+            }
+        };
         Self {
             http: reqwest::Client::new(),
             harvest,
             services,
             event,
+            _servers: servers,
         }
     }
 

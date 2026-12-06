@@ -531,9 +531,7 @@ describe("transmission completion", () => {
         ])
         show(panel("post-a", "country-a", "tally-a"))
         await waitFor(() =>
-            expect(operations.some((op) => op.operationName === "GetHeldReportRequests")).toBe(
-                true
-            )
+            expect(operations.some((op) => op.operationName === "GetHeldReportRequests")).toBe(true)
         )
         expect(screen.getByRole("button", {name: "signing.results.sendTo"})).toBeInTheDocument()
         expect(
