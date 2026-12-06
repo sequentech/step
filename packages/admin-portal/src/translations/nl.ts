@@ -3677,7 +3677,8 @@ const dutchTranslation: TranslationType = {
                     ballotId: "Stembiljet-ID",
                     check: "Opname controleren",
                     checking: "De invoer van de telling wordt gecontroleerd…",
-                    included: "Opgenomen: dit stembiljet behoort tot de invoer die deze telling heeft geteld.",
+                    included:
+                        "Opgenomen: dit stembiljet behoort tot de invoer die deze telling heeft geteld.",
                     absent: "Niet opgenomen: dit stembiljet behoort niet tot de invoer van deze telling, en het overzicht van die invoer is volledig.",
                     malformed:
                         "Dit is geen stembiljet-ID en geen volledige stembiljet-hash. Een stembiljet-ID heeft acht tekens in twee groepen van vier, zoals FTBE-MHRX; een volledige hash heeft precies 64 hexadecimale cijfers.",

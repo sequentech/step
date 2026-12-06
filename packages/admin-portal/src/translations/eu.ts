@@ -3653,7 +3653,8 @@ const basqueTranslation: TranslationType = {
                     ballotId: "Boto-txartelaren IDa",
                     check: "Egiaztatu inklusioa",
                     checking: "Zenbaketaren sarrerak egiaztatzen…",
-                    included: "Barne: boto-txartel hau zenbaketa honek kontatutako sarreren artean dago.",
+                    included:
+                        "Barne: boto-txartel hau zenbaketa honek kontatutako sarreren artean dago.",
                     absent: "Ez dago barne: boto-txartel hau ez dago zenbaketa honen sarreren artean, eta sarrera horien erregistroa osoa da.",
                     malformed:
                         "Hau ez da ez boto-txartel baten IDa ez boto-txartelaren hash osoa. IDak zortzi karaktere ditu, lauko bi taldetan, adibidez FTBE-MHRX; hash osoak 64 digitu hamaseitar ditu zehazki.",

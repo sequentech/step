@@ -3708,7 +3708,8 @@ const tagalogTranslation: TranslationType = {
                     ballotId: "Ballot ID",
                     check: "Suriin kung kasama",
                     checking: "Sinusuri ang mga input ng tally…",
-                    included: "Kasama: ang balotang ito ay kabilang sa mga input na binilang ng tally na ito.",
+                    included:
+                        "Kasama: ang balotang ito ay kabilang sa mga input na binilang ng tally na ito.",
                     absent: "Hindi kasama: ang balotang ito ay wala sa mga input ng tally na ito, at kumpleto ang talaan ng mga input na iyon.",
                     malformed:
                         "Hindi ito Ballot ID o buong ballot hash. Ang Ballot ID ay may walong karakter sa dalawang grupo ng apat, gaya ng FTBE-MHRX; ang buong ballot hash ay may eksaktong 64 na hexadecimal na digit.",

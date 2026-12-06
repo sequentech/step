@@ -63,11 +63,7 @@ export const TallyBallotInclusion: React.FC<TallyBallotInclusionProps> = ({
         const question = ++asked.current
         setChecking(true)
         setCheck(null)
-        const answer = await checkBallotInclusion(
-            lookup,
-            {electionEventId, tallySessionId},
-            typed
-        )
+        const answer = await checkBallotInclusion(lookup, {electionEventId, tallySessionId}, typed)
         if (question !== asked.current) return
         setCheck(answer)
         setChecking(false)

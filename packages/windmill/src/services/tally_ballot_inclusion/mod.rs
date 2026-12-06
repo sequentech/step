@@ -60,8 +60,7 @@ use sequent_core::ballot::{
     BallotBoxKey, ContestEncryptionPolicy, HashableBallot, SignedHashableBallot,
 };
 use sequent_core::ballot_receipt::{
-    normalize_ballot_id, verify_received_ballot, ReceivedBallot as SignedReceipt,
-    ReceivedStatement,
+    normalize_ballot_id, verify_received_ballot, ReceivedBallot as SignedReceipt, ReceivedStatement,
 };
 use sequent_core::encrypt::{hash_ballot, hash_multi_ballot};
 use sequent_core::multi_ballot::{HashableMultiBallot, SignedHashableMultiBallot};

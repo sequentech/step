@@ -3659,7 +3659,8 @@ const galegoTranslation: TranslationType = {
                     ballotId: "ID de papeleta",
                     check: "Comprobar a inclusión",
                     checking: "Comprobando as entradas do reconto…",
-                    included: "Incluída: esta papeleta está entre as entradas que contou este reconto.",
+                    included:
+                        "Incluída: esta papeleta está entre as entradas que contou este reconto.",
                     absent: "Non incluída: esta papeleta non está entre as entradas deste reconto, e o rexistro desas entradas está completo.",
                     malformed:
                         "Isto non é nin un ID de papeleta nin un hash completo de papeleta. Un ID de papeleta ten oito caracteres en dous grupos de catro, como FTBE-MHRX; un hash completo ten exactamente 64 díxitos hexadecimais.",

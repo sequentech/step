@@ -3700,7 +3700,8 @@ const frenchTranslation: TranslationType = {
                     ballotId: "Identifiant de bulletin",
                     check: "Vérifier l'inclusion",
                     checking: "Vérification des entrées du dépouillement…",
-                    included: "Inclus : ce bulletin fait partie des entrées comptées par ce dépouillement.",
+                    included:
+                        "Inclus : ce bulletin fait partie des entrées comptées par ce dépouillement.",
                     absent: "Non inclus : ce bulletin ne fait pas partie des entrées de ce dépouillement, et le registre de ces entrées est complet.",
                     malformed:
                         "Ceci n'est ni un identifiant de bulletin ni un hachage complet de bulletin. L'identifiant compte huit caractères en deux groupes de quatre, par exemple FTBE-MHRX ; le hachage complet compte exactement 64 chiffres hexadécimaux.",

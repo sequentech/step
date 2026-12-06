@@ -85,8 +85,6 @@ describe("TallyBallotInclusion", () => {
 
     it("waits for the tally to finish", () => {
         renderWith(undefined, false)
-        expect(
-            (screen.getByLabelText(`${KEY}.ballotId`) as HTMLInputElement).disabled
-        ).toBe(true)
+        expect((screen.getByLabelText(`${KEY}.ballotId`) as HTMLInputElement).disabled).toBe(true)
     })
 })

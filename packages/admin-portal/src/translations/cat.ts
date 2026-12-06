@@ -3681,7 +3681,8 @@ const catalanTranslation: TranslationType = {
                     ballotId: "ID de papereta",
                     check: "Comprovar la inclusió",
                     checking: "S'estan comprovant les entrades de l'escrutini…",
-                    included: "Inclosa: aquesta papereta és entre les entrades que ha comptat aquest escrutini.",
+                    included:
+                        "Inclosa: aquesta papereta és entre les entrades que ha comptat aquest escrutini.",
                     absent: "No inclosa: aquesta papereta no és entre les entrades d'aquest escrutini, i el registre d'aquestes entrades és complet.",
                     malformed:
                         "Això no és ni un ID de papereta ni un hash complet de papereta. Un ID de papereta té vuit caràcters en dos grups de quatre, com FTBE-MHRX; un hash complet té exactament 64 dígits hexadecimals.",

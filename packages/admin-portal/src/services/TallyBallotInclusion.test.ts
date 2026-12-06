@@ -149,8 +149,8 @@ describe("checkBallotInclusion", () => {
     })
 
     it("has a lookup that never affirms nor denies inclusion", async () => {
-        await expect(checkBallotInclusion(noInclusionEvidence, scope, "FTBE-MHRX")).resolves.toEqual(
-            {status: "unavailable", reason: "no_evidence"}
-        )
+        await expect(
+            checkBallotInclusion(noInclusionEvidence, scope, "FTBE-MHRX")
+        ).resolves.toEqual({status: "unavailable", reason: "no_evidence"})
     })
 })
