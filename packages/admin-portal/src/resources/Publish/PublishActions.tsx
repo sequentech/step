@@ -134,6 +134,8 @@ export type PublishActionsProps = {
     initializing?: boolean
     perCountryInitialization?: boolean
     initializationReportPolicy?: EInitializeReportPolicy
+    /** The event's own controls (e.g. Lock down now), on the event's toolbar only. */
+    eventActions?: React.ReactNode
     type: EPublishActionsType.List | EPublishActionsType.Generate | EPublishActionsType.Status
 }
 
@@ -156,6 +158,7 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
     initializing = false,
     perCountryInitialization = false,
     initializationReportPolicy,
+    eventActions,
     data,
 }) => {
     const {t, i18n} = useTranslation()
@@ -924,6 +927,7 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                             {type === EPublishActionsType.List && showPublishFilters ? (
                                 <FilterButton />
                             ) : null}
+                            {publishType === EPublishType.Event ? eventActions : null}
                             {type === EPublishActionsType.List && canInitialize && (
                                 <StyledStatusButton
                                     onClick={handleInitialize}

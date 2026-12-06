@@ -82,6 +82,8 @@ type TPublishList = {
     initializationReportPolicy?: import("@sequentech/ui-core").EInitializeReportPolicy
     setBallotPublicationId: (id: string | Identifier) => void
     onPreview: (id: string | Identifier) => void
+    /** The event's own controls, on its toolbar; event level only (meta#15804). */
+    eventActions?: ReactNode
 }
 
 export const PublishList: React.FC<TPublishList> = ({
@@ -105,6 +107,7 @@ export const PublishList: React.FC<TPublishList> = ({
     initializationReportPolicy,
     setBallotPublicationId = () => null,
     onPreview = () => null,
+    eventActions,
 }) => {
     const {t} = useTranslation()
     const authContext = useContext(AuthContext)
@@ -169,7 +172,27 @@ export const PublishList: React.FC<TPublishList> = ({
     ]
 
     if (!canReadPublish) {
-        return <Empty />
+        // No publication toolbar to read, but the event's own controls stay.
+        return publishType === EPublishType.Event && eventActions ? (
+            <Box sx={{width: "100%"}}>
+                <Box
+                    className="publish-event-actions"
+                    sx={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        alignItems: "center",
+                        justifyContent: "flex-end",
+                        gap: 0.5,
+                        mb: 1,
+                    }}
+                >
+                    {eventActions}
+                </Box>
+                <Empty />
+            </Box>
+        ) : (
+            <Empty />
+        )
     }
 
     const publishActions = (
@@ -191,6 +214,7 @@ export const PublishList: React.FC<TPublishList> = ({
             initializing={initializing}
             perCountryInitialization={perCountryInitialization}
             initializationReportPolicy={initializationReportPolicy}
+            eventActions={eventActions}
             type={type}
         />
     )
