@@ -1138,3 +1138,51 @@ fn a_passport_not_read_by_ocr_compares_the_middle_name_on_its_own() {
         Some(&FieldMatch::DIFFERS)
     );
 }
+
+#[test]
+fn an_empty_census_middle_name_must_be_empty_on_the_passport_too() {
+    // The passport's middle name read by viz-ocr, or typed by the voter when
+    // the visual zone wasn't read (tier C).
+    for (census, passport, middle_name, rule, status) in [
+        (
+            "",
+            "Santos",
+            FieldMatch::DIFFERS,
+            5,
+            ApplicationStatus::PENDING,
+        ),
+        ("", "", FieldMatch::MATCHES, 3, ApplicationStatus::ACCEPTED),
+        (
+            "Santos",
+            "",
+            FieldMatch::DIFFERS,
+            5,
+            ApplicationStatus::PENDING,
+        ),
+        (
+            "Santos",
+            "Santos",
+            FieldMatch::MATCHES,
+            3,
+            ApplicationStatus::ACCEPTED,
+        ),
+    ] {
+        let present = (!passport.is_empty()).to_string();
+        for (source, data) in [
+            ("read", ocr_passport(passport, &present, "A")),
+            ("typed", ocr_passport(passport, "unknown", "C")),
+        ] {
+            let case = format!("census {census:?}, passport {passport:?} {source}");
+            let (result, decision) =
+                verify_document(vec![registry_voter("a", &[("middleName", census)])], &data);
+
+            assert_eq!(
+                decision.inputs.fields.get("middleName"),
+                Some(&middle_name),
+                "{case}"
+            );
+            assert_eq!(decision.rule, Some(rule), "{case}");
+            assert_eq!(result.application_status, status, "{case}");
+        }
+    }
+}
