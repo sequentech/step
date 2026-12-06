@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useRef, useState} from "react"
+import React, {useEffect, useRef, useState} from "react"
 import type {StoryObj} from "@storybook/react-vite"
 import {expect, userEvent, waitFor, within} from "storybook/test"
 import {Button} from "@mui/material"
@@ -44,11 +44,18 @@ const lookupOf =
 
 /**
  * The drawer under a button that opens it, as the tally's actions menu does:
- * the opener holds the open state and takes focus back on close.
+ * the opener holds the open state and takes focus back once the drawer has
+ * closed, after the render that closes it and never on mount, as
+ * `TallyPublicVerification` does.
  */
 function Fixture({open: initiallyOpen, finished, reply}: Scenario) {
     const [open, setOpen] = useState(initiallyOpen)
     const opener = useRef<HTMLButtonElement>(null)
+    const shown = useRef(false)
+    useEffect(() => {
+        if (shown.current && !open) opener.current?.focus()
+        shown.current = open
+    }, [open])
     return (
         <AdminStoryProvider boundary={boundary}>
             <Button ref={opener} onClick={() => setOpen(true)}>
@@ -59,7 +66,6 @@ function Fixture({open: initiallyOpen, finished, reply}: Scenario) {
                 onClose={() => {
                     closes += 1
                     setOpen(false)
-                    opener.current?.focus()
                 }}
                 electionEventId={EVENT_ID}
                 tallySessionId={SESSION}
@@ -156,9 +162,14 @@ export const KeyboardOpenEscapeAndForget: Story = {
 export const CloseButton: Story = {
     play: async ({canvasElement}) => {
         const dialog = await drawer(canvasElement)
+        // Open from the start, the drawer leaves the opener alone until it closes.
+        const opener = within(canvasElement).getByRole("button", {name: OPEN, hidden: true})
+        await waitFor(() => expect(field(canvasElement)).toHaveFocus())
+        expect(opener).not.toHaveFocus()
         await userEvent.click(within(dialog).getByRole("button", {name: i18n.t(`${KEY}.close`)}))
         await waitFor(() => expect(page(canvasElement).queryByRole("dialog")).toBeNull())
         expect(closes).toBe(1)
+        await waitFor(() => expect(opener).toHaveFocus())
         expect(asked).toEqual([])
     },
 }

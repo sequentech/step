@@ -1787,6 +1787,12 @@ async fn a_received_ballot_of_a_sealed_box_stays_received() -> Result<()> {
 /// A scope of no elections, which no evidence is in.
 const NO_ELECTIONS: [String; 0] = [];
 
+/// A synthetic printed Ballot ID; Ballot IDs are unique per event, and each
+/// test's events are its own.
+const RECEIPT_BALLOT_ID: &str = "FTBE-MHRX";
+/// A valid Ballot ID that no ballot of the test was given.
+const UNKNOWN_BALLOT_ID: &str = "2BCD-3EFG";
+
 /// A full ballot hash of its own: 64 lowercase hex digits.
 fn full_ballot_hash() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
@@ -1823,7 +1829,9 @@ async fn inclusion_reads_a_receipt_by_its_exact_ballot_id_in_its_event() -> Resu
     store.create_ballot_box(&other_event).await?;
     let mut ballot = Received::new(&event, &election, &area, "voter-a");
     ballot.hash = full_ballot_hash();
-    let ballot_id = ballot.receive(&store, &short_ballot_id()).await?;
+    // Fixed Ballot IDs, with letters, so another case is always another text.
+    let ballot_id = ballot.receive(&store, RECEIPT_BALLOT_ID).await?;
+    assert_eq!(ballot_id, RECEIPT_BALLOT_ID);
 
     // The signed receipt, its ballot and status: never who received it.
     assert_eq!(
@@ -1850,7 +1858,7 @@ async fn inclusion_reads_a_receipt_by_its_exact_ballot_id_in_its_event() -> Resu
     for (scope, reference) in [
         (&event, ballot_id[..4].to_string()),
         (&event, ballot_id.to_lowercase()),
-        (&event, short_ballot_id()),
+        (&event, UNKNOWN_BALLOT_ID.to_string()),
         (&event, ballot.hash.clone()),
         (&other_event, ballot_id.clone()),
     ] {
@@ -2074,6 +2082,112 @@ async fn inclusion_reads_a_direct_cast_by_its_full_digest_apart_from_receipts() 
     );
     drop_ballot_box(&store, &other_event).await?;
     drop_ballot_box(&store, &event).await
+}
+
+/// A store whose connections see the tables of `schema` alone.
+fn store_seeing(schema: &str) -> Result<PostgresStore> {
+    let mut config: tokio_postgres::Config =
+        std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?;
+    config.options(&format!("-c search_path={schema}"));
+    PostgresStore::new(config)
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn inclusion_refuses_evidence_whose_status_it_does_not_know() -> Result<()> {
+    let store = store().await?;
+    let (event, election, area, _) = ids();
+    let (hash, direct) = (full_ballot_hash(), full_ballot_hash());
+    // Rows as a newer release might write them, with a status this one does
+    // not know. They sit in copies of the ballot box's tables in a schema of
+    // their own, without the status checks; the tables themselves and their
+    // checks are untouched.
+    let schema = format!("inclusion_drift_{}", Uuid::new_v4().simple());
+    store
+        .client()
+        .await?
+        .batch_execute(&format!(
+            "CREATE SCHEMA {schema};
+             CREATE TABLE {schema}.ballot_box_received (LIKE ballot_box_received);
+             CREATE TABLE {schema}.ballot_box_ballot (LIKE ballot_box_ballot);
+             INSERT INTO {schema}.ballot_box_received (election_event_id, id, ballot_id,
+                 election_id, area_id, voter_id, ballot_hash, content, voter_signing_pk,
+                 voter_ballot_signature, received_at, key_id, received_signature, status)
+             VALUES ('{event}', gen_random_uuid(), '{RECEIPT_BALLOT_ID}', '{election}',
+                 '{area}', 'voter-a', '{hash}', 'received ciphertext', 'voter key',
+                 'voter signature', now(), 'key', 'signed', 'superseded');
+             INSERT INTO {schema}.ballot_box_ballot (election_event_id, seq, id, ballot_id,
+                 election_id, area_id, voter_id, format, content, pseudonym_hash,
+                 ballot_hash, voting_channel, status, accepted_at)
+             VALUES ('{event}', 1, gen_random_uuid(), '{direct}', '{election}', '{area}',
+                 'voter-d', 'test', 'direct ciphertext', decode(repeat('01', 64), 'hex'),
+                 decode(repeat('02', 64), 'hex'), 'ONLINE', 'superseded', now());"
+        ))
+        .await?;
+    let drifted = store_seeing(&schema)?;
+    let elections = [election];
+
+    // Such a row is an error, never evidence of a status it does not have nor
+    // an answer that there is none.
+    let unknown = |error: anyhow::Error, kind: &str| {
+        let message = format!("{error:#}");
+        assert!(
+            message.contains(&format!("Unknown {kind} status \"superseded\"")),
+            "{message}"
+        );
+    };
+    unknown(
+        drifted
+            .receipt_evidence_in_event(&event, RECEIPT_BALLOT_ID)
+            .await
+            .unwrap_err(),
+        "received ballot",
+    );
+    unknown(
+        drifted
+            .receipt_evidence_by_hash_in_event(&event, &elections, &hash, 2)
+            .await
+            .unwrap_err(),
+        "received ballot",
+    );
+    unknown(
+        drifted
+            .direct_cast_evidence_in_event(&event, &elections, &direct)
+            .await
+            .unwrap_err(),
+        "ballot",
+    );
+    drifted.close();
+    store
+        .client()
+        .await?
+        .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await?;
+    Ok(())
+}
+
+/// Without its database, an inclusion check reads no evidence: each read
+/// fails rather than answer that there is none.
+#[tokio::test]
+async fn inclusion_reads_fail_without_a_database() -> Result<()> {
+    let store = PostgresStore::new("postgresql://test@127.0.0.1/test".parse()?)?;
+    store.close();
+    let event = Uuid::new_v4().to_string();
+    let elections = [Uuid::new_v4().to_string()];
+    let hash = full_ballot_hash();
+    assert!(store
+        .receipt_evidence_in_event(&event, RECEIPT_BALLOT_ID)
+        .await
+        .is_err());
+    assert!(store
+        .receipt_evidence_by_hash_in_event(&event, &elections, &hash, 2)
+        .await
+        .is_err());
+    assert!(store
+        .direct_cast_evidence_in_event(&event, &elections, &hash)
+        .await
+        .is_err());
+    Ok(())
 }
 
 #[tokio::test]
