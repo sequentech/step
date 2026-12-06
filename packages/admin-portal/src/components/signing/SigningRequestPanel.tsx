@@ -38,7 +38,7 @@ import {
     type ISigningPanelData,
 } from "@/lib/signing/api"
 import {SignBlock, isViewer, signBlock, signerCertificate, signerName} from "@/lib/signing/request"
-import {requestStatusKey, shownRequestStatus} from "@/lib/signing/status"
+import {refusalReasons, requestStatusKey, shownRequestStatus} from "@/lib/signing/status"
 import {SignerEligibility, SigningCompletionState, SigningRequestStatus} from "@/lib/signing/types"
 import {DirectApprovalDialog, type DirectApprovalAttempts} from "./DirectApprovalDialog"
 import {SigningDialog} from "./SigningDialog"
@@ -65,6 +65,25 @@ const STATUS_COLOR: Record<SigningRequestStatus, ChipColor> = {
     [SigningRequestStatus.Cancelled]: "default",
     [SigningRequestStatus.Expired]: "default",
     [SigningRequestStatus.Failed]: "error",
+}
+
+/** A failed request: the reasons its action was refused, or that the log has the details. */
+const FailedRequestAlert: React.FC<{result: Record<string, unknown> | null}> = ({result}) => {
+    const {t} = useTranslation()
+    const reasons = refusalReasons(result)
+    if (reasons.length === 0) {
+        return <Alert severity="error">{t("signing.widget.panel.failed")}</Alert>
+    }
+    return (
+        <Alert severity="error" data-testid="signing-request-refused">
+            {t("signing.widget.panel.refused")}
+            <Box component="ul" sx={{m: 0, mt: 1, pl: 2.5, overflowWrap: "anywhere"}}>
+                {reasons.map((reason, index) => (
+                    <li key={`${index}:${reason}`}>{reason}</li>
+                ))}
+            </Box>
+        </Alert>
+    )
 }
 
 export interface ISigningRequestPanelProps {
@@ -483,7 +502,7 @@ export const SigningRequestPanel: React.FC<ISigningRequestPanelProps> = ({
                     ) : data.request.status === SigningRequestStatus.Expired ? (
                         <Alert severity="info">{t("signing.widget.panel.expired")}</Alert>
                     ) : data.request.status === SigningRequestStatus.Failed ? (
-                        <Alert severity="error">{t("signing.widget.panel.failed")}</Alert>
+                        <FailedRequestAlert result={data.request.execution_result} />
                     ) : null}
                     {waiting && data.completion?.state === SigningCompletionState.CannotComplete ? (
                         <Alert severity="warning" data-testid="signing-request-cannot-complete">

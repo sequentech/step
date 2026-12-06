@@ -6902,6 +6902,7 @@ const englishTranslation = {
                     expired:
                         "This request expired. Signatures given for it no longer count. Start it again to sign.",
                     failed: "All signatures are in, but the action failed. The log has the details.",
+                    refused: "All signatures are in, but the action was refused:",
                     details: "Details",
                     close: "Close the request panel",
                 },

@@ -6311,6 +6311,7 @@ const catalanTranslation: TranslationType = {
                     expired:
                         "Aquesta sol·licitud ha caducat. Les signatures que s'hi van donar ja no compten. Torneu-la a iniciar per signar.",
                     failed: "Hi són totes les signatures, però l'acció ha fallat. El registre en té els detalls.",
+                    refused: "Hi són totes les signatures, però l'acció s'ha rebutjat:",
                     details: "Detalls",
                     close: "Tancar el tauler de la sol·licitud",
                 },

@@ -6329,6 +6329,7 @@ const dutchTranslation: TranslationType = {
                     expired:
                         "Dit verzoek is verlopen. Handtekeningen die ervoor zijn gezet, tellen niet meer. Start het opnieuw om te ondertekenen.",
                     failed: "Alle handtekeningen zijn binnen, maar de actie is mislukt. Het logboek bevat de details.",
+                    refused: "Alle handtekeningen zijn binnen, maar de actie is geweigerd:",
                     details: "Details",
                     close: "Het verzoekpaneel sluiten",
                 },
