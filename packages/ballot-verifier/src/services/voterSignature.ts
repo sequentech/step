@@ -28,6 +28,14 @@ export enum EVoterSignatureCheck {
     INVALID = "INVALID",
 }
 
+/** What the published ballot style requires of an audited ballot's voter signature. */
+export enum EVoterSignatureRequirement {
+    /** A voter signature or credential is checked when the ballot has one. */
+    WHEN_PRESENT = "WHEN_PRESENT",
+    /** The ballot must carry a voter signature and a credential for its key. */
+    SIGNATURE_AND_CREDENTIAL = "SIGNATURE_AND_CREDENTIAL",
+}
+
 export type AcceptedVoterSignature =
     | EVoterSignatureCheck.UNSIGNED
     | EVoterSignatureCheck.SIGNED
@@ -37,8 +45,9 @@ export type AcceptedVoterSignature =
  * Checks the voter signature of an audited ballot, then its credential. The
  * signature covers the ballot as uploaded, so `auditableBallot` is the file.
  * The credential must come from the issuer that the published `ballotStyle`
- * names, never from one the file carries. With `requiresCredential`, a ballot
- * without the signature or the credential is MISSING.
+ * names, never from one the file carries. When the `requirement` is
+ * SIGNATURE_AND_CREDENTIAL, a ballot that lacks the signature or the
+ * credential is MISSING.
  */
 export const checkVoterSignature = (
     ballotService: Pick<
@@ -49,7 +58,7 @@ export const checkVoterSignature = (
     ballotStyle: IBallotStyle,
     ballotHash: string,
     encoding: EBallotEncoding,
-    requiresCredential: boolean
+    requirement: EVoterSignatureRequirement
 ): EVoterSignatureCheck => {
     const {
         voter_signing_pk: voterSigningPk,
@@ -57,7 +66,7 @@ export const checkVoterSignature = (
         voter_credential: voterCredential,
     } = auditableBallot
     if (
-        requiresCredential &&
+        EVoterSignatureRequirement.SIGNATURE_AND_CREDENTIAL === requirement &&
         (voterSigningPk == null || voterBallotSignature == null || voterCredential == null)
     ) {
         return EVoterSignatureCheck.MISSING

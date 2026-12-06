@@ -49,7 +49,11 @@ import {
     findPublishedBallotStyle,
     updateBallotStyleAndSelection,
 } from "../services/BallotStyles"
-import {EVoterSignatureCheck, checkVoterSignature} from "../services/voterSignature"
+import {
+    EVoterSignatureCheck,
+    EVoterSignatureRequirement,
+    checkVoterSignature,
+} from "../services/voterSignature"
 
 const ActionsContainer = styled(Box)`
     display: flex;
@@ -273,17 +277,19 @@ export const HomeScreen: React.FC<IProps> = ({
         // A published ballot style that names a credential issuer requires
         // every ballot's voter signature and credential. The Voting Portal
         // signs no demo vote, and without authentication no style is published.
-        const requiresCredential =
+        const voterSignatureRequirement =
             mustMatchPublishedStyle &&
             !ballotStyle.public_key?.is_demo &&
             !!ballotStyle.voter_credential_issuer
+                ? EVoterSignatureRequirement.SIGNATURE_AND_CREDENTIAL
+                : EVoterSignatureRequirement.WHEN_PRESENT
         const voterSignature = checkVoterSignature(
             ballotService,
             file,
             ballotStyle,
             ballotHash,
             encoding,
-            requiresCredential
+            voterSignatureRequirement
         )
         if (EVoterSignatureCheck.MISSING === voterSignature) {
             rejectBallot(false)
@@ -311,7 +317,12 @@ export const HomeScreen: React.FC<IProps> = ({
             ballot_id: ballotId,
             election_config: ballotStyle,
             decoded_questions: decodedBallot,
-            voter_signature: voterSignature,
+            // Without a published ballot style to check against, the credential's
+            // issuer is the one the file names, so only the signature is shown.
+            voter_signature:
+                !mustMatchPublishedStyle && EVoterSignatureCheck.CREDENTIALED === voterSignature
+                    ? EVoterSignatureCheck.SIGNED
+                    : voterSignature,
         })
         setShowError(false)
         setShowCiphertextError(false)

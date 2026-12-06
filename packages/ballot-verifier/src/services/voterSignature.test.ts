@@ -13,7 +13,13 @@ import {
     singleContestBallot,
 } from "../__mocks__/auditableBallots"
 import {EBallotEncoding} from "./ballotCiphertextVerification"
-import {EVoterSignatureCheck, checkVoterSignature} from "./voterSignature"
+import {
+    EVoterSignatureCheck,
+    EVoterSignatureRequirement,
+    checkVoterSignature,
+} from "./voterSignature"
+
+const {SIGNATURE_AND_CREDENTIAL, WHEN_PRESENT} = EVoterSignatureRequirement
 
 type VoterSignatureField = "voter_signing_pk" | "voter_ballot_signature" | "voter_credential"
 
@@ -38,7 +44,7 @@ const service = ({
 const check = (
     ballotService: ReturnType<typeof service>,
     ballot: IAuditableSingleBallot,
-    requiresCredential: boolean,
+    requirement: EVoterSignatureRequirement,
     ballotStyle = ballot.config
 ) =>
     checkVoterSignature(
@@ -47,7 +53,7 @@ const check = (
         ballotStyle,
         ballot.ballot_hash,
         EBallotEncoding.SINGLE_CONTEST,
-        requiresCredential
+        requirement
     )
 
 beforeEach(() => jest.spyOn(console, "log").mockImplementation(() => undefined))
@@ -63,7 +69,7 @@ describe("checkVoterSignature", () => {
             "voter_credential"
         )
 
-        expect(check(ballotService, ballot, false)).toBe(EVoterSignatureCheck.UNSIGNED)
+        expect(check(ballotService, ballot, WHEN_PRESENT)).toBe(EVoterSignatureCheck.UNSIGNED)
         expect(ballotService.verifyBallotSignature).not.toHaveBeenCalled()
         expect(ballotService.verifyVoterCredential).not.toHaveBeenCalled()
     })
@@ -76,9 +82,13 @@ describe("checkVoterSignature", () => {
     ])("reports a required ballot without %s as missing", (_missing, fields) => {
         const ballotService = service()
 
-        expect(check(ballotService, without(credentialBallot().ballot, ...fields), true)).toBe(
-            EVoterSignatureCheck.MISSING
-        )
+        expect(
+            check(
+                ballotService,
+                without(credentialBallot().ballot, ...fields),
+                SIGNATURE_AND_CREDENTIAL
+            )
+        ).toBe(EVoterSignatureCheck.MISSING)
         expect(ballotService.verifyBallotSignature).not.toHaveBeenCalled()
         expect(ballotService.verifyVoterCredential).not.toHaveBeenCalled()
     })
@@ -91,7 +101,7 @@ describe("checkVoterSignature", () => {
             "voter_ballot_signature"
         )
 
-        expect(check(ballotService, ballot, false)).toBe(EVoterSignatureCheck.INVALID)
+        expect(check(ballotService, ballot, WHEN_PRESENT)).toBe(EVoterSignatureCheck.INVALID)
         expect(ballotService.verifyVoterCredential).not.toHaveBeenCalled()
     })
 
@@ -99,7 +109,7 @@ describe("checkVoterSignature", () => {
         const ballotService = service()
         const {ballot} = singleContestBallot()
 
-        expect(check(ballotService, ballot, false)).toBe(EVoterSignatureCheck.SIGNED)
+        expect(check(ballotService, ballot, WHEN_PRESENT)).toBe(EVoterSignatureCheck.SIGNED)
         expect(ballotService.verifyBallotSignature).toHaveBeenCalledWith(
             ballot.ballot_hash,
             ballot.config.election_id,
@@ -118,7 +128,7 @@ describe("checkVoterSignature", () => {
         }
         const ballotStyle = {...ballot.config, voter_credential_issuer: publishedIssuer}
 
-        expect(check(ballotService, ballot, true, ballotStyle)).toBe(
+        expect(check(ballotService, ballot, SIGNATURE_AND_CREDENTIAL, ballotStyle)).toBe(
             EVoterSignatureCheck.CREDENTIALED
         )
         expect(ballotService.verifyVoterCredential).toHaveBeenCalledWith(
@@ -141,7 +151,7 @@ describe("checkVoterSignature", () => {
                 ballot.config,
                 ballot.ballot_hash,
                 EBallotEncoding.MULTI_CONTEST,
-                false
+                WHEN_PRESENT
             )
         ).toBe(EVoterSignatureCheck.SIGNED)
         expect(ballotService.verifyMultiBallotSignature).toHaveBeenCalledWith(
@@ -164,7 +174,7 @@ describe("checkVoterSignature", () => {
     ])("rejects a ballot whose signature %s", (_reason, signature) => {
         const ballotService = service({signature})
 
-        expect(check(ballotService, credentialBallot().ballot, true)).toBe(
+        expect(check(ballotService, credentialBallot().ballot, SIGNATURE_AND_CREDENTIAL)).toBe(
             EVoterSignatureCheck.INVALID
         )
         expect(ballotService.verifyVoterCredential).not.toHaveBeenCalled()
@@ -179,9 +189,9 @@ describe("checkVoterSignature", () => {
             },
         ],
     ])("rejects a ballot whose credential %s", (_reason, credential) => {
-        expect(check(service({credential}), credentialBallot().ballot, true)).toBe(
-            EVoterSignatureCheck.INVALID
-        )
+        expect(
+            check(service({credential}), credentialBallot().ballot, SIGNATURE_AND_CREDENTIAL)
+        ).toBe(EVoterSignatureCheck.INVALID)
     })
 
     it("rejects a credential when the published ballot style names no issuer", () => {
@@ -189,7 +199,9 @@ describe("checkVoterSignature", () => {
         const {ballot} = credentialBallot()
         const ballotStyle = {...ballot.config, voter_credential_issuer: undefined}
 
-        expect(check(ballotService, ballot, false, ballotStyle)).toBe(EVoterSignatureCheck.INVALID)
+        expect(check(ballotService, ballot, WHEN_PRESENT, ballotStyle)).toBe(
+            EVoterSignatureCheck.INVALID
+        )
         expect(ballotService.verifyVoterCredential).not.toHaveBeenCalled()
     })
 })
