@@ -3663,7 +3663,7 @@ const galegoTranslation: TranslationType = {
                     checking: "Comprobando as entradas do reconto…",
                     included:
                         "Incluída: cada área de contenda deste reconto á que pertence a papeleta cóntaa, no selo da urna desde o que o reconto rexistrou contar, nas entradas asinadas dos seus taboleiros de reconto, ou en ambos. Un selo por si só mostra a pertenza ao manifesto conxelado do selo, non que a papeleta chegase aos taboleiros dos custodios.",
-                    absent: "Non incluída: esta papeleta non está entre as entradas deste reconto, e o rexistro desas entradas está completo.",
+                    absent: "Non incluída: ningunha área de contenda deste reconto á que pertence a papeleta a conta, segundo o selo da urna desde o que o reconto rexistrou contar, segundo as entradas asinadas completas dos seus taboleiros de reconto, ou segundo ambos. Un selo por si só mostra unicamente que o manifesto conxelado do selo non lista a papeleta como contada, non que se buscase nos taboleiros dos custodios nin que non estea neles.",
                     malformed:
                         "Isto non é nin un ID de papeleta nin un hash completo de papeleta. Un ID de papeleta ten oito caracteres en dous grupos de catro, como FTBE-MHRX; un hash completo ten exactamente 64 díxitos hexadecimais.",
                     unavailable: {

@@ -4257,7 +4257,7 @@ const englishTranslation = {
                     checking: "Checking the tally's inputs…",
                     included:
                         "Included: every contest area of this tally that the ballot belongs to counts it, in the ballot box seal the tally recorded counting from, in the signed inputs of its tally boards, or both. A seal alone shows membership in the seal's frozen manifest, not that the ballot reached the trustees' boards.",
-                    absent: "Not included: this ballot is not among this tally's inputs, and the record of those inputs is complete.",
+                    absent: "Not included: no contest area of this tally that the ballot belongs to counts it, by the ballot box seal the tally recorded counting from, by the complete signed inputs of its tally boards, or both. A seal alone shows only that the seal's frozen manifest does not list the ballot as counted, not that the trustees' boards were searched or lack it.",
                     malformed:
                         "This is neither a Ballot ID nor a full ballot hash. A Ballot ID has eight characters in two groups of four, such as FTBE-MHRX; a full ballot hash has exactly 64 hexadecimal digits.",
                     unavailable: {

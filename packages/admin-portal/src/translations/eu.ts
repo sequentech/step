@@ -3657,7 +3657,7 @@ const basqueTranslation: TranslationType = {
                     checking: "Zenbaketaren sarrerak egiaztatzen…",
                     included:
                         "Barne: boto-txartela dagokion zenbaketa honetako lehia-eremu bakoitzak kontatzen du, zenbaketak kontatzeko erregistratu zuen hautetsontziaren zigiluan, bere zenbaketa-taulen sarrera sinatuetan, edo bietan. Zigiluak berak bakarrik zigiluaren manifestu izoztuko kidetasuna erakusten du, ez boto-txartela zaintzaileen tauletara iritsi zela.",
-                    absent: "Ez dago barne: boto-txartel hau ez dago zenbaketa honen sarreren artean, eta sarrera horien erregistroa osoa da.",
+                    absent: "Ez dago barne: boto-txartela dagokion zenbaketa honetako lehia-eremu batek ere ez du kontatzen, zenbaketak kontatzeko erregistratu zuen hautetsontziaren zigiluaren arabera, bere zenbaketa-taulen sarrera sinatu osoen arabera, edo bien arabera. Zigiluak berak bakarrik erakusten du zigiluaren manifestu izoztuak ez duela boto-txartela kontatutzat zerrendatzen, ez zaintzaileen taulak arakatu zirenik ezta boto-txartela haietan ez dagoenik.",
                     malformed:
                         "Hau ez da ez boto-txartel baten IDa ez boto-txartelaren hash osoa. IDak zortzi karaktere ditu, lauko bi taldetan, adibidez FTBE-MHRX; hash osoak 64 digitu hamaseitar ditu zehazki.",
                     unavailable: {

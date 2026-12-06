@@ -36,12 +36,15 @@ fn body(election_event_id: &str, tally_session_id: &str) -> Value {
     })
 }
 
-/// A synthetic short Ballot ID: no ballot of any test session has it.
+/// A synthetic, well-formed short Ballot ID: no ballot of any test session
+/// has it.
+const BALLOT_ID: &str = "FTBE-MHRX";
+
 fn inclusion_body(election_event_id: &str, tally_session_id: &str) -> Value {
     json!({
         "election_event_id": election_event_id,
         "tally_session_id": tally_session_id,
-        "ballot_id": "0123456789abcdef",
+        "ballot_id": BALLOT_ID,
     })
 }
 
@@ -415,4 +418,37 @@ async fn callers_whose_labels_exclude_an_election_of_the_session_are_forbidden()
     .await;
     assert_eq!(status, Status::Ok);
     assert_eq!(boards["boards"].as_array().map(Vec::len), Some(1));
+
+    // The allowed caller's inclusion request reaches the check: an
+    // initialization report answers before any ballot box is read.
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session
+         SET tally_type = 'INITIALIZATION_REPORT' WHERE id = $1",
+        &[&uuid(&session)],
+    )
+    .await;
+    let (status, inclusion) = json(
+        post(
+            &client,
+            INCLUSION,
+            &allowed,
+            &inclusion_body(&event.election_event_id, &session),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, Status::Ok);
+    assert_eq!(
+        inclusion,
+        json!({"status": "unavailable", "reason": "not_electoral"})
+    );
+    let response = post(
+        &client,
+        INCLUSION,
+        &south,
+        &inclusion_body(&event.election_event_id, &session),
+    )
+    .await;
+    assert_eq!(response.status(), Status::Forbidden);
 }

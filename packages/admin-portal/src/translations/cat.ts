@@ -3685,7 +3685,7 @@ const catalanTranslation: TranslationType = {
                     checking: "S'estan comprovant les entrades de l'escrutini…",
                     included:
                         "Inclosa: cada àrea de contesa d'aquest escrutini a la qual pertany la papereta la compta, al segell de l'urna des del qual l'escrutini va registrar comptar, a les entrades signades dels seus taulers d'escrutini, o a tots dos. Un segell sol mostra la pertinença al manifest congelat del segell, no que la papereta arribés als taulers dels custodis.",
-                    absent: "No inclosa: aquesta papereta no és entre les entrades d'aquest escrutini, i el registre d'aquestes entrades és complet.",
+                    absent: "No inclosa: cap àrea de contesa d'aquest escrutini a la qual pertany la papereta la compta, segons el segell de l'urna des del qual l'escrutini va registrar comptar, segons les entrades signades completes dels seus taulers d'escrutini, o segons tots dos. Un segell sol mostra només que el manifest congelat del segell no llista la papereta com a comptada, no que s'hagi cercat als taulers dels custodis ni que no hi sigui.",
                     malformed:
                         "Això no és ni un ID de papereta ni un hash complet de papereta. Un ID de papereta té vuit caràcters en dos grups de quatre, com FTBE-MHRX; un hash complet té exactament 64 dígits hexadecimals.",
                     unavailable: {

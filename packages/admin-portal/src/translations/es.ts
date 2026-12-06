@@ -4138,7 +4138,7 @@ const spanishTranslation: TranslationType = {
                     checking: "Comprobando las entradas del recuento…",
                     included:
                         "Incluida: cada área de contienda de este recuento a la que pertenece la papeleta la cuenta, en el sello de la urna desde el que el recuento registró contar, en las entradas firmadas de sus tableros de recuento, o en ambos. Un sello por sí solo muestra la pertenencia al manifiesto congelado del sello, no que la papeleta llegara a los tableros de los custodios.",
-                    absent: "No incluida: esta papeleta no está entre las entradas de este recuento, y el registro de esas entradas está completo.",
+                    absent: "No incluida: ninguna área de contienda de este recuento a la que pertenece la papeleta la cuenta, según el sello de la urna desde el que el recuento registró contar, según las entradas firmadas completas de sus tableros de recuento, o según ambos. Un sello por sí solo muestra únicamente que el manifiesto congelado del sello no lista la papeleta como contada, no que se buscara en los tableros de los custodios ni que no esté en ellos.",
                     malformed:
                         "Esto no es ni un ID de papeleta ni un hash completo de papeleta. Un ID de papeleta tiene ocho caracteres en dos grupos de cuatro, como FTBE-MHRX; un hash completo tiene exactamente 64 dígitos hexadecimales.",
                     unavailable: {

@@ -3704,7 +3704,7 @@ const frenchTranslation: TranslationType = {
                     checking: "Vérification des entrées du dépouillement…",
                     included:
                         "Inclus : chaque zone de scrutin de ce dépouillement à laquelle appartient le bulletin le compte, dans le scellé de l'urne à partir duquel le dépouillement a enregistré compter, dans les entrées signées de ses tableaux de dépouillement, ou dans les deux. Un scellé seul montre l'appartenance au manifeste figé du scellé, pas que le bulletin a atteint les tableaux des dépositaires.",
-                    absent: "Non inclus : ce bulletin ne fait pas partie des entrées de ce dépouillement, et le registre de ces entrées est complet.",
+                    absent: "Non inclus : aucune zone de scrutin de ce dépouillement à laquelle appartient le bulletin ne le compte, d'après le scellé de l'urne à partir duquel le dépouillement a enregistré compter, d'après les entrées signées complètes de ses tableaux de dépouillement, ou d'après les deux. Un scellé seul montre uniquement que le manifeste figé du scellé ne liste pas le bulletin comme compté, pas que les tableaux des dépositaires ont été consultés ni qu'il en est absent.",
                     malformed:
                         "Ceci n'est ni un identifiant de bulletin ni un hachage complet de bulletin. L'identifiant compte huit caractères en deux groupes de quatre, par exemple FTBE-MHRX ; le hachage complet compte exactement 64 chiffres hexadécimaux.",
                     unavailable: {

@@ -3681,7 +3681,7 @@ const dutchTranslation: TranslationType = {
                     checking: "De invoer van de telling wordt gecontroleerd…",
                     included:
                         "Opgenomen: elk wedstrijdgebied van deze telling waartoe het stembiljet behoort telt het, in de stembuszegel waarvan de telling vastlegde te tellen, in de ondertekende invoer van haar tellingsborden, of in beide. Een zegel alleen toont lidmaatschap van het bevroren manifest van de zegel, niet dat het stembiljet de borden van de beheerders heeft bereikt.",
-                    absent: "Niet opgenomen: dit stembiljet behoort niet tot de invoer van deze telling, en het overzicht van die invoer is volledig.",
+                    absent: "Niet opgenomen: geen enkel wedstrijdgebied van deze telling waartoe het stembiljet behoort telt het, volgens de stembuszegel waarvan de telling vastlegde te tellen, volgens de volledige ondertekende invoer van haar tellingsborden, of volgens beide. Een zegel alleen toont enkel dat het bevroren manifest van de zegel het stembiljet niet als geteld vermeldt, niet dat de borden van de beheerders zijn doorzocht of dat het er niet op staat.",
                     malformed:
                         "Dit is geen stembiljet-ID en geen volledige stembiljet-hash. Een stembiljet-ID heeft acht tekens in twee groepen van vier, zoals FTBE-MHRX; een volledige hash heeft precies 64 hexadecimale cijfers.",
                     unavailable: {

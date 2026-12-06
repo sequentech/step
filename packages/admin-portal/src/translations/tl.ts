@@ -3712,7 +3712,7 @@ const tagalogTranslation: TranslationType = {
                     checking: "Sinusuri ang mga input ng tally…",
                     included:
                         "Kasama: binibilang ito ng bawat contest area ng tally na ito na kinabibilangan ng balota, sa ballot box seal na itinala ng tally na pinagbilangan nito, sa mga pinirmahang input ng mga tally board nito, o sa pareho. Ang seal lamang ay nagpapakita ng pagiging kasapi sa frozen na manifest ng seal, hindi na umabot ang balota sa mga board ng mga trustee.",
-                    absent: "Hindi kasama: ang balotang ito ay wala sa mga input ng tally na ito, at kumpleto ang talaan ng mga input na iyon.",
+                    absent: "Hindi kasama: walang contest area ng tally na ito na kinabibilangan ng balota ang bumibilang nito, ayon sa ballot box seal na itinala ng tally na pinagbilangan nito, ayon sa kumpletong pinirmahang input ng mga tally board nito, o ayon sa pareho. Ang seal lamang ay nagpapakita lang na hindi inililista ng frozen na manifest ng seal ang balota bilang binilang, hindi na hinanap ito sa mga board ng mga trustee o na wala ito roon.",
                     malformed:
                         "Hindi ito Ballot ID o buong ballot hash. Ang Ballot ID ay may walong karakter sa dalawang grupo ng apat, gaya ng FTBE-MHRX; ang buong ballot hash ay may eksaktong 64 na hexadecimal na digit.",
                     unavailable: {
