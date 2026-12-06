@@ -114,6 +114,8 @@ const dutchTranslation: TranslationType = {
                 succeeded:
                     "De tenant is teruggezet. U kunt het configuratiepakket en de ondertekenaarslijst opnieuw importeren.",
                 failed: "De terugzetting is niet voltooid. De tenant blijft vergrendeld totdat een terugzetting voltooid is: voer haar opnieuw uit.",
+                failedUnchanged:
+                    "De terugzetting is geweigerd voordat er iets veranderde: de tenant is niet vergrendeld.",
                 previewFailed: "Kon niet lezen wat terugzetten zou verwijderen.",
                 retry: "Opnieuw proberen",
                 unknown:
@@ -129,7 +131,7 @@ const dutchTranslation: TranslationType = {
                     "De Gold-verificatie is niet voltooid, dus er is niets teruggezet. Verifieer opnieuw met Gold om terug te zetten.",
                 confirmWithGold: "Verifiëren met Gold en terugzetten",
                 erasePhrase:
-                    "Er zijn stembiljetten uitgebracht of verzegeld. Typ {{phrase}} om ze ook te wissen",
+                    "Er zijn stembiljetten uitgebracht of stembussen verzegeld. Typ {{phrase}} om ze ook te wissen",
                 otherTenants:
                     "Dit is de beheertenant. De andere tenants blijven zoals ze zijn en blijven werken. Vink ze aan om er enkele met dit terugzetten te verwijderen, met alles erin:",
                 deleteTenant:
@@ -138,7 +140,12 @@ const dutchTranslation: TranslationType = {
                 deletesTenants:
                     "Het terugzetten verwijdert ook {{count}} tenant(s), met alles erin. Dit kan niet ongedaan worden gemaakt.",
                 deleteTenantLabel: "Typ {{slug}} om deze tenant te verwijderen",
-                confirmLabel: "Typ {{slug}} om te bevestigen",
+                confirmLabel: "Typ {{phrase}} om te bevestigen",
+                votingOpenIn: "Open in: {{elections}}",
+                ballotsIn:
+                    "{{event}}, {{election}}: {{cast}} stembiljet(ten) uitgebracht, {{sealed}} stembus(sen) verzegeld",
+                ballotsInDeletedEvents:
+                    "Verwijderde verkiezingsevenementen: {{cast}} stembiljet(ten) uitgebracht",
                 confirm: "Tenant terugzetten",
                 cancel: "Annuleren",
                 close: "Sluiten",
@@ -153,11 +160,19 @@ const dutchTranslation: TranslationType = {
                     voting_open: "De stemming is open in {{event}}. Sluit die eerst.",
                     locked_down: "{{event}} is vergrendeld.",
                     ballots:
-                        "Er zijn stembiljetten uitgebracht ({{cast}}) of verzegeld ({{sealed}}). Deze installatie staat niet toe ze te wissen.",
+                        "Er zijn stembiljetten uitgebracht ({{cast}}) of stembussen verzegeld ({{sealed}}). Deze installatie staat niet toe ze te wissen.",
                     ballots_overridable:
-                        "Er zijn stembiljetten uitgebracht ({{cast}}) of verzegeld ({{sealed}}). Typ de zin hieronder om ze ook te wissen.",
+                        "Er zijn stembiljetten uitgebracht ({{cast}}) of stembussen verzegeld ({{sealed}}). Typ de zin hieronder om ze ook te wissen.",
                     ballots_unknown:
                         "De stembiljetten kunnen nu niet worden geteld, dus het is niet bekend wat verwijderen zou wissen. Probeer het later opnieuw.",
+                    caller_access: {
+                        groups_deleted:
+                            "Uw account krijgt toegang via groepen die de terugzetting verwijdert ({{groups}}). Laat een beheerder wiens toegang uit behouden groepen komt de tenant terugzetten.",
+                        roles_lost:
+                            "Uw account zou rollen verliezen die de groepen het nu geven ({{roles}}). Laat een beheerder die die rollen houdt de tenant terugzetten.",
+                        emails_held:
+                            "Gebruikers hebben e-mailadressen die vóór de eerste import van andere gebruikers waren ({{emails}}), en de terugzetting kan ze niet vrijmaken. Wijzig de e-mailadressen van die gebruikers en zet daarna opnieuw terug.",
+                    },
                 },
             },
         },

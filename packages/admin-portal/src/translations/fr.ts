@@ -116,6 +116,8 @@ const frenchTranslation: TranslationType = {
                 succeeded:
                     "Le locataire a été réinitialisé. Vous pouvez importer à nouveau le paquet de configuration et sa liste de signataires.",
                 failed: "La réinitialisation ne s’est pas terminée. Le locataire reste verrouillé jusqu’à ce qu’une réinitialisation se termine : relancez-la.",
+                failedUnchanged:
+                    "La réinitialisation a été refusée avant de rien changer : le locataire n’est pas verrouillé.",
                 previewFailed: "Impossible de lire ce qu’une réinitialisation supprimerait.",
                 retry: "Réessayer",
                 unknown:
@@ -131,7 +133,7 @@ const frenchTranslation: TranslationType = {
                     "La vérification Gold n’a pas abouti, rien n’a donc été réinitialisé. Vérifiez à nouveau avec Gold pour réinitialiser.",
                 confirmWithGold: "Vérifier avec Gold et réinitialiser",
                 erasePhrase:
-                    "Des bulletins ont été déposés ou scellés. Pour les effacer aussi, saisissez {{phrase}}",
+                    "Des bulletins ont été déposés ou des urnes scellées. Pour les effacer aussi, saisissez {{phrase}}",
                 otherTenants:
                     "Ceci est le locataire d’administration. Les autres locataires sont conservés tels quels et continuent de fonctionner. Pour en supprimer certains avec cette réinitialisation, avec tout leur contenu, cochez-les :",
                 deleteTenant:
@@ -140,7 +142,12 @@ const frenchTranslation: TranslationType = {
                 deletesTenants:
                     "La réinitialisation supprime aussi {{count}} locataire(s), avec tout leur contenu. C’est irréversible.",
                 deleteTenantLabel: "Saisissez {{slug}} pour supprimer ce locataire",
-                confirmLabel: "Saisissez {{slug}} pour confirmer",
+                confirmLabel: "Saisissez {{phrase}} pour confirmer",
+                votingOpenIn: "Ouvert dans : {{elections}}",
+                ballotsIn:
+                    "{{event}}, {{election}} : {{cast}} bulletin(s) déposé(s), {{sealed}} urne(s) scellée(s)",
+                ballotsInDeletedEvents:
+                    "Événements électoraux supprimés : {{cast}} bulletin(s) déposé(s)",
                 confirm: "Réinitialiser le locataire",
                 cancel: "Annuler",
                 close: "Fermer",
@@ -155,11 +162,19 @@ const frenchTranslation: TranslationType = {
                     voting_open: "Le vote est ouvert dans {{event}}. Fermez-le d’abord.",
                     locked_down: "{{event}} est verrouillé.",
                     ballots:
-                        "Des bulletins ont été déposés ({{cast}}) ou scellés ({{sealed}}). Ce déploiement ne permet pas de les effacer.",
+                        "Des bulletins ont été déposés ({{cast}}) ou des urnes scellées ({{sealed}}). Ce déploiement ne permet pas de les effacer.",
                     ballots_overridable:
-                        "Des bulletins ont été déposés ({{cast}}) ou scellés ({{sealed}}). Saisissez la phrase ci-dessous pour les effacer aussi.",
+                        "Des bulletins ont été déposés ({{cast}}) ou des urnes scellées ({{sealed}}). Saisissez la phrase ci-dessous pour les effacer aussi.",
                     ballots_unknown:
                         "Ses bulletins ne peuvent pas être comptés pour le moment : on ne sait donc pas ce que sa suppression effacerait. Réessayez plus tard.",
+                    caller_access: {
+                        groups_deleted:
+                            "Votre compte tient son accès de groupes que la réinitialisation supprime ({{groups}}). Demandez à un administrateur dont l’accès vient de groupes conservés de réinitialiser le locataire.",
+                        roles_lost:
+                            "Votre compte perdrait des rôles que ses groupes lui donnent aujourd’hui ({{roles}}). Demandez à un administrateur qui garde ces rôles de réinitialiser le locataire.",
+                        emails_held:
+                            "Des utilisateurs ont des adresses e-mail qui appartenaient à d’autres utilisateurs avant le premier import ({{emails}}), et la réinitialisation ne peut pas les libérer. Changez les adresses de ces utilisateurs, puis relancez la réinitialisation.",
+                    },
                 },
             },
         },

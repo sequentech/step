@@ -111,6 +111,8 @@ const galegoTranslation: TranslationType = {
                 succeeded:
                     "O inquilino restableceuse. Podes importar de novo o paquete de configuración e a súa lista de asinantes.",
                 failed: "O restablecemento non rematou. O inquilino segue bloqueado ata que remate un: execútao de novo.",
+                failedUnchanged:
+                    "O restablecemento rexeitouse antes de cambiar nada: o inquilino non está bloqueado.",
                 previewFailed: "Non se puido ler que borraría un restablecemento.",
                 retry: "Tentar de novo",
                 unknown:
@@ -126,7 +128,7 @@ const galegoTranslation: TranslationType = {
                     "A verificación con Gold non se completou, así que non se restableceu nada. Verifica de novo con Gold para restablecer.",
                 confirmWithGold: "Verificar con Gold e restablecer",
                 erasePhrase:
-                    "Emitíronse ou seláronse papeletas. Para borralas tamén, escribe {{phrase}}",
+                    "Emitíronse papeletas ou seláronse urnas. Para borralas tamén, escribe {{phrase}}",
                 otherTenants:
                     "Este é o inquilino de administración. Os demais inquilinos consérvanse tal como están e seguen funcionando. Para borrar algúns deles con este restablecemento, con todo o que conteñen, márcaos:",
                 deleteTenant:
@@ -135,7 +137,12 @@ const galegoTranslation: TranslationType = {
                 deletesTenants:
                     "O restablecemento tamén borra {{count}} inquilino(s), con todo o que conteñen. Non se pode desfacer.",
                 deleteTenantLabel: "Escribe {{slug}} para borrar este inquilino",
-                confirmLabel: "Escribe {{slug}} para confirmar",
+                confirmLabel: "Escribe {{phrase}} para confirmar",
+                votingOpenIn: "Aberta en: {{elections}}",
+                ballotsIn:
+                    "{{event}}, {{election}}: {{cast}} papeleta(s) emitida(s), {{sealed}} urna(s) selada(s)",
+                ballotsInDeletedEvents:
+                    "Eventos electorais eliminados: {{cast}} papeleta(s) emitida(s)",
                 confirm: "Restablecer inquilino",
                 cancel: "Cancelar",
                 close: "Pechar",
@@ -150,11 +157,19 @@ const galegoTranslation: TranslationType = {
                     voting_open: "A votación está aberta en {{event}}. Péchaa primeiro.",
                     locked_down: "{{event}} está bloqueado.",
                     ballots:
-                        "Emitíronse ({{cast}}) ou seláronse ({{sealed}}) papeletas. Este despregamento non permite borralas.",
+                        "Emitíronse papeletas ({{cast}}) ou seláronse urnas ({{sealed}}). Este despregamento non permite borralas.",
                     ballots_overridable:
-                        "Emitíronse ({{cast}}) ou seláronse ({{sealed}}) papeletas. Escribe a frase de abaixo para borralas tamén.",
+                        "Emitíronse papeletas ({{cast}}) ou seláronse urnas ({{sealed}}). Escribe a frase de abaixo para borralas tamén.",
                     ballots_unknown:
                         "Agora non se poden contar as súas papeletas, así que non se sabe que borraría eliminalo. Téntao máis tarde.",
+                    caller_access: {
+                        groups_deleted:
+                            "A túa conta obtén acceso de grupos que o restablecemento elimina ({{groups}}). Pídelle a un administrador con acceso de grupos que se conservan que restableza o inquilino.",
+                        roles_lost:
+                            "A túa conta perdería roles que agora lle dan os seus grupos ({{roles}}). Pídelle a un administrador que conserve eses roles que restableza o inquilino.",
+                        emails_held:
+                            "Hai usuarios con correos que eran doutros usuarios antes da primeira importación ({{emails}}), e o restablecemento non pode liberalos. Cambia os correos deses usuarios e volve restablecer.",
+                    },
                 },
             },
         },

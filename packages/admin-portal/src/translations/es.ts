@@ -104,6 +104,8 @@ const spanishTranslation: TranslationType = {
                 succeeded:
                     "El inquilino se ha restablecido. Puede volver a importar el paquete de configuración y su lista de firmantes.",
                 failed: "El restablecimiento no terminó. El inquilino sigue bloqueado hasta que termine uno: vuelva a ejecutarlo.",
+                failedUnchanged:
+                    "El restablecimiento se rechazó antes de cambiar nada: el inquilino no está bloqueado.",
                 previewFailed: "No se pudo leer qué borraría un restablecimiento.",
                 retry: "Reintentar",
                 unknown:
@@ -119,7 +121,7 @@ const spanishTranslation: TranslationType = {
                     "La verificación con Gold no se completó, así que no se restableció nada. Vuelva a verificar con Gold para restablecer.",
                 confirmWithGold: "Verificar con Gold y restablecer",
                 erasePhrase:
-                    "Se emitieron o sellaron papeletas. Para borrarlas también, escriba {{phrase}}",
+                    "Se emitieron papeletas o se sellaron urnas. Para borrarlas también, escriba {{phrase}}",
                 otherTenants:
                     "Este es el inquilino de administración. Los demás inquilinos se conservan tal como están y siguen funcionando. Para borrar algunos de ellos con este restablecimiento, con todo lo que contienen, márquelos:",
                 deleteTenant:
@@ -128,7 +130,12 @@ const spanishTranslation: TranslationType = {
                 deletesTenants:
                     "El restablecimiento también borra {{count}} inquilino(s), con todo lo que contienen. No se puede deshacer.",
                 deleteTenantLabel: "Escriba {{slug}} para borrar este inquilino",
-                confirmLabel: "Escriba {{slug}} para confirmar",
+                confirmLabel: "Escriba {{phrase}} para confirmar",
+                votingOpenIn: "Abierta en: {{elections}}",
+                ballotsIn:
+                    "{{event}}, {{election}}: {{cast}} papeleta(s) emitida(s), {{sealed}} urna(s) sellada(s)",
+                ballotsInDeletedEvents:
+                    "Eventos electorales eliminados: {{cast}} papeleta(s) emitida(s)",
                 confirm: "Restablecer inquilino",
                 cancel: "Cancelar",
                 close: "Cerrar",
@@ -143,11 +150,19 @@ const spanishTranslation: TranslationType = {
                     voting_open: "La votación está abierta en {{event}}. Ciérrela primero.",
                     locked_down: "{{event}} está bloqueado.",
                     ballots:
-                        "Se emitieron ({{cast}}) o sellaron ({{sealed}}) papeletas. Este despliegue no permite borrarlas.",
+                        "Se emitieron papeletas ({{cast}}) o se sellaron urnas ({{sealed}}). Este despliegue no permite borrarlas.",
                     ballots_overridable:
-                        "Se emitieron ({{cast}}) o sellaron ({{sealed}}) papeletas. Escriba la frase de abajo para borrarlas también.",
+                        "Se emitieron papeletas ({{cast}}) o se sellaron urnas ({{sealed}}). Escriba la frase de abajo para borrarlas también.",
                     ballots_unknown:
                         "Ahora no se pueden contar sus papeletas, así que no se sabe qué borraría eliminarlo. Inténtelo más tarde.",
+                    caller_access: {
+                        groups_deleted:
+                            "Su cuenta obtiene acceso de grupos que el restablecimiento elimina ({{groups}}). Pida a un administrador cuyo acceso venga de grupos que se conservan que restablezca el inquilino.",
+                        roles_lost:
+                            "Su cuenta perdería roles que hoy le dan sus grupos ({{roles}}). Pida a un administrador que conserve esos roles que restablezca el inquilino.",
+                        emails_held:
+                            "Hay usuarios con correos que pertenecían a otros usuarios antes de la primera importación ({{emails}}), y el restablecimiento no puede liberarlos. Cambie los correos de esos usuarios y vuelva a restablecer.",
+                    },
                 },
             },
             sectionResults: "Resultados por sección",

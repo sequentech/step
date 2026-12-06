@@ -226,6 +226,29 @@ export type Refusal =
           elections?: ElectionBallots[]
       }
     | {kind: "ballots_unknown"}
+    | {kind: "caller_access"; access: CallerRefusal}
+
+/** Why the admin doing the reset can't: they would lose their access, or
+ * the restore can't give back the emails it should. */
+export type CallerRefusal =
+    | {reason: "groups_deleted"; groups: string[]}
+    | {reason: "roles_lost"; roles: string[]}
+    | {reason: "emails_held"; emails: string[]; why: string}
+
+/** The reason a failed reset's task logged, without the log's own prefixes. */
+export const failureReason = (logs: unknown): string | undefined => {
+    if (!Array.isArray(logs)) return undefined
+    const text = (logs as {log_text?: unknown}[])
+        .map((log) => log?.log_text)
+        .filter((text): text is string => typeof text === "string" && text.startsWith("Error"))
+        .pop()
+    return text?.replace(/^Error:\s*/, "").replace(/^Error resetting the tenant:\s*/, "")
+}
+
+/** Whether a reset's task got as far as its claim, which locks the tenant
+ * and records what the cleanup needs. */
+const claimed = (annotations: unknown): boolean =>
+    typeof annotations === "object" && annotations !== null && "reset_manifest" in annotations
 
 /** Another tenant, which the super-admin tenant's reset deletes only when
  * the admin chooses it. */
@@ -294,6 +317,13 @@ const totalRows = (rows: Record<string, number>): number =>
 
 type Phase = "idle" | "submitting" | "running" | "succeeded" | "failed" | "unknown"
 
+/** How a failed reset ended. */
+interface Failure {
+    reason?: string
+    /** The reset locked the tenant, or it was locked before. */
+    locked: boolean
+}
+
 interface TenantResetCardProps {
     tenantId: string | null
     /** Called once a reset has run, so the page drops what it deleted. */
@@ -338,6 +368,8 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     )
     const [taskId, setTaskId] = useState<string | null>(resume?.taskId ?? null)
     const [error, setError] = useState<string | null>(resume?.error ?? null)
+    // Kept: the task stops being read once the reset ended.
+    const [failure, setFailure] = useState<Failure | null>(null)
 
     const [loadPreview, {data, loading, error: previewError, refetch}] = useLazyQuery<{
         tenant_reset_preview: TenantResetPreview
@@ -403,6 +435,10 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
             reloadPreview()
             onReset?.()
         } else if (task?.execution_status === "FAILED") {
+            setFailure({
+                reason: failureReason(task.logs),
+                locked: claimed(task.annotations) || !!data?.tenant_reset_preview?.resetting,
+            })
             setPhase("failed")
             endResumedReset()
             reloadPreview()
@@ -447,6 +483,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
         setChosenIds([])
         setTypedTenants({})
         setError(null)
+        setFailure(null)
         setGold("none")
         setPhase("idle")
         setTaskId(null)
@@ -634,6 +671,16 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                         {cast: r.cast, sealed: r.sealed}
                     )
                 )
+            case "caller_access":
+                return String(
+                    t(`configurationPackage.reset.refusal.caller_access.${r.access.reason}`, {
+                        ...(r.access.reason === "groups_deleted"
+                            ? {groups: r.access.groups.join(", ")}
+                            : r.access.reason === "roles_lost"
+                              ? {roles: r.access.roles.join(", ")}
+                              : {emails: r.access.emails.join(", ")}),
+                    })
+                )
             default:
                 return String(t(`configurationPackage.reset.refusal.${r.kind}`))
         }
@@ -682,16 +729,6 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
             default:
                 return null
         }
-    }
-
-    const failureMessage = (): string | undefined => {
-        const logs = task?.logs
-        if (!Array.isArray(logs)) return undefined
-        // Task logs are {created_date, log_text}; the failure is the reset's error.
-        const failure = (logs as {log_text?: unknown}[])
-            .map((log) => log?.log_text)
-            .find((text): text is string => typeof text === "string" && text.startsWith("Error"))
-        return failure
     }
 
     return (
@@ -790,10 +827,14 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                         </Alert>
                     ) : phase === "failed" ? (
                         <Alert severity="error" data-testid="tenant-reset-failed">
-                            {t("configurationPackage.reset.failed")}
-                            {failureMessage() && (
+                            {t(
+                                failure?.locked === false
+                                    ? "configurationPackage.reset.failedUnchanged"
+                                    : "configurationPackage.reset.failed"
+                            )}
+                            {failure?.reason && (
                                 <Box component="span" sx={{display: "block", mt: 1}}>
-                                    {failureMessage()}
+                                    {failure.reason}
                                 </Box>
                             )}
                         </Alert>

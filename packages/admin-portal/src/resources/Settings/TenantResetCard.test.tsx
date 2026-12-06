@@ -61,8 +61,10 @@ jest.mock("@apollo/client", () => ({
         },
     ],
     useMutation: () => [mockReset],
-    useQuery: () => ({
-        data: mockTasks ? {sequent_backend_tasks_execution: mockTasks} : undefined,
+    // As Apollo does, a skipped query gives no data.
+    useQuery: (_query: unknown, options?: {skip?: boolean}) => ({
+        data:
+            mockTasks && !options?.skip ? {sequent_backend_tasks_execution: mockTasks} : undefined,
         loading: false,
         refetch: mockRefetchTask,
     }),
@@ -76,7 +78,9 @@ jest.mock("react-i18next", () => ({
 }))
 // The names come from the sidebar tree's renderer, which reads records
 // through ui-core and react-admin; this Jest setup loads neither.
-jest.mock("@sequentech/ui-core", () => jest.requireActual("../../../../ui-core/src/services/translate"))
+jest.mock("@sequentech/ui-core", () =>
+    jest.requireActual("../../../../ui-core/src/services/translate")
+)
 jest.mock("react-admin", () => ({useGetOne: () => ({data: undefined})}))
 jest.mock("@/providers/AuthContextProvider", () => ({
     AuthContext: require("react").createContext({
@@ -598,6 +602,79 @@ test("tells the page once the reset succeeded", async () => {
     rerender(<TenantResetCard tenantId={TENANT} onReset={onReset} />)
     expect(await screen.findByTestId("tenant-reset-succeeded")).toBeInTheDocument()
     expect(onReset).toHaveBeenCalledTimes(1)
+})
+
+const CALLER_REFUSED =
+    "Your account would lose roles its groups give it now (publish-election-write, sign-generate-vvpat): have an admin who keeps those roles reset the tenant"
+const failedTask = (reason: string, annotations: unknown = {}): Task[] => [
+    {
+        id: "task-1",
+        execution_status: "FAILED",
+        annotations,
+        logs: [
+            {created_date: "2026-12-06T04:00:00Z", log_text: "Reset started"},
+            {
+                created_date: "2026-12-06T04:00:01Z",
+                log_text: `Error: Error resetting the tenant: ${reason}`,
+            },
+        ],
+    },
+]
+
+test("a reset refused before its claim shows why, and that nothing changed", async () => {
+    const {rerender} = await startReset()
+    mockTasks = failedTask(CALLER_REFUSED)
+    rerender(<TenantResetCard tenantId={TENANT} />)
+    const failed = await screen.findByTestId("tenant-reset-failed")
+    expect(failed).toHaveTextContent(CALLER_REFUSED)
+    expect(failed).toHaveTextContent("configurationPackage.reset.failedUnchanged")
+    expect(screen.queryByText("configurationPackage.reset.failed")).not.toBeInTheDocument()
+    expect(failed).not.toHaveTextContent("Error resetting the tenant")
+})
+
+test("a reset that failed after locking the tenant shows why, and that it stays locked", async () => {
+    const {rerender} = await startReset()
+    mockTasks = failedTask("Error deleting the event realms", {
+        reset_manifest: {election_event_ids: ["e1"]},
+    })
+    rerender(<TenantResetCard tenantId={TENANT} />)
+    const failed = await screen.findByTestId("tenant-reset-failed")
+    expect(failed).toHaveTextContent("Error deleting the event realms")
+    expect(screen.getByText("configurationPackage.reset.failed")).toBeInTheDocument()
+})
+
+test("finishing a reset of a locked tenant that fails again says it stays locked", async () => {
+    mockPreview = preview({resetting: true})
+    const {rerender} = render(<TenantResetCard tenantId={TENANT} />)
+    fireEvent.click(screen.getByRole("button", {name: "configurationPackage.reset.finish"}))
+    type("tenant-reset-confirmation", "RESET")
+    fireEvent.click(confirmButton())
+    expect(await screen.findByText("configurationPackage.reset.running")).toBeInTheDocument()
+    mockTasks = failedTask(CALLER_REFUSED)
+    rerender(<TenantResetCard tenantId={TENANT} />)
+    const failed = await screen.findByTestId("tenant-reset-failed")
+    expect(failed).toHaveTextContent(CALLER_REFUSED)
+    expect(screen.getByText("configurationPackage.reset.failed")).toBeInTheDocument()
+})
+
+test("an admin who would lose their access is told why, and can't start the reset", () => {
+    mockPreview = preview({
+        refusals: [
+            {
+                kind: "caller_access",
+                access: {
+                    reason: "roles_lost",
+                    roles: ["publish-election-write", "sign-generate-vvpat"],
+                },
+            },
+        ],
+    })
+    openDialog()
+    expect(screen.getByTestId("tenant-reset-refusals")).toHaveTextContent(
+        'configurationPackage.reset.refusal.caller_access.roles_lost {"roles":"publish-election-write, sign-generate-vvpat"}'
+    )
+    type("tenant-reset-confirmation", "RESET")
+    expect(confirmButton()).toBeDisabled()
 })
 
 test("a task that can't be read leaves the outcome unknown and the dialog closable", async () => {

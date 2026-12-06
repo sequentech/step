@@ -112,6 +112,8 @@ const catalanTranslation: TranslationType = {
                 succeeded:
                     "El llogater s'ha restablert. Podeu tornar a importar el paquet de configuració i la seva llista de signants.",
                 failed: "El restabliment no va acabar. El llogater continua bloquejat fins que n'acabi un: torneu-lo a executar.",
+                failedUnchanged:
+                    "El restabliment s'ha rebutjat abans de canviar res: el llogater no està bloquejat.",
                 previewFailed: "No s'ha pogut llegir què esborraria un restabliment.",
                 retry: "Torna-ho a provar",
                 unknown:
@@ -127,7 +129,7 @@ const catalanTranslation: TranslationType = {
                     "La verificació amb Gold no s'ha completat, de manera que no s'ha restablert res. Torneu a verificar amb Gold per restablir.",
                 confirmWithGold: "Verificar amb Gold i restablir",
                 erasePhrase:
-                    "S'han emès o segellat paperetes. Per esborrar-les també, escriviu {{phrase}}",
+                    "S'han emès paperetes o segellat urnes. Per esborrar-les també, escriviu {{phrase}}",
                 otherTenants:
                     "Aquest és el llogater d'administració. Els altres llogaters es conserven tal com estan i continuen funcionant. Per esborrar-ne alguns amb aquest restabliment, amb tot el que contenen, marqueu-los:",
                 deleteTenant:
@@ -136,7 +138,12 @@ const catalanTranslation: TranslationType = {
                 deletesTenants:
                     "El restabliment també esborra {{count}} llogater(s), amb tot el que contenen. No es pot desfer.",
                 deleteTenantLabel: "Escriviu {{slug}} per esborrar aquest llogater",
-                confirmLabel: "Escriviu {{slug}} per confirmar",
+                confirmLabel: "Escriviu {{phrase}} per confirmar",
+                votingOpenIn: "Oberta a: {{elections}}",
+                ballotsIn:
+                    "{{event}}, {{election}}: {{cast}} papereta(es) emesa(es), {{sealed}} urna(es) segellada(es)",
+                ballotsInDeletedEvents:
+                    "Esdeveniments electorals eliminats: {{cast}} papereta(es) emesa(es)",
                 confirm: "Restablir llogater",
                 cancel: "Cancel·lar",
                 close: "Tancar",
@@ -151,11 +158,19 @@ const catalanTranslation: TranslationType = {
                     voting_open: "La votació és oberta a {{event}}. Tanqueu-la primer.",
                     locked_down: "{{event}} està bloquejat.",
                     ballots:
-                        "S'han emès ({{cast}}) o segellat ({{sealed}}) paperetes. Aquest desplegament no permet esborrar-les.",
+                        "S'han emès paperetes ({{cast}}) o segellat urnes ({{sealed}}). Aquest desplegament no permet esborrar-les.",
                     ballots_overridable:
-                        "S'han emès ({{cast}}) o segellat ({{sealed}}) paperetes. Escriviu la frase de sota per esborrar-les també.",
+                        "S'han emès paperetes ({{cast}}) o segellat urnes ({{sealed}}). Escriviu la frase de sota per esborrar-les també.",
                     ballots_unknown:
                         "Ara no se'n poden comptar les paperetes, així que no se sap què esborraria eliminar-lo. Torneu-ho a provar més tard.",
+                    caller_access: {
+                        groups_deleted:
+                            "El vostre compte té accés per grups que el restabliment elimina ({{groups}}). Demaneu a un administrador amb accés per grups que es conserven que restableixi el llogater.",
+                        roles_lost:
+                            "El vostre compte perdria rols que ara li donen els seus grups ({{roles}}). Demaneu a un administrador que conservi aquests rols que restableixi el llogater.",
+                        emails_held:
+                            "Hi ha usuaris amb correus que eren d'altres usuaris abans de la primera importació ({{emails}}), i el restabliment no els pot alliberar. Canvieu els correus d'aquests usuaris i torneu a restablir.",
+                    },
                 },
             },
         },
