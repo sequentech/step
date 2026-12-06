@@ -189,7 +189,9 @@ example while it waits for its initialization. Operators also find a line per
 election and channel in the windmill service log ("Not opening this channel at
 this Post: the Post doesn't enable it"); the electoral log has no entry for
 it. On events with Do not seal, an event-wide Start still sets the channel on
-every election, as before.
+every election, as before, except where that channel closed while **Close
+voting** needs signatures: there it stays closed (see
+[Signing a protected action](./16-signatures/05-election_management_election-event_signatures_signing.md)).
 
 Starting Online event-wide normally closes Early Voting. With Seal at close,
 an election that doesn't enable Online is left alone, Early Voting included,
