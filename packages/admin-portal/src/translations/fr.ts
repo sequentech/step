@@ -217,6 +217,18 @@ const frenchTranslation: TranslationType = {
             noDetail: "Le serveur n’a donné aucun autre détail pour ce contrôle.",
             reasons: "Pourquoi il a échoué",
             noArea: "aucune zone ou une zone inconnue",
+            peer: {
+                ambiguous:
+                    "Plusieurs événements ont l’identifiant externe {{externalId}}, donc aucun n’a été présélectionné. Choisissez l’événement voulu par son ID.",
+                refused:
+                    "{{event}} ne peut pas être l’événement {{slot}} de cette comparaison : {{reason}}. Choisissez un autre événement ou une autre comparaison.",
+                signed: "son paquet signé l’a importé comme {{role}}",
+                externalId: "son identifiant externe {{externalId}} le désigne comme {{role}}",
+                roles: {
+                    finalTest: "un test final",
+                    ert: "une répétition ERT",
+                },
+            },
             rehearsal: {
                 label: "Comparaison",
                 readOnly:

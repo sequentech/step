@@ -666,6 +666,18 @@ const spanishTranslation: TranslationType = {
             noDetail: "El servidor no dio más detalle sobre esta comprobación.",
             reasons: "Por qué falló",
             noArea: "ninguna área o un área desconocida",
+            peer: {
+                ambiguous:
+                    "Varios eventos tienen el id externo {{externalId}}, así que no se preseleccionó ninguno. Elija el evento correcto por su ID.",
+                refused:
+                    "{{event}} no puede ser el evento {{slot}} de esta comparación: {{reason}}. Elija otro evento u otra comparación.",
+                signed: "su paquete firmado lo importó como {{role}}",
+                externalId: "su id externo {{externalId}} lo identifica como {{role}}",
+                roles: {
+                    finalTest: "una prueba final",
+                    ert: "un ensayo ERT",
+                },
+            },
             rehearsal: {
                 label: "Comparación",
                 readOnly:

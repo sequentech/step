@@ -212,6 +212,18 @@ const galegoTranslation: TranslationType = {
             noDetail: "O servidor non deu máis detalle sobre esta comprobación.",
             reasons: "Por que fallou",
             noArea: "ningunha área ou unha área descoñecida",
+            peer: {
+                ambiguous:
+                    "Varios eventos teñen o id externo {{externalId}}, así que non se preseleccionou ningún. Escolla o evento correcto polo seu ID.",
+                refused:
+                    "{{event}} non pode ser o evento {{slot}} desta comparación: {{reason}}. Escolla outro evento ou outra comparación.",
+                signed: "o seu paquete asinado importouno como {{role}}",
+                externalId: "o seu id externo {{externalId}} identifícao como {{role}}",
+                roles: {
+                    finalTest: "unha proba final",
+                    ert: "un ensaio ERT",
+                },
+            },
             rehearsal: {
                 label: "Comparación",
                 readOnly:

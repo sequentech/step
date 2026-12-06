@@ -51,7 +51,10 @@ import {findingText} from "@/services/readinessFindings"
 import {
     missingLabels,
     preflightGaps,
+    preflightRoles,
     readinessFailure,
+    type CompanionRole,
+    type IPreflightRoles,
     type IUnreachableElection,
 } from "@/services/readinessPreflight"
 import {
@@ -74,39 +77,148 @@ export const FINAL_TEST_EXTERNAL_ID_SUFFIX = "-tfl"
 /** The configuration's external id followed by this names its rehearsal (ERT). */
 export const REHEARSAL_EXTERNAL_ID_SUFFIX = "-ert"
 
+const SUFFIX_OF_ROLE: Record<CompanionRole, string> = {
+    "final-test": FINAL_TEST_EXTERNAL_ID_SUFFIX,
+    "ert": REHEARSAL_EXTERNAL_ID_SUFFIX,
+}
+
+/**
+ * The companion role an external id suggests. Legacy evidence only: it may
+ * suggest a peer or refuse one, never authorize one; the role the signed
+ * package recorded (the pre-flight's) and the server's guards decide.
+ */
+export const suggestedRoleOf = (externalId?: string | null): CompanionRole | null => {
+    if (externalId?.endsWith(FINAL_TEST_EXTERNAL_ID_SUFFIX)) return "final-test"
+    if (externalId?.endsWith(REHEARSAL_EXTERNAL_ID_SUFFIX)) return "ert"
+    return null
+}
+
+/** The peer a comparison starts from, or why none was chosen. */
+export interface PeerSuggestion {
+    peer: TestedEvent | null
+    /** The derived external id more than one event carries, if any. */
+    ambiguous: string | null
+}
+
+const NO_PEER: PeerSuggestion = {peer: null, ambiguous: null}
+
 /**
  * The companion a signed package import created beside the official event:
  * its external id is derived from the configuration's, never chosen, and
  * never matched on a display name (sequent-core `election_config::companion`).
+ * A companion has no companions of its own, and an external id more than
+ * one event carries names none of them.
  */
-const companionOf = (event: Event, options: TestedEvent[], suffix: string): TestedEvent | null => {
-    if (!event.external_id) return null
-    const externalId = `${event.external_id}${suffix}`
-    return options.find((option) => option.external_id === externalId) ?? null
+const companionOf = (event: Event, options: TestedEvent[], role: CompanionRole): PeerSuggestion => {
+    if (!event.external_id || suggestedRoleOf(event.external_id)) return NO_PEER
+    const externalId = `${event.external_id}${SUFFIX_OF_ROLE[role]}`
+    const matches = options.filter((option) => option.external_id === externalId)
+    if (matches.length > 1) return {peer: null, ambiguous: externalId}
+    return {peer: matches[0] ?? null, ambiguous: null}
 }
 
 /** The final test imported together with the official event, if any. */
 export const finalTestOf = (event: Event, options: TestedEvent[]): TestedEvent | null =>
-    companionOf(event, options, FINAL_TEST_EXTERNAL_ID_SUFFIX)
+    companionOf(event, options, "final-test").peer
 
 /**
  * The peer a comparison starts from: the companion the import derived for
  * that pair, or none when no import derives it (an STL is never derived).
  * Only a default: the server still checks the pair it is given.
  */
+export const peerSuggestionOf = (
+    comparison: ReadinessComparison,
+    event: Event,
+    options: TestedEvent[]
+): PeerSuggestion => {
+    switch (comparison) {
+        case "production":
+            return companionOf(event, options, "final-test")
+        case "rehearsal_official_ert":
+            return companionOf(event, options, "ert")
+        default:
+            return NO_PEER
+    }
+}
+
 export const linkedPeerOf = (
     comparison: ReadinessComparison,
     event: Event,
     options: TestedEvent[]
-): TestedEvent | null => {
-    switch (comparison) {
-        case "production":
-            return finalTestOf(event, options)
-        case "rehearsal_official_ert":
-            return companionOf(event, options, REHEARSAL_EXTERNAL_ID_SUFFIX)
-        default:
-            return null
+): TestedEvent | null => peerSuggestionOf(comparison, event, options).peer
+
+type Slot = ReturnType<typeof comparisonRoles>[number]
+
+/**
+ * The companion roles an event in each position of a comparison can never
+ * have. A companion is never the official side and an ERT never the tested
+ * side of the signed check (as harvest refuses); a final test is never a
+ * rehearsal's ERT or STL, and an ERT never an STL.
+ */
+const REFUSED_ROLES: Record<Slot, CompanionRole[]> = {
+    official: ["final-test", "ert"],
+    tested: ["ert"],
+    ert: ["final-test"],
+    stl: ["final-test", "ert"],
+}
+
+const ROLE_KEY: Record<CompanionRole, string> = {
+    "final-test": "readiness.peer.roles.finalTest",
+    "ert": "readiness.peer.roles.ert",
+}
+
+/** Why one event of the pair can't take its position in the comparison. */
+export interface PeerRefusal {
+    side: "official" | "tested"
+    slot: Slot
+    role: CompanionRole
+    /** The signed package's recorded role, or only the external id's suggestion. */
+    source: "signed" | "external_id"
+    externalId: string | null
+}
+
+/**
+ * The first position of `comparison` an event of the pair can't take, by the
+ * role its signed package recorded (`roles`, when known) or, failing closed,
+ * the role its external id suggests. Neither ever allows a pair the server
+ * refuses: its guards run on every check.
+ */
+export const peerRefusalOf = (
+    comparison: ReadinessComparison,
+    event: Event,
+    tested: TestedEvent | null,
+    roles: IPreflightRoles | null
+): PeerRefusal | null => {
+    const [currentSlot, selectedSlot] = comparisonRoles(comparison)
+    const sides = [
+        {side: "official", slot: currentSlot, candidate: event, signed: roles?.official},
+        {side: "tested", slot: selectedSlot, candidate: tested, signed: roles?.tested},
+    ] as const
+    for (const {side, slot, candidate, signed} of sides) {
+        if (!candidate) continue
+        const refused = REFUSED_ROLES[slot]
+        if (signed && refused.includes(signed)) {
+            return {side, slot, role: signed, source: "signed", externalId: null}
+        }
+        const suggested = suggestedRoleOf(candidate.external_id)
+        if (suggested && refused.includes(suggested)) {
+            return {
+                side,
+                slot,
+                role: suggested,
+                source: "external_id",
+                externalId: candidate.external_id ?? null,
+            }
+        }
     }
+    return null
+}
+
+/** The pre-flight's answer about one tested event. */
+interface PreflightAnswer {
+    testedId: string
+    gaps: IUnreachableElection[] | null
+    roles: IPreflightRoles | null
 }
 
 /** The server's own message for a check that could not be completed. */
@@ -173,9 +285,11 @@ export function ReadinessDialog({
         {readiness_check: unknown},
         ReadinessCheckMutationVariables & {preflight: boolean}
     >(READINESS_PREFLIGHT)
-    // The elections the check would refuse; null while unknown (a failed
-    // pre-flight never blocks the check, which refuses on its own).
-    const [gaps, setGaps] = useState<IUnreachableElection[] | null>(null)
+    // The pre-flight answer for one tested event: the elections the check
+    // would refuse and both events' signed companion roles; null while
+    // unknown (a failed pre-flight never blocks the check, which refuses on
+    // its own). Only read for the event it was asked about.
+    const [answer, setAnswer] = useState<PreflightAnswer | null>(null)
     const [currentRole, selectedRole] = comparisonRoles(comparison)
     const clearResult = () => {
         setReport(null)
@@ -200,12 +314,12 @@ export function ReadinessDialog({
                 collator.compare(alias(left), alias(right)) ||
                 String(left.id).localeCompare(String(right.id))
         )
-    const preselected = linkedPeerOf(comparison, event, options)
-    const tested = chosen === undefined ? preselected : chosen
+    const suggestion = peerSuggestionOf(comparison, event, options)
+    const tested = chosen === undefined ? suggestion.peer : chosen
     const testedId = tested?.id ?? null
 
     useEffect(() => {
-        setGaps(null)
+        setAnswer(null)
         if (!testedId || testedId === event.id) return
         let current = true
         preflight({
@@ -213,7 +327,9 @@ export function ReadinessDialog({
             context: {headers: {"x-hasura-role": IPermissions.READINESS_CHECK}},
         })
             .then((response) => {
-                if (current) setGaps(preflightGaps(response?.data?.readiness_check))
+                if (!current) return
+                const value = response?.data?.readiness_check
+                setAnswer({testedId, gaps: preflightGaps(value), roles: preflightRoles(value)})
             })
             .catch(() => {
                 /* Unknown: the check itself still refuses. */
@@ -223,7 +339,12 @@ export function ReadinessDialog({
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [event.id, testedId])
-    const blocked = !!gaps?.length
+    // A late answer about an event no longer chosen is never read.
+    const forTested = answer && answer.testedId === testedId ? answer : null
+    const gaps = forTested?.gaps ?? null
+    const refusal = peerRefusalOf(comparison, event, tested, forTested?.roles ?? null)
+    const outOfReach = !!gaps?.length
+    const blocked = outOfReach || !!refusal
 
     /** A refusal before any write never suggests evidence was recorded. */
     const fail = (errors: unknown) => {
@@ -393,7 +514,32 @@ export function ReadinessDialog({
                             {t("readiness.eventsError")}
                         </Alert>
                     )}
-                    {blocked && gaps && (
+                    {!tested && suggestion.ambiguous && (
+                        <Alert severity="info">
+                            {t("readiness.peer.ambiguous", {externalId: suggestion.ambiguous})}
+                        </Alert>
+                    )}
+                    {refusal && (
+                        <Alert severity="warning" role="alert">
+                            {t("readiness.peer.refused", {
+                                event:
+                                    refusal.side === "tested" && tested
+                                        ? alias(tested)
+                                        : alias(event),
+                                slot: t(`readiness.eventRoles.${refusal.slot}`),
+                                reason:
+                                    refusal.source === "signed"
+                                        ? t("readiness.peer.signed", {
+                                              role: t(ROLE_KEY[refusal.role]),
+                                          })
+                                        : t("readiness.peer.externalId", {
+                                              externalId: refusal.externalId,
+                                              role: t(ROLE_KEY[refusal.role]),
+                                          }),
+                            })}
+                        </Alert>
+                    )}
+                    {outOfReach && gaps && (
                         <Alert severity="warning" role="alert">
                             <Typography>
                                 {t("readiness.labels.preflight", {

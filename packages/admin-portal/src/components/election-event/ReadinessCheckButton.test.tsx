@@ -5,7 +5,14 @@
 import React from "react"
 import {act, cleanup, fireEvent, render, screen, waitFor} from "@testing-library/react"
 import "@testing-library/jest-dom"
-import {finalTestOf, linkedPeerOf, ReadinessCheckButton} from "./ReadinessCheckButton"
+import {
+    finalTestOf,
+    linkedPeerOf,
+    peerRefusalOf,
+    peerSuggestionOf,
+    ReadinessCheckButton,
+    suggestedRoleOf,
+} from "./ReadinessCheckButton"
 import {IPermissions} from "@/types/keycloak"
 
 const mockRun = jest.fn()
@@ -517,11 +524,36 @@ describe("an official event imported with its final test", () => {
         })
     })
 
-    it("keeps another chosen event within the production check", () => {
+    it("refuses, and says why, an ERT explicitly chosen for the production check", () => {
         select("Other rehearsal")
+        // Kept as chosen, never silently swapped or filtered away...
         expect(screen.getByRole("combobox", {name: "readiness.testedEvent"})).toHaveValue(
             `Other rehearsal · ov-2028-ert · ${other}`
         )
+        // ...but never run as the signed check's tested event.
+        expect(screen.getByText("readiness.peer.refused")).toBeVisible()
+        expect(screen.getByRole("button", {name: "readiness.run"})).toBeDisabled()
+        fireEvent.click(screen.getByRole("button", {name: "readiness.run"}))
+        expect(mockRun).not.toHaveBeenCalled()
+    })
+
+    it("refuses the final test explicitly chosen as the rehearsal's ERT", () => {
+        chooseComparison("rehearsal_official_ert")
+        select("Official", "readiness.rehearsal.roles.ert")
+        expect(screen.getByText("readiness.peer.refused")).toBeVisible()
+        expect(screen.getByRole("button", {name: "readiness.run"})).toBeDisabled()
+    })
+
+    it.each([
+        ["rehearsal_official_stl", "Other rehearsal"],
+        ["rehearsal_official_stl", "Official"],
+        ["rehearsal_ert_stl", "Other rehearsal"],
+        ["rehearsal_ert_stl", "Official"],
+    ])("refuses a companion as the STL of %s (%s)", (mode, name) => {
+        chooseComparison(mode)
+        select(name, "readiness.rehearsal.roles.stl")
+        expect(screen.getByText("readiness.peer.refused")).toBeVisible()
+        expect(screen.getByRole("button", {name: "readiness.run"})).toBeDisabled()
     })
 
     it("starts the official/ERT comparison from the ERT the import derived", async () => {
@@ -627,6 +659,228 @@ describe("an event whose display name only looks like a companion", () => {
     })
 })
 
+/** The pre-flight answer harvest sends (`PreflightRoles`, serialized). */
+const signedRoles = (official: string | null, testedRole: string | null) => ({
+    data: {
+        readiness_check: {
+            preflight: true,
+            unreachable: [],
+            roles: {official, tested: testedRole},
+        },
+    },
+})
+
+describe("the roles the signed packages recorded", () => {
+    it("refuse an ERT the external id doesn't reveal as the production tested event", async () => {
+        mockPreflight.mockResolvedValue(signedRoles(null, "ert"))
+        open()
+        select()
+        expect(await screen.findByText("readiness.peer.refused")).toBeVisible()
+        expect(screen.getByRole("button", {name: "readiness.run"})).toBeDisabled()
+        fireEvent.click(screen.getByRole("button", {name: "readiness.run"}))
+        expect(mockRun).not.toHaveBeenCalled()
+    })
+
+    it("refuse a final test as the rehearsal's ERT", async () => {
+        mockPreflight.mockResolvedValue(signedRoles(null, "final-test"))
+        open()
+        chooseComparison("rehearsal_official_ert")
+        select("Rehearsal", "readiness.rehearsal.roles.ert")
+        expect(await screen.findByText("readiness.peer.refused")).toBeVisible()
+        expect(screen.getByRole("button", {name: "readiness.run"})).toBeDisabled()
+    })
+
+    it("refuse a companion as the official side of the signed check", async () => {
+        mockPreflight.mockResolvedValue(signedRoles("final-test", null))
+        open()
+        select()
+        expect(await screen.findByText("readiness.peer.refused")).toBeVisible()
+        expect(screen.getByRole("button", {name: "readiness.run"})).toBeDisabled()
+    })
+
+    it("never authorize a pair: the server's own refusal is still shown", async () => {
+        mockPreflight.mockResolvedValue(signedRoles(null, "final-test"))
+        mockRun.mockRejectedValueOnce(
+            Object.assign(new Error("Response not successful"), {
+                graphQLErrors: [
+                    {
+                        message: "The tested event is an ERT rehearsal",
+                        extensions: {code: "InvalidReadinessCheck"},
+                    },
+                ],
+            })
+        )
+        open()
+        select()
+        await waitFor(() => expect(mockPreflight).toHaveBeenCalledTimes(1))
+        expect(screen.queryByText("readiness.peer.refused")).not.toBeInTheDocument()
+        fireEvent.click(screen.getByRole("button", {name: "readiness.run"}))
+        expect(await screen.findByText("readiness.refused")).toBeVisible()
+        expect(screen.getByText("The tested event is an ERT rehearsal")).toBeVisible()
+        expect(screen.queryByText("readiness.success")).not.toBeInTheDocument()
+    })
+
+    it("are read only for the event they were asked about", async () => {
+        const answers: Record<string, (value: unknown) => void> = {}
+        mockPreflight.mockImplementation(
+            ({variables}: {variables: {tested_event_id: string}}) =>
+                new Promise((resolve) => {
+                    answers[variables.tested_event_id] = resolve
+                })
+        )
+        open()
+        select("Rehearsal")
+        select("Other rehearsal")
+        await waitFor(() => expect(answers[other]).toBeDefined())
+        // The answer about the event no longer chosen arrives last.
+        await act(async () => {
+            answers[other](signedRoles(null, null))
+            answers[tested](signedRoles(null, "ert"))
+        })
+        expect(screen.queryByText("readiness.peer.refused")).not.toBeInTheDocument()
+        expect(screen.getByRole("button", {name: "readiness.run"})).toBeEnabled()
+        // Choosing it again asks again, and its own answer refuses it.
+        select("Rehearsal")
+        await act(async () => {
+            answers[tested](signedRoles(null, "ert"))
+        })
+        expect(await screen.findByText("readiness.peer.refused")).toBeVisible()
+        expect(screen.getByRole("button", {name: "readiness.run"})).toBeDisabled()
+    })
+})
+
+describe("a derived external id several events carry", () => {
+    beforeEach(() => {
+        mockQuery.mockReturnValue({
+            data: {
+                sequent_backend_election_event: [
+                    {...event(tested, "Final test A"), external_id: "ov-2028-tfl"},
+                    {...event(other, "Final test B"), external_id: "ov-2028-tfl"},
+                ],
+            },
+            loading: false,
+            refetch: jest.fn(),
+        })
+        render(
+            <ReadinessCheckButton event={{...event(official, "Official"), external_id: "ov-2028"}} />
+        )
+        fireEvent.click(screen.getByRole("button", {name: "readiness.action"}))
+    })
+
+    it("preselects neither and says why", () => {
+        expect(screen.getByRole("combobox", {name: "readiness.testedEvent"})).toHaveValue("")
+        expect(screen.getByText("readiness.peer.ambiguous")).toBeVisible()
+        expect(screen.getByRole("button", {name: "readiness.run"})).toBeDisabled()
+    })
+
+    it("runs against the one the admin chose by its ID", async () => {
+        mockRun.mockResolvedValue({
+            data: {
+                readiness_check: {
+                    ...report(),
+                    evidence: {official: {event_id: official}, tested: {event_id: other}},
+                },
+            },
+        })
+        select("Final test B")
+        expect(screen.queryByText("readiness.peer.ambiguous")).not.toBeInTheDocument()
+        fireEvent.click(screen.getByRole("button", {name: "readiness.run"}))
+        await screen.findByText("signed-entry-1")
+        expect(mockRun).toHaveBeenCalledWith({
+            variables: {official_event_id: official, tested_event_id: other},
+            context: {headers: {"x-hasura-role": IPermissions.READINESS_CHECK}},
+        })
+    })
+})
+
+describe("a current event whose external id marks it as an ERT", () => {
+    beforeEach(() => {
+        mockQuery.mockReturnValue({
+            data: {
+                sequent_backend_election_event: [
+                    {...event(tested, "Copy"), external_id: "ov-2028-ert-tfl"},
+                    {...event(other, "STL"), external_id: "ov-2028-stl"},
+                ],
+            },
+            loading: false,
+            refetch: jest.fn(),
+        })
+        render(
+            <ReadinessCheckButton
+                event={{...event(official, "Official ERT"), external_id: "ov-2028-ert"}}
+            />
+        )
+        fireEvent.click(screen.getByRole("button", {name: "readiness.action"}))
+    })
+
+    it("derives no companion of its own and is never the signed check's official side", () => {
+        expect(screen.getByRole("combobox", {name: "readiness.testedEvent"})).toHaveValue("")
+        select("STL")
+        expect(screen.getByText("readiness.peer.refused")).toBeVisible()
+        expect(screen.getByRole("button", {name: "readiness.run"})).toBeDisabled()
+    })
+
+    it("is still compared as the ERT of the ERT/STL rehearsal", () => {
+        chooseComparison("rehearsal_ert_stl")
+        select("STL", "readiness.rehearsal.roles.stl")
+        expect(screen.queryByText("readiness.peer.refused")).not.toBeInTheDocument()
+        expect(screen.getByRole("button", {name: "readiness.run"})).toBeEnabled()
+    })
+})
+
+describe("peerRefusalOf", () => {
+    const current = {id: official, presentation: null, external_id: "ov-2028"}
+    const candidate = (externalId: string | null) => ({
+        ...event(tested, "Candidate"),
+        external_id: externalId,
+    })
+
+    it.each([
+        ["production", "ov-2028-tfl", null],
+        ["production", "ov-2028-ert", "tested"],
+        ["rehearsal_official_ert", "ov-2028-ert", null],
+        ["rehearsal_official_ert", "ov-2028-tfl", "tested"],
+        ["rehearsal_official_stl", "ov-2028-stl", null],
+        ["rehearsal_official_stl", "ov-2028-ert", "tested"],
+        ["rehearsal_official_stl", "ov-2028-tfl", "tested"],
+        ["rehearsal_ert_stl", "ov-2028-ert", "tested"],
+        ["rehearsal_ert_stl", "ov-2028-tfl", "tested"],
+    ] as const)("%s with %s refuses side %s", (mode, externalId, side) => {
+        expect(peerRefusalOf(mode, current, candidate(externalId), null)?.side ?? null).toBe(side)
+    })
+
+    it("prefers the signed role, and fails closed on the external id without one", () => {
+        expect(peerRefusalOf("production", current, candidate(null), null)).toBeNull()
+        expect(
+            peerRefusalOf("production", current, candidate(null), {official: null, tested: "ert"})
+        ).toEqual({
+            side: "tested",
+            slot: "tested",
+            role: "ert",
+            source: "signed",
+            externalId: null,
+        })
+        // A signed "not a companion" never lets a legacy ERT through.
+        expect(
+            peerRefusalOf("production", current, candidate("x-ert"), {official: null, tested: null})
+        ).toMatchObject({role: "ert", source: "external_id", externalId: "x-ert"})
+        expect(
+            peerRefusalOf("rehearsal_official_ert", current, candidate(null), {
+                official: "ert",
+                tested: null,
+            })
+        ).toMatchObject({side: "official", slot: "official", role: "ert", source: "signed"})
+    })
+})
+
+it("reads only the companion suffixes as suggested roles", () => {
+    expect(suggestedRoleOf("ov-2028-tfl")).toBe("final-test")
+    expect(suggestedRoleOf("ov-2028-ert")).toBe("ert")
+    expect(suggestedRoleOf("ov-2028-tfl-2")).toBeNull()
+    expect(suggestedRoleOf("ov-2028-stl")).toBeNull()
+    expect(suggestedRoleOf(null)).toBeNull()
+})
+
 it("derives each companion only from the configuration's external id", () => {
     const options = [
         {...event(tested, "Official"), external_id: "ov-2028-tfl"},
@@ -640,6 +894,20 @@ it("derives each companion only from the configuration's external id", () => {
     expect(
         linkedPeerOf("rehearsal_official_ert", {...paired, external_id: null}, options)
     ).toBeNull()
+    // Never the first of several events carrying the derived external id.
+    const twice = [...options, {...event("fifth", "Copy"), external_id: "ov-2028-tfl"}]
+    expect(peerSuggestionOf("production", paired, twice)).toEqual({
+        peer: null,
+        ambiguous: "ov-2028-tfl",
+    })
+    expect(peerSuggestionOf("rehearsal_official_ert", paired, twice).peer?.id).toBe(other)
+    // A companion derives no companions of its own.
+    const companion = {...paired, external_id: "ov-2028-ert"}
+    const nested = [{...event(tested, "Nested"), external_id: "ov-2028-ert-tfl"}]
+    expect(peerSuggestionOf("production", companion, nested)).toEqual({
+        peer: null,
+        ambiguous: null,
+    })
 })
 
 it("preselects nothing for an event that names no final test", () => {

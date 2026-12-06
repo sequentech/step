@@ -799,6 +799,18 @@ const englishTranslation = {
             noDetail: "The server reported no further detail for this check.",
             reasons: "Why it failed",
             noArea: "no or an unknown area",
+            peer: {
+                ambiguous:
+                    "Several events have the external id {{externalId}}, so none was preselected. Choose the intended event by its ID.",
+                refused:
+                    "{{event}} can’t be the {{slot}} event of this comparison: {{reason}}. Choose another event or comparison.",
+                signed: "its signed package imported it as {{role}}",
+                externalId: "its external id {{externalId}} marks it as {{role}}",
+                roles: {
+                    finalTest: "a final test",
+                    ert: "an ERT rehearsal",
+                },
+            },
             rehearsal: {
                 label: "Comparison",
                 readOnly:

@@ -211,6 +211,18 @@ const basqueTranslation: TranslationType = {
             noDetail: "Zerbitzariak ez du egiaztapen honi buruzko xehetasun gehiagorik eman.",
             reasons: "Zergatik huts egin duen",
             noArea: "eremurik gabe edo eremu ezezagun batean",
+            peer: {
+                ambiguous:
+                    "Hainbat gertaerak dute {{externalId}} kanpoko IDa; beraz, ez da bat ere aurrez hautatu. Aukeratu gertaera zuzena bere IDaren bidez.",
+                refused:
+                    "{{event}} ezin da konparazio honetako {{slot}} gertaera izan: {{reason}}. Aukeratu beste gertaera edo konparazio bat.",
+                signed: "bere pakete sinatuak {{role}} gisa inportatu zuen",
+                externalId: "bere {{externalId}} kanpoko IDak {{role}} gisa markatzen du",
+                roles: {
+                    finalTest: "azken proba bat",
+                    ert: "ERT entsegu bat",
+                },
+            },
             rehearsal: {
                 label: "Konparazioa",
                 readOnly:
