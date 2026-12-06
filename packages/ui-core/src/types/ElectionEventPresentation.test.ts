@@ -3,8 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {
+    EPublicBallotLookupPolicy,
     ESupportMaterialsPolicy,
+    IElectionEventPresentation,
     getEffectiveSupportMaterialsPolicy,
+    getPublicBallotLookupPolicy,
 } from "./ElectionEventPresentation"
 
 describe("getEffectiveSupportMaterialsPolicy", () => {
@@ -22,5 +25,27 @@ describe("getEffectiveSupportMaterialsPolicy", () => {
                 policy: ESupportMaterialsPolicy.MANDATORY_FOR_VOTING,
             })
         ).toBe(ESupportMaterialsPolicy.MANDATORY_FOR_VOTING)
+    })
+})
+
+describe("getPublicBallotLookupPolicy", () => {
+    const presentation = (code?: string | null) =>
+        ({public_ballot_lookup_policy: code}) as IElectionEventPresentation
+
+    it("is disabled without a presentation", () => {
+        expect(getPublicBallotLookupPolicy(undefined)).toBe(EPublicBallotLookupPolicy.DISABLED)
+        expect(getPublicBallotLookupPolicy(null)).toBe(EPublicBallotLookupPolicy.DISABLED)
+    })
+
+    it.each([undefined, null, "", "unknown", "ENABLED"])("is disabled for %p", (code) => {
+        expect(getPublicBallotLookupPolicy(presentation(code))).toBe(
+            EPublicBallotLookupPolicy.DISABLED
+        )
+    })
+
+    it("is enabled only for the enabled code", () => {
+        expect(getPublicBallotLookupPolicy(presentation("enabled"))).toBe(
+            EPublicBallotLookupPolicy.ENABLED
+        )
     })
 })

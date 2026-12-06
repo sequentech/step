@@ -225,6 +225,23 @@ export enum EPlatformBrandingPolicy {
     HIDE = "hide",
 }
 
+/**
+ * Whether anyone holding a Ballot ID can check, without logging in, that the
+ * ballot is in the ballot box. Mirrors the Rust `PublicBallotLookupPolicy`.
+ */
+export enum EPublicBallotLookupPolicy {
+    DISABLED = "disabled",
+    ENABLED = "enabled",
+}
+
+/** A missing or unknown code reads as `DISABLED`. */
+export const getPublicBallotLookupPolicy = (
+    presentation?: IElectionEventPresentation | null
+): EPublicBallotLookupPolicy =>
+    presentation?.public_ballot_lookup_policy === EPublicBallotLookupPolicy.ENABLED
+        ? EPublicBallotLookupPolicy.ENABLED
+        : EPublicBallotLookupPolicy.DISABLED
+
 export interface IElectionEventPresentation {
     i18n?: Record<string, Record<string, string>>
     materials?: IElectionEventMaterials
@@ -269,4 +286,9 @@ export interface IElectionEventPresentation {
      * doesn't know.
      */
     platform_branding_policy?: string | null
+    /**
+     * An `EPublicBallotLookupPolicy` code. Read it with
+     * `getPublicBallotLookupPolicy`.
+     */
+    public_ballot_lookup_policy?: string | null
 }

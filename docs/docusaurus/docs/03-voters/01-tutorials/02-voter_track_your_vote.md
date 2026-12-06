@@ -68,6 +68,20 @@ Because a four-character locator is shorter than the full Ballot ID, two or more
 **Ballot Content:** Please note that even though you have access to the content of your ballot, this is encrypted so that it's not possible to obtain the intention of the vote from the Ballot Content. This is a security measure intended to maintain the secrecy of the vote and preventing anyone to prove how they voted.
 :::
 
+## Checking without logging in
+
+Some elections also offer a public check. Where it is available, the Ballot ID link
+and the QR code on the Confirmation screen, and the link on the printed receipt,
+open a page that needs no login. Anyone holding the Ballot ID can use it to check
+whether the ballot is recorded in the ballot box; the page answers only "found"
+or "not found" and shows nothing about the ballot's content.
+
+If a Ballot ID is not found, check that it was typed in full (64 characters,
+digits `0` to `9` and letters `a` to `f`). A ballot that was audited is never
+found: auditing spoils a ballot instead of casting it, so only the Ballot ID of
+the ballot cast afterwards is in the ballot box. The four-character telephone
+locator is not accepted on this page.
+
 ## Option 2: Lookup the vote using a saved Ballot ID
 
 As explained earlier in [step 1.1](#step-11-secure-your-ballot-id), after casting the vote you can simply save the Ballot ID by copying it and saving it somewhere save. With this, you can then follow the steps below to look it up and ensure that the vote is found using the Ballot Locator.

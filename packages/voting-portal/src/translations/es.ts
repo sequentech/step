@@ -551,6 +551,23 @@ const spanishTranslation: TranslationType = {
                 cleared: "Selecciones borradas para {{contest}}.",
             },
         },
+        publicBallotLocator: {
+            title: "Compruebe que su papeleta está en la urna",
+            description:
+                "Introduzca el ID de papeleta que aparece en su justificante para comprobar que su papeleta está registrada en la urna. No necesita iniciar sesión.",
+            note: "Esta comprobación solo indica si la papeleta está registrada. No muestra nada sobre su contenido.",
+            placeholder: "ID de papeleta de 64 caracteres",
+            check: "Comprobar",
+            checking: "Comprobando…",
+            invalidBallotId:
+                "Un ID de papeleta tiene 64 caracteres: dígitos del 0 al 9 y letras de la a a la f. Compruebe que lo ha copiado completo.",
+            found: "Su papeleta está registrada en la urna. ID de papeleta: {{ballotId}}",
+            notFound: "No hay ninguna papeleta con el ID {{ballotId}} registrada en la urna.",
+            notFoundReasons:
+                "Compruebe que el ID de papeleta está bien escrito. Tenga en cuenta también que una papeleta auditada nunca está en la urna: auditar una papeleta la anula en lugar de emitirla, por lo que solo se puede encontrar el ID de la papeleta que emitió después.",
+            error: "No se ha podido comprobar su papeleta en este momento. Inténtelo de nuevo más tarde.",
+            unavailable: "Esta comprobación no está disponible para esta elección.",
+        },
         ballotLocator: {
             title: "Encuentre su papeleta",
             titleResult: "Resultados de su búsqueda de Papeleta",

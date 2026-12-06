@@ -546,6 +546,23 @@ const basqueTranslation: TranslationType = {
                 cleared: "{{contest}} karguko hautaketak garbitu dira.",
             },
         },
+        publicBallotLocator: {
+            title: "Egiaztatu zure botoa hautestontzian dagoela",
+            description:
+                "Idatzi zure ziurtagirian agertzen den bozketa IDa, zure botoa hautestontzian erregistratuta dagoela egiaztatzeko. Ez duzu saioa hasi behar.",
+            note: "Egiaztapen honek botoa erregistratuta dagoen ala ez soilik erakusten du. Ez du ezer erakusten haren edukiari buruz.",
+            placeholder: "64 karaktereko bozketa IDa",
+            check: "Egiaztatu",
+            checking: "Egiaztatzen…",
+            invalidBallotId:
+                "Bozketa IDak 64 karaktere ditu: 0tik 9rako zenbakiak eta a-tik f-rako letrak. Egiaztatu oso-osorik kopiatu duzula.",
+            found: "Zure botoa hautestontzian erregistratuta dago. Bozketa IDa: {{ballotId}}",
+            notFound: "Ez dago {{ballotId}} IDa duen botorik hautestontzian erregistratuta.",
+            notFoundReasons:
+                "Egiaztatu bozketa IDa ondo idatzita dagoela. Kontuan izan, gainera, auditatutako botoa ez dagoela inoiz hautestontzian: botoa auditatzeak baliogabetu egiten du, eman beharrean; beraz, ondoren eman zenuen botoaren IDa bakarrik aurki daiteke.",
+            error: "Ezin izan da zure botoa egiaztatu une honetan. Saiatu berriro geroago.",
+            unavailable: "Egiaztapen hau ez dago erabilgarri hauteskunde honetarako.",
+        },
         ballotLocator: {
             title: "Lokalizatu zure Bozketa",
             titleResult: "Zure Bozketa Bilaketak Emaitza",

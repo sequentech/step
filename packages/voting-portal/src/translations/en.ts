@@ -545,6 +545,23 @@ const englishTranslation = {
                 cleared: "Selections cleared for {{contest}}.",
             },
         },
+        publicBallotLocator: {
+            title: "Check that your ballot is in the ballot box",
+            description:
+                "Enter the Ballot ID shown on your receipt to check that your ballot is recorded in the ballot box. You don't need to log in.",
+            note: "This check only shows whether the ballot is recorded. It shows nothing about its content.",
+            placeholder: "The 64-character Ballot ID",
+            check: "Check",
+            checking: "Checking…",
+            invalidBallotId:
+                "A Ballot ID has 64 characters, using the digits 0 to 9 and the letters a to f. Check that you copied all of it.",
+            found: "Your ballot is recorded in the ballot box. Ballot ID: {{ballotId}}",
+            notFound: "No ballot with the Ballot ID {{ballotId}} is recorded in the ballot box.",
+            notFoundReasons:
+                "Check that the Ballot ID was typed correctly. Also note that an audited ballot is never in the ballot box: auditing a ballot spoils it instead of casting it, so only the Ballot ID of the ballot you cast afterwards can be found.",
+            error: "Your ballot could not be checked right now. Please try again later.",
+            unavailable: "This check is not available for this election.",
+        },
         ballotLocator: {
             title: "Find your Ballot",
             titleResult: "Your Ballot Lookup Results",
