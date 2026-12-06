@@ -220,6 +220,10 @@ const catalanTranslation: TranslationType = {
                     "{{event}} no pot ser l’esdeveniment {{slot}} d’aquesta comparació: {{reason}}. Trieu un altre esdeveniment o una altra comparació.",
                 signed: "el seu paquet signat l’ha importat com a {{role}}",
                 externalId: "el seu id extern {{externalId}} l’identifica com a {{role}}",
+                pending:
+                    "S’està llegint com van importar tots dos esdeveniments els seus paquets signats. La comparació es podrà executar quan es conegui.",
+                unresolved:
+                    "No s’ha pogut llegir com van importar aquests esdeveniments els seus paquets signats, així que la comparació no es pot executar. Torneu-ho a provar o trieu un altre esdeveniment.",
                 roles: {
                     finalTest: "una prova final",
                     ert: "un assaig ERT",

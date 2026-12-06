@@ -218,6 +218,10 @@ const basqueTranslation: TranslationType = {
                     "{{event}} ezin da konparazio honetako {{slot}} gertaera izan: {{reason}}. Aukeratu beste gertaera edo konparazio bat.",
                 signed: "bere pakete sinatuak {{role}} gisa inportatu zuen",
                 externalId: "bere {{externalId}} kanpoko IDak {{role}} gisa markatzen du",
+                pending:
+                    "Bi gertaerak sinatutako paketeek nola inportatu zituzten irakurtzen. Ezagutzen denean exekutatu ahal izango da konparazioa.",
+                unresolved:
+                    "Ezin izan da irakurri gertaera hauek sinatutako paketeek nola inportatu zituzten; beraz, konparazioa ezin da exekutatu. Saiatu berriro edo aukeratu beste gertaera bat.",
                 roles: {
                     finalTest: "azken proba bat",
                     ert: "ERT entsegu bat",

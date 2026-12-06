@@ -673,6 +673,10 @@ const spanishTranslation: TranslationType = {
                     "{{event}} no puede ser el evento {{slot}} de esta comparación: {{reason}}. Elija otro evento u otra comparación.",
                 signed: "su paquete firmado lo importó como {{role}}",
                 externalId: "su id externo {{externalId}} lo identifica como {{role}}",
+                pending:
+                    "Leyendo cómo importaron ambos eventos sus paquetes firmados. La comparación podrá ejecutarse cuando se conozca.",
+                unresolved:
+                    "No se pudo leer cómo importaron estos eventos sus paquetes firmados, así que la comparación no puede ejecutarse. Reintente o elija otro evento.",
                 roles: {
                     finalTest: "una prueba final",
                     ert: "un ensayo ERT",

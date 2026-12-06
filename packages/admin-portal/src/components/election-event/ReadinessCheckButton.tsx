@@ -181,7 +181,8 @@ export interface PeerRefusal {
  * The first position of `comparison` an event of the pair can't take, by the
  * role its signed package recorded (`roles`, when known) or, failing closed,
  * the role its external id suggests. Neither ever allows a pair the server
- * refuses: its guards run on every check.
+ * refuses: its guards run on every check. A pair without known roles is
+ * never run either (see `PreflightStatus`); this only says why one can't be.
  */
 export const peerRefusalOf = (
     comparison: ReadinessComparison,
@@ -214,12 +215,23 @@ export const peerRefusalOf = (
     return null
 }
 
-/** The pre-flight's answer about one tested event. */
-interface PreflightAnswer {
-    testedId: string
-    gaps: IUnreachableElection[] | null
-    roles: IPreflightRoles | null
-}
+/**
+ * The pre-flight's answer about one tested event's pair: `resolved` once both
+ * events' signed roles (null for an event no package made a companion) and
+ * the elections out of reach are known; `failed` when the request failed or
+ * its answer lacked either (an older server, roles it couldn't read).
+ */
+type PreflightAnswer =
+    | {
+          testedId: string
+          status: "resolved"
+          gaps: IUnreachableElection[]
+          roles: IPreflightRoles
+      }
+    | {testedId: string; status: "failed"}
+
+/** Where the current pair's pre-flight stands; only `resolved` may run. */
+export type PreflightStatus = "pending" | "failed" | "resolved"
 
 /** The server's own message for a check that could not be completed. */
 const serverMessage = (errors: unknown): string | null => {
@@ -286,10 +298,11 @@ export function ReadinessDialog({
         ReadinessCheckMutationVariables & {preflight: boolean}
     >(READINESS_PREFLIGHT)
     // The pre-flight answer for one tested event: the elections the check
-    // would refuse and both events' signed companion roles; null while
-    // unknown (a failed pre-flight never blocks the check, which refuses on
-    // its own). Only read for the event it was asked about.
+    // would refuse and both events' signed companion roles. Nothing runs
+    // until it resolves for the current pair; a failed one is retried on
+    // request (`attempt`). Only read for the event it was asked about.
     const [answer, setAnswer] = useState<PreflightAnswer | null>(null)
+    const [attempt, setAttempt] = useState(0)
     const [currentRole, selectedRole] = comparisonRoles(comparison)
     const clearResult = () => {
         setReport(null)
@@ -322,6 +335,10 @@ export function ReadinessDialog({
         setAnswer(null)
         if (!testedId || testedId === event.id) return
         let current = true
+        // Unknown roles are never read as "not a companion": nothing runs.
+        const failed = () => {
+            if (current) setAnswer({testedId, status: "failed"})
+        }
         preflight({
             variables: {official_event_id: event.id, tested_event_id: testedId, preflight: true},
             context: {headers: {"x-hasura-role": IPermissions.READINESS_CHECK}},
@@ -329,22 +346,27 @@ export function ReadinessDialog({
             .then((response) => {
                 if (!current) return
                 const value = response?.data?.readiness_check
-                setAnswer({testedId, gaps: preflightGaps(value), roles: preflightRoles(value)})
+                const gaps = preflightGaps(value)
+                const roles = preflightRoles(value)
+                if (response?.errors?.length || !gaps || !roles) return failed()
+                setAnswer({testedId, status: "resolved", gaps, roles})
             })
-            .catch(() => {
-                /* Unknown: the check itself still refuses. */
-            })
+            .catch(failed)
         return () => {
             current = false
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [event.id, testedId])
+    }, [event.id, testedId, attempt])
     // A late answer about an event no longer chosen is never read.
     const forTested = answer && answer.testedId === testedId ? answer : null
-    const gaps = forTested?.gaps ?? null
-    const refusal = peerRefusalOf(comparison, event, tested, forTested?.roles ?? null)
+    const lookup: PreflightStatus = forTested?.status ?? "pending"
+    const resolved = forTested?.status === "resolved" ? forTested : null
+    const gaps = resolved?.gaps ?? null
+    const refusal = peerRefusalOf(comparison, event, tested, resolved?.roles ?? null)
     const outOfReach = !!gaps?.length
-    const blocked = outOfReach || !!refusal
+    // The signed roles of the current pair decide, in every mode: an event
+    // whose role is still unknown never runs, whatever its external id.
+    const blocked = !resolved || outOfReach || !!refusal
 
     /** A refusal before any write never suggests evidence was recorded. */
     const fail = (errors: unknown) => {
@@ -537,6 +559,22 @@ export function ReadinessDialog({
                                               role: t(ROLE_KEY[refusal.role]),
                                           }),
                             })}
+                        </Alert>
+                    )}
+                    {tested && !refusal && lookup === "pending" && (
+                        <Alert severity="info">{t("readiness.peer.pending")}</Alert>
+                    )}
+                    {tested && !refusal && lookup === "failed" && (
+                        <Alert
+                            severity="warning"
+                            role="alert"
+                            action={
+                                <Button onClick={() => setAttempt((count) => count + 1)}>
+                                    {t("readiness.retry")}
+                                </Button>
+                            }
+                        >
+                            {t("readiness.peer.unresolved")}
                         </Alert>
                     )}
                     {outOfReach && gaps && (

@@ -806,6 +806,10 @@ const englishTranslation = {
                     "{{event}} can’t be the {{slot}} event of this comparison: {{reason}}. Choose another event or comparison.",
                 signed: "its signed package imported it as {{role}}",
                 externalId: "its external id {{externalId}} marks it as {{role}}",
+                pending:
+                    "Reading how the signed packages imported both events. The comparison can run once they are known.",
+                unresolved:
+                    "How the signed packages imported these events could not be read, so the comparison can’t run. Retry, or choose another event.",
                 roles: {
                     finalTest: "a final test",
                     ert: "an ERT rehearsal",

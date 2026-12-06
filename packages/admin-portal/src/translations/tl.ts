@@ -218,6 +218,10 @@ const tagalogTranslation: TranslationType = {
                     "Hindi maaaring {{slot}} event ng paghahambing na ito ang {{event}}: {{reason}}. Pumili ng ibang event o paghahambing.",
                 signed: "in-import ito ng signed package nito bilang {{role}}",
                 externalId: "minamarkahan ito ng external id nitong {{externalId}} bilang {{role}}",
+                pending:
+                    "Binabasa kung paano in-import ng mga signed package ang dalawang event. Maaaring patakbuhin ang paghahambing kapag nalaman na ito.",
+                unresolved:
+                    "Hindi mabasa kung paano in-import ng mga signed package ang mga event na ito, kaya hindi mapapatakbo ang paghahambing. Subukang muli, o pumili ng ibang event.",
                 roles: {
                     finalTest: "isang final test",
                     ert: "isang ERT rehearsal",

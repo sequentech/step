@@ -219,6 +219,10 @@ const galegoTranslation: TranslationType = {
                     "{{event}} non pode ser o evento {{slot}} desta comparación: {{reason}}. Escolla outro evento ou outra comparación.",
                 signed: "o seu paquete asinado importouno como {{role}}",
                 externalId: "o seu id externo {{externalId}} identifícao como {{role}}",
+                pending:
+                    "Lendo como importaron ambos eventos os seus paquetes asinados. A comparación poderá executarse cando se coñeza.",
+                unresolved:
+                    "Non se puido ler como importaron estes eventos os seus paquetes asinados, así que a comparación non se pode executar. Ténteo de novo ou escolla outro evento.",
                 roles: {
                     finalTest: "unha proba final",
                     ert: "un ensaio ERT",
