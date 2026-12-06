@@ -218,9 +218,12 @@ export const CompactPendingNoSignatures: Story = {
         )
         const tip = await hoverTooltip(chip)
         await expect(tip).toHaveTextContent(CODE)
-        await expect(
-            within(tip).getByRole("button", {name: t("signing.results.copyCode")})
-        ).toBeVisible()
+        // The tooltip fades in: its copy button is visible once the transition ends.
+        await waitFor(() =>
+            expect(
+                within(tip).getByRole("button", {name: t("signing.results.copyCode")})
+            ).toBeVisible()
+        )
         await userEvent.click(canvas.getByRole("button", {name: t("signing.results.sign")}))
         await waitFor(() => expect(api.getRequest).toHaveBeenCalledWith(REQUEST_ID))
         expectOneLine(canvasElement)

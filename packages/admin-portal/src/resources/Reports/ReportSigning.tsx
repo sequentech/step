@@ -750,7 +750,8 @@ const CompactRequestActions: React.FC<{
                 <Button
                     size="small"
                     variant="outlined"
-                    sx={{minWidth: 0, py: 0, whiteSpace: "nowrap"}}
+                    // One line, as tall as the other rows: not the theme's 44px minimum.
+                    sx={{minWidth: 0, minHeight: 0, py: 0, whiteSpace: "nowrap"}}
                     onClick={() => onOpenRequest(pending.request_id)}
                 >
                     {t("signing.results.sign")}

@@ -655,8 +655,9 @@ export const AHeldReportOpensItsWaitingRequest: Story = {
     args: {roles: SIGNING_ROLES, signing: SigningRequestStatus.Waiting, heldRequest: true},
     play: async ({canvasElement}) => {
         const row = await reportRow(canvasElement, "Statistical Report (Participation)")
+        // The Signatures cell is one line: its pending request opens from "Sign".
         await userEvent.click(
-            await within(row).findByRole("button", {name: i18n.t("signing.results.openRequest")})
+            await within(row).findByRole("button", {name: i18n.t("signing.results.sign")})
         )
         await waitFor(() => expect(signingApi.getRequest).toHaveBeenCalledWith(REQUEST_ID))
         await expect(await within(document.body).findByTestId("signing-code")).toHaveTextContent(

@@ -4922,6 +4922,18 @@
             "deprecationReason": null
           },
           {
+            "name": "signing_request",
+            "description": null,
+            "args": [],
+            "type": {
+              "kind": "OBJECT",
+              "name": "SigningRequestSummary",
+              "ofType": null
+            },
+            "isDeprecated": false,
+            "deprecationReason": null
+          },
+          {
             "name": "task_execution",
             "description": null,
             "args": [],
