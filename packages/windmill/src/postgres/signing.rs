@@ -656,6 +656,35 @@ pub async fn update_signing_request_status(
         .transpose()
 }
 
+/// The requests of any of `actions` still waiting in the event, oldest
+/// first: one query for a whole waiting list.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn list_waiting_signing_requests_of_actions(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    actions: &[SigningAction],
+) -> Result<Vec<SigningRequestRow>> {
+    let actions: Vec<String> = actions.iter().map(ToString::to_string).collect();
+    hasura_transaction
+        .query(
+            "SELECT * FROM sequent_backend.signing_request
+             WHERE tenant_id = $1 AND election_event_id = $2 AND action = ANY($3) AND status = $4
+             ORDER BY created_at, id",
+            &[
+                &tenant_id,
+                &election_event_id,
+                &actions,
+                &SigningRequestStatus::Waiting.to_string(),
+            ],
+        )
+        .await
+        .context("Error listing waiting signing requests")?
+        .into_iter()
+        .map(SigningRequestRow::try_from)
+        .collect()
+}
+
 /// The requests of `action` still waiting in the event, oldest first.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn list_waiting_signing_requests(
@@ -1017,6 +1046,26 @@ impl TryFrom<Row> for SigningMemberKeyRow {
             },
         })
     }
+}
+
+/// The signing keys of the members in the tenant that have one.
+#[instrument(skip(hasura_transaction, user_ids), err)]
+pub async fn list_signing_member_keys(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    user_ids: &[String],
+) -> Result<Vec<SigningMemberKeyRow>> {
+    hasura_transaction
+        .query(
+            "SELECT * FROM sequent_backend.signing_member_key
+             WHERE tenant_id = $1 AND user_id = ANY($2)",
+            &[&tenant_id, &user_ids],
+        )
+        .await
+        .context("Error reading the members' signing keys")?
+        .into_iter()
+        .map(SigningMemberKeyRow::try_from)
+        .collect()
 }
 
 /// The member's signing key in the tenant, if they have one.
@@ -1381,6 +1430,29 @@ pub async fn insert_signing_approval(
     Err(anyhow!(
         "the signing approval conflicts with no approval of its request"
     ))
+}
+
+/// The approvals of several requests of the event, in the order they
+/// were signed.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn list_signing_approvals_of_requests(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    request_ids: &[Uuid],
+) -> Result<Vec<SigningApprovalRow>> {
+    hasura_transaction
+        .query(
+            "SELECT * FROM sequent_backend.signing_approval
+             WHERE tenant_id = $1 AND election_event_id = $2 AND request_id = ANY($3)
+             ORDER BY signed_at, id",
+            &[&tenant_id, &election_event_id, &request_ids],
+        )
+        .await
+        .context("Error listing signing approvals")?
+        .into_iter()
+        .map(SigningApprovalRow::try_from)
+        .collect()
 }
 
 /// The approvals of a request in the order they were signed.

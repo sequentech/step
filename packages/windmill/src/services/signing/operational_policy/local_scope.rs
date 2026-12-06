@@ -477,6 +477,44 @@ pub(in crate::services::signing) async fn request_mode_and_latch(
     Ok((mode, latch))
 }
 
+/// The mode each of one event's requests signs in, the event's policy and
+/// latches read once for all of them rather than once per request. A
+/// request whose latch can't be told apart signs in the device's mode.
+pub(in crate::services::signing) async fn event_requests_modes(
+    tx: &Transaction<'_>,
+    tenant: Uuid,
+    event: Uuid,
+    rows: &[SigningRequestRow],
+) -> Result<Vec<Mode>> {
+    if event_action_mode(tx, tenant, event).await? == Mode::HsmRequired {
+        return Ok(vec![Mode::HsmRequired; rows.len()]);
+    }
+    let initializes = rows
+        .iter()
+        .any(|row| row.action == SigningAction::InitializeVoting);
+    let latch = if initializes {
+        read_latch(tx, tenant, event).await?
+    } else {
+        None
+    };
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let latched = match latch {
+                Some(latch) if row.action == SigningAction::InitializeVoting => latch
+                    .applies(Target::Intent(row.election_id, row.area_id, &row.subject))
+                    .unwrap_or(true),
+                _ => false,
+            };
+            if latched {
+                Mode::HsmRequired
+            } else {
+                Mode::LegacyP12
+            }
+        })
+        .collect())
+}
+
 #[cfg(feature = "comelec-demo-direct-hsm")]
 pub(in crate::services::signing) async fn request_latch(
     tx: &Transaction<'_>,

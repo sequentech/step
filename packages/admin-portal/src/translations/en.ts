@@ -6758,6 +6758,22 @@ const englishTranslation = {
                 openDocument: "Open the document",
                 configurationVersion: "Configuration version {{version}}",
                 configurationChanges: "Changes in this version",
+                ineligible: {
+                    "no-permission": "You can view this request, but you don't sign this action.",
+                    "outside-post":
+                        "You can view this request, but it is for a $t(signing.terms.post) you don't sign for.",
+                    "requester":
+                        "You started this request, and its rule doesn't let the person who started it sign it.",
+                    "not-the-trustee": "You can view this request, but only its trustee signs it.",
+                    "no-trustee-link":
+                        "You can view this request, but you can't sign it: your account isn't linked to a trustee.",
+                    "key-disabled":
+                        "You can view this request, but you can't sign it: your server-held key is disabled.",
+                },
+                cannotComplete_one:
+                    "This request can't be completed: it still needs {{count}} signature, but only {{available}} more people can sign it.",
+                cannotComplete_other:
+                    "This request can't be completed: it still needs {{count}} signatures, but only {{available}} more people can sign it.",
             },
             dialog: {
                 title: "Sign the {{object}}",

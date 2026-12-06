@@ -39,7 +39,7 @@ import {
 } from "@/lib/signing/api"
 import {SignBlock, isViewer, signBlock, signerCertificate, signerName} from "@/lib/signing/request"
 import {requestStatusKey, shownRequestStatus} from "@/lib/signing/status"
-import {SigningRequestStatus} from "@/lib/signing/types"
+import {SignerEligibility, SigningCompletionState, SigningRequestStatus} from "@/lib/signing/types"
 import {DirectApprovalDialog, type DirectApprovalAttempts} from "./DirectApprovalDialog"
 import {SigningDialog} from "./SigningDialog"
 import {OperationalApprovalDialog} from "./OperationalApprovalDialog"
@@ -484,6 +484,22 @@ export const SigningRequestPanel: React.FC<ISigningRequestPanelProps> = ({
                         <Alert severity="info">{t("signing.widget.panel.expired")}</Alert>
                     ) : data.request.status === SigningRequestStatus.Failed ? (
                         <Alert severity="error">{t("signing.widget.panel.failed")}</Alert>
+                    ) : null}
+                    {waiting && data.completion?.state === SigningCompletionState.CannotComplete ? (
+                        <Alert severity="warning" data-testid="signing-request-cannot-complete">
+                            {t("signing.panel.cannotComplete", {
+                                count: data.completion.needed,
+                                available: data.completion.available,
+                            })}
+                        </Alert>
+                    ) : null}
+                    {waiting &&
+                    block !== SignBlock.AlreadySigned &&
+                    data.viewer_eligibility &&
+                    data.viewer_eligibility !== SignerEligibility.Eligible ? (
+                        <Typography color="text.secondary" data-testid="signing-request-read-only">
+                            {t(`signing.panel.ineligible.${data.viewer_eligibility}`)}
+                        </Typography>
                     ) : null}
                     {waiting ? (
                         <Stack direction="row" sx={{flexWrap: "wrap", gap: 1.5}}>

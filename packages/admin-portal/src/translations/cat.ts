@@ -6162,6 +6162,24 @@ const catalanTranslation: TranslationType = {
                 openDocument: "Obrir el document",
                 configurationVersion: "Versió de configuració {{version}}",
                 configurationChanges: "Canvis en aquesta versió",
+                ineligible: {
+                    "no-permission":
+                        "Pots veure aquesta sol·licitud, però no signes aquesta acció.",
+                    "outside-post":
+                        "Pots veure aquesta sol·licitud, però és d'un $t(signing.terms.post) per al qual no signes.",
+                    "requester":
+                        "Vas iniciar aquesta sol·licitud i la seva regla no permet signar-la a qui la va iniciar.",
+                    "not-the-trustee":
+                        "Pots veure aquesta sol·licitud, però només la signa el seu fideïcomissari.",
+                    "no-trustee-link":
+                        "Pots veure aquesta sol·licitud, però no la pots signar: el teu compte no està vinculat a cap fideïcomissari.",
+                    "key-disabled":
+                        "Pots veure aquesta sol·licitud, però no la pots signar: la teva clau guardada al servidor està desactivada.",
+                },
+                cannotComplete_one:
+                    "Aquesta sol·licitud no es pot completar: encara necessita {{count}} signatura, però només {{available}} persones més la poden signar.",
+                cannotComplete_other:
+                    "Aquesta sol·licitud no es pot completar: encara necessita {{count}} signatures, però només {{available}} persones més la poden signar.",
             },
             dialog: {
                 title: "Signar {{object}}",

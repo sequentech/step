@@ -339,7 +339,7 @@ const meta = {
                 schema: true,
                 // The header's list for signers: the schema has no signing types yet.
                 unvalidated: [
-                    "GetWaitingSigningRequests",
+                    "SigningWaitingRequests",
                     "SigningEventInfo",
                     "GetMessagingCallbackStatus",
                     "GetEventMessagingConfigAuthor",
@@ -761,7 +761,7 @@ export const SignerWithoutTheSignaturesTab: Story = {
                 name: i18n.t("signing.waiting.buttonCount", {count: 0}),
             })
         ).toBeNull()
-        expect(graphql.calls.filter(({name}) => name === "GetWaitingSigningRequests")).toEqual([])
+        expect(graphql.calls.filter(({name}) => name === "SigningWaitingRequests")).toEqual([])
     },
 }
 

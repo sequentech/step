@@ -391,6 +391,7 @@ fn build_application_with(
                 routes::signing::approve_signing_request,
                 routes::signing::approve_signing_request_server_held,
                 routes::signing::server_held_signing,
+                routes::signing::waiting_signing_requests,
                 routes::signing::report_signing_open_failure,
                 routes::signing::handover_signing_request,
                 routes::signing::cancel_signing_request,
