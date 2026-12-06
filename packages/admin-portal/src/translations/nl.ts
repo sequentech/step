@@ -215,6 +215,22 @@ const dutchTranslation: TranslationType = {
             noDetail: "De server gaf geen verdere details voor deze controle.",
             reasons: "Waarom het mislukte",
             noArea: "geen of een onbekend gebied",
+            peer: {
+                ambiguous:
+                    "Meerdere evenementen hebben de externe id {{externalId}}, dus er is geen voorgeselecteerd. Kies het juiste evenement op zijn ID.",
+                refused:
+                    "{{event}} kan niet het {{slot}} evenement van deze vergelijking zijn: {{reason}}. Kies een ander evenement of een andere vergelijking.",
+                signed: "het ondertekende pakket heeft het geïmporteerd als {{role}}",
+                externalId: "de externe id {{externalId}} markeert het als {{role}}",
+                pending:
+                    "Bezig met lezen hoe de ondertekende pakketten beide evenementen hebben geïmporteerd. De vergelijking kan worden uitgevoerd zodra dat bekend is.",
+                unresolved:
+                    "Kon niet lezen hoe de ondertekende pakketten deze evenementen hebben geïmporteerd, dus de vergelijking kan niet worden uitgevoerd. Probeer het opnieuw of kies een ander evenement.",
+                roles: {
+                    finalTest: "een eindtest",
+                    ert: "een ERT-oefening",
+                },
+            },
             rehearsal: {
                 label: "Vergelijking",
                 readOnly:

@@ -61,11 +61,25 @@ pub struct UnreachableElection {
     presentation: Option<serde_json::Value>,
 }
 
+/// The companion role each event of the request was imported as, read from
+/// the signed package recorded for it (never from its name): null for an
+/// event imported as its configuration's own, or not from a package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PreflightRoles {
+    official: Option<CompanionRole>,
+    tested: Option<CompanionRole>,
+}
+
 /// The pre-flight answer: empty `unreachable` means the check may run.
 #[derive(Debug, Serialize)]
 pub struct ReadinessPreflight {
     preflight: bool,
     unreachable: Vec<UnreachableElection>,
+    /// Lets the dialog explain a pair a check would refuse before it runs;
+    /// only a hint, as every check still applies its own guards. Absent
+    /// when the roles could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    roles: Option<PreflightRoles>,
 }
 
 /// The production report keeps its signed shape; a rehearsal report always
@@ -250,7 +264,33 @@ async fn preflight(
     Ok(ReadinessPreflight {
         preflight: true,
         unreachable,
+        roles: preflight_roles(tx, tenant, input).await,
     })
+}
+
+/// Both events' companion roles, or none when either can't be read: an
+/// unreadable role is never reported as "not a companion".
+async fn preflight_roles(
+    tx: &deadpool_postgres::Transaction<'_>,
+    tenant: &str,
+    input: &ReadinessInput,
+) -> Option<PreflightRoles> {
+    use windmill::postgres::configuration_packages::companion_role_of_event;
+    let official =
+        companion_role_of_event(tx, tenant, &input.official_event_id).await;
+    let tested =
+        companion_role_of_event(tx, tenant, &input.tested_event_id).await;
+    match (official, tested) {
+        (Ok(official), Ok(tested)) => Some(PreflightRoles { official, tested }),
+        (official, tested) => {
+            tracing::warn!(
+                "Readiness pre-flight roles unreadable: {:?} {:?}",
+                official.err(),
+                tested.err()
+            );
+            None
+        }
+    }
 }
 
 /// The strict check runs from the official event towards the one tested
@@ -524,6 +564,7 @@ mod tests {
             ReadinessPreflight {
                 preflight: true,
                 unreachable: vec![gap(EventPosition::Tested, "ROME-TEST")],
+                roles: None,
             },
         ))
         .unwrap();
@@ -531,6 +572,36 @@ mod tests {
         assert_eq!(answer["unreachable"][0]["event"], "tested");
         assert_eq!(answer["unreachable"][0]["permission_label"], "ROME-TEST");
         assert!(answer["unreachable"][0].get("presentation").is_none());
+        // Unread roles are absent, never reported as "not a companion".
+        assert!(answer.get("roles").is_none());
+    }
+
+    #[test]
+    fn the_preflight_answer_names_each_events_signed_companion_role() {
+        let answer = serde_json::to_value(ReadinessResponse::Preflight(
+            ReadinessPreflight {
+                preflight: true,
+                unreachable: vec![],
+                roles: Some(PreflightRoles {
+                    official: None,
+                    tested: Some(CompanionRole::Rehearsal),
+                }),
+            },
+        ))
+        .unwrap();
+        assert_eq!(
+            answer["roles"],
+            serde_json::json!({"official": null, "tested": "ert"})
+        );
+        let answer = serde_json::to_value(PreflightRoles {
+            official: Some(CompanionRole::Rehearsal),
+            tested: Some(CompanionRole::FinalTest),
+        })
+        .unwrap();
+        assert_eq!(
+            answer,
+            serde_json::json!({"official": "ert", "tested": "final-test"})
+        );
     }
 
     #[test]

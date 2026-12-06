@@ -211,6 +211,22 @@ const tagalogTranslation: TranslationType = {
             noDetail: "Walang ibinigay na karagdagang detalye ang server para sa pagsusuring ito.",
             reasons: "Bakit ito pumalya",
             noArea: "walang area o hindi kilalang area",
+            peer: {
+                ambiguous:
+                    "Maraming event ang may external id na {{externalId}}, kaya walang napiling pauna. Piliin ang tamang event ayon sa ID nito.",
+                refused:
+                    "Hindi maaaring {{slot}} event ng paghahambing na ito ang {{event}}: {{reason}}. Pumili ng ibang event o paghahambing.",
+                signed: "in-import ito ng signed package nito bilang {{role}}",
+                externalId: "minamarkahan ito ng external id nitong {{externalId}} bilang {{role}}",
+                pending:
+                    "Binabasa kung paano in-import ng mga signed package ang dalawang event. Maaaring patakbuhin ang paghahambing kapag nalaman na ito.",
+                unresolved:
+                    "Hindi mabasa kung paano in-import ng mga signed package ang mga event na ito, kaya hindi mapapatakbo ang paghahambing. Subukang muli, o pumili ng ibang event.",
+                roles: {
+                    finalTest: "isang final test",
+                    ert: "isang ERT rehearsal",
+                },
+            },
             rehearsal: {
                 label: "Paghahambing",
                 readOnly:

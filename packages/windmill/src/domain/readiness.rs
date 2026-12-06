@@ -153,6 +153,9 @@ pub enum FindingCode {
     /// Rehearsal comparisons only: no evidence can prove the STL census is a
     /// subset of the official certified census.
     SubsetNotVerified,
+    /// Rehearsal comparisons only: an event's signed package records it as a
+    /// companion role its position in the comparison can never have.
+    RoleIncompatible,
 }
 
 /// The requested comparison. Absent on the wire means the strict production
