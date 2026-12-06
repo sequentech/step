@@ -54,6 +54,22 @@ fn turned(bytes: Vec<u8>, turn: Turn) -> anyhow::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Edit distance from `pat` to the closest substring of `text` (Sellers).
+fn substring_distance(pat: &[char], text: &str) -> usize {
+    let mut prev: Vec<usize> = (0..=pat.len()).collect();
+    let mut best = pat.len();
+    for c in text.chars() {
+        let mut cur = vec![0; pat.len() + 1];
+        for i in 1..=pat.len() {
+            let sub = prev[i - 1] + usize::from(pat[i - 1] != c);
+            cur[i] = sub.min(prev[i] + 1).min(cur[i - 1] + 1);
+        }
+        best = best.min(cur[pat.len()]);
+        prev = cur;
+    }
+    best
+}
+
 fn main() -> anyhow::Result<()> {
     viz_ocr::pipeline::init()?;
     let dir = std::env::args()
@@ -136,24 +152,37 @@ fn main() -> anyhow::Result<()> {
                 .map(|c| c.to_ascii_uppercase())
                 .collect()
         };
-        let in_py_lines = match &rs {
-            Some(b) if !b.is_empty() => std::fs::read(format!("{dir}/{id}/result.json"))
-                .ok()
-                .and_then(|x| serde_json::from_slice::<serde_json::Value>(&x).ok())
-                .and_then(|v| v["lines"].as_array().cloned())
-                .map(|ls| {
-                    let b = fold(b);
-                    if ls
-                        .iter()
-                        .any(|l| fold(l["text"].as_str().unwrap_or("")).contains(&b))
-                    {
-                        "T"
-                    } else {
-                        "F"
-                    }
-                })
-                .unwrap_or("-"),
+        let py_lines: Option<Vec<String>> = std::fs::read(format!("{dir}/{id}/result.json"))
+            .ok()
+            .and_then(|x| serde_json::from_slice::<serde_json::Value>(&x).ok())
+            .and_then(|v| v["lines"].as_array().cloned())
+            .map(|ls| {
+                ls.iter()
+                    .map(|l| fold(l["text"].as_str().unwrap_or("")))
+                    .collect()
+            });
+        let in_py_lines = match (&rs, &py_lines) {
+            (Some(b), Some(ls)) if !b.is_empty() => {
+                let b = fold(b);
+                if ls.iter().any(|l| l.contains(&b)) {
+                    "T"
+                } else {
+                    "F"
+                }
+            }
             _ => "-",
+        };
+        // How far the Rust middle name is from the closest stretch of a Python VIZ OCR
+        // line (edits, letters only): a number only.
+        let py_dist = match (&rs, &py_lines) {
+            (Some(b), Some(ls)) if !b.is_empty() => {
+                let b: Vec<char> = fold(b).chars().collect();
+                ls.iter()
+                    .map(|l| substring_distance(&b, l))
+                    .min()
+                    .map_or("-".to_string(), |d| format!("{d}/{}", b.len()))
+            }
+            _ => "-".to_string(),
         };
         let laps: Vec<String> = r
             .timings_ms
@@ -162,7 +191,7 @@ fn main() -> anyhow::Result<()> {
             .map(|(k, v)| format!("{k}={v}"))
             .collect();
         println!(
-            "{id} {}x{} tier {} present {:?} {}ms read {}ms {} laps {} py_eq {py_eq} in_py_lines {in_py_lines}",
+            "{id} {}x{} tier {} present {:?} {}ms read {}ms {} laps {} py_eq {py_eq} in_py_lines {in_py_lines} py_dist {py_dist}",
             r.image.width,
             r.image.height,
             r.tier,
