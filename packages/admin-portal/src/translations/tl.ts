@@ -329,6 +329,8 @@ const tagalogTranslation: TranslationType = {
                 voting_started: "{{scope}}: ang channel na {{channel}} ay {{status}}.",
                 voting_dates_recorded:
                     "{{scope}}: may naitalang petsa ng pagboto ang channel na {{channel}}.",
+                lifecycle_unverifiable:
+                    "{{scope}}: walang balota at walang voting status, o may status na hindi magagawa ng lifecycle nito: hindi ma-verify kung nagkaroon ito ng botohan.",
                 no_elections: "Walang halalan ang {{event}} na event.",
                 publication_missing: "Walang aktibong publikasyon ang {{event}} na event.",
                 publication_mismatch:

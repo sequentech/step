@@ -326,6 +326,8 @@ const basqueTranslation: TranslationType = {
                 voting_started: "{{scope}}: {{channel}} kanala {{status}} egoeran dago.",
                 voting_dates_recorded:
                     "{{scope}}: {{channel}} kanalak bozketa-datak erregistratuta ditu.",
+                lifecycle_unverifiable:
+                    "{{scope}}: ez du botorik ez bozketa-egoerarik, edo bere bizi-zikloak sor ezin dezakeen egoera bat du: ezin da egiaztatu bozketarik izan duen.",
                 no_elections: "Gertaerak ({{event}}) ez du hauteskunderik.",
                 publication_missing: "Gertaerak ({{event}}) ez du argitalpen aktiborik.",
                 publication_mismatch:

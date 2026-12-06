@@ -782,6 +782,8 @@ const spanishTranslation: TranslationType = {
                 voting_started: "{{scope}}: el canal {{channel}} está en {{status}}.",
                 voting_dates_recorded:
                     "{{scope}}: el canal {{channel}} tiene fechas de votación registradas.",
+                lifecycle_unverifiable:
+                    "{{scope}} no tiene papeletas ni estado de votación, o tiene uno que su ciclo de vida no puede producir: no se puede verificar si tuvo votación.",
                 no_elections: "El evento {{event}} no tiene elecciones.",
                 publication_missing: "El evento {{event}} no tiene ninguna publicación activa.",
                 publication_mismatch:

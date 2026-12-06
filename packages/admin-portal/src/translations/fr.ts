@@ -336,6 +336,8 @@ const frenchTranslation: TranslationType = {
                 voting_started: "{{scope}} : le canal {{channel}} est {{status}}.",
                 voting_dates_recorded:
                     "{{scope}} : le canal {{channel}} a des dates de vote enregistrées.",
+                lifecycle_unverifiable:
+                    "{{scope}} n’a ni bulletin ni statut de vote, ou un statut que son cycle de vie ne peut pas produire : impossible de vérifier s’il y a eu un vote.",
                 no_elections: "L’événement {{event}} n’a aucune élection.",
                 publication_missing: "L’événement {{event}} n’a aucune publication active.",
                 publication_mismatch:

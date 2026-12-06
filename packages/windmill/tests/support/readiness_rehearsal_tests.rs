@@ -529,6 +529,36 @@ fn lifecycle_direction_is_by_role_and_rehearsals_are_not_production_zero() {
 }
 
 #[test]
+fn an_unverifiable_rehearsal_election_is_a_lifecycle_issue() {
+    use RehearsalCheckKind::{Lifecycle, Seal};
+    // A complete ERT whose second election has no status and no ballot.
+    let (official, mut ert, _) = lineage();
+    ert["elections"].as_array_mut().unwrap().push(json!({
+        "election_id": "imported", "status": null, "activity": "indeterminate"
+    }));
+    let report = compare(RehearsalComparison::OfficialErt, official, ert);
+    let lifecycle = check(&report, Lifecycle);
+    assert_eq!(
+        lifecycle.verdict,
+        RehearsalVerdict::NotVerified,
+        "{:#?}",
+        lifecycle.findings
+    );
+    assert!(
+        lifecycle.findings.iter().all(|finding| {
+            finding.code == FindingCode::StatusMissing
+                && finding.event == EventRole::Ert
+                && finding.election_id.as_deref() == Some("imported")
+        }),
+        "{:#?}",
+        lifecycle.findings
+    );
+    assert!(!lifecycle.findings.is_empty());
+    assert_eq!(check(&report, Seal).verdict, RehearsalVerdict::Consistent);
+    assert_ne!(report.verdict, RehearsalVerdict::Consistent);
+}
+
+#[test]
 fn no_publication_is_compared_across_events() {
     // An untouched official event has no publication of its own to compare;
     // each rehearsal event only answers for its own publication.

@@ -92,7 +92,9 @@ export const findingText = (t: TFunction, finding: IReadinessFinding): string =>
         values.status === "NOT_STARTED" &&
         values.dates === "recorded"
             ? "readiness.findings.voting_dates_recorded"
-            : `readiness.findings.${finding.code}`
+            : finding.code === "status_missing" && values.lifecycle === "unverifiable"
+              ? "readiness.findings.lifecycle_unverifiable"
+              : `readiness.findings.${finding.code}`
     return String(
         t(key, {
             ...values,

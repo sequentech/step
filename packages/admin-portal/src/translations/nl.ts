@@ -334,6 +334,8 @@ const dutchTranslation: TranslationType = {
                 voting_started: "{{scope}}: het kanaal {{channel}} is {{status}}.",
                 voting_dates_recorded:
                     "{{scope}}: het kanaal {{channel}} heeft vastgelegde stemdatums.",
+                lifecycle_unverifiable:
+                    "{{scope}} heeft geen stembiljetten en geen stemstatus, of een status die de levenscyclus niet kan opleveren: niet te verifiëren of er gestemd is.",
                 no_elections: "Het {{event}} evenement heeft geen verkiezingen.",
                 publication_missing: "Het {{event}} evenement heeft geen actieve publicatie.",
                 publication_mismatch:

@@ -913,6 +913,8 @@ const englishTranslation = {
                 voting_started: "{{scope}}: the {{channel}} channel is {{status}}.",
                 voting_dates_recorded:
                     "{{scope}}: the {{channel}} channel has recorded voting dates.",
+                lifecycle_unverifiable:
+                    "{{scope}} has no ballot and no voting status, or one its lifecycle can’t produce: whether it took voting can’t be verified.",
                 no_elections: "The {{event}} event has no elections.",
                 publication_missing: "The {{event}} event has no active publication.",
                 publication_mismatch:

@@ -330,6 +330,8 @@ const catalanTranslation: TranslationType = {
                 voting_started: "{{scope}}: el canal {{channel}} és {{status}}.",
                 voting_dates_recorded:
                     "{{scope}}: el canal {{channel}} té dates de votació registrades.",
+                lifecycle_unverifiable:
+                    "{{scope}} no té paperetes ni estat de votació, o en té un que el seu cicle de vida no pot produir: no es pot verificar si ha tingut votació.",
                 no_elections: "L'esdeveniment {{event}} no té eleccions.",
                 publication_missing: "L'esdeveniment {{event}} no té cap publicació activa.",
                 publication_mismatch:

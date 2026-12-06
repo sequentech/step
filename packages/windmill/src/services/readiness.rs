@@ -345,6 +345,26 @@ pub fn publication_scope_problems(
         .collect()
 }
 
+/// Whether an election that took voting has finished, under the seal's own
+/// close rule: every counted channel CLOSED with a stop date, and the grace
+/// deadline passed by `now`. Ballots without a status never prove a close.
+/// `None` for an untouched or indeterminate election: it is neither closed
+/// nor counted, and readiness reports an indeterminate one instead.
+pub fn voting_closed(
+    activity: ElectionActivity,
+    status: Option<&ElectionStatus>,
+    channels: &VotingChannels,
+    presentation: &sequent_core::ballot::ElectionPresentation,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<bool> {
+    (activity == ElectionActivity::Exercised).then(|| {
+        status.is_some_and(|status| {
+            deadline::seal_deadline(status, channels, presentation)
+                .is_some_and(|(_, deadline)| deadline <= now)
+        })
+    })
+}
+
 /// The (election, area) ballot boxes of the event holding a cast or a
 /// received ballot, whatever its status.
 async fn boxes_with_ballots(
@@ -599,15 +619,14 @@ async fn snapshot_for(
         let has_ballots = ballot_boxes
             .iter()
             .any(|(election_id, _)| *election_id == election.id);
-        let activity = election_activity(status.as_ref(), has_ballots, seal_at_close);
-        // The seal's own close rule: every counted channel CLOSED with a stop
-        // date, and the grace deadline passed.
-        let voting_closed = (activity == ElectionActivity::Exercised).then(|| {
-            status.as_ref().is_some_and(|status| {
-                deadline::seal_deadline(status, &channels, &election_presentation)
-                    .is_some_and(|(_, deadline)| deadline <= chrono::Utc::now())
-            })
-        });
+        let activity = election_activity(status.as_ref(), &channels, has_ballots, seal_at_close);
+        let voting_closed = voting_closed(
+            activity,
+            status.as_ref(),
+            &channels,
+            &election_presentation,
+            chrono::Utc::now(),
+        );
         if let Some(closed) = voting_closed {
             any_exercised = true;
             all_channels_closed &= closed;
@@ -905,6 +924,67 @@ pub async fn record_if_passed(
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    /// An election's activity and close as the snapshot computes them.
+    fn lifecycle(
+        status: Option<serde_json::Value>,
+        has_ballots: bool,
+    ) -> (ElectionActivity, Option<bool>) {
+        let status: Option<ElectionStatus> =
+            status.map(|value| serde_json::from_value(value).unwrap());
+        let channels = VotingChannels::default();
+        let activity = election_activity(status.as_ref(), &channels, has_ballots, true);
+        let closed = voting_closed(
+            activity,
+            status.as_ref(),
+            &channels,
+            &Default::default(),
+            chrono::Utc::now(),
+        );
+        (activity, closed)
+    }
+
+    #[test]
+    fn only_a_counted_close_proves_an_election_that_took_voting_finished() {
+        let at = "2026-10-13T10:00:00Z";
+        // Opened and closed under the seal's rule.
+        let closed = serde_json::json!({"voting_status": "CLOSED", "voting_period_dates": {
+            "first_started_at": at, "last_stopped_at": at
+        }});
+        assert_eq!(
+            lifecycle(Some(closed), false),
+            (ElectionActivity::Exercised, Some(true))
+        );
+        // Ballots without a status took voting and can't be shown closed.
+        assert_eq!(
+            lifecycle(None, true),
+            (ElectionActivity::Exercised, Some(false))
+        );
+        // No status and no ballot is unknown: neither closed nor counted.
+        assert_eq!(
+            lifecycle(None, false),
+            (ElectionActivity::Indeterminate, None)
+        );
+        // An invalid state (started, stopped, yet still NOT_STARTED) with
+        // ballots took voting, but it doesn't prove the close.
+        let invalid = serde_json::json!({"voting_period_dates": {
+            "first_started_at": at, "last_stopped_at": at
+        }});
+        assert_eq!(
+            lifecycle(Some(invalid.clone()), true),
+            (ElectionActivity::Exercised, Some(false))
+        );
+        // Without ballots it proves nothing either way.
+        assert_eq!(
+            lifecycle(Some(invalid), false),
+            (ElectionActivity::Indeterminate, None)
+        );
+        // A known NOT_STARTED election is untouched and needs no close.
+        assert_eq!(
+            lifecycle(Some(serde_json::json!({})), false),
+            (ElectionActivity::Untouched, None)
+        );
+    }
 
     fn approved(area: &str, election: &str, byte: &str) -> BallotDesign {
         BallotDesign {

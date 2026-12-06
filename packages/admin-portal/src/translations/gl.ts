@@ -328,6 +328,8 @@ const galegoTranslation: TranslationType = {
                 voting_started: "{{scope}}: a canle {{channel}} está en {{status}}.",
                 voting_dates_recorded:
                     "{{scope}}: a canle {{channel}} ten datas de votación rexistradas.",
+                lifecycle_unverifiable:
+                    "{{scope}} non ten papeletas nin estado de votación, ou ten un que o seu ciclo de vida non pode producir: non se pode verificar se tivo votación.",
                 no_elections: "O evento {{event}} non ten eleccións.",
                 publication_missing: "O evento {{event}} non ten ningunha publicación activa.",
                 publication_mismatch:

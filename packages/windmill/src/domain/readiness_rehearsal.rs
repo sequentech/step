@@ -12,7 +12,7 @@
 use super::readiness::{
     area_label, certification_findings, finished_findings, official_zero_findings, role_name,
     ConfigurationEvidence, EventEvidence, EventRole, FindingCode, ReadinessFinding,
-    RehearsalComparison,
+    RehearsalComparison, LIFECYCLE_UNVERIFIABLE,
 };
 use sequent_core::election_config::companion::CompanionRole;
 use serde::{Deserialize, Serialize};
@@ -324,11 +324,22 @@ fn subset_findings(official: &EventEvidence, stl: &EventEvidence) -> Vec<Readine
     findings
 }
 
+/// A rehearsal event's lifecycle findings, its elections whose lifecycle
+/// can't be verified (`StatusMissing`) included.
 fn is_lifecycle(code: FindingCode) -> bool {
     matches!(
         code,
-        FindingCode::NoElections | FindingCode::NoElectionVoted | FindingCode::ChannelsOpen
+        FindingCode::NoElections
+            | FindingCode::NoElectionVoted
+            | FindingCode::ChannelsOpen
+            | FindingCode::StatusMissing
     )
+}
+
+/// An election whose lifecycle can't be verified either way.
+fn is_unverifiable(finding: &ReadinessFinding) -> bool {
+    finding.code == FindingCode::StatusMissing
+        && finding.values.get("lifecycle").map(String::as_str) == Some(LIFECYCLE_UNVERIFIABLE)
 }
 
 /// The official event must be untouched; a rehearsal event must have closed.
@@ -377,6 +388,9 @@ fn verdict_of(kind: RehearsalCheckKind, findings: &[ReadinessFinding]) -> Rehear
             .iter()
             .all(|finding| finding.code == FindingCode::SubsetNotVerified)
     {
+        RehearsalVerdict::NotVerified
+    } else if kind == RehearsalCheckKind::Lifecycle && findings.iter().all(is_unverifiable) {
+        // Unknown, not proven wrong: it never reads as consistent either.
         RehearsalVerdict::NotVerified
     } else {
         RehearsalVerdict::Inconsistent

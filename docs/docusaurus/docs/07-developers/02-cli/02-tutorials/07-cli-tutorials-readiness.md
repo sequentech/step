@@ -140,16 +140,21 @@ publication; their references are listed in `publication_ids`.
 
 Only the tested elections that took voting must be closed and sealed. An
 election took voting when one of its channels is OPEN or PAUSED, has a recorded
-start or pause, or its ballot box holds a cast or received ballot; the event's
-status and the schedule don't count. A channel closed directly without starting,
-as Seal at close allows, took no votes. An imported election with no status and
-no ballot took no votes either; with a ballot but no status, or an inconsistent
-status, it counts as taking voting and can't be shown closed. Each such election must have finished under the seal's close
-rule, grace period included, and every box of its published ballots and every
-box holding a ballot must be sealed. Elections left untouched, published or not,
-need neither; each election's `activity` and `voting_closed` show which is
-which. At least one election must have taken voting. Generated but unpublished
-drafts and retired styles do not add required boxes.
+start or pause on a channel the seal counts, or its ballot box holds a cast or
+received ballot; the event's status and the schedule don't count. An election
+whose channels are all NOT_STARTED, or closed directly without starting as Seal
+at close allows, took no votes (`activity` is `untouched`). Each election that
+took voting (`exercised`) must have finished under the seal's close rule, grace
+period included, and every box of its published ballots and every box holding
+a ballot must be sealed; with a ballot but no status it can't be shown closed.
+Untouched elections, published or not, need neither. An election with no
+ballot whose status is missing (the importer writes every election
+NOT_STARTED) or one the lifecycle can't produce, such as a stop on a channel
+that never started or a start on a channel the seal ignores, is
+`indeterminate`: it fails with `status_missing` and never counts as taking
+voting. `voting_closed` shows each close. At least one election must have taken
+voting. Generated but unpublished drafts and retired styles do not add required
+boxes.
 
 A successful invocation appends `ReadinessVerified` to the official event log
 as a `USER` event under the authenticated account; a failed check does not. In the existing **Logs** tab, filter statement kind to
