@@ -1272,10 +1272,13 @@ fn read_members(
         let mut entry = archive
             .by_index(index)
             .map_err(|error| unreadable_zip(what, error.to_string()))?;
-        if entry.is_dir() || !wanted(entry.name()) {
+        let name = entry
+            .name()
+            .map_err(|error| unreadable_zip(what, error.to_string()))?
+            .into_owned();
+        if entry.is_dir() || !wanted(&name) {
             continue;
         }
-        let name = entry.name().to_string();
         let declared = entry.size();
         let contents = budget.read(&mut entry, declared, &name, what)?;
         members.push(Artifact {
@@ -1595,7 +1598,10 @@ fn canonical_archive<'a>(
         let entry = archive
             .by_index(index)
             .map_err(|error| unreadable_zip(what, error.to_string()))?;
-        if entry.name() != name || entry.name_raw() != name.as_bytes() {
+        let entry_name = entry
+            .name()
+            .map_err(|error| unreadable_zip(what, error.to_string()))?;
+        if entry_name != name.as_str() || entry.name_raw() != name.as_bytes() {
             return Err(unreadable_zip(
                 what,
                 "archive readers disagree about member names".into(),

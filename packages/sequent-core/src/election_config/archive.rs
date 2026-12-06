@@ -822,7 +822,9 @@ mod tests {
         let mut archive =
             ::zip::ZipArchive::new(Cursor::new(bytes)).expect("readable");
         let mut inside: Vec<String> = (0..archive.len())
-            .map(|index| archive.by_index(index).unwrap().name().to_string())
+            .map(|index| {
+                archive.by_index(index).unwrap().name().unwrap().to_string()
+            })
             .collect();
         inside.sort();
         let mut expected: Vec<String> =
@@ -1142,7 +1144,9 @@ mod tests {
                 ::zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec()))
                     .unwrap();
             let mut found: Vec<String> = (0..archive.len())
-                .map(|at| archive.by_index(at).unwrap().name().to_string())
+                .map(|at| {
+                    archive.by_index(at).unwrap().name().unwrap().to_string()
+                })
                 .collect();
             found.sort();
             found
@@ -1491,10 +1495,9 @@ pub fn plan_in_delivery(
     // zip — which is the difference between fixing it and guessing.
     let names: Vec<String> = (0..outer.len())
         .filter_map(|at| {
-            outer
-                .by_index(at)
-                .ok()
-                .map(|entry| entry.name().to_string())
+            outer.by_index(at).ok().and_then(|entry| {
+                entry.name().ok().map(|name| name.into_owned())
+            })
         })
         .collect();
 
