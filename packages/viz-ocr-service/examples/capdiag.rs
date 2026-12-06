@@ -6,6 +6,8 @@
 //! `CAPDIAG_ROTATE=90|180|270` turns each capture clockwise (in memory) before the run, to
 //! check that the orientation search gives the same answer as on the capture as taken.
 //! `CAPDIAG_ENCODE=stored|jpeg95|png` says how each capture reaches the run, see [`Encode`].
+//! `CAPDIAG_TIME=service|untimed` keeps the service's budgets and deadline, or lifts them,
+//! see [`Time`].
 
 use image::{ImageDecoder, ImageEncoder};
 use viz_ocr::api::ReadRequest;
@@ -52,6 +54,42 @@ impl std::str::FromStr for Encode {
             "jpeg95" => Ok(Self::Jpeg95),
             "png" => Ok(Self::Png),
             _ => anyhow::bail!("CAPDIAG_ENCODE must be stored, jpeg95 or png"),
+        }
+    }
+}
+
+/// Time limits of each read (`CAPDIAG_TIME`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Time {
+    /// The service's stage budgets and deadline.
+    Service,
+    /// No budget or deadline cuts a read short: equal pixels give equal answers, whatever
+    /// the load on the host.
+    Untimed,
+}
+
+impl std::str::FromStr for Time {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> anyhow::Result<Self> {
+        match s {
+            "" | "service" => Ok(Self::Service),
+            "untimed" => Ok(Self::Untimed),
+            _ => anyhow::bail!("CAPDIAG_TIME must be service or untimed"),
+        }
+    }
+}
+
+impl Time {
+    fn config(self) -> viz_ocr::pipeline::Config {
+        let cfg = viz_ocr::pipeline::Config::default();
+        match self {
+            Self::Service => cfg,
+            Self::Untimed => viz_ocr::pipeline::Config {
+                deadline_ms: 600_000,
+                mrz_read_budget_ms: 600_000,
+                mrz_locate_budget_ms: 600_000,
+                ..cfg
+            },
         }
     }
 }
@@ -133,6 +171,10 @@ fn main() -> anyhow::Result<()> {
     let encode: Encode = std::env::var("CAPDIAG_ENCODE")
         .unwrap_or_default()
         .parse()?;
+    let cfg = std::env::var("CAPDIAG_TIME")
+        .unwrap_or_default()
+        .parse::<Time>()?
+        .config();
     let mut ids: Vec<_> = std::fs::read_dir(&dir)?
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -155,7 +197,7 @@ fn main() -> anyhow::Result<()> {
         };
         let bytes = turned(bytes, turn, encode)?;
         eprintln!("diag id {id}");
-        let r = viz_ocr::pipeline::run(&req, &bytes);
+        let r = viz_ocr::pipeline::run_with(cfg.clone(), &req, &bytes);
         let present = r.fields.get("middle_name").and_then(|f| f.present);
         let t = r.timings_ms.get("total").copied().unwrap_or(0);
         // Agreement with the stored Python result's middle name (boolean only; '-' when
@@ -227,6 +269,20 @@ fn main() -> anyhow::Result<()> {
             }
             _ => "-".to_string(),
         };
+        // Digest of the answer without its timings: equal digests on two runs mean equal
+        // answers, and nothing of the answer is printed.
+        let ans = {
+            use sha2::Digest;
+            let mut v = serde_json::to_value(&r)?;
+            if let Some(o) = v.as_object_mut() {
+                o.remove("timings_ms");
+            }
+            let d = sha2::Sha256::digest(v.to_string().as_bytes());
+            d.iter()
+                .take(6)
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
         let laps: Vec<String> = r
             .timings_ms
             .iter()
@@ -234,7 +290,7 @@ fn main() -> anyhow::Result<()> {
             .map(|(k, v)| format!("{k}={v}"))
             .collect();
         println!(
-            "{id} {}x{} tier {} present {:?} {}ms read {}ms {} laps {} py_eq {py_eq} in_py_lines {in_py_lines} py_dist {py_dist}",
+            "{id} {}x{} tier {} present {:?} {}ms read {}ms {} laps {} py_eq {py_eq} in_py_lines {in_py_lines} py_dist {py_dist} ans {ans}",
             r.image.width,
             r.image.height,
             r.tier,
