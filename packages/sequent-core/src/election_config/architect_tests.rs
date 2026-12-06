@@ -8644,6 +8644,102 @@ fn a_report_design_and_its_page_setup_survive_workbook_plan_and_package() {
     );
 }
 
+/// meta#15660 item 8: two elections' rows of one report type, each drawn with
+/// its own design, travel from the workbook to the package apart, every row
+/// naming its election and approving its own design's digest.
+#[test]
+fn two_elections_rows_of_one_report_type_reach_the_package_apart() {
+    use crate::election_config::manifest::{revision_content, template_sha256};
+
+    let documents = [
+        r#"{"document":"<h1>Officers</h1>"}"#,
+        r#"{"document":"<h1>Second</h1>"}"#,
+    ];
+    let templates = platform_sheet(
+        "Templates",
+        &[
+            &[
+                "alias",
+                "name",
+                "type",
+                "communication_method",
+                "template.document",
+            ],
+            &[
+                "results-officers",
+                "results-officers",
+                "ELECTORAL_RESULTS",
+                "DOCUMENT",
+                documents[0],
+            ],
+            &[
+                "results-second",
+                "results-second",
+                "ELECTORAL_RESULTS",
+                "DOCUMENT",
+                documents[1],
+            ],
+        ],
+    );
+    let mut plan = designed("results-officers", templates);
+    let mut second = plan.elections[0].clone();
+    second.external_id = "second".into();
+    second.contests[0].external_id = "second-president".into();
+    for candidate in &mut second.contests[0].candidates {
+        candidate.external_id = format!("second-{}", candidate.external_id);
+    }
+    plan.elections.push(second);
+    plan.reports.push(PlannedReport {
+        election: Some("second".to_string()),
+        template: Some("results-second".to_string()),
+        ..election_returns()
+    });
+    let report = checked(&plan);
+    assert!(with_id(&report, "reports.duplicate").is_empty(), "{report}");
+
+    let workbook = workbook_of(&plan).expect("the plan compiles to rows");
+    let back = crate::election_config::plan_from_workbook::plan_from_workbook(
+        &workbook,
+    )
+    .expect("the workbook reopens")
+    .plan;
+    assert_eq!(back.reports, plan.reports);
+
+    let revision = revision_content(&compiled_plan(&back), &[]).unwrap();
+    let digests = documents.map(template_sha256);
+    let rows: Vec<(String, Option<&str>, Option<&str>, Option<&str>)> =
+        revision
+            .content
+            .reports
+            .iter()
+            .map(|setting| {
+                (
+                    setting.report_type.clone(),
+                    setting.election.as_deref(),
+                    setting.template.as_deref(),
+                    setting.template_sha256.as_deref(),
+                )
+            })
+            .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "ELECTORAL_RESULTS".to_string(),
+                Some("officers"),
+                Some("results-officers"),
+                Some(digests[0].as_str()),
+            ),
+            (
+                "ELECTORAL_RESULTS".to_string(),
+                Some("second"),
+                Some("results-second"),
+                Some(digests[1].as_str()),
+            ),
+        ]
+    );
+}
+
 // -- a planned close, display only (meta#15607) --------------------------------
 
 /// A planned close reaches every election's presentation and schedules nothing.

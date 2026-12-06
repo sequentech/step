@@ -462,10 +462,30 @@ pub async fn extract_election_event_annotations(
     })
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct InspectorData {
     pub role: String,
     pub name: String,
+}
+
+/// The SBEI members of an area: the election event's SBEI users whose ids
+/// the area's annotations name, each once, in the event's order. Empty when
+/// the area names none.
+pub fn area_sbei_members(
+    area_sbei_ids: &[String],
+    sbei_users: &[MiruSbeiUser],
+) -> Vec<InspectorData> {
+    let mut seen_ids = HashSet::new();
+    sbei_users
+        .iter()
+        .filter(|user| {
+            area_sbei_ids.contains(&user.miru_id) && seen_ids.insert(user.miru_id.as_str())
+        })
+        .map(|user| InspectorData {
+            role: user.miru_role.clone(),
+            name: user.miru_name.clone(),
+        })
+        .collect()
 }
 
 pub struct AreaData {
@@ -486,24 +506,7 @@ pub async fn extract_area_data(
         area_sbei_ids.is_empty(),
         election_event_sbei_users.is_empty(),
     ) {
-        (false, false) => {
-            let mut seen_ids = HashSet::new();
-            election_event_sbei_users
-                .into_iter()
-                .filter_map(|user| {
-                    if area_sbei_ids.contains(&user.miru_id)
-                        && seen_ids.insert(user.miru_id.clone())
-                    {
-                        Some(InspectorData {
-                            role: user.miru_role,
-                            name: user.miru_name,
-                        })
-                    } else {
-                        None
-                    }
-                })
-                .collect::<Vec<_>>()
-        }
+        (false, false) => area_sbei_members(&area_sbei_ids, &election_event_sbei_users),
         _ => vec![
             InspectorData {
                 role: "".to_string(),
@@ -805,6 +808,29 @@ mod area_data_tests {
             names,
             [DEFULT_CHAIRPERSON, DEFULT_POLL_CLERK, DEFULT_THIRD_MEMBER]
         );
+    }
+
+    #[test]
+    fn an_areas_sbei_members_are_only_the_users_it_names() {
+        let users = vec![
+            sbei("SBEI-02", "Poll Clerk", "Jose R. Dela Cruz"),
+            sbei("SBEI-01", "Chairperson", "Maria L. Santos"),
+            sbei("SBEI-01", "Chairperson", "Maria L. Santos"),
+        ];
+        let ids = vec!["SBEI-01".to_string(), "SBEI-02".to_string()];
+        let names: Vec<String> = area_sbei_members(&ids, &users)
+            .into_iter()
+            .map(|member| format!("{} ({})", member.name, member.role))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Jose R. Dela Cruz (Poll Clerk)",
+                "Maria L. Santos (Chairperson)"
+            ]
+        );
+        assert!(area_sbei_members(&[], &users).is_empty());
+        assert!(area_sbei_members(&["SBEI-07".to_string()], &users).is_empty());
     }
 }
 

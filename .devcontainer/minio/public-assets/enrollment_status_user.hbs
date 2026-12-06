@@ -6,6 +6,9 @@
 <div class="report">
   <div class="date_printed">Date printed: {{execution_annotations.date_printed}}</div>
   <p class="main-title">Enrollment Status List{{#if all_posts}} (All Posts){{/if}}</p>
+  {{#if election_event_name}}
+  <p class="election-name">{{election_event_name}}</p>
+  {{/if}}
   <table class="stats-table">
     <tr><td class="key">Applications</td><td class="value">{{total}}</td></tr>
     <tr><td class="key">APPROVED</td><td class="value">{{approved}}</td></tr>
@@ -15,6 +18,9 @@
   {{#each areas}}
   <p class="contest-title">{{post}} / {{area}}</p>
   <p class="paragraph">APPROVED {{approved}}, MANUAL VERIFICATION {{manual_verification}}, DISAPPROVED {{disapproved}}</p>
+  {{#if sbei_members}}
+  <p class="paragraph">SBEI: {{#each sbei_members}}{{name}} ({{role}}){{#unless @last}}, {{/unless}}{{/each}}</p>
+  {{/if}}
   <table class="table-section">
     <tr>
       <td><strong>No.</strong></td>
@@ -24,6 +30,7 @@
       <td><strong>Mode of approval</strong></td>
       <td><strong>Reason</strong></td>
       <td><strong>Decided by</strong></td>
+      <td><strong>Decided at</strong></td>
     </tr>
     {{#each rows}}
     <tr>
@@ -34,6 +41,7 @@
       <td>{{approval_mode}}</td>
       <td>{{reason}}</td>
       <td>{{decided_by}}</td>
+      <td>{{#if decided_at}}{{datetime_zone decided_at}}{{else}}-{{/if}}</td>
     </tr>
     {{/each}}
   </table>

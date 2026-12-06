@@ -16,22 +16,30 @@
 //!   officer's.
 //! - A Post's applications are the ones its Approvals tab lists (its
 //!   permission label); all of its areas are listed, never split.
+//! - Decided at: the time the Approvals tab shows for a decision, the
+//!   application's last change, else its creation. None while it awaits a
+//!   manual verification.
+//! - Each area names its SBEI members: the event's SBEI users its
+//!   annotations list.
 
 use super::generation::GeneratedFile;
 use super::ov_who_voted::post_name;
 use super::report_variables::{
-    extract_election_data, get_app_hash, get_app_version, get_date_and_time, get_report_hash,
-    ExecutionAnnotations,
+    area_sbei_members, extract_election_data, extract_election_event_annotations, get_app_hash,
+    get_app_version, get_date_and_time, get_report_hash, ExecutionAnnotations, InspectorData,
 };
 use super::template_renderer::*;
 use super::utils::defuse_formula;
 use crate::postgres::application::get_applications_by_election;
 use crate::postgres::area::get_areas_by_election_id;
 use crate::postgres::election::{get_election_by_id, get_elections};
+use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::reports::{ReportFormat, ReportType};
+use crate::services::consolidation::eml_generator::ValidateAnnotations;
 use crate::services::reports::activity_log::csv_export_writer;
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
+use chrono::{SecondsFormat, Utc};
 use deadpool_postgres::Transaction;
 use sequent_core::election_config::manifest::ConfigurationStamp;
 use sequent_core::services::translations::{Alias, Name};
@@ -47,7 +55,7 @@ use tracing::instrument;
 const NONE: &str = "-";
 
 /// The columns of the CSV, in order: the same rows as the PDF.
-pub const CSV_COLUMNS: [&str; 13] = [
+pub const CSV_COLUMNS: [&str; 14] = [
     "election_id",
     "election_external_id",
     "post",
@@ -61,6 +69,7 @@ pub const CSV_COLUMNS: [&str; 13] = [
     "approval_mode",
     "reason",
     "decided_by",
+    "decided_at",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +113,9 @@ pub struct EnrollmentRow {
     pub approval_mode: String,
     pub reason: String,
     pub decided_by: String,
+    /// When it was decided, as an RFC 3339 instant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +128,8 @@ pub struct EnrollmentArea {
     pub approved: usize,
     pub manual_verification: usize,
     pub disapproved: usize,
+    #[serde(default)]
+    pub sbei_members: Vec<InspectorData>,
     pub rows: Vec<EnrollmentRow>,
 }
 
@@ -126,11 +140,15 @@ pub struct PostApplications {
     pub election_external_id: String,
     pub post: String,
     pub areas: Vec<(String, String)>,
+    /// The SBEI members of each area, by area id.
+    pub sbei_members: HashMap<String, Vec<InspectorData>>,
     pub applications: Vec<Application>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserData {
+    #[serde(default)]
+    pub election_event_name: String,
     pub all_posts: bool,
     pub areas: Vec<EnrollmentArea>,
     pub total: usize,
@@ -212,6 +230,20 @@ pub fn reason(application: &Application, status: EnrollmentStatus) -> String {
     reason.unwrap_or_else(|| NONE.to_string())
 }
 
+/// When an application was decided; none while it awaits a manual
+/// verification.
+pub fn decided_at(application: &Application, status: EnrollmentStatus) -> Option<String> {
+    match status {
+        EnrollmentStatus::ManualVerification => None,
+        EnrollmentStatus::Approved | EnrollmentStatus::Disapproved => {
+            application.updated_at.or(application.created_at).map(|at| {
+                at.with_timezone(&Utc)
+                    .to_rfc3339_opts(SecondsFormat::Secs, true)
+            })
+        }
+    }
+}
+
 /// The applicant's name as the application gives it.
 pub fn applicant_name(application: &Application) -> String {
     let field = |key: &str| {
@@ -284,6 +316,7 @@ pub fn build(posts: Vec<PostApplications>) -> Result<Vec<EnrollmentArea>> {
                 election_id: post.election_id.clone(),
                 election_external_id: post.election_external_id.clone(),
                 post: post.post.clone(),
+                sbei_members: post.sbei_members.get(&area_id).cloned().unwrap_or_default(),
                 area_id: if area_id.is_empty() {
                     NONE.to_string()
                 } else {
@@ -309,6 +342,7 @@ pub fn build(posts: Vec<PostApplications>) -> Result<Vec<EnrollmentArea>> {
                             decided_by: annotation(application.annotations.as_ref(), "verified_by")
                                 .unwrap_or(NONE)
                                 .to_string(),
+                            decided_at: decided_at(application, *status),
                         }
                     })
                     .collect(),
@@ -342,6 +376,7 @@ pub fn write_csv<W: std::io::Write>(
                 row.approval_mode.clone(),
                 row.reason.clone(),
                 row.decided_by.clone(),
+                row.decided_at.clone().unwrap_or_else(|| NONE.to_string()),
             ]
             .map(|cell| defuse_formula(&cell));
             csv.write_record(&record)
@@ -352,10 +387,17 @@ pub fn write_csv<W: std::io::Write>(
         .map_err(|error| anyhow!("Error finishing the CSV: {error}"))
 }
 
+/// What the report prints: the election event's name and its Posts' areas.
+#[derive(Debug, Clone)]
+struct EnrollmentList {
+    election_event_name: String,
+    areas: Vec<EnrollmentArea>,
+}
+
 #[derive(Debug)]
 pub struct EnrollmentStatusTemplate {
     ids: ReportOrigins,
-    list: OnceCell<Vec<EnrollmentArea>>,
+    list: OnceCell<EnrollmentList>,
 }
 
 impl EnrollmentStatusTemplate {
@@ -387,16 +429,24 @@ impl EnrollmentStatusTemplate {
         }
     }
 
-    async fn list(&self, hasura_transaction: &Transaction<'_>) -> Result<&Vec<EnrollmentArea>> {
+    async fn list(&self, hasura_transaction: &Transaction<'_>) -> Result<&EnrollmentList> {
         self.list
             .get_or_try_init(|| self.read_list(hasura_transaction))
             .await
     }
 
     #[instrument(skip_all, err)]
-    async fn read_list(&self, hasura_transaction: &Transaction<'_>) -> Result<Vec<EnrollmentArea>> {
+    async fn read_list(&self, hasura_transaction: &Transaction<'_>) -> Result<EnrollmentList> {
         let tenant_id = &self.ids.tenant_id;
         let event_id = &self.ids.election_event_id;
+        let election_event = get_election_event_by_id(hasura_transaction, tenant_id, event_id)
+            .await
+            .context("Error reading the election event")?;
+        let election_event_name = election_event.get_name(&election_event.get_default_language());
+        let sbei_users = extract_election_event_annotations(&election_event)
+            .await
+            .context("Error reading the election event's SBEI members")?
+            .sbei_users;
         let mut posts = Vec::new();
         for election in self.posts(hasura_transaction).await? {
             let language = election.get_default_language();
@@ -416,6 +466,16 @@ impl EnrollmentStatusTemplate {
             )
             .await
             .context("Error reading the Post's applications")?;
+            let mut sbei_members = HashMap::new();
+            for area in &areas {
+                let annotations = area.get_annotations_or_empty_values().with_context(|| {
+                    format!("Error reading the annotations of area {}", area.id)
+                })?;
+                sbei_members.insert(
+                    area.id.clone(),
+                    area_sbei_members(&annotations.sbei_ids, &sbei_users),
+                );
+            }
             posts.push(PostApplications {
                 election_id: election.id.clone(),
                 election_external_id: election.external_id.clone().unwrap_or_default(),
@@ -429,19 +489,25 @@ impl EnrollmentStatusTemplate {
                         )
                     })
                     .collect(),
+                sbei_members,
                 applications,
             });
         }
-        build(posts)
+        Ok(EnrollmentList {
+            election_event_name,
+            areas: build(posts)?,
+        })
     }
 }
 
 pub fn user_data(
+    election_event_name: String,
     all_posts: bool,
     areas: Vec<EnrollmentArea>,
     execution_annotations: ExecutionAnnotations,
 ) -> UserData {
     UserData {
+        election_event_name,
         all_posts,
         total: areas.iter().map(|area| area.rows.len()).sum(),
         approved: areas.iter().map(|area| area.approved).sum(),
@@ -515,11 +581,12 @@ impl TemplateRenderer for EnrollmentStatusTemplate {
         hasura_transaction: &Transaction<'_>,
         _keycloak_transaction: &Transaction<'_>,
     ) -> Result<Self::UserData> {
-        let areas = self.list(hasura_transaction).await?.clone();
+        let list = self.list(hasura_transaction).await?.clone();
         let app_version = get_app_version();
         Ok(user_data(
+            list.election_event_name,
             self.ids.election_id.is_none(),
-            areas,
+            list.areas,
             ExecutionAnnotations {
                 date_printed: get_date_and_time(),
                 report_hash: get_report_hash(&ReportType::ENROLLMENT_STATUS.to_string())
@@ -556,7 +623,7 @@ impl TemplateRenderer for EnrollmentStatusTemplate {
         if format != ReportFormat::Csv {
             return Ok(None);
         }
-        let areas = self.list(hasura_transaction).await?;
+        let areas = &self.list(hasura_transaction).await?.areas;
         let name = format!("{}.{}", self.prefix(), format.extension());
         let path = directory.join(&name);
         let file =
@@ -574,7 +641,23 @@ impl TemplateRenderer for EnrollmentStatusTemplate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::{DateTime, Local};
     use serde_json::json;
+
+    fn at(rfc3339: &str) -> Option<DateTime<Local>> {
+        Some(
+            DateTime::parse_from_rfc3339(rfc3339)
+                .unwrap()
+                .with_timezone(&Local),
+        )
+    }
+
+    fn chairperson() -> InspectorData {
+        InspectorData {
+            role: "Chairperson".into(),
+            name: "Maria L. Santos".into(),
+        }
+    }
 
     fn application(
         id: &str,
@@ -609,33 +692,47 @@ mod tests {
                 ("a1".into(), "Thailand".into()),
                 ("a2".into(), "Laos".into()),
             ],
+            sbei_members: HashMap::from([("a1".to_string(), vec![chairperson()])]),
             applications: vec![
-                application("1", "a1", "ACCEPTED", "AUTOMATIC", "Cruz", json!({})),
-                application(
-                    "2",
-                    "a1",
-                    "ACCEPTED",
-                    "MANUAL",
-                    "Bautista",
-                    json!({"verified_by": "sbei-bkk-1", "verified_by_role": "[\"sbei\"]"}),
-                ),
-                application(
-                    "3",
-                    "a1",
-                    "REJECTED",
-                    "MANUAL",
-                    "Abad",
-                    json!({"verified_by": "ofov-1", "verified_by_role": ["admin"],
-                           "rejection_reason": "no-matching-voter"}),
-                ),
-                application(
-                    "4",
-                    "a2",
-                    "PENDING",
-                    "MANUAL",
-                    "Diaz",
-                    json!({"manual_verify_reason": "details-differ"}),
-                ),
+                Application {
+                    created_at: at("2026-12-04T06:00:00+08:00"),
+                    ..application("1", "a1", "ACCEPTED", "AUTOMATIC", "Cruz", json!({}))
+                },
+                Application {
+                    created_at: at("2026-12-04T07:00:00+08:00"),
+                    updated_at: at("2026-12-04T11:15:00+08:00"),
+                    ..application(
+                        "2",
+                        "a1",
+                        "ACCEPTED",
+                        "MANUAL",
+                        "Bautista",
+                        json!({"verified_by": "sbei-bkk-1", "verified_by_role": "[\"sbei\"]"}),
+                    )
+                },
+                Application {
+                    updated_at: at("2026-12-04T13:30:00+08:00"),
+                    ..application(
+                        "3",
+                        "a1",
+                        "REJECTED",
+                        "MANUAL",
+                        "Abad",
+                        json!({"verified_by": "ofov-1", "verified_by_role": ["admin"],
+                               "rejection_reason": "no-matching-voter"}),
+                    )
+                },
+                Application {
+                    updated_at: at("2026-12-04T14:00:00+08:00"),
+                    ..application(
+                        "4",
+                        "a2",
+                        "PENDING",
+                        "MANUAL",
+                        "Diaz",
+                        json!({"manual_verify_reason": "details-differ"}),
+                    )
+                },
             ],
         }]
     }
@@ -722,6 +819,47 @@ mod tests {
     }
 
     #[test]
+    fn a_decision_is_dated_and_each_area_names_its_sbei_members() {
+        let areas = build(fixture()).unwrap();
+        let (laos, thailand) = (&areas[0], &areas[1]);
+        assert_eq!(
+            laos.rows[0].decided_at, None,
+            "a manual verification is not decided yet"
+        );
+        let decided: Vec<(&str, Option<&str>)> = thailand
+            .rows
+            .iter()
+            .map(|row| (row.applicant.as_str(), row.decided_at.as_deref()))
+            .collect();
+        assert_eq!(
+            decided,
+            vec![
+                ("Bautista, Juan", Some("2026-12-04T03:15:00Z")),
+                ("Cruz, Juan", Some("2026-12-03T22:00:00Z")),
+                ("Abad, Juan", Some("2026-12-04T05:30:00Z")),
+            ]
+        );
+        assert_eq!(thailand.sbei_members, vec![chairperson()]);
+        assert!(laos.sbei_members.is_empty());
+    }
+
+    #[test]
+    fn a_list_stored_before_the_decision_time_still_reads() {
+        let row: EnrollmentRow = serde_json::from_value(json!({
+            "number": 1, "application_id": "1", "applicant": "Cruz, Ana",
+            "status": "APPROVED", "portal": "-", "approval_mode": "System",
+            "reason": "-", "decided_by": "-"
+        }))
+        .unwrap();
+        assert_eq!(row.decided_at, None);
+        assert!(!serde_json::to_value(&row)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("decided_at"));
+    }
+
+    #[test]
     fn the_csv_has_the_columns_and_the_pdfs_rows() {
         let areas = build(fixture()).unwrap();
         let bytes = write_csv(&areas, Vec::new(), None).unwrap();
@@ -729,9 +867,11 @@ mod tests {
         let lines: Vec<&str> = text.lines().filter(|line| !line.starts_with('#')).collect();
         assert_eq!(lines[0], CSV_COLUMNS.join(","));
         assert_eq!(lines.len(), 5);
+        assert!(lines.iter().any(|line| line
+            .contains("DISAPPROVED,Admin,OFOV,no-matching-voter,ofov-1,2026-12-04T05:30:00Z")));
         assert!(lines
             .iter()
-            .any(|line| line.contains("DISAPPROVED,Admin,OFOV,no-matching-voter")));
+            .any(|line| line.ends_with("MANUAL VERIFICATION,'-,'-,details-differ,'-,'-")));
         assert!(lines.iter().all(
             |line| line.starts_with("election_id") || line.starts_with("post-1,P1,Bangkok PE")
         ));
@@ -739,7 +879,13 @@ mod tests {
 
     #[test]
     fn the_totals_add_up_the_posts_areas() {
-        let data = user_data(false, build(fixture()).unwrap(), annotations());
+        let data = user_data(
+            "OV 2028".into(),
+            false,
+            build(fixture()).unwrap(),
+            annotations(),
+        );
+        assert_eq!(data.election_event_name, "OV 2028");
         assert_eq!(
             (
                 data.total,
@@ -760,17 +906,27 @@ mod tests {
             &std::fs::read_to_string(root.join("enrollment_status.json")).unwrap(),
         )
         .unwrap();
-        let mut handlebars = handlebars::Handlebars::new();
-        handlebars.set_strict_mode(false);
-        let rendered = handlebars.render_template(&template, &data).unwrap();
+        let mut map = serde_json::to_value(&data)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .clone();
+        map.insert("electionEventTimezone".into(), json!("Asia/Manila"));
+        let rendered =
+            sequent_core::services::reports::render_template_text(&template, map).unwrap();
         for text in [
             "APPROVED",
             "MANUAL VERIFICATION",
             "DISAPPROVED",
             "Portal",
             "Mode of approval",
+            "Overseas Voting 2028",
+            "SBEI: Maria L. Santos (Chairperson), Jose R. Dela Cruz (Poll Clerk)",
+            "Decided at",
+            "December 04, 2026 11:15",
         ] {
             assert!(rendered.contains(text), "{text}");
         }
+        assert!(!rendered.contains("SBEI: </p>"), "an area without members");
     }
 }
