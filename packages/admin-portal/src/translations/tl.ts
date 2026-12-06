@@ -3711,13 +3711,17 @@ const tagalogTranslation: TranslationType = {
                     included: "Kasama: ang balotang ito ay kabilang sa mga input na binilang ng tally na ito.",
                     absent: "Hindi kasama: ang balotang ito ay wala sa mga input ng tally na ito, at kumpleto ang talaan ng mga input na iyon.",
                     malformed:
-                        "Hindi ito Ballot ID. Ang Ballot ID ay may walong karakter sa dalawang grupo ng apat, gaya ng FTBE-MHRX.",
+                        "Hindi ito Ballot ID o buong ballot hash. Ang Ballot ID ay may walong karakter sa dalawang grupo ng apat, gaya ng FTBE-MHRX; ang buong ballot hash ay may eksaktong 64 na hexadecimal na digit.",
                     unavailable: {
                         unresolved:
                             "Hindi masuri kung kasama: ang Ballot ID na ito ay hindi tumutukoy sa iisang pinirmahang resibo ng election event na ito.",
                         not_cast:
                             "Hindi masuri kung kasama: natanggap ang balotang may ganitong ID ngunit hindi kailanman naiboto.",
-                        sealed: "Hindi masuri kung kasama: ang ballot box ng election event na ito ay selyado sa HSM key nito.",
+                        not_electoral:
+                            "Hindi masuri kung kasama: ang tally na ito ay isang initialization report, na hindi bumibilang ng mga naibotong balota.",
+                        sealed: "Hindi masuri kung kasama: ang balotang ito ay selyado sa HSM key ng election event, at walang itinagong seal ng ballot box ang tally na ito para suriin ito.",
+                        inconsistent:
+                            "Hindi masuri kung kasama: hindi nagtutugma ang mga talaan ng mga input ng tally na ito. Iulat ito sa mga auditor ng halalan.",
                         partial:
                             "Hindi makumpirma kung kasama: ilan lamang sa mga tanong ng balotang ito ang kabilang sa mga input ng tally na ito.",
                         no_evidence:

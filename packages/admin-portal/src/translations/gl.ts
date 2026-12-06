@@ -3662,13 +3662,17 @@ const galegoTranslation: TranslationType = {
                     included: "Incluída: esta papeleta está entre as entradas que contou este reconto.",
                     absent: "Non incluída: esta papeleta non está entre as entradas deste reconto, e o rexistro desas entradas está completo.",
                     malformed:
-                        "Isto non é un ID de papeleta. Un ID de papeleta ten oito caracteres en dous grupos de catro, como FTBE-MHRX.",
+                        "Isto non é nin un ID de papeleta nin un hash completo de papeleta. Un ID de papeleta ten oito caracteres en dous grupos de catro, como FTBE-MHRX; un hash completo ten exactamente 64 díxitos hexadecimais.",
                     unavailable: {
                         unresolved:
                             "Non se pode comprobar a inclusión: este ID de papeleta non identifica un único recibo asinado deste evento electoral.",
                         not_cast:
                             "Non se pode comprobar a inclusión: a papeleta con este ID recibiuse pero nunca se emitiu.",
-                        sealed: "Non se pode comprobar a inclusión: a urna deste evento electoral está selada coa súa clave HSM.",
+                        not_electoral:
+                            "Non se pode comprobar a inclusión: este reconto é un informe de inicialización, que non conta papeletas emitidas.",
+                        sealed: "Non se pode comprobar a inclusión: esta papeleta está selada coa clave HSM do evento electoral e este reconto non gardou un selo de urna co que comprobala.",
+                        inconsistent:
+                            "Non se pode comprobar a inclusión: os rexistros das entradas deste reconto non coinciden entre si. Comunícao aos auditores da elección.",
                         partial:
                             "Non se pode confirmar a inclusión: só algunhas das preguntas desta papeleta están entre as entradas deste reconto.",
                         no_evidence:

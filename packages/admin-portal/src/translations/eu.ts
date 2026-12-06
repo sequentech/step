@@ -3656,13 +3656,17 @@ const basqueTranslation: TranslationType = {
                     included: "Barne: boto-txartel hau zenbaketa honek kontatutako sarreren artean dago.",
                     absent: "Ez dago barne: boto-txartel hau ez dago zenbaketa honen sarreren artean, eta sarrera horien erregistroa osoa da.",
                     malformed:
-                        "Hau ez da boto-txartel baten IDa. IDak zortzi karaktere ditu, lauko bi taldetan, adibidez FTBE-MHRX.",
+                        "Hau ez da ez boto-txartel baten IDa ez boto-txartelaren hash osoa. IDak zortzi karaktere ditu, lauko bi taldetan, adibidez FTBE-MHRX; hash osoak 64 digitu hamaseitar ditu zehazki.",
                     unavailable: {
                         unresolved:
                             "Ezin da inklusioa egiaztatu: ID honek ez du hauteskunde-gertaera honetako sinatutako ordainagiri bakar bat izendatzen.",
                         not_cast:
                             "Ezin da inklusioa egiaztatu: ID hau duen boto-txartela jaso zen, baina ez zen inoiz eman.",
-                        sealed: "Ezin da inklusioa egiaztatu: hauteskunde-gertaera honen hautetsontzia bere HSM gakoarekin zigilatuta dago.",
+                        not_electoral:
+                            "Ezin da inklusioa egiaztatu: zenbaketa hau hasieratze-txosten bat da, eta ez du emandako boto-txartelik kontatzen.",
+                        sealed: "Ezin da inklusioa egiaztatu: boto-txartel hau hauteskunde-gertaeraren HSM gakoarekin zigilatuta dago, eta zenbaketa honek ez zuen hautetsontziaren zigilurik gorde hura egiaztatzeko.",
+                        inconsistent:
+                            "Ezin da inklusioa egiaztatu: zenbaketa honen sarreren erregistroak ez datoz bat elkarren artean. Jakinarazi hauteskundeko ikuskatzaileei.",
                         partial:
                             "Ezin da inklusioa berretsi: boto-txartel honen galdera batzuk baino ez daude zenbaketa honen sarreren artean.",
                         no_evidence:

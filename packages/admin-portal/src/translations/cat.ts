@@ -3684,13 +3684,17 @@ const catalanTranslation: TranslationType = {
                     included: "Inclosa: aquesta papereta és entre les entrades que ha comptat aquest escrutini.",
                     absent: "No inclosa: aquesta papereta no és entre les entrades d'aquest escrutini, i el registre d'aquestes entrades és complet.",
                     malformed:
-                        "Això no és un ID de papereta. Un ID de papereta té vuit caràcters en dos grups de quatre, com FTBE-MHRX.",
+                        "Això no és ni un ID de papereta ni un hash complet de papereta. Un ID de papereta té vuit caràcters en dos grups de quatre, com FTBE-MHRX; un hash complet té exactament 64 dígits hexadecimals.",
                     unavailable: {
                         unresolved:
                             "No es pot comprovar la inclusió: aquest ID de papereta no identifica un únic rebut signat d'aquest esdeveniment electoral.",
                         not_cast:
                             "No es pot comprovar la inclusió: la papereta amb aquest ID es va rebre però no es va emetre mai.",
-                        sealed: "No es pot comprovar la inclusió: l'urna d'aquest esdeveniment electoral està segellada amb la seva clau HSM.",
+                        not_electoral:
+                            "No es pot comprovar la inclusió: aquest escrutini és un informe d'inicialització, que no compta paperetes emeses.",
+                        sealed: "No es pot comprovar la inclusió: aquesta papereta està segellada amb la clau HSM de l'esdeveniment electoral i aquest escrutini no va guardar cap segell d'urna amb què comprovar-la.",
+                        inconsistent:
+                            "No es pot comprovar la inclusió: els registres de les entrades d'aquest escrutini no coincideixen entre si. Comunica-ho als auditors de l'elecció.",
                         partial:
                             "No es pot confirmar la inclusió: només algunes de les preguntes d'aquesta papereta són entre les entrades d'aquest escrutini.",
                         no_evidence:

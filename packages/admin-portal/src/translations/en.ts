@@ -4256,13 +4256,17 @@ const englishTranslation = {
                     included: "Included: this ballot is among the inputs this tally counted.",
                     absent: "Not included: this ballot is not among this tally's inputs, and the record of those inputs is complete.",
                     malformed:
-                        "This is not a Ballot ID. A Ballot ID has eight characters in two groups of four, such as FTBE-MHRX.",
+                        "This is neither a Ballot ID nor a full ballot hash. A Ballot ID has eight characters in two groups of four, such as FTBE-MHRX; a full ballot hash has exactly 64 hexadecimal digits.",
                     unavailable: {
                         unresolved:
                             "Inclusion cannot be checked: this Ballot ID does not name a single signed receipt of this election event.",
                         not_cast:
                             "Inclusion cannot be checked: the ballot with this Ballot ID was received but never cast.",
-                        sealed: "Inclusion cannot be checked: this election event's ballot box is sealed to its HSM key.",
+                        not_electoral:
+                            "Inclusion cannot be checked: this tally is an initialization report, which counts no cast ballots.",
+                        sealed: "Inclusion cannot be checked: this ballot is sealed to the election event's HSM key, and this tally kept no ballot box seal to check it against.",
+                        inconsistent:
+                            "Inclusion cannot be checked: this tally's records of its inputs disagree with each other. Report it to the election's auditors.",
                         partial:
                             "Inclusion cannot be confirmed: only some of this ballot's contests are among this tally's inputs.",
                         no_evidence:

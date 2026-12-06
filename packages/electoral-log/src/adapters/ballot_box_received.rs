@@ -422,6 +422,35 @@ impl PostgresStore {
             .transpose()
     }
 
+    /// Up to `limit` received ballots of an election event, in any of
+    /// `election_ids`, whose ballot hash is exactly `ballot_hash`, whoever's
+    /// they are. A ballot hash is unique only per voter and election, so a
+    /// caller that needs one asks for two and refuses any other count.
+    pub async fn received_ballots_by_hash_in_event(
+        &self,
+        election_event_id: &str,
+        election_ids: &[String],
+        ballot_hash: &str,
+        limit: i64,
+    ) -> Result<Vec<ReceivedBallot>> {
+        self.client()
+            .await?
+            .query(
+                &format!(
+                    "SELECT {RECEIVED_COLUMNS} FROM ballot_box_received \
+                     WHERE election_event_id = $1::text::uuid AND ballot_hash = $2 \
+                       AND election_id::text = ANY($3) \
+                     ORDER BY id LIMIT $4"
+                ),
+                &[&election_event_id, &ballot_hash, &election_ids, &limit],
+            )
+            .await
+            .context("Error reading the received ballots")?
+            .iter()
+            .map(received_ballot)
+            .collect()
+    }
+
     /// The voter's cast received ballots in an election whose short Ballot ID
     /// matches, with their stored ballots, in acceptance order.
     pub async fn received_cast_ballots(

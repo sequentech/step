@@ -3,6 +3,8 @@
 import {
     checkBallotInclusion,
     inclusionOf,
+    normalizeBallotReference,
+    normalizeFullBallotHash,
     normalizeShortBallotId,
     noInclusionEvidence,
     type InclusionLookup,
@@ -30,6 +32,29 @@ describe("normalizeShortBallotId", () => {
         const hash = "a".repeat(64)
         expect(normalizeShortBallotId(hash)).toBeNull()
         expect(normalizeShortBallotId(hash.slice(0, 10))).toBeNull()
+    })
+})
+
+describe("normalizeBallotReference", () => {
+    it("reads a full ballot hash strictly, in lowercase", () => {
+        const hash = "Ab".repeat(32)
+        expect(normalizeFullBallotHash(` ${hash}\n`)).toBe("ab".repeat(32))
+        expect(normalizeBallotReference(hash)).toBe("ab".repeat(32))
+        for (const typed of [
+            "ab".repeat(31),
+            "ab".repeat(33),
+            `${"ab".repeat(31)}zz`,
+            `${"ab".repeat(16)} ${"a".repeat(31)}`,
+            `0x${"ab".repeat(31)}`,
+        ]) {
+            expect(normalizeFullBallotHash(typed)).toBeNull()
+        }
+    })
+
+    it("keeps the short Ballot ID a separate path", () => {
+        expect(normalizeBallotReference("ftbe-mhrx")).toBe("FTBE-MHRX")
+        // A hash prefix is neither a hash nor a Ballot ID.
+        expect(normalizeBallotReference("abcd1234ef")).toBeNull()
     })
 })
 
@@ -86,6 +111,10 @@ describe("checkBallotInclusion", () => {
         expect(lookup).toHaveBeenCalledWith({...scope, ballotId: "FTBE-MHRX"})
 
         lookup.mockClear()
+        await checkBallotInclusion(lookup, scope, ` ${"AB".repeat(32)} `)
+        expect(lookup).toHaveBeenCalledWith({...scope, ballotId: "ab".repeat(32)})
+
+        lookup.mockClear()
         await expect(checkBallotInclusion(lookup, scope, "not an id")).resolves.toEqual({
             status: "malformed",
         })
@@ -103,7 +132,15 @@ describe("checkBallotInclusion", () => {
     })
 
     it("knows every reason the platform gives", () => {
-        for (const reason of ["sealed", "partial", "not_cast", "incomplete", "no_evidence"]) {
+        for (const reason of [
+            "sealed",
+            "partial",
+            "not_cast",
+            "not_electoral",
+            "incomplete",
+            "inconsistent",
+            "no_evidence",
+        ]) {
             expect(inclusionOf({status: "unavailable", reason})).toEqual({
                 status: "unavailable",
                 reason,

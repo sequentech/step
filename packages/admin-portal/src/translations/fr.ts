@@ -3703,13 +3703,17 @@ const frenchTranslation: TranslationType = {
                     included: "Inclus : ce bulletin fait partie des entrées comptées par ce dépouillement.",
                     absent: "Non inclus : ce bulletin ne fait pas partie des entrées de ce dépouillement, et le registre de ces entrées est complet.",
                     malformed:
-                        "Ceci n'est pas un identifiant de bulletin. Il compte huit caractères en deux groupes de quatre, par exemple FTBE-MHRX.",
+                        "Ceci n'est ni un identifiant de bulletin ni un hachage complet de bulletin. L'identifiant compte huit caractères en deux groupes de quatre, par exemple FTBE-MHRX ; le hachage complet compte exactement 64 chiffres hexadécimaux.",
                     unavailable: {
                         unresolved:
                             "L'inclusion ne peut pas être vérifiée : cet identifiant ne désigne pas un reçu signé unique de cet événement électoral.",
                         not_cast:
                             "L'inclusion ne peut pas être vérifiée : le bulletin portant cet identifiant a été reçu mais jamais déposé.",
-                        sealed: "L'inclusion ne peut pas être vérifiée : l'urne de cet événement électoral est scellée par sa clé HSM.",
+                        not_electoral:
+                            "L'inclusion ne peut pas être vérifiée : ce dépouillement est un rapport d'initialisation, qui ne compte aucun bulletin déposé.",
+                        sealed: "L'inclusion ne peut pas être vérifiée : ce bulletin est scellé par la clé HSM de l'événement électoral et ce dépouillement n'a conservé aucun scellé d'urne pour le vérifier.",
+                        inconsistent:
+                            "L'inclusion ne peut pas être vérifiée : les registres des entrées de ce dépouillement ne concordent pas entre eux. Signalez-le aux auditeurs de l'élection.",
                         partial:
                             "L'inclusion ne peut pas être confirmée : seules certaines questions de ce bulletin font partie des entrées de ce dépouillement.",
                         no_evidence:

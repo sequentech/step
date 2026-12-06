@@ -4137,13 +4137,17 @@ const spanishTranslation: TranslationType = {
                     included: "Incluida: esta papeleta está entre las entradas que contó este recuento.",
                     absent: "No incluida: esta papeleta no está entre las entradas de este recuento, y el registro de esas entradas está completo.",
                     malformed:
-                        "Esto no es un ID de papeleta. Un ID de papeleta tiene ocho caracteres en dos grupos de cuatro, como FTBE-MHRX.",
+                        "Esto no es ni un ID de papeleta ni un hash completo de papeleta. Un ID de papeleta tiene ocho caracteres en dos grupos de cuatro, como FTBE-MHRX; un hash completo tiene exactamente 64 dígitos hexadecimales.",
                     unavailable: {
                         unresolved:
                             "No se puede comprobar la inclusión: este ID de papeleta no identifica un único recibo firmado de este evento electoral.",
                         not_cast:
                             "No se puede comprobar la inclusión: la papeleta con este ID se recibió pero nunca se emitió.",
-                        sealed: "No se puede comprobar la inclusión: la urna de este evento electoral está sellada con su clave HSM.",
+                        not_electoral:
+                            "No se puede comprobar la inclusión: este recuento es un informe de inicialización, que no cuenta papeletas emitidas.",
+                        sealed: "No se puede comprobar la inclusión: esta papeleta está sellada con la clave HSM del evento electoral y este recuento no guardó un sello de urna con el que comprobarla.",
+                        inconsistent:
+                            "No se puede comprobar la inclusión: los registros de las entradas de este recuento no coinciden entre sí. Comunícalo a los auditores de la elección.",
                         partial:
                             "No se puede confirmar la inclusión: solo algunas de las preguntas de esta papeleta están entre las entradas de este recuento.",
                         no_evidence:

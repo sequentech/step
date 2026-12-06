@@ -3680,13 +3680,17 @@ const dutchTranslation: TranslationType = {
                     included: "Opgenomen: dit stembiljet behoort tot de invoer die deze telling heeft geteld.",
                     absent: "Niet opgenomen: dit stembiljet behoort niet tot de invoer van deze telling, en het overzicht van die invoer is volledig.",
                     malformed:
-                        "Dit is geen stembiljet-ID. Een stembiljet-ID heeft acht tekens in twee groepen van vier, zoals FTBE-MHRX.",
+                        "Dit is geen stembiljet-ID en geen volledige stembiljet-hash. Een stembiljet-ID heeft acht tekens in twee groepen van vier, zoals FTBE-MHRX; een volledige hash heeft precies 64 hexadecimale cijfers.",
                     unavailable: {
                         unresolved:
                             "Opname kan niet worden gecontroleerd: deze stembiljet-ID wijst niet één ondertekend ontvangstbewijs van dit verkiezingsevenement aan.",
                         not_cast:
                             "Opname kan niet worden gecontroleerd: het stembiljet met deze ID is ontvangen maar nooit uitgebracht.",
-                        sealed: "Opname kan niet worden gecontroleerd: de stembus van dit verkiezingsevenement is verzegeld met zijn HSM-sleutel.",
+                        not_electoral:
+                            "Opname kan niet worden gecontroleerd: deze telling is een initialisatierapport, dat geen uitgebrachte stembiljetten telt.",
+                        sealed: "Opname kan niet worden gecontroleerd: dit stembiljet is verzegeld met de HSM-sleutel van het verkiezingsevenement en deze telling heeft geen stembuszegel bewaard om het mee te controleren.",
+                        inconsistent:
+                            "Opname kan niet worden gecontroleerd: de overzichten van de invoer van deze telling spreken elkaar tegen. Meld dit aan de auditors van de verkiezing.",
                         partial:
                             "Opname kan niet worden bevestigd: slechts enkele vragen van dit stembiljet behoren tot de invoer van deze telling.",
                         no_evidence:

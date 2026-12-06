@@ -185,11 +185,12 @@ pub async fn tally_public_verification_transcript(
 pub struct TallyBallotInclusionInput {
     election_event_id: Uuid,
     tally_session_id: Uuid,
-    /// The Ballot ID printed on a voter's receipt.
+    /// The short Ballot ID printed on a voter's receipt, or the full ballot
+    /// hash the receipt signs.
     ballot_id: String,
 }
 
-/// Whether the ballot behind a printed Ballot ID is among the inputs a tally
+/// Whether the ballot behind a receipt is among the inputs a tally
 /// session of the caller's tenant counted, for a caller who may read tally
 /// results of every election of the session. Only a status and a reason:
 /// never the voter, the choices or any other ballot data.
