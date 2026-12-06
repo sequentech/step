@@ -111,6 +111,8 @@ const tagalogTranslation: TranslationType = {
                 succeeded:
                     "Na-reset ang tenant. Maaari mo nang i-import muli ang configuration package at ang roster nito.",
                 failed: "Hindi natapos ang reset. Mananatiling naka-lock ang tenant hanggang may matapos na reset: patakbuhin itong muli.",
+                failedUnchanged:
+                    "Tinanggihan ang reset bago ito may binago: hindi naka-lock ang tenant.",
                 previewFailed: "Hindi mabasa kung ano ang buburahin ng reset.",
                 retry: "Subukan muli",
                 unknown:
@@ -126,7 +128,7 @@ const tagalogTranslation: TranslationType = {
                     "Hindi natapos ang Gold verification, kaya walang na-reset. Mag-verify muli gamit ang Gold para mag-reset.",
                 confirmWithGold: "Mag-verify gamit ang Gold at mag-reset",
                 erasePhrase:
-                    "May mga balotang naihulog o na-seal. Para burahin din ang mga ito, i-type ang {{phrase}}",
+                    "May mga balotang naihulog o mga ballot box na na-seal. Para burahin din ang mga ito, i-type ang {{phrase}}",
                 otherTenants:
                     "Ito ang administration tenant. Mananatili ang iba pang tenant kung ano sila at patuloy silang gagana. Para burahin ang ilan sa kanila kasabay ng reset na ito, kasama ang lahat ng laman nila, lagyan sila ng tsek:",
                 deleteTenant:
@@ -135,7 +137,11 @@ const tagalogTranslation: TranslationType = {
                 deletesTenants:
                     "Buburahin din ng reset ang {{count}} tenant, kasama ang lahat ng laman nito. Hindi na ito maibabalik.",
                 deleteTenantLabel: "I-type ang {{slug}} para burahin ang tenant na ito",
-                confirmLabel: "I-type ang {{slug}} para kumpirmahin",
+                confirmLabel: "I-type ang {{phrase}} para kumpirmahin",
+                votingOpenIn: "Bukas sa: {{elections}}",
+                ballotsIn:
+                    "{{event}}, {{election}}: {{cast}} balotang naihulog, {{sealed}} ballot box na na-seal",
+                ballotsInDeletedEvents: "Mga binurang election event: {{cast}} balotang naihulog",
                 confirm: "I-reset ang tenant",
                 cancel: "Kanselahin",
                 close: "Isara",
@@ -150,11 +156,19 @@ const tagalogTranslation: TranslationType = {
                     voting_open: "Bukas ang botohan sa {{event}}. Isara muna ito.",
                     locked_down: "Naka-lock down ang {{event}}.",
                     ballots:
-                        "May mga balotang naihulog ({{cast}}) o na-seal ({{sealed}}). Hindi pinapayagan ng deployment na ito na burahin ang mga ito.",
+                        "May mga balotang naihulog ({{cast}}) o mga ballot box na na-seal ({{sealed}}). Hindi pinapayagan ng deployment na ito na burahin ang mga ito.",
                     ballots_overridable:
-                        "May mga balotang naihulog ({{cast}}) o na-seal ({{sealed}}). I-type ang parirala sa ibaba para burahin din ang mga ito.",
+                        "May mga balotang naihulog ({{cast}}) o mga ballot box na na-seal ({{sealed}}). I-type ang parirala sa ibaba para burahin din ang mga ito.",
                     ballots_unknown:
                         "Hindi mabilang ngayon ang mga balota nito, kaya hindi alam kung ano ang mabubura kapag binura ito. Subukan muli mamaya.",
+                    caller_access: {
+                        groups_deleted:
+                            "Nakukuha ng iyong account ang access mula sa mga grupong buburahin ng reset ({{groups}}). Ipa-reset ang tenant sa isang admin na ang access ay mula sa mga grupong mananatili.",
+                        roles_lost:
+                            "Mawawala sa iyong account ang mga role na ibinibigay ngayon ng mga grupo nito ({{roles}}). Ipa-reset ang tenant sa isang admin na mananatili sa mga role na iyon.",
+                        emails_held:
+                            "May mga user na may email na pag-aari ng ibang user bago ang unang import ({{emails}}), at hindi ito mapalaya ng reset. Palitan ang email ng mga user na iyon, saka mag-reset muli.",
+                    },
                 },
             },
         },

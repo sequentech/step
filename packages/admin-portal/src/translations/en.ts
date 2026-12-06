@@ -97,6 +97,8 @@ const englishTranslation = {
                 succeeded:
                     "The tenant was reset. You can import the configuration package and its roster again.",
                 failed: "The reset did not finish. The tenant stays locked until a reset finishes: run it again.",
+                failedUnchanged:
+                    "The reset was refused before it changed anything: the tenant is not locked.",
                 previewFailed: "Could not read what a reset would delete.",
                 retry: "Try again",
                 unknown:
@@ -111,7 +113,8 @@ const englishTranslation = {
                 goldIncomplete:
                     "The Gold verification did not complete, so nothing was reset. Verify with Gold again to reset.",
                 confirmWithGold: "Verify with Gold and reset",
-                erasePhrase: "Ballots were cast or sealed. To erase them too, type {{phrase}}",
+                erasePhrase:
+                    "Ballots were cast or ballot boxes sealed. To erase them too, type {{phrase}}",
                 otherTenants:
                     "This is the administration tenant. The other tenants are kept as they are and keep working. To delete some of them with this reset, with everything in them, tick them:",
                 deleteTenant:
@@ -120,7 +123,11 @@ const englishTranslation = {
                 deletesTenants:
                     "The reset also deletes {{count}} tenant(s), with everything in them. It cannot be undone.",
                 deleteTenantLabel: "Type {{slug}} to delete this tenant",
-                confirmLabel: "Type {{slug}} to confirm",
+                confirmLabel: "Type {{phrase}} to confirm",
+                votingOpenIn: "Open in: {{elections}}",
+                ballotsIn:
+                    "{{event}}, {{election}}: {{cast}} ballot(s) cast, {{sealed}} ballot box(es) sealed",
+                ballotsInDeletedEvents: "Deleted election events: {{cast}} ballot(s) cast",
                 confirm: "Reset tenant",
                 cancel: "Cancel",
                 close: "Close",
@@ -135,11 +142,19 @@ const englishTranslation = {
                     voting_open: "Voting is open in {{event}}. Close it first.",
                     locked_down: "{{event}} is locked down.",
                     ballots:
-                        "Ballots were cast ({{cast}}) or sealed ({{sealed}}). This deployment doesn't allow erasing them.",
+                        "Ballots were cast ({{cast}}) or ballot boxes sealed ({{sealed}}). This deployment doesn't allow erasing them.",
                     ballots_overridable:
-                        "Ballots were cast ({{cast}}) or sealed ({{sealed}}). Type the phrase below to erase them too.",
+                        "Ballots were cast ({{cast}}) or ballot boxes sealed ({{sealed}}). Type the phrase below to erase them too.",
                     ballots_unknown:
                         "Its ballots can't be counted now, so it isn't known what deleting it would erase. Try again later.",
+                    caller_access: {
+                        groups_deleted:
+                            "Your account gets access from groups the reset deletes ({{groups}}). Have an admin whose access comes from groups the reset keeps reset the tenant.",
+                        roles_lost:
+                            "Your account would lose roles its groups give it now ({{roles}}). Have an admin who keeps those roles reset the tenant.",
+                        emails_held:
+                            "Users hold emails that belonged to other users before the first import ({{emails}}), and the reset can't free them. Change those users' emails, then reset again.",
+                    },
                 },
             },
             sectionResults: "Section results",

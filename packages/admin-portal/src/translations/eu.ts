@@ -110,6 +110,8 @@ const basqueTranslation: TranslationType = {
                 succeeded:
                     "Maizterra berrezarri da. Konfigurazio-paketea eta bere sinatzaile-zerrenda berriro inporta ditzakezu.",
                 failed: "Berrezarpenak ez du amaitu. Maizterra blokeatuta geratzen da berrezarpen batek amaitu arte: exekutatu berriro.",
+                failedUnchanged:
+                    "Berrezarpena ezer aldatu aurretik baztertu da: maizterra ez dago blokeatuta.",
                 previewFailed: "Ezin izan da irakurri berrezarpen batek zer ezabatuko lukeen.",
                 retry: "Saiatu berriro",
                 unknown:
@@ -125,7 +127,7 @@ const basqueTranslation: TranslationType = {
                     "Gold egiaztapena ez da osatu, beraz ez da ezer berrezarri. Egiaztatu berriro Gold bidez berrezartzeko.",
                 confirmWithGold: "Egiaztatu Gold bidez eta berrezarri",
                 erasePhrase:
-                    "Boto-txartelak eman edo zigilatu dira. Horiek ere ezabatzeko, idatzi {{phrase}}",
+                    "Boto-txartelak eman edo hautestontziak zigilatu dira. Horiek ere ezabatzeko, idatzi {{phrase}}",
                 otherTenants:
                     "Hau administrazio-maizterra da. Beste maizterrak dauden bezala gordetzen dira eta funtzionatzen jarraitzen dute. Horietako batzuk berrezartze honekin ezabatzeko, dauzkaten guztiarekin, markatu itzazu:",
                 deleteTenant:
@@ -134,7 +136,12 @@ const basqueTranslation: TranslationType = {
                 deletesTenants:
                     "Berrezartzeak {{count}} maizter ere ezabatzen ditu, dauzkaten guztiarekin. Ezin da desegin.",
                 deleteTenantLabel: "Idatzi {{slug}} maizter hau ezabatzeko",
-                confirmLabel: "Idatzi {{slug}} berresteko",
+                confirmLabel: "Idatzi {{phrase}} berresteko",
+                votingOpenIn: "Irekita: {{elections}}",
+                ballotsIn:
+                    "{{event}}, {{election}}: {{cast}} boto-txartel emanda, {{sealed}} hautestontzi zigilatuta",
+                ballotsInDeletedEvents:
+                    "Ezabatutako hauteskunde-gertaerak: {{cast}} boto-txartel emanda",
                 confirm: "Berrezarri maizterra",
                 cancel: "Utzi",
                 close: "Itxi",
@@ -149,11 +156,19 @@ const basqueTranslation: TranslationType = {
                     voting_open: "Bozketa irekita dago {{event}} gertaeran. Itxi lehenik.",
                     locked_down: "{{event}} blokeatuta dago.",
                     ballots:
-                        "Boto-txartelak eman ({{cast}}) edo zigilatu ({{sealed}}) dira. Hedapen honek ez du horiek ezabatzea onartzen.",
+                        "Boto-txartelak eman ({{cast}}) edo hautestontziak zigilatu ({{sealed}}) dira. Hedapen honek ez du horiek ezabatzea onartzen.",
                     ballots_overridable:
-                        "Boto-txartelak eman ({{cast}}) edo zigilatu ({{sealed}}) dira. Idatzi beheko esaldia horiek ere ezabatzeko.",
+                        "Boto-txartelak eman ({{cast}}) edo hautestontziak zigilatu ({{sealed}}) dira. Idatzi beheko esaldia horiek ere ezabatzeko.",
                     ballots_unknown:
                         "Orain ezin dira bere boto-txartelak zenbatu, eta ez dakigu ezabatzeak zer ezabatuko lukeen. Saiatu berriro geroago.",
+                    caller_access: {
+                        groups_deleted:
+                            "Zure kontuak berrezarpenak ezabatzen dituen taldeetatik du sarbidea ({{groups}}). Eskatu gordetzen diren taldeetatik sarbidea duen administratzaile bati maizterra berrezartzeko.",
+                        roles_lost:
+                            "Zure kontuak orain bere taldeek ematen dizkioten rolak galduko lituzke ({{roles}}). Eskatu rol horiek gordetzen dituen administratzaile bati maizterra berrezartzeko.",
+                        emails_held:
+                            "Erabiltzaile batzuek lehen inportazioaren aurretik beste erabiltzaile batzuenak ziren helbide elektronikoak dituzte ({{emails}}), eta berrezarpenak ezin ditu askatu. Aldatu erabiltzaile horien helbideak, eta berrezarri berriro.",
+                    },
                 },
             },
         },

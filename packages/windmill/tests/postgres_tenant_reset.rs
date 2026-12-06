@@ -1026,12 +1026,17 @@ async fn a_preview_says_why_a_reset_is_refused() {
     let preview = preview_in(&tx, &id, false, 0, &BTreeMap::new())
         .await
         .unwrap();
-    assert_eq!(
-        preview.refusals,
-        vec![Refusal::VotingOpen {
-            election_event_id: event.to_string()
-        }]
-    );
+    // Open in the event itself, not in one of its elections.
+    assert!(matches!(
+        preview.refusals.as_slice(),
+        [Refusal::VotingOpen {
+            election_event_id,
+            election_event: Some(named),
+            elections,
+        }] if *election_event_id == event.to_string()
+            && named.id == event.to_string()
+            && elections.is_empty()
+    ));
     tx.execute(
         "UPDATE sequent_backend.election_event SET presentation = '{\"locked_down\": \"locked-down\"}' WHERE id = $1",
         &[&event],
@@ -1041,12 +1046,13 @@ async fn a_preview_says_why_a_reset_is_refused() {
     let preview = preview_in(&tx, &id, false, 0, &BTreeMap::new())
         .await
         .unwrap();
-    assert_eq!(
-        preview.refusals,
-        vec![Refusal::LockedDown {
-            election_event_id: event.to_string()
-        }]
-    );
+    assert!(matches!(
+        preview.refusals.as_slice(),
+        [Refusal::LockedDown {
+            election_event_id,
+            election_event: Some(named),
+        }] if *election_event_id == event.to_string() && named.id == event.to_string()
+    ));
 
     // An unfinished reset can always be run again.
     set_lifecycle_state(&tx, &id, LifecycleState::Resetting)
