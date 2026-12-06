@@ -8,11 +8,9 @@ use super::generation::{
 use super::report_variables::configuration_stamp_without_template;
 use super::template_renderer::*;
 use super::template_time::load_i18n_defaults;
-use crate::postgres::area::get_event_areas;
 use crate::postgres::election::get_elections;
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::reports::{Report, ReportFormat as OutputFormat, ReportType};
-use crate::services::consolidation::eml_generator::{MiruAreaAnnotations, ValidateAnnotations};
 use crate::services::documents::upload_and_return_document_with_annotations;
 use crate::services::electoral_log::{
     count_electoral_log, ElectoralLogRow, GetElectoralLogBody, MinuteRange, OrderField,
@@ -21,7 +19,9 @@ use crate::services::electoral_log::{
 use crate::services::electoral_log_audit::{run_electoral_log_audit, AuditResult};
 use crate::services::electoral_log_board::{get_board_client, get_event_board};
 use crate::services::providers::email_sender::{Attachment, EmailSender};
-use crate::services::reports::transmission_report::area_is_country;
+use crate::services::reports::transmission_report::{
+    country_area_ids, event_annotated_areas, AnnotatedArea,
+};
 use crate::services::time_zones::parse_zone;
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
@@ -43,7 +43,9 @@ use sequent_core::services::reports::{template_time_variables, DateTimeZoneStyle
 use sequent_core::services::s3::get_minio_url;
 use sequent_core::time_zones::log_time_zone;
 use sequent_core::types::hasura::core::{DocumentAnnotations, TasksExecution};
-use sequent_core::types::templates::{ReportExtraConfig, ReportOptions, SendTemplateBody};
+use sequent_core::types::templates::{
+    ActivityLogView, ReportExtraConfig, ReportOptions, SendTemplateBody,
+};
 use sequent_core::util::temp_path::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -124,7 +126,7 @@ impl LogAccountKind {
 /// widened to every entry.
 pub fn report_options_filters(
     report_options: &ReportOptions,
-    areas: &[(String, Option<String>, MiruAreaAnnotations)],
+    areas: &[AnnotatedArea],
 ) -> Result<(Vec<String>, Option<LogAccountKind>)> {
     let account_kind = given(&report_options.account_kind)
         .map(|kind| {
@@ -133,24 +135,7 @@ pub fn report_options_filters(
             })
         })
         .transpose()?;
-    let area_ids = match given(&report_options.country) {
-        None => vec![],
-        Some(country) => {
-            let ids: Vec<String> = areas
-                .iter()
-                .filter(|(id, name, annotations)| {
-                    area_is_country(Some(country), id, name.as_deref(), annotations)
-                })
-                .map(|(id, _, _)| id.clone())
-                .collect();
-            if ids.is_empty() {
-                return Err(anyhow!(
-                    "No area of country {country} in the election event"
-                ));
-            }
-            ids
-        }
-    };
+    let area_ids = country_area_ids(given(&report_options.country), areas)?.unwrap_or_default();
     Ok((area_ids, account_kind))
 }
 
@@ -196,6 +181,15 @@ fn text_in(column: TextColumn, values: &[&str]) -> Filter {
 }
 
 impl ActivityLogExportOptions {
+    /// A Reports-tab row's `log_view`: the tally authorization view, or
+    /// every entry when unset.
+    pub fn set_view(&mut self, view: Option<ActivityLogView>) {
+        self.tally_authorization = match view.unwrap_or_default() {
+            ActivityLogView::ALL_ENTRIES => false,
+            ActivityLogView::TALLY_AUTHORIZATION => true,
+        };
+    }
+
     /// Whether the export keeps only some entries besides its range.
     pub fn is_scoped(&self) -> bool {
         given(&self.election_id).is_some()
@@ -811,8 +805,9 @@ impl ActivityLogsTemplate {
         .with_options(options)
     }
 
-    /// A Reports-tab row also keeps the country and the kind of account its
-    /// template's `report_options` name; unset, the export is unchanged.
+    /// A Reports-tab row also keeps the country, the kind of account and the
+    /// view its template's `report_options` name; unset, the export is
+    /// unchanged.
     #[instrument(err, skip_all)]
     pub async fn with_report_options(
         mut self,
@@ -825,23 +820,19 @@ impl ActivityLogsTemplate {
             .report_options;
         let areas = match given(&report_options.country) {
             None => vec![],
-            Some(_) => get_event_areas(
-                hasura_transaction,
-                &self.ids.tenant_id,
-                &self.ids.election_event_id,
-            )
-            .await
-            .with_context(|| "Error reading the election event's areas")?
-            .into_iter()
-            .map(|area| {
-                let annotations = area.get_annotations_or_empty_values()?;
-                Ok((area.id, area.name, annotations))
-            })
-            .collect::<Result<Vec<_>>>()?,
+            Some(_) => {
+                event_annotated_areas(
+                    hasura_transaction,
+                    &self.ids.tenant_id,
+                    &self.ids.election_event_id,
+                )
+                .await?
+            }
         };
         let (area_ids, account_kind) = report_options_filters(&report_options, &areas)?;
         self.options.area_ids = area_ids;
         self.options.account_kind = account_kind;
+        self.options.set_view(report_options.log_view);
         Ok(self)
     }
 
@@ -1667,6 +1658,7 @@ pub async fn generate_export_data(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::consolidation::eml_generator::MiruAreaAnnotations;
 
     fn area(id: &str, name: &str, country: &str) -> (String, Option<String>, MiruAreaAnnotations) {
         (
@@ -1736,6 +1728,36 @@ mod tests {
             ..Default::default()
         };
         assert!(report_options_filters(&unknown, &areas).is_err());
+    }
+
+    /// D.5 2.2: a Reports-tab row prints the tally authorization view when
+    /// its template's `log_view` asks for it.
+    #[test]
+    fn a_report_row_s_log_view_prints_the_tally_authorization_view() {
+        let row = |log_view: serde_json::Value| -> serde_json::Result<ReportOptions> {
+            serde_json::from_value(serde_json::json!({
+                "max_items_per_report": null,
+                "max_threads": null,
+                "log_view": log_view,
+            }))
+        };
+        let mut options = ActivityLogExportOptions::default();
+        options.set_view(row(serde_json::Value::Null).unwrap().log_view);
+        assert!(!options.tally_authorization);
+        assert!(!options.is_scoped());
+
+        options.set_view(row("TALLY_AUTHORIZATION".into()).unwrap().log_view);
+        assert!(options.tally_authorization);
+        assert!(options.is_scoped());
+
+        options.set_view(row("ALL_ENTRIES".into()).unwrap().log_view);
+        assert!(!options.tally_authorization);
+
+        // An unknown view is refused, not read as every entry.
+        assert!(row("EVERYTHING".into()).is_err());
+        // A template without one keeps its stored bytes.
+        let stored = serde_json::to_value(ReportOptions::default()).unwrap();
+        assert!(stored.get("log_view").is_none());
     }
     use crate::services::electoral_log::exported_log_reader;
     use crate::services::electoral_log_board::get_event_board;

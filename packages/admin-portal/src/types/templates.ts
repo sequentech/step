@@ -95,16 +95,28 @@ export enum ELogAccountKind {
     VOTER = "VOTER",
 }
 
+/** The entries an Activity Logs report prints. */
+export enum EActivityLogView {
+    /** Every entry its other options keep. */
+    ALL_ENTRIES = "ALL_ENTRIES",
+    /** Each tally and closure of voting with the SBEI signatures that authorized it. */
+    TALLY_AUTHORIZATION = "TALLY_AUTHORIZATION",
+}
+
 export interface IReportOptions {
     max_items_per_report: number
     max_threads: number
     /**
      * Transmission Report: keep only this country's page of each Post.
      * Activity Logs: keep only the entries of this country's areas.
+     * Vote receipts, ballot images, VVPAT, list of OVs who voted and
+     * Statistical Report: keep only this country's areas in each Post.
      */
     country?: string
     /** Activity Logs: keep only the entries of this kind of account. */
     account_kind?: ELogAccountKind
+    /** Activity Logs: the entries it prints; every entry when unset. */
+    log_view?: EActivityLogView
     /** Statistical Report: add each Post's per-country turnout. */
     by_country?: boolean
     /** Results report title, e.g. "Election Return". */

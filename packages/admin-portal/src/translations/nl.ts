@@ -4431,7 +4431,7 @@ const dutchTranslation: TranslationType = {
                 pdfOptions: "PDF Opties",
                 reportOptions: "Rapport Opties",
                 activityLogsReportOptionsHint:
-                    'Activiteitenlogboeken: "country" bewaart alleen de items van één land (de naam of gebieds-id) en "account_kind" alleen die van "SBEI", "OFOV" of "VOTER". Laat ze weg om alle items van het rapport te bewaren.',
+                    'Activiteitenlogboeken: "country" bewaart alleen de items van één land (de naam of gebieds-id) en "account_kind" alleen die van "SBEI", "OFOV" of "VOTER". "log_view": "TALLY_AUTHORIZATION" drukt elke telling en sluiting van de stemming af met de SBEI-handtekeningen die deze hebben goedgekeurd. Laat ze weg om alle items van het rapport te bewaren.',
                 name: "Naam Sjabloon",
                 alias: "Alias Sjabloon",
                 type: "Type",

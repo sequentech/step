@@ -97,6 +97,14 @@ pub struct VoterVotes {
     pub last_voted_at: i64,
 }
 
+/// A counted ballot as its receipt shows it, and the area it was cast in:
+/// nothing about its voter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CountedReceipt {
+    pub ballot_id: String,
+    pub area_id: String,
+}
+
 /// Valid ballots and the voters who cast them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Participation {
@@ -473,23 +481,25 @@ impl PostgresStore {
         rows.iter().map(|row| Ok(row.try_get(0)?)).collect()
     }
 
-    /// The Ballot IDs of the ballots an election's tally counts (each voter's
-    /// latest valid ballot the sequencer has appended), as their receipts
-    /// show them: the receipt's Ballot ID when the ballot was cast with a
-    /// signed receipt, else the stored one. Ordered by Ballot ID, which
-    /// follows from a hash: never by voter, time or channel, and no voter is
-    /// read out.
-    pub async fn counted_receipt_ballot_ids(
+    /// The ballots an election's tally counts (each voter's latest valid
+    /// ballot the sequencer has appended), as their receipts show them: the
+    /// receipt's Ballot ID when the ballot was cast with a signed receipt,
+    /// else the stored one, with the area it was cast in. Ordered by Ballot
+    /// ID, which follows from a hash: never by voter, time or channel, and
+    /// no voter is read out.
+    pub async fn counted_receipts(
         &self,
         election_event_id: &str,
         election_id: &str,
-    ) -> Result<Vec<String>> {
+    ) -> Result<Vec<CountedReceipt>> {
         let rows = self
             .client()
             .await?
             .query(
-                "SELECT COALESCE(r.ballot_id, counted.ballot_id) AS receipt_id \
-                 FROM (SELECT DISTINCT ON (b.voter_id) b.election_event_id, b.ballot_id \
+                "SELECT COALESCE(r.ballot_id, counted.ballot_id) AS receipt_id, \
+                        counted.area_id::text \
+                 FROM (SELECT DISTINCT ON (b.voter_id) b.election_event_id, b.ballot_id, \
+                              b.area_id \
                        FROM ballot_box_ballot b \
                        WHERE b.election_event_id = $1::text::uuid \
                          AND b.election_id = $2::text::uuid AND b.status = $3 \
@@ -505,7 +515,14 @@ impl PostgresStore {
             )
             .await
             .context("Error reading the Ballot IDs of the counted ballots")?;
-        rows.iter().map(|row| Ok(row.try_get(0)?)).collect()
+        rows.iter()
+            .map(|row| {
+                Ok(CountedReceipt {
+                    ballot_id: row.try_get(0)?,
+                    area_id: row.try_get(1)?,
+                })
+            })
+            .collect()
     }
 
     /// Valid ballots of an event, or of one of its elections, and their voters;

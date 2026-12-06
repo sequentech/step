@@ -9,7 +9,7 @@ use super::report_variables::{
 };
 use super::template_renderer::*;
 use super::template_time::{election_presentation, event_presentation};
-use super::transmission_report::area_country;
+use super::transmission_report::{area_country, area_is_country};
 use crate::postgres::area::get_areas_by_election_id;
 use crate::postgres::election::{get_election_by_id, get_elections};
 use crate::postgres::election_event::get_election_event_by_id;
@@ -59,6 +59,57 @@ pub struct ParticipationReportStats {
     /// The Statistical Report: each Post's turnout and contest totals.
     #[serde(default)]
     pub posts: Vec<PostStatistics>,
+    /// The country whose areas the report counts; every area when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+}
+
+/// A Statistical Report's top line: who could vote, who voted, their
+/// turnout and the valid ballots.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TopLine {
+    pub total_voters: i64,
+    pub voted_voters: i64,
+    pub participation_percentage: f64,
+    pub votes_count: i64,
+}
+
+impl TopLine {
+    pub fn new(total_voters: i64, voted_voters: i64, votes_count: i64) -> Result<Self> {
+        Ok(TopLine {
+            total_voters,
+            voted_voters,
+            participation_percentage: calc_voters_turnout(voted_voters, total_voters)?
+                .unwrap_or(0.0),
+            votes_count,
+        })
+    }
+
+    /// A country's top line (TOR 6.6.1): its Posts' figures in the
+    /// country added together. A country none of the report's Posts has
+    /// an area of is refused.
+    pub fn of_country(country: &str, posts: &[PostFigures]) -> Result<Self> {
+        if posts.is_empty() {
+            return Err(anyhow!(
+                "No area of country {country} in the report's Posts"
+            ));
+        }
+        TopLine::new(
+            posts
+                .iter()
+                .map(|post| post.statistics.registered_voters)
+                .sum(),
+            posts.iter().map(|post| post.statistics.voted_voters).sum(),
+            posts.iter().map(|post| post.ballots).sum(),
+        )
+    }
+}
+
+/// A Post's statistics and the valid ballots cast in the areas it counts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PostFigures {
+    pub statistics: PostStatistics,
+    pub ballots: i64,
 }
 
 /// One Post's figures on the Statistical Report.
@@ -146,59 +197,96 @@ impl PostStatistics {
     }
 }
 
+/// The newest Electoral Results tally that covered the Post.
+const NEWEST_RESULTS: &str = "WITH newest AS (
+         SELECT execution.results_event_id
+         FROM sequent_backend.tally_session session
+         JOIN sequent_backend.tally_session_execution execution
+             ON execution.tenant_id = session.tenant_id
+             AND execution.election_event_id = session.election_event_id
+             AND execution.tally_session_id = session.id
+         WHERE session.tenant_id = $1 AND session.election_event_id = $2
+             AND COALESCE(session.tally_type, $4) = $4
+             AND execution.results_event_id IS NOT NULL
+             AND $3::uuid = ANY(session.election_ids)
+         ORDER BY execution.created_at DESC NULLS LAST
+         LIMIT 1
+     )";
+
 /// The contest totals of the newest Electoral Results tally that covered
-/// the Post.
+/// the Post: of all its areas, or added up over the given ones.
 #[instrument(skip(hasura_transaction), err)]
 async fn newest_contest_totals(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
     election_id: &str,
+    area_ids: Option<&[String]>,
 ) -> Result<Vec<ContestTotals>> {
     let tenant = parse_uuid_v4(tenant_id).context("Invalid tenant id")?;
     let event = parse_uuid_v4(election_event_id).context("Invalid election event id")?;
     let election = parse_uuid_v4(election_id).context("Invalid election id")?;
-    let rows = hasura_transaction
-        .query(
-            "WITH newest AS (
-                 SELECT execution.results_event_id
-                 FROM sequent_backend.tally_session session
-                 JOIN sequent_backend.tally_session_execution execution
-                     ON execution.tenant_id = session.tenant_id
-                     AND execution.election_event_id = session.election_event_id
-                     AND execution.tally_session_id = session.id
-                 WHERE session.tenant_id = $1 AND session.election_event_id = $2
-                     AND COALESCE(session.tally_type, $4) = $4
-                     AND execution.results_event_id IS NOT NULL
-                     AND $3::uuid = ANY(session.election_ids)
-                 ORDER BY execution.created_at DESC NULLS LAST
-                 LIMIT 1
-             )
-             SELECT contest.contest_id::text, COALESCE(contest.name, ''),
-                 COALESCE(contest.total_votes, 0), COALESCE(contest.total_valid_votes, 0),
-                 COALESCE(contest.total_blank_votes, 0), COALESCE(contest.total_invalid_votes, 0)
-             FROM sequent_backend.results_contest contest
-             JOIN newest ON contest.results_event_id = newest.results_event_id
-             WHERE contest.tenant_id = $1 AND contest.election_event_id = $2
-                 AND contest.election_id = $3",
-            &[
-                &tenant,
-                &event,
-                &election,
-                &TallyType::ELECTORAL_RESULTS.to_string(),
-            ],
-        )
-        .await
-        .context("Error reading the Post's newest contest results")?;
+    let tally_type = TallyType::ELECTORAL_RESULTS.to_string();
+    let rows = match area_ids {
+        None => hasura_transaction
+            .query(
+                &format!(
+                    "{NEWEST_RESULTS}
+                     SELECT contest.contest_id::text, COALESCE(contest.name, ''),
+                         COALESCE(contest.total_votes, 0)::bigint,
+                         COALESCE(contest.total_valid_votes, 0)::bigint,
+                         COALESCE(contest.total_blank_votes, 0)::bigint,
+                         COALESCE(contest.total_invalid_votes, 0)::bigint
+                     FROM sequent_backend.results_contest contest
+                     JOIN newest ON contest.results_event_id = newest.results_event_id
+                     WHERE contest.tenant_id = $1 AND contest.election_event_id = $2
+                         AND contest.election_id = $3"
+                ),
+                &[&tenant, &event, &election, &tally_type],
+            )
+            .await
+            .context("Error reading the Post's newest contest results")?,
+        Some(area_ids) => {
+            let areas = area_ids
+                .iter()
+                .map(|area_id| parse_uuid_v4(area_id).context("Invalid area id"))
+                .collect::<Result<Vec<Uuid>>>()?;
+            hasura_transaction
+                .query(
+                    &format!(
+                        "{NEWEST_RESULTS}
+                         SELECT area.contest_id::text, COALESCE(MAX(contest.name), ''),
+                             COALESCE(SUM(area.total_votes), 0)::bigint,
+                             COALESCE(SUM(area.total_valid_votes), 0)::bigint,
+                             COALESCE(SUM(area.total_blank_votes), 0)::bigint,
+                             COALESCE(SUM(area.total_invalid_votes), 0)::bigint
+                         FROM sequent_backend.results_area_contest area
+                         JOIN newest ON area.results_event_id = newest.results_event_id
+                         LEFT JOIN sequent_backend.results_contest contest
+                             ON contest.tenant_id = area.tenant_id
+                             AND contest.election_event_id = area.election_event_id
+                             AND contest.election_id = area.election_id
+                             AND contest.contest_id = area.contest_id
+                             AND contest.results_event_id = area.results_event_id
+                         WHERE area.tenant_id = $1 AND area.election_event_id = $2
+                             AND area.election_id = $3 AND area.area_id = ANY($5)
+                         GROUP BY area.contest_id"
+                    ),
+                    &[&tenant, &event, &election, &tally_type, &areas],
+                )
+                .await
+                .context("Error reading the newest contest results of the Post's areas")?
+        }
+    };
     rows.iter()
         .map(|row| {
             Ok(ContestTotals {
                 contest_id: row.try_get(0)?,
                 name: row.try_get(1)?,
-                total_votes: i64::from(row.try_get::<_, i32>(2)?),
-                valid_votes: i64::from(row.try_get::<_, i32>(3)?),
-                blank_votes: i64::from(row.try_get::<_, i32>(4)?),
-                invalid_votes: i64::from(row.try_get::<_, i32>(5)?),
+                total_votes: row.try_get(2)?,
+                valid_votes: row.try_get(3)?,
+                blank_votes: row.try_get(4)?,
+                invalid_votes: row.try_get(5)?,
             })
         })
         .collect()
@@ -287,7 +375,9 @@ impl ParticipationReportTemplate {
     }
 
     /// Each Post of the report (its own, or every Post of the event): who
-    /// could vote, who voted and the totals of its newest results.
+    /// could vote, who voted and the totals of its newest results. With a
+    /// `country`, the figures of the Post's areas of that country only, and
+    /// the Posts without one are left out.
     #[instrument(skip(hasura_transaction, keycloak_transaction), err)]
     async fn get_post_statistics(
         &self,
@@ -296,7 +386,8 @@ impl ParticipationReportTemplate {
         realm: &str,
         election: Option<&Election>,
         by_country: bool,
-    ) -> Result<Vec<PostStatistics>> {
+        country: Option<&str>,
+    ) -> Result<Vec<PostFigures>> {
         let tenant_id = &self.ids.tenant_id;
         let event_id = &self.ids.election_event_id;
         let elections = match election {
@@ -317,10 +408,23 @@ impl ParticipationReportTemplate {
                 .get_alias(&language)
                 .unwrap_or_else(|| election.get_name(&language));
             let post = post_name(&extract_election_data(&election).await?.post, &title);
-            let election_areas =
+            let mut election_areas =
                 get_areas_by_election_id(hasura_transaction, tenant_id, event_id, &election.id)
                     .await
                     .context("Error reading the Post's areas")?;
+            if country.is_some() {
+                let mut kept = Vec::with_capacity(election_areas.len());
+                for area in election_areas {
+                    let annotations = area.get_annotations_or_empty_values()?;
+                    if area_is_country(country, &area.id, area.name.as_deref(), &annotations) {
+                        kept.push(area);
+                    }
+                }
+                if kept.is_empty() {
+                    continue;
+                }
+                election_areas = kept;
+            }
             let areas: Vec<String> = election_areas.iter().map(|area| area.id.clone()).collect();
             // Keycloak names an election without an external ID by its ID.
             let authorization_alias = election
@@ -336,19 +440,54 @@ impl ParticipationReportTemplate {
                 &authorization_alias,
             )
             .await?;
-            let voted = if pseudonymous {
-                store
-                    .privacy_participation_count(event_id, Some(election.id.as_str()))
-                    .await?
-            } else {
-                store
-                    .participation(event_id, Some(election.id.as_str()), None)
-                    .await?
-                    .voters
-            };
-            let contests =
-                newest_contest_totals(hasura_transaction, tenant_id, event_id, &election.id)
+            let (voted, ballots, contests) = match country {
+                None => {
+                    let participation = store
+                        .participation(event_id, Some(election.id.as_str()), None)
+                        .await?;
+                    let voted = if pseudonymous {
+                        store
+                            .privacy_participation_count(event_id, Some(election.id.as_str()))
+                            .await?
+                    } else {
+                        participation.voters
+                    };
+                    let contests = newest_contest_totals(
+                        hasura_transaction,
+                        tenant_id,
+                        event_id,
+                        &election.id,
+                        None,
+                    )
                     .await?;
+                    (voted, participation.ballots, contests)
+                }
+                // The voters and ballots of the country's areas, counted as
+                // the per-country breakdown counts them.
+                Some(_) => {
+                    let (mut voted, mut ballots) = (0, 0);
+                    for area_id in &areas {
+                        let participation = store
+                            .participation(
+                                event_id,
+                                Some(election.id.as_str()),
+                                Some(area_id.as_str()),
+                            )
+                            .await?;
+                        voted += participation.voters;
+                        ballots += participation.ballots;
+                    }
+                    let contests = newest_contest_totals(
+                        hasura_transaction,
+                        tenant_id,
+                        event_id,
+                        &election.id,
+                        Some(&areas),
+                    )
+                    .await?;
+                    (voted, ballots, contests)
+                }
+            };
             let mut statistics = PostStatistics::new(
                 election.id.clone(),
                 post,
@@ -356,7 +495,7 @@ impl ParticipationReportTemplate {
                 voted,
                 contests,
             )?;
-            if by_country {
+            if by_country && country.is_none() {
                 // Each area's registered voters and the voters whose ballot
                 // in the area counts.
                 let mut rows = Vec::with_capacity(election_areas.len());
@@ -382,12 +521,16 @@ impl ParticipationReportTemplate {
                 }
                 statistics.countries = country_breakdown(rows)?;
             }
-            posts.push(statistics);
+            posts.push(PostFigures {
+                statistics,
+                ballots,
+            });
         }
         posts.sort_by(|a, b| {
-            a.post
-                .cmp(&b.post)
-                .then_with(|| a.election_id.cmp(&b.election_id))
+            a.statistics
+                .post
+                .cmp(&b.statistics.post)
+                .then_with(|| a.statistics.election_id.cmp(&b.statistics.election_id))
         });
         Ok(posts)
     }
@@ -501,14 +644,18 @@ impl TemplateRenderer for ParticipationReportTemplate {
             .as_ref()
             .and_then(|election| get_authorized_election_alias(election, &election_language));
 
-        let by_country = self
+        let report_options = self
             .user_tpl_and_extra_cfg_provider(hasura_transaction)
             .await?
             .1
-            .report_options
-            .by_country
-            .unwrap_or(false);
-        let cast_vote_stats = self.get_cast_vote_stats(hasura_transaction).await?;
+            .report_options;
+        let by_country = report_options.by_country.unwrap_or(false);
+        let country = report_options
+            .country
+            .as_deref()
+            .map(str::trim)
+            .filter(|country| !country.is_empty())
+            .map(str::to_string);
         let posts = self
             .get_post_statistics(
                 hasura_transaction,
@@ -516,18 +663,28 @@ impl TemplateRenderer for ParticipationReportTemplate {
                 &realm,
                 election.as_ref(),
                 by_country,
+                country.as_deref(),
             )
             .await?;
-        let total_voters = self
-            .get_total_voters(
-                hasura_transaction,
-                keycloak_transaction,
-                &realm,
-                election_alias,
-            )
-            .await?;
-        let participation_percentage =
-            calc_voters_turnout(cast_vote_stats.voted_voters, total_voters)?.unwrap_or(0.0);
+        let top_line = match country.as_deref() {
+            Some(country) => TopLine::of_country(country, &posts)?,
+            None => {
+                let cast_vote_stats = self.get_cast_vote_stats(hasura_transaction).await?;
+                let total_voters = self
+                    .get_total_voters(
+                        hasura_transaction,
+                        keycloak_transaction,
+                        &realm,
+                        election_alias,
+                    )
+                    .await?;
+                TopLine::new(
+                    total_voters,
+                    cast_vote_stats.voted_voters,
+                    cast_vote_stats.votes_count,
+                )?
+            }
+        };
         let generated_at = get_date_and_time();
         // The zone the report prints its times in (the template's
         // `electionTimezone`), never the server's clock zone.
@@ -562,11 +719,12 @@ impl TemplateRenderer for ParticipationReportTemplate {
                 election_name,
                 generated_at,
                 generated_timezone,
-                total_voters,
-                voted_voters: cast_vote_stats.voted_voters,
-                participation_percentage,
-                votes_count: cast_vote_stats.votes_count,
-                posts,
+                total_voters: top_line.total_voters,
+                voted_voters: top_line.voted_voters,
+                participation_percentage: top_line.participation_percentage,
+                votes_count: top_line.votes_count,
+                posts: posts.into_iter().map(|post| post.statistics).collect(),
+                country,
             },
         })
     }
@@ -684,6 +842,10 @@ mod tests {
     }
 
     fn rendered(posts: Vec<PostStatistics>) -> String {
+        rendered_in(posts, None)
+    }
+
+    fn rendered_in(posts: Vec<PostStatistics>, country: Option<&str>) -> String {
         let template = include_str!(
             "../../../../../.devcontainer/minio/public-assets/participation_report_user.hbs"
         );
@@ -692,6 +854,9 @@ mod tests {
         ))
         .unwrap();
         data["participation"]["posts"] = serde_json::to_value(posts).unwrap();
+        if let Some(country) = country {
+            data["participation"]["country"] = country.into();
+        }
         sequent_core::services::reports::render_template_text(template, data).unwrap()
     }
 
@@ -722,5 +887,63 @@ mod tests {
         assert!(rendered.contains("Andorra"));
         assert!(rendered.contains("Spain"));
         assert!(rendered.contains("31.25"), "{rendered}");
+    }
+
+    /// TOR 6.6.1: a country's report adds up its Posts' figures in the
+    /// country, and refuses a country none of its Posts has an area of.
+    #[test]
+    fn a_country_s_top_line_adds_its_posts_figures_there() {
+        let post = |name: &str, registered, voted, ballots| PostFigures {
+            statistics: PostStatistics::new(
+                format!("{name}-id"),
+                name.into(),
+                registered,
+                voted,
+                vec![],
+            )
+            .unwrap(),
+            ballots,
+        };
+        let top_line = TopLine::of_country(
+            "Japan",
+            &[post("Tokyo PE", 10, 4, 5), post("Osaka PCG", 6, 2, 2)],
+        )
+        .unwrap();
+        assert_eq!(
+            top_line,
+            TopLine {
+                total_voters: 16,
+                voted_voters: 6,
+                participation_percentage: 37.5,
+                votes_count: 7,
+            }
+        );
+        assert_eq!(
+            TopLine::of_country("Peru", &[]).unwrap_err().to_string(),
+            "No area of country Peru in the report's Posts"
+        );
+    }
+
+    /// TOR 6.6.1: a country's report names its country; the report of
+    /// every area does not, and its data keeps its shape.
+    #[test]
+    fn the_statistical_report_names_its_country() {
+        let sample: UserData = serde_json::from_str(include_str!(
+            "../../../../../.devcontainer/minio/public-assets/participation_report.json"
+        ))
+        .unwrap();
+        let json = serde_json::to_value(&sample.participation).unwrap();
+        assert!(json.get("country").is_none());
+
+        let post = PostStatistics::new("a".into(), "Tokyo PE".into(), 10, 4, vec![]).unwrap();
+        let plain = rendered(vec![post.clone()]);
+        assert!(!plain.contains("Country:"), "{plain}");
+        let japan = rendered_in(vec![post], Some("Japan"));
+        assert!(japan.contains("Country: Japan"), "{japan}");
+        assert!(japan.contains("Turnout per Post in Japan"), "{japan}");
+        assert!(
+            japan.contains("Contest totals per Post in Japan"),
+            "{japan}"
+        );
     }
 }

@@ -27,6 +27,7 @@ use super::report_variables::{
     ExecutionAnnotations,
 };
 use super::template_renderer::*;
+use super::transmission_report::{country_area_ids, event_annotated_areas};
 use super::utils::defuse_formula;
 use crate::postgres::area::get_areas_by_election_id;
 use crate::postgres::election::{get_election_by_id, get_elections};
@@ -48,7 +49,7 @@ use sequent_core::types::hasura::core::{Area, Election};
 use sequent_core::types::keycloak::AREA_ID_ATTR_NAME;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use tokio::sync::OnceCell;
 use tracing::instrument;
@@ -177,6 +178,9 @@ pub enum ListScope {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct UserData {
     pub scope: ListScope,
+    /// The country whose areas each Post lists; every area when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
     pub posts: Vec<PostSummary>,
     pub areas: Vec<UserDataArea>,
     /// Voters listed, across every Post.
@@ -206,6 +210,8 @@ pub struct SystemData {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VotedList {
     pub scope: Option<ListScope>,
+    /// The country whose areas each Post lists; every area when unset.
+    pub country: Option<String>,
     pub posts: Vec<PostSummary>,
     pub areas: Vec<UserDataArea>,
 }
@@ -238,6 +244,18 @@ pub fn post_name(annotation: &str, title: &str) -> String {
         "" | NO_AREA => title.to_string(),
         post => post.to_string(),
     }
+}
+
+/// An election's Post name (`post_name`).
+pub async fn election_post_name(election: &Election) -> Result<String> {
+    let language = election.get_default_language();
+    let title = election
+        .get_alias(&language)
+        .unwrap_or_else(|| election.get_name(&language));
+    Ok(post_name(
+        &extract_election_data(election).await?.post,
+        &title,
+    ))
 }
 
 /// One Post's areas with their voters. A voter is listed in the first of
@@ -346,6 +364,30 @@ impl VotedList {
             list.areas.extend(areas);
         }
         list
+    }
+
+    /// The list of a `country`'s areas (`kept`) in each Post: the Post's
+    /// other areas and its voters in none of its areas are left out, and so
+    /// are the Posts without an area of the country.
+    pub fn of_country(mut self, country: &str, kept: &HashSet<String>) -> Result<Self> {
+        self.areas.retain(|area| kept.contains(&area.area_id));
+        let areas = &self.areas;
+        self.posts.retain_mut(|post| {
+            let post_areas: Vec<&UserDataArea> = areas
+                .iter()
+                .filter(|area| area.election_id == post.election_id)
+                .collect();
+            post.voted = post_areas.iter().map(|area| area.voted).sum();
+            post.areas = post_areas.len();
+            !post_areas.is_empty()
+        });
+        if self.posts.is_empty() {
+            return Err(anyhow!(
+                "No area of country {country} in the report's Posts"
+            ));
+        }
+        self.country = Some(country.to_string());
+        Ok(self)
     }
 
     /// Voters listed across every Post: the rows of the CSV.
@@ -687,7 +729,24 @@ impl OVUsersWhoVotedTemplate {
                 records,
             });
         }
-        Ok(VotedList::build(self.scope(), posts))
+        let list = VotedList::build(self.scope(), posts);
+        let country = self
+            .user_tpl_and_extra_cfg_provider(hasura_transaction)
+            .await?
+            .1
+            .report_options
+            .country;
+        let areas = match country.as_deref() {
+            Some(_) => event_annotated_areas(hasura_transaction, tenant_id, event_id).await?,
+            None => vec![],
+        };
+        let kept = country_area_ids(country.as_deref(), &areas)?;
+        match (country, kept) {
+            (Some(country), Some(kept)) => {
+                list.of_country(country.trim(), &kept.into_iter().collect())
+            }
+            _ => Ok(list),
+        }
     }
 
     async fn user_data(
@@ -699,6 +758,7 @@ impl OVUsersWhoVotedTemplate {
         let app_version = get_app_version();
         Ok(UserData {
             scope: self.scope(),
+            country: list.country.clone(),
             posts: list.posts.clone(),
             areas,
             voted_total: list.rows(),
@@ -960,6 +1020,56 @@ mod tests {
         assert_eq!(list.rows(), 4);
     }
 
+    /// TOR 6.6.4: the list of one country's areas in each Post, and the
+    /// Posts that have one.
+    #[test]
+    fn a_country_s_list_keeps_its_areas_in_each_post() {
+        let list = VotedList::build(
+            ListScope::AllPosts,
+            vec![
+                post(
+                    "p1",
+                    "Alpha",
+                    &[("jp-1", "Tokyo"), ("kr-1", "Seoul")],
+                    vec![
+                        voter("v1", "Abad", "María", "jp-1"),
+                        voter("v2", "Santos", "José", "kr-1"),
+                        voter("v3", "Reyes", "Ana", "elsewhere"),
+                    ],
+                ),
+                post(
+                    "p2",
+                    "Zeta",
+                    &[("ae-1", "Dubai")],
+                    vec![voter("v4", "Cruz", "Juan", "ae-1")],
+                ),
+            ],
+        );
+        let japan: HashSet<String> = ["jp-1".to_string()].into_iter().collect();
+        let kept = list.clone().of_country("Japan", &japan).unwrap();
+        assert_eq!(kept.country.as_deref(), Some("Japan"));
+        assert_eq!(
+            kept.posts
+                .iter()
+                .map(|post| (post.election_title.as_str(), post.voted, post.areas))
+                .collect::<Vec<_>>(),
+            [("Alpha", 1, 1)]
+        );
+        assert_eq!(
+            kept.areas
+                .iter()
+                .map(|area| area.area_name.as_str())
+                .collect::<Vec<_>>(),
+            ["Tokyo"]
+        );
+        assert_eq!(names(&kept.areas[0]), [(1, "Abad")]);
+        assert_eq!(kept.rows(), 1);
+
+        let nowhere: HashSet<String> = ["fr-1".to_string()].into_iter().collect();
+        assert!(list.clone().of_country("France", &nowhere).is_err());
+        assert_eq!(list.country, None);
+    }
+
     #[test]
     fn a_voter_outside_the_posts_areas_or_without_an_account_is_still_listed() {
         let mut input = post(
@@ -1195,6 +1305,16 @@ mod tests {
         let one = draw(ListScope::Post, list.page(2, 2));
         assert!(one.contains("One Post"));
         assert!(one.contains("Continued: rows 3 to 3 of 3"));
+        assert!(!one.contains("Country:"));
+
+        let data = serde_json::json!({"scope": ListScope::AllPosts, "country": "Japan",
+            "posts": [], "areas": [], "voted_total": 0, "execution_annotations": {}});
+        let japan = sequent_core::services::reports::render_template_text(
+            &template,
+            data.as_object().unwrap().clone(),
+        )
+        .unwrap();
+        assert!(japan.contains("Country: Japan"));
     }
 
     #[test]

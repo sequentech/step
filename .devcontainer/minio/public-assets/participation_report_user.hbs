@@ -10,6 +10,9 @@
     {{#if participation.election_name}}
       <h2>{{sanitize_html participation.election_name}}</h2>
     {{/if}}
+    {{#if participation.country}}
+      <h2>Country: {{sanitize_html participation.country}}</h2>
+    {{/if}}
   </header>
 
   <section class="summary">
@@ -41,7 +44,7 @@
 
   {{#if participation.posts}}
   <section class="posts">
-    <h2>Turnout per Post</h2>
+    <h2>Turnout per Post{{#if participation.country}} in {{sanitize_html participation.country}}{{/if}}</h2>
     <table>
       <thead>
         <tr>
@@ -93,7 +96,7 @@
   {{/each}}
 
   <section class="contests">
-    <h2>Contest totals per Post</h2>
+    <h2>Contest totals per Post{{#if participation.country}} in {{sanitize_html participation.country}}{{/if}}</h2>
     {{#each participation.posts}}
     <h3>{{sanitize_html this.post}}</h3>
     {{#if this.contests}}

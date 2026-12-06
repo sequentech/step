@@ -4470,7 +4470,7 @@ const tagalogTranslation: TranslationType = {
                 pdfOptions: "Mga Opsyon sa PDF",
                 reportOptions: "Mga Pagpipilian sa Ulat",
                 activityLogsReportOptionsHint:
-                    'Mga Activity Log: ang "country" ay nagpapanatili lamang ng mga entry ng isang bansa (ang pangalan o area id nito) at ang "account_kind" ng mga entry ng "SBEI", "OFOV" o "VOTER" lamang. Alisin ang mga ito para panatilihin ang lahat ng entry ng ulat.',
+                    'Mga Activity Log: ang "country" ay nagpapanatili lamang ng mga entry ng isang bansa (ang pangalan o area id nito) at ang "account_kind" ng mga entry ng "SBEI", "OFOV" o "VOTER" lamang. Ang "log_view": "TALLY_AUTHORIZATION" ay naglilimbag ng bawat tally at pagsasara ng botohan kasama ang mga lagda ng SBEI na nagpahintulot dito. Alisin ang mga ito para panatilihin ang lahat ng entry ng ulat.',
                 name: "Pangalan ng Template",
                 alias: "Alias ng Template",
                 type: "Uri ng Komunikasyon",

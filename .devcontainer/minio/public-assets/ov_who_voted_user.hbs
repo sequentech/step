@@ -24,6 +24,7 @@
         <p><strong>LIST OF VOTERS WHO ACTUALLY VOTED</strong></p>
         <p>
           {{#eq scope "all_posts"}}All Posts{{else}}One Post{{/eq}}
+          {{#if country}}&middot; Country: {{country}}{{/if}}
           &middot; Voters who voted: {{voted_total}}
           {{#if batch}}
           &middot; Part {{batch.number}} of {{batch.total}} (rows {{batch.first_row}} to {{batch.last_row}})

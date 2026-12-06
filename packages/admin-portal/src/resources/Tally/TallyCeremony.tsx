@@ -1189,6 +1189,7 @@ export const TallyCeremony: React.FC = () => {
                                                 itemName={electionEventName}
                                                 tenantId={tenantId}
                                                 resultsEventId={resultsEventId}
+                                                allPostsTallyType={tally.tally_type}
                                             />
                                         ) : null}
                                     </TallyStyles.StyledSpacing>

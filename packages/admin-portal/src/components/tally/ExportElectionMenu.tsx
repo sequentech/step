@@ -103,6 +103,11 @@ interface ExportElectionMenuProps {
     onCreateTransmissionPackage?: (v: {area_id: string; election_id: string}) => void
     tenantId?: string | null
     resultsEventId?: string | null
+    /**
+     * The event's menu: the type of its tally, whose ballot images and VVPAT
+     * of All Posts it offers unless the tally is an initialization report.
+     */
+    allPostsTallyType?: string | null
 }
 
 export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => {
@@ -118,6 +123,7 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
         onCreateTransmissionPackage,
         tenantId,
         resultsEventId,
+        allPostsTallyType,
     } = props
     const {globalSettings} = useContext(SettingsContext)
     const {t} = useTranslation()
@@ -352,6 +358,27 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
                                 reportType={ETemplateType.VVPAT}
                                 electionEventId={electionEventId}
                                 electionId={electionId}
+                                tallySessionId={tallySessionId}
+                            />
+                        </>
+                    ) : null}
+                    {globalSettings?.ACTIVATE_MIRU_EXPORT &&
+                    !electionId &&
+                    allPostsTallyType &&
+                    allPostsTallyType !== ETallyType.INITIALIZATION_REPORT ? (
+                        <>
+                            <GenerateReport
+                                handleClose={handleClose}
+                                reportType={ETemplateType.BALLOT_IMAGES}
+                                electionEventId={electionEventId}
+                                electionId=""
+                                tallySessionId={tallySessionId}
+                            />
+                            <GenerateReport
+                                handleClose={handleClose}
+                                reportType={ETemplateType.VVPAT}
+                                electionEventId={electionEventId}
+                                electionId=""
                                 tallySessionId={tallySessionId}
                             />
                         </>
