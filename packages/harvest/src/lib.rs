@@ -234,6 +234,7 @@ fn build_application_with(
                 routes::export_tenant_logs::export_tenant_logs_route,
                 routes::insert_tenant::insert_tenant,
                 routes::users::create_user,
+                routes::users::get_election_event_voter_list_scope,
                 routes::users::import_users_f,
                 routes::users::export_users_f,
                 routes::users::export_tenant_users_f,

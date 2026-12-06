@@ -702,6 +702,12 @@ type Query {
 }
 
 type Query {
+    getElectionEventVoterListScope(
+        election_event_id: uuid!
+    ): ElectionEventVoterListScopeOutput
+}
+
+type Query {
     getElectionStats(object: ElectionStatsInput!): ElectionStatsOutput
 }
 
@@ -1586,6 +1592,15 @@ enum ElectionEventDashboardScope {
 
 type ElectionEventDashboardScopeOutput {
     scope: ElectionEventDashboardScope!
+}
+
+enum ElectionEventVoterListScope {
+    EVENT
+    ELECTION
+}
+
+type ElectionEventVoterListScopeOutput {
+    scope: ElectionEventVoterListScope!
 }
 
 type ElectionEventStatsOutput {

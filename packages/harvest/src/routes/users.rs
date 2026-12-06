@@ -52,7 +52,7 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use tracing::{info, instrument};
 use uuid::Uuid;
-use windmill::postgres::election::get_election_permission_labels_by_alias;
+use windmill::postgres::election::{get_election_area_links, ElectionAreaLink};
 use windmill::postgres::election_event::get_election_event_by_id;
 use windmill::postgres::signing_actions::posts_of_area;
 use windmill::services::audit_log::AdminAction;
@@ -79,7 +79,10 @@ use windmill::services::users::{census_edit_refusal, list_users_has_voted};
 use windmill::services::users::{
     count_keycloak_users, list_users, list_users_with_vote_info,
 };
-use windmill::services::users::{FilterOption, ListUsersFilter};
+use windmill::services::users::{
+    voter_list_election_areas, ElectionArea, FilterOption, ListUsersFilter,
+    VoterListRefusal,
+};
 use windmill::services::voter_secret_attributes::{
     decrypt_attribute_values, encrypt_secret_attribute_map,
     get_secret_attribute_config, redact_user, user_attribute_values,
@@ -544,34 +547,37 @@ pub async fn delete_users(
         .election_event_id
         .clone()
         .expect("tenant users returned above");
-    if select_all && SigningCaller::from_claims(&claims).limited_to_posts() {
-        let mut client = services
-            .databases
-            .hasura()
-            .await
-            .get()
-            .await
-            .map_err(|error| {
+    let election_areas =
+        if select_all && SigningCaller::from_claims(&claims).limited_to_posts()
+        {
+            let mut client =
+                services.databases.hasura().await.get().await.map_err(
+                    |error| {
+                        (
+                            Status::InternalServerError,
+                            format!(
+                                "Cannot read voter selection scope: {error}"
+                            ),
+                        )
+                    },
+                )?;
+            let tx = client.transaction().await.map_err(|error| {
                 (
                     Status::InternalServerError,
                     format!("Cannot read voter selection scope: {error}"),
                 )
             })?;
-        let tx = client.transaction().await.map_err(|error| {
-            (
-                Status::InternalServerError,
-                format!("Cannot read voter selection scope: {error}"),
+            authorize_voter_list_scope(
+                &tx,
+                &claims,
+                &input.tenant_id,
+                Some(&election_event_id),
+                input.authorized_to_election_alias.as_deref(),
             )
-        })?;
-        authorize_voter_list_scope(
-            &tx,
-            &claims,
-            &input.tenant_id,
-            Some(&election_event_id),
-            input.authorized_to_election_alias.as_deref(),
-        )
-        .await?;
-    }
+            .await?
+        } else {
+            None
+        };
     let vote_elections = if select_all && input.has_voted.is_some() {
         let mut client = services
             .databases
@@ -639,6 +645,7 @@ pub async fn delete_users(
             sort: None,
             has_voted: input.has_voted,
             authorized_to_election_alias: input.authorized_to_election_alias,
+            election_areas,
         })
     } else {
         None
@@ -766,7 +773,7 @@ pub async fn count_users(
             )
         })?;
 
-    authorize_voter_list_scope(
+    let election_areas = authorize_voter_list_scope(
         &hasura_transaction,
         &claims,
         &input.tenant_id,
@@ -808,6 +815,7 @@ pub async fn count_users(
         sort: input.sort,
         has_voted: input.has_voted,
         authorized_to_election_alias: input.authorized_to_election_alias,
+        election_areas,
     };
 
     let count = if filter.has_voted.is_some() {
@@ -836,74 +844,131 @@ pub async fn count_users(
     }))
 }
 
-/// Whether a caller may list or count the voters of `alias` (the
-/// `authorized_to_election_alias` filter), given the permission labels of the
-/// event's elections with that alias (`alias_elections`, empty when none has
-/// it). Inspectors see voters only per election (meta#15728):
-/// - a caller without labels (tenant admin, system) is unrestricted;
-/// - a labelled caller must name an alias, and reach every election that has
-///   it, as [`SigningCaller::reaches`] says (an unlabelled election is
-///   reached);
-/// - a labelled caller without an alias (the event-level list) is refused.
-///
+/// Which voters a caller lists or counts ([`voter_list_election_areas`]):
+/// `links` are the elections of the event and their areas, `None` for the
+/// tenant's users, which a Post-limited caller does not list. With an `alias`
+/// the list keeps to that alias's areas.
 fn voter_list_scope(
     caller: &SigningCaller,
     alias: Option<&str>,
-    alias_elections: &[Option<String>],
-) -> Result<(), (Status, String)> {
-    if !caller.limited_to_posts() {
-        return Ok(());
+    links: Option<&[ElectionAreaLink]>,
+) -> Result<Option<Vec<ElectionArea>>, (Status, String)> {
+    match links {
+        Some(links) => voter_list_election_areas(caller, alias, links),
+        None if caller.limited_to_posts() => Err(match alias {
+            Some(alias) => VoterListRefusal::OutsidePosts(alias.to_string()),
+            None => VoterListRefusal::EventLevel,
+        }),
+        None => Ok(None),
     }
-    let Some(alias) = alias else {
-        return Err((
-            Status::Forbidden,
-            "A Post-limited user lists voters per election only: pass \
-             authorized_to_election_alias"
-                .to_string(),
-        ));
-    };
-    if alias_elections.is_empty()
-        || !alias_elections
-            .iter()
-            .all(|label| caller.reaches(label.as_deref()))
-    {
-        return Err((
-            Status::Forbidden,
-            format!("Election {alias} is outside your Post"),
-        ));
-    }
-    Ok(())
+    .map_err(|refusal| (Status::Forbidden, refusal.to_string()))
 }
 
-/// [`voter_list_scope`] for a get-users or count-users request.
+/// [`voter_list_scope`] for a get-users, count-users or delete-users request.
 async fn authorize_voter_list_scope(
     hasura_transaction: &Transaction<'_>,
     claims: &jwt::JwtClaims,
     tenant_id: &str,
     election_event_id: Option<&str>,
     alias: Option<&str>,
-) -> Result<(), (Status, String)> {
+) -> Result<Option<Vec<ElectionArea>>, (Status, String)> {
     let caller = SigningCaller::from_claims(claims);
     if !caller.limited_to_posts() {
-        return Ok(());
+        return Ok(None);
     }
-    let alias_elections = match (alias, election_event_id) {
-        (Some(alias), Some(event)) => get_election_permission_labels_by_alias(
-            hasura_transaction,
-            tenant_id,
-            event,
-            alias,
-        )
+    let links = match election_event_id {
+        Some(event) => Some(
+            get_election_area_links(hasura_transaction, tenant_id, event)
+                .await
+                .map_err(|error| {
+                    (
+                        Status::InternalServerError,
+                        format!("Cannot read the elections' areas: {error:?}"),
+                    )
+                })?,
+        ),
+        None => None,
+    };
+    voter_list_scope(&caller, alias, links.as_deref())
+}
+
+/// Which voter lists of an election event a caller reads.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum VoterListScope {
+    /// The event-level list, and the list of each election they reach.
+    Event,
+    /// Only the list of each election they reach.
+    Election,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct VoterListScopeInput {
+    election_event_id: String,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct VoterListScopeOutput {
+    scope: VoterListScope,
+}
+
+/// The voter lists of the event the caller reads, so the Admin Portal shows
+/// the event-level Voters list exactly when `/get-users` answers it: its own
+/// list of elections is already filtered by the caller's labels.
+#[instrument(skip(claims, services))]
+#[post("/election-event/voter-list-scope", format = "json", data = "<body>")]
+pub async fn get_election_event_voter_list_scope(
+    body: Json<VoterListScopeInput>,
+    claims: jwt::JwtClaims,
+    services: &State<HarvestServices>,
+) -> Result<Json<VoterListScopeOutput>, (Status, String)> {
+    authorize(
+        &claims,
+        true,
+        Some(claims.hasura_claims.tenant_id.clone()),
+        vec![read_permission(UserScope::Voters)],
+    )?;
+    let caller = SigningCaller::from_claims(&claims);
+    if !caller.limited_to_posts() {
+        return Ok(Json(VoterListScopeOutput {
+            scope: VoterListScope::Event,
+        }));
+    }
+    let mut client = services
+        .databases
+        .hasura()
+        .await
+        .get()
         .await
         .map_err(|error| {
             (
                 Status::InternalServerError,
-                format!("Cannot read the election of {alias}: {error:?}"),
+                format!("Cannot read the voter list scope: {error}"),
             )
-        })?,
-        _ => vec![],
+        })?;
+    let tx = client.transaction().await.map_err(|error| {
+        (
+            Status::InternalServerError,
+            format!("Cannot read the voter list scope: {error}"),
+        )
+    })?;
+    let links = get_election_area_links(
+        &tx,
+        &claims.hasura_claims.tenant_id,
+        &body.election_event_id,
+    )
+    .await
+    .map_err(|error| {
+        (
+            Status::InternalServerError,
+            format!("Cannot read the elections' areas: {error:?}"),
+        )
+    })?;
+    let scope = match voter_list_election_areas(&caller, None, &links) {
+        Ok(_) => VoterListScope::Event,
+        Err(_) => VoterListScope::Election,
     };
-    voter_list_scope(&caller, alias, &alias_elections)
+    Ok(Json(VoterListScopeOutput { scope }))
 }
 
 /// Drops the votes of elections outside the caller's permission labels, as
@@ -983,7 +1048,7 @@ pub async fn get_users(
             )
         })?;
 
-    authorize_voter_list_scope(
+    let election_areas = authorize_voter_list_scope(
         &hasura_transaction,
         &claims,
         &input.tenant_id,
@@ -1029,6 +1094,7 @@ pub async fn get_users(
         sort: input.sort,
         has_voted: input.has_voted,
         authorized_to_election_alias: input.authorized_to_election_alias,
+        election_areas,
     };
 
     if input.has_voted.is_some() {
@@ -3086,43 +3152,165 @@ mod voter_list_scope_tests {
         vec![Some(label.to_string())]
     }
 
+    const POSTS: [&str; 4] = ["BANGKOK", "HONGKONG", "CANBERRA", "MELBOURNE"];
+
+    fn link(
+        election_id: &str,
+        external_id: Option<&str>,
+        permission_label: Option<&str>,
+        area_id: Option<&str>,
+    ) -> ElectionAreaLink {
+        ElectionAreaLink {
+            election_id: election_id.to_string(),
+            external_id: external_id.map(str::to_string),
+            permission_label: permission_label.map(str::to_string),
+            area_id: area_id.map(str::to_string),
+        }
+    }
+
+    fn alias(post: &str) -> String {
+        format!("center:1:context:{post} PCG")
+    }
+
+    fn test_alias(post: &str) -> String {
+        format!("{}:test", alias(post))
+    }
+
+    fn area(post: &str) -> String {
+        format!("area-{post}")
+    }
+
+    /// Each Post's election and its TEST election, both in the Post's area.
+    fn posts() -> Vec<ElectionAreaLink> {
+        POSTS
+            .iter()
+            .flat_map(|post| {
+                [
+                    link(
+                        &format!("{post}-election"),
+                        Some(&alias(post)),
+                        Some(*post),
+                        Some(&area(post)),
+                    ),
+                    link(
+                        &format!("{post}-test"),
+                        Some(&test_alias(post)),
+                        Some(*post),
+                        Some(&area(post)),
+                    ),
+                ]
+            })
+            .collect()
+    }
+
+    fn election_area(area_id: &str, election_alias: &str) -> ElectionArea {
+        ElectionArea {
+            area_id: area_id.to_string(),
+            election_alias: election_alias.to_string(),
+        }
+    }
+
+    fn scope(
+        caller: &SigningCaller,
+        alias: Option<&str>,
+        links: &[ElectionAreaLink],
+    ) -> Result<Option<Vec<ElectionArea>>, (Status, String)> {
+        voter_list_scope(caller, alias, Some(links))
+    }
+
     #[test]
-    fn labelled_caller_lists_their_own_election() {
-        assert!(voter_list_scope(
-            &caller(&["post-a"]),
-            Some("ELEC-A"),
-            &label("post-a")
-        )
-        .is_ok());
+    fn a_caller_reaching_every_post_lists_each_elections_voters_at_event_level()
+    {
+        let mut expected: Vec<ElectionArea> = POSTS
+            .iter()
+            .flat_map(|post| {
+                [
+                    election_area(&area(post), &alias(post)),
+                    election_area(&area(post), &test_alias(post)),
+                ]
+            })
+            .collect();
+        expected.sort();
+        assert_eq!(
+            scope(&caller(&POSTS), None, &posts()).unwrap(),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn a_caller_missing_a_post_is_refused_the_event_level_list() {
+        for labels in [&POSTS[..1], &POSTS[..3]] {
+            let error = scope(&caller(labels), None, &posts()).unwrap_err();
+            assert_eq!(error.0, Status::Forbidden);
+            assert!(error.1.contains("authorized_to_election_alias"));
+        }
+    }
+
+    #[test]
+    fn an_election_with_no_area_counts_for_the_event_level_list() {
+        let mut links = posts();
+        links.push(link("draft", None, Some("ELSEWHERE"), None));
+        assert_eq!(
+            scope(&caller(&POSTS), None, &links).unwrap_err().0,
+            Status::Forbidden
+        );
+        links.pop();
+        links.push(link("draft", None, None, None));
+        assert_eq!(
+            scope(&caller(&POSTS), None, &links)
+                .unwrap()
+                .map(|e| e.len()),
+            Some(8)
+        );
+    }
+
+    #[test]
+    fn an_alias_keeps_the_list_to_that_aliases_areas() {
+        let inspector = caller(&["BANGKOK"]);
+        assert_eq!(
+            scope(&inspector, Some(&alias("BANGKOK")), &posts()).unwrap(),
+            Some(vec![election_area(&area("BANGKOK"), &alias("BANGKOK"))])
+        );
+        assert_eq!(
+            scope(&inspector, Some("BANGKOK-test"), &posts()).unwrap(),
+            Some(vec![election_area(&area("BANGKOK"), "BANGKOK-test")])
+        );
+        // The same for a caller who reaches every Post.
+        assert_eq!(
+            scope(&caller(&POSTS), Some(&test_alias("CANBERRA")), &posts())
+                .unwrap(),
+            Some(vec![election_area(
+                &area("CANBERRA"),
+                &test_alias("CANBERRA")
+            )])
+        );
     }
 
     #[test]
     fn labelled_caller_reaches_an_unlabelled_election() {
-        assert!(voter_list_scope(
-            &caller(&["post-a"]),
-            Some("ELEC-U"),
-            &[None]
-        )
-        .is_ok());
+        let links = [link("unlabelled", Some("ELEC-U"), None, Some("area-u"))];
+        assert_eq!(
+            scope(&caller(&["BANGKOK"]), Some("ELEC-U"), &links).unwrap(),
+            Some(vec![election_area("area-u", "ELEC-U")])
+        );
     }
 
     #[test]
     fn labelled_caller_is_refused_another_posts_election() {
-        let error = voter_list_scope(
-            &caller(&["post-a"]),
-            Some("ELEC-B"),
-            &label("post-b"),
-        )
-        .unwrap_err();
+        let error =
+            scope(&caller(&["BANGKOK"]), Some(&alias("HONGKONG")), &posts())
+                .unwrap_err();
         assert_eq!(error.0, Status::Forbidden);
     }
 
     #[test]
     fn labelled_caller_is_refused_when_any_matching_election_is_outside() {
-        let elections =
-            vec![Some("post-a".to_string()), Some("post-b".to_string())];
+        let links = [
+            link("a", Some("ELEC"), Some("BANGKOK"), Some("area-a")),
+            link("b", Some("ELEC"), Some("HONGKONG"), Some("area-b")),
+        ];
         assert_eq!(
-            voter_list_scope(&caller(&["post-a"]), Some("ELEC"), &elections)
+            scope(&caller(&["BANGKOK"]), Some("ELEC"), &links)
                 .unwrap_err()
                 .0,
             Status::Forbidden
@@ -3132,7 +3320,7 @@ mod voter_list_scope_tests {
     #[test]
     fn labelled_caller_is_refused_an_unknown_alias() {
         assert_eq!(
-            voter_list_scope(&caller(&["post-a"]), Some("NOPE"), &[])
+            scope(&caller(&["BANGKOK"]), Some("NOPE"), &posts())
                 .unwrap_err()
                 .0,
             Status::Forbidden
@@ -3140,11 +3328,15 @@ mod voter_list_scope_tests {
     }
 
     #[test]
-    fn labelled_caller_is_refused_the_event_level_list() {
-        let error =
-            voter_list_scope(&caller(&["post-a"]), None, &[]).unwrap_err();
-        assert_eq!(error.0, Status::Forbidden);
-        assert!(error.1.contains("authorized_to_election_alias"));
+    fn labelled_caller_does_not_list_the_tenants_users() {
+        for alias in [None, Some("ELEC")] {
+            assert_eq!(
+                voter_list_scope(&caller(&POSTS), alias, None)
+                    .unwrap_err()
+                    .0,
+                Status::Forbidden
+            );
+        }
     }
 
     #[test]
@@ -3177,14 +3369,14 @@ mod voter_list_scope_tests {
 
     #[test]
     fn unlabelled_admin_is_unchanged() {
-        let admin = caller(&[]);
-        assert!(voter_list_scope(&admin, None, &[]).is_ok());
-        assert!(
-            voter_list_scope(&admin, Some("ELEC-B"), &label("post-b")).is_ok()
-        );
-        assert!(
-            voter_list_scope(&SigningCaller::system("system"), None, &[])
-                .is_ok()
-        );
+        for admin in [caller(&[]), SigningCaller::system("system")] {
+            assert_eq!(scope(&admin, None, &posts()).unwrap(), None);
+            assert_eq!(
+                scope(&admin, Some(&alias("HONGKONG")), &posts()).unwrap(),
+                None
+            );
+            assert_eq!(scope(&admin, Some("NOPE"), &[]).unwrap(), None);
+            assert_eq!(voter_list_scope(&admin, None, None).unwrap(), None);
+        }
     }
 }

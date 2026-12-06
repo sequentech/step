@@ -948,25 +948,60 @@ pub async fn get_elections_permission_labels(
         .collect()
 }
 
-/// Permission labels of the event's elections whose voter alias
-/// (`authorized-election-ids` value: `external_id`, or the id) is `alias`.
-/// Empty when no election of the event has that alias.
+/// An election of an event with one of the areas its contests are in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ElectionAreaLink {
+    pub election_id: String,
+    pub external_id: Option<String>,
+    pub permission_label: Option<String>,
+    /// `None` for an election with no contest in any area.
+    pub area_id: Option<String>,
+}
+
+impl ElectionAreaLink {
+    /// The value naming the election in a voter's `authorized-election-ids`:
+    /// its external id, or its id when it has none.
+    pub fn authorization_alias(&self) -> &str {
+        self.external_id
+            .as_deref()
+            .filter(|external_id| !external_id.is_empty())
+            .unwrap_or(&self.election_id)
+    }
+
+    /// Whether `alias` names the election, by its external id or its id.
+    pub fn is_named_by(&self, alias: &str) -> bool {
+        self.external_id.as_deref() == Some(alias) || self.election_id == alias
+    }
+}
+
+/// Every election of an event, once per area its contests are in, and once
+/// with no area when it has no contest in any area.
 #[instrument(err, skip(hasura_transaction))]
-pub async fn get_election_permission_labels_by_alias(
+pub async fn get_election_area_links(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
-    alias: &str,
-) -> Result<Vec<Option<String>>> {
+) -> Result<Vec<ElectionAreaLink>> {
     let statement = hasura_transaction
         .prepare(
             r#"
-                SELECT permission_label
-                FROM sequent_backend.election
+                SELECT DISTINCT
+                    election.id,
+                    election.external_id,
+                    election.permission_label,
+                    area_contest.area_id
+                FROM sequent_backend.election AS election
+                LEFT JOIN sequent_backend.contest AS contest
+                    ON contest.election_id = election.id
+                    AND contest.tenant_id = election.tenant_id
+                    AND contest.election_event_id = election.election_event_id
+                LEFT JOIN sequent_backend.area_contest AS area_contest
+                    ON area_contest.contest_id = contest.id
+                    AND area_contest.tenant_id = election.tenant_id
+                    AND area_contest.election_event_id = election.election_event_id
                 WHERE
-                    tenant_id = $1 AND
-                    election_event_id = $2 AND
-                    (external_id = $3 OR id::text = $3)
+                    election.tenant_id = $1 AND
+                    election.election_event_id = $2
             "#,
         )
         .await?;
@@ -976,13 +1011,21 @@ pub async fn get_election_permission_labels_by_alias(
             &[
                 &parse_uuid_v4(tenant_id)?,
                 &parse_uuid_v4(election_event_id)?,
-                &alias,
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error reading election permission labels by alias: {err}"))?;
+        .map_err(|err| anyhow!("Error reading the areas of the elections: {err}"))?;
     rows.into_iter()
-        .map(|row| Ok(row.try_get("permission_label")?))
+        .map(|row| -> Result<ElectionAreaLink> {
+            let election_id: Uuid = row.try_get("id")?;
+            let area_id: Option<Uuid> = row.try_get("area_id")?;
+            Ok(ElectionAreaLink {
+                election_id: election_id.to_string(),
+                external_id: row.try_get("external_id")?,
+                permission_label: row.try_get("permission_label")?,
+                area_id: area_id.map(|area_id| area_id.to_string()),
+            })
+        })
         .collect()
 }
 

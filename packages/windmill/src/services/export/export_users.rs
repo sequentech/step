@@ -492,6 +492,7 @@ pub async fn export_users_file(
             has_voted: None,
             permitted_election_ids: permitted_election_ids.map(<[String]>::to_vec),
             authorized_to_election_alias: None,
+            election_areas: None,
         };
 
         let (users, count) = match &body {
