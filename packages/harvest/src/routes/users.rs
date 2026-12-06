@@ -934,18 +934,19 @@ pub async fn get_election_event_voter_list_scope(
             scope: VoterListScope::Event,
         }));
     }
-    let mut client = services
-        .databases
-        .hasura()
-        .await
-        .get()
-        .await
-        .map_err(|error| {
-            (
-                Status::InternalServerError,
-                format!("Cannot read the voter list scope: {error}"),
-            )
-        })?;
+    let mut client =
+        services
+            .databases
+            .hasura()
+            .await
+            .get()
+            .await
+            .map_err(|error| {
+                (
+                    Status::InternalServerError,
+                    format!("Cannot read the voter list scope: {error}"),
+                )
+            })?;
     let tx = client.transaction().await.map_err(|error| {
         (
             Status::InternalServerError,
