@@ -62,19 +62,17 @@ export function desktopSiteFor(device?: DeviceSignals): DesktopSite {
     return showsDesktopSite(device) ? DesktopSite.Found : DesktopSite.No
 }
 
-/** What the browser tells of an iPad: Safari also has `standalone`. */
-export type IPadSignals = NavigatorLike & {standalone?: boolean}
-
 /**
  * Whether this is an iPad in a browser the face check works poorly in:
- * Safari, which has `standalone` in both of its modes, or Chrome without
- * Request Desktop Site, which sends an iPad's user agent. Chrome with it on
- * sends a Mac's and has no `standalone`.
+ * Chrome without Request Desktop Site, which sends an iPad's user agent, or
+ * any other browser. Chrome with it on sends Desktop Safari's user agent with
+ * CriOS added (Chromium's docs/ios/user_agent.md).
  */
-export function needsChromeDesktopSite(device: IPadSignals = navigator): boolean {
+export function needsChromeDesktopSite(device: NavigatorLike = navigator): boolean {
     try {
         if (!isIPad(device)) return false
-        return /\biPad\b/.test(device.userAgent) || device.standalone !== undefined
+        const agent = device.userAgent
+        return /\biPad\b/.test(agent) || !/\bCriOS\//.test(agent)
     } catch {
         return false
     }
@@ -90,7 +88,7 @@ export enum IPadBrowser {
     Continued = "continued",
 }
 
-export function iPadBrowserFor(device?: IPadSignals): IPadBrowser {
+export function iPadBrowserFor(device?: NavigatorLike): IPadBrowser {
     return needsChromeDesktopSite(device) ? IPadBrowser.Found : IPadBrowser.No
 }
 

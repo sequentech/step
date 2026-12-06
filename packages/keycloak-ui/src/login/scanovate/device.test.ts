@@ -12,7 +12,6 @@ import {
     showsCenterStageTip,
     showsDesktopSite,
     type DeviceSignals,
-    type IPadSignals,
 } from "./device"
 import {CaptureStage} from "./types"
 
@@ -20,9 +19,10 @@ const IPAD_UA =
     "Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
 const MAC_UA =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
-// Chrome on an iPad, with Request desktop site on and off.
+// Chrome on an iPad, with Request desktop site on (Desktop Safari's user agent
+// with CriOS added) and off.
 const IPAD_CHROME_DESKTOP_UA =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Safari/604.1"
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131 Version/18.2 Safari/605.1.15"
 const IPAD_CHROME_UA =
     "Mozilla/5.0 (iPad; CPU OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1"
 const ANDROID_UA =
@@ -314,7 +314,8 @@ describe("needsChromeDesktopSite", () => {
     const IPHONE_UA =
         "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1"
 
-    const devices: [string, IPadSignals, boolean][] = [
+    // Every browser on an iPad is WebKit, which has `standalone` in all of them.
+    const devices: [string, DeviceSignals & {standalone?: boolean}, boolean][] = [
         [
             "an iPad in Safari, which shows itself as a Mac",
             {userAgent: MAC_UA, platform: "MacIntel", maxTouchPoints: 5, standalone: false},
@@ -327,13 +328,38 @@ describe("needsChromeDesktopSite", () => {
         ],
         [
             "an iPad in Chrome with Request Desktop Site off",
-            {userAgent: IPAD_CHROME_UA, platform: "iPad", maxTouchPoints: 5},
+            {userAgent: IPAD_CHROME_UA, platform: "iPad", maxTouchPoints: 5, standalone: false},
             true,
         ],
         [
             "an iPad in Chrome with Request Desktop Site on",
-            {userAgent: IPAD_CHROME_DESKTOP_UA, platform: "MacIntel", maxTouchPoints: 5},
+            {
+                userAgent: IPAD_CHROME_DESKTOP_UA,
+                platform: "MacIntel",
+                maxTouchPoints: 5,
+                standalone: false,
+            },
             false,
+        ],
+        [
+            "an iPad in Chrome with Request Desktop Site on, with Chrome's full version",
+            {
+                userAgent: IPAD_CHROME_DESKTOP_UA.replace("CriOS/131", "CriOS/131.0.6778.73"),
+                platform: "MacIntel",
+                maxTouchPoints: 5,
+                standalone: false,
+            },
+            false,
+        ],
+        [
+            "an iPad in another browser asking for the desktop site",
+            {
+                userAgent: IPAD_CHROME_DESKTOP_UA.replace("CriOS/131", "EdgiOS/131"),
+                platform: "MacIntel",
+                maxTouchPoints: 5,
+                standalone: false,
+            },
+            true,
         ],
         ["a Mac", {userAgent: MAC_UA, platform: "MacIntel", maxTouchPoints: 0}, false],
         [
