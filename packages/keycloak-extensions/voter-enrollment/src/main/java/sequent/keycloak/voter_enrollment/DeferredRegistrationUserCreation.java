@@ -1172,7 +1172,6 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
         });
     if (user != null) {
       context.getEvent().user(user.getId());
-      context.getEvent().detail("user_attributes", Utils.getUserAttributesString(user));
     }
     context.getEvent().detail(Utils.AUTHENTICATOR_CLASS_NAME, this.getClass().getSimpleName());
   }

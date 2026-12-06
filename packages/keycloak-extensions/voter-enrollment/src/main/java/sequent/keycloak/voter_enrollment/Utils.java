@@ -9,8 +9,6 @@
 package sequent.keycloak.voter_enrollment;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.ws.rs.core.MultivaluedHashMap;
 import jakarta.ws.rs.core.MultivaluedMap;
 import java.time.Instant;
@@ -45,7 +43,6 @@ import org.keycloak.userprofile.UserProfile;
 import org.keycloak.userprofile.UserProfileContext;
 import org.keycloak.userprofile.UserProfileProvider;
 import sequent.keycloak.authenticator.diagnostics.ScanovateDiagnostics;
-import sequent.keycloak.authenticator.messaging.ContactDetails;
 import sequent.keycloak.authenticator.messaging.MessageChannel;
 import sequent.keycloak.authenticator.messaging.MessagingAttributes;
 import sequent.keycloak.authenticator.messaging.VerifiedContacts;
@@ -64,7 +61,6 @@ public class Utils {
       "userShouldHaveUnsetAttributes";
   public static final String ERROR_USER_ATTRIBUTES_NOT_UNIQUE = "User Attributes Not Unique";
   public static final String PHONE_NUMBER_ATTRIBUTE = "sequent.read-only.mobile-number";
-  public static final String USER_PROFILE_ATTRIBUTES = "user_profile_attributes";
   public static final String AUTHENTICATOR_CLASS_NAME = "authenticator_class_name";
   public static final String SESSION_ID = "session_id";
   public static final String ERROR_GENERATING_APPROVAL = "approvalGenerationError";
@@ -411,26 +407,6 @@ public class Utils {
     return context.getSession().users().getUserById(context.getRealm(), userId);
   }
 
-  public String getUserAttributesString(UserModel user) {
-    if (user != null) {
-      Map<String, List<String>> attributes = user.getAttributes();
-      ObjectMapper mapper = new ObjectMapper();
-      ObjectNode attributesJson = mapper.createObjectNode();
-
-      for (String attributeName : attributes.keySet()) {
-        List<String> values = attributes.get(attributeName);
-        String value = values == null || values.isEmpty() ? null : values.get(0);
-        // Events reach the electoral log: never a voter's number or email address.
-        if (value != null && !ContactDetails.isContact(attributeName, value)) {
-          attributesJson.put(attributeName, value);
-        }
-      }
-
-      return attributesJson.toString();
-    }
-    return null;
-  }
-
   public Map<String, String> buildApplicantData(
       KeycloakSession session, AuthenticationSessionModel authSession)
       throws JsonProcessingException {
@@ -513,17 +489,8 @@ public class Utils {
       UserModel user,
       KeycloakSession session,
       String className) {
-    List<UPAttribute> realmsAttributes = getRealmUserProfileAttributes(session);
-    for (UPAttribute attribute : realmsAttributes) {
-      String authNoteValue = authSession.getAuthNote(attribute.getName());
-      if (ContactDetails.isContact(attribute.getName(), authNoteValue)) {
-        continue;
-      }
-      builder.detail(attribute.getName(), authNoteValue);
-    }
     if (user != null) {
       builder.user(user.getId());
-      builder.detail(USER_PROFILE_ATTRIBUTES, getUserAttributesString(user));
     } else {
       String userId = authSession.getAuthNote(USER_ID);
       builder.user(userId);
