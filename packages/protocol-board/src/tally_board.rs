@@ -444,6 +444,34 @@ mod tests {
     }
 
     #[test]
+    fn only_a_ballots_predicate_names_a_board_row() {
+        let fixture = setup(3, 2);
+        let board = tally_board(&fixture, &fixture.manager).unwrap();
+        let stored = SignedBallots::parse(
+            &board.input.to_bytes(),
+            &fixture.dkg.configuration,
+        )
+        .unwrap();
+        assert!(stored.board_row_id().is_ok());
+
+        // The same signed message standing for another predicate of the same
+        // Configuration declares no tally, so it names no board row.
+        let public_key = wbraid::messages::predicate::PublicKey {
+            configuration: ballots_of(stored.predicate()).configuration,
+            public_key: PublicKeyHash(public_key_hash().to_hash()),
+            sender: 1,
+        };
+        let forged = SignedBallots {
+            predicate: Predicate::PublicKey(public_key),
+            ..stored
+        };
+        assert_eq!(
+            forged.board_row_id().unwrap_err().to_string(),
+            "not a Ballots message"
+        );
+    }
+
+    #[test]
     fn a_ballots_message_the_configuration_does_not_accept_is_refused() {
         let fixture = setup(3, 2);
 
