@@ -9,17 +9,22 @@ mod schema;
 
 use deadpool_postgres::Transaction;
 use sequent_core::types::keycloak::{AREA_ID_ATTR_NAME, AUTHORIZED_ELECTION_IDS_NAME};
+use sequent_core::types::templates::AudienceSelection;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use uuid::Uuid;
 use windmill::postgres::election::get_election_area_links;
+use windmill::postgres::messaging::record_bulk_send_with_participation;
+use windmill::services::export::export_users::{export_users_filter, ExportBody};
+use windmill::services::participation_authorization::authorized_bulk_send;
 use windmill::services::signing::{PostReach, SigningCaller};
 use windmill::services::users::{
-    count_keycloak_enabled_voters_of_areas, count_keycloak_users,
+    bulk_send_election_areas, count_keycloak_enabled_voters_of_areas, count_keycloak_users,
     list_keycloak_enabled_users_by_area_id_and_authorized_elections, list_users,
     voter_list_election_areas, ListUsersFilter, VoterListRefusal, VoterMultiplicityColumn,
     DELEGATE_TO_ATTR_NAME,
 };
+use windmill::tasks::send_template::bulk_send_filter;
 
 const POSTS: [&str; 4] = ["BANGKOK", "HONGKONG", "CANBERRA", "MELBOURNE"];
 const REALM: &str = "event-voter-lists";
@@ -475,4 +480,232 @@ async fn a_delegator_with_an_empty_authorization_delegates_in_every_election_of_
             "{election_alias}: {census}"
         );
     }
+}
+
+/// Two voters in each Post's area, and one voter of each group that no
+/// election lists: with no area, in an area linked to no election, and
+/// authorized for another Post's election than their area's.
+async fn voters_and_outsiders(tx: &Transaction<'_>, event: &Event) -> BTreeSet<String> {
+    for (post, area) in &event.areas {
+        let area = area.to_string();
+        voter(tx, &format!("{post}-1"), &[(AREA_ID_ATTR_NAME, &area)]).await;
+        voter(tx, &format!("{post}-2"), &[(AREA_ID_ATTR_NAME, &area)]).await;
+    }
+    voter(tx, "no-area", &[]).await;
+    let unlinked = Uuid::new_v4();
+    tx.execute(
+        "INSERT INTO sequent_backend.area(id,tenant_id,election_event_id,name) VALUES($1,$2,$3,'NO ELECTION')",
+        &[&unlinked, &event.tenant, &event.event],
+    )
+    .await
+    .unwrap();
+    voter(
+        tx,
+        "area-without-election",
+        &[(AREA_ID_ATTR_NAME, &unlinked.to_string())],
+    )
+    .await;
+    voter(
+        tx,
+        "another-posts-election",
+        &[
+            (AREA_ID_ATTR_NAME, &event.areas["BANGKOK"].to_string()),
+            (AUTHORIZED_ELECTION_IDS_NAME, &alias("HONGKONG")),
+        ],
+    )
+    .await;
+    names(&["no-area", "area-without-election", "another-posts-election"])
+}
+
+impl Event {
+    fn election_ids(&self) -> Vec<String> {
+        self.elections
+            .iter()
+            .map(|(election, _, _)| election.to_string())
+            .collect()
+    }
+
+    /// The filter a bulk send by `caller` to `audience` lists its voters
+    /// with, read back from the send that harvest records.
+    async fn bulk_send(
+        &self,
+        tx: &Transaction<'_>,
+        caller: &SigningCaller,
+        audience: AudienceSelection,
+        voter_ids: Option<Vec<String>>,
+    ) -> Result<ListUsersFilter, VoterListRefusal> {
+        let links = get_election_area_links(tx, &self.tenant.to_string(), &self.event.to_string())
+            .await
+            .unwrap();
+        let election_areas = bulk_send_election_areas(caller, Some(&audience), Some(&links))?;
+        let payload = json!({
+            "audience_selection": audience,
+            "audience_voter_ids": voter_ids,
+        });
+        let send_id = record_bulk_send_with_participation(
+            tx,
+            &self.tenant,
+            Some(&self.event),
+            Some("admin"),
+            &payload,
+            election_areas.as_ref().map(|_| self.election_ids()),
+            election_areas,
+        )
+        .await
+        .unwrap();
+        let command = authorized_bulk_send(tx, &self.tenant, &send_id)
+            .await
+            .unwrap()
+            .unwrap();
+        Ok(bulk_send_filter(
+            &self.tenant.to_string(),
+            Some(&self.event.to_string()),
+            REALM,
+            command.body.audience_voter_ids.clone(),
+            command.participation.as_ref(),
+            100,
+            0,
+        ))
+    }
+
+    /// The filter of an event-level export by `caller`, scoped as harvest
+    /// scopes it.
+    async fn export(
+        &self,
+        tx: &Transaction<'_>,
+        caller: &SigningCaller,
+    ) -> Result<ListUsersFilter, VoterListRefusal> {
+        let links = get_election_area_links(tx, &self.tenant.to_string(), &self.event.to_string())
+            .await
+            .unwrap();
+        let election_areas = voter_list_election_areas(caller, None, &links)?;
+        Ok(export_users_filter(
+            &ExportBody::Users {
+                tenant_id: self.tenant.to_string(),
+                election_event_id: Some(self.event.to_string()),
+                election_id: None,
+                include_secret_attributes: false,
+            },
+            REALM,
+            Some(&self.election_ids()),
+            election_areas.as_deref(),
+            100,
+            0,
+        ))
+    }
+}
+
+#[tokio::test]
+async fn an_event_level_export_holds_the_event_level_lists_voters() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let event = event(&tx, "voter_lists_export").await;
+    let outsiders = voters_and_outsiders(&tx, &event).await;
+
+    let admin = caller(&POSTS);
+    let listed_to_admin = listed(&tx, event.scoped(&tx, &admin, None).await.unwrap()).await;
+    assert_eq!(listed_to_admin, every_voter());
+    assert_eq!(
+        listed(&tx, event.export(&tx, &admin).await.unwrap()).await,
+        listed_to_admin
+    );
+    for labels in [&POSTS[..1], &POSTS[..3]] {
+        assert_eq!(
+            event.export(&tx, &caller(labels)).await.unwrap_err(),
+            VoterListRefusal::EventLevel
+        );
+    }
+    let mut everyone = every_voter();
+    everyone.extend(outsiders);
+    assert_eq!(
+        listed(&tx, event.export(&tx, &caller(&[])).await.unwrap()).await,
+        everyone
+    );
+}
+
+#[tokio::test]
+async fn an_event_level_send_reaches_the_event_level_lists_voters() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let event = event(&tx, "voter_lists_send").await;
+    let outsiders = voters_and_outsiders(&tx, &event).await;
+
+    let admin = caller(&POSTS);
+    let listed_to_admin = listed(&tx, event.scoped(&tx, &admin, None).await.unwrap()).await;
+    for audience in [
+        AudienceSelection::ALL_USERS,
+        AudienceSelection::VOTED,
+        AudienceSelection::NOT_VOTED,
+    ] {
+        assert_eq!(
+            listed(
+                &tx,
+                event
+                    .bulk_send(&tx, &admin, audience.clone(), None)
+                    .await
+                    .unwrap()
+            )
+            .await,
+            listed_to_admin,
+            "{audience}"
+        );
+        for labels in [&POSTS[..1], &POSTS[..3]] {
+            assert_eq!(
+                event
+                    .bulk_send(&tx, &caller(labels), audience.clone(), None)
+                    .await
+                    .unwrap_err(),
+                VoterListRefusal::EventLevel,
+                "{audience}"
+            );
+        }
+    }
+
+    // Selected voters: only those that a list of the sender's elections shows.
+    let selected: Vec<String> = [
+        "BANGKOK-1",
+        "HONGKONG-1",
+        "no-area",
+        "another-posts-election",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    let inspector = event
+        .bulk_send(
+            &tx,
+            &caller(&["BANGKOK"]),
+            AudienceSelection::SELECTED,
+            Some(selected.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed(&tx, inspector).await, names(&["BANGKOK-1"]));
+    let full = event
+        .bulk_send(
+            &tx,
+            &admin,
+            AudienceSelection::SELECTED,
+            Some(selected.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed(&tx, full).await, names(&["BANGKOK-1", "HONGKONG-1"]));
+
+    // An admin with no labels sends as before: to every voter of the event.
+    let mut everyone = every_voter();
+    everyone.extend(outsiders);
+    assert_eq!(
+        listed(
+            &tx,
+            event
+                .bulk_send(&tx, &caller(&[]), AudienceSelection::ALL_USERS, None)
+                .await
+                .unwrap()
+        )
+        .await,
+        everyone
+    );
 }
