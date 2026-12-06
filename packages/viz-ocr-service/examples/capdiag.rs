@@ -3,8 +3,56 @@
 //! Anonymised run over a captures folder (`<dir>/<id>/input.jpg`, read in place): prints
 //! only the capture id, size, tier, middle-name presence, reason tokens and ms. Never
 //! prints names, numbers, dates or images. `cargo run --release --example capdiag -- <dir>`
+//! `CAPDIAG_ROTATE=90|180|270` turns each capture clockwise (in memory) before the run, to
+//! check that the orientation search gives the same answer as on the capture as taken.
 
+use image::ImageDecoder;
 use viz_ocr::api::ReadRequest;
+
+/// Turns accepted by `CAPDIAG_ROTATE` (degrees clockwise).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    None,
+    Cw90,
+    Half,
+    Cw270,
+}
+
+impl std::str::FromStr for Turn {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> anyhow::Result<Self> {
+        match s {
+            "" | "0" => Ok(Self::None),
+            "90" => Ok(Self::Cw90),
+            "180" => Ok(Self::Half),
+            "270" => Ok(Self::Cw270),
+            _ => anyhow::bail!("CAPDIAG_ROTATE must be 0, 90, 180 or 270"),
+        }
+    }
+}
+
+/// The capture turned as asked (EXIF orientation applied first), as a JPEG at quality 95.
+fn turned(bytes: Vec<u8>, turn: Turn) -> anyhow::Result<Vec<u8>> {
+    if turn == Turn::None {
+        return Ok(bytes);
+    }
+    let mut dec = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()?
+        .into_decoder()?;
+    let orientation = dec.orientation()?;
+    let mut img = image::DynamicImage::from_decoder(dec)?;
+    img.apply_orientation(orientation);
+    let img = match turn {
+        Turn::Cw90 => img.rotate90(),
+        Turn::Half => img.rotate180(),
+        Turn::Cw270 => img.rotate270(),
+        Turn::None => img,
+    };
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95)
+        .encode_image(&img.into_rgb8())?;
+    Ok(out)
+}
 
 fn main() -> anyhow::Result<()> {
     viz_ocr::pipeline::init()?;
@@ -23,6 +71,9 @@ fn main() -> anyhow::Result<()> {
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .collect();
+    let turn: Turn = std::env::var("CAPDIAG_ROTATE")
+        .unwrap_or_default()
+        .parse()?;
     let mut ids: Vec<_> = std::fs::read_dir(&dir)?
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -43,6 +94,7 @@ fn main() -> anyhow::Result<()> {
         let Ok(bytes) = std::fs::read(format!("{dir}/{id}/input.jpg")) else {
             continue;
         };
+        let bytes = turned(bytes, turn)?;
         eprintln!("diag id {id}");
         let r = viz_ocr::pipeline::run(&req, &bytes);
         let present = r.fields.get("middle_name").and_then(|f| f.present);
