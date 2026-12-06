@@ -211,6 +211,8 @@ export const LockdownBanner: React.FC<{event: Sequent_Backend_Election_Event}> =
                         <Link
                             component="button"
                             variant="body2"
+                            // The Alert's own text colour: primary blue fails contrast on warning.
+                            color="inherit"
                             disabled={cancelling}
                             onClick={cancelEnd}
                         >
