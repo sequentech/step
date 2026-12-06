@@ -367,8 +367,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                         problem !== CaptureProblem.InvalidToken &&
                         problem !== CaptureProblem.CameraDismissed
                     }
-                    // The face check once more, on the same tokens; starting
-                    // over would give new ones.
+                    // Only the face check once more here (sequentech/meta#15788).
                     canStartOver={problem !== CaptureProblem.FaceNotConfirmed}
                     onTryAgain={() => dispatch({type: "tryAgain"})}
                 />
@@ -510,8 +509,8 @@ function useCameraCount(watching: boolean, frame: RefObject<HTMLIFrameElement | 
 
 /**
  * The camera the face check's page shows, while `watching`, read every second
- * and kept once seen. Read only: Liveness Plus checks that nothing touches its
- * camera. Nothing for a page of another origin.
+ * and kept once seen. Nothing of it is asked for or changed. Nothing for a page
+ * of another origin.
  */
 function useShownCamera(
     watching: boolean,
