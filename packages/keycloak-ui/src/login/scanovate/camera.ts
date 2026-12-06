@@ -426,6 +426,47 @@ function shownTrack(video: HTMLVideoElement): MediaStreamTrack | undefined {
     return typeof stream?.getVideoTracks === "function" ? stream.getVideoTracks()[0] : undefined
 }
 
+/** The camera a page shows, for Keycloak's log: its name, size and zoom. */
+export type CameraSeen = {label: string; detail: string}
+
+// How deep into the page's components the videos are looked for.
+const SHADOW_DEPTH = 4
+
+function videosIn(root: Document | ShadowRoot, depth = 0): HTMLVideoElement[] {
+    const videos = Array.from(root.querySelectorAll("video"))
+    if (depth >= SHADOW_DEPTH) return videos
+    for (const element of root.querySelectorAll("*")) {
+        if (element.shadowRoot !== null) videos.push(...videosIn(element.shadowRoot, depth + 1))
+    }
+    return videos
+}
+
+/**
+ * The camera the page in a frame shows, read as it is: nothing of it is
+ * asked for or changed. Null when no camera shows, or for a page of another
+ * origin.
+ */
+export function shownCamera(
+    frame: Pick<HTMLIFrameElement, "contentDocument"> | null | undefined
+): CameraSeen | null {
+    try {
+        const page = frame?.contentDocument
+        if (page === null || page === undefined) return null
+        for (const video of videosIn(page)) {
+            const track = shownTrack(video)
+            if (track !== undefined) {
+                return {
+                    label: (track.label ?? "").slice(0, CAMERA_LABEL_MAX),
+                    detail: cameraDetail(track),
+                }
+            }
+        }
+        return null
+    } catch {
+        return null
+    }
+}
+
 // The mirror is put on the box the video is in, and the box's other parts
 // (the frame the document goes in) are turned back. On an iPad, Safari showed
 // the document scan's front camera unmirrored a moment after it started when

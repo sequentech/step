@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {FaceCheckPolicy} from "./capture"
 import {CaptureStage} from "./types"
 
 type NavigatorLike = Pick<Navigator, "userAgent" | "platform" | "maxTouchPoints">
@@ -8,6 +9,42 @@ type NavigatorLike = Pick<Navigator, "userAgent" | "platform" | "maxTouchPoints"
 // iPadOS Safari sends a desktop Mac user agent; a Mac has no touch points.
 export function isIPad(nav: NavigatorLike = navigator): boolean {
     return /\biPad\b/.test(nav.userAgent) || (nav.platform === "MacIntel" && nav.maxTouchPoints > 1)
+}
+
+/** How the face check runs here: guided on an iPad, as before everywhere else. */
+export function faceCheckFor(nav: NavigatorLike = navigator): FaceCheckPolicy {
+    return isIPad(nav) ? FaceCheckPolicy.Guided : FaceCheckPolicy.Direct
+}
+
+function systemOf(nav: NavigatorLike): string {
+    const agent = nav.userAgent
+    if (isIPad(nav)) return "ipad"
+    if (/\b(iPhone|iPod)\b/.test(agent)) return "iphone"
+    if (/\bAndroid\b/.test(agent)) return "android"
+    if (/\bCrOS\b/.test(agent)) return "chromeos"
+    if (/\bWindows\b/.test(agent)) return "windows"
+    if (/Macintosh|Mac OS X/.test(agent)) return "mac"
+    if (/Linux|X11/.test(agent)) return "linux"
+    return "other"
+}
+
+function browserOf(agent: string): string {
+    if (/SamsungBrowser\//.test(agent)) return "samsung"
+    if (/\bEdg(?:e|A|iOS)?\//.test(agent)) return "edge"
+    if (/Firefox\/|FxiOS\//.test(agent)) return "firefox"
+    if (/OPR\/|OPiOS\//.test(agent)) return "opera"
+    if (/; wv\)/.test(agent)) return "webview"
+    if (/Chrome\/|CriOS\//.test(agent)) return "chrome"
+    if (/Safari\//.test(agent)) return "safari"
+    return "other"
+}
+
+/**
+ * The kind of device and browser, such as "ipad-safari" or "android-samsung",
+ * for Keycloak's log: a few known words, never the user agent itself.
+ */
+export function userAgentClass(nav: NavigatorLike = navigator): string {
+    return `${systemOf(nav)}-${browserOf(nav.userAgent)}`
 }
 
 /** What the browser tells of the device. */
@@ -92,6 +129,38 @@ export enum IPadBrowser {
 
 export function iPadBrowserFor(device?: IPadSignals): IPadBrowser {
     return needsChromeDesktopSite(device) ? IPadBrowser.Found : IPadBrowser.No
+}
+
+/** How the screen is turned, as the browser tells it. */
+export type Orientation = OrientationType | "portrait" | "landscape" | "unknown"
+
+const SCREEN_ORIENTATIONS: readonly string[] = [
+    "portrait-primary",
+    "portrait-secondary",
+    "landscape-primary",
+    "landscape-secondary",
+]
+
+type OrientationView = {
+    screen?: {orientation?: {type?: unknown}}
+    matchMedia?: (query: string) => {matches: boolean}
+}
+
+/**
+ * How the screen is turned: the screen's own word where the browser has one,
+ * else the window's shape, else unknown.
+ */
+export function orientationOf(view: OrientationView = window): Orientation {
+    try {
+        const type = view.screen?.orientation?.type
+        if (typeof type === "string" && SCREEN_ORIENTATIONS.includes(type)) {
+            return type as OrientationType
+        }
+        if (view.matchMedia === undefined) return "unknown"
+        return view.matchMedia("(orientation: portrait)").matches ? "portrait" : "landscape"
+    } catch {
+        return "unknown"
+    }
 }
 
 /**

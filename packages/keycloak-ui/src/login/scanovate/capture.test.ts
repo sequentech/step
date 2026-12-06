@@ -5,9 +5,12 @@ import {
     acceptsMessage,
     askFaceVerdict,
     captureReducer,
+    FACE_RETRIES,
+    FaceCheckPolicy,
     initialCaptureState,
     parseScanovateMessage,
     problemFor,
+    shownProblem,
     type CaptureState,
     type VerdictFetch,
 } from "./capture"
@@ -81,10 +84,15 @@ describe("problemFor", () => {
             ScanovateErrorCode.CameraPermissionBlocked,
             ScanovateErrorCode.CameraNotFound,
             ScanovateErrorCode.CouldNotOpenCamera,
-            ScanovateErrorCode.CameraPermissionDismissed,
         ]) {
             expect(problemFor(code)).toBe(CaptureProblem.Camera)
         }
+    })
+
+    it("tells a dismissed camera permission apart", () => {
+        expect(problemFor(ScanovateErrorCode.CameraPermissionDismissed)).toBe(
+            CaptureProblem.CameraDismissed
+        )
     })
 
     it("maps expired sessions, invalid tokens and closing", () => {
@@ -109,6 +117,8 @@ describe("captureReducer", () => {
             problem: null,
             attempt: 0,
             holding: false,
+            faceCheck: FaceCheckPolicy.Direct,
+            faceRetries: 0,
         })
     })
 
@@ -126,10 +136,9 @@ describe("captureReducer", () => {
             code: ScanovateErrorCode.CameraNotFound,
         })
         expect(failed).toEqual({
+            ...start,
             stage: CaptureStage.Document,
             problem: CaptureProblem.Camera,
-            attempt: 0,
-            holding: false,
         })
     })
 
@@ -148,10 +157,9 @@ describe("captureReducer", () => {
             code: ScanovateErrorCode.UserPressedClose,
         })
         expect(captureReducer(failed, {type: "tryAgain"})).toEqual({
+            ...start,
             stage: CaptureStage.Face,
-            problem: null,
             attempt: 1,
-            holding: false,
         })
     })
 
@@ -241,6 +249,80 @@ describe("fail fast after a failed face check", () => {
         expect(captureReducer(holding, {type: "faceFailed"})).toBe(holding)
         const problem: CaptureState = {...face, problem: CaptureProblem.Generic}
         expect(captureReducer(problem, {type: "faceFailed"})).toBe(problem)
+    })
+})
+
+describe("face check on an iPad", () => {
+    const guided = initialCaptureState(true, FaceCheckPolicy.Guided)
+    const face: CaptureState = {...guided, stage: CaptureStage.Face}
+
+    it("goes straight from the document to the face check, as elsewhere", () => {
+        expect(captureReducer(guided, {type: "done"})).toEqual(face)
+    })
+
+    it("offers the face check once more after a failed one", () => {
+        expect(FACE_RETRIES).toBe(1)
+        const failed = captureReducer(face, {type: "faceFailed"})
+        expect(failed).toEqual({...face, problem: CaptureProblem.FaceNotConfirmed})
+        expect(captureReducer(failed, {type: "tryAgain"})).toEqual({
+            ...face,
+            attempt: 1,
+            faceRetries: 1,
+        })
+    })
+
+    it("sends the second failed face check to Keycloak's verdict, which counts it", () => {
+        const failed = captureReducer(face, {type: "faceFailed"})
+        const again = captureReducer(failed, {type: "tryAgain"})
+        const second = captureReducer(again, {type: "faceFailed"})
+        expect(second).toEqual({...again, stage: CaptureStage.Checking})
+    })
+
+    it("keeps the count through other problems on the way", () => {
+        const again: CaptureState = {...face, attempt: 1, faceRetries: 1}
+        const closed = captureReducer(again, {
+            type: "error",
+            code: ScanovateErrorCode.UserPressedClose,
+        })
+        const reopened = captureReducer(closed, {type: "tryAgain"})
+        expect(reopened.faceRetries).toBe(1)
+        expect(captureReducer(reopened, {type: "faceFailed"}).stage).toBe(CaptureStage.Checking)
+    })
+})
+
+describe("face check on other devices", () => {
+    const direct = initialCaptureState(true)
+
+    it("goes straight from the document to the face check", () => {
+        expect(captureReducer(direct, {type: "done"}).stage).toBe(CaptureStage.Face)
+    })
+
+    it("never offers another face check after a failed one", () => {
+        const face: CaptureState = {...direct, stage: CaptureStage.Face}
+        const failed = captureReducer(face, {type: "faceFailed"})
+        expect(failed).toEqual({...face, stage: CaptureStage.Checking})
+    })
+})
+
+describe("shownProblem", () => {
+    it("shows a dismissed camera permission as its own card on an iPad", () => {
+        expect(shownProblem(CaptureProblem.CameraDismissed, FaceCheckPolicy.Guided)).toBe(
+            CaptureProblem.CameraDismissed
+        )
+    })
+
+    it("shows it as the camera card elsewhere, as before", () => {
+        expect(shownProblem(CaptureProblem.CameraDismissed, FaceCheckPolicy.Direct)).toBe(
+            CaptureProblem.Camera
+        )
+    })
+
+    it("leaves every other problem as it is", () => {
+        for (const problem of Object.values(CaptureProblem)) {
+            if (problem === CaptureProblem.CameraDismissed) continue
+            expect(shownProblem(problem, FaceCheckPolicy.Direct)).toBe(problem)
+            expect(shownProblem(problem, FaceCheckPolicy.Guided)).toBe(problem)
+        }
     })
 })
 
