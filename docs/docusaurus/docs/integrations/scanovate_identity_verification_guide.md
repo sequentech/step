@@ -418,6 +418,12 @@ Keycloak environment:
 
 Any error, timeout or unexpected answer counts as tier C.
 
+viz-ocr environment:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `VIZ_OCR_UPSIDE_DOWN` | `search_again` | A passport photographed upside down. `search_again` turns the photo and finds the machine readable zone again, so it reads as well as the photo taken upright. `keep_band` keeps the zone found upside down: about half a second quicker on such photos, with weaker reads. Any other value stops the service at start. |
+
 ### Messages
 
 The following message keys are provided in English and Tagalog:
