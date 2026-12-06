@@ -1136,7 +1136,15 @@ Keycloak accepts the liveness check only if the result is `completed` and
 `liveness_check_passed`, `presentation_attack_check_passed` and
 `injection_attack_check_passed` are all `true`, with the frame (or, without
 it, the cropped face), which is what Face Match compares. Otherwise the attempt
-fails with `scanovateLivenessError`.
+fails with `scanovateLivenessError`. An election event can make the injection
+attack check advisory instead (see [Injection attacks](#injection-attacks)).
+
+Keycloak logs each result with its verdict, the injection check's verdict
+(`true`, `false`, `missing` when it didn't run, or `invalid`), the numbers
+under the result's injection fields, and the injection check policy, e.g.
+`record: liveness session of case ... ended with completed, passed=true,
+injection=false, injection scores=[injection_attack_probability=0.0000],
+injection policy=ADVISORY`.
 
 If either result doesn't arrive within `liveness-result-wait-seconds` (15) of
 the capture, the voter gets a retryable `scanovateInternalError`.
@@ -1185,7 +1193,27 @@ real camera, and not from a virtual camera, an emulator or a tampered browser.
 It needs the frames encrypted by Scanovate's own capture client, which is part
 of its Liveness Plus page: that is why we embed the page instead of sending
 frames from ours. Liveness Plus runs in `full` mode, with the IAD server, and
-Keycloak requires `injection_attack_check_passed` to be `true`.
+by default Keycloak requires `injection_attack_check_passed` to be `true`.
+
+Each election event chooses how the injection check counts with the realm
+attribute `scanovate-injection-check-policy`, set in the election Excel with a
+row of the Parameters sheet:
+
+| type | key | value |
+| --- | --- | --- |
+| `event` | `keycloak_event_realm.attributes.scanovate-injection-check-policy` | `ADVISORY` |
+
+| Value | Effect |
+| --- | --- |
+| `REQUIRED` (default) | The injection check must pass, as described above. |
+| `ADVISORY` | An injection check that failed or didn't run doesn't fail the attempt on its own. The session must still be `completed`, pass the presentation attack check (PAD and the deepfake pipeline) and have the frame, and the face must still match the document and the holding photo. When the injection check did pass, `liveness_check_passed` must be `true` too. |
+
+The value is read in any case. A missing or empty value is `REQUIRED`, and so
+is an unknown one, with a warning in Keycloak's log. Keycloak reads the policy
+when it opens the voter's Liveness Plus page, so a change applies to the
+captures started after it. An attempt whose injection check didn't pass
+records the check's verdict, score and policy in its event (see
+[Scanovate diagnostics](../07-developers/06-keycloak/scanovate_diagnostics.md)).
 
 On top of IAD:
 
