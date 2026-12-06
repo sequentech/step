@@ -84,8 +84,18 @@ pub async fn event(pool: &Pool) -> Event {
 
 /// An election event of `tenant_id`, which is created unless it exists.
 pub async fn event_of(pool: &Pool, tenant_id: &str) -> Event {
+    event_with_id(pool, tenant_id, &Uuid::new_v4().to_string()).await
+}
+
+/// The election event `election_event_id` of `tenant_id`, for a test whose
+/// Keycloak peer must know the event's realm before the event exists.
+pub async fn event_with_id(
+    pool: &Pool,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Event {
     let tenant_id = uuid(tenant_id);
-    let election_event_id = Uuid::new_v4();
+    let election_event_id = uuid(election_event_id);
     execute(
         pool,
         "INSERT INTO sequent_backend.tenant (id, slug) VALUES ($1, $2)
