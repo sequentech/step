@@ -704,6 +704,8 @@ services:
     build:
       context: ../packages/viz-ocr-service
     restart: unless-stopped
+    environment:
+      VIZ_OCR_UPSIDE_DOWN: ${VIZ_OCR_UPSIDE_DOWN:-search_again}
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m

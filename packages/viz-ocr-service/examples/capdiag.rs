@@ -1,12 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Anonymised run over a captures folder (`<dir>/<id>/input.jpg`, read in place): prints
-//! only the capture id, size, tier, middle-name presence, reason tokens and ms. Never
-//! prints names, numbers, dates or images. `cargo run --release --example capdiag -- <dir>`
+//! only the capture id, size, tier, middle-name presence, reason tokens, ms and a digest
+//! of the answer. Never prints names, numbers, dates or images.
+//! `cargo run --release --example capdiag -- <dir>`
 //! `CAPDIAG_ROTATE=90|180|270` turns each capture clockwise (in memory) before the run, to
 //! check that the orientation search gives the same answer as on the capture as taken.
+//! `CAPDIAG_ENCODE=stored|jpeg95|png` says how each capture reaches the run, see [`Encode`].
+//! `CAPDIAG_TIME=service|untimed` keeps the service's budgets and deadline, or lifts them,
+//! see [`Time`].
 
-use image::ImageDecoder;
+use image::{ImageDecoder, ImageEncoder};
 use viz_ocr::api::ReadRequest;
 
 /// Turns accepted by `CAPDIAG_ROTATE` (degrees clockwise).
@@ -31,9 +35,69 @@ impl std::str::FromStr for Turn {
     }
 }
 
-/// The capture turned as asked (EXIF orientation applied first), as a JPEG at quality 95.
-fn turned(bytes: Vec<u8>, turn: Turn) -> anyhow::Result<Vec<u8>> {
-    if turn == Turn::None {
+/// How each capture reaches the run (`CAPDIAG_ENCODE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Encode {
+    /// As stored; a turned capture is written as a JPEG at quality 95.
+    Stored,
+    /// Every capture, turned or not, written as a JPEG at quality 95: the capture as taken
+    /// with the same encoding loss as a turned one.
+    Jpeg95,
+    /// Every capture written as a PNG, so a turn loses nothing.
+    Png,
+}
+
+impl std::str::FromStr for Encode {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> anyhow::Result<Self> {
+        match s {
+            "" | "stored" => Ok(Self::Stored),
+            "jpeg95" => Ok(Self::Jpeg95),
+            "png" => Ok(Self::Png),
+            _ => anyhow::bail!("CAPDIAG_ENCODE must be stored, jpeg95 or png"),
+        }
+    }
+}
+
+/// Time limits of each read (`CAPDIAG_TIME`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Time {
+    /// The service's stage budgets and deadline.
+    Service,
+    /// No budget or deadline cuts a read short: equal pixels give equal answers, whatever
+    /// the load on the host.
+    Untimed,
+}
+
+impl std::str::FromStr for Time {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> anyhow::Result<Self> {
+        match s {
+            "" | "service" => Ok(Self::Service),
+            "untimed" => Ok(Self::Untimed),
+            _ => anyhow::bail!("CAPDIAG_TIME must be service or untimed"),
+        }
+    }
+}
+
+impl Time {
+    fn config(self) -> viz_ocr::pipeline::Config {
+        let cfg = viz_ocr::pipeline::Config::default();
+        match self {
+            Self::Service => cfg,
+            Self::Untimed => viz_ocr::pipeline::Config {
+                deadline_ms: 600_000,
+                mrz_read_budget_ms: 600_000,
+                mrz_locate_budget_ms: 600_000,
+                ..cfg
+            },
+        }
+    }
+}
+
+/// The capture turned as asked (EXIF orientation applied first) and encoded as asked.
+fn turned(bytes: Vec<u8>, turn: Turn, encode: Encode) -> anyhow::Result<Vec<u8>> {
+    if turn == Turn::None && encode == Encode::Stored {
         return Ok(bytes);
     }
     let mut dec = image::ImageReader::new(std::io::Cursor::new(&bytes))
@@ -48,9 +112,24 @@ fn turned(bytes: Vec<u8>, turn: Turn) -> anyhow::Result<Vec<u8>> {
         Turn::Cw270 => img.rotate270(),
         Turn::None => img,
     };
+    let img = img.into_rgb8();
     let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95)
-        .encode_image(&img.into_rgb8())?;
+    match encode {
+        Encode::Png => image::codecs::png::PngEncoder::new_with_quality(
+            &mut out,
+            image::codecs::png::CompressionType::Fast,
+            image::codecs::png::FilterType::Adaptive,
+        )
+        .write_image(
+            &img,
+            img.width(),
+            img.height(),
+            image::ExtendedColorType::Rgb8,
+        )?,
+        Encode::Stored | Encode::Jpeg95 => {
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95).encode_image(&img)?
+        }
+    }
     Ok(out)
 }
 
@@ -90,6 +169,13 @@ fn main() -> anyhow::Result<()> {
     let turn: Turn = std::env::var("CAPDIAG_ROTATE")
         .unwrap_or_default()
         .parse()?;
+    let encode: Encode = std::env::var("CAPDIAG_ENCODE")
+        .unwrap_or_default()
+        .parse()?;
+    let cfg = std::env::var("CAPDIAG_TIME")
+        .unwrap_or_default()
+        .parse::<Time>()?
+        .config();
     let mut ids: Vec<_> = std::fs::read_dir(&dir)?
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -110,9 +196,9 @@ fn main() -> anyhow::Result<()> {
         let Ok(bytes) = std::fs::read(format!("{dir}/{id}/input.jpg")) else {
             continue;
         };
-        let bytes = turned(bytes, turn)?;
+        let bytes = turned(bytes, turn, encode)?;
         eprintln!("diag id {id}");
-        let r = viz_ocr::pipeline::run(&req, &bytes);
+        let r = viz_ocr::pipeline::run_with(cfg.clone(), &req, &bytes);
         let present = r.fields.get("middle_name").and_then(|f| f.present);
         let t = r.timings_ms.get("total").copied().unwrap_or(0);
         // Agreement with the stored Python result's middle name (boolean only; '-' when
@@ -184,6 +270,21 @@ fn main() -> anyhow::Result<()> {
             }
             _ => "-".to_string(),
         };
+        // Digest of the answer without its timings and the pipeline identity: equal digests
+        // mean equal answers, also between builds, and nothing of the answer is printed.
+        let ans = {
+            use sha2::Digest;
+            let mut v = serde_json::to_value(&r)?;
+            if let Some(o) = v.as_object_mut() {
+                o.remove("timings_ms");
+                o.remove("pipeline");
+            }
+            let d = sha2::Sha256::digest(v.to_string().as_bytes());
+            d.iter()
+                .take(6)
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
         let laps: Vec<String> = r
             .timings_ms
             .iter()
@@ -191,7 +292,7 @@ fn main() -> anyhow::Result<()> {
             .map(|(k, v)| format!("{k}={v}"))
             .collect();
         println!(
-            "{id} {}x{} tier {} present {:?} {}ms read {}ms {} laps {} py_eq {py_eq} in_py_lines {in_py_lines} py_dist {py_dist}",
+            "{id} {}x{} tier {} present {:?} {}ms read {}ms {} laps {} py_eq {py_eq} in_py_lines {in_py_lines} py_dist {py_dist} ans {ans}",
             r.image.width,
             r.image.height,
             r.tier,

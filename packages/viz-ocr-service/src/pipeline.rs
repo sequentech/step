@@ -82,6 +82,8 @@ pub struct Config {
     pub mrz_read_budget_ms: u64,
     /// MRZ locate stage budget (ms, all orientations): no new search pass starts after it.
     pub mrz_locate_budget_ms: u64,
+    /// How a frame is read when its MRZ rows read upside down (`VIZ_OCR_UPSIDE_DOWN`).
+    pub upside_down: UpsideDown,
     /// Anchor parameters.
     pub anchor: AnchorParams,
     /// Tier thresholds.
@@ -115,9 +117,74 @@ impl Default for Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(3500),
+            // A bad value stops `init`; here it falls back to the default.
+            upside_down: UpsideDown::from_env().unwrap_or_default(),
             anchor: AnchorParams::default(),
             tier: TierParams::default(),
         }
+    }
+}
+
+/// How a frame is read when its MRZ rows read upside down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpsideDown {
+    /// The frame turns 180° and the MRZ search starts again on it, so it reads as the
+    /// same photo taken upright.
+    #[default]
+    SearchAgain,
+    /// The band found upside down turns with the frame: one MRZ search less on such
+    /// frames, but the crop keeps the detector boxes found upside down.
+    KeepBand,
+}
+
+impl UpsideDown {
+    /// Environment variable that sets it.
+    pub const ENV: &'static str = "VIZ_OCR_UPSIDE_DOWN";
+    /// Every value, in the order the error message lists them.
+    pub const ALL: [Self; 2] = [Self::SearchAgain, Self::KeepBand];
+
+    /// From `VIZ_OCR_UPSIDE_DOWN`; unset or empty is the default.
+    ///
+    /// # Errors
+    /// When the value is not one of [`UpsideDown::ALL`].
+    pub fn from_env() -> Result<Self> {
+        Self::from_setting(std::env::var(Self::ENV).ok().as_deref())
+    }
+
+    /// A setting's value; `None` or blank is the default.
+    ///
+    /// # Errors
+    /// When the value is not one of [`UpsideDown::ALL`].
+    pub fn from_setting(v: Option<&str>) -> Result<Self> {
+        match v.map(str::trim) {
+            None | Some("") => Ok(Self::default()),
+            Some(s) => s.parse().map_err(|e| anyhow::anyhow!("{}: {e}", Self::ENV)),
+        }
+    }
+}
+
+impl std::fmt::Display for UpsideDown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::SearchAgain => "search_again",
+            Self::KeepBand => "keep_band",
+        })
+    }
+}
+
+impl std::str::FromStr for UpsideDown {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        let s = s.trim();
+        Self::ALL
+            .into_iter()
+            .find(|v| v.to_string().eq_ignore_ascii_case(s))
+            .ok_or_else(|| {
+                let all: Vec<String> = Self::ALL.iter().map(ToString::to_string).collect();
+                anyhow::anyhow!("unknown value {s:?}, expected one of: {}", all.join(", "))
+            })
     }
 }
 
@@ -144,11 +211,13 @@ fn env_usize(k: &str, d: usize) -> usize {
 /// Load the models into the engine pool (`VIZ_OCR_WORKERS`, default 1;
 /// `VIZ_OCR_SPARE` spare engines for the parallel page OCR, default one per worker,
 /// 0 reads sequentially; `VIZ_OCR_THREADS` intra-op threads, default 2) and hash
-/// config + models.
+/// config + models. `VIZ_OCR_UPSIDE_DOWN` is checked first: `search_again` (default) or
+/// `keep_band`, see [`UpsideDown`].
 ///
 /// # Errors
-/// When the models cannot be loaded.
+/// When `VIZ_OCR_UPSIDE_DOWN` has an unknown value, or the models cannot be loaded.
 pub fn init() -> Result<()> {
+    UpsideDown::from_env()?;
     let dir = models_dir();
     ocr::init(
         &dir,
@@ -232,8 +301,13 @@ impl PageMap {
 
 /// Run on decoded request bytes.
 pub fn run(req: &ReadRequest, bytes: &[u8]) -> ReadResponse {
+    run_with(Config::default(), req, bytes)
+}
+
+/// [`run`] with a given configuration (tests and tools).
+pub fn run_with(cfg: Config, req: &ReadRequest, bytes: &[u8]) -> ReadResponse {
     let mut ctx = Ctx {
-        cfg: Config::default(),
+        cfg,
         t0: Instant::now(),
         reasons: Vec::new(),
         timings: BTreeMap::new(),
@@ -397,11 +471,7 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     // Working copy (detection + quality).
     let t = Instant::now();
     let ws = (ctx.cfg.work_max_side as f32 / native.width().max(native.height()) as f32).min(1.0);
-    let mut work = if ws < 1.0 {
-        scale_rgb(&native, ws)
-    } else {
-        native.clone()
-    };
+    let mut work = working_copy(&native, ws);
     let blur = laplacian_var(&gray(&work));
     let glare = glare_share(&work, ctx.cfg.glare_v_min, ctx.cfg.glare_s_max);
     if blur < ctx.cfg.blur_min {
@@ -413,81 +483,52 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     }
     ctx.lap("quality", t);
 
-    // MRZ locate at 0 / 90cw / 90ccw (180 is decided from the MRZ rows below).
+    // MRZ locate at 0 / 90cw / 90ccw (180 is decided from the MRZ rows).
     let t = Instant::now();
-    let loc_until = t + std::time::Duration::from_millis(ctx.cfg.mrz_locate_budget_ms);
-    let mut found = None;
-    // Turned copies, made when a step first needs them and dropped after the last step at
-    // that rotation.
-    let mut copies = std::collections::HashMap::new();
-    let mut steps = search_steps();
-    let mut level0 = None;
-    while let Some((q, finder)) = steps.pop_front() {
-        copies.retain(|k, _| *k == q || steps.iter().any(|s| s.0 == *k));
-        let (w, n) = match q {
-            Quarter::None => (&work, &native),
-            Quarter::Cw | Quarter::Ccw => {
-                let (w, n) = copies.entry(q).or_insert_with(|| q.turn(&work, &native));
-                (&*w, &*n)
-            }
-        };
-        let (band, level) = find(ctx, eng, w, n, finder);
-        if let Some(b) = band {
-            found = Some((q, b));
-            break;
-        }
-        if finder == FINDERS[0] {
-            trace!("diag locate level {q:?} {level}");
-            match q {
-                Quarter::None => {
-                    level0 = Some(level);
-                    if level < LEVEL_LINES_MIN {
-                        quarter_turn_next(&mut steps);
-                    }
-                }
-                Quarter::Cw if level0.is_some_and(|l| level > l) => turned_first(&mut steps),
-                Quarter::Cw | Quarter::Ccw => {}
-            }
-        }
-        if ctx.late() || Instant::now() > loc_until {
-            break;
-        }
+    let until = t + std::time::Duration::from_millis(ctx.cfg.mrz_locate_budget_ms);
+    let Some(mut loc) = locate(ctx, eng, &work, &native, until) else {
+        ctx.lap("mrz_locate", t);
+        ctx.reason("mrz_not_found");
+        return Outcome::default();
+    };
+    if let Some((w, n)) = loc.quarter.take() {
+        work = w;
+        native = n;
     }
-    let Some(band) = found.map(|(q, b)| {
-        if let Some((w, n)) = copies.remove(&q) {
-            work = w;
-            native = n;
-        }
-        b
-    }) else {
-        ctx.lap("mrz_locate", t);
-        ctx.reason("mrz_not_found");
-        return Outcome::default();
-    };
-    drop(copies);
-    let band = unhalve(ctx, eng, &work, &native, band);
-    // Upright or upside down, from both MRZ rows read as taken and turned. Upside down,
-    // the image turns and the same band is used turned with it (a second detector run on
-    // the turned image can pair other lines). Upright, the MRZ read reuses the row reads.
-    let f = native.width() as f32 / work.width() as f32;
-    let Some((band, mut geo)) = settle(ctx, &native, band, f) else {
-        ctx.lap("mrz_locate", t);
-        ctx.reason("mrz_not_found");
-        return Outcome::default();
-    };
-    let (facing, rows) = facing(eng, &geo);
-    let mut rows = Some(rows);
-    if facing == Facing::UpsideDown {
+    // Upright, the MRZ read reuses the row reads. Upside down, the frame turns; then either
+    // the search starts again on it, as on a photo taken upright, or the band found upside
+    // down turns with it (also when the new search finds nothing or reads upside down too).
+    let mut searched_again = false;
+    let (geo, rows) = if loc.facing == Facing::Upright {
+        (loc.geo, Some(loc.rows))
+    } else {
+        let (ww, wh) = (work.width() as f32, work.height() as f32);
+        let f = native.width() as f32 / ww;
         native = image::imageops::rotate180(&native);
-        let turned = band.turned(work.width() as f32, work.height() as f32);
-        let Some((_, g)) = settle(ctx, &native, turned, f) else {
-            ctx.lap("mrz_locate", t);
-            ctx.reason("mrz_not_found");
-            return Outcome::default();
+        let again = match ctx.cfg.upside_down {
+            UpsideDown::SearchAgain => {
+                searched_again = true;
+                search_again(ctx, eng, &native, ws)
+            }
+            UpsideDown::KeepBand => None,
         };
-        geo = g;
-        rows = None;
-    }
+        match again {
+            Some(mut l) => {
+                if let Some((_, n)) = l.quarter.take() {
+                    native = n;
+                }
+                (l.geo, Some(l.rows))
+            }
+            None => {
+                let Some((_, g)) = settle(ctx, &native, loc.band.turned(ww, wh), f) else {
+                    ctx.lap("mrz_locate", t);
+                    ctx.reason("mrz_not_found");
+                    return Outcome::default();
+                };
+                (g, None)
+            }
+        }
+    };
     ctx.lap("mrz_locate", t);
 
     // Canonical page from the full-resolution original.
@@ -513,8 +554,7 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     // OCR (VIZ only: lines above the MRZ) are independent: the page OCR runs on a spare
     // engine in a second thread when one is free, else after the MRZ read.
     let mrz_top_px = (geo.mrz_top_mm + pad) * p;
-    let read_until = Instant::now() + std::time::Duration::from_millis(ctx.cfg.mrz_read_budget_ms);
-    let hard_until = ctx.t0 + std::time::Duration::from_millis(ctx.cfg.deadline_ms);
+    let (read_until, hard_until) = read_window(&ctx.cfg, ctx.t0, Instant::now(), searched_again);
     let (mrz_res, side) = std::thread::scope(|s| {
         let c: &Ctx = ctx;
         let page_ref = &page;
@@ -691,6 +731,148 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
         field
     };
     out
+}
+
+/// The working copy of an original (detection and quality): scaled by `ws` when below 1.
+fn working_copy(native: &RgbImage, ws: f32) -> RgbImage {
+    if ws < 1.0 {
+        scale_rgb(native, ws)
+    } else {
+        native.clone()
+    }
+}
+
+/// An MRZ band found on a frame, and which way up its rows read.
+struct Located {
+    /// The working copy and the original turned a quarter, when the band was found there.
+    quarter: Option<(RgbImage, RgbImage)>,
+    band: Band,
+    geo: MrzGeo,
+    facing: Facing,
+    /// Both rows read as taken (line 1, line 2).
+    rows: [ocr::Rec; 2],
+}
+
+/// MRZ locate on a frame: the finders at 0 / 90cw / 90ccw (no step starts after `until` or
+/// the deadline), the second look at a halved band, the one-line shift, and which way up
+/// the rows read. None: no band whose MRZ geometry can be measured.
+fn locate(
+    ctx: &Ctx,
+    eng: &mut Engine,
+    work: &RgbImage,
+    native: &RgbImage,
+    until: Instant,
+) -> Option<Located> {
+    let mut found = None;
+    // Turned copies, made when a step first needs them and dropped after the last step at
+    // that rotation.
+    let mut copies = std::collections::HashMap::new();
+    let mut steps = search_steps();
+    let mut level0 = None;
+    while let Some((q, finder)) = steps.pop_front() {
+        copies.retain(|k, _| *k == q || steps.iter().any(|s| s.0 == *k));
+        let (w, n) = match q {
+            Quarter::None => (work, native),
+            Quarter::Cw | Quarter::Ccw => {
+                let (w, n) = copies.entry(q).or_insert_with(|| q.turn(work, native));
+                (&*w, &*n)
+            }
+        };
+        let (band, level) = find(ctx, eng, w, n, finder);
+        if let Some(b) = band {
+            found = Some((q, b));
+            break;
+        }
+        if finder == FINDERS[0] {
+            trace!("diag locate level {q:?} {level}");
+            match q {
+                Quarter::None => {
+                    level0 = Some(level);
+                    if level < LEVEL_LINES_MIN {
+                        quarter_turn_next(&mut steps);
+                    }
+                }
+                Quarter::Cw if level0.is_some_and(|l| level > l) => turned_first(&mut steps),
+                Quarter::Cw | Quarter::Ccw => {}
+            }
+        }
+        if ctx.late() || Instant::now() > until {
+            break;
+        }
+    }
+    let (q, band) = found?;
+    let quarter = copies.remove(&q);
+    drop(copies);
+    let (work, native) = quarter.as_ref().map_or((work, native), |(w, n)| (w, n));
+    let band = unhalve(ctx, eng, work, native, band);
+    let f = native.width() as f32 / work.width() as f32;
+    let (band, geo) = settle(ctx, native, band, f)?;
+    let (facing, rows) = facing(eng, &geo);
+    Some(Located {
+        quarter,
+        band,
+        geo,
+        facing,
+        rows,
+    })
+}
+
+/// Time the stages after the MRZ locate take (the MRZ read budget, then rectify, anchor
+/// and re-read, with a margin). The search on a frame turned upright starts no step later
+/// than this before the deadline.
+const SEARCH_AGAIN_RESERVE_MS: u64 = 1600;
+
+/// Last moment a step of the search on the frame turned upright may start: the locate
+/// budget from `now`, kept `SEARCH_AGAIN_RESERVE_MS` clear of the deadline. None when no
+/// time is left.
+fn search_again_until(cfg: &Config, t0: Instant, now: Instant) -> Option<Instant> {
+    let by_budget = now + std::time::Duration::from_millis(cfg.mrz_locate_budget_ms);
+    let by_deadline = t0
+        + std::time::Duration::from_millis(cfg.deadline_ms.saturating_sub(SEARCH_AGAIN_RESERVE_MS));
+    let until = by_budget.min(by_deadline);
+    (until > now).then_some(until)
+}
+
+/// Time the MRZ read of a frame searched again keeps clear of the deadline: the overrun of
+/// its last variant, then the re-read and the tier. Started late, the read would otherwise
+/// run into the deadline and the frame end as a timeout.
+const SEARCH_AGAIN_READ_TAIL_MS: u64 = 400;
+
+/// The MRZ read's budget end and hard end (the limit of the line 1 rescue). Both end
+/// `SEARCH_AGAIN_READ_TAIL_MS` before the deadline on a frame searched again; any other
+/// frame gets the read budget from `now` and the deadline.
+fn read_window(
+    cfg: &Config,
+    t0: Instant,
+    now: Instant,
+    searched_again: bool,
+) -> (Instant, Instant) {
+    let until = now + std::time::Duration::from_millis(cfg.mrz_read_budget_ms);
+    let hard = t0 + std::time::Duration::from_millis(cfg.deadline_ms);
+    if !searched_again {
+        return (until, hard);
+    }
+    let cap = t0
+        + std::time::Duration::from_millis(
+            cfg.deadline_ms.saturating_sub(SEARCH_AGAIN_READ_TAIL_MS),
+        );
+    (until.min(cap), cap)
+}
+
+/// The original turned upright, searched from the start as a photo taken upright is (lap
+/// `mrz_relocate`). None when no time is left, nothing is found, or the rows read upside
+/// down here too.
+fn search_again(ctx: &mut Ctx, eng: &mut Engine, native: &RgbImage, ws: f32) -> Option<Located> {
+    let t = Instant::now();
+    let until = search_again_until(&ctx.cfg, ctx.t0, t)?;
+    // A working copy made again from the turned original, as from a photo taken upright:
+    // the old copy turned would not have the same pixels, since the downscale groups pixels
+    // from the top left corner.
+    let work = working_copy(native, ws);
+    let found = locate(ctx, eng, &work, native, until).filter(|l| l.facing == Facing::Upright);
+    trace!("diag search again found {}", found.is_some());
+    ctx.lap("mrz_relocate", t);
+    found
 }
 
 /// How the two lines of a band were found.
@@ -2121,5 +2303,103 @@ mod tests {
         let out = decode(&mut ctx, &jpg).expect("decoded");
         assert_eq!((out.width(), out.height()), (4096, 2731));
         assert!(ctx.reasons.is_empty(), "{:?}", ctx.reasons);
+    }
+
+    #[test]
+    fn upside_down_setting_reads_every_value_and_defaults_to_search_again() {
+        assert_eq!(UpsideDown::default(), UpsideDown::SearchAgain);
+        for v in UpsideDown::ALL {
+            assert_eq!(v.to_string().parse::<UpsideDown>().expect("parse"), v);
+            assert_eq!(
+                UpsideDown::from_setting(Some(&v.to_string())).expect("set"),
+                v
+            );
+        }
+        assert_eq!(UpsideDown::SearchAgain.to_string(), "search_again");
+        assert_eq!(UpsideDown::KeepBand.to_string(), "keep_band");
+        for unset in [None, Some(""), Some("  ")] {
+            assert_eq!(
+                UpsideDown::from_setting(unset).expect("default"),
+                UpsideDown::SearchAgain
+            );
+        }
+        assert_eq!(
+            UpsideDown::from_setting(Some(" KEEP_BAND\n")).expect("case and spaces"),
+            UpsideDown::KeepBand
+        );
+        let cfg = Config {
+            upside_down: UpsideDown::KeepBand,
+            ..Config::default()
+        };
+        let json = serde_json::to_value(&cfg).expect("json");
+        assert_eq!(json["upside_down"], "keep_band");
+    }
+
+    #[test]
+    fn upside_down_setting_names_the_variable_and_the_values_on_a_bad_value() {
+        for bad in ["upright", "auto", "searchagain", "true", "1", "keep band"] {
+            let e = UpsideDown::from_setting(Some(bad))
+                .expect_err(bad)
+                .to_string();
+            assert!(e.contains(UpsideDown::ENV), "{e}");
+            assert!(e.contains(&format!("{bad:?}")), "{e}");
+            assert!(e.contains("search_again, keep_band"), "{e}");
+            assert!(bad.parse::<UpsideDown>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn search_again_keeps_the_time_the_read_needs() {
+        let cfg = Config {
+            deadline_ms: 3500,
+            mrz_locate_budget_ms: 1500,
+            ..Config::default()
+        };
+        let t0 = Instant::now();
+        let ms = std::time::Duration::from_millis;
+        // Early: the whole locate budget.
+        assert_eq!(
+            search_again_until(&cfg, t0, t0 + ms(300)),
+            Some(t0 + ms(1800))
+        );
+        // Later: cut where the read still fits before the deadline.
+        let stop = t0 + ms(3500 - SEARCH_AGAIN_RESERVE_MS);
+        assert_eq!(search_again_until(&cfg, t0, t0 + ms(1000)), Some(stop));
+        // No time left: no second search.
+        assert_eq!(search_again_until(&cfg, t0, stop), None);
+        assert_eq!(search_again_until(&cfg, t0, t0 + ms(3000)), None);
+        let short = Config {
+            deadline_ms: 1000,
+            ..cfg
+        };
+        assert_eq!(search_again_until(&short, t0, t0), None);
+    }
+
+    #[test]
+    fn a_read_after_a_search_again_ends_before_the_deadline() {
+        let cfg = Config {
+            deadline_ms: 3500,
+            mrz_read_budget_ms: 1100,
+            ..Config::default()
+        };
+        let t0 = Instant::now();
+        let ms = std::time::Duration::from_millis;
+        // Any other frame keeps the read budget from now and the deadline, even late.
+        assert_eq!(
+            read_window(&cfg, t0, t0 + ms(1000), false),
+            (t0 + ms(2100), t0 + ms(3500))
+        );
+        assert_eq!(
+            read_window(&cfg, t0, t0 + ms(2600), false),
+            (t0 + ms(3700), t0 + ms(3500))
+        );
+        // Searched again: the hard end moves in; the budget too once it would pass it.
+        let cap = t0 + ms(3500 - SEARCH_AGAIN_READ_TAIL_MS);
+        assert_eq!(
+            read_window(&cfg, t0, t0 + ms(1000), true),
+            (t0 + ms(2100), cap)
+        );
+        assert_eq!(read_window(&cfg, t0, t0 + ms(2600), true), (cap, cap));
+        assert_eq!(read_window(&cfg, t0, t0 + ms(3400), true), (cap, cap));
     }
 }
