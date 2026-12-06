@@ -32,6 +32,15 @@ export const scanovateEnglish = {
     scanovateIPadTip:
         "If the camera keeps zooming or moving, turn off Center Stage in Control Center.",
     scanovateIPadTipClose: "Close tip",
+    scanovateDesktopSiteTitle: "Turn off Desktop site",
+    scanovateDesktopSiteText:
+        "This tablet is opening the desktop version of websites, and the face check can’t start that way.",
+    scanovateDesktopSiteMenu: "In Chrome, tap ⋮ at the top right and untick Desktop site.",
+    scanovateDesktopSiteSettings:
+        "Or go to Chrome’s Settings > Site settings > Desktop site and turn it off.",
+    scanovateDesktopSitePortrait: "Hold the tablet upright.",
+    scanovateDesktopSiteCheck: "Check again",
+    scanovateDesktopSiteContinue: "Continue anyway",
     scanovateIPadOtherDevice: "Continue on another device",
     scanovateIPadLead: "Scan this code with your phone to start your enrollment there.",
     scanovateIPadQrLabel: "Code to start your enrollment on your phone",
@@ -155,6 +164,16 @@ export const scanovateSpanish: Record<keyof typeof scanovateEnglish, string> = {
     scanovateIPadTip:
         "Si la cámara no deja de acercarse o moverse, desactive Encuadre centrado en el Centro de control.",
     scanovateIPadTipClose: "Cerrar consejo",
+    scanovateDesktopSiteTitle: "Desactive «Sitio de escritorio»",
+    scanovateDesktopSiteText:
+        "Esta tableta abre la versión de escritorio de los sitios web, y así no puede empezar la comprobación de su cara.",
+    scanovateDesktopSiteMenu:
+        "En Chrome, toque ⋮ arriba a la derecha y desmarque «Sitio de escritorio».",
+    scanovateDesktopSiteSettings:
+        "O vaya a Configuración de Chrome > Configuración de sitios > Sitio de escritorio y desactívelo.",
+    scanovateDesktopSitePortrait: "Sostenga la tableta en vertical.",
+    scanovateDesktopSiteCheck: "Comprobar de nuevo",
+    scanovateDesktopSiteContinue: "Continuar de todos modos",
     scanovateIPadOtherDevice: "Continuar en otro dispositivo",
     scanovateIPadLead: "Escanee este código con su teléfono para empezar allí su inscripción.",
     scanovateIPadQrLabel: "Código para empezar su inscripción en su teléfono",

@@ -49,12 +49,19 @@ import {
     CAMERA_REQUESTED_PARAM,
     CAMERA_ZOOM_PARAM,
     CaptureAction,
+    DEVICE_DESKTOP_SITE_PARAM,
 } from "../scanovate/form"
 import type {ScanovatePageProps} from "../scanovate/pageProps"
 import {HoldingCamera} from "../scanovate/HoldingCamera"
 import {keepLaidOut} from "../scanovate/layout"
 import {AttemptsLeft, CameraSwitch} from "../scanovate/parts"
-import {enrollmentStartUrl, isIPad, showsCenterStageTip} from "../scanovate/device"
+import {
+    DesktopSite,
+    desktopSiteFor,
+    enrollmentStartUrl,
+    isIPad,
+    showsCenterStageTip,
+} from "../scanovate/device"
 import {IPadHint} from "../scanovate/IPadHint"
 import {EnrollmentStep, documentName, enrollmentFrame, textFor, type Text} from "../scanovate/text"
 import {CaptureProblem, CaptureStage, ScanovateMessageKind} from "../scanovate/types"
@@ -136,6 +143,9 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
     // device alone, that the voter can close (sequentech/meta#15697).
     const onIPad = useMemo(() => isIPad(), [])
     const [tipDismissed, setTipDismissed] = useState(false)
+    // A tablet showing the desktop site can't start the face check: the voter
+    // is asked to turn it off before any camera opens.
+    const [desktopSite, setDesktopSite] = useState(() => desktopSiteFor())
 
     // Keycloak has the results from Scanovate already: the form only moves the flow on.
     useEffect(() => {
@@ -157,6 +167,72 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
         classes,
         ...enrollmentFrame(kcContext, i18n, EnrollmentStep.VerifyIdentity),
         back: stepBack(kcContext, text("enrollmentBack")),
+    }
+
+    if (desktopSite === DesktopSite.Found) {
+        const title = text("scanovateDesktopSiteTitle")
+        const body = text("scanovateDesktopSiteText")
+        const check = text("scanovateDesktopSiteCheck")
+        const anyway = text("scanovateDesktopSiteContinue")
+        const steps: MessageKey[] = [
+            "scanovateDesktopSiteMenu",
+            "scanovateDesktopSiteSettings",
+            "scanovateDesktopSitePortrait",
+        ]
+        return (
+            <Template
+                {...card}
+                displayMessage={false}
+                symbol={<CameraOffIcon />}
+                symbolTone={SymbolTone.Warning}
+                headerNode={title.text}
+                titleLang={title.lang}
+            >
+                <p className="auth-lead" lang={body.lang}>
+                    {body.text}
+                </p>
+                <ol className="scanovate-desktop-site-steps">
+                    {steps.map((key) => {
+                        const step = text(key)
+                        return (
+                            <li key={key} lang={step.lang}>
+                                {step.text}
+                            </li>
+                        )
+                    })}
+                </ol>
+                {/* A new page, with whatever the browser now sends: checked again. */}
+                <Box
+                    component="form"
+                    method="post"
+                    action={url.loginAction}
+                    className="auth-actions"
+                >
+                    <input type="hidden" name={ACTION_PARAM} value={CaptureAction.Retry} />
+                    <input type="hidden" name={DEVICE_DESKTOP_SITE_PARAM} value={desktopSite} />
+                    <Button
+                        type="submit"
+                        variant="contained"
+                        fullWidth
+                        className="auth-submit"
+                        endIcon={<ArrowIcon />}
+                        lang={check.lang}
+                    >
+                        {check.text}
+                    </Button>
+                    {/* The check can be wrong: it never keeps a voter out. */}
+                    <Button
+                        type="button"
+                        variant="text"
+                        size="small"
+                        onClick={() => setDesktopSite(DesktopSite.Continued)}
+                        lang={anyway.lang}
+                    >
+                        {anyway.text}
+                    </Button>
+                </Box>
+            </Template>
+        )
     }
 
     if (state.stage === CaptureStage.Checking || confirming) {
@@ -198,6 +274,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                             name={CAMERA_DETAIL_PARAM}
                             value={camera?.detail ?? ""}
                         />
+                        <input type="hidden" name={DEVICE_DESKTOP_SITE_PARAM} value={desktopSite} />
                     </form>
                 )}
             </Template>

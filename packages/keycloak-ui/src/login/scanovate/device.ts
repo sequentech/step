@@ -3,11 +3,56 @@
 
 import {CaptureStage} from "./types"
 
+type NavigatorLike = Pick<Navigator, "userAgent" | "platform" | "maxTouchPoints">
+
 // iPadOS Safari sends a desktop Mac user agent; a Mac has no touch points.
-export function isIPad(
-    nav: Pick<Navigator, "userAgent" | "platform" | "maxTouchPoints"> = navigator
-): boolean {
+export function isIPad(nav: NavigatorLike = navigator): boolean {
     return /\biPad\b/.test(nav.userAgent) || (nav.platform === "MacIntel" && nav.maxTouchPoints > 1)
+}
+
+/** What the browser tells of the device. */
+export type DeviceSignals = NavigatorLike & {
+    // Chromium's user agent data; other browsers have none.
+    userAgentData?: {mobile?: boolean; platform?: string}
+}
+
+// The user agent Chrome on Android sends for "Desktop site": a Linux
+// desktop's, or behind one of its flags a Chromebook's.
+const DESKTOP_X86 = /\bX11; (?:Linux|CrOS) x86_64\b/
+// A processor Android tablets have; x86_64 desktops and Chromebooks report none.
+const ARM = /\b(?:arm|aarch64)/i
+
+/**
+ * Whether this is an Android tablet showing the desktop site, which keeps
+ * the face check from starting. Chrome then sends a desktop's user agent but
+ * still reports the tablet's ARM processor (or, behind a flag, Android) as
+ * its platform, which no desktop, laptop or Chromebook does with an x86_64
+ * user agent. iPads, which show themselves as a Mac, are never taken for one.
+ */
+export function showsDesktopSite(device: DeviceSignals = navigator): boolean {
+    try {
+        if (isIPad(device) || device.userAgentData?.mobile === true) return false
+        const agent = device.userAgent
+        if (!DESKTOP_X86.test(agent) || /\bAndroid\b/.test(agent)) return false
+        if (!(device.maxTouchPoints > 1)) return false
+        return ARM.test(device.platform) || device.userAgentData?.platform === "Android"
+    } catch {
+        return false
+    }
+}
+
+/** The desktop site check, as the capture page went through it. */
+export enum DesktopSite {
+    /** Nothing to ask: not a tablet showing the desktop site. */
+    No = "no",
+    /** A tablet showing the desktop site: the voter is asked to turn it off. */
+    Found = "found",
+    /** Found, and the voter chose to go on as it is. */
+    Continued = "continued",
+}
+
+export function desktopSiteFor(device?: DeviceSignals): DesktopSite {
+    return showsDesktopSite(device) ? DesktopSite.Found : DesktopSite.No
 }
 
 /**

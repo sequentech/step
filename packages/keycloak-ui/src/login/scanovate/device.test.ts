@@ -1,7 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 import {describe, expect, it} from "vitest"
-import {enrollmentStartUrl, isIPad, showsCenterStageTip} from "./device"
+import {
+    DesktopSite,
+    desktopSiteFor,
+    enrollmentStartUrl,
+    isIPad,
+    showsCenterStageTip,
+    showsDesktopSite,
+    type DeviceSignals,
+} from "./device"
 import {CaptureStage} from "./types"
 
 const IPAD_UA =
@@ -10,6 +18,11 @@ const MAC_UA =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
 const ANDROID_UA =
     "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+// Chrome on an Android tablet with "Desktop site" on.
+const DESKTOP_SITE_UA =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+const WINDOWS_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
 describe("isIPad", () => {
     it("knows an iPad by its user agent", () => {
@@ -114,4 +127,141 @@ describe("showsCenterStageTip", () => {
                 expect(showsCenterStageTip(stage, true, false)).toBe(false)
         }
     })
+})
+
+describe("showsDesktopSite", () => {
+    // What Chrome on Android sends with "Desktop site" behind one of its flags.
+    const CHROMEOS_UA =
+        "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    // Chrome on an Android tablet with the mobile site, as reduced.
+    const ANDROID_TABLET_UA =
+        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    const ARM_LINUX_UA = "Mozilla/5.0 (X11; Linux aarch64; rv:127.0) Gecko/20100101 Firefox/127.0"
+
+    const devices: [string, DeviceSignals, boolean][] = [
+        [
+            "an Android tablet showing the desktop site",
+            {
+                userAgent: DESKTOP_SITE_UA,
+                platform: "Linux armv81",
+                maxTouchPoints: 5,
+                userAgentData: {mobile: false, platform: "Linux"},
+            },
+            true,
+        ],
+        [
+            "the same with Chrome's Chromebook user agent",
+            {
+                userAgent: CHROMEOS_UA,
+                platform: "Linux armv81",
+                maxTouchPoints: 10,
+                userAgentData: {mobile: false, platform: "Chrome OS"},
+            },
+            true,
+        ],
+        [
+            "the same where Chrome tells Android",
+            {
+                userAgent: CHROMEOS_UA,
+                platform: "Linux x86_64",
+                maxTouchPoints: 10,
+                userAgentData: {mobile: false, platform: "Android"},
+            },
+            true,
+        ],
+        [
+            "the same in a browser without user agent data",
+            {userAgent: DESKTOP_SITE_UA, platform: "Linux aarch64", maxTouchPoints: 5},
+            true,
+        ],
+        [
+            "an Android tablet showing the mobile site",
+            {
+                userAgent: ANDROID_TABLET_UA,
+                platform: "Linux armv81",
+                maxTouchPoints: 5,
+                userAgentData: {mobile: false, platform: "Android"},
+            },
+            false,
+        ],
+        [
+            "an Android phone",
+            {
+                userAgent: ANDROID_UA,
+                platform: "Linux armv81",
+                maxTouchPoints: 5,
+                userAgentData: {mobile: true, platform: "Android"},
+            },
+            false,
+        ],
+        [
+            "a phone that says it is mobile whatever its user agent",
+            {
+                userAgent: DESKTOP_SITE_UA,
+                platform: "Linux armv81",
+                maxTouchPoints: 5,
+                userAgentData: {mobile: true, platform: "Android"},
+            },
+            false,
+        ],
+        [
+            "a Windows laptop with a touch screen",
+            {
+                userAgent: WINDOWS_UA,
+                platform: "Win32",
+                maxTouchPoints: 10,
+                userAgentData: {mobile: false, platform: "Windows"},
+            },
+            false,
+        ],
+        ["a Mac", {userAgent: MAC_UA, platform: "MacIntel", maxTouchPoints: 0}, false],
+        [
+            "an iPad, which shows itself as a Mac",
+            {userAgent: MAC_UA, platform: "MacIntel", maxTouchPoints: 5},
+            false,
+        ],
+        [
+            "a Linux desktop",
+            {
+                userAgent: DESKTOP_SITE_UA,
+                platform: "Linux x86_64",
+                maxTouchPoints: 0,
+                userAgentData: {mobile: false, platform: "Linux"},
+            },
+            false,
+        ],
+        [
+            "a Linux kiosk with only a touch screen",
+            {
+                userAgent: DESKTOP_SITE_UA,
+                platform: "Linux x86_64",
+                maxTouchPoints: 10,
+                userAgentData: {mobile: false, platform: "Linux"},
+            },
+            false,
+        ],
+        [
+            "a Chromebook tablet",
+            {
+                userAgent: CHROMEOS_UA,
+                platform: "Linux x86_64",
+                maxTouchPoints: 10,
+                userAgentData: {mobile: false, platform: "Chrome OS"},
+            },
+            false,
+        ],
+        [
+            "an ARM Linux desktop",
+            {userAgent: ARM_LINUX_UA, platform: "Linux aarch64", maxTouchPoints: 0},
+            false,
+        ],
+        ["a browser that tells nothing", {userAgent: "", platform: "", maxTouchPoints: 0}, false],
+    ]
+
+    for (const [name, device, shown] of devices) {
+        it(`${shown ? "finds" : "leaves alone"} ${name}`, () => {
+            expect(showsDesktopSite(device)).toBe(shown)
+            expect(desktopSiteFor(device)).toBe(shown ? DesktopSite.Found : DesktopSite.No)
+        })
+    }
 })
