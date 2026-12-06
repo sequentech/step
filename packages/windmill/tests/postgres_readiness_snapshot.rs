@@ -1060,20 +1060,34 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
             tx.execute("UPDATE sequent_backend.configuration_package SET manifest = $2, manifest_sha256 = $3 WHERE election_event_id = $1", &[&ids.event, &serde_json::to_value(manifest).unwrap(), &hash]).await.unwrap();
         }
         let mut verdicts = Vec::new();
-        for status in [
+        // Each history is one the lifecycle guards permit. Closing directly
+        // without starting is a terminal branch of its own, so it is isolated
+        // and rolled back to the untouched state before the Post opens.
+        for (isolated, status) in [
             // Never touched.
-            json!({}),
+            (false, json!({})),
             // Closed directly without ever starting, as Seal at close allows.
-            json!({"voting_status":"CLOSED", "voting_period_dates":{
-                "first_stopped_at":"2026-10-13T10:00:00Z", "last_stopped_at":"2026-10-13T10:00:00Z"
-            }}),
+            (
+                true,
+                json!({"voting_status":"CLOSED", "voting_period_dates":{
+                    "first_stopped_at":"2026-10-13T10:00:00Z", "last_stopped_at":"2026-10-13T10:00:00Z"
+                }}),
+            ),
             // Opened and still open.
-            json!({"voting_status":"OPEN", "voting_period_dates":{
-                "first_started_at":"2026-10-13T09:00:00Z", "last_started_at":"2026-10-13T09:00:00Z"
-            }}),
+            (
+                false,
+                json!({"voting_status":"OPEN", "voting_period_dates":{
+                    "first_started_at":"2026-10-13T09:00:00Z", "last_started_at":"2026-10-13T09:00:00Z"
+                }}),
+            ),
             // Opened and closed, its box not sealed yet.
-            closed_status.clone(),
+            (false, closed_status.clone()),
         ] {
+            if isolated {
+                tx.batch_execute("SAVEPOINT closed_unstarted_sibling")
+                    .await
+                    .unwrap();
+            }
             tx.execute(
                 "UPDATE sequent_backend.election SET status = $2 WHERE id = $1",
                 &[&sibling.election, &status],
@@ -1090,6 +1104,11 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
             .await
             .unwrap();
             verdicts.push(report);
+            if isolated {
+                tx.batch_execute("ROLLBACK TO SAVEPOINT closed_unstarted_sibling")
+                    .await
+                    .unwrap();
+            }
         }
         seal_tested_box(&tx, sibling, &tested_db, &tested_key).await;
         let sealed = verify(
