@@ -729,6 +729,10 @@ const CompactRequestActions: React.FC<{
             <Chip
                 size="small"
                 color="warning"
+                variant="outlined"
+                // White on the warning fill fails contrast; the border carries it,
+                // as the request panel's waiting status does.
+                sx={{color: "text.primary"}}
                 label={t("signing.results.awaitingChip", {
                     signatures: pending.signatures ?? 0,
                     required: pending.required ?? needs ?? "?",
