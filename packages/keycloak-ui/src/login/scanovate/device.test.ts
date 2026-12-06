@@ -155,17 +155,27 @@ describe("showsDesktopSite", () => {
             true,
         ],
         [
-            "the same with Chrome's Chromebook user agent",
+            "an ARM touch Chromebook, which sends Chrome's flagged Android user agent",
+            {
+                userAgent: CHROMEOS_UA,
+                platform: "Linux armv8l",
+                maxTouchPoints: 10,
+                userAgentData: {mobile: false, platform: "Chrome OS"},
+            },
+            false,
+        ],
+        [
+            "the same with Android's reduced platform, where Chrome doesn't tell Android",
             {
                 userAgent: CHROMEOS_UA,
                 platform: "Linux armv81",
                 maxTouchPoints: 10,
                 userAgentData: {mobile: false, platform: "Chrome OS"},
             },
-            true,
+            false,
         ],
         [
-            "the same where Chrome tells Android",
+            "an Android tablet with Chrome's Chromebook user agent, where Chrome tells Android",
             {
                 userAgent: CHROMEOS_UA,
                 platform: "Linux x86_64",
