@@ -51,10 +51,10 @@ const meta = {
     title: "Admin/Election event/Signatures/WaitingForThisPost",
     component: WaitingForThisPost,
     args: {username: "sbei-wellington-1", permissions: SBEI, post: 1},
-    beforeEach: async () => {
+    beforeEach: async ({args}) => {
         const organization = overseas()
         signingApi = fakeApi(await makePanel({}))
-        graphql = graphqlBoundary(signingHandlers(organization))
+        graphql = graphqlBoundary(signingHandlers(organization, {roles: args.permissions}))
         data = signingRecords(organization)
         return applyOverrides(organization)
     },
@@ -147,6 +147,6 @@ export const WithoutSignPermission: Story = {
         // Nothing the user can sign: no notice, and no query.
         await settle()
         expect(notices(canvasElement)).toEqual([])
-        expect(graphql.calls.filter(({name}) => name === "GetWaitingSigningRequests")).toEqual([])
+        expect(graphql.calls.filter(({name}) => name === "SigningWaitingRequests")).toEqual([])
     },
 }

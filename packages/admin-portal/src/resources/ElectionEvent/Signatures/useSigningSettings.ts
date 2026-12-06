@@ -148,9 +148,8 @@ export function useSigningRequests(
 }
 
 /**
- * The sign permissions whose requests a signer finds in Hasura: every
- * action's but a trustee's, whose requests the trustee's ceremony step reads
- * through Harvest.
+ * The sign permissions whose requests are on a signer's waiting list: every
+ * action's but a trustee's, whose requests the trustee's ceremony step reads.
  */
 export const LISTED_SIGN_PERMISSIONS: IPermissions[] = Array.from(
     new Set(
