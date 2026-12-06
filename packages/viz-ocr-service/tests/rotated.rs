@@ -8,8 +8,9 @@
 //!
 //! Upside down, a frame reads exactly as upright: the frame turns back and the MRZ search
 //! starts again (`VIZ_OCR_UPSIDE_DOWN=search_again`), so with lossless PNG frames and no
-//! time limits every answer matches the upright one. With `keep_band` the band found
-//! upside down is used and no second search runs.
+//! time limits every answer matches the upright one, also on a frame larger than the
+//! working copy. With `keep_band` the band found upside down is used and no second search
+//! runs.
 
 use viz_ocr::api::{ReadRequest, ReadResponse};
 use viz_ocr::pipeline::{Config, UpsideDown};
@@ -149,16 +150,38 @@ fn answer(r: &ReadResponse) -> serde_json::Value {
     v
 }
 
-fn upside_down_frames() -> Vec<std::path::PathBuf> {
+/// Scale of the frame made larger than the working copy (1280 px), so that the working
+/// copy is a downscale, which groups pixels from the top left corner.
+const LARGER: f32 = 1.55;
+
+fn load(p: &std::path::Path) -> image::DynamicImage {
+    image::load_from_memory(&std::fs::read(p).expect("read")).expect("decode")
+}
+
+/// The frames by name: the realframes, the fixtures, and the first fixture made larger.
+fn upside_down_frames() -> Vec<(String, image::DynamicImage)> {
     let fixtures = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let mut frames: Vec<_> = std::fs::read_dir(fixtures.join("realframes"))
+    let mut paths: Vec<_> = std::fs::read_dir(fixtures.join("realframes"))
         .expect("dir")
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "jpg"))
         .collect();
-    frames.sort();
-    frames.extend(UPSIDE_DOWN_FIXTURES.iter().map(|f| fixtures.join(f)));
+    paths.sort();
+    paths.extend(UPSIDE_DOWN_FIXTURES.iter().map(|f| fixtures.join(f)));
+    let mut frames: Vec<_> = paths
+        .iter()
+        .map(|p| (p.display().to_string(), load(p)))
+        .collect();
+    let small = load(&fixtures.join(UPSIDE_DOWN_FIXTURES[0]));
+    let (w, h) = (
+        (small.width() as f32 * LARGER).round() as u32,
+        (small.height() as f32 * LARGER).round() as u32,
+    );
+    frames.push((
+        format!("{} x{LARGER}", UPSIDE_DOWN_FIXTURES[0]),
+        small.resize_exact(w, h, image::imageops::FilterType::Triangle),
+    ));
     frames
 }
 
@@ -167,8 +190,7 @@ fn upside_down_reads_exactly_as_upright() {
     viz_ocr::pipeline::init().expect("init");
     let req = passport_request();
     let mut relocated = 0;
-    for p in upside_down_frames() {
-        let img = image::load_from_memory(&std::fs::read(&p).expect("read")).expect("decode");
+    for (name, img) in upside_down_frames() {
         let upright =
             viz_ocr::pipeline::run_with(untimed(UpsideDown::SearchAgain), &req, &png(&img));
         let turned = viz_ocr::pipeline::run_with(
@@ -177,28 +199,22 @@ fn upside_down_reads_exactly_as_upright() {
             &png(&img.rotate180()),
         );
         eprintln!(
-            "{}: upright tier {} {:?}, upside down tier {} {:?}",
-            p.display(),
-            upright.tier,
-            upright.reasons,
-            turned.tier,
-            turned.reasons
+            "{name}: upright tier {} {:?}, upside down tier {} {:?}",
+            upright.tier, upright.reasons, turned.tier, turned.reasons
         );
         assert!(
             !upright.timings_ms.contains_key(RELOCATE_LAP),
-            "{}: upright frame searched again",
-            p.display()
+            "{name}: upright frame searched again"
         );
         if upright.reasons.iter().any(|r| r == "mrz_not_found") {
             continue;
         }
         assert!(
             turned.timings_ms.contains_key(RELOCATE_LAP),
-            "{}: upside-down frame not searched again",
-            p.display()
+            "{name}: upside-down frame not searched again"
         );
         relocated += 1;
-        assert_eq!(answer(&turned), answer(&upright), "{}", p.display());
+        assert_eq!(answer(&turned), answer(&upright), "{name}");
     }
     assert!(relocated > 0, "no frame with an MRZ");
 }
@@ -207,10 +223,11 @@ fn upside_down_reads_exactly_as_upright() {
 fn keep_band_reads_upside_down_without_a_second_search() {
     viz_ocr::pipeline::init().expect("init");
     let req = passport_request();
-    let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(UPSIDE_DOWN_FIXTURES[0]);
-    let img = image::load_from_memory(&std::fs::read(&p).expect("read")).expect("decode");
+    let img = load(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(UPSIDE_DOWN_FIXTURES[0]),
+    );
     let r =
         viz_ocr::pipeline::run_with(untimed(UpsideDown::KeepBand), &req, &png(&img.rotate180()));
     eprintln!("keep_band: tier {} {:?}", r.tier, r.reasons);

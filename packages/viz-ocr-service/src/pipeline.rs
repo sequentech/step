@@ -471,11 +471,7 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     // Working copy (detection + quality).
     let t = Instant::now();
     let ws = (ctx.cfg.work_max_side as f32 / native.width().max(native.height()) as f32).min(1.0);
-    let mut work = if ws < 1.0 {
-        scale_rgb(&native, ws)
-    } else {
-        native.clone()
-    };
+    let mut work = working_copy(&native, ws);
     let blur = laplacian_var(&gray(&work));
     let glare = glare_share(&work, ctx.cfg.glare_v_min, ctx.cfg.glare_s_max);
     if blur < ctx.cfg.blur_min {
@@ -502,15 +498,21 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     // Upright, the MRZ read reuses the row reads. Upside down, the frame turns; then either
     // the search starts again on it, as on a photo taken upright, or the band found upside
     // down turns with it (also when the new search finds nothing or reads upside down too).
+    let mut searched_again = false;
     let (geo, rows) = if loc.facing == Facing::Upright {
         (loc.geo, Some(loc.rows))
     } else {
         let (ww, wh) = (work.width() as f32, work.height() as f32);
         let f = native.width() as f32 / ww;
         native = image::imageops::rotate180(&native);
-        work = image::imageops::rotate180(&work);
         let again = match ctx.cfg.upside_down {
-            UpsideDown::SearchAgain => search_again(ctx, eng, &work, &native),
+            UpsideDown::SearchAgain => {
+                searched_again = true;
+                // A working copy made again from the turned original, as from a photo taken
+                // upright: the old copy turned would not have the same pixels, since the
+                // downscale groups pixels from the top left corner.
+                search_again(ctx, eng, &working_copy(&native, ws), &native)
+            }
             UpsideDown::KeepBand => None,
         };
         match again {
@@ -555,8 +557,7 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     // OCR (VIZ only: lines above the MRZ) are independent: the page OCR runs on a spare
     // engine in a second thread when one is free, else after the MRZ read.
     let mrz_top_px = (geo.mrz_top_mm + pad) * p;
-    let read_until = Instant::now() + std::time::Duration::from_millis(ctx.cfg.mrz_read_budget_ms);
-    let hard_until = ctx.t0 + std::time::Duration::from_millis(ctx.cfg.deadline_ms);
+    let (read_until, hard_until) = read_window(&ctx.cfg, ctx.t0, Instant::now(), searched_again);
     let (mrz_res, side) = std::thread::scope(|s| {
         let c: &Ctx = ctx;
         let page_ref = &page;
@@ -735,6 +736,15 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     out
 }
 
+/// The working copy of an original (detection and quality): scaled by `ws` when below 1.
+fn working_copy(native: &RgbImage, ws: f32) -> RgbImage {
+    if ws < 1.0 {
+        scale_rgb(native, ws)
+    } else {
+        native.clone()
+    }
+}
+
 /// An MRZ band found on a frame, and which way up its rows read.
 struct Located {
     /// The working copy and the original turned a quarter, when the band was found there.
@@ -824,6 +834,32 @@ fn search_again_until(cfg: &Config, t0: Instant, now: Instant) -> Option<Instant
         + std::time::Duration::from_millis(cfg.deadline_ms.saturating_sub(SEARCH_AGAIN_RESERVE_MS));
     let until = by_budget.min(by_deadline);
     (until > now).then_some(until)
+}
+
+/// Time the MRZ read of a frame searched again keeps clear of the deadline: the overrun of
+/// its last variant, then the re-read and the tier. Started late, the read would otherwise
+/// run into the deadline and the frame end as a timeout.
+const SEARCH_AGAIN_READ_TAIL_MS: u64 = 400;
+
+/// The MRZ read's budget end and hard end (the limit of the line 1 rescue). Both end
+/// `SEARCH_AGAIN_READ_TAIL_MS` before the deadline on a frame searched again; any other
+/// frame gets the read budget from `now` and the deadline.
+fn read_window(
+    cfg: &Config,
+    t0: Instant,
+    now: Instant,
+    searched_again: bool,
+) -> (Instant, Instant) {
+    let until = now + std::time::Duration::from_millis(cfg.mrz_read_budget_ms);
+    let hard = t0 + std::time::Duration::from_millis(cfg.deadline_ms);
+    if !searched_again {
+        return (until, hard);
+    }
+    let cap = t0
+        + std::time::Duration::from_millis(
+            cfg.deadline_ms.saturating_sub(SEARCH_AGAIN_READ_TAIL_MS),
+        );
+    (until.min(cap), cap)
 }
 
 /// The frame turned upright, searched from the start as a photo taken upright is (lap
@@ -2341,5 +2377,33 @@ mod tests {
             ..cfg
         };
         assert_eq!(search_again_until(&short, t0, t0), None);
+    }
+
+    #[test]
+    fn a_read_after_a_search_again_ends_before_the_deadline() {
+        let cfg = Config {
+            deadline_ms: 3500,
+            mrz_read_budget_ms: 1100,
+            ..Config::default()
+        };
+        let t0 = Instant::now();
+        let ms = std::time::Duration::from_millis;
+        // Any other frame keeps the read budget from now and the deadline, even late.
+        assert_eq!(
+            read_window(&cfg, t0, t0 + ms(1000), false),
+            (t0 + ms(2100), t0 + ms(3500))
+        );
+        assert_eq!(
+            read_window(&cfg, t0, t0 + ms(2600), false),
+            (t0 + ms(3700), t0 + ms(3500))
+        );
+        // Searched again: the hard end moves in; the budget too once it would pass it.
+        let cap = t0 + ms(3500 - SEARCH_AGAIN_READ_TAIL_MS);
+        assert_eq!(
+            read_window(&cfg, t0, t0 + ms(1000), true),
+            (t0 + ms(2100), cap)
+        );
+        assert_eq!(read_window(&cfg, t0, t0 + ms(2600), true), (cap, cap));
+        assert_eq!(read_window(&cfg, t0, t0 + ms(3400), true), (cap, cap));
     }
 }
