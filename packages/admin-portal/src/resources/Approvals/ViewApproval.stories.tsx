@@ -84,11 +84,16 @@ type Story = StoryObj<Scenario>
 
 const SEARCH = "Not in the list? Search the registry by name or email"
 
-/** What the rules decided shows twice: in the decision row and in the enrollment's record. */
+/**
+ * What the rules decided shows in the decision row, and again in the
+ * enrollment's record (a table cell, folded away until opened).
+ */
 const expectDecided = async (canvas: ReturnType<typeof within>, decided: string) => {
-    const lines = canvas.getAllByText(decided)
-    expect(lines).toHaveLength(2)
-    for (const line of lines) await expect(line).toBeVisible()
+    const [row, record, ...more] = canvas.getAllByText(decided)
+    expect(more).toHaveLength(0)
+    expect(row.closest("td")).toBeNull()
+    await expect(row).toBeVisible()
+    expect(record.tagName).toBe("TD")
 }
 
 /** The enrollment once it has loaded. */
