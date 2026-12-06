@@ -49,6 +49,11 @@ import {
     findPublishedBallotStyle,
     updateBallotStyleAndSelection,
 } from "../services/BallotStyles"
+import {
+    EVoterSignatureCheck,
+    EVoterSignatureRequirement,
+    checkVoterSignature,
+} from "../services/voterSignature"
 
 const ActionsContainer = styled(Box)`
     display: flex;
@@ -156,6 +161,7 @@ export const HomeScreen: React.FC<IProps> = ({
     const [showError, setShowError] = useState(false)
     const [showCiphertextError, setShowCiphertextError] = useState(false)
     const [showStyleError, setShowStyleError] = useState(false)
+    const [showVoterSignatureError, setShowVoterSignatureError] = useState(false)
     const [showLegacyWarning, setShowLegacyWarning] = useState(false)
     const [styleLookupFailure, setStyleLookupFailure] =
         useState<EPublishedBallotStyleLookup | null>(null)
@@ -191,6 +197,7 @@ export const HomeScreen: React.FC<IProps> = ({
         setShowCiphertextError(false)
         setStyleLookupFailure(failure)
         setShowStyleError(false)
+        setShowVoterSignatureError(false)
         setShowLegacyWarning(false)
         setConfirmationBallot(null)
     }
@@ -267,61 +274,31 @@ export const HomeScreen: React.FC<IProps> = ({
             ? ballotService.hashMultiBallot(file as IAuditableMultiBallot)
             : ballotService.hashBallot512(file as IAuditableSingleBallot)
 
-        // sequent-core also rejects a signature without its public key, and the reverse.
-        if (
-            auditableBallot?.voter_ballot_signature != null ||
-            auditableBallot?.voter_signing_pk != null
-        ) {
-            try {
-                const signatureVerified = isMultiContest
-                    ? ballotService.verifyMultiBallotSignature(
-                          ballotHash,
-                          ballotStyle.election_id,
-                          file as IAuditableMultiBallot
-                      )
-                    : ballotService.verifyBallotSignature(
-                          ballotHash,
-                          ballotStyle.election_id,
-                          file as IAuditableSingleBallot
-                      )
-                if (signatureVerified !== true) {
-                    rejectBallot(true)
-                    return null
-                }
-            } catch (error) {
-                console.log(error)
-                rejectBallot(true)
-                return null
-            }
+        // A published ballot style that names a credential issuer requires
+        // every ballot's voter signature and credential. The Voting Portal
+        // signs no demo vote, and without authentication no style is published.
+        const voterSignatureRequirement =
+            mustMatchPublishedStyle &&
+            !ballotStyle.public_key?.is_demo &&
+            !!ballotStyle.voter_credential_issuer
+                ? EVoterSignatureRequirement.SIGNATURE_AND_CREDENTIAL
+                : EVoterSignatureRequirement.WHEN_PRESENT
+        const voterSignature = checkVoterSignature(
+            ballotService,
+            file,
+            ballotStyle,
+            ballotHash,
+            encoding,
+            voterSignatureRequirement
+        )
+        if (EVoterSignatureCheck.MISSING === voterSignature) {
+            rejectBallot(false)
+            setShowVoterSignatureError(true)
+            return null
         }
-
-        // A credential binds the signing key to a voter of the event. It must
-        // come from the issuer that the published ballot style names, never
-        // from one the file carries.
-        if (auditableBallot.voter_credential != null) {
-            const issuer = ballotStyle.voter_credential_issuer
-            const voterSigningPk = auditableBallot.voter_signing_pk
-            if (!issuer || !voterSigningPk) {
-                rejectBallot(true)
-                return null
-            }
-            try {
-                const credentialVerified = ballotService.verifyVoterCredential(
-                    auditableBallot.voter_credential,
-                    issuer,
-                    ballotStyle.tenant_id,
-                    ballotStyle.election_event_id,
-                    voterSigningPk
-                )
-                if (credentialVerified !== true) {
-                    rejectBallot(true)
-                    return null
-                }
-            } catch (error) {
-                console.log(error)
-                rejectBallot(true)
-                return null
-            }
+        if (EVoterSignatureCheck.INVALID === voterSignature) {
+            rejectBallot(true)
+            return null
         }
 
         const ballotId = auditedBallotId(
@@ -340,11 +317,18 @@ export const HomeScreen: React.FC<IProps> = ({
             ballot_id: ballotId,
             election_config: ballotStyle,
             decoded_questions: decodedBallot,
+            // Without a published ballot style to check against, the credential's
+            // issuer is the one the file names, so only the signature is shown.
+            voter_signature:
+                !mustMatchPublishedStyle && EVoterSignatureCheck.CREDENTIALED === voterSignature
+                    ? EVoterSignatureCheck.SIGNED
+                    : voterSignature,
         })
         setShowError(false)
         setShowCiphertextError(false)
         setStyleLookupFailure(null)
         setShowStyleError(false)
+        setShowVoterSignatureError(false)
         return ballotId
     }
 
@@ -463,6 +447,16 @@ export const HomeScreen: React.FC<IProps> = ({
             >
                 <AlertTitle>{t("homeScreen.verificationErrorTitle")}</AlertTitle>
                 <Typography variant="body2">{t("homeScreen.styleErrorDescription")}</Typography>
+            </Alert>
+            <Alert
+                severity="error"
+                style={{display: showVoterSignatureError ? undefined : "none"}}
+                data-testid="voter-signature-error"
+            >
+                <AlertTitle>{t("homeScreen.verificationErrorTitle")}</AlertTitle>
+                <Typography variant="body2">
+                    {t("homeScreen.voterSignatureErrorDescription")}
+                </Typography>
             </Alert>
             <Alert
                 severity="warning"

@@ -18,6 +18,7 @@ import {
 import "../services/i18n"
 import {ConfirmationScreen} from "./ConfirmationScreen"
 import {IConfirmationBallot} from "../services/BallotService"
+import {AcceptedVoterSignature, EVoterSignatureCheck} from "../services/voterSignature"
 import {TenantEventProvider} from "../providers/TenantEventContext"
 import {resetSequentCore, sequentCore} from "../__mocks__/sequentCore"
 import {ballotStyle, firstCandidateChosen, IDS} from "../__mocks__/auditableBallots"
@@ -101,6 +102,63 @@ describe("comparing ballot IDs", () => {
         expect(screen.getByText(mismatchError)).toBeVisible()
         expect(selectionsHeading()).not.toBeInTheDocument()
         expect(screen.queryByText("Alice Example", {exact: true})).not.toBeInTheDocument()
+    })
+})
+
+describe("the voter signature result", () => {
+    const result = () => screen.queryByTestId("voter-signature-result")
+    const signatureLine = "Voter signature: valid"
+    const credentialLine =
+        "Voter credential: valid, issued by the event's published credential issuer"
+
+    it("shows that the voter signature and credential are valid", () => {
+        renderConfirmation(
+            {...verified(), voter_signature: EVoterSignatureCheck.CREDENTIALED},
+            ballotId
+        )
+
+        expect(within(result()!).getByText(signatureLine)).toBeVisible()
+        expect(within(result()!).getByText(credentialLine)).toBeVisible()
+        expect(selectionsHeading()).toBeVisible()
+    })
+
+    it("describes the key and the credential without claiming who the voter is", () => {
+        renderConfirmation(
+            {...verified(), voter_signature: EVoterSignatureCheck.CREDENTIALED},
+            ballotId
+        )
+
+        expect(result()).toHaveTextContent("non-exportable browser key")
+        expect(result()).toHaveTextContent("event-scoped hash")
+        expect(result()).not.toHaveTextContent(/hardware/i)
+    })
+
+    it("shows only the signature line for a ballot signed without a credential", () => {
+        renderConfirmation({...verified(), voter_signature: EVoterSignatureCheck.SIGNED}, ballotId)
+
+        expect(within(result()!).getByText(signatureLine)).toBeVisible()
+        expect(screen.queryByText(credentialLine)).not.toBeInTheDocument()
+        expect(result()).not.toHaveTextContent("non-exportable browser key")
+    })
+
+    it.each<[string, AcceptedVoterSignature | undefined]>([
+        ["an unsigned ballot", EVoterSignatureCheck.UNSIGNED],
+        ["a ballot whose signature was not checked", undefined],
+    ])("shows no voter signature result for %s", (_case, voterSignature) => {
+        renderConfirmation({...verified(), voter_signature: voterSignature}, ballotId)
+
+        expect(selectionsHeading()).toBeVisible()
+        expect(result()).not.toBeInTheDocument()
+    })
+
+    it("withholds the result with the selections while the provided ballot ID differs", () => {
+        renderConfirmation(
+            {...verified(), voter_signature: EVoterSignatureCheck.CREDENTIALED},
+            otherBallotId
+        )
+
+        expect(screen.getByText(mismatchError)).toBeVisible()
+        expect(result()).not.toBeInTheDocument()
     })
 })
 
