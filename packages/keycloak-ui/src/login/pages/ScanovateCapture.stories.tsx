@@ -147,6 +147,24 @@ function keepSubmissions() {
     return () => document.removeEventListener("submit", keep, true)
 }
 
+// The form that moves a finished capture on: the action, and which camera the
+// document scan used, for Keycloak's log. With no camera chosen on the device
+// and none set by the realm the scan asks for the back one, and the page can't
+// see the camera it opened, so no label or detail of the device is sent.
+const CAPTURED = [
+    ["action", "capture"],
+    ["camera_requested", "back"],
+    ["camera_facing", "unknown"],
+    ["camera_label", ""],
+    ["camera_zoom", "false"],
+    ["camera_detail", ""],
+]
+
+// Starts as a device where no camera was chosen for the document scan.
+function noDocumentCameraChosen() {
+    localStorage.removeItem(CameraChoice.Document)
+}
+
 async function scanovateFrame(canvasElement: HTMLElement, url: string) {
     let frame: HTMLIFrameElement | null = null
     await waitFor(
@@ -501,7 +519,10 @@ export const FaceStepInTheSameFrame: Story = {
 
 /** Both pages finished: the page only moves the flow on, Keycloak has the results. */
 export const Checking: Story = {
-    beforeEach: keepSubmissions,
+    beforeEach: () => {
+        noDocumentCameraChosen()
+        return keepSubmissions()
+    },
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await press(canvasElement, FAKE_OCR, "Finish")
@@ -511,7 +532,7 @@ export const Checking: Story = {
         await expect(canvas.getByText("ID scan and face check finished")).toBeVisible()
         await expect(canvas.getByText("Checking your ID and your face")).toBeVisible()
         await waitFor(() => expect(submissions).toHaveLength(1))
-        await expect([...submissions[0].entries()]).toEqual([["action", "capture"]])
+        await expect([...submissions[0].entries()]).toEqual(CAPTURED)
     },
 }
 
@@ -812,7 +833,10 @@ async function autoPhoto(canvasElement: HTMLElement) {
  */
 export const HoldingStep: Story = {
     args: {kcContext: withHolding},
-    beforeEach: () => fakeCameraAndUploads(),
+    beforeEach: () => {
+        noDocumentCameraChosen()
+        return fakeCameraAndUploads()
+    },
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(await throughScanovate(canvasElement)).toBeVisible()
@@ -833,7 +857,7 @@ export const HoldingStep: Story = {
         await userEvent.click(canvas.getByRole("button", {name: "Use this photo"}))
 
         await waitFor(() => expect(submissions).toHaveLength(1))
-        await expect([...submissions[0].entries()]).toEqual([["action", "capture"]])
+        await expect([...submissions[0].entries()]).toEqual(CAPTURED)
         await expect(uploads).toHaveLength(1)
         const {init} = uploads[0]
         await expect(init.method).toBe("PUT")
