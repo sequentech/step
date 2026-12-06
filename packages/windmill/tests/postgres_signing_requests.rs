@@ -22,9 +22,13 @@ use signing::*;
 use std::sync::Arc;
 use uuid::Uuid;
 use windmill::services::signing::approve::NoDocumentSigner;
+use windmill::services::signing::eligibility::{
+    Completion, ServerHeldAvailability, SignerEligibility,
+};
 use windmill::services::signing::guard::{GuardOutcome, GuardRequest, SigningDocument};
 use windmill::services::signing::requests::{
-    cancel, export_requests, get_panel, handover, report_open_failure, ExportFilter, SignerStatus,
+    cancel, export_requests, get_panel, get_panel_for, handover, report_open_failure,
+    waiting_requests, ExportFilter, SignerStatus,
 };
 use windmill::services::signing::{InvalidReason, SigningCaller, SigningError};
 
@@ -454,6 +458,99 @@ async fn the_panel_shows_who_signed_with_which_certificate_and_who_is_next() {
             Err(SigningError::NotFound(_))
         ));
     }
+}
+
+#[tokio::test]
+async fn whoever_may_not_sign_a_certified_report_is_not_waited_on_or_counted() {
+    let w = world("madrid-pe").await;
+    w.rule(ACTION, 2, RequesterSigning::Allowed, None).await;
+    let maria = SigningCaller {
+        trustee: Some("trustee-1".into()),
+        ..w.signer("maria", ACTION)
+    };
+    let request = summary(
+        w.guard_request(&maria, &returns(&w, "er", None), at(0))
+            .await
+            .unwrap(),
+    );
+
+    let mut hasura = w.pool.get().await.unwrap();
+    let htx = hasura.transaction().await.unwrap();
+    let mut keycloak = w.pool.get().await.unwrap();
+    let ktx = keycloak.transaction().await.unwrap();
+    keycloak_directory(&ktx, &format!("tenant-{}", w.tenant), "madrid-pe").await;
+    ktx.batch_execute("INSERT INTO user_attribute VALUES ('trustee', 'trustee-1', 'maria')")
+        .await
+        .unwrap();
+    // Jose carries the Post's label but no trustee, so the signing service
+    // can't certify a key of his for the report.
+    let jose = w.signer("jose", ACTION);
+
+    let waiting = |who: &SigningCaller, server_held| {
+        let (htx, who) = (&htx, who.clone());
+        async move {
+            waiting_requests(htx, &who, w.tenant, w.event, server_held)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|waiting| (waiting.id, waiting.required, waiting.approvals.len()))
+                .collect::<Vec<_>>()
+        }
+    };
+    let available = ServerHeldAvailability::Available;
+    assert_eq!(waiting(&maria, available).await, [(request.id, 2, 0)]);
+    assert!(waiting(&jose, available).await.is_empty());
+    // Signers who hold their own certificates keep today's rule.
+    let not_configured = ServerHeldAvailability::NotConfigured;
+    assert_eq!(waiting(&jose, not_configured).await, [(request.id, 2, 0)]);
+    // Without the permission, or outside the Post, nothing waits for them.
+    let outside = caller("elsewhere", &[ACTION.sign_permission()], &["another-post"]);
+    assert!(waiting(&outside, available).await.is_empty());
+    let unpermitted = caller("ana", &[], &["madrid-pe"]);
+    assert!(waiting(&unpermitted, available).await.is_empty());
+
+    // Jose still reads the request, but not as one of its signers, and it
+    // still needs both signatures with only Maria able to give one.
+    let panel = get_panel_for(
+        &htx,
+        &ktx,
+        &NoDocumentSigner,
+        &jose,
+        w.tenant,
+        request.id,
+        available,
+    )
+    .await
+    .unwrap();
+    assert_eq!(panel.viewer_eligibility, SignerEligibility::NoTrusteeLink);
+    assert_eq!(panel.required, 2);
+    assert_eq!(
+        panel.completion,
+        Completion::CannotComplete {
+            needed: 2,
+            available: 1
+        }
+    );
+    let signers: Vec<(&str, SignerStatus)> = panel
+        .signers
+        .iter()
+        .map(|s| (s.username.as_str(), s.status))
+        .collect();
+    assert_eq!(signers, [("maria", SignerStatus::NotSigned)]);
+
+    let panel = get_panel_for(
+        &htx,
+        &ktx,
+        &NoDocumentSigner,
+        &maria,
+        w.tenant,
+        request.id,
+        available,
+    )
+    .await
+    .unwrap();
+    assert_eq!(panel.viewer_eligibility, SignerEligibility::Eligible);
+    assert_eq!(panel.signers.len(), 1);
 }
 
 async fn in_tx<T>(
