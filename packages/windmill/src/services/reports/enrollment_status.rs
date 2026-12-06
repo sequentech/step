@@ -13,7 +13,10 @@
 //! - Portal: SBEI when the officer who decided belongs to an SBEI group,
 //!   Admin for any other officer, `-` for a decision of the system.
 //! - Mode of approval: System for an automatic decision, SBEI or OFOV for an
-//!   officer's.
+//!   officer's. The list and each area count their approvals by mode
+//!   (System, OFOV, SBEI), their disapprovals by mode, and the decisions an
+//!   officer took ("Decided manually"); MANUAL VERIFICATION still counts the
+//!   applications that await one.
 //! - A Post's applications are the ones its Approvals tab lists (its
 //!   permission label); all of its areas are listed, never split.
 //! - For every Post of the event, TEST elections are left out and the
@@ -44,6 +47,7 @@ use crate::services::consolidation::eml_generator::ValidateAnnotations;
 use crate::services::election_event_status::is_test_copy;
 use crate::services::post_scope::post_key;
 use crate::services::reports::activity_log::csv_export_writer;
+use crate::types::application::ApplicationType;
 use crate::types::miru_plugin::MiruSbeiUser;
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
@@ -56,11 +60,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::str::FromStr;
 use tokio::sync::OnceCell;
 use tracing::instrument;
 
 /// The name of an area, portal, mode or reason that does not apply.
 const NONE: &str = "-";
+
+/// What an officer's role names when the officer belongs to an SBEI group.
+const SBEI_ROLE: &str = "sbei";
 
 /// The columns of the CSV, in order: the same rows as the PDF.
 pub const CSV_COLUMNS: [&str; 14] = [
@@ -110,6 +118,85 @@ impl EnrollmentStatus {
     }
 }
 
+/// Who took an application's decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecisionMode {
+    /// The automatic verification.
+    System,
+    /// An officer outside the SBEI groups, from the Admin Portal.
+    Ofov,
+    /// An officer of an SBEI group.
+    Sbei,
+}
+
+impl DecisionMode {
+    /// The mode of approval the list prints.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Ofov => "OFOV",
+            Self::Sbei => "SBEI",
+        }
+    }
+
+    /// The portal the decision was taken in.
+    pub fn portal(self) -> &'static str {
+        match self {
+            Self::System => NONE,
+            Self::Ofov => "Admin",
+            Self::Sbei => "SBEI",
+        }
+    }
+}
+
+/// The decisions of the list or of an area, by status and mode. A decision
+/// of an officer, approval or disapproval, is also decided manually.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DecisionModes {
+    pub approved_system: usize,
+    pub approved_ofov: usize,
+    pub approved_sbei: usize,
+    pub disapproved_system: usize,
+    pub disapproved_ofov: usize,
+    pub disapproved_sbei: usize,
+    pub decided_manually: usize,
+}
+
+impl DecisionModes {
+    /// Counts one application's decision: none while it awaits a manual
+    /// verification.
+    pub fn count(&mut self, status: EnrollmentStatus, mode: Option<DecisionMode>) {
+        let Some(mode) = mode else {
+            return;
+        };
+        let counter = match (status, mode) {
+            (EnrollmentStatus::ManualVerification, _) => return,
+            (EnrollmentStatus::Approved, DecisionMode::System) => &mut self.approved_system,
+            (EnrollmentStatus::Approved, DecisionMode::Ofov) => &mut self.approved_ofov,
+            (EnrollmentStatus::Approved, DecisionMode::Sbei) => &mut self.approved_sbei,
+            (EnrollmentStatus::Disapproved, DecisionMode::System) => &mut self.disapproved_system,
+            (EnrollmentStatus::Disapproved, DecisionMode::Ofov) => &mut self.disapproved_ofov,
+            (EnrollmentStatus::Disapproved, DecisionMode::Sbei) => &mut self.disapproved_sbei,
+        };
+        *counter += 1;
+        if mode != DecisionMode::System {
+            self.decided_manually += 1;
+        }
+    }
+
+    /// Adds another list's or area's counts.
+    pub fn add(&mut self, other: &DecisionModes) {
+        self.approved_system += other.approved_system;
+        self.approved_ofov += other.approved_ofov;
+        self.approved_sbei += other.approved_sbei;
+        self.disapproved_system += other.disapproved_system;
+        self.disapproved_ofov += other.disapproved_ofov;
+        self.disapproved_sbei += other.disapproved_sbei;
+        self.decided_manually += other.decided_manually;
+    }
+}
+
 /// One application, as the list prints it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnrollmentRow {
@@ -136,6 +223,8 @@ pub struct EnrollmentArea {
     pub approved: usize,
     pub manual_verification: usize,
     pub disapproved: usize,
+    #[serde(flatten)]
+    pub modes: DecisionModes,
     #[serde(default)]
     pub sbei_members: Vec<InspectorData>,
     pub rows: Vec<EnrollmentRow>,
@@ -248,6 +337,8 @@ pub struct UserData {
     pub approved: usize,
     pub manual_verification: usize,
     pub disapproved: usize,
+    #[serde(flatten)]
+    pub modes: DecisionModes,
     pub execution_annotations: ExecutionAnnotations,
 }
 
@@ -283,22 +374,32 @@ fn officer_roles(annotations: Option<&Value>) -> Vec<String> {
     }
 }
 
-/// The portal and the mode of an application's decision.
-pub fn portal_and_mode(application: &Application) -> (String, String) {
-    let status = EnrollmentStatus::of(&application.status).ok();
-    if application.verification_type == "AUTOMATIC" {
-        return (NONE.to_string(), "System".to_string());
+/// Who took an application's decision: the system for an automatic
+/// verification, none while a manual one is awaited.
+pub fn decision_mode(application: &Application) -> Option<DecisionMode> {
+    let kind = ApplicationType::from_str(&application.verification_type).ok();
+    if kind == Some(ApplicationType::AUTOMATIC) {
+        return Some(DecisionMode::System);
     }
-    if status == Some(EnrollmentStatus::ManualVerification) {
-        return (NONE.to_string(), NONE.to_string());
+    if EnrollmentStatus::of(&application.status).ok() == Some(EnrollmentStatus::ManualVerification)
+    {
+        return None;
     }
     let sbei = officer_roles(application.annotations.as_ref())
         .iter()
-        .any(|role| role.to_lowercase().contains("sbei"));
-    if sbei {
-        ("SBEI".to_string(), "SBEI".to_string())
+        .any(|role| role.to_lowercase().contains(SBEI_ROLE));
+    Some(if sbei {
+        DecisionMode::Sbei
     } else {
-        ("Admin".to_string(), "OFOV".to_string())
+        DecisionMode::Ofov
+    })
+}
+
+/// The portal and the mode of an application's decision.
+pub fn portal_and_mode(application: &Application) -> (String, String) {
+    match decision_mode(application) {
+        Some(mode) => (mode.portal().to_string(), mode.label().to_string()),
+        None => (NONE.to_string(), NONE.to_string()),
     }
 }
 
@@ -405,6 +506,10 @@ pub fn build(posts: Vec<PostApplications>) -> Result<Vec<EnrollmentArea>> {
                     .filter(|(status, _)| *status == wanted)
                     .count()
             };
+            let mut modes = DecisionModes::default();
+            for (status, application) in &applications {
+                modes.count(*status, decision_mode(application));
+            }
             out.push(EnrollmentArea {
                 election_id: post.election_id.clone(),
                 election_external_id: post.election_external_id.clone(),
@@ -419,6 +524,7 @@ pub fn build(posts: Vec<PostApplications>) -> Result<Vec<EnrollmentArea>> {
                 approved: count(EnrollmentStatus::Approved),
                 manual_verification: count(EnrollmentStatus::ManualVerification),
                 disapproved: count(EnrollmentStatus::Disapproved),
+                modes,
                 rows: applications
                     .iter()
                     .enumerate()
@@ -628,6 +734,12 @@ pub fn user_data(
         approved: areas.iter().map(|area| area.approved).sum(),
         manual_verification: areas.iter().map(|area| area.manual_verification).sum(),
         disapproved: areas.iter().map(|area| area.disapproved).sum(),
+        modes: areas
+            .iter()
+            .fold(DecisionModes::default(), |mut total, area| {
+                total.add(&area.modes);
+                total
+            }),
         areas,
         execution_annotations,
     }
@@ -1012,6 +1124,129 @@ mod tests {
         );
     }
 
+    #[test]
+    fn each_area_counts_its_decisions_by_mode_and_those_an_officer_took() {
+        let areas = build(fixture()).unwrap();
+        let (laos, thailand) = (&areas[0], &areas[1]);
+        assert_eq!(
+            thailand.modes,
+            DecisionModes {
+                approved_system: 1,
+                approved_sbei: 1,
+                disapproved_ofov: 1,
+                decided_manually: 2,
+                ..DecisionModes::default()
+            }
+        );
+        assert_eq!(
+            laos.manual_verification, 1,
+            "a pending application still awaits a manual verification"
+        );
+        assert_eq!(
+            laos.modes,
+            DecisionModes::default(),
+            "nobody decided it yet"
+        );
+    }
+
+    #[test]
+    fn every_mode_of_either_decision_is_counted_once_and_a_pending_one_not_at_all() {
+        let applications = [
+            application(
+                "1",
+                "a1",
+                "ACCEPTED",
+                "MANUAL",
+                "Cruz",
+                json!({"verified_by_role": ["admin"]}),
+            ),
+            application("2", "a1", "REJECTED", "AUTOMATIC", "Reyes", json!({})),
+            application(
+                "3",
+                "a1",
+                "REJECTED",
+                "MANUAL",
+                "Lim",
+                json!({"verified_by_role": "[\"sbei\"]"}),
+            ),
+            application(
+                "4",
+                "a1",
+                "PENDING",
+                "MANUAL",
+                "Tan",
+                json!({"verified_by_role": ["admin"]}),
+            ),
+            application("5", "a1", "PENDING", "AUTOMATIC", "Go", json!({})),
+        ];
+        let mut modes = DecisionModes::default();
+        for application in &applications {
+            modes.count(
+                EnrollmentStatus::of(&application.status).unwrap(),
+                decision_mode(application),
+            );
+        }
+        assert_eq!(
+            modes,
+            DecisionModes {
+                approved_ofov: 1,
+                disapproved_system: 1,
+                disapproved_sbei: 1,
+                decided_manually: 2,
+                ..DecisionModes::default()
+            }
+        );
+        assert_eq!(decision_mode(&applications[3]), None);
+        assert_eq!(
+            portal_and_mode(&applications[0]),
+            ("Admin".to_string(), "OFOV".to_string())
+        );
+    }
+
+    #[test]
+    fn the_totals_add_up_the_areas_modes_and_each_split_adds_up_to_its_count() {
+        let data = user_data(
+            "OV 2028".into(),
+            false,
+            build(fixture()).unwrap(),
+            annotations(),
+        );
+        let modes = data.modes;
+        assert_eq!(
+            modes,
+            DecisionModes {
+                approved_system: 1,
+                approved_sbei: 1,
+                disapproved_ofov: 1,
+                decided_manually: 2,
+                ..DecisionModes::default()
+            }
+        );
+        assert_eq!(
+            modes.approved_system + modes.approved_ofov + modes.approved_sbei,
+            data.approved
+        );
+        assert_eq!(
+            modes.disapproved_system + modes.disapproved_ofov + modes.disapproved_sbei,
+            data.disapproved
+        );
+        assert_eq!(data.manual_verification, 1);
+    }
+
+    #[test]
+    fn a_list_stored_before_the_modes_were_counted_still_reads() {
+        let area: EnrollmentArea = serde_json::from_value(json!({
+            "election_id": "post-1", "election_external_id": "P1",
+            "post": "Bangkok PE", "area_id": "a1", "area": "Thailand",
+            "approved": 1, "manual_verification": 0, "disapproved": 0, "rows": []
+        }))
+        .unwrap();
+        assert_eq!(area.modes, DecisionModes::default());
+        let stored = serde_json::to_value(&area).unwrap();
+        assert_eq!(stored["approved_sbei"], json!(0));
+        assert_eq!(stored["decided_manually"], json!(0));
+    }
+
     fn labelled(application: Application, label: Option<&str>) -> LabelledApplication {
         LabelledApplication {
             application,
@@ -1262,6 +1497,10 @@ mod tests {
             "SBEI: Maria L. Santos (Chairperson), Jose R. Dela Cruz (Poll Clerk)",
             "Decided at",
             "December 04, 2026 11:15",
+            "by System",
+            "by OFOV",
+            "by SBEI",
+            "Decided manually",
         ] {
             assert!(rendered.contains(text), "{text}");
         }
