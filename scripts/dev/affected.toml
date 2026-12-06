@@ -129,7 +129,7 @@ summary = "Monitoring chart renderer service, tested by monitoring-renderer.yml"
 summary = "Report template renderer crate and its committed WASM package, tested by template-renderer.yml"
 
 [units.viz-ocr-service]
-summary = "Voter-ID OCR service, tested by viz-ocr-service.yml"
+summary = "Passport middle-name OCR service, tested by viz-ocr-service.yml"
 
 [units.beyond]
 summary = "The beyond submodule, validated in its own repository"
