@@ -130,13 +130,20 @@ mod tests {
     /// A synthetic received ballot of EVENT signed by `signing`.
     fn received(signing: &SigningKey, key_id: &str) -> ReceiptEvidence {
         let received_at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        // A voter key distinct from the ballot box key that signs the receipt.
+        let voter = SigningKey::generate().expect("a voter key");
         let statement = ReceivedStatement {
             tenant_id: TENANT.to_string(),
             election_event_id: EVENT.to_string(),
             election_id: ELECTION.to_string(),
             ballot_hash: "ab".repeat(32),
-            voter_signing_pk: "synthetic-voter-pk".to_string(),
-            voter_ballot_signature: "synthetic-voter-signature".to_string(),
+            voter_signing_pk: VerificationKey::from_sk(&voter)
+                .and_then(|key| key.to_b64_string())
+                .expect("a voter public key"),
+            voter_ballot_signature: voter
+                .sign(b"ballot")
+                .and_then(|signature| signature.to_b64_string())
+                .expect("a voter signature"),
             received_at: crate::services::receive_ballot::format_signed_time(&received_at),
             key_id: key_id.to_string(),
         };
