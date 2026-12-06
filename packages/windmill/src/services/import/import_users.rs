@@ -237,6 +237,43 @@ fn input_cell(column_name: &str) -> InputCell {
     }
 }
 
+/// The `user_entity` columns the import fills. Every other temp table column,
+/// but the reserved ones and the participation ones, is a user attribute.
+const USER_ENTITY_COLUMNS: [&str; 8] = [
+    "id",
+    "email",
+    "email_constraint",
+    "enabled",
+    "first_name",
+    "last_name",
+    "username",
+    "not_before",
+];
+
+/// Whether `get_insert_user_query()` writes a column to `user_attribute`.
+fn is_user_attribute_column(column_name: &str) -> bool {
+    !USER_ENTITY_COLUMNS.contains(&column_name)
+        && !RESERVED_COL_NAMES.contains(&column_name)
+        && !is_participation_column(column_name)
+}
+
+/// A cell as the temp table stores it, once its column's own processing is
+/// done. A user attribute cell holds a `|`-separated list: each value is
+/// trimmed and the blank ones dropped, so a blank cell, or one of only spaces
+/// and separators, stores no attribute at all rather than one holding "",
+/// which the token mapper and the census would take for a value.
+fn stage_cell(column_name: &str, processed: String) -> String {
+    if !is_user_attribute_column(column_name) {
+        return processed;
+    }
+    processed
+        .split(MULTIVALUE_USER_ATTRIBUTE_SEPARATOR)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>()
+        .join(MULTIVALUE_USER_ATTRIBUTE_SEPARATOR)
+}
+
 fn sanitize_db_key(key: &String) -> String {
     key.replace(".", "_").replace("-", "_")
 }
@@ -459,17 +496,7 @@ fn get_insert_user_query(
     let voters_table = escape_sql_identifier(&voters_table);
 
     // Build the INSERT query for user_entity
-    let user_entity_columns = vec![
-        "id",
-        "email",
-        "email_constraint",
-        "enabled",
-        "first_name",
-        "last_name",
-        "username",
-        "not_before",
-    ];
-    let select_columns: Vec<String> = user_entity_columns
+    let select_columns: Vec<String> = USER_ENTITY_COLUMNS
         .iter()
         .map(|&column| {
             let col_name = column.to_string();
@@ -534,7 +561,7 @@ fn get_insert_user_query(
                 FROM
                     {}
                 RETURNING *"#,
-        user_entity_columns.join(", "),
+        USER_ENTITY_COLUMNS.join(", "),
         select_columns.join(", "),
         voters_table,
     );
@@ -543,11 +570,7 @@ fn get_insert_user_query(
     let user_attributes = voters_table_columns
         .clone()
         .into_iter()
-        .filter(|col| {
-            !user_entity_columns.contains(&col.as_str())
-                && !RESERVED_COL_NAMES.iter().any(|&s| s == col)
-                && !is_participation_column(col)
-        })
+        .filter(|col| is_user_attribute_column(col))
         .collect::<Vec<String>>();
 
     // Build a single INSERT query for all user_attribute elements
@@ -1067,6 +1090,7 @@ pub async fn import_users_file(
                     column_name if column_name == EMAIL_VERIFIED_COL_NAME => data.to_lowercase(),
                     _ => data.to_string(),
                 };
+            processed_data = stage_cell(column_name, processed_data);
 
             if column_name == AREA_ID_ATTR_NAME && !is_admin {
                 accepted_area_id = Some(processed_data.clone());
@@ -1192,6 +1216,7 @@ pub async fn import_users_file(
 mod tests {
     use super::*;
     use csv::StringRecord;
+    use sequent_core::types::keycloak::AUTHORIZED_ELECTION_IDS_NAME;
 
     #[test]
     fn accepted_voters_are_counted_once_under_the_stable_area_name() {
@@ -1735,5 +1760,165 @@ mod tests {
             Some("voters.vote-weight-misspelled")
         );
         assert_eq!(problems[0].details["column"], "vote_weight");
+    }
+
+    /// meta#15784: an attribute cell stores the values it names, trimmed. A
+    /// blank one stores nothing, so no reader finds an attribute holding "".
+    #[test]
+    fn attribute_cells_store_only_the_values_they_name() {
+        for blank in ["", " ", "\t", "|", "||", " | | "] {
+            assert_eq!(
+                stage_cell(AUTHORIZED_ELECTION_IDS_NAME, blank.to_string()),
+                "",
+                "cell {blank:?}"
+            );
+        }
+        assert_eq!(
+            stage_cell(
+                AUTHORIZED_ELECTION_IDS_NAME,
+                " BANGKOK:e1 || BANGKOK:e1:test |".to_string()
+            ),
+            "BANGKOK:e1|BANGKOK:e1:test"
+        );
+        // Not attributes: they stay as their own processing left them.
+        assert_eq!(
+            stage_cell(USERNAME_COL_NAME, " ert-01 ".to_string()),
+            " ert-01 "
+        );
+        assert_eq!(stage_cell("first_name", "Ana | ".to_string()), "Ana | ");
+    }
+
+    /// meta#15784, the ERT event's shape: four Post areas and two voters in
+    /// each, who carry their area and leave `authorized-election-ids` blank.
+    /// Each is stored with its area and no election attribute at all, so the
+    /// token mapper and the census let the area decide: the Post's election
+    /// and its TEST twin.
+    #[tokio::test]
+    #[ignore = "requires PostgreSQL configured through KEYCLOAK_DB__*"]
+    async fn ert_voters_with_a_blank_election_cell_are_stored_with_their_area_only(
+    ) -> anyhow::Result<()> {
+        const POST_AREAS: [&str; 4] = [
+            "40000000-0000-4000-8000-00000000000a",
+            "40000000-0000-4000-8000-00000000000b",
+            "40000000-0000-4000-8000-00000000000c",
+            "40000000-0000-4000-8000-00000000000d",
+        ];
+        // The ways a workbook or a CSV editor leaves the cell blank.
+        const BLANK_CELLS: [&str; 4] = ["", " ", "|", " || "];
+        let columns = [
+            USERNAME_COL_NAME,
+            AREA_ID_ATTR_NAME,
+            AUTHORIZED_ELECTION_IDS_NAME,
+            INTERNAL_USER_ID_COL_NAME,
+        ];
+        let voters = POST_AREAS
+            .iter()
+            .flat_map(|area| [area, area])
+            .enumerate()
+            .map(|(index, area)| {
+                [
+                    format!("ert-{index}"),
+                    area.to_string(),
+                    BLANK_CELLS[index % BLANK_CELLS.len()].to_string(),
+                    Uuid::new_v4().to_string(),
+                ]
+                .into_iter()
+                .zip(columns)
+                .map(|(cell, column)| stage_cell(column, cell))
+                .collect::<Vec<String>>()
+            })
+            .collect::<Vec<_>>();
+
+        let pool = crate::services::database::generate_keycloak_pool().await?;
+        let mut client = pool.get().await?;
+        let transaction = client.transaction().await?;
+        transaction
+            .batch_execute(
+                r#"
+                CREATE TEMP TABLE user_entity (
+                    id VARCHAR(36) PRIMARY KEY,
+                    realm_id VARCHAR(255),
+                    email_verified BOOLEAN,
+                    created_timestamp BIGINT,
+                    email VARCHAR(255),
+                    email_constraint VARCHAR(255),
+                    enabled BOOLEAN,
+                    first_name VARCHAR(255),
+                    last_name VARCHAR(255),
+                    username VARCHAR(255),
+                    not_before INTEGER,
+                    UNIQUE (realm_id, username)
+                ) ON COMMIT DROP;
+                CREATE TEMP TABLE user_attribute (
+                    id VARCHAR(36) PRIMARY KEY,
+                    user_id VARCHAR(36),
+                    name VARCHAR(255),
+                    value VARCHAR(255)
+                ) ON COMMIT DROP;
+                CREATE TEMP TABLE keycloak_group (
+                    id VARCHAR(36),
+                    name VARCHAR(255),
+                    realm_id VARCHAR(36)
+                ) ON COMMIT DROP;
+                CREATE TEMP TABLE user_group_membership (
+                    group_id VARCHAR(36),
+                    user_id VARCHAR(36),
+                    membership_type VARCHAR(255)
+                ) ON COMMIT DROP;
+                CREATE TEMP TABLE temp_voters_ert (
+                    username VARCHAR,
+                    area_id VARCHAR,
+                    authorized_election_ids VARCHAR,
+                    sequent_internal_user_id VARCHAR
+                ) ON COMMIT DROP;
+                "#,
+            )
+            .await?;
+        for voter in &voters {
+            transaction
+                .execute(
+                    "INSERT INTO temp_voters_ert VALUES ($1, $2, $3, $4)",
+                    &[&voter[0], &voter[1], &voter[2], &voter[3]],
+                )
+                .await?;
+        }
+        let columns = columns.map(str::to_string).to_vec();
+        transaction
+            .batch_execute(&get_insert_user_query(
+                TENANT_ID.to_string(),
+                REALM_ID.to_string(),
+                "temp_voters_ert".to_string(),
+                &columns,
+                ImportRealm::ElectionEvent,
+            )?)
+            .await?;
+
+        let rows = transaction
+            .query(
+                "SELECT ue.username, ua.name, ua.value \
+                 FROM user_attribute ua JOIN user_entity ue ON ue.id = ua.user_id",
+                &[],
+            )
+            .await?;
+        transaction.rollback().await?;
+
+        let mut stored: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
+        for row in rows {
+            stored
+                .entry(row.get(0))
+                .or_default()
+                .entry(row.get(1))
+                .or_default()
+                .push(row.get(2));
+        }
+        assert_eq!(stored.len(), 8, "{stored:?}");
+        for voter in &voters {
+            let expected = BTreeMap::from([
+                (AREA_ID_ATTR_NAME.to_string(), vec![voter[1].clone()]),
+                (TENANT_ID_ATTR_NAME.to_string(), vec![TENANT_ID.to_string()]),
+            ]);
+            assert_eq!(stored.get(&voter[0]), Some(&expected), "{}", voter[0]);
+        }
+        Ok(())
     }
 }

@@ -1739,15 +1739,16 @@ fn ert_problem(row: &Row, column: &str, message: &str) -> Problem {
 /// ERT event's census alone, never merged into the official one.
 ///
 /// A flagged row needs a username no SQL voter has and that no other ERT row
-/// repeats, an `area_name` that names exactly one configured area, and its
-/// eligibility stated explicitly in `authorized-election-ids` (blank would
-/// mean every election of its area). It carries no ID card, and an email only
-/// at a reserved example domain. It may carry a generated identity
-/// ([`ERT_IDENTITY_COLUMNS`]) for the enrollment lookup; a row that does gets
-/// the `embassy` of its area's configured Post (`description`), formatted as
-/// the official census's is, so the lookup compares like with like. The
-/// embassy is never read from the row, nor parsed from `area_name`, and a row
-/// without identity is emitted exactly as before.
+/// repeats, and an `area_name` that names exactly one configured area. Its
+/// area gives it every election linked there, its Post's election and that
+/// election's TEST twin, so `authorized-election-ids` is left blank; a stated
+/// list narrows that and must name elections of the area. It carries no ID
+/// card, and an email only at a reserved example domain. It may carry a
+/// generated identity ([`ERT_IDENTITY_COLUMNS`]) for the enrollment lookup; a
+/// row that does gets the `embassy` of its area's configured Post
+/// (`description`), formatted as the official census's is, so the lookup
+/// compares like with like. The embassy is never read from the row, nor parsed
+/// from `area_name`, and a row without identity is emitted exactly as before.
 fn ert_voter_rows(
     sheet: Option<&Sheet>,
     official: &[Row],
@@ -3428,7 +3429,7 @@ fn map(
         return Err(Problem::error(
             Code::NotApproved,
             "sheet Voters",
-            "the ERT event needs its synthetic test voters: mark them in Voters with ert = TRUE, area_name and authorized-election-ids; real voters are never its roster",
+            "the ERT event needs its synthetic test voters: mark them in Voters with ert = TRUE and area_name; real voters are never its roster",
         )
         .id("ert.roster-missing")
         .into());
