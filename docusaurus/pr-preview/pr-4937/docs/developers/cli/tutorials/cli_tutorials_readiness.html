@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Certified Imports and Readiness Checks | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4937/docs/developers/cli/tutorials/cli_tutorials_readiness"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Certified Imports and Readiness Checks | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4937/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4937/docs/developers/cli/tutorials/cli_tutorials_readiness"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4937/docs/developers/cli/tutorials/cli_tutorials_readiness" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4937/docs/developers/cli/tutorials/cli_tutorials_readiness" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Certified Imports and Readiness Checks","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4937/docs/developers/cli/tutorials/cli_tutorials_readiness"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4937/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4937/assets/js/runtime~main.5d00f2a3.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4937/assets/js/runtime~main.7249667f.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4937/assets/js/main.4be3e6a5.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -87,16 +87,21 @@ at <code>checked_at</code>.</p>
 checks them: every published ballot must be a signed design of its election,
 once, after the runtime values signed designs allow are put back, and each
 election published must have all its signed ballots. Elections never published
-are not required. A changed, unknown or repeated ballot, a style without EML, or
-an event without a signed configuration refuses readiness, and
+are not required. Each publication&#x27;s active ballots must also belong to its own
+elections (all of them for an event-wide publication), so a signed ballot of
+another election is refused there. A changed, unknown or repeated ballot, a
+ballot outside its publication&#x27;s elections, a style without EML, or an event
+without a signed configuration refuses readiness, and
 <code>publication.design_problems</code> says why. Separate publications per election are
-supported; their references are listed in <code>publication_ids</code>.</p>
+supported, including an election republished on its own after an event-wide
+publication; their references are listed in <code>publication_ids</code>.</p>
 <p>Only the tested elections that took voting must be closed and sealed. An
 election took voting when one of its channels is OPEN or PAUSED, has a recorded
 start or pause, or its ballot box holds a cast or received ballot; the event&#x27;s
 status and the schedule don&#x27;t count. A channel closed directly without starting,
-as Seal at close allows, took no votes. A missing or inconsistent status counts
-as taking voting. Each such election must have finished under the seal&#x27;s close
+as Seal at close allows, took no votes. An imported election with no status and
+no ballot took no votes either; with a ballot but no status, or an inconsistent
+status, it counts as taking voting and can&#x27;t be shown closed. Each such election must have finished under the seal&#x27;s close
 rule, grace period included, and every box of its published ballots and every
 box holding a ballot must be sealed. Elections left untouched, published or not,
 need neither; each election&#x27;s <code>activity</code> and <code>voting_closed</code> show which is
