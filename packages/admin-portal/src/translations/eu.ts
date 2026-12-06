@@ -329,12 +329,14 @@ const basqueTranslation: TranslationType = {
                 no_elections: "Gertaerak ({{event}}) ez du hauteskunderik.",
                 publication_missing: "Gertaerak ({{event}}) ez du argitalpen aktiborik.",
                 publication_mismatch:
-                    "Gertaeraren ({{event}}) argitaratutako {{design_count}} boto-paper diseinuak ez datoz bat bere konfigurazio sinatuko diseinu guztiekin.",
+                    "Gertaeraren ({{event}}) argitaratutako {{design_count}} boto-paper diseinuak ez dira zehazki argitaratzen dituzten hauteskundeen diseinu sinatuak.",
                 publication_empty:
                     "Ezin izan dira gertaeraren ({{event}}) argitaratutako boto-paper diseinuak konfigurazio sinatu batekin egiaztatu.",
-                channels_open: "Probako gertaerak oraindik itxi gabeko bozketa-kanalak ditu.",
+                channels_open: "{{scope}}: bozketa ireki zen eta oraindik ez da guztiz itxi.",
                 seal_at_close_off: "Probako gertaerak ez ditu hautestontziak zigilatzen ixtean.",
-                no_expected_boxes: "Probako gertaeraren argitalpenak ez du hautestontzirik espero.",
+                no_expected_boxes: "{{scope}}: ez dago zigilatzeko hautestontzirik.",
+                no_election_voted:
+                    "Gertaerako ({{event}}) hauteskunde batek ere ez du bozketa ireki.",
                 boxes_unsealed:
                     "Probako gertaeraren {{election}} hauteskundeak zigilatu gabeko {{unsealed}} hautestontzi ditu.",
             },
@@ -845,7 +847,7 @@ const basqueTranslation: TranslationType = {
                         "Gertaera ofizialak ez du inoiz bozketa ireki eta ez du botorik edo zenbaketa-saiorik.",
                     publication: "Argitalpen ofiziala sinatutako konfigurazioarekin bat dator.",
                     tested_finished:
-                        "Probatutako gertaeraren boto-kanalak itxita eta espero diren hautestontzi guztiak zigilatuta daude.",
+                        "Bozketa ireki zuen probatutako hauteskunde bakoitza itxita dago eta haren hautestontziak zigilatuta daude; erabili gabeko hauteskundeek ez dute horrelakorik behar.",
                 },
                 fields: {
                     report: "Prestasun-txostena",

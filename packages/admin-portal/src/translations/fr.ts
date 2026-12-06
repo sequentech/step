@@ -339,12 +339,14 @@ const frenchTranslation: TranslationType = {
                 no_elections: "L’événement {{event}} n’a aucune élection.",
                 publication_missing: "L’événement {{event}} n’a aucune publication active.",
                 publication_mismatch:
-                    "Les {{design_count}} modèles de bulletin publiés de l’événement {{event}} ne correspondent pas à tous les modèles de sa configuration signée.",
+                    "Les {{design_count}} modèles de bulletin publiés de l’événement {{event}} ne sont pas exactement les modèles signés des élections qu’ils publient.",
                 publication_empty:
                     "Les modèles de bulletin publiés de l’événement {{event}} n’ont pas pu être vérifiés par rapport à une configuration signée.",
-                channels_open: "L’événement de test a encore des canaux de vote non fermés.",
+                channels_open: "{{scope}} a ouvert le vote et n’a pas fini de le fermer.",
                 seal_at_close_off: "L’événement de test ne scelle pas les urnes à la clôture.",
-                no_expected_boxes: "La publication de l’événement de test n’attend aucune urne.",
+                no_expected_boxes: "{{scope}} n’a aucune urne à sceller.",
+                no_election_voted:
+                    "Aucune élection de l’événement {{event}} n’a jamais ouvert le vote.",
                 boxes_unsealed:
                     "L’élection {{election}} de l’événement de test a {{unsealed}} urnes non scellées.",
             },
@@ -851,7 +853,7 @@ const frenchTranslation: TranslationType = {
                         "L’événement officiel n’a jamais ouvert le vote et ne contient ni bulletins ni sessions de dépouillement.",
                     publication: "La publication officielle correspond à sa configuration signée.",
                     tested_finished:
-                        "Les canaux de vote de l’événement testé sont fermés et toutes les urnes attendues sont scellées.",
+                        "Chaque élection testée qui a ouvert le vote est fermée et ses urnes sont scellées ; les élections inutilisées n’en ont pas besoin.",
                 },
                 fields: {
                     report: "Rapport de préparation",

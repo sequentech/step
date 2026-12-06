@@ -153,6 +153,7 @@ const ROLE_NEUTRAL_CODES = [
     "publication_missing",
     "publication_mismatch",
     "publication_empty",
+    "no_election_voted",
 ]
 
 const REHEARSAL_CODES = ["revision_not_distinct", "subset_area_exceeds", "subset_not_verified"]

@@ -125,12 +125,26 @@ and storage isolation are implemented, use isolated practice events;
 official-event practice cannot currently be certified. The report is a snapshot
 at `checked_at`.
 
-Both events' active publications must together contain every ballot design in
-their signed manifest. Separate publications per election are supported; their
-references are listed in `publication_ids`. An incomplete set cannot establish
-readiness, even when every published design is approved. The tested event's
-required seals come from these publications; generated but unpublished drafts
-and retired styles do not add required boxes.
+The tested event's active publications are checked as publication admission
+checks them: every published ballot must be a signed design of its election,
+once, after the runtime values signed designs allow are put back, and each
+election published must have all its signed ballots. Elections never published
+are not required. A changed, unknown or repeated ballot, a style without EML, or
+an event without a signed configuration refuses readiness, and
+`publication.design_problems` says why. Separate publications per election are
+supported; their references are listed in `publication_ids`.
+
+Only the tested elections that took voting must be closed and sealed. An
+election took voting when one of its channels is OPEN or PAUSED, has a recorded
+start or pause, or its ballot box holds a cast or received ballot; the event's
+status and the schedule don't count. A channel closed directly without starting,
+as Seal at close allows, took no votes. A missing or inconsistent status counts
+as taking voting. Each such election must have finished under the seal's close
+rule, grace period included, and every box of its published ballots and every
+box holding a ballot must be sealed. Elections left untouched, published or not,
+need neither; each election's `activity` and `voting_closed` show which is
+which. At least one election must have taken voting. Generated but unpublished
+drafts and retired styles do not add required boxes.
 
 A successful invocation appends `ReadinessVerified` to the official event log
 as a `USER` event under the authenticated account; a failed check does not. In the existing **Logs** tab, filter statement kind to

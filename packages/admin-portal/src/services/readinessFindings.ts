@@ -33,6 +33,7 @@ export const READINESS_FINDING_CODES = [
     "seal_at_close_off",
     "no_expected_boxes",
     "boxes_unsealed",
+    "no_election_voted",
 ] as const
 
 export const READINESS_CERTIFICATION_REASONS = [

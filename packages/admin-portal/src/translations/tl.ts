@@ -332,15 +332,14 @@ const tagalogTranslation: TranslationType = {
                 no_elections: "Walang halalan ang {{event}} na event.",
                 publication_missing: "Walang aktibong publikasyon ang {{event}} na event.",
                 publication_mismatch:
-                    "Hindi tumutugma ang {{design_count}} nailathalang disenyo ng balota ng {{event}} na event sa lahat ng disenyo ng pinirmahang configuration nito.",
+                    "Ang {{design_count}} nailathalang disenyo ng balota ng {{event}} na event ay hindi eksaktong ang mga pinirmahang disenyo ng mga halalang inilalathala nito.",
                 publication_empty:
                     "Hindi masuri ang mga nailathalang disenyo ng balota ng {{event}} na event laban sa isang pinirmahang configuration.",
-                channels_open:
-                    "May mga channel pa ng pagboto ang sinubukang event na hindi pa sarado.",
+                channels_open: "{{scope}}: nagbukas ng botohan at hindi pa ito tapos na isara.",
                 seal_at_close_off:
                     "Hindi sinesilyuhan ng sinubukang event ang mga ballot box sa pagsasara.",
-                no_expected_boxes:
-                    "Walang inaasahang ballot box ang publikasyon ng sinubukang event.",
+                no_expected_boxes: "{{scope}}: walang ballot box na sesilyuhan.",
+                no_election_voted: "Walang halalan ng {{event}} na event na nagbukas ng botohan.",
                 boxes_unsealed:
                     "May {{unsealed}} hindi nasesilyuhang ballot box ang halalang {{election}} ng sinubukang event.",
             },
@@ -853,7 +852,7 @@ const tagalogTranslation: TranslationType = {
                     publication:
                         "Tugma ang opisyal na paglalathala sa nilagdaang configuration nito.",
                     tested_finished:
-                        "Sarado ang mga channel ng sinubukang botohan at selyado ang lahat ng inaasahang kahon ng balota.",
+                        "Sarado ang bawat sinubukang halalang nagbukas ng botohan at selyado ang mga kahon ng balota nito; hindi ito kailangan ng mga halalang hindi ginamit.",
                 },
                 fields: {
                     report: "Ulat ng kahandaan",

@@ -916,12 +916,13 @@ const englishTranslation = {
                 no_elections: "The {{event}} event has no elections.",
                 publication_missing: "The {{event}} event has no active publication.",
                 publication_mismatch:
-                    "The {{event}} event’s {{design_count}} published ballot designs do not match every design of its signed configuration.",
+                    "The {{event}} event’s {{design_count}} published ballot designs are not exactly the signed designs of the Posts they publish.",
                 publication_empty:
                     "The {{event}} event’s published ballot designs could not be checked against a signed configuration.",
-                channels_open: "The tested event still has voting channels that have not closed.",
+                channels_open: "{{scope}} opened voting and has not finished closing it.",
                 seal_at_close_off: "The tested event does not seal ballot boxes at close.",
-                no_expected_boxes: "The tested event’s publication expects no ballot boxes.",
+                no_expected_boxes: "{{scope}} has no ballot box to seal.",
+                no_election_voted: "No election of the {{event}} event ever opened voting.",
                 boxes_unsealed:
                     "Election {{election}} of the tested event has {{unsealed}} unsealed ballot boxes.",
             },
@@ -1434,7 +1435,7 @@ const englishTranslation = {
                         "The official event has never opened voting and has no ballots or tally sessions.",
                     publication: "The official publication matches its signed configuration.",
                     tested_finished:
-                        "The tested event’s voting channels are closed and all expected ballot boxes are sealed.",
+                        "Each tested election that opened voting is closed and its ballot boxes are sealed; untouched elections need neither.",
                 },
                 fields: {
                     report: "Readiness report",

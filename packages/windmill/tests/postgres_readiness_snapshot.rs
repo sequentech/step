@@ -43,7 +43,7 @@ use serde_json::json;
 use uuid::Uuid;
 use voting_crypto::signing::{SigningKey, VerificationKey};
 use voting_crypto::{RecordDeserialize, RecordSerialize};
-use windmill::domain::readiness::CheckKind;
+use windmill::domain::readiness::{CheckKind, ElectionActivity, FindingCode, ReadinessReport};
 use windmill::postgres::configuration_packages::{companion_role_of_event, record_import};
 use windmill::postgres::voter_import::{complete_import_task, record_voter_import};
 use windmill::services::audit_log::AuditActor;
@@ -431,6 +431,18 @@ async fn seal_tested_box(
     )
     .await
     .unwrap();
+}
+
+/// The codes of the tested event's close and seal findings for `election`.
+fn tested_findings(report: &ReadinessReport, election: Uuid) -> Vec<FindingCode> {
+    report
+        .checks
+        .iter()
+        .filter(|check| check.kind == CheckKind::TestedFinished)
+        .flat_map(|check| &check.findings)
+        .filter(|finding| finding.election_id == Some(election.to_string()))
+        .map(|finding| finding.code)
+        .collect()
 }
 
 async fn assert_signed_report(
@@ -1016,6 +1028,113 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
             .await
             .unwrap();
 
+        // A second Post the test never opened needs no close and no seal,
+        // published or not, and the signed designs of a Post never published
+        // are not required. Once it opens it must close, and be sealed.
+        tx.batch_execute("SAVEPOINT untouched_sibling")
+            .await
+            .unwrap();
+        let sibling = FixtureIds {
+            election: Uuid::new_v4(),
+            ..tested_ids
+        };
+        let official_sibling = FixtureIds {
+            election: Uuid::new_v4(),
+            ..official_ids
+        };
+        // Published on the tested event, a generated draft on the official.
+        for (ids, published) in [(official_sibling, false), (sibling, true)] {
+            tx.execute("INSERT INTO sequent_backend.election (id, tenant_id, election_event_id, external_id, status) VALUES ($1, $2, $3, 'sibling-election', '{}'::jsonb)", &[&ids.election, &tenant, &ids.event]).await.unwrap();
+            let (additional, _) =
+                content_with_algorithm(&tx, ids, DesignDigestAlgorithm::V1, |_| {}, published)
+                    .await;
+            let row = tx.query_one("SELECT manifest FROM sequent_backend.configuration_package WHERE election_event_id = $1", &[&ids.event]).await.unwrap();
+            let mut manifest: Manifest = serde_json::from_value(row.get(0)).unwrap();
+            manifest
+                .content
+                .ballot_designs
+                .extend(additional.ballot_designs);
+            manifest.content_sha256 = manifest.content.sha256().unwrap();
+            let hash =
+                sequent_core::election_config::manifest::sha256_hex(&manifest.to_bytes().unwrap());
+            tx.execute("UPDATE sequent_backend.configuration_package SET manifest = $2, manifest_sha256 = $3 WHERE election_event_id = $1", &[&ids.event, &serde_json::to_value(manifest).unwrap(), &hash]).await.unwrap();
+        }
+        let mut verdicts = Vec::new();
+        for status in [
+            // Never touched.
+            json!({}),
+            // Closed directly without ever starting, as Seal at close allows.
+            json!({"voting_status":"CLOSED", "voting_period_dates":{
+                "first_stopped_at":"2026-10-13T10:00:00Z", "last_stopped_at":"2026-10-13T10:00:00Z"
+            }}),
+            // Opened and still open.
+            json!({"voting_status":"OPEN", "voting_period_dates":{
+                "first_started_at":"2026-10-13T09:00:00Z", "last_started_at":"2026-10-13T09:00:00Z"
+            }}),
+            // Opened and closed, its box not sealed yet.
+            closed_status.clone(),
+        ] {
+            tx.execute(
+                "UPDATE sequent_backend.election SET status = $2 WHERE id = $1",
+                &[&sibling.election, &status],
+            )
+            .await
+            .unwrap();
+            let report = verify(
+                &tx,
+                &tenant_id,
+                &event_id,
+                &tested_event.to_string(),
+                &actor,
+            )
+            .await
+            .unwrap();
+            verdicts.push(report);
+        }
+        seal_tested_box(&tx, sibling, &tested_db, &tested_key).await;
+        let sealed = verify(
+            &tx,
+            &tenant_id,
+            &event_id,
+            &tested_event.to_string(),
+            &actor,
+        )
+        .await
+        .unwrap();
+        tx.batch_execute("ROLLBACK TO SAVEPOINT untouched_sibling")
+            .await
+            .unwrap();
+        let [untouched, closed_unstarted, opened, unsealed] = &verdicts[..] else {
+            panic!("Four verdicts");
+        };
+        for report in [untouched, closed_unstarted] {
+            assert!(report.passed, "{:#?}", report.checks);
+            assert_eq!(report.evidence.tested.expected_boxes.len(), 1);
+            assert!(report.evidence.tested.elections.iter().any(|election| {
+                election.election_id == sibling.election.to_string()
+                    && election.activity == Some(ElectionActivity::Untouched)
+            }));
+        }
+        assert!(!opened.passed);
+        assert!(
+            tested_findings(opened, sibling.election).contains(&FindingCode::ChannelsOpen),
+            "{:#?}",
+            opened.checks
+        );
+        assert!(!unsealed.passed);
+        assert_eq!(
+            tested_findings(unsealed, sibling.election),
+            [FindingCode::BoxesUnsealed],
+            "{:#?}",
+            unsealed.checks
+        );
+        assert!(sealed.passed, "{:#?}", sealed.checks);
+        assert_eq!(sealed.evidence.tested.expected_boxes.len(), 2);
+        assert_eq!(
+            sealed.evidence.tested.expected_boxes,
+            sealed.evidence.tested.sealed_boxes
+        );
+
         // A generated draft was never used for voting. It must not enlarge
         // the tested publication's required seal scope.
         tx.batch_execute("SAVEPOINT draft_publication")
@@ -1045,8 +1164,8 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
             .unwrap();
 
         // Matching signed packages are insufficient if both actual
-        // publications omit an approved design. The publication checker used
-        // by publishing permits subsets; readiness requires the whole scope.
+        // publications omit an approved ballot of a Post they publish, as
+        // publication admission refuses it too.
         tx.batch_execute("SAVEPOINT missing_design").await.unwrap();
         for id in [event, tested_event] {
             let row = tx.query_one("SELECT manifest FROM sequent_backend.configuration_package WHERE election_event_id = $1", &[&id]).await.unwrap();

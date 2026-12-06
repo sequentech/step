@@ -4,8 +4,9 @@
 //! Compare authoritative event snapshots and record a successful readiness check.
 
 use crate::domain::readiness::{
-    self, ConfigurationEvidence, ElectionEvidence, EventEvidence, EventRole, PublicationEvidence,
-    ReadinessEvidence, ReadinessReport, RehearsalComparison,
+    self, election_activity, ConfigurationEvidence, ElectionActivity, ElectionEvidence,
+    EventEvidence, EventRole, PublicationEvidence, ReadinessEvidence, ReadinessReport,
+    RehearsalComparison,
 };
 use crate::domain::readiness_rehearsal::{evaluate_rehearsal, RehearsalReport};
 use crate::postgres::{
@@ -16,7 +17,9 @@ use crate::services::audit_log::AuditActor;
 use crate::services::audit_log_writer::delivery_id;
 use crate::services::ballot_box_reads::{get_event_ballot_box, get_event_ballot_box_read_only};
 use crate::services::ballot_box_seal::{deadline, expected_ballot_boxes};
-use crate::services::ballot_styles::design_check::check_active_publication_designs;
+use crate::services::ballot_styles::design_check::{
+    check_active_publication_designs, coverage_problems,
+};
 use crate::services::database::get_keycloak_pool;
 use crate::services::electoral_log::ElectoralLog;
 use anyhow::{ensure, Context, Result};
@@ -25,7 +28,7 @@ use electoral_log::messages::message::Message;
 use electoral_log::messages::newtypes::AuditStatementKind;
 use electoral_log::messages::statement::StatementBody;
 use sequent_core::ballot::{BallotBoxSealPolicy, BallotStyle, ElectionStatus, LockedDown};
-use sequent_core::election_config::design::{BallotDesign, DesignDigest};
+use sequent_core::election_config::design::{BallotDesign, DesignDigest, DesignMismatch};
 use sequent_core::election_config::package_verify::CertificateIdentity;
 use sequent_core::services::keycloak::get_event_realm;
 use sequent_core::types::hasura::core::VotingChannels;
@@ -265,20 +268,64 @@ pub fn strict_receipt_accepted(signed_details: Option<&serde_json::Value>) -> bo
     signed_details.is_some_and(|details| details.get("rehearsal").is_none())
 }
 
-/// Publication admission checks the designs being published and permits a
-/// subset. Readiness needs every approved design, including its multiplicity.
-fn complete_designs(approved: &[BallotDesign], published: &[DesignDigest]) -> bool {
-    let mut expected: Vec<_> = approved
+/// Why the ballots of every active publication together are not exactly the
+/// signed designs of the Posts they publish; empty when they are. Posts that
+/// publish nothing are not required: a test may publish only some Posts.
+///
+/// The same matcher as publication admission: `mismatches` are the
+/// admission comparison of each published digest (after the runtime values
+/// signed designs allow are put back), and [`coverage_problems`] refuses a
+/// ballot outside the signed designs, an approved ballot of a published Post
+/// that is missing, two ballots or two approved designs for one area and
+/// Post, a style without EML, and an empty publication or approval.
+pub fn published_design_problems(
+    approved: &[BallotDesign],
+    published: &[DesignDigest],
+    mismatches: &[DesignMismatch],
+    unreadable_styles: usize,
+) -> Vec<String> {
+    let posts: BTreeSet<&str> = published
         .iter()
-        .map(|design| (&design.area, &design.election, &design.sha256))
+        .map(|digest| digest.election.as_str())
         .collect();
-    let mut actual: Vec<_> = published
+    let expected: Vec<BallotDesign> = approved
         .iter()
-        .map(|design| (&design.area, &design.election, &design.sha256))
+        .filter(|design| posts.contains(design.election.as_str()))
+        .cloned()
         .collect();
-    expected.sort_unstable();
-    actual.sort_unstable();
-    !expected.is_empty() && expected == actual
+    mismatches
+        .iter()
+        .map(ToString::to_string)
+        .chain(coverage_problems(
+            &expected,
+            published,
+            unreadable_styles,
+            &[],
+        ))
+        .collect()
+}
+
+/// The (election, area) ballot boxes of the event holding a cast or a
+/// received ballot, whatever its status.
+async fn boxes_with_ballots(
+    store: &electoral_log::adapters::postgres::PostgresStore,
+    event: &str,
+) -> Result<BTreeSet<(String, String)>> {
+    let rows = store
+        .client()
+        .await?
+        .query(
+            "SELECT election_id::text, area_id::text FROM ballot_box_ballot WHERE election_event_id = $1
+             UNION
+             SELECT election_id::text, area_id::text FROM ballot_box_received WHERE election_event_id = $1",
+            &[&Uuid::parse_str(event)?],
+        )
+        .await?;
+    let mut boxes = BTreeSet::new();
+    for row in rows {
+        boxes.insert((row.try_get(0)?, row.try_get(1)?));
+    }
+    Ok(boxes)
 }
 
 /// Inspect the active publication and seals of an event in its tested role.
@@ -300,6 +347,8 @@ async fn tested_publication_evidence(
     let mut expected_boxes = BTreeSet::new();
     let mut publication_ids = Vec::new();
     let mut digests = Vec::new();
+    let mut mismatches = Vec::new();
+    let mut unreadable_styles = 0;
     let mut all_styles_available = true;
     // Different elections may be published separately. Combine active styles
     // from every actual publication, excluding drafts and retired styles.
@@ -321,7 +370,11 @@ async fn tested_publication_evidence(
         let checked = check_active_publication_designs(tx, tenant, event_id, &id).await?;
         all_styles_available &= rows.iter().all(|row| row.ballot_eml.is_some());
         match checked {
-            Some(check) => digests.extend(check.digests),
+            Some(check) => {
+                digests.extend(check.digests);
+                mismatches.extend(check.mismatches);
+                unreadable_styles += check.unreadable_styles;
+            }
             None => all_styles_available = false,
         }
         let styles: Vec<BallotStyle> = rows
@@ -332,15 +385,24 @@ async fn tested_publication_evidence(
         expected_boxes.extend(expected_ballot_boxes(&styles));
         publication_ids.push(id);
     }
+    // No signed configuration, or a publication it can't check, is never a
+    // match: there is nothing trustworthy to compare with.
     let manifest = configuration_packages::manifest_of_event(tx, tenant, event_id).await?;
+    let design_problems = match &manifest {
+        Some((manifest, _)) => published_design_problems(
+            &manifest.content.ballot_designs,
+            &digests,
+            &mismatches,
+            unreadable_styles,
+        ),
+        None => vec!["the event has no signed configuration to check its ballots against".into()],
+    };
     let publication = publication_ids.first().map(|id| PublicationEvidence {
         publication_id: id.clone(),
         publication_ids: publication_ids.clone(),
-        matches_manifest: all_styles_available
-            && manifest.as_ref().is_some_and(|(manifest, _)| {
-                complete_designs(&manifest.content.ballot_designs, &digests)
-            }),
+        matches_manifest: all_styles_available && manifest.is_some() && design_problems.is_empty(),
         design_count: digests.len(),
+        design_problems,
     });
     Ok((publication, expected_boxes))
 }
@@ -431,10 +493,14 @@ async fn snapshot_for(
         None => false,
     };
     let current_voter_counts = current_registry_counts(tx, tenant, event_id).await?;
-    let (publication, expected_boxes) = match scope {
+    let (publication, published_boxes) = match scope {
         SnapshotScope::Official => (None, BTreeSet::new()),
         SnapshotScope::Tested => tested_publication_evidence(tx, tenant, event_id).await?,
     };
+    let seal_at_close = presentation.ballot_box_seal_policy() == BallotBoxSealPolicy::SEAL_AT_CLOSE;
+    // Ballots are evidence an election took voting even when its status
+    // says otherwise, and each box holding one must be sealed.
+    let ballot_boxes = boxes_with_ballots(&ballot_box.store, event_id).await?;
     let uuids: Vec<Uuid> = ids
         .iter()
         .map(|id| Uuid::parse_str(id))
@@ -459,7 +525,12 @@ async fn snapshot_for(
         })
         .map(|seal| (seal.election_id.to_string(), seal.area_id.to_string()))
         .collect();
-    let mut all_channels_closed = !elections.is_empty();
+    // Only elections that took voting must be closed and sealed; an untouched
+    // one (published or not) is neither, and is never vacuous proof either:
+    // with none exercised, nothing is closed.
+    let mut any_exercised = false;
+    let mut all_channels_closed = true;
+    let mut exercised_ids = BTreeSet::new();
     let mut election_evidence = Vec::new();
     for election in elections {
         let election_presentation = election
@@ -475,15 +546,42 @@ async fn snapshot_for(
             .map(serde_json::from_value)
             .transpose()?
             .unwrap_or_default();
-        all_channels_closed &= status.as_ref().is_some_and(|status| {
-            deadline::seal_deadline(status, &channels, &election_presentation)
-                .is_some_and(|(_, deadline)| deadline <= chrono::Utc::now())
+        let has_ballots = ballot_boxes
+            .iter()
+            .any(|(election_id, _)| *election_id == election.id);
+        let activity = election_activity(status.as_ref(), has_ballots, seal_at_close);
+        // The seal's own close rule: every counted channel CLOSED with a stop
+        // date, and the grace deadline passed.
+        let voting_closed = (activity == ElectionActivity::Exercised).then(|| {
+            status.as_ref().is_some_and(|status| {
+                deadline::seal_deadline(status, &channels, &election_presentation)
+                    .is_some_and(|(_, deadline)| deadline <= chrono::Utc::now())
+            })
         });
+        if let Some(closed) = voting_closed {
+            any_exercised = true;
+            all_channels_closed &= closed;
+            exercised_ids.insert(election.id.clone());
+        }
         election_evidence.push(ElectionEvidence {
             election_id: election.id,
             status,
+            activity: Some(activity),
+            voting_closed,
         });
     }
+    let all_channels_closed = any_exercised && all_channels_closed;
+    // The boxes to seal: the published ones of the elections that took
+    // voting, and every box holding a ballot, even of an election no longer
+    // listed. The official scope seals nothing.
+    let expected_boxes = match scope {
+        SnapshotScope::Official => BTreeSet::new(),
+        SnapshotScope::Tested => published_boxes
+            .into_iter()
+            .filter(|(election_id, _)| exercised_ids.contains(election_id))
+            .chain(ballot_boxes)
+            .collect(),
+    };
     Ok(EventEvidence {
         event_id: event_id.into(),
         configuration: configuration(tx, tenant, event_id).await?,
@@ -497,7 +595,7 @@ async fn snapshot_for(
         received_ballot_count: u64::try_from(received_ballot_count)?,
         tally_session_count: u64::try_from(tally_count)?,
         publication,
-        seal_at_close: presentation.ballot_box_seal_policy() == BallotBoxSealPolicy::SEAL_AT_CLOSE,
+        seal_at_close,
         expected_boxes,
         sealed_boxes,
         all_channels_closed,
@@ -758,45 +856,131 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
+    fn approved(area: &str, election: &str, byte: &str) -> BallotDesign {
+        BallotDesign {
+            area: area.into(),
+            election: election.into(),
+            sha256: byte.repeat(32),
+            version: 1,
+        }
+    }
+
+    fn digest(area: &str, election: &str, byte: &str) -> DesignDigest {
+        DesignDigest {
+            area: area.into(),
+            election: election.into(),
+            sha256: byte.repeat(32),
+        }
+    }
+
+    /// The admission comparison of the digests, as the design check makes it.
+    fn problems(approved: &[BallotDesign], published: &[DesignDigest]) -> Vec<String> {
+        let mismatches = sequent_core::election_config::design::mismatches(approved, published);
+        published_design_problems(approved, published, &mismatches, 0)
+    }
+
     #[test]
-    fn complete_publication_requires_each_approved_design_exactly_once() {
-        let approved = [
-            BallotDesign {
-                area: "Area A".into(),
-                election: "election".into(),
-                sha256: "ab".repeat(32),
-                version: 1,
-            },
-            BallotDesign {
-                area: "Area B".into(),
-                election: "election".into(),
-                sha256: "cd".repeat(32),
-                version: 1,
-            },
+    fn a_partial_publication_of_signed_designs_is_valid_without_its_untouched_siblings() {
+        let signed = [
+            approved("Area A", "president", "ab"),
+            approved("Area B", "president", "cd"),
+            approved("Area A", "senate", "ef"),
+            approved("Area B", "senate", "12"),
         ];
-        let a = DesignDigest {
-            area: "Area A".into(),
-            election: "election".into(),
-            sha256: "ab".repeat(32),
+        // Only the president Post is published, every one of its areas once.
+        let president = [
+            digest("Area B", "president", "cd"),
+            digest("Area A", "president", "ab"),
+        ];
+        assert_eq!(problems(&signed, &president), Vec::<String>::new());
+        // Both Posts, in two publications.
+        let both = [
+            digest("Area A", "president", "ab"),
+            digest("Area B", "president", "cd"),
+            digest("Area A", "senate", "ef"),
+            digest("Area B", "senate", "12"),
+        ];
+        assert_eq!(problems(&signed, &both), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_published_ballot_outside_the_signed_designs_is_refused() {
+        let signed = [
+            approved("Area A", "president", "ab"),
+            approved("Area B", "president", "cd"),
+        ];
+        let refused = |published: &[DesignDigest], needle: &str| {
+            let found = problems(&signed, published);
+            assert!(
+                found.iter().any(|problem| problem.contains(needle)),
+                "{needle}: {found:?}"
+            );
         };
-        let b = DesignDigest {
-            area: "Area B".into(),
-            election: "election".into(),
-            sha256: "cd".repeat(32),
-        };
-        assert!(complete_designs(&approved, &[b.clone(), a.clone()]));
-        assert!(!complete_designs(&approved, &[a.clone()]));
-        assert!(!complete_designs(&approved, &[a.clone(), a.clone()]));
-        assert!(!complete_designs(
-            &approved,
-            &[a.clone(), b.clone(), b.clone()]
-        ));
-        let changed = DesignDigest {
-            sha256: "ef".repeat(32),
-            ..b
-        };
-        assert!(!complete_designs(&approved, &[a, changed]));
-        assert!(!complete_designs(&[], &[]));
+        // A changed (tampered) design.
+        refused(
+            &[
+                digest("Area A", "president", "ab"),
+                digest("Area B", "president", "99"),
+            ],
+            "Area B",
+        );
+        // An area the signed configuration has no design for.
+        refused(
+            &[
+                digest("Area A", "president", "ab"),
+                digest("Area B", "president", "cd"),
+                digest("Area C", "president", "ab"),
+            ],
+            "Area C in president is not an approved ballot",
+        );
+        // A Post the signed configuration approves nothing for.
+        refused(
+            &[digest("Area A", "mayor", "ab")],
+            "approves no ballot for this publication's Posts",
+        );
+        // One design used twice.
+        refused(
+            &[
+                digest("Area A", "president", "ab"),
+                digest("Area A", "president", "ab"),
+                digest("Area B", "president", "cd"),
+            ],
+            "more than one ballot for Area A in president",
+        );
+        // A published Post missing one of its approved ballots.
+        refused(
+            &[digest("Area A", "president", "ab")],
+            "Area B in president is not in this publication",
+        );
+        // Nothing published.
+        refused(&[], "has no ballots");
+        // A style without EML has no digest to compare.
+        let published = [
+            digest("Area A", "president", "ab"),
+            digest("Area B", "president", "cd"),
+        ];
+        let found = published_design_problems(&signed, &published, &[], 1);
+        assert!(found.iter().any(|problem| problem.contains("no EML")));
+    }
+
+    #[test]
+    fn ambiguous_signed_evidence_is_never_a_match() {
+        // Two approved designs for one ballot: which one is signed is not
+        // for readiness to choose, even when the published one is either.
+        let signed = [
+            approved("Area A", "president", "ab"),
+            approved("Area A", "president", "cd"),
+        ];
+        let found = problems(&signed, &[digest("Area A", "president", "ab")]);
+        assert!(
+            found
+                .iter()
+                .any(|problem| problem.contains("more than one design for Area A in president")),
+            "{found:?}"
+        );
+        // No signed design at all.
+        let unsigned = problems(&[], &[digest("Area A", "president", "ab")]);
+        assert!(!unsigned.is_empty());
     }
 
     struct Recorder {

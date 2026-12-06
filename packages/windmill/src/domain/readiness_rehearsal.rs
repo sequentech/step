@@ -325,7 +325,10 @@ fn subset_findings(official: &EventEvidence, stl: &EventEvidence) -> Vec<Readine
 }
 
 fn is_lifecycle(code: FindingCode) -> bool {
-    matches!(code, FindingCode::NoElections | FindingCode::ChannelsOpen)
+    matches!(
+        code,
+        FindingCode::NoElections | FindingCode::NoElectionVoted | FindingCode::ChannelsOpen
+    )
 }
 
 /// The official event must be untouched; a rehearsal event must have closed.
@@ -355,13 +358,13 @@ fn seal_findings(event: &EventEvidence, role: EventRole) -> Vec<ReadinessFinding
 fn lifecycle_message(comparison: RehearsalComparison) -> &'static str {
     match comparison {
         RehearsalComparison::ErtStl => {
-            "The ERT and STL events each have elections and every voting channel closed"
+            "The ERT and STL events each have an election that took voting and each one that did is closed"
         }
         RehearsalComparison::OfficialErt => {
-            "The official event has never opened voting and holds no ballots or tally sessions; the ERT event has elections and every voting channel closed"
+            "The official event has never opened voting and holds no ballots or tally sessions; the ERT event has an election that took voting and each one that did is closed"
         }
         RehearsalComparison::OfficialStl => {
-            "The official event has never opened voting and holds no ballots or tally sessions; the STL event has elections and every voting channel closed"
+            "The official event has never opened voting and holds no ballots or tally sessions; the STL event has an election that took voting and each one that did is closed"
         }
     }
 }
@@ -418,7 +421,7 @@ pub fn evaluate_rehearsal(
     facts.push((
         Seal,
         seal,
-        "Each rehearsal event's complete publication matches its own signed manifest and every expected ballot box is sealed",
+        "Each rehearsal event's published ballots are signed designs of their elections and each election that took voting has its ballot boxes sealed",
     ));
     let checks: Vec<RehearsalCheck> = facts
         .into_iter()

@@ -337,15 +337,15 @@ const dutchTranslation: TranslationType = {
                 no_elections: "Het {{event}} evenement heeft geen verkiezingen.",
                 publication_missing: "Het {{event}} evenement heeft geen actieve publicatie.",
                 publication_mismatch:
-                    "De {{design_count}} gepubliceerde stembiljetontwerpen van het {{event}} evenement komen niet overeen met alle ontwerpen van de ondertekende configuratie.",
+                    "De {{design_count}} gepubliceerde stembiljetontwerpen van het {{event}} evenement zijn niet precies de ondertekende ontwerpen van de verkiezingen die ze publiceren.",
                 publication_empty:
                     "De gepubliceerde stembiljetontwerpen van het {{event}} evenement konden niet worden gecontroleerd aan de hand van een ondertekende configuratie.",
-                channels_open:
-                    "Het geteste evenement heeft nog stemkanalen die niet gesloten zijn.",
+                channels_open: "{{scope}} heeft de stemming geopend en nog niet volledig gesloten.",
                 seal_at_close_off:
                     "Het geteste evenement verzegelt de stembussen niet bij sluiting.",
-                no_expected_boxes:
-                    "De publicatie van het geteste evenement verwacht geen stembussen.",
+                no_expected_boxes: "{{scope}} heeft geen stembus om te verzegelen.",
+                no_election_voted:
+                    "Geen enkele verkiezing van het {{event}} evenement heeft ooit de stemming geopend.",
                 boxes_unsealed:
                     "Verkiezing {{election}} van het geteste evenement heeft {{unsealed}} onverzegelde stembussen.",
             },
@@ -854,7 +854,7 @@ const dutchTranslation: TranslationType = {
                     publication:
                         "De officiële publicatie komt overeen met de ondertekende configuratie.",
                     tested_finished:
-                        "De stemkanalen van het geteste evenement zijn gesloten en alle verwachte stembussen zijn verzegeld.",
+                        "Elke geteste verkiezing die de stemming opende is gesloten en haar stembussen zijn verzegeld; ongebruikte verkiezingen hoeven dat niet.",
                 },
                 fields: {
                     report: "Gereedheidsrapport",

@@ -785,12 +785,14 @@ const spanishTranslation: TranslationType = {
                 no_elections: "El evento {{event}} no tiene elecciones.",
                 publication_missing: "El evento {{event}} no tiene ninguna publicación activa.",
                 publication_mismatch:
-                    "Los {{design_count}} diseños de papeleta publicados del evento {{event}} no coinciden con todos los diseños de su configuración firmada.",
+                    "Los {{design_count}} diseños de papeleta publicados del evento {{event}} no son exactamente los diseños firmados de las elecciones que publican.",
                 publication_empty:
                     "Los diseños de papeleta publicados del evento {{event}} no se pudieron comprobar con una configuración firmada.",
-                channels_open: "El evento de prueba todavía tiene canales de votación sin cerrar.",
+                channels_open: "{{scope}} abrió la votación y aún no ha terminado de cerrarla.",
                 seal_at_close_off: "El evento de prueba no sella las urnas al cierre.",
-                no_expected_boxes: "La publicación del evento de prueba no espera ninguna urna.",
+                no_expected_boxes: "{{scope}} no tiene ninguna urna que sellar.",
+                no_election_voted:
+                    "Ninguna elección del evento {{event}} llegó a abrir la votación.",
                 boxes_unsealed:
                     "La elección {{election}} del evento de prueba tiene {{unsealed}} urnas sin sellar.",
             },
@@ -1294,7 +1296,7 @@ const spanishTranslation: TranslationType = {
                         "El evento oficial nunca ha abierto la votación y no tiene votos ni sesiones de recuento.",
                     publication: "La publicación oficial coincide con su configuración firmada.",
                     tested_finished:
-                        "Los canales de votación del evento probado están cerrados y todas las urnas previstas están selladas.",
+                        "Cada elección probada que abrió la votación está cerrada y sus urnas están selladas; las elecciones sin usar no lo necesitan.",
                 },
                 fields: {
                     report: "Informe de preparación",

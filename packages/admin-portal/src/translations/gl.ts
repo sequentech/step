@@ -331,12 +331,14 @@ const galegoTranslation: TranslationType = {
                 no_elections: "O evento {{event}} non ten eleccións.",
                 publication_missing: "O evento {{event}} non ten ningunha publicación activa.",
                 publication_mismatch:
-                    "Os {{design_count}} deseños de papeleta publicados do evento {{event}} non coinciden con todos os deseños da súa configuración asinada.",
+                    "Os {{design_count}} deseños de papeleta publicados do evento {{event}} non son exactamente os deseños asinados das eleccións que publican.",
                 publication_empty:
                     "Os deseños de papeleta publicados do evento {{event}} non se puideron comprobar cunha configuración asinada.",
-                channels_open: "O evento de proba aínda ten canles de votación sen pechar.",
+                channels_open: "{{scope}} abriu a votación e aínda non rematou de pechala.",
                 seal_at_close_off: "O evento de proba non sela as urnas ao peche.",
-                no_expected_boxes: "A publicación do evento de proba non espera ningunha urna.",
+                no_expected_boxes: "{{scope}} non ten ningunha urna que selar.",
+                no_election_voted:
+                    "Ningunha elección do evento {{event}} chegou a abrir a votación.",
                 boxes_unsealed:
                     "A elección {{election}} do evento de proba ten {{unsealed}} urnas sen selar.",
             },
@@ -841,7 +843,7 @@ const galegoTranslation: TranslationType = {
                         "O evento oficial nunca abriu a votación e non ten votos nin sesións de reconto.",
                     publication: "A publicación oficial coincide coa súa configuración asinada.",
                     tested_finished:
-                        "As canles de votación do evento probado están pechadas e todas as urnas previstas están seladas.",
+                        "Cada elección probada que abriu a votación está pechada e as súas urnas están seladas; as eleccións sen usar non o precisan.",
                 },
                 fields: {
                     report: "Informe de preparación",
