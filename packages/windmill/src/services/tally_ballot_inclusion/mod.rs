@@ -5,15 +5,22 @@
 //! Whether the ballot behind a voter's receipt is among the inputs a tally
 //! session actually counted.
 //!
-//! The receipt carries two references, read strictly and resolved apart:
-//! the printed short Ballot ID, the ballot box's signed short receipt, which
-//! names at most one received ballot of the event; and the full ballot hash
-//! the receipt signs, which must name exactly one received ballot of the
-//! session's elections. Either way the receipt must verify against the
-//! public ballot box key retained for the event under the receipt's key ID
-//! (never the signing key), and the ballot must be cast in an election and
-//! area of the session. Only the receipt, the ballot's content and status
-//! are read: never who received it.
+//! Two references are read strictly and resolved apart:
+//! - the printed short Ballot ID, the ballot box's signed short receipt,
+//!   names at most one received ballot of the event, and only through its
+//!   stored signed receipt;
+//! - the full ballot hash names exactly one received ballot of the
+//!   session's elections, the one whose receipt signs it. When none has it
+//!   and the event signs no receipts (the default `disabled` receipts
+//!   policy), it names the ballot of the session's elections cast directly
+//!   under it, bound to it by its content or its seal envelope (see
+//!   [`direct_cast`]). In an event that signs receipts, a hash no receipt
+//!   signs is unresolved.
+//!
+//! A receipt must verify against the public ballot box key retained for the
+//! event under the receipt's key ID (never the signing key), and the ballot
+//! must be cast in an election and area of the session. Only the receipt or
+//! the cast row's place, stored form and status are read: never who cast it.
 //!
 //! Only a finished electoral results tally is checked: an initialization
 //! report counts no cast ballot. A session's local id is never taken to be
@@ -34,21 +41,28 @@
 //!   batches' stored, manager-signed `Ballots` messages, the inputs the
 //!   trustees mixed and decrypted; a sealed area's seal and boards must
 //!   agree;
+//! - boards answer only for the batches the run recorded posting for the
+//!   area (its weight mask), fixed before any board is searched: the
+//!   ballot found on another of the area's boards is a disagreement, never
+//!   inclusion, and a run that recorded no batches for an area (before its
+//!   annotations existed) proves nothing from its boards;
 //! - absence is concluded only when every batch the run recorded posting
-//!   for the area was read. A run that recorded no batches for an area
-//!   (before its annotations existed) proves inclusion only.
+//!   for the area was read.
 //!
 //! The answer is only a status and a reason: never the voter, the area, the
 //! contest, the choices or any other ballot data.
 
 pub mod decision;
+pub mod direct_cast;
 pub mod provenance;
 pub mod seal;
 
+use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::protocol_board::get_tally_boards_with_dkg;
 use crate::postgres::tally_provenance::latest_session_results_event;
 use crate::postgres::tally_session::get_tally_session_by_id_if_exist;
 use crate::postgres::tally_session_contest::get_tally_session_contests;
+use crate::services::ballot_box_key::receipts_policy;
 use crate::services::ballot_box_reads::get_event_ballot_box;
 use crate::services::cast_vote_seal::{sealing, Sealing};
 use crate::services::ceremonies::tally_boards::area_ballot;
@@ -59,6 +73,9 @@ use cryptography::context::RistrettoCtx;
 use cryptography::cryptosystem::naoryung::Ciphertext;
 use deadpool_postgres::Transaction;
 use decision::{AreaEvidence, BallotReference, Inclusion, UnavailableReason};
+use direct_cast::{bound_to_hash, full_hash_source, HashSource, StoredForm};
+use electoral_log::adapters::ballot_box::BallotStatus;
+use electoral_log::adapters::ballot_box_reads::DirectCastEvidence;
 use electoral_log::adapters::ballot_box_received::{ReceiptEvidence, ReceivedStatus};
 use electoral_log::adapters::ballot_box_seal::{BallotBoxId, SealOutcome};
 use electoral_log::adapters::postgres::PostgresStore;
@@ -176,35 +193,83 @@ fn content_matches_hash(
     computed.as_deref() == Some(ballot_hash)
 }
 
-/// The receipt evidence of the one received ballot `reference` names among
-/// the session's elections, if it names exactly one.
+/// The ballot a reference names: through its signed receipt, or cast
+/// directly under its full ballot hash.
+enum NamedBallot {
+    Receipt(ReceiptEvidence),
+    DirectCast(DirectCastEvidence),
+}
+
+impl NamedBallot {
+    fn election_id(&self) -> &str {
+        match self {
+            NamedBallot::Receipt(received) => &received.election_id,
+            NamedBallot::DirectCast(cast) => &cast.election_id,
+        }
+    }
+
+    fn area_id(&self) -> &str {
+        match self {
+            NamedBallot::Receipt(received) => &received.area_id,
+            NamedBallot::DirectCast(cast) => &cast.area_id,
+        }
+    }
+
+    /// The full ballot hash it is counted under.
+    fn ballot_hash(&self) -> &str {
+        match self {
+            NamedBallot::Receipt(received) => &received.ballot_hash,
+            NamedBallot::DirectCast(cast) => &cast.ballot_id,
+        }
+    }
+
+    fn content(&self) -> &str {
+        match self {
+            NamedBallot::Receipt(received) => &received.content,
+            NamedBallot::DirectCast(cast) => &cast.content,
+        }
+    }
+}
+
+/// The one ballot `reference` names among the session's elections, if it
+/// names exactly one: a short Ballot ID through its stored signed receipt
+/// only; a full ballot hash through the one receipt that signs it or, when
+/// none does and the event signs no receipts, as the ballot cast directly
+/// under it.
 async fn resolve(
+    hasura_transaction: &Transaction<'_>,
     store: &PostgresStore,
+    tenant_id: &str,
     election_event_id: &str,
     election_ids: &[String],
     reference: &BallotReference,
-) -> Result<Option<ReceiptEvidence>> {
-    match reference {
+) -> Result<Option<NamedBallot>> {
+    let ballot_hash = match reference {
         BallotReference::ShortId(ballot_id) => {
-            store
+            let received = store
                 .receipt_evidence_in_event(election_event_id, ballot_id)
-                .await
-        }
-        BallotReference::BallotHash(ballot_hash) => {
-            let mut found = store
-                .receipt_evidence_by_hash_in_event(
-                    election_event_id,
-                    election_ids,
-                    ballot_hash,
-                    BALLOT_HASH_MATCHES_READ,
-                )
                 .await?;
-            Ok(match found.len() {
-                1 => found.pop(),
-                _ => None,
-            })
+            return Ok(received.map(NamedBallot::Receipt));
         }
-    }
+        BallotReference::BallotHash(ballot_hash) => ballot_hash,
+    };
+    let mut found = store
+        .receipt_evidence_by_hash_in_event(
+            election_event_id,
+            election_ids,
+            ballot_hash,
+            BALLOT_HASH_MATCHES_READ,
+        )
+        .await?;
+    let event = get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
+    Ok(match full_hash_source(found.len(), &receipts_policy(&event)?) {
+        HashSource::SignedReceipt => found.pop().map(NamedBallot::Receipt),
+        HashSource::DirectCast => store
+            .direct_cast_evidence_in_event(election_event_id, election_ids, ballot_hash)
+            .await?
+            .map(NamedBallot::DirectCast),
+        HashSource::Unresolved => None,
+    })
 }
 
 /// Every board of the session by batch, with its inputs as its stored
@@ -380,32 +445,54 @@ async fn inclusion(
         return Ok(unavailable(UnavailableReason::Unresolved));
     };
 
-    // Resolve the reference: one received ballot of an election and area
-    // this session counts, with a receipt the public ballot box key retained
-    // for the event under the receipt's key ID verifies. The signing key is
-    // never read.
+    // Resolve the reference: one ballot of an election and area this
+    // session counts. A receipt must verify against the public ballot box
+    // key retained for the event under the receipt's key ID; the signing key
+    // is never read. A directly cast ballot is bound to its hash below.
     let election_ids = session.election_ids.clone().unwrap_or_default();
     let ballot_box = get_event_ballot_box(hasura_transaction, tenant_id, election_event_id).await?;
     let store = ballot_box.store;
-    let received = resolve(&store, election_event_id, &election_ids, &reference).await?;
-    let Some(received) = received else {
+    let named = resolve(
+        hasura_transaction,
+        &store,
+        tenant_id,
+        election_event_id,
+        &election_ids,
+        &reference,
+    )
+    .await?;
+    let Some(named) = named else {
         return Ok(unavailable(UnavailableReason::Unresolved));
     };
-    let retained =
-        public_ballot_keys::list(hasura_transaction, tenant_id, election_event_id).await?;
-    let Some(key) = receipt_key(&retained, election_event_id, &received.key_id) else {
-        return Ok(unavailable(UnavailableReason::Unresolved));
-    };
-    let in_scope = election_ids.contains(&received.election_id)
+    let election_id = named.election_id().to_string();
+    let area_id = named.area_id().to_string();
+    let in_scope = election_ids.contains(&election_id)
         && session
             .area_ids
             .as_deref()
-            .is_none_or(|areas| areas.is_empty() || areas.contains(&received.area_id));
-    if !in_scope || !authentic(tenant_id, &received, &key) {
+            .is_none_or(|areas| areas.is_empty() || areas.contains(&area_id));
+    if !in_scope {
         return Ok(unavailable(UnavailableReason::Unresolved));
     }
-    if received.status != ReceivedStatus::Cast {
-        return Ok(unavailable(UnavailableReason::NotCast));
+    match &named {
+        NamedBallot::Receipt(received) => {
+            let retained =
+                public_ballot_keys::list(hasura_transaction, tenant_id, election_event_id).await?;
+            let Some(key) = receipt_key(&retained, election_event_id, &received.key_id) else {
+                return Ok(unavailable(UnavailableReason::Unresolved));
+            };
+            if !authentic(tenant_id, received, &key) {
+                return Ok(unavailable(UnavailableReason::Unresolved));
+            }
+            if received.status != ReceivedStatus::Cast {
+                return Ok(unavailable(UnavailableReason::NotCast));
+            }
+        }
+        NamedBallot::DirectCast(cast) => {
+            if cast.status != BallotStatus::Valid {
+                return Ok(unavailable(UnavailableReason::NotCast));
+            }
+        }
     }
 
     // Only a finished run's inputs are final.
@@ -430,7 +517,7 @@ async fn inclusion(
         tally_session_id,
     )
     .await?;
-    if let Err(reason) = run_provenance(recorded.as_ref(), &received.election_id) {
+    if let Err(reason) = run_provenance(recorded.as_ref(), &election_id) {
         return Ok(unavailable(reason));
     }
 
@@ -444,9 +531,7 @@ async fn inclusion(
     .await?;
     let contests: Vec<&TallySessionContest> = session_contests
         .iter()
-        .filter(|contest| {
-            contest.election_id == received.election_id && contest.area_id == received.area_id
-        })
+        .filter(|contest| contest.election_id == election_id && contest.area_id == area_id)
         .collect();
     if contests.is_empty() {
         return Ok(unavailable(UnavailableReason::Unresolved));
@@ -454,21 +539,43 @@ async fn inclusion(
 
     // A sealed cast vote's content opens only through the HSM: its areas
     // answer from their seals alone. A plaintext one that does not hash to
-    // its signed ballot hash is not the ballot the receipt names.
+    // its ballot hash is not the ballot the reference names, nor is a
+    // directly cast sealed one whose envelope is not its row's.
     let policy = session
         .configuration
         .clone()
         .unwrap_or_default()
         .get_contest_encryption_policy();
-    let readable = match sealing(hasura_transaction, tenant_id, election_event_id).await? {
-        Sealing::Legacy => {
-            if !content_matches_hash(&received.content, &received.ballot_hash, &policy) {
-                return Ok(unavailable(UnavailableReason::Inconsistent));
-            }
-            true
-        }
-        Sealing::Required(_) => false,
+    let form = match sealing(hasura_transaction, tenant_id, election_event_id).await? {
+        Sealing::Legacy => StoredForm::Plaintext,
+        Sealing::Required(_) => StoredForm::Sealed {
+            tenant_id,
+            election_event_id,
+        },
     };
+    let bound = match &named {
+        NamedBallot::Receipt(received) => match form {
+            StoredForm::Plaintext => {
+                if content_matches_hash(&received.content, &received.ballot_hash, &policy) {
+                    Ok(())
+                } else {
+                    Err(UnavailableReason::Inconsistent)
+                }
+            }
+            StoredForm::Sealed { .. } => Ok(()),
+        },
+        // Only a full ballot hash names a directly cast ballot.
+        NamedBallot::DirectCast(cast) => match &reference {
+            BallotReference::BallotHash(typed) => {
+                bound_to_hash(cast, typed, form, &policy, content_matches_hash)
+            }
+            BallotReference::ShortId(_) => Err(UnavailableReason::Unresolved),
+        },
+    };
+    if let Err(reason) = bound {
+        return Ok(unavailable(reason));
+    }
+    let readable = matches!(form, StoredForm::Plaintext);
     let boards = if readable {
         session_boards(
             hasura_transaction,
@@ -484,7 +591,7 @@ async fn inclusion(
     let mut areas = Vec::with_capacity(contests.len());
     for contest in contests {
         let ciphertext = readable.then(|| {
-            area_ballot(&received.content, &policy, contest)
+            area_ballot(named.content(), &policy, contest)
                 .ok()
                 .map(|ballot| ballot.into_ciphertext())
         });
@@ -493,7 +600,7 @@ async fn inclusion(
             ciphertext,
             boards: &boards,
         };
-        let evidence = area_evidence(&store, tenant_id, area, &received.ballot_hash).await?;
+        let evidence = area_evidence(&store, tenant_id, area, named.ballot_hash()).await?;
         areas.push(evidence);
     }
     Ok(decision::decide(&areas))

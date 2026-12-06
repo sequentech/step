@@ -125,7 +125,11 @@ pub enum AreaEvidence {
 /// that message cannot be read.
 ///
 /// A ciphertext is randomized, so finding it among the area's inputs is
-/// finding the ballot. Absence needs every expected batch read.
+/// finding the ballot, but only on a batch the run recorded posting: the
+/// expected batches are fixed before any board is searched. Without them
+/// the boards prove nothing, and a match on a board of the area outside
+/// them is a disagreement, never inclusion. Absence needs every expected
+/// batch read.
 pub fn board_evidence<T: PartialEq, B: AsRef<[T]>>(
     ciphertext: Option<&T>,
     expected: Option<&[i64]>,
@@ -134,18 +138,24 @@ pub fn board_evidence<T: PartialEq, B: AsRef<[T]>>(
     let Some(ciphertext) = ciphertext else {
         return AreaEvidence::Incomplete;
     };
-    let found = boards
-        .iter()
-        .filter_map(|(_, inputs)| inputs.as_ref())
-        .any(|inputs| inputs.as_ref().contains(ciphertext));
+    let expected = match expected {
+        Some(expected) if !expected.is_empty() => expected,
+        _ => return AreaEvidence::NoEvidence,
+    };
+    let mut found = false;
+    for (batch, inputs) in boards {
+        let Some(inputs) = inputs else {
+            continue;
+        };
+        if inputs.as_ref().contains(ciphertext) {
+            if !expected.contains(batch) {
+                return AreaEvidence::Inconsistent;
+            }
+            found = true;
+        }
+    }
     if found {
         return AreaEvidence::Found;
-    }
-    let Some(expected) = expected else {
-        return AreaEvidence::NoEvidence;
-    };
-    if expected.is_empty() {
-        return AreaEvidence::NoEvidence;
     }
     let complete = expected.iter().all(|batch| {
         boards
@@ -276,11 +286,38 @@ mod tests {
     }
 
     #[test]
-    fn a_run_that_recorded_no_batches_proves_only_inclusion() {
+    fn a_run_that_recorded_no_batches_proves_nothing_from_its_boards() {
         let boards = vec![(10, Some(vec![1]))];
-        assert_eq!(board_evidence(Some(&1), None, &boards), Found);
+        assert_eq!(board_evidence(Some(&1), None, &boards), NoEvidence);
+        assert_eq!(board_evidence(Some(&1), Some(&[]), &boards), NoEvidence);
         assert_eq!(board_evidence(Some(&9), None, &boards), NoEvidence);
         assert_eq!(board_evidence(Some(&9), Some(&[]), &boards), NoEvidence);
+    }
+
+    #[test]
+    fn a_match_outside_the_expected_batches_is_never_inclusion() {
+        // Batch 11 is the area's but the run recorded posting only 10.
+        let extra = vec![(10, Some(vec![1])), (11, Some(vec![7]))];
+        assert_eq!(board_evidence(Some(&7), Some(&[10]), &extra), Inconsistent);
+        // Not even beside a match on an expected batch.
+        let both = vec![(10, Some(vec![7])), (11, Some(vec![7]))];
+        assert_eq!(board_evidence(Some(&7), Some(&[10]), &both), Inconsistent);
+        // Whatever order the boards are read in.
+        let reversed = vec![(11, Some(vec![7])), (10, Some(vec![7]))];
+        assert_eq!(
+            board_evidence(Some(&7), Some(&[10]), &reversed),
+            Inconsistent
+        );
+        // An extra board without the ballot changes nothing.
+        let quiet = vec![(10, Some(vec![7])), (11, Some(vec![2])), (12, None)];
+        assert_eq!(board_evidence(Some(&7), Some(&[10]), &quiet), Found);
+        assert_eq!(board_evidence(Some(&9), Some(&[10]), &quiet), NotFound);
+        // And reaches the answer as a disagreement.
+        let evidence = board_evidence(Some(&7), Some(&[10]), &extra);
+        assert_eq!(
+            decide(&[evidence]),
+            unavailable(UnavailableReason::Inconsistent)
+        );
     }
 
     #[test]
