@@ -36,8 +36,6 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import lombok.extern.jbosslog.JBossLog;
 import org.keycloak.Config;
 import org.keycloak.authentication.AuthenticationFlowContext;
@@ -828,14 +826,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       log.info("getMismatchedFields(): field=" + field.getKey() + "..");
       if (!field.getValue().asBoolean()) {
         String key = field.getKey();
-        String value = null;
-        // First and middle names compared together (driver's license, seaman's book, passport)
-        if (key.equals("firstName.middleName")) {
-          value = givenNames(applicantDataMap.get("firstName"), applicantDataMap.get("middleName"));
-          key = "First name, Middle name";
-        } else {
-          value = applicantDataMap.get(key);
-        }
+        String value = applicantDataMap.get(key);
         log.info("getMismatchedFields(): field=" + key + ", value = " + value);
 
         if (value == null) {
@@ -861,19 +852,6 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       }
     }
     return mismatchedFields;
-  }
-
-  /**
-   * The first and middle names, separated by a comma, leaving out the missing ones.
-   *
-   * @return null if both are missing
-   */
-  static String givenNames(String firstName, String middleName) {
-    String names =
-        Stream.of(firstName, middleName)
-            .filter(name -> name != null && !name.isBlank())
-            .collect(Collectors.joining(", "));
-    return names.isEmpty() ? null : names;
   }
 
   private String getAttributeDisplayName(

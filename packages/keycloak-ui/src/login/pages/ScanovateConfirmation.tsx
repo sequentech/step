@@ -65,16 +65,25 @@ export default function ScanovateConfirmation(
     const retry = text("scanovateConfirmRetry")
     const languageTag = i18n.currentLanguage.languageTag
     const noneText = text("scanovateConfirmNone")
+    const emptyText = text("empty")
     const reviewHint = text("scanovateConfirmReviewHint")
     const reviewedText = text("scanovateConfirmReviewed")
-    const rows = storedAttributes.map((attribute) => ({
-        key: attribute.key,
-        label: dynamicText(kcContext, i18n, attribute.key),
+    const rows = storedAttributes.map((attribute) => {
         // The document shows there is none, however the voter wrote it ("_", "N/A").
-        value: none.has(attribute.key) ? noneText.text : displayValue(attribute, languageTag),
-        review: review.has(attribute.key),
-        none: none.has(attribute.key),
-    }))
+        const printedNone = none.has(attribute.key)
+        const empty = !printedNone && attribute.value.trim() === ""
+        return {
+            key: attribute.key,
+            label: dynamicText(kcContext, i18n, attribute.key),
+            value: printedNone
+                ? noneText.text
+                : empty
+                  ? emptyText.text
+                  : displayValue(attribute, languageTag),
+            review: review.has(attribute.key),
+            none: printedNone || empty,
+        }
+    })
     const needsReview = rows.some((row) => row.review)
     if (documentType !== undefined && documentType !== DEFAULT_DOCUMENT_TYPE) {
         rows.push({

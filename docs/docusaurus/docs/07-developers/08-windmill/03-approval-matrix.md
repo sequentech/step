@@ -220,9 +220,8 @@ Opened from an application, the example is read from its decision record
   unknown, not unreadable: the recorded inputs are still replayed, but with an unknown number of
   compared candidates the decisions aren't compared. A
 compared field without a recorded result is sent without one (as the backend decides it) and
-shown as not recorded; the middle name of an ID that gives first and middle name together
-(`GivenNames::TOGETHER`, or `GivenNames::MACHINE_READABLE` for a passport, whose given names also
-match the voter's first name alone) has no result of its own. The decisions are compared only when the
+shown as not recorded, like the middle name of a decision recorded before every ID compared it on
+its own. The decisions are compared only when the
 applied example replays the record exactly and one candidate or none was compared.
 
 The panel's source is in-session state of `EditElectionEventApprovals`, scoped to the tenant and

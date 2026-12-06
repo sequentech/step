@@ -12,9 +12,6 @@ import {
     IApplication,
     IRegistryVoter,
     enrolledAttributes,
-    firstNameOnlyText,
-    middleNameNotChecked,
-    middleNameNotRead,
     applicantNameWithMiddle,
     matchedVoterId,
     middleNameOcrTier,
@@ -40,7 +37,6 @@ import {
     enrollmentSummary,
     initials,
     isAlreadyEnrolled,
-    jointNames,
     joinList,
     listAnnotation,
     rankCandidates,
@@ -312,63 +308,65 @@ describe("comparing with a registry voter", () => {
 
     it("compares each field", () => {
         expect(compareWithVoter(application(), voter(), FIELDS)).toEqual([
-            {
-                fields: ["firstName", "middleName"],
-                enrollment: "JUAN CARLOS",
-                registry: "Juan",
-                same: false,
-            },
+            {fields: ["firstName"], enrollment: "JUAN CARLOS", registry: "Juan", same: false},
+            {fields: ["middleName"], enrollment: "", registry: "", same: true},
             {fields: ["lastName"], enrollment: "DELA CRUZ", registry: "Dela Cruz", same: true},
             {fields: ["dateOfBirth"], enrollment: "1990-01-01", registry: "1990-01-01", same: true},
             {fields: ["embassy"], enrollment: "Tokyo PE", registry: "Tokyo PE", same: true},
         ])
     })
 
-    it("compares first and middle name together for a driver's license", () => {
-        const license = application({
-            applicant_data: {
-                "firstName": "Juan",
-                "middleName": "Carlos",
-                "lastName": "Cruz",
-                "sequent.read-only.id-card-type": "driversLicense",
-            },
-        })
-        const registered = voter({
-            first_name: "Juan Carlos",
-            last_name: "Cruz",
-            attributes: {middleName: [""]},
-        })
-        expect(
-            compareWithVoter(license, registered, ["firstName", "middleName", "lastName"])
-        ).toEqual([
-            {
-                fields: ["firstName", "middleName"],
-                enrollment: "Juan Carlos",
-                registry: "Juan Carlos",
-                same: true,
-            },
-            {fields: ["lastName"], enrollment: "Cruz", registry: "Cruz", same: true},
-        ])
-        expect(compareWithVoter(license, registered, ["middleName"])).toEqual([
-            {fields: ["middleName"], enrollment: "Carlos", registry: "", same: false},
-        ])
-    })
+    it.each(["driversLicense", "seamanBook"])(
+        "compares the first and the middle name of a %s each on its own",
+        (document) => {
+            const enrollment = application({
+                applicant_data: {
+                    "firstName": "Juan",
+                    "middleName": "Carlos",
+                    "lastName": "Cruz",
+                    "sequent.read-only.id-card-type": document,
+                },
+            })
+            const apart = voter({
+                first_name: "Juan",
+                last_name: "Cruz",
+                attributes: {middleName: ["Carlos"]},
+            })
+            expect(
+                compareWithVoter(enrollment, apart, ["firstName", "middleName", "lastName"])
+            ).toEqual([
+                {fields: ["firstName"], enrollment: "Juan", registry: "Juan", same: true},
+                {fields: ["middleName"], enrollment: "Carlos", registry: "Carlos", same: true},
+                {fields: ["lastName"], enrollment: "Cruz", registry: "Cruz", same: true},
+            ])
+            // Both names in the registry's first name match neither.
+            const joined = voter({
+                first_name: "Juan Carlos",
+                last_name: "Cruz",
+                attributes: {middleName: [""]},
+            })
+            expect(compareWithVoter(enrollment, joined, ["firstName", "middleName"])).toEqual([
+                {fields: ["firstName"], enrollment: "Juan", registry: "Juan Carlos", same: false},
+                {fields: ["middleName"], enrollment: "Carlos", registry: "", same: false},
+            ])
+        }
+    )
 
-    it("compares a passport's given names with the first and middle name", () => {
-        // The passport reader gives the given names of the machine-readable
-        // zone in the first name: here, the middle name is among them.
+    it("compares a passport without a middle name with the voter's first and middle name apart", () => {
+        // A Philippine passport's machine-readable zone has no middle name.
         const passport = application()
-        const registered = voter({first_name: "Juan", attributes: {middleName: ["Carlos"]}})
+        const registered = voter({first_name: "Juan Carlos", attributes: {middleName: ["Santos"]}})
         expect(compareWithVoter(passport, registered, ["firstName", "middleName"])).toEqual([
-            {
-                fields: ["firstName", "middleName"],
-                enrollment: "JUAN CARLOS",
-                registry: "Juan Carlos",
-                same: true,
-            },
+            {fields: ["firstName"], enrollment: "JUAN CARLOS", registry: "Juan Carlos", same: true},
+            {fields: ["middleName"], enrollment: "", registry: "Santos", same: false},
         ])
-        expect(jointNames(applicantData(passport))).toBe(true)
-        // A middle name typed apart is compared apart.
+        // The given names are never compared with the first and middle name together.
+        const together = voter({first_name: "Juan", attributes: {middleName: ["Carlos"]}})
+        expect(compareWithVoter(passport, together, ["firstName", "middleName"])).toEqual([
+            {fields: ["firstName"], enrollment: "JUAN CARLOS", registry: "Juan", same: false},
+            {fields: ["middleName"], enrollment: "", registry: "Carlos", same: false},
+        ])
+        // A middle name read or typed is compared with the voter's.
         const typed = application({
             applicant_data: {
                 "firstName": "Juan",
@@ -376,46 +374,30 @@ describe("comparing with a registry voter", () => {
                 "sequent.read-only.id-card-type": "philippinePassport",
             },
         })
-        expect(jointNames(applicantData(typed))).toBe(false)
-        expect(compareWithVoter(typed, registered, ["firstName", "middleName"])).toEqual([
+        expect(compareWithVoter(typed, together, ["firstName", "middleName"])).toEqual([
             {fields: ["firstName"], enrollment: "Juan", registry: "Juan", same: true},
             {fields: ["middleName"], enrollment: "Carlos", registry: "Carlos", same: true},
         ])
-        expect(jointNames({"sequent.read-only.id-card-type": "philSysID"})).toBe(false)
     })
 
-    it("matches a passport that leaves the middle name out with the first name", () => {
-        // A Philippine passport's machine-readable zone has no middle name.
+    it("never matches a passport on the first name alone", () => {
         const passport = application()
         const registered = voter({first_name: "Juan Carlos", attributes: {middleName: ["Santos"]}})
-        expect(compareWithVoter(passport, registered, ["firstName", "middleName"])).toEqual([
-            {
-                fields: ["firstName", "middleName"],
-                enrollment: "JUAN CARLOS",
-                registry: "Juan Carlos Santos",
-                same: true,
-            },
-        ])
-        // Part of the first name, or another middle name, isn't the voter's.
-        const other = voter({first_name: "Juan Carlos Maria", attributes: {middleName: ["Santos"]}})
-        expect(compareWithVoter(passport, other, ["firstName", "middleName"])[0].same).toBe(false)
-        const reyes = application({
-            applicant_data: {
-                "firstName": "JUAN CARLOS REYES",
-                "sequent.read-only.id-card-type": "philippinePassport",
-            },
-        })
-        expect(compareWithVoter(reyes, registered, ["firstName", "middleName"])[0].same).toBe(false)
-        // The other documents that give the names together carry the middle name.
-        const license = application({
+        const [candidate] = rankCandidates(passport, [registered], ["firstName", "middleName"], [])
+        expect(candidate.matching).toBe(1)
+        expect(candidate.details).toHaveLength(2)
+        // Nor a PhilSys ID without a middle name.
+        const philSys = application({
             applicant_data: {
                 "firstName": "JUAN CARLOS",
-                "sequent.read-only.id-card-type": "driversLicense",
+                "sequent.read-only.id-card-type": "philSysID",
             },
         })
-        expect(compareWithVoter(license, registered, ["firstName", "middleName"])[0].same).toBe(
-            false
-        )
+        expect(
+            compareWithVoter(philSys, registered, ["firstName", "middleName"]).map(
+                (detail) => detail.same
+            )
+        ).toEqual([true, false])
     })
 
     it("knows an enrolled voter by the attributes enrolling sets", () => {
@@ -434,9 +416,9 @@ describe("comparing with a registry voter", () => {
             ["email"]
         )
         expect(ranked.map((candidate) => [candidate.voter.id, candidate.matching])).toEqual([
-            ["voter-1", 3],
-            ["voter-2", 1],
-            ["voter-3", 4],
+            ["voter-1", 4],
+            ["voter-2", 2],
+            ["voter-3", 5],
         ])
         expect(ranked.map((candidate) => candidate.alreadyEnrolled)).toEqual([false, false, true])
     })
@@ -457,15 +439,15 @@ describe("comparing with a registry voter", () => {
     it("says how a detail differs", () => {
         const [first] = compareWithVoter(application(), voter(), FIELDS)
         expect(differenceText(first, t, humanizeField)).toBe(
-            "the first name and middle name is “JUAN CARLOS” on the enrollment and “Juan” in the registry"
+            "the first name is “JUAN CARLOS” on the enrollment and “Juan” in the registry"
         )
         expect(
             differenceText(
-                {fields: ["firstName", "middleName"], enrollment: "", registry: "Ana", same: false},
+                {fields: ["middleName"], enrollment: "", registry: "Santos", same: false},
                 t,
                 humanizeField
             )
-        ).toBe("the first name and middle name is “—” on the enrollment and “Ana” in the registry")
+        ).toBe("the middle name is “—” on the enrollment and “Santos” in the registry")
     })
 })
 
@@ -627,11 +609,7 @@ describe("the registry now against the recorded comparison", () => {
         first_name: "Ana Maria",
         last_name: "Reyes",
         email: "ana@example.com",
-        attributes: {
-            dateOfBirth: ["1990-01-01"],
-            embassy: ["Bangkok PCG"],
-            middleName: ["Santos"],
-        },
+        attributes: {dateOfBirth: ["1990-01-01"], embassy: ["Bangkok PCG"]},
     })
 
     it("tells that a voter matches now although none did when the rules decided", () => {
@@ -723,30 +701,20 @@ describe("the registry now against the recorded comparison", () => {
         expect(enrolledAttributes(voter(), ["email"])).toEqual([])
     })
 
-    it("says a passport's given names were compared without the middle name", () => {
-        const [names] = compareWithVoter(passport, edited, ["firstName", "middleName"])
-        expect(names.same).toBe(true)
-        expect(middleNameNotChecked(passport, edited, names)).toBe("Santos")
-        expect(firstNameOnlyText(names, edited, "Santos", t)).toBe(
-            "The passport has no middle name, so it's compared on the first name alone: " +
-                "ANA MARIA = Ana Maria (middle name Santos not checked)."
+    it("doesn't count a voter whose middle name the passport lacks as matching now", () => {
+        const decision = decisionDetails(passport)
+        const santos = {...edited, attributes: {...edited.attributes, middleName: ["Santos"]}}
+        const [candidate] = rankCandidates(passport, [santos], FIELDS, ["email"])
+        expect(candidate.details.find((detail) => detail.fields[0] === "firstName")?.same).toBe(
+            true
         )
-        expect(t("approvalsScreen.review.sameWithoutMiddle")).toBe(
-            "Same (middle name not on passport)"
-        )
-        // Names that are the same with the middle name need no explanation.
-        const together = voter({first_name: "Ana", attributes: {middleName: ["Maria"]}})
-        const [joint] = compareWithVoter(passport, together, ["firstName", "middleName"])
-        expect(middleNameNotChecked(passport, together, joint)).toBe("")
-        // Nor do other documents.
-        const license = application({
-            applicant_data: {
-                "firstName": "ANA MARIA",
-                "sequent.read-only.id-card-type": "driversLicense",
-            },
+        expect(candidate.details.find((detail) => detail.fields[0] === "middleName")).toEqual({
+            fields: ["middleName"],
+            enrollment: "",
+            registry: "Santos",
+            same: false,
         })
-        const [licensed] = compareWithVoter(license, edited, ["firstName", "middleName"])
-        expect(middleNameNotChecked(license, edited, licensed)).toBe("")
+        expect(registryChange(decision, [candidate])).toBeNull()
     })
 })
 
@@ -808,6 +776,17 @@ describe("middle name row", () => {
         expect(foldMiddleName(" dela\tCruz ")).toBe("DELA CRUZ")
     })
 
+    it("ignores case, accents, hyphens and periods in a middle name", () => {
+        expect(sameMiddleName("Ana-Maria", "ANA MARIA")).toBe(true)
+        expect(sameMiddleName("Ibañez", "IBANEZ")).toBe(true)
+        expect(sameMiddleName("santos", "SANTOS")).toBe(true)
+        expect(sameMiddleName("Sta. Ana", "STA ANA")).toBe(true)
+        expect(foldMiddleName("Ana-Maria")).toBe("ANA MARIA")
+        expect(foldMiddleName(" de la  Peña-Ibañez ")).toBe("DE LA PENA IBANEZ")
+        expect(foldMiddleName("N.A.")).toBe("")
+        expect(sameMiddleName("Ana-Maria", "Ana Marie")).toBe(false)
+    })
+
     it("compares a passport middle name viz-ocr read on its own row, with its tier", () => {
         const read = application({
             applicant_data: {
@@ -818,7 +797,6 @@ describe("middle name row", () => {
                 "sequent.read-only.id-card-type": "philippinePassport",
             },
         })
-        expect(jointNames(applicantData(read))).toBe(false)
         expect(middleNameOcrTier(read)).toBe("A")
         const noMiddle = voter({first_name: "Juan Carlos", attributes: {middleName: ["N/A"]}})
         expect(compareWithVoter(read, noMiddle, ["firstName", "middleName"])).toEqual([
@@ -829,21 +807,27 @@ describe("middle name row", () => {
         expect(compareWithVoter(read, withMiddle, ["firstName", "middleName"])[1].same).toBe(false)
     })
 
-    it("shows a Middle name row as not compared when the passport's wasn't read", () => {
+    it("compares a middle name the passport didn't give with the registry's", () => {
         const passport = application()
-        const registered = voter({first_name: "Juan Carlos", attributes: {middleName: ["Santos"]}})
-        const [detail] = compareWithVoter(passport, registered, ["firstName", "middleName"])
-        expect(middleNameNotRead(passport, registered, detail)).toBe("Santos")
         expect(middleNameOcrTier(passport)).toBe("")
+        const registered = voter({first_name: "Juan Carlos", attributes: {middleName: ["Santos"]}})
+        expect(compareWithVoter(passport, registered, ["middleName"])).toEqual([
+            {fields: ["middleName"], enrollment: "", registry: "Santos", same: false},
+        ])
+        // Both empty, a registry placeholder included, is the same.
+        for (const none of [[], [""], ["N/A"], ["-"]]) {
+            const unnamed = voter({first_name: "Juan Carlos", attributes: {middleName: none}})
+            expect(compareWithVoter(passport, unnamed, ["middleName"])[0].same).toBe(true)
+        }
+        // Another middle name differs.
         const typed = application({
             applicant_data: {
                 "firstName": "Juan",
-                "middleName": "Santos",
+                "middleName": "Reyes",
                 "sequent.read-only.id-card-type": "philippinePassport",
             },
         })
-        const [first] = compareWithVoter(typed, registered, ["firstName", "middleName"])
-        expect(middleNameNotRead(typed, registered, first)).toBeNull()
+        expect(compareWithVoter(typed, registered, ["middleName"])[0].same).toBe(false)
     })
 })
 

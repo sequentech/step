@@ -48,27 +48,38 @@ const carol = (overrides: Record<string, unknown> = {}, data: Record<string, str
     },
 })
 
-const SOURCES: Record<string, IApplication | undefined> = {
-    "none": undefined,
-    "carol": carol(),
-    // A seaman's book gives first and middle name together.
-    "carol-seaman": carol(
+/** Carol's decision with a seafarer's book, with these compared results. */
+const carolSeafarer = (fields: Record<string, string>) =>
+    carol(
         {
             inputs: {
                 identity: "MANUAL_ENTRY",
                 voter_found: true,
                 already_enrolled: false,
                 valid_id: "seamanBook",
-                fields: {
-                    firstName: "MATCHES",
-                    lastName: "MATCHES",
-                    dateOfBirth: "MATCHES",
-                    embassy: "MATCHES",
-                },
+                fields,
             },
         },
         {[ID_CARD_TYPE]: "seamanBook"}
-    ),
+    )
+
+const SOURCES: Record<string, IApplication | undefined> = {
+    "none": undefined,
+    "carol": carol(),
+    "carol-seaman": carolSeafarer({
+        firstName: "MATCHES",
+        middleName: "DIFFERS",
+        lastName: "MATCHES",
+        dateOfBirth: "MATCHES",
+        embassy: "MATCHES",
+    }),
+    // Decided while a seafarer's book's first and middle name were compared together.
+    "carol-seaman-older": carolSeafarer({
+        firstName: "MATCHES",
+        lastName: "MATCHES",
+        dateOfBirth: "MATCHES",
+        embassy: "MATCHES",
+    }),
     "carol-unreadable": carol({inputs: {identity: "MANUAL_ENTRY", voter_found: "yes"}}),
     "carol-approved": {...carol(), status: IApplicationsStatus.ACCEPTED},
     "long-name": carol(
@@ -112,18 +123,16 @@ function Panel({
 }) {
     const recorded = application ? recordedDecision(application) : null
     const entry = recorded?.enrollment ? EMatrixEntry.ENROLLMENT : EMatrixEntry.TOOLBAR
-    const joint = entry === EMatrixEntry.ENROLLMENT && Boolean(recorded?.jointNames)
     const [applied, setApplied] = useState<ITestEnrollment>(
         () => recorded?.enrollment ?? sampleEnrollment()
     )
-    const evaluation = useExampleEvaluation(EVENT_ID, MATRICES[matrix], applied, entry, joint)
+    const evaluation = useExampleEvaluation(EVENT_ID, MATRICES[matrix], applied, entry)
     return (
         <div data-testid="panel" data-rule={String(decidingRule(evaluation))}>
             <ApprovalMatrixTest
                 applied={applied}
                 onApply={setApplied}
                 entry={entry}
-                joint={joint}
                 source={
                     application && {
                         name: applicantName(application),
@@ -411,20 +420,47 @@ export const FromAnEnrollment: Story = {
     },
 }
 
-export const FromAnEnrollmentWhoseIdGivesFirstAndMiddleName: Story = {
+export const FromASeafarersBookWithAnotherMiddleName: Story = {
     args: {source: "carol-seaman"},
     play: async ({canvasElement}) => {
         const canvas = canvasOf(canvasElement)
         await waitFor(() => expect(rule(canvasElement)).toBe("2"))
+        // The middle name has a result of its own, like every compared detail.
         expect(summary(canvasElement)).toMatchObject({
-            "Middle Name": "Compared with the first name",
+            "First Name": "Same",
+            "Middle Name": "Different",
             "ID type": "Seafarer's Book",
         })
         await expect(
             canvas.getByText("The current simulation gives the same decision as the recorded one.")
         ).toBeVisible()
         await edit(canvasElement)
-        expect(within(draft(canvasElement)).queryByRole("group", {name: "Middle Name"})).toBeNull()
+        expect(
+            pressed(within(draft(canvasElement)).getByRole("group", {name: "Middle Name"}))
+        ).toBe("Different")
+    },
+}
+
+export const FromAnOlderSeafarersBookDecision: Story = {
+    args: {source: "carol-seaman-older"},
+    play: async ({canvasElement}) => {
+        const canvas = canvasOf(canvasElement)
+        await waitFor(() => expect(rule(canvasElement)).toBe("2"))
+        // Its decision recorded no result for the middle name.
+        expect(summary(canvasElement)).toMatchObject({
+            "First Name": "Same",
+            "Middle Name": "Not recorded",
+            "ID type": "Seafarer's Book",
+        })
+        await expect(
+            canvas.getByText(
+                "A compared detail wasn't recorded, so the simulation isn't compared with the recorded decision."
+            )
+        ).toBeVisible()
+        await edit(canvasElement)
+        expect(
+            pressed(within(draft(canvasElement)).getByRole("group", {name: "Middle Name"}))
+        ).toBeUndefined()
     },
 }
 

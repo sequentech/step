@@ -87,7 +87,6 @@ import {
     enrolledVoterId,
     initials,
     joinList,
-    jointNames,
     listAnnotation,
     rankCandidates,
     recordedOutcome,
@@ -118,6 +117,7 @@ const CANDIDATES_SHOWN = 5
 /** The audit log entries searched for the edit of a registry voter. */
 const EDIT_LOG_SIZE = 100
 const KEYCLOAK_ADMIN_EVENT = "KeycloakAdminEvent"
+const MIDDLE_NAME = "middleName"
 
 /** The Logs tab showing the identity provider's administration events, where voter edits are. */
 const voterEditsLogTarget = (electionEventId: string) => ({
@@ -494,7 +494,6 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
     const canDecide = !isAccepted
     const identity = decision?.identity ?? null
     const typedByHand = identity === EIdentityMethod.MANUAL_ENTRY
-    const namesTogether = jointNames(data)
     const chosenCandidate = candidates.find((candidate) => candidate.voter.id === chosen)
     const best = candidates.find((candidate) => !candidate.alreadyEnrolled)
     const officer = decidedBy(task)
@@ -774,14 +773,19 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
 
     const detailRows = (profileAttributes ?? []).flatMap((attribute) => {
         const key = convertToCamelCase(attribute.name ?? "")
-        const value = data[key]
-        return attribute.name && value
+        const value = data[key] ?? ""
+        // The middle name is always listed, also when the enrollment has none.
+        return attribute.name && (value || key === MIDDLE_NAME)
             ? [
                   <tr key={attribute.name}>
                       <th scope="row">
                           {t(getAttributeLabel(attribute.display_name ?? attribute.name))}
                       </th>
-                      <td>{t(value, {defaultValue: displayValue(value, i18n.language)})}</td>
+                      <td>
+                          {value
+                              ? t(value, {defaultValue: displayValue(value, i18n.language)})
+                              : displayValue(value, i18n.language)}
+                      </td>
                   </tr>,
               ]
             : []
@@ -794,7 +798,6 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
             fieldLabel={fieldLabel}
             decidedAt={formatDate(task.created_at)}
             outcome={ruleText}
-            jointNames={namesTogether}
         />
     ) : null
 
@@ -1203,7 +1206,6 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
                                 onSearch={setSearch}
                                 loading={lookup.isLoading}
                                 failed={lookup.isError}
-                                jointNames={namesTogether}
                             />
                         </>
                     )}

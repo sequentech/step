@@ -11,6 +11,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -134,6 +135,9 @@ public class ScanovateAuthenticator implements Authenticator {
 
   /** How a voter or a registry writes that there is no middle name. */
   static final Set<String> NO_MIDDLE_NAME = Set.of("", "_", "-", "N/A", "NA");
+
+  /** The attribute the middle name is stored as when no viz-ocr rule names another. */
+  static final String MIDDLE_NAME_ATTRIBUTE = "middleName";
 
   private final BiFunction<OnPremService, KeycloakSession, OnPremSessions> sessionsFactory;
   private final Function<FaceMatchSettings, FaceMatchClient> faceMatchFactory;
@@ -718,6 +722,7 @@ public class ScanovateAuthenticator implements Authenticator {
     diagnostic(context, "stage", "validation");
     List<StoredAttribute> storedAttributes;
     MiddleName middleName = MiddleName.NOT_READ;
+    String middleNameAttribute = MIDDLE_NAME_ATTRIBUTE;
     ConfigComponent component = ConfigComponent.VALIDATION_RULES;
     try {
       Optional<JsonNode> validationRules =
@@ -740,10 +745,11 @@ public class ScanovateAuthenticator implements Authenticator {
           AttributeRules.rulesFor(
               config.get(ScanovateAuthenticatorFactory.ATTRIBUTES_TO_STORE), docType);
       if (storeRules.isPresent()) {
-        Optional<String> middleNameAttribute = AttributeRules.vizAttribute(storeRules.get());
-        if (middleNameAttribute.isPresent()) {
+        Optional<String> vizAttribute = AttributeRules.vizAttribute(storeRules.get());
+        if (vizAttribute.isPresent()) {
+          middleNameAttribute = vizAttribute.get();
           middleName =
-              readMiddleName(context, reading, photo, docType, middleNameAttribute.get(), ocrToken);
+              readMiddleName(context, reading, photo, docType, middleNameAttribute, ocrToken);
           reading = middleName.merged(reading);
         }
       }
@@ -773,11 +779,42 @@ public class ScanovateAuthenticator implements Authenticator {
                 .form()
                 .setAttribute(
                     FTL_STORED_ATTRIBUTES,
-                    storedAttributes.stream().map(StoredAttribute::toTemplateModel).toList())
+                    withMiddleName(storedAttributes, middleNameAttribute, authSession::getAuthNote)
+                        .stream()
+                        .map(StoredAttribute::toTemplateModel)
+                        .toList())
                 .setAttribute(FTL_DOCUMENT_TYPE, documentTypeName(docType))
                 .setAttribute(FTL_REVIEW_ATTRIBUTES, middleName.reviewAttributes())
                 .setAttribute(FTL_NONE_ATTRIBUTES, middleName.noneAttributes())
                 .createForm(CONFIRMATION_FORM)));
+  }
+
+  /**
+   * What the voter confirms, with the middle name always right after the first name: approvals
+   * compare it on its own, so it is listed even when nothing read it from the document. Then it is
+   * the one the voter typed, empty when they typed none.
+   */
+  static List<StoredAttribute> withMiddleName(
+      List<StoredAttribute> storedAttributes,
+      String attribute,
+      Function<String, String> authNotes) {
+    List<StoredAttribute> rows = new ArrayList<>(storedAttributes);
+    Optional<StoredAttribute> read =
+        rows.stream().filter(row -> row.key().equals(attribute)).findFirst();
+    read.ifPresent(rows::remove);
+    String typed = authNotes.apply(attribute);
+    StoredAttribute middleName =
+        read.orElseGet(
+            () ->
+                new StoredAttribute(
+                    attribute,
+                    foldName(typed).isEmpty() ? "" : typed,
+                    AttributeRules.StoreType.TEXT.value()));
+    List<String> keys = rows.stream().map(StoredAttribute::key).toList();
+    int firstName = keys.indexOf(UserModel.FIRST_NAME);
+    int lastName = keys.indexOf(UserModel.LAST_NAME);
+    rows.add(firstName >= 0 ? firstName + 1 : lastName >= 0 ? lastName : rows.size(), middleName);
+    return rows;
   }
 
   /**

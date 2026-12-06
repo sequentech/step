@@ -4685,12 +4685,7 @@ const catalanTranslation: TranslationType = {
                 policyTag: "Enviada a una persona per la política d'aquest esdeveniment",
                 registryNow: "Registre ara",
                 alreadyEnrolledBy: "Ja inscrit · {{source}}",
-                notCompared: "No comparat",
-                middleNameNotRead: "No llegit del passaport",
                 middleNameOcr: "Llegit del passaport (nivell {{tier}})",
-                sameWithoutMiddle: "Igual (el passaport no té segon nom)",
-                passportFirstName:
-                    "El passaport no té segon nom, així que es compara només amb el nom: {{enrollment}} = {{registry}} (el segon nom {{middle}} no es comprova).",
                 postWithArea: "{{post}} (àrea {{area}})",
                 recorded: {
                     title: "En inscriure's ({{date}})",
@@ -4782,8 +4777,6 @@ const catalanTranslation: TranslationType = {
                 same: "Igual",
                 differs: "Diferent",
                 compareNote: "En els noms no es tenen en compte majúscules, accents ni guionets.",
-                compareJoint:
-                    "Per a permisos de conduir, llibretes de mariner i passaports llegits per l'escàner, el nom i el segon nom es comparen junts. Un passaport que no indica el segon nom coincideix només amb el nom.",
                 applicationId: "ID de la sol·licitud",
                 supportReference: "Referència de suport",
                 enrolledVoter: "Votant inscrit",
@@ -4881,7 +4874,7 @@ const catalanTranslation: TranslationType = {
                 loadError: "No s'ha pogut carregar la matriu d'aprovació.",
                 compared: "Què comparem",
                 comparedHelp:
-                    "Cada inscripció es compara amb el votant trobat al registre. En els noms no es tenen en compte majúscules, accents ni guionets; per a permisos de conduir i llibretes de mariner, el nom i el segon nom es comparen junts.",
+                    "Cada inscripció es compara amb el votant trobat al registre. En els noms no es tenen en compte majúscules, accents ni guionets.",
                 addCompared: "Compara una altra dada",
                 rules: "Regles",
                 rulesHelp:
@@ -4935,8 +4928,6 @@ const catalanTranslation: TranslationType = {
                         "Els canvis només compten quan els apliqueu. Fins llavors la simulació fa servir l'exemple aplicat amb les regles de la pantalla.",
                     apply: "Aplica",
                     notRecorded: "No registrat",
-                    withFirstName: "Comparat amb el nom",
-                    notComparedForId: "No es compara per a aquest document",
                     noLongerOffered: "{{id}} (ja no s'ofereix)",
                     simulation: "Simulació actual",
                     rulesOnScreen: "Regles de la pantalla",

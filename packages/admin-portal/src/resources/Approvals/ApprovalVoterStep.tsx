@@ -16,11 +16,8 @@ import {
     IComparedDetail,
     IRegistryVoter,
     displayValue,
-    firstNameOnlyText,
     initials,
     joinList,
-    middleNameNotChecked,
-    middleNameNotRead,
     middleNameOcrTier,
     voterName,
     voterValue,
@@ -84,11 +81,9 @@ export interface ApprovalVoterStepProps {
     onSearch: (search: string) => void
     loading: boolean
     failed: boolean
-    /** Whether first and middle name are compared together for this enrollment. */
-    jointNames: boolean
     /** A decided enrollment is shown without the choice. */
     readOnly?: boolean
-    /** The enrollment compared, to explain how a passport's names were compared. */
+    /** The enrollment compared, to say how viz-ocr read a passport's middle name. */
     application?: IApplication
     /** Why a registry voter counts as already enrolled: an attribute set, or an approval. */
     enrolledBecause?: (candidate: ICandidate) => string
@@ -105,7 +100,6 @@ export const ApprovalVoterStep: React.FC<ApprovalVoterStepProps> = ({
     onSearch,
     loading,
     failed,
-    jointNames,
     readOnly = false,
     application,
     enrolledBecause,
@@ -274,16 +268,6 @@ export const ApprovalVoterStep: React.FC<ApprovalVoterStepProps> = ({
                         </thead>
                         <tbody>
                             {compared.details.map((detail) => {
-                                const omitted = middleNameNotChecked(
-                                    application ?? {},
-                                    compared.voter,
-                                    detail
-                                )
-                                const notRead = middleNameNotRead(
-                                    application ?? {},
-                                    compared.voter,
-                                    detail
-                                )
                                 const tier = middleNameOcrTier(application ?? {})
                                 const ocrNote =
                                     tier &&
@@ -296,77 +280,34 @@ export const ApprovalVoterStep: React.FC<ApprovalVoterStepProps> = ({
                                         </Box>
                                     ) : null
                                 return (
-                                    <React.Fragment key={detail.fields.join("+")}>
-                                        <tr data-same={detail.same}>
-                                            <th scope="row">
-                                                {joinList(detail.fields.map(fieldLabel), t)}
-                                            </th>
-                                            <td>
-                                                {displayValue(detail.enrollment, i18n.language)}
-                                                {ocrNote}
-                                            </td>
-                                            <td>
-                                                {registryCell(detail, compared.voter)}
-                                                {omitted && (
-                                                    <Box sx={{marginTop: "4px"}}>
-                                                        <Muted>
-                                                            {firstNameOnlyText(
-                                                                detail,
-                                                                compared.voter,
-                                                                omitted,
-                                                                t
-                                                            )}
-                                                        </Muted>
-                                                    </Box>
+                                    <tr key={detail.fields.join("+")} data-same={detail.same}>
+                                        <th scope="row">
+                                            {joinList(detail.fields.map(fieldLabel), t)}
+                                        </th>
+                                        <td>
+                                            {displayValue(detail.enrollment, i18n.language)}
+                                            {ocrNote}
+                                        </td>
+                                        <td>{registryCell(detail, compared.voter)}</td>
+                                        <td>
+                                            <Result data-same={detail.same}>
+                                                {detail.same ? (
+                                                    <CheckIcon aria-hidden />
+                                                ) : (
+                                                    <CloseIcon aria-hidden />
                                                 )}
-                                            </td>
-                                            <td>
-                                                <Result data-same={detail.same}>
-                                                    {detail.same ? (
-                                                        <CheckIcon aria-hidden />
-                                                    ) : (
-                                                        <CloseIcon aria-hidden />
-                                                    )}
-                                                    {omitted
-                                                        ? t(
-                                                              "approvalsScreen.review.sameWithoutMiddle"
-                                                          )
-                                                        : detail.same
-                                                          ? t("approvalsScreen.review.same")
-                                                          : t("approvalsScreen.review.differs")}
-                                                </Result>
-                                            </td>
-                                        </tr>
-                                        {notRead !== null && (
-                                            // PQRI Annex A scores the middle name on its own row,
-                                            // even when the passport's wasn't read.
-                                            <tr data-same="true" data-not-compared="true">
-                                                <th scope="row">{fieldLabel("middleName")}</th>
-                                                <td>
-                                                    <Muted>
-                                                        {t(
-                                                            "approvalsScreen.review.middleNameNotRead"
-                                                        )}
-                                                    </Muted>
-                                                </td>
-                                                <td>{displayValue(notRead, i18n.language)}</td>
-                                                <td>
-                                                    <Result>
-                                                        {t("approvalsScreen.review.notCompared")}
-                                                    </Result>
-                                                </td>
-                                            </tr>
-                                        )}
-                                    </React.Fragment>
+                                                {detail.same
+                                                    ? t("approvalsScreen.review.same")
+                                                    : t("approvalsScreen.review.differs")}
+                                            </Result>
+                                        </td>
+                                    </tr>
                                 )
                             })}
                         </tbody>
                     </CompareTable>
                     <Box sx={{marginTop: "12px"}}>
-                        <Muted>
-                            {t("approvalsScreen.review.compareNote")}
-                            {jointNames ? ` ${t("approvalsScreen.review.compareJoint")}` : ""}
-                        </Muted>
+                        <Muted>{t("approvalsScreen.review.compareNote")}</Muted>
                     </Box>
                 </>
             )}

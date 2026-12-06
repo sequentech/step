@@ -4710,12 +4710,7 @@ const frenchTranslation: TranslationType = {
                 policyTag: "Envoyée à une personne par la politique de cet événement",
                 registryNow: "Registre actuel",
                 alreadyEnrolledBy: "Déjà inscrit · {{source}}",
-                notCompared: "Non comparé",
-                middleNameNotRead: "Non lu sur le passeport",
                 middleNameOcr: "Lu sur le passeport (niveau {{tier}})",
-                sameWithoutMiddle: "Identique (pas de deuxième prénom sur le passeport)",
-                passportFirstName:
-                    "Le passeport n'a pas de deuxième prénom ; la comparaison porte donc sur le prénom seul : {{enrollment}} = {{registry}} (deuxième prénom {{middle}} non vérifié).",
                 postWithArea: "{{post}} (zone {{area}})",
                 recorded: {
                     title: "À l'inscription ({{date}})",
@@ -4807,8 +4802,6 @@ const frenchTranslation: TranslationType = {
                 differs: "Différent",
                 compareNote:
                     "Pour les noms, la casse, les accents et les traits d'union sont ignorés.",
-                compareJoint:
-                    "Pour les permis de conduire, les livrets de marin et les passeports lus par le scanner, le prénom et le deuxième prénom sont comparés ensemble. Un passeport qui n'indique pas le deuxième prénom correspond avec le prénom seul.",
                 applicationId: "ID de la demande",
                 supportReference: "Référence d'assistance",
                 enrolledVoter: "Électeur inscrit",
@@ -4908,7 +4901,7 @@ const frenchTranslation: TranslationType = {
                 loadError: "La matrice d'approbation n'a pas pu être chargée.",
                 compared: "Ce que nous comparons",
                 comparedHelp:
-                    "Chaque inscription est comparée avec l'électeur trouvé dans le registre. Pour les noms, la casse, les accents et les traits d'union sont ignorés ; pour les permis de conduire et les livrets de marin, le prénom et le deuxième prénom sont comparés ensemble.",
+                    "Chaque inscription est comparée avec l'électeur trouvé dans le registre. Pour les noms, la casse, les accents et les traits d'union sont ignorés.",
                 addCompared: "Comparer une autre donnée",
                 rules: "Règles",
                 rulesHelp:
@@ -4963,8 +4956,6 @@ const frenchTranslation: TranslationType = {
                         "Vos modifications ne comptent qu'une fois appliquées. D'ici là, la simulation utilise l'exemple appliqué avec les règles à l'écran.",
                     apply: "Appliquer",
                     notRecorded: "Non enregistré",
-                    withFirstName: "Comparé avec le prénom",
-                    notComparedForId: "Non comparé pour ce document",
                     noLongerOffered: "{{id}} (plus proposé)",
                     simulation: "Simulation actuelle",
                     rulesOnScreen: "Règles à l'écran",

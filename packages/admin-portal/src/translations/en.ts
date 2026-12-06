@@ -5242,12 +5242,7 @@ const englishTranslation = {
                 policyTag: "Sent to a person by this event's policy",
                 registryNow: "Registry now",
                 alreadyEnrolledBy: "Already enrolled · {{source}}",
-                notCompared: "Not compared",
-                middleNameNotRead: "Not read from the passport",
                 middleNameOcr: "Read from the passport (tier {{tier}})",
-                sameWithoutMiddle: "Same (middle name not on passport)",
-                passportFirstName:
-                    "The passport has no middle name, so it's compared on the first name alone: {{enrollment}} = {{registry}} (middle name {{middle}} not checked).",
                 postWithArea: "{{post}} (area {{area}})",
                 recorded: {
                     title: "At enrollment ({{date}})",
@@ -5335,8 +5330,6 @@ const englishTranslation = {
                 same: "Same",
                 differs: "Different",
                 compareNote: "Names ignore capital letters, accents and hyphens.",
-                compareJoint:
-                    "For driver's licenses, seafarer's books and passports read by the scanner, first and middle name are compared together. A passport that doesn't give the middle name is matched by the first name alone.",
                 applicationId: "Application ID",
                 supportReference: "Support reference",
                 enrolledVoter: "Enrolled voter",
@@ -5434,7 +5427,7 @@ const englishTranslation = {
                 loadError: "The approval matrix could not be loaded.",
                 compared: "What we compare",
                 comparedHelp:
-                    "Each enrollment is compared with the voter found in the registry. Names ignore capital letters, accents and hyphens; for driver's licenses and seafarer's books, first and middle name are compared together.",
+                    "Each enrollment is compared with the voter found in the registry. Names ignore capital letters, accents and hyphens.",
                 addCompared: "Compare another detail",
                 rules: "Rules",
                 rulesHelp:
@@ -5488,8 +5481,6 @@ const englishTranslation = {
                         "Your changes take effect only when you apply them. Until then the simulation uses the applied example with the rules on screen.",
                     apply: "Apply",
                     notRecorded: "Not recorded",
-                    withFirstName: "Compared with the first name",
-                    notComparedForId: "Not compared for this ID document",
                     noLongerOffered: "{{id}} (no longer offered)",
                     simulation: "Current simulation",
                     rulesOnScreen: "Rules on screen",

@@ -4682,12 +4682,7 @@ const dutchTranslation: TranslationType = {
                 policyTag: "Door het beleid van dit evenement naar een persoon gestuurd",
                 registryNow: "Register nu",
                 alreadyEnrolledBy: "Al ingeschreven · {{source}}",
-                notCompared: "Niet vergeleken",
-                middleNameNotRead: "Niet gelezen uit het paspoort",
                 middleNameOcr: "Gelezen uit het paspoort (niveau {{tier}})",
-                sameWithoutMiddle: "Gelijk (geen tweede voornaam op paspoort)",
-                passportFirstName:
-                    "Het paspoort heeft geen tweede voornaam, dus alleen de voornaam wordt vergeleken: {{enrollment}} = {{registry}} (tweede voornaam {{middle}} niet gecontroleerd).",
                 postWithArea: "{{post}} (gebied {{area}})",
                 recorded: {
                     title: "Bij inschrijving ({{date}})",
@@ -4779,8 +4774,6 @@ const dutchTranslation: TranslationType = {
                 same: "Gelijk",
                 differs: "Anders",
                 compareNote: "Bij namen tellen hoofdletters, accenten en koppeltekens niet mee.",
-                compareJoint:
-                    "Bij rijbewijzen, zeemansboekjes en door de scanner gelezen paspoorten worden voornaam en tweede naam samen vergeleken. Een paspoort zonder tweede naam komt overeen met alleen de voornaam.",
                 applicationId: "Aanvraag-ID",
                 supportReference: "Ondersteuningsreferentie",
                 enrolledVoter: "Ingeschreven kiezer",
@@ -4881,7 +4874,7 @@ const dutchTranslation: TranslationType = {
                 loadError: "De goedkeuringsmatrix kon niet worden geladen.",
                 compared: "Wat we vergelijken",
                 comparedHelp:
-                    "Elke inschrijving wordt vergeleken met de kiezer die in het register is gevonden. Bij namen tellen hoofdletters, accenten en koppeltekens niet mee; bij rijbewijzen en zeemansboekjes worden voornaam en tweede naam samen vergeleken.",
+                    "Elke inschrijving wordt vergeleken met de kiezer die in het register is gevonden. Bij namen tellen hoofdletters, accenten en koppeltekens niet mee.",
                 addCompared: "Nog een gegeven vergelijken",
                 rules: "Regels",
                 rulesHelp:
@@ -4938,8 +4931,6 @@ const dutchTranslation: TranslationType = {
                         "Uw wijzigingen tellen pas als u ze toepast. Tot dan gebruikt de simulatie het toegepaste voorbeeld met de regels op het scherm.",
                     apply: "Toepassen",
                     notRecorded: "Niet vastgelegd",
-                    withFirstName: "Vergeleken met de voornaam",
-                    notComparedForId: "Niet vergeleken voor dit document",
                     noLongerOffered: "{{id}} (niet meer aangeboden)",
                     simulation: "Huidige simulatie",
                     rulesOnScreen: "Regels op het scherm",

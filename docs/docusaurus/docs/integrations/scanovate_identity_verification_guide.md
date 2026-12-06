@@ -397,7 +397,7 @@ store rules include this rule.
 | --- | --- |
 | A | The middle name, or "None printed", prefilled. The voter confirms it. |
 | B | The middle name prefilled and highlighted. The voter must tick a check before confirming. |
-| C | Nothing changes: the middle name typed on the form stays. |
+| C | Nothing changes: the middle name typed on the form stays, and the voter confirms it. |
 
 When the voter's typed middle name already agrees with the passport (the same
 name ignoring case and accents, or no middle name written as `_`, `-`, `N/A`
@@ -452,6 +452,10 @@ offers the voter these document types:
 The passport must have been issued by the Philippines (`PHL`) and must not have
 expired. The voter confirms the first and last names, the document number and
 the date of birth read from it.
+
+For every document type, the confirmation lists the middle name right after the
+first name, as approvals compare it on its own: the one `viz-ocr` read, else
+the one typed on the form, and **Empty** when there is none.
 
 Only Filipino citizens can enroll. The document rules alone don't guarantee
 it. Eligibility comes from the voter registry: after the identity verification,

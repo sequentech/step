@@ -121,6 +121,7 @@ export const scanovateEnglish = {
     scanovateFaceMismatchError: "The face in your photos doesn’t match the photo on your ID.",
     scanovateFaceNotFoundError:
         "We couldn’t find your face on your ID or in the photo of you holding it. Make sure the photo on your ID is clear and not covered.",
+    middleName: "Middle name",
     dateOfBirth: "Date of birth",
     "sequent.read-only.id-card-number": "ID number",
 } as const
@@ -243,6 +244,7 @@ export const scanovateSpanish: Record<keyof typeof scanovateEnglish, string> = {
     scanovateFaceMismatchError: "La cara de sus fotos no coincide con la foto de su documento.",
     scanovateFaceNotFoundError:
         "No encontramos su cara en su documento ni en la foto en la que lo sostiene. Asegúrese de que la foto de su documento se vea bien y no esté tapada.",
+    middleName: "Segundo nombre",
     dateOfBirth: "Fecha de nacimiento",
     "sequent.read-only.id-card-number": "Número de documento",
 }

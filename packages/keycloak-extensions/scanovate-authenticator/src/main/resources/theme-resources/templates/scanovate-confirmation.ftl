@@ -91,7 +91,7 @@ SPDX-License-Identifier: AGPL-3.0-only
                         <#assign none = ((noneAttributes![])?seq_contains(attribute.key))>
                         <div class="scanovate-data-row<#if review> scanovate-review</#if>">
                             <div class="scanovate-data-label">${msg(attribute.key)}</div>
-                            <div class="scanovate-data-value"><#if none>${msg("scanovateConfirmNone")}<#else>${attribute.value}</#if></div>
+                            <div class="scanovate-data-value"><#if none>${msg("scanovateConfirmNone")}<#elseif !attribute.value?has_content>${msg("empty")}<#else>${attribute.value}</#if></div>
                             <#if review><div class="scanovate-review-hint">${msg("scanovateConfirmReviewHint")}</div></#if>
                         </div>
                     </#list>

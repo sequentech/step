@@ -1021,14 +1021,13 @@ the given names (`JUAN<CARLOS` gives `JUAN CARLOS`). There is no middle name
 field, and the service can't extract one: a Philippine passport prints the
 middle name (the mother's maiden surname) only in the visual zone, while other
 issuers write every given name in the MRZ (`JUAN<CARLOS<SANTOS`). Store
-`first_name_english` in `firstName` and no `middleName`: the registry lookup
-then compares the passport's given names with the voter's first name, alone or
-joined with the middle name (see
-[Approvals](../02-election_managers/02-reference/02-election-event/14-election_management_election-event_approvals.md#what-we-compare)).
-A voter with a middle name in the registry is matched by either form, and given
-names with another middle name aren't. The middle name itself isn't checked
-when the passport leaves it out: registry voters who differ only in it both
-match, and the enrollment goes to manual review. Approving the enrollment,
+`first_name_english` in `firstName` and no `middleName`. Approvals compare the
+middle name on its own for every ID (see
+[Approvals](../02-election_managers/02-reference/02-election-event/14-election_management_election-event_approvals.md#what-we-compare)):
+without a viz-ocr reading it is the one the voter typed, and a registry middle
+name the enrollment lacks or spells another way is one difference, which goes
+to manual review. Given names that carry the middle name, as other issuers'
+MRZ does, differ from the registry's first name the same way. Approving the enrollment,
 automatically or by hand, never writes a passport's given names over the
 voter's first and middle names, nor a blank name over the registry's: the voter
 keeps the registry's middle name.

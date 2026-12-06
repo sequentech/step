@@ -48,6 +48,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.keycloak.authentication.AuthenticationFlowContext;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventBuilder;
@@ -1052,7 +1054,9 @@ class ScanovateAuthenticatorTest {
     verify(form)
         .setAttribute(
             ScanovateAuthenticator.FTL_STORED_ATTRIBUTES,
-            List.of(Map.of("key", "firstName", "value", "JUAN", "type", "text")));
+            List.of(
+                Map.of("key", "firstName", "value", "JUAN", "type", "text"),
+                Map.of("key", "middleName", "value", "", "type", "text")));
     verify(form).setAttribute(ScanovateAuthenticator.FTL_DOCUMENT_TYPE, "default");
     verify(form).createForm(ScanovateAuthenticator.CONFIRMATION_FORM);
     verify(context, never()).success();
@@ -1627,7 +1631,9 @@ class ScanovateAuthenticatorTest {
       assertEquals("C", authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_OCR_TIER_NOTE));
       assertEquals("voter_typed", authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_SOURCE_NOTE));
       assertEquals(
-          List.of(Map.of("key", "firstName", "value", "JUAN", "type", "text")),
+          List.of(
+              Map.of("key", "firstName", "value", "JUAN", "type", "text"),
+              Map.of("key", "middleName", "value", "TYPEDMID", "type", "text")),
           confirmedAttributes());
       assertEquals("timeout", eventData.getDetails().get("scanovate_viz_outcome"));
       assertEquals("VERIFIED", authNotes.get(STATUS_NOTE));
@@ -1674,6 +1680,81 @@ class ScanovateAuthenticatorTest {
 
       assertTrue(stub.requests().isEmpty());
       assertNull(authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_OCR_TIER_NOTE));
+    }
+  }
+
+  private static final String NAME_STORE_RULES =
+      """
+      {"default": [
+        {"UserAttribute": "firstName", "process": "ocr",
+         "attributePath": "/first_name_english", "type": "text"},
+        {"UserAttribute": "lastName", "process": "ocr",
+         "attributePath": "/last_name_english", "type": "text"}
+      ]}
+      """;
+
+  @ParameterizedTest
+  @ValueSource(strings = {"philippinePassport", "philSysID", "seamanBook", "driversLicense", "iBP"})
+  void everyIdListsTheMiddleNameBetweenTheFirstAndLastNames(String documentType)
+      throws IOException {
+    config.put(ScanovateAuthenticatorFactory.ATTRIBUTES_TO_STORE, NAME_STORE_RULES);
+    authNotes.put(ScanovateAuthenticatorFactory.DEFAULT_DOC_ID_TYPE, documentType);
+    authNotes.put("middleName", "SAMPLEMID");
+    passedCapture();
+
+    authenticator.action(context);
+
+    assertEquals(
+        List.of(
+            Map.of("key", "firstName", "value", "JUAN", "type", "text"),
+            Map.of("key", "middleName", "value", "SAMPLEMID", "type", "text"),
+            Map.of("key", "lastName", "value", "DELA CRUZ", "type", "text")),
+        confirmedAttributes());
+    assertEquals("SAMPLEMID", authNotes.get("middleName"));
+    assertEquals("JUAN", authNotes.get("firstName"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "N/A", "_"})
+  void aVoterWithoutAMiddleNameSeesItEmpty(String typed) throws IOException {
+    config.put(ScanovateAuthenticatorFactory.ATTRIBUTES_TO_STORE, NAME_STORE_RULES);
+    authNotes.put(ScanovateAuthenticatorFactory.DEFAULT_DOC_ID_TYPE, "driversLicense");
+    authNotes.put("middleName", typed);
+    passedCapture();
+
+    authenticator.action(context);
+
+    assertEquals(
+        Map.of("key", "middleName", "value", "", "type", "text"), confirmedAttributes().get(1));
+    assertEquals(typed, authNotes.get("middleName"));
+  }
+
+  @Test
+  void aMiddleNameReadAfterTheLastNameIsListedBetweenTheNames() throws IOException {
+    try (VizOcrStub stub = useVizOcr(2000)) {
+      config.put(
+          ScanovateAuthenticatorFactory.ATTRIBUTES_TO_STORE,
+          """
+          {"default": [
+            {"UserAttribute": "firstName", "process": "ocr",
+             "attributePath": "/first_name_english", "type": "text"},
+            {"UserAttribute": "lastName", "process": "ocr",
+             "attributePath": "/last_name_english", "type": "text"},
+            {"UserAttribute": "middleName", "process": "viz",
+             "attributePath": "/middle_name", "type": "text"}
+          ]}
+          """);
+      stub.answer(200, VizOcrStub.middleName("A", "SAMPLEMID", "SAMPLEMID"));
+      passedCapture();
+
+      authenticator.action(context);
+
+      assertEquals(
+          List.of(
+              Map.of("key", "firstName", "value", "JUAN", "type", "text"),
+              Map.of("key", "middleName", "value", "SAMPLEMID", "type", "text"),
+              Map.of("key", "lastName", "value", "DELA CRUZ", "type", "text")),
+          confirmedAttributes());
     }
   }
 }
