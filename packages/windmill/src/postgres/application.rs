@@ -786,6 +786,54 @@ pub async fn get_applications_by_election(
     Ok(results)
 }
 
+/// An application and its own permission label: the label of the Post whose
+/// Approvals tab lists it, none for an application of no Post.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelledApplication {
+    pub application: Application,
+    pub permission_label: Option<String>,
+}
+
+/// Every application of the election event, each with its own permission
+/// label.
+#[instrument(err, skip_all)]
+pub async fn get_labelled_applications(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<Vec<LabelledApplication>> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+            SELECT *
+            FROM sequent_backend.applications
+            WHERE tenant_id = $1
+              AND election_event_id = $2
+            "#,
+        )
+        .await
+        .map_err(|err| anyhow!("Error preparing the application query: {err}"))?;
+    let rows: Vec<Row> = hasura_transaction
+        .query(
+            &statement,
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+            ],
+        )
+        .await
+        .map_err(|err| anyhow!("Error querying applications: {err}"))?;
+    rows.into_iter()
+        .map(|row| -> Result<LabelledApplication> {
+            let permission_label = row.try_get("permission_label")?;
+            Ok(LabelledApplication {
+                application: ApplicationWrapper::try_from(row)?.0,
+                permission_label,
+            })
+        })
+        .collect()
+}
+
 /// Inserts imported applications, each with the permission label of its
 /// Post (`services::application_post`).
 #[instrument(err, skip_all)]
