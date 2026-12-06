@@ -1828,7 +1828,11 @@ async fn inclusion_reads_a_receipt_by_its_exact_ballot_id_in_its_event() -> Resu
     // The signed receipt, its ballot and status: never who received it.
     assert_eq!(
         store.receipt_evidence_in_event(&event, &ballot_id).await?,
-        Some(receipt_evidence(&ballot, &ballot_id, ReceivedStatus::Received))
+        Some(receipt_evidence(
+            &ballot,
+            &ballot_id,
+            ReceivedStatus::Received
+        ))
     );
     assert!(matches!(
         store
@@ -1887,7 +1891,11 @@ async fn inclusion_reads_receipts_by_their_full_ballot_hash_in_its_elections() -
         .await?;
     assert_eq!(
         found,
-        [receipt_evidence(&first, &first_id, ReceivedStatus::Received)]
+        [receipt_evidence(
+            &first,
+            &first_id,
+            ReceivedStatus::Received
+        )]
     );
 
     // Only the whole hash, in lowercase as stored, of the asked elections.
@@ -1967,8 +1975,8 @@ async fn inclusion_reads_a_direct_cast_by_its_full_digest_apart_from_receipts() 
     let elections = [election.clone()];
 
     // A ballot cast directly under its full hash, with no receipt.
-    let mut direct = Vote::new(&event, &election, &area, "voter-d", 0)
-        .with_content("direct ciphertext");
+    let mut direct =
+        Vote::new(&event, &election, &area, "voter-d", 0).with_content("direct ciphertext");
     direct.ballot = full_ballot_hash();
     direct.accept(&store).await?;
     let evidence = DirectCastEvidence {
@@ -2002,8 +2010,8 @@ async fn inclusion_reads_a_direct_cast_by_its_full_digest_apart_from_receipts() 
         .is_empty());
 
     // Its status is read as stored; the caller decides what counts.
-    let mut pending = Vote::new(&event, &election, &area, "voter-e", 0)
-        .with_status(BallotStatus::Pending);
+    let mut pending =
+        Vote::new(&event, &election, &area, "voter-e", 0).with_status(BallotStatus::Pending);
     pending.ballot = full_ballot_hash();
     pending.accept(&store).await?;
     assert_eq!(

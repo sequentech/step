@@ -325,7 +325,7 @@ export const TallyPublicVerification: React.FC<TallyPublicVerificationProps> = (
                         disableRestoreFocus
                         anchorOrigin={{vertical: "bottom", horizontal: "right"}}
                         transformOrigin={{vertical: "top", horizontal: "right"}}
-                        slotProps={{list: {id: menuId, "aria-labelledby": actionsId}}}
+                        slotProps={{list: {"id": menuId, "aria-labelledby": actionsId}}}
                     >
                         <MenuItem
                             onClick={() => {

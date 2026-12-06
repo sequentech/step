@@ -393,7 +393,10 @@ async fn callers_whose_labels_exclude_an_election_of_the_session_are_forbidden()
     for (path, request) in [
         (PATH, body(&event.election_event_id, &session)),
         (TRANSCRIPT, transcript_body(&event, &session, &tally)),
-        (INCLUSION, inclusion_body(&event.election_event_id, &session)),
+        (
+            INCLUSION,
+            inclusion_body(&event.election_event_id, &session),
+        ),
     ] {
         let response = post(&client, path, &south, &request).await;
         assert_eq!(response.status(), Status::Forbidden, "{path}");

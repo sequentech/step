@@ -262,14 +262,16 @@ async fn resolve(
         )
         .await?;
     let event = get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
-    Ok(match full_hash_source(found.len(), &receipts_policy(&event)?) {
-        HashSource::SignedReceipt => found.pop().map(NamedBallot::Receipt),
-        HashSource::DirectCast => store
-            .direct_cast_evidence_in_event(election_event_id, election_ids, ballot_hash)
-            .await?
-            .map(NamedBallot::DirectCast),
-        HashSource::Unresolved => None,
-    })
+    Ok(
+        match full_hash_source(found.len(), &receipts_policy(&event)?) {
+            HashSource::SignedReceipt => found.pop().map(NamedBallot::Receipt),
+            HashSource::DirectCast => store
+                .direct_cast_evidence_in_event(election_event_id, election_ids, ballot_hash)
+                .await?
+                .map(NamedBallot::DirectCast),
+            HashSource::Unresolved => None,
+        },
+    )
 }
 
 /// Every board of the session by batch, with its inputs as its stored
