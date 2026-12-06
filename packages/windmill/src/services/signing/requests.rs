@@ -1353,12 +1353,23 @@ pub fn execution_failure(code: &str) -> Value {
     json!({ "error": { "code": code, "message": "The action could not run." } })
 }
 
+/// [`execution_failure`] with the reasons a refusal shows people
+/// (`error.reasons`), when it has any.
+pub fn execution_refusal(code: &str, reasons: &[String]) -> Value {
+    let mut result = execution_failure(code);
+    if !reasons.is_empty() {
+        result["error"]["reasons"] = json!(reasons);
+    }
+    result
+}
+
 /// Fails a completed request that didn't run and logs it, in the caller's
 /// transaction, which holds its locks.
 async fn fail_execution(
     hasura_transaction: &Transaction<'_>,
     request: &SigningRequestRow,
     code: &str,
+    reasons: &[String],
 ) -> Result<Option<SigningRequestRow>> {
     let Some(failed) = update_signing_request_status(
         hasura_transaction,
@@ -1366,7 +1377,7 @@ async fn fail_execution(
         request.election_event_id,
         request.id,
         &SigningRequestTransition::Fail {
-            result: Some(execution_failure(code)),
+            result: Some(execution_refusal(code, reasons)),
         },
     )
     .await?
@@ -1420,7 +1431,7 @@ pub async fn redispatch_unexecuted_requests(
             continue;
         }
         if locked.execution_attempts >= MAX_EXECUTION_ATTEMPTS {
-            if fail_execution(&transaction, &locked, "execution-attempts-exhausted")
+            if fail_execution(&transaction, &locked, "execution-attempts-exhausted", &[])
                 .await?
                 .is_some()
             {
@@ -1497,9 +1508,11 @@ pub async fn claim_dispatched(
 #[derive(Debug, Clone, PartialEq)]
 pub enum DispatchedResult {
     Executed(Option<Value>),
-    /// A stable code; the error itself goes to the task's log.
+    /// A stable code and the reasons a refusal shows people; the error
+    /// itself goes to the task's log.
     Failed {
         code: String,
+        reasons: Vec<String>,
     },
 }
 
@@ -1587,8 +1600,8 @@ pub async fn finish_dispatched(
             .ok_or_else(|| anyhow!("signing request {request_id} is not completed"))?;
             stage_executed(hasura_transaction, &updated, SystemOutcome::Info).await?;
         }
-        DispatchedResult::Failed { code } => {
-            fail_execution(hasura_transaction, &request, &code).await?;
+        DispatchedResult::Failed { code, reasons } => {
+            fail_execution(hasura_transaction, &request, &code, &reasons).await?;
         }
     }
     Ok(true)

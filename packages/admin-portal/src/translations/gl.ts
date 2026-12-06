@@ -6278,6 +6278,7 @@ const galegoTranslation: TranslationType = {
                     expired:
                         "Esta solicitude caducou. As sinaturas dadas para ela xa non contan. Iníciea de novo para asinar.",
                     failed: "Están todas as sinaturas, pero a acción fallou. O rexistro ten os detalles.",
+                    refused: "Están todas as sinaturas, pero a acción rexeitouse:",
                     details: "Detalles",
                     close: "Pechar o panel da solicitude",
                 },

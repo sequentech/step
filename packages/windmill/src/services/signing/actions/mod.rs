@@ -363,6 +363,9 @@ pub struct EffectRefused {
     /// A stable code, kept as the request's result.
     pub code: String,
     pub message: String,
+    /// What people are shown of why, kept with the code in the request's
+    /// result: configuration checks they can act on, never an internal error.
+    pub reasons: Vec<String>,
 }
 
 impl fmt::Display for EffectRefused {
@@ -375,9 +378,19 @@ impl std::error::Error for EffectRefused {}
 
 /// A refusal before acting; see [`EffectRefused`].
 pub fn refuse(code: &str, message: impl Into<String>) -> anyhow::Error {
+    refuse_with_reasons(code, message, Vec::new())
+}
+
+/// A refusal that shows people `reasons`; see [`EffectRefused::reasons`].
+pub fn refuse_with_reasons(
+    code: &str,
+    message: impl Into<String>,
+    reasons: Vec<String>,
+) -> anyhow::Error {
     anyhow::Error::new(EffectRefused {
         code: code.to_owned(),
         message: message.into(),
+        reasons,
     })
 }
 
@@ -805,10 +818,10 @@ async fn settle_failure(
     error: anyhow::Error,
     progress: &EffectProgress,
 ) -> Result<RunOutcome> {
-    let code = match error.downcast_ref::<EffectRefused>() {
-        Some(refused) => Some(refused.code.clone()),
-        None if progress.reached_outside() => Some(EFFECT_PARTIAL.to_owned()),
-        None => None,
+    let (code, reasons) = match error.downcast_ref::<EffectRefused>() {
+        Some(refused) => (Some(refused.code.clone()), refused.reasons.clone()),
+        None if progress.reached_outside() => (Some(EFFECT_PARTIAL.to_owned()), Vec::new()),
+        None => (None, Vec::new()),
     };
     let transaction = client.transaction().await?;
     let Some(code) = code else {
@@ -835,7 +848,10 @@ async fn settle_failure(
         task.election_event_id,
         task.request_id,
         task.task_execution_id,
-        DispatchedResult::Failed { code: code.clone() },
+        DispatchedResult::Failed {
+            code: code.clone(),
+            reasons,
+        },
     )
     .await?;
     set_signed_action_task_status(

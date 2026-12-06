@@ -6352,6 +6352,7 @@ const frenchTranslation: TranslationType = {
                     expired:
                         "Cette demande a expiré. Les signatures données pour elle ne comptent plus. Relancez-la pour signer.",
                     failed: "Toutes les signatures sont réunies, mais l'action a échoué. Le journal contient les détails.",
+                    refused: "Toutes les signatures sont réunies, mais l'action a été refusée :",
                     details: "Détails",
                     close: "Fermer le panneau de la demande",
                 },

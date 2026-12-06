@@ -6286,6 +6286,7 @@ const basqueTranslation: TranslationType = {
                     expired:
                         "Eskaera hau iraungi da. Harentzat emandako sinadurek ez dute balio. Hasi berriro sinatzeko.",
                     failed: "Sinadura guztiak jasota daude, baina ekintzak huts egin du. Erregistroan daude xehetasunak.",
+                    refused: "Sinadura guztiak jasota daude, baina ekintza baztertu da:",
                     details: "Xehetasunak",
                     close: "Itxi eskaeraren panela",
                 },

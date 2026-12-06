@@ -59,7 +59,7 @@ pub struct BallotPublicationValidationError {
 }
 
 impl BallotPublicationValidationError {
-    pub(super) fn new(reasons: Vec<String>) -> Self {
+    pub(crate) fn new(reasons: Vec<String>) -> Self {
         let message = format!(
             "Ballot publication validation failed:\n- {}",
             reasons.join("\n- ")

@@ -6423,6 +6423,7 @@ const tagalogTranslation: TranslationType = {
                     expired:
                         "Nag-expire ang kahilingang ito. Hindi na bilang ang mga pirmang ibinigay para dito. Simulan itong muli para pumirma.",
                     failed: "Kumpleto na ang lahat ng pirma, pero nabigo ang aksyon. Nasa log ang mga detalye.",
+                    refused: "Kumpleto na ang lahat ng pirma, pero tinanggihan ang aksyon:",
                     details: "Mga detalye",
                     close: "Isara ang panel ng kahilingan",
                 },

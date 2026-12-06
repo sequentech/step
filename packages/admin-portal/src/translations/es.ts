@@ -6824,6 +6824,7 @@ const spanishTranslation: TranslationType = {
                     expired:
                         "Esta solicitud caducó. Las firmas dadas para ella ya no cuentan. Iníciela de nuevo para firmar.",
                     failed: "Están todas las firmas, pero la acción falló. El registro tiene los detalles.",
+                    refused: "Están todas las firmas, pero la acción se rechazó:",
                     details: "Detalles",
                     close: "Cerrar el panel de la solicitud",
                 },
