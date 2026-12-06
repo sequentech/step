@@ -5140,12 +5140,7 @@ const spanishTranslation: TranslationType = {
                 policyTag: "Enviada a una persona por la política de este evento",
                 registryNow: "Registro ahora",
                 alreadyEnrolledBy: "Ya inscrito · {{source}}",
-                notCompared: "No comparado",
-                middleNameNotRead: "No leído del pasaporte",
                 middleNameOcr: "Leído del pasaporte (nivel {{tier}})",
-                sameWithoutMiddle: "Igual (el pasaporte no tiene segundo nombre)",
-                passportFirstName:
-                    "El pasaporte no tiene segundo nombre, así que se compara solo con el nombre: {{enrollment}} = {{registry}} (el segundo nombre {{middle}} no se comprueba).",
                 postWithArea: "{{post}} (área {{area}})",
                 recorded: {
                     title: "Al inscribirse ({{date}})",
@@ -5238,8 +5233,6 @@ const spanishTranslation: TranslationType = {
                 differs: "Distinto",
                 compareNote:
                     "En los nombres no se tienen en cuenta mayúsculas, acentos ni guiones.",
-                compareJoint:
-                    "Para permisos de conducir, libretas de marino y pasaportes leídos por el escáner, el nombre y el segundo nombre se comparan juntos. Un pasaporte que no indica el segundo nombre coincide solo con el nombre.",
                 applicationId: "ID de la solicitud",
                 supportReference: "Referencia de soporte",
                 enrolledVoter: "Votante inscrito",
@@ -5338,7 +5331,7 @@ const spanishTranslation: TranslationType = {
                 loadError: "No se pudo cargar la matriz de aprobación.",
                 compared: "Qué comparamos",
                 comparedHelp:
-                    "Cada inscripción se compara con el votante encontrado en el registro. En los nombres no se tienen en cuenta mayúsculas, acentos ni guiones; para permisos de conducir y libretas de marino, el nombre y el segundo nombre se comparan juntos.",
+                    "Cada inscripción se compara con el votante encontrado en el registro. En los nombres no se tienen en cuenta mayúsculas, acentos ni guiones.",
                 addCompared: "Comparar otro dato",
                 rules: "Reglas",
                 rulesHelp:
@@ -5392,8 +5385,6 @@ const spanishTranslation: TranslationType = {
                         "Sus cambios solo cuentan al aplicarlos. Hasta entonces la simulación usa el ejemplo aplicado con las reglas en pantalla.",
                     apply: "Aplicar",
                     notRecorded: "No registrado",
-                    withFirstName: "Comparado con el nombre",
-                    notComparedForId: "No se compara para este documento",
                     noLongerOffered: "{{id}} (ya no se ofrece)",
                     simulation: "Simulación actual",
                     rulesOnScreen: "Reglas en pantalla",

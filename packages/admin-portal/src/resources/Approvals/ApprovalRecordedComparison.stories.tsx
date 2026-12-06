@@ -32,7 +32,6 @@ const meta = {
         fieldLabel: humanizeField,
         decidedAt: "Jan 5, 2026, 10:00 AM",
         outcome: "Last rule of matrix version 1 · Send to a person",
-        jointNames: false,
     },
 } satisfies Meta<typeof ApprovalRecordedComparison>
 export default meta
@@ -57,6 +56,29 @@ export const VoterFound: Story = {
         await expect(row(canvasElement, "Date Of Birth")).toHaveAttribute("data-same", "false")
         // A compared detail the record doesn't carry says so.
         await expect(row(canvasElement, "Embassy")).toHaveTextContent("Not recorded")
+    },
+}
+
+export const MiddleNameOnItsOwnRow: Story = {
+    args: {
+        decision: {...FOUND, fields: {...FOUND.fields, middleName: EFieldMatch.DIFFERS}},
+        comparedFields: ["firstName", "middleName", "lastName", "dateOfBirth"],
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(row(canvasElement, "First Name")).toHaveTextContent("Same")
+        await expect(row(canvasElement, "Middle Name")).toHaveTextContent("Different")
+        await expect(row(canvasElement, "Middle Name")).toHaveAttribute("data-same", "false")
+        expect(canvas.queryByRole("rowheader", {name: /and Middle Name/})).toBeNull()
+    },
+}
+
+export const MiddleNameNotRecorded: Story = {
+    // Decided before the middle name had a result of its own.
+    args: {comparedFields: ["firstName", "middleName", "lastName", "dateOfBirth"]},
+    play: async ({canvasElement}) => {
+        await expect(row(canvasElement, "First Name")).toHaveTextContent("Same")
+        await expect(row(canvasElement, "Middle Name")).toHaveTextContent("Not recorded")
     },
 }
 

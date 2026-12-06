@@ -92,7 +92,6 @@ function setUp({application, applied, evaluation = decided(3, ACCEPTED)}: Setup 
         applied: applied ?? recorded?.enrollment ?? sampleEnrollment(),
         onApply: jest.fn(),
         entry,
-        joint: false,
         source: application && {
             name: [application.applicant_data as Record<string, string>]
                 .map(({firstName, lastName}) => [firstName, lastName].filter(Boolean).join(" "))
@@ -309,6 +308,60 @@ describe("opened from an enrollment", () => {
         expect(
             screen.getByText("The current simulation gives the same decision as the recorded one.")
         ).toBeInTheDocument()
+    })
+
+    it("gives the middle name of a seafarer's book a result of its own", () => {
+        const seafarer = (fields: Record<string, string>) =>
+            carol({
+                inputs: {
+                    identity: "MANUAL_ENTRY",
+                    voter_found: true,
+                    already_enrolled: false,
+                    valid_id: "seamanBook",
+                    fields,
+                },
+            })
+        const all = Object.fromEntries(COMPARED.map((field) => [field, "MATCHES"]))
+        setUp({application: seafarer({...all, middleName: "DIFFERS"}), evaluation: decided(2)})
+        expect(summary()).toMatchObject({
+            "ID type": "Seafarer's Book",
+            "First Name": "Same",
+            "Middle Name": "Different",
+        })
+        fireEvent.click(screen.getByRole("button", {name: "Try other details"}))
+        const editor = draft("Trying other details — not in the simulation yet")
+        choose(editor, "Middle Name", "Same")
+        expect(editor.getByRole("button", {name: "Apply"})).toBeEnabled()
+        expect(screen.queryByText("Compared with the first name")).toBeNull()
+    })
+
+    it("shows the middle name of a decision from before it was compared on its own as not recorded", () => {
+        // The first and middle name were compared together then, and recorded as the first name.
+        const older = carol({
+            inputs: {
+                identity: "MANUAL_ENTRY",
+                voter_found: true,
+                already_enrolled: false,
+                valid_id: "seamanBook",
+                fields: {
+                    firstName: "MATCHES",
+                    lastName: "MATCHES",
+                    dateOfBirth: "MATCHES",
+                    embassy: "MATCHES",
+                },
+            },
+        })
+        setUp({application: older, evaluation: decided(2)})
+        expect(summary()).toMatchObject({"First Name": "Same", "Middle Name": "Not recorded"})
+        expect(screen.queryByText("Compared with the first name")).toBeNull()
+        expect(
+            screen.getByText(
+                "A compared detail wasn't recorded, so the simulation isn't compared with the recorded decision."
+            )
+        ).toBeInTheDocument()
+        fireEvent.click(screen.getByRole("button", {name: "Try other details"}))
+        const editor = draft("Trying other details — not in the simulation yet")
+        expect(editor.getByRole("group", {name: "Middle Name"})).toBeInTheDocument()
     })
 
     it("explains first that an unreadable decision is simulated with the sample", () => {

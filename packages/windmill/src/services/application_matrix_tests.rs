@@ -301,39 +301,103 @@ fn a_manual_entry_goes_to_manual_review_even_when_everything_matches() {
     assert_eq!(decision.inputs.identity, Some(IdentityMethod::MANUAL_ENTRY));
 }
 
-#[test]
-fn first_and_middle_name_are_one_field_for_a_drivers_license() {
-    // The registry holds the two given names in the first name.
-    let voter = registry_voter(
-        "a",
-        &[("firstName", "Juan Carlos Santos"), ("middleName", "")],
-    );
-
-    let (result, decision) = verify(
-        vec![voter.clone()],
-        &built_in(),
-        None,
-        Some("driversLicense"),
-    );
-    assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
-    assert_eq!(
-        result.fields_match.unwrap().get("firstName.middleName"),
-        Some(&true)
-    );
-    assert_eq!(
-        decision.inputs.fields.get("firstName"),
-        Some(&FieldMatch::MATCHES)
-    );
-    assert_eq!(decision.inputs.fields.get("middleName"), None);
-
-    let (result, _) = verify(vec![voter], &built_in(), None, Some("philippinePassport"));
-    assert_eq!(result.application_status, ApplicationStatus::REJECTED);
-    assert_eq!(result.mismatches, Some(2));
+/// The applicant data of an identity document of `card_type`, with its
+/// first and middle names.
+fn document_applicant(
+    card_type: &str,
+    first_name: &str,
+    middle_name: &str,
+) -> HashMap<String, String> {
+    let mut data = applicant(Some(card_type));
+    data.insert("firstName".to_string(), first_name.to_string());
+    data.insert("middleName".to_string(), middle_name.to_string());
+    data
 }
 
-/// A passport read by Scanovate: only the given names of its
-/// machine-readable zone, in one field. A Philippine passport leaves the
-/// middle name out of it; other issuers write every given name there.
+fn verify_document(
+    users: Vec<User>,
+    data: &HashMap<String, String>,
+) -> (ApplicationVerificationResult, DecisionRecord) {
+    automatic_verification(users, &built_in(), &annotations(Some("VERIFIED")), data).unwrap()
+}
+
+/// The ID documents enrollment knows, as the applicant data names them.
+const ID_DOCUMENTS: [&str; 5] = [
+    "philippinePassport",
+    "philSysID",
+    "seamanBook",
+    "driversLicense",
+    "iBP",
+];
+
+#[test]
+fn every_id_document_compares_the_first_and_middle_names_apart() {
+    for card_type in ID_DOCUMENTS {
+        let (result, decision) = verify_document(
+            vec![registry_voter("a", &[])],
+            &document_applicant(card_type, "Juan Carlos", "Santos"),
+        );
+
+        assert_eq!(
+            result.application_status,
+            ApplicationStatus::ACCEPTED,
+            "{card_type}"
+        );
+        assert_eq!(decision.rule, Some(3), "{card_type}");
+        let fields_match = result.fields_match.unwrap();
+        assert_eq!(fields_match.get("firstName"), Some(&true), "{card_type}");
+        assert_eq!(fields_match.get("middleName"), Some(&true), "{card_type}");
+        assert_eq!(
+            fields_match.get("firstName.middleName"),
+            None,
+            "{card_type}"
+        );
+        assert_eq!(
+            decision.inputs.fields.get("middleName"),
+            Some(&FieldMatch::MATCHES),
+            "{card_type}"
+        );
+    }
+}
+
+#[test]
+fn a_census_middle_name_the_enrollment_lacks_is_one_difference_for_every_id_document() {
+    // The census has a middle name, the enrollment has none: one detail
+    // differs, so the rules send it to review (rule 5), never accept it as
+    // all details matching (rule 3).
+    for card_type in ID_DOCUMENTS {
+        let (result, decision) = verify_document(
+            vec![registry_voter("a", &[])],
+            &document_applicant(card_type, "Juan Carlos", ""),
+        );
+
+        assert_eq!(
+            result.application_status,
+            ApplicationStatus::PENDING,
+            "{card_type}"
+        );
+        assert_eq!(result.mismatches, Some(1), "{card_type}");
+        assert_eq!(decision.rule, Some(5), "{card_type}");
+        assert_eq!(
+            decision.inputs.fields.get("firstName"),
+            Some(&FieldMatch::MATCHES),
+            "{card_type}"
+        );
+        assert_eq!(
+            decision.inputs.fields.get("middleName"),
+            Some(&FieldMatch::DIFFERS),
+            "{card_type}"
+        );
+        assert_eq!(
+            result.manual_verify_reason.as_deref(),
+            Some("Mismatch at Middle Name"),
+            "{card_type}"
+        );
+    }
+}
+
+/// A passport read by Scanovate without viz-ocr: the given names of its
+/// machine-readable zone in the first name, and no middle name.
 fn passport_applicant(given_names: &str) -> HashMap<String, String> {
     let mut data = applicant(Some("philippinePassport"));
     data.insert("firstName".to_string(), given_names.to_string());
@@ -345,177 +409,160 @@ fn verify_passport(
     users: Vec<User>,
     given_names: &str,
 ) -> (ApplicationVerificationResult, DecisionRecord) {
-    automatic_verification(
-        users,
-        &built_in(),
-        &annotations(Some("VERIFIED")),
-        &passport_applicant(given_names),
-    )
-    .unwrap()
+    verify_document(users, &passport_applicant(given_names))
 }
 
 #[test]
-fn a_passports_given_names_are_matched_with_the_first_and_middle_names() {
-    // The registry splits "Juan Carlos Santos" into the first and middle
-    // names; the passport gives them together.
-    let (result, decision) = verify_passport(vec![registry_voter("a", &[])], "JUAN CARLOS SANTOS");
-
-    assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
-    assert_eq!(result.mismatches, Some(0));
-    assert_eq!(
-        result.fields_match.unwrap().get("firstName.middleName"),
-        Some(&true)
-    );
-    assert_eq!(
-        decision.inputs.fields.get("firstName"),
-        Some(&FieldMatch::MATCHES)
-    );
-    assert_eq!(decision.inputs.fields.get("middleName"), None);
-}
-
-#[test]
-fn a_passport_without_the_middle_name_matches_the_first_name() {
-    // A Philippine passport's machine-readable zone has no middle name:
-    // the given names are the registry voter's first name.
+fn a_passport_without_the_census_middle_name_is_not_accepted_as_all_matching() {
+    // The registry voter has a middle name; the passport's given names are
+    // the first name alone. That used to match on the first name alone.
     let (result, decision) = verify_passport(vec![registry_voter("a", &[])], "JUAN CARLOS");
 
-    assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
-    assert_eq!(result.mismatches, Some(0));
-    assert_eq!(
-        result.fields_match.unwrap().get("firstName.middleName"),
-        Some(&true)
-    );
+    assert_eq!(result.application_status, ApplicationStatus::PENDING);
+    assert_eq!(result.application_type, ApplicationType::MANUAL);
+    assert_eq!(result.mismatches, Some(1));
+    assert_eq!(decision.rule, Some(5));
+    assert_eq!(decision.matrix_version, 1);
     assert_eq!(
         decision.inputs.fields.get("firstName"),
         Some(&FieldMatch::MATCHES)
     );
-    assert_eq!(decision.inputs.fields.get("middleName"), None);
+    assert_eq!(
+        decision.inputs.fields.get("middleName"),
+        Some(&FieldMatch::DIFFERS)
+    );
+    assert_eq!(decision.inputs.differing, 1);
 }
 
 #[test]
-fn a_passport_with_other_given_names_is_not_accepted() {
-    // Part of the first name, or a middle name that isn't the voter's,
-    // doesn't match.
-    for given_names in ["JUAN", "CARLOS", "JUAN CARLOS REYES", "SANTOS"] {
-        let (result, _) = verify_passport(vec![registry_voter("a", &[])], given_names);
-        assert_ne!(
-            result.application_status,
-            ApplicationStatus::ACCEPTED,
-            "{given_names}"
+fn a_different_middle_name_goes_to_review_for_every_id_document() {
+    for card_type in ID_DOCUMENTS {
+        let (result, decision) = verify_document(
+            vec![registry_voter("a", &[])],
+            &document_applicant(card_type, "Juan Carlos", "Reyes"),
         );
+
         assert_eq!(
-            result.fields_match.unwrap().get("firstName.middleName"),
-            Some(&false),
-            "{given_names}"
+            result.application_status,
+            ApplicationStatus::PENDING,
+            "{card_type}"
+        );
+        assert_eq!(decision.rule, Some(5), "{card_type}");
+        assert_eq!(
+            decision.inputs.fields.get("middleName"),
+            Some(&FieldMatch::DIFFERS),
+            "{card_type}"
         );
     }
 }
 
 #[test]
-fn voters_a_passport_cannot_tell_apart_go_to_manual_review() {
-    // Same first name, last name, birth date and post, another middle name:
-    // the passport doesn't say which of the two the applicant is.
-    let voters = vec![
-        registry_voter("a", &[]),
-        registry_voter("b", &[("middleName", "Reyes")]),
-    ];
-    let (result, decision) = verify_passport(voters, "JUAN CARLOS");
+fn no_middle_name_on_either_side_matches_for_every_id_document() {
+    for card_type in ID_DOCUMENTS {
+        let mut without = registry_voter("a", &[]);
+        without.attributes.as_mut().unwrap().remove("middleName");
+        for voter in [registry_voter("a", &[("middleName", "")]), without] {
+            let (result, decision) = verify_document(
+                vec![voter],
+                &document_applicant(card_type, "Juan Carlos", ""),
+            );
 
-    assert_eq!(result.application_status, ApplicationStatus::PENDING);
-    assert_eq!(result.user_id, None);
-    assert_eq!(decision.accepted_candidates, 2);
-}
+            assert_eq!(
+                result.application_status,
+                ApplicationStatus::ACCEPTED,
+                "{card_type}"
+            );
+            assert_eq!(decision.rule, Some(3), "{card_type}");
+            assert_eq!(
+                decision.inputs.fields.get("middleName"),
+                Some(&FieldMatch::MATCHES),
+                "{card_type}"
+            );
+        }
+    }
 
-#[test]
-fn a_drivers_license_without_the_middle_name_is_not_accepted() {
-    // Only the passport leaves the middle name out: the other documents
-    // that give the names together carry it.
-    let mut data = applicant(Some("driversLicense"));
-    data.insert("firstName".to_string(), "Juan Carlos".to_string());
-    data.insert("middleName".to_string(), String::new());
-    let (result, _) = automatic_verification(
-        vec![registry_voter("a", &[])],
-        &built_in(),
-        &annotations(Some("VERIFIED")),
-        &data,
-    )
-    .unwrap();
-
-    assert_ne!(result.application_status, ApplicationStatus::ACCEPTED);
-    assert_eq!(
-        result.fields_match.unwrap().get("firstName.middleName"),
-        Some(&false)
+    let (result, _) = verify_passport(
+        vec![registry_voter("a", &[("middleName", "N/A")])],
+        "JUAN CARLOS",
     );
-}
-
-#[test]
-fn a_passport_matches_a_voter_without_a_middle_name() {
-    let voter = registry_voter("a", &[("middleName", "")]);
-    let (result, _) = verify_passport(vec![voter.clone()], "JUAN CARLOS");
-    assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
-
-    let mut voter = voter;
-    voter.attributes.as_mut().unwrap().remove("middleName");
-    let (result, _) = verify_passport(vec![voter], "JUAN CARLOS");
     assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
 }
 
 #[test]
-fn a_passport_with_the_middle_name_tells_apart_voters_who_differ_in_it() {
-    // An issuer that writes every given name in the machine-readable zone
-    // gives the middle name: only the voter who has it matches.
-    let voters = vec![
-        registry_voter("a", &[]),
-        registry_voter("b", &[("middleName", "Reyes")]),
-        registry_voter("c", &[("middleName", "")]),
-    ];
-    let (result, decision) = verify_passport(voters, "JUAN CARLOS SANTOS");
+fn a_middle_name_ignores_case_accents_hyphens_and_dots() {
+    assert!(middle_names_match(Some("Ana-Maria"), Some("ANA MARIA")));
+    assert!(middle_names_match(Some("dela-cruz"), Some("DELA CRUZ")));
+    assert!(middle_names_match(Some("Sta. Ana"), Some("STA ANA")));
+    assert!(middle_names_match(Some("ibañez"), Some("IBANEZ")));
+    assert!(middle_names_match(Some("N.A."), Some("")));
+    assert!(!middle_names_match(Some("Ana-Maria"), Some("ANA")));
 
+    for card_type in ["seamanBook", "driversLicense", "philippinePassport"] {
+        let (result, decision) = verify_document(
+            vec![registry_voter("a", &[("middleName", "IBANEZ SANTOS")])],
+            &document_applicant(card_type, "juan-carlos", "ibáñez-santos"),
+        );
+
+        assert_eq!(
+            result.application_status,
+            ApplicationStatus::ACCEPTED,
+            "{card_type}"
+        );
+        assert_eq!(
+            decision.inputs.fields.get("middleName"),
+            Some(&FieldMatch::MATCHES),
+            "{card_type}"
+        );
+    }
+}
+
+#[test]
+fn given_names_together_in_the_first_name_are_not_split() {
+    // Every given name in the first name and no middle name: the first name
+    // differs from the census first name, and the middle name from the
+    // census middle name.
+    for card_type in ["seamanBook", "driversLicense", "philippinePassport"] {
+        let (result, decision) = verify_document(
+            vec![registry_voter("a", &[])],
+            &document_applicant(card_type, "Juan Carlos Santos", ""),
+        );
+
+        assert_ne!(
+            result.application_status,
+            ApplicationStatus::ACCEPTED,
+            "{card_type}"
+        );
+        assert_eq!(result.mismatches, Some(2), "{card_type}");
+        let fields_match = result.fields_match.unwrap();
+        assert_eq!(fields_match.get("firstName"), Some(&false), "{card_type}");
+        assert_eq!(fields_match.get("middleName"), Some(&false), "{card_type}");
+        assert_ne!(decision.rule, Some(3), "{card_type}");
+    }
+}
+
+#[test]
+fn the_middle_name_tells_apart_voters_who_differ_only_in_it() {
+    let voters = || {
+        vec![
+            registry_voter("a", &[]),
+            registry_voter("b", &[("middleName", "Reyes")]),
+            registry_voter("c", &[("middleName", "")]),
+        ]
+    };
+
+    let (result, decision) = verify_document(
+        voters(),
+        &document_applicant("driversLicense", "Juan Carlos", "Santos"),
+    );
     assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
     assert_eq!(result.user_id.as_deref(), Some("a"));
     assert_eq!(decision.accepted_candidates, 1);
-}
 
-#[test]
-fn a_passport_without_the_middle_name_cannot_tell_a_voter_without_one_apart() {
-    // The registry voter without a middle name and the one with it both
-    // match given names that leave it out.
-    let voters = vec![
-        registry_voter("a", &[]),
-        registry_voter("c", &[("middleName", "")]),
-    ];
-    let (result, decision) = verify_passport(voters, "JUAN CARLOS");
-
-    assert_eq!(result.application_status, ApplicationStatus::PENDING);
-    assert_eq!(result.user_id, None);
-    assert_eq!(decision.accepted_candidates, 2);
-}
-
-#[test]
-fn a_passport_matches_multi_word_first_and_middle_names() {
-    let voter = || {
-        registry_voter(
-            "a",
-            &[("firstName", "Maria Cristina"), ("middleName", "Dela Paz")],
-        )
-    };
-    for given_names in ["MARIA CRISTINA", "MARIA CRISTINA DELA PAZ"] {
-        let (result, _) = verify_passport(vec![voter()], given_names);
-        assert_eq!(
-            result.application_status,
-            ApplicationStatus::ACCEPTED,
-            "{given_names}"
-        );
-    }
-    // Part of either name isn't the voter's.
-    for given_names in ["MARIA", "MARIA CRISTINA DELA", "CRISTINA DELA PAZ"] {
-        let (result, _) = verify_passport(vec![voter()], given_names);
-        assert_ne!(
-            result.application_status,
-            ApplicationStatus::ACCEPTED,
-            "{given_names}"
-        );
-    }
+    // Without a middle name, only the voter without one matches.
+    let (result, decision) = verify_passport(voters(), "JUAN CARLOS");
+    assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
+    assert_eq!(result.user_id.as_deref(), Some("c"));
+    assert_eq!(decision.accepted_candidates, 1);
 }
 
 fn updates(data: serde_json::Value, update_attributes: &str) -> HashMap<String, Vec<String>> {
@@ -597,28 +644,39 @@ fn the_default_enrollment_flow_never_writes_the_names() {
 }
 
 #[test]
-fn the_lookup_of_a_passport_does_not_search_an_empty_middle_name() {
-    let filter = get_filter_from_applicant_data(
-        "tenant".to_string(),
-        Some("event".to_string()),
-        None,
-        None,
-        "realm".to_string(),
-        None,
-        &SEARCH.split(',').map(str::to_string).collect::<Vec<_>>(),
-        &passport_applicant("JUAN CARLOS SANTOS"),
-    )
-    .unwrap();
+fn the_lookup_never_searches_the_middle_name() {
+    // A missing or different middle name must still find the census voter,
+    // whose middle name then differs; it is never a reason to find no voter.
+    for data in [
+        passport_applicant("JUAN CARLOS"),
+        document_applicant("philippinePassport", "Juan Carlos", "Santos"),
+        document_applicant("driversLicense", "Juan Carlos", "Reyes"),
+        document_applicant("seamanBook", "Juan Carlos", ""),
+        document_applicant("philSysID", "Juan Carlos", "Santos"),
+    ] {
+        let filter = get_filter_from_applicant_data(
+            "tenant".to_string(),
+            Some("event".to_string()),
+            None,
+            None,
+            "realm".to_string(),
+            None,
+            &SEARCH.split(',').map(str::to_string).collect::<Vec<_>>(),
+            &data,
+        )
+        .unwrap();
 
-    assert!(filter.first_name.is_some());
-    assert!(filter.last_name.is_some());
-    assert_eq!(
-        filter.attributes,
-        Some(HashMap::from([(
-            "dateOfBirth".to_string(),
-            "1990-01-01".to_string()
-        )]))
-    );
+        assert!(filter.first_name.is_some());
+        assert!(filter.last_name.is_some());
+        assert_eq!(
+            filter.attributes,
+            Some(HashMap::from([(
+                "dateOfBirth".to_string(),
+                "1990-01-01".to_string()
+            )])),
+            "{data:?}"
+        );
+    }
 }
 
 #[test]
@@ -1063,15 +1121,20 @@ fn a_passport_middle_name_read_by_ocr_is_compared_on_its_own() {
 }
 
 #[test]
-fn a_passport_not_read_by_ocr_keeps_the_given_names_comparison() {
-    // Tier C: the visual zone wasn't read, so the passport is compared as
-    // before (first name alone or with the middle name).
-    let (result, _) = automatic_verification(
+fn a_passport_not_read_by_ocr_compares_the_middle_name_on_its_own() {
+    // Tier C: the visual zone wasn't read. The enrollment has no middle
+    // name, the census voter has one: it differs.
+    let (result, decision) = automatic_verification(
         vec![registry_voter("a", &[])],
         &built_in(),
         &annotations(Some("VERIFIED")),
         &ocr_passport("", "false", "C"),
     )
     .unwrap();
-    assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
+    assert_eq!(result.application_status, ApplicationStatus::PENDING);
+    assert_eq!(decision.rule, Some(5));
+    assert_eq!(
+        decision.inputs.fields.get("middleName"),
+        Some(&FieldMatch::DIFFERS)
+    );
 }

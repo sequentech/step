@@ -4663,12 +4663,7 @@ const galegoTranslation: TranslationType = {
                 policyTag: "Enviada a unha persoa pola política deste evento",
                 registryNow: "Rexistro agora",
                 alreadyEnrolledBy: "Xa inscrito · {{source}}",
-                notCompared: "Non comparado",
-                middleNameNotRead: "Non lido do pasaporte",
                 middleNameOcr: "Lido do pasaporte (nivel {{tier}})",
-                sameWithoutMiddle: "Igual (o pasaporte non ten segundo nome)",
-                passportFirstName:
-                    "O pasaporte non ten segundo nome, así que se compara só co nome: {{enrollment}} = {{registry}} (o segundo nome {{middle}} non se comproba).",
                 postWithArea: "{{post}} (área {{area}})",
                 recorded: {
                     title: "Ao inscribirse ({{date}})",
@@ -4759,8 +4754,6 @@ const galegoTranslation: TranslationType = {
                 same: "Igual",
                 differs: "Distinto",
                 compareNote: "Nos nomes non se teñen en conta maiúsculas, acentos nin guións.",
-                compareJoint:
-                    "Para permisos de conducir, libretas de mariño e pasaportes lidos polo escáner, o nome e o segundo nome compáranse xuntos. Un pasaporte que non indica o segundo nome coincide só co nome.",
                 applicationId: "ID da solicitude",
                 supportReference: "Referencia de soporte",
                 enrolledVoter: "Votante inscrito",
@@ -4858,7 +4851,7 @@ const galegoTranslation: TranslationType = {
                 loadError: "Non se puido cargar a matriz de aprobación.",
                 compared: "Que comparamos",
                 comparedHelp:
-                    "Cada inscrición compárase co votante atopado no rexistro. Nos nomes non se teñen en conta maiúsculas, acentos nin guións; para permisos de conducir e libretas de mariño, o nome e o segundo nome compáranse xuntos.",
+                    "Cada inscrición compárase co votante atopado no rexistro. Nos nomes non se teñen en conta maiúsculas, acentos nin guións.",
                 addCompared: "Comparar outro dato",
                 rules: "Regras",
                 rulesHelp:
@@ -4912,8 +4905,6 @@ const galegoTranslation: TranslationType = {
                         "Os seus cambios só contan ao aplicalos. Ata entón a simulación usa o exemplo aplicado coas regras en pantalla.",
                     apply: "Aplicar",
                     notRecorded: "Non rexistrado",
-                    withFirstName: "Comparado co nome",
-                    notComparedForId: "Non se compara para este documento",
                     noLongerOffered: "{{id}} (xa non se ofrece)",
                     simulation: "Simulación actual",
                     rulesOnScreen: "Regras en pantalla",

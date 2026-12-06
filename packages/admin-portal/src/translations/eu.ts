@@ -4654,12 +4654,7 @@ const basqueTranslation: TranslationType = {
                 policyTag: "Gertaera honen politikak pertsona bati bidalia",
                 registryNow: "Erregistroa orain",
                 alreadyEnrolledBy: "Dagoeneko izena emanda · {{source}}",
-                notCompared: "Ez da alderatu",
-                middleNameNotRead: "Ez da pasaportetik irakurri",
                 middleNameOcr: "Pasaportetik irakurria ({{tier}} maila)",
-                sameWithoutMiddle: "Berdina (pasaporteak ez du bigarren izenik)",
-                passportFirstName:
-                    "Pasaporteak ez du bigarren izenik, beraz izenarekin bakarrik alderatzen da: {{enrollment}} = {{registry}} ({{middle}} bigarren izena ez da egiaztatzen).",
                 postWithArea: "{{post}} ({{area}} eremua)",
                 recorded: {
                     title: "Izena ematean ({{date}})",
@@ -4753,8 +4748,6 @@ const basqueTranslation: TranslationType = {
                 differs: "Desberdina",
                 compareNote:
                     "Izenetan ez dira kontuan hartzen maiuskulak, azentuak eta marratxoak.",
-                compareJoint:
-                    "Gidabaimenetan, itsasgizon-liburuetan eta eskanerrak irakurritako pasaporteetan, izena eta bigarren izena batera alderatzen dira. Bigarren izena ematen ez duen pasaportea izenarekin bakarrik parekatzen da.",
                 applicationId: "Eskaeraren IDa",
                 supportReference: "Laguntza-erreferentzia",
                 enrolledVoter: "Izena emandako hautesle",
@@ -4852,7 +4845,7 @@ const basqueTranslation: TranslationType = {
                 loadError: "Ezin izan da onarpen matrizea kargatu.",
                 compared: "Zer alderatzen dugun",
                 comparedHelp:
-                    "Izen-emate bakoitza erregistroan aurkitutako bozkatzailearekin alderatzen da. Izenetan ez dira kontuan hartzen maiuskulak, azentuak eta marratxoak; gidabaimenetan eta itsasgizon-liburuetan, izena eta bigarren izena batera alderatzen dira.",
+                    "Izen-emate bakoitza erregistroan aurkitutako bozkatzailearekin alderatzen da. Izenetan ez dira kontuan hartzen maiuskulak, azentuak eta marratxoak.",
                 addCompared: "Alderatu beste datu bat",
                 rules: "Arauak",
                 rulesHelp:
@@ -4907,8 +4900,6 @@ const basqueTranslation: TranslationType = {
                         "Aldaketek aplikatzen dituzunean bakarrik dute eragina. Ordura arte simulazioak aplikatutako adibidea erabiltzen du pantailako arauekin.",
                     apply: "Aplikatu",
                     notRecorded: "Erregistratu gabe",
-                    withFirstName: "Izenarekin alderatua",
-                    notComparedForId: "Ez da alderatzen dokumentu honetarako",
                     noLongerOffered: "{{id}} (jada ez da eskaintzen)",
                     simulation: "Uneko simulazioa",
                     rulesOnScreen: "Pantailako arauak",

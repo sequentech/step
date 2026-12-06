@@ -11,13 +11,7 @@ import {I18nextProvider, initReactI18next} from "react-i18next"
 import en from "@/translations/en"
 import {humanizeField} from "./approvalMatrix"
 import {ApprovalVoterStep} from "./ApprovalVoterStep"
-import {
-    IApplication,
-    IRegistryVoter,
-    jointNames,
-    applicantData,
-    rankCandidates,
-} from "./approvalReview"
+import {IApplication, IRegistryVoter, rankCandidates} from "./approvalReview"
 
 // PQRI Annex A (Bid Bulletin No. 1, p. 87): First name, Middle name, Last name, Birthday and
 // Post are five rows. Synthetic values only.
@@ -42,9 +36,9 @@ const voter: IRegistryVoter = {
     attributes: {middleName: ["N/A"], dateOfBirth: ["1990-01-01"], embassy: ["Tokyo PE"]},
 }
 
-const renderStep = (applicant_data: Record<string, string>) => {
+const renderStep = (applicant_data: Record<string, string>, registered = voter) => {
     const application: IApplication = {applicant_data}
-    const candidates = rankCandidates(application, [voter], COMPARED, [])
+    const candidates = rankCandidates(application, [registered], COMPARED, [])
     render(
         <I18nextProvider i18n={i18n}>
             <ApprovalVoterStep
@@ -57,7 +51,6 @@ const renderStep = (applicant_data: Record<string, string>) => {
                 onSearch={() => undefined}
                 loading={false}
                 failed={false}
-                jointNames={jointNames(applicantData(application))}
                 readOnly
                 application={application}
             />
@@ -88,9 +81,40 @@ it("shows the middle name viz-ocr read as its own row, with its tier", () => {
     expect(within(middle).getByText("Same")).toBeInTheDocument()
 })
 
-it("shows a Middle name row as not compared when the passport's wasn't read", () => {
-    const rows = renderStep({...base, middleName: ""})
+it("compares the middle name a passport doesn't give with the registry's on its own row", () => {
+    const santos = {...voter, attributes: {...voter.attributes, middleName: ["Santos"]}}
+    const rows = renderStep({...base, middleName: ""}, santos)
+    expect(rows.map((row) => row.textContent)).toEqual([
+        "First NameJUANJuanSame",
+        "Middle Name—SantosDifferent",
+        "Last NameDELA CRUZDela CruzSame",
+        "Date Of BirthJan 1, 1990Jan 1, 1990Same",
+        "EmbassyTokyo PETokyo PESame",
+    ])
+    expect(rows[1]).toHaveAttribute("data-same", "false")
+    expect(screen.queryByText("Not compared")).toBeNull()
+    expect(screen.queryByText(/together|first name alone/)).toBeNull()
+    expect(
+        screen.getByText("Names ignore capital letters, accents and hyphens.")
+    ).toBeInTheDocument()
+})
+
+it.each([
+    ["a driver's license", "driversLicense"],
+    ["a seafarer's book", "seamanBook"],
+])("compares the first and the middle name of %s on rows of their own", (_, document) => {
+    const santos = {...voter, attributes: {...voter.attributes, middleName: ["Santos"]}}
+    const rows = renderStep(
+        {
+            ...base,
+            "firstName": "Juan",
+            "middleName": "Santos",
+            "sequent.read-only.id-card-type": document,
+        },
+        santos
+    )
     expect(rows).toHaveLength(5)
-    expect(within(rows[1]).getByText("Not read from the passport")).toBeInTheDocument()
-    expect(within(rows[1]).getByText("Not compared")).toBeInTheDocument()
+    expect(rows[0]).toHaveTextContent("First NameJuanJuanSame")
+    expect(rows[1]).toHaveTextContent("Middle NameSantosSantosSame")
+    expect(screen.queryByRole("rowheader", {name: /and Middle Name/})).toBeNull()
 })

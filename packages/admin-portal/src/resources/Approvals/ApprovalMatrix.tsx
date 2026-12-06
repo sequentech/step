@@ -203,11 +203,10 @@ export const ApprovalMatrix: React.FC<ApprovalMatrixProps> = ({
     )
     // An enrollment whose recorded inputs can't be read is shown with the sample.
     const entry = recorded?.enrollment ? EMatrixEntry.ENROLLMENT : EMatrixEntry.TOOLBAR
-    const joint = entry === EMatrixEntry.ENROLLMENT && Boolean(recorded?.jointNames)
     const [applied, setApplied] = useState<ITestEnrollment>(
         () => recorded?.enrollment ?? sampleEnrollment()
     )
-    const evaluation = useExampleEvaluation(electionEventId, draft, applied, entry, joint)
+    const evaluation = useExampleEvaluation(electionEventId, draft, applied, entry)
     const [offered, setOffered] = useState<string[]>([])
     const [detailMenu, setDetailMenu] = useState<HTMLElement | null>(null)
 
@@ -502,7 +501,6 @@ export const ApprovalMatrix: React.FC<ApprovalMatrixProps> = ({
                         applied={applied}
                         onApply={setApplied}
                         entry={entry}
-                        joint={joint}
                         source={
                             source && {
                                 name: applicantName(source.application),

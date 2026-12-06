@@ -4721,12 +4721,7 @@ const tagalogTranslation: TranslationType = {
                 policyTag: "Ipinadala sa isang tao ng patakaran ng event na ito",
                 registryNow: "Talaan ngayon",
                 alreadyEnrolledBy: "Nakatala na · {{source}}",
-                notCompared: "Hindi ikinumpara",
-                middleNameNotRead: "Hindi nabasa mula sa pasaporte",
                 middleNameOcr: "Nabasa mula sa pasaporte (antas {{tier}})",
-                sameWithoutMiddle: "Pareho (walang gitnang pangalan sa pasaporte)",
-                passportFirstName:
-                    "Walang gitnang pangalan ang pasaporte, kaya unang pangalan lang ang ikinukumpara: {{enrollment}} = {{registry}} (hindi sinuri ang gitnang pangalang {{middle}}).",
                 postWithArea: "{{post}} (area {{area}})",
                 recorded: {
                     title: "Noong nagpatala ({{date}})",
@@ -4819,8 +4814,6 @@ const tagalogTranslation: TranslationType = {
                 differs: "Magkaiba",
                 compareNote:
                     "Hindi isinasaalang-alang sa mga pangalan ang malaki at maliit na titik, mga tuldik at gitling.",
-                compareJoint:
-                    "Para sa mga lisensya sa pagmamaneho, seafarer's book at pasaporteng binasa ng scanner, pinagsamang inihahambing ang unang pangalan at gitnang pangalan. Ang pasaporteng walang gitnang pangalan ay itinutugma sa unang pangalan lamang.",
                 applicationId: "ID ng aplikasyon",
                 supportReference: "Reference para sa suporta",
                 enrolledVoter: "Naka-enroll na botante",
@@ -4919,7 +4912,7 @@ const tagalogTranslation: TranslationType = {
                 loadError: "Hindi ma-load ang matrix ng pag-apruba.",
                 compared: "Ano ang inihahambing namin",
                 comparedHelp:
-                    "Ang bawat pagpapatala ay inihahambing sa botanteng natagpuan sa talaan. Hindi isinasaalang-alang sa mga pangalan ang malaki at maliit na titik, mga tuldik at gitling; para sa mga lisensya sa pagmamaneho at seafarer's book, pinagsamang inihahambing ang unang pangalan at gitnang pangalan.",
+                    "Ang bawat pagpapatala ay inihahambing sa botanteng natagpuan sa talaan. Hindi isinasaalang-alang sa mga pangalan ang malaki at maliit na titik, mga tuldik at gitling.",
                 addCompared: "Maghambing ng isa pang detalye",
                 rules: "Mga panuntunan",
                 rulesHelp:
@@ -4975,8 +4968,6 @@ const tagalogTranslation: TranslationType = {
                         "Magkakabisa lang ang iyong mga pagbabago kapag inilapat mo. Hanggang doon, ginagamit ng simulasyon ang inilapat na halimbawa kasama ang mga panuntunan sa screen.",
                     apply: "Ilapat",
                     notRecorded: "Hindi naitala",
-                    withFirstName: "Inihambing kasama ng pangalan",
-                    notComparedForId: "Hindi inihahambing para sa dokumentong ito",
                     noLongerOffered: "{{id}} (hindi na iniaalok)",
                     simulation: "Kasalukuyang simulasyon",
                     rulesOnScreen: "Mga panuntunan sa screen",
