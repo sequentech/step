@@ -148,11 +148,15 @@ Some design decisions to be aware of:
   says whose page it is; a realm restyles it with its login CSS
   (`loginCustomCss`), as it does the header. The mark is as wide as what the
   realm puts in it, short of the close button, and the page measures it as
-  drawn: the camera switch sits under it, the step's title and instructions
-  below it on a translucent panel (beside it on a phone held sideways), and
-  the page's own messages above it when it is at the bottom. A realm no longer needs to say how tall its mark is
-  (`--auth-fullscreen-brand-height` is only used until the page has measured
-  it).
+  drawn. It stays in the top left corner on every window. On the document scan
+  it heads a slim bar across the top, with the camera switch beside it, and
+  Scanovate's page takes the rest of the window, its camera filling it. On the
+  photo holding the document the camera switch sits under the mark, and the
+  step's title and instructions below it on a translucent panel (beside it on
+  a phone held sideways). A realm whose CSS moves the mark to the bottom keeps
+  the page's own messages above it. A realm no longer needs to say how tall its
+  mark is (`--auth-fullscreen-brand-height` is only used until the page has
+  measured it).
 - **Desktop site off on Android tablets.** With Chrome's *Desktop site* on, a
   tablet presents itself as a desktop computer and the face check can't start.
   Turn it off on every enrollment tablet, in Chrome's ⋮ menu or in Settings >

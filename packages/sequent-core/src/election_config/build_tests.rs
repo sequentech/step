@@ -1313,6 +1313,130 @@ fn a_voter_with_no_election_restriction_gets_no_election_ids() {
     }
 }
 
+/// meta#15784, the ERT event's shape: four Post areas, each linked to its
+/// Post's election and that election's TEST twin, and two synthetic voters in
+/// each that give only their area. The ERT census names each voter's area and
+/// leaves `authorized-election-ids` empty, so the import stores no election
+/// attribute and the area decides: both elections of the voter's Post.
+#[test]
+fn ert_voters_with_only_an_area_get_both_elections_of_their_post() {
+    use std::collections::{BTreeMap, BTreeSet};
+    const POSTS: [&str; 4] = ["bangkok", "canberra", "riyadh", "tokyo"];
+    let mut elections =
+        vec![vec![text("external_id"), text("presentation.i18n.en.name")]];
+    let mut contests = vec![vec![
+        text("external_id"),
+        text("election.external_id"),
+        text("presentation.i18n.en.name"),
+        text("max_votes"),
+    ]];
+    let mut candidates = vec![vec![
+        text("external_id"),
+        text("contest.external_id"),
+        text("presentation.i18n.en.name"),
+    ]];
+    let mut areas = vec![vec![text("external_id"), text("name")]];
+    let mut links =
+        vec![vec![text("area.external_id"), text("contest.external_id")]];
+    let mut voters = vec![vec![
+        text("username"),
+        text("authorized-election-ids"),
+        text("area.external_id"),
+    ]];
+    for post in POSTS {
+        let area = format!("{post}-area");
+        areas.push(vec![text(&area), text(&post.to_uppercase())]);
+        for election in [post.to_string(), format!("{post}:test")] {
+            let contest = format!("{election}:seat");
+            elections.push(vec![text(&election), text(&election)]);
+            contests.push(vec![
+                text(&contest),
+                text(&election),
+                text("Seat"),
+                Cell::Int(1),
+            ]);
+            candidates.push(vec![
+                text(&format!("{election}:candidate")),
+                text(&contest),
+                text("Candidate"),
+            ]);
+            links.push(vec![text(&area), text(&contest)]);
+        }
+        // A blank cell and a cell of spaces: neither restricts its voter.
+        voters.push(vec![
+            text(&format!("ert-{post}-1")),
+            Cell::Blank,
+            text(&area),
+        ]);
+        voters.push(vec![
+            text(&format!("ert-{post}-2")),
+            text("  "),
+            text(&area),
+        ]);
+    }
+    let bundle = built(&workbook(vec![
+        (
+            "ElectionEvent",
+            vec![
+                vec![text("external_id"), text("presentation.i18n.en.name")],
+                vec![text("ert-2027"), text("ERT 2027")],
+            ],
+        ),
+        ("Elections", elections),
+        ("Contests", contests),
+        ("Candidates", candidates),
+        ("Areas", areas),
+        ("AreaContests", links),
+        ("ErtVoters", voters),
+    ]));
+
+    let ert = bundle.ert_voters.as_ref().expect("the ERT census");
+    let at = |column: &str| ert.column(column).unwrap();
+    assert_eq!(ert.rows.len(), 8);
+    for (n, row) in ert.rows.iter().enumerate() {
+        let post = POSTS[n / 2];
+        assert_eq!(row[at("username")], format!("ert-{post}-{}", n % 2 + 1));
+        assert_eq!(row[at("area_name")], post.to_uppercase());
+        assert_eq!(row[at("authorized-election-ids")], "", "{n}");
+    }
+
+    // What the area decides: its Post's election and that election's twin.
+    let field_by_id = |key: &str, field: &str| -> BTreeMap<String, String> {
+        bundle.export[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entity| {
+                (
+                    entity["id"].as_str().unwrap().to_string(),
+                    entity[field].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let area_names = field_by_id("areas", "name");
+    let contest_elections = field_by_id("contests", "election_id");
+    let election_external_ids = field_by_id("elections", "external_id");
+    let mut elections_of_area: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for link in bundle.export["area_contests"].as_array().unwrap() {
+        let area = &area_names[link["area_id"].as_str().unwrap()];
+        let contest = link["contest_id"].as_str().unwrap();
+        let election = &election_external_ids[&contest_elections[contest]];
+        elections_of_area
+            .entry(area.as_str())
+            .or_default()
+            .insert(election.as_str());
+    }
+    for post in POSTS {
+        let twin = format!("{post}:test");
+        assert_eq!(
+            elections_of_area[post.to_uppercase().as_str()],
+            BTreeSet::from([post, twin.as_str()]),
+            "{post}"
+        );
+    }
+}
+
 #[test]
 fn a_restricted_voter_keeps_the_canonical_election_external_id() {
     let bundle = built(&with_voters(vec![

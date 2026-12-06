@@ -13,8 +13,8 @@ use super::config::get_event_messaging_config;
 use super::keys::{tenant_key, TenantKey};
 use crate::postgres::messaging::{
     cancel_retry, get_message, get_messaging_account, insert_message, last_get_started_at,
-    list_attempts, list_messaging_accounts, mark_dispatched, transition_message, MessageRecord,
-    MessagingAccount, NewMessage, StateChange,
+    list_attempts, list_messaging_accounts, mark_dispatched, newer_code_exists, transition_message,
+    MessageRecord, MessagingAccount, NewMessage, StateChange,
 };
 use crate::postgres::rate_bucket::{self, Take};
 use crate::services::providers::email_sender::{EmailSender, TransportFailure};
@@ -29,7 +29,8 @@ use messaging::destination::Destination;
 use messaging::providers::{self, Endpoints, ProviderPolicy, SimulationKey};
 use messaging::rate_limit::BucketShare;
 use messaging::sender::{
-    preflight, ChannelSender, FailureKind, OutboundMessage, ProviderFailure, SendOutcome,
+    preflight, send_resending_once_if_not_sent, ChannelSender, FailureKind, OutboundMessage,
+    ProviderFailure, SendOutcome,
 };
 use sequent_core::types::messaging::{
     AccountCheck, AccountSender, BillingCategory, DeliveryFeedback, EventMessagingConfig,
@@ -614,6 +615,7 @@ pub async fn record_refusal(client: &mut DbClient, refusal: &Refusal) -> Result<
             error: Some(refusal.reason.to_string()),
             failure: Some(FailureKind::PERMANENT),
             billing_category: None,
+            expires_at: None,
         },
     )
     .await?;
@@ -1075,6 +1077,7 @@ pub async fn deliver_within(
             error: None,
             failure: None,
             billing_category: None,
+            expires_at: delivery.expires_at,
         };
 
         let prepared: std::result::Result<(Box<dyn ChannelSender>, OutboundMessage, bool), String> =
@@ -1269,19 +1272,50 @@ pub async fn deliver_within(
             None => {
                 mark_dispatched(&tx, &queued.id).await?;
                 tx.commit().await?;
-                let outcome = match policy.answer_by {
-                    Some(answer_by) => {
-                        match tokio::time::timeout_at(answer_by, sender.send(&message)).await {
-                            Ok(outcome) => outcome,
-                            Err(_) => {
-                                warn!(message_id = %queued.id, %channel, "{PROVIDER_ANSWER_LATE}");
-                                SendOutcome::Unknown {
-                                    reason: PROVIDER_ANSWER_LATE.to_string(),
-                                }
+                let send = async {
+                    // A request that never left goes once more, unless a
+                    // newer code for the recipient replaced this one.
+                    let check_client = &mut *client;
+                    let attempt_record = &queued;
+                    let purpose = delivery.purpose;
+                    let may_resend = move || async move {
+                        if purpose != MessagePurpose::OTP {
+                            return true;
+                        }
+                        let replaced = async {
+                            let tx = check_client.transaction().await?;
+                            let replaced = newer_code_exists(&tx, attempt_record).await?;
+                            tx.commit().await?;
+                            anyhow::Ok(replaced)
+                        }
+                        .await;
+                        match replaced {
+                            Ok(replaced) => !replaced,
+                            Err(error) => {
+                                warn!(message_id = %attempt_record.id, "not sent again: {error:#}");
+                                false
                             }
                         }
+                    };
+                    let report =
+                        send_resending_once_if_not_sent(sender.as_ref(), &message, may_resend)
+                            .await;
+                    if let Some(reason) = &report.resent_after {
+                        warn!(message_id = %queued.id, %channel, %reason, "not sent: sent once more");
                     }
-                    None => sender.send(&message).await,
+                    report.outcome
+                };
+                let outcome = match policy.answer_by {
+                    Some(answer_by) => match tokio::time::timeout_at(answer_by, send).await {
+                        Ok(outcome) => outcome,
+                        Err(_) => {
+                            warn!(message_id = %queued.id, %channel, "{PROVIDER_ANSWER_LATE}");
+                            SendOutcome::Unknown {
+                                reason: PROVIDER_ANSWER_LATE.to_string(),
+                            }
+                        }
+                    },
+                    None => send.await,
                 };
                 tx = client.transaction().await?;
                 outcome
@@ -1296,6 +1330,14 @@ pub async fn deliver_within(
             },
             SendOutcome::Rejected(failure) => {
                 failure_change(&tx, delivery, attempt, failure).await?
+            }
+            SendOutcome::NotSent { reason } => {
+                let failure = ProviderFailure {
+                    kind: FailureKind::TRANSIENT,
+                    code: None,
+                    reason: reason.clone(),
+                };
+                failure_change(&tx, delivery, attempt, &failure).await?
             }
             SendOutcome::Unknown { reason } => StateChange {
                 error: Some(reason.clone()),
@@ -1313,7 +1355,14 @@ pub async fn deliver_within(
             }
         };
         tx.commit().await?;
-        info!(message_id = %queued.id, %channel, state = %outcome.state(), "message attempt");
+        match change.error.as_deref() {
+            Some(reason) => {
+                warn!(message_id = %queued.id, %channel, state = %outcome.state(), %reason, "message attempt")
+            }
+            None => {
+                info!(message_id = %queued.id, %channel, state = %outcome.state(), "message attempt")
+            }
+        }
         let mut result = DeliveryResult::from_record(&current);
         // The attempt's entry says what the ledger says, also when a fast
         // report moved it on before the send's answer was recorded; and

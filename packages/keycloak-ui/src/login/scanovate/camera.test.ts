@@ -10,6 +10,9 @@ import {
     cameraUsed,
     canChooseCamera,
     chooseCamera,
+    FILL_CLEAR_X,
+    FILL_CLEAR_Y,
+    fillFrame,
     frameDevices,
     mirrorFrontCamera,
     mostCameras,
@@ -347,6 +350,57 @@ function where(element: Element): number[] {
     return [box.left, box.top, box.width, box.height].map(Math.round)
 }
 
+type Size = [width: number, height: number]
+
+/**
+ * Scanovate's document page in a window `size` big, with a camera `camera`
+ * big fitted into it whole, in its middle, as the page lays it out, and the
+ * frame the document goes in, `card` big, in the middle of the camera.
+ */
+async function fittedCamera(side: FakeCameraTrack, size: Size, camera: Size, card: Size) {
+    const page = framePage(side)
+    const [width, height] = size
+    page.frame.setAttribute("style", `width: ${width}px; height: ${height}px; border: 0`)
+    page.target.document.body.style.margin = "0"
+    const view = scanovateView(page)
+    const fit = Math.min(width / camera[0], height / camera[1])
+    const shown: Size = [camera[0] * fit, camera[1] * fit]
+    view.box.setAttribute(
+        "style",
+        `position: absolute; left: ${(width - shown[0]) / 2}px; top: ${(height - shown[1]) / 2}px; width: ${shown[0]}px; height: ${shown[1]}px`
+    )
+    view.video.setAttribute(
+        "style",
+        `display: block; transform: rotate(0deg); width: ${shown[0]}px; height: ${shown[1]}px`
+    )
+    view.card.setAttribute(
+        "style",
+        `position: absolute; left: ${(shown[0] - card[0]) / 2}px; top: ${(shown[1] - card[1]) / 2}px; width: ${card[0]}px; height: ${card[1]}px`
+    )
+    view.video.srcObject = await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
+    return {page, ...view, shown}
+}
+
+/** Whether a box covers a whole window `size` big. */
+function covers(element: Element, [width, height]: Size): boolean {
+    const box = element.getBoundingClientRect()
+    return (
+        box.left <= 0.5 && box.top <= 0.5 && box.right >= width - 0.5 && box.bottom >= height - 0.5
+    )
+}
+
+/** Whether a box's middle is within a pixel of `[x, y]`: the mirror moves its parts by whole pixels. */
+function centredOn(element: Element, [x, y]: Size): boolean {
+    const box = element.getBoundingClientRect()
+    return (
+        Math.abs(box.left + box.width / 2 - x) <= 1 && Math.abs(box.top + box.height / 2 - y) <= 1
+    )
+}
+
+function scrolls(page: ReturnType<typeof framePage>): boolean {
+    return page.target.getComputedStyle(page.target.document.documentElement).overflow !== "hidden"
+}
+
 describe("chooseCamera", () => {
     it("has the frame's page open the front camera when it opens the rear one", async () => {
         const {target, getUserMedia, mediaDevices} = frameWindow()
@@ -566,6 +620,21 @@ describe("watchFrame", () => {
         stop()
         expect(cancel).toHaveBeenCalledOnce()
     })
+
+    it("fills the frame with the front camera's mirror", async () => {
+        const {page, video, card} = await fittedCamera(
+            {facingMode: "user"},
+            [720, 936],
+            [720, 1280],
+            [452, 318]
+        )
+        const stop = watchFrame({contentWindow: page.target}, CameraFacing.Front, () => () => {})
+        expect(turned(video)).toBe(true)
+        expect(turned(card)).toBe(false)
+        expect(covers(video, [720, 936])).toBe(true)
+        expect(centredOn(card, [360, 468])).toBe(true)
+        stop()
+    })
 })
 
 describe("cameraUsed", () => {
@@ -651,6 +720,171 @@ describe("watchRearCamera", () => {
         expect(() => tick()).not.toThrow()
         stop()
         expect(cancel).toHaveBeenCalledOnce()
+    })
+
+    it("fills the frame with the rear camera", async () => {
+        const {page, video} = await fittedCamera(
+            {facingMode: "environment"},
+            [720, 936],
+            [720, 1280],
+            [452, 318]
+        )
+        const stop = watchRearCamera({contentWindow: page.target}, () => () => {})
+        expect(covers(video, [720, 936])).toBe(true)
+        stop()
+    })
+})
+
+describe("fillFrame", () => {
+    // A camera held upright, as Scanovate's page shows it on a phone or tablet.
+    const upright: Size = [720, 1280]
+    const sideways: Size = [1280, 720]
+    const rear = {facingMode: "environment"}
+
+    it("fills the window with the camera, and the frame the document goes in grows with it", async () => {
+        const {page, video, card, shown} = await fittedCamera(rear, [720, 936], upright, [452, 318])
+        const before = card.getBoundingClientRect()
+        expect(covers(video, [720, 936])).toBe(false)
+        fillFrame(page.target)
+        expect(covers(video, [720, 936])).toBe(true)
+        const grown = video.getBoundingClientRect().width / shown[0]
+        const after = card.getBoundingClientRect()
+        expect(after.width / before.width).toBeCloseTo(grown, 2)
+        expect(centredOn(card, [360, 468])).toBe(true)
+        expect(after.top).toBeGreaterThanOrEqual(FILL_CLEAR_Y)
+        expect(after.bottom).toBeLessThanOrEqual(936 - FILL_CLEAR_Y)
+        // What spills out of the window does not make it scroll.
+        expect(scrolls(page)).toBe(false)
+        expect(page.target.document.querySelectorAll("style")).toHaveLength(1)
+    })
+
+    it("grows the camera only as far as the frame the document goes in keeps clear of the page's title and tips", async () => {
+        const {page, video, card, shown} = await fittedCamera(
+            rear,
+            [1152, 512],
+            sideways,
+            [400, 240]
+        )
+        fillFrame(page.target)
+        const after = card.getBoundingClientRect()
+        expect(after.top).toBeCloseTo(FILL_CLEAR_Y, 0)
+        expect(after.bottom).toBeCloseTo(512 - FILL_CLEAR_Y, 0)
+        const width = video.getBoundingClientRect().width
+        expect(width).toBeGreaterThan(shown[0] + 50)
+        expect(width).toBeLessThan(1152)
+        expect(centredOn(card, [576, 256])).toBe(true)
+    })
+
+    it("grows the camera only as far as the frame the document goes in keeps clear of the window's sides", async () => {
+        const {page, video, card} = await fittedCamera(rear, [360, 720], upright, [340, 214])
+        fillFrame(page.target)
+        const after = card.getBoundingClientRect()
+        expect(after.left).toBeCloseTo(FILL_CLEAR_X, 0)
+        expect(after.right).toBeCloseTo(360 - FILL_CLEAR_X, 0)
+        const shown = video.getBoundingClientRect()
+        expect(shown.width).toBeGreaterThan(360)
+        expect(shown.height).toBeLessThan(720)
+        expect(centredOn(card, [180, 360])).toBe(true)
+    })
+
+    it("leaves the camera as the page fits it when the frame the document goes in has no room to grow", async () => {
+        const {page, box, video, card} = await fittedCamera(rear, [1152, 512], sideways, [400, 300])
+        const before = [video, card].map(where)
+        fillFrame(page.target)
+        expect([video, card].map(where)).toEqual(before)
+        expect(page.target.getComputedStyle(box).scale).toBe("none")
+        expect(scrolls(page)).toBe(true)
+    })
+
+    it("leaves a camera that already fills the window", async () => {
+        const {page, box} = await fittedCamera(rear, [360, 640], upright, [300, 211])
+        fillFrame(page.target)
+        expect(page.target.getComputedStyle(box).scale).toBe("none")
+        expect(page.target.getComputedStyle(box).translate).toBe("none")
+    })
+
+    it("fills the window with the front camera's mirror, the frame the document goes in as it reads", async () => {
+        const {page, video, canvas, card} = await fittedCamera(
+            {facingMode: "user"},
+            [720, 936],
+            upright,
+            [452, 318]
+        )
+        chooseCamera(page.target, CameraFacing.Front)
+        mirrorFrontCamera(page.target)
+        fillFrame(page.target)
+        expect(turned(video)).toBe(true)
+        expect(turned(card)).toBe(false)
+        expect(turned(canvas)).toBe(false)
+        expect(covers(video, [720, 936])).toBe(true)
+        expect(centredOn(card, [360, 468])).toBe(true)
+    })
+
+    it("fills the window over a shade the page lays over the whole camera", async () => {
+        const {page, box, video} = await fittedCamera(rear, [720, 936], upright, [452, 318])
+        const shade = page.target.document.createElement("div")
+        shade.setAttribute("style", "position: absolute; inset: 0")
+        box.append(shade)
+        fillFrame(page.target)
+        expect(covers(video, [720, 936])).toBe(true)
+    })
+
+    it("follows the page when it fits the camera again, and stays put while it doesn't", async () => {
+        const {page, box, video, card} = await fittedCamera(rear, [720, 936], upright, [452, 318])
+        fillFrame(page.target)
+        const filled = [video, card].map(where)
+        fillFrame(page.target)
+        fillFrame(page.target)
+        expect([video, card].map(where)).toEqual(filled)
+        // A note under the frame takes some of its height, and the page fits the camera again.
+        page.frame.style.height = "856px"
+        const fit = 856 / 1280
+        box.style.left = `${(720 - 720 * fit) / 2}px`
+        box.style.top = "0px"
+        box.style.width = `${720 * fit}px`
+        box.style.height = "856px"
+        video.style.width = `${720 * fit}px`
+        video.style.height = "856px"
+        card.style.left = `${(720 * fit - 452) / 2}px`
+        card.style.top = `${(856 - 318) / 2}px`
+        fillFrame(page.target)
+        fillFrame(page.target)
+        expect(covers(video, [720, 856])).toBe(true)
+        expect(centredOn(card, [360, 428])).toBe(true)
+    })
+
+    it("puts the box back as it was when the camera goes", async () => {
+        const {page, box, video, card} = await fittedCamera(rear, [720, 936], upright, [452, 318])
+        const before = where(card)
+        fillFrame(page.target)
+        video.srcObject = null
+        fillFrame(page.target)
+        expect(page.target.getComputedStyle(box).scale).toBe("none")
+        expect(page.target.getComputedStyle(box).translate).toBe("none")
+        expect(where(card)).toEqual(before)
+        expect(scrolls(page)).toBe(true)
+    })
+
+    it("leaves a box with no camera in it, and a camera with no box of its own", async () => {
+        const page = framePage(rear)
+        page.frame.setAttribute("style", "width: 720px; height: 936px; border: 0")
+        const {box} = scanovateView(page)
+        fillFrame(page.target)
+        expect(page.target.getComputedStyle(box).scale).toBe("none")
+        box.remove()
+        const video = page.show(
+            await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
+        )
+        video.setAttribute("style", "width: 100px; height: 178px")
+        fillFrame(page.target)
+        expect(page.target.getComputedStyle(page.target.document.body).scale).toBe("none")
+        expect(page.target.getComputedStyle(video).scale).toBe("none")
+        expect(scrolls(page)).toBe(true)
+    })
+
+    it("does nothing in a frame out of reach or with none", () => {
+        expect(() => fillFrame(outOfReach)).not.toThrow()
+        expect(() => fillFrame(null)).not.toThrow()
     })
 })
 
