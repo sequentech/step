@@ -14,6 +14,7 @@ use super::readiness::{
     ConfigurationEvidence, EventEvidence, EventRole, FindingCode, ReadinessFinding,
     RehearsalComparison,
 };
+use sequent_core::election_config::companion::CompanionRole;
 use serde::{Deserialize, Serialize};
 
 /// The independent questions a rehearsal comparison answers.
@@ -116,7 +117,6 @@ fn common_signed_pair(
     ert: &ConfigurationEvidence,
     right_role: EventRole,
 ) -> bool {
-    use sequent_core::election_config::companion::CompanionRole;
     left_role == EventRole::Official
         && right_role == EventRole::Ert
         && official.companion_role.is_none()
@@ -124,6 +124,43 @@ fn common_signed_pair(
         && official.manifest_sha256.len() == 64
         && official.manifest_sha256 == ert.manifest_sha256
         && official.revision == ert.revision
+}
+
+/// The signed companion roles an event in each rehearsal position can never
+/// have: a companion is never the official side, a final test is never an
+/// ERT or STL, and an ERT is never an STL. No recorded role (a legacy event,
+/// or the configuration's own event) refuses nothing.
+fn refused_roles(role: EventRole) -> &'static [CompanionRole] {
+    use CompanionRole::*;
+    match role {
+        EventRole::Official | EventRole::Stl => &[FinalTest, Rehearsal],
+        EventRole::Ert => &[FinalTest],
+        EventRole::Tested | EventRole::Both => &[],
+    }
+}
+
+/// A known signed role that contradicts the requested position is refused,
+/// whatever the revisions, so the report never labels such an event with
+/// the requested role as if it were consistent.
+fn role_finding(
+    configuration: &ConfigurationEvidence,
+    role: EventRole,
+) -> Option<ReadinessFinding> {
+    let recorded = configuration.companion_role?;
+    refused_roles(role).contains(&recorded).then(|| {
+        ReadinessFinding::new(
+            FindingCode::RoleIncompatible,
+            role,
+            format!(
+                "The {} event's signed package records it as the {} companion, which cannot be compared as the {} event",
+                role_name(role),
+                recorded.as_str(),
+                role_name(role)
+            ),
+        )
+        .value("recorded", recorded.as_str())
+        .value("requested", role_name(role))
+    })
 }
 
 /// Approved content, external ID, approvers and areas must match; the two
@@ -166,6 +203,8 @@ fn configuration_findings(
     };
     findings.extend(configuration_complete(a, left_role));
     findings.extend(configuration_complete(b, right_role));
+    findings.extend(role_finding(a, left_role));
+    findings.extend(role_finding(b, right_role));
     if a.revision == b.revision && !common_signed_pair(a, left_role, b, right_role) {
         findings.push(
             ReadinessFinding::new(
