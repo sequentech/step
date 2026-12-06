@@ -202,7 +202,8 @@ function keepSubmissions() {
 // The form that moves a finished capture on: the action, and which camera the
 // document scan used, for Keycloak's log. With no camera chosen on the device
 // and none set by the realm the scan asks for the back one, and the page can't
-// see the camera it opened, so no label or detail of the device is sent.
+// see the camera it opened, so no label or detail of the device is sent. Then
+// what the desktop site check found: nothing, on a desktop.
 const CAPTURED = [
     ["action", "capture"],
     ["camera_requested", "back"],
@@ -210,6 +211,7 @@ const CAPTURED = [
     ["camera_label", ""],
     ["camera_zoom", "false"],
     ["camera_detail", ""],
+    ["device_desktop_site", "no"],
 ]
 
 // Starts as a device where no camera was chosen for the document scan.
