@@ -43,7 +43,9 @@ test("the banner is fixed to the viewport, not as tall as the ballot", () => {
     expect(banner).not.toBeNull()
     const style = getComputedStyle(banner as HTMLElement)
     expect(style.position).toBe("fixed")
-    expect(style.height).not.toBe("100%")
+    expect(style.width).toBe("100vw")
+    expect(style.height).toBe("100vh")
+    expect(style.pointerEvents).toBe("none")
 })
 
 test("an election that is not a demo has no watermark", () => {
