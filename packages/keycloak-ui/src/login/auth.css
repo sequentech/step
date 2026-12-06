@@ -1051,6 +1051,16 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
 .sequent-auth .scanovate-window-note p + p {
     margin-top: 4px;
 }
+/* How to turn off the desktop site, in the order the voter does it. */
+.sequent-auth .scanovate-desktop-site-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding-inline-start: 1.25rem;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+}
 /*
  * The other camera, in the same corner of every camera step that has a choice,
  * however the device is held. Under the mark of whose page it is, which is

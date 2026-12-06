@@ -157,6 +157,18 @@ Some design decisions to be aware of:
   the page's own messages above it. A realm no longer needs to say how tall its
   mark is (`--auth-fullscreen-brand-height` is only used until the page has
   measured it).
+- **Desktop site off on Android tablets.** With Chrome's *Desktop site* on, a
+  tablet presents itself as a desktop computer and the face check can't start.
+  Turn it off on every enrollment tablet, in Chrome's ⋮ menu or in Settings >
+  Site settings > Desktop site; Chrome has no enterprise policy for it, so it
+  is set on each tablet by hand. When the capture page finds it on (an Android
+  device that says it is a desktop with a touchscreen; never an iPad), it asks
+  the voter, before any camera opens, to turn it off and hold the tablet
+  upright. **Check again** starts over with new tokens (`action=retry`), which
+  doesn't use up an attempt, and **Continue anyway** goes on, so a wrong guess
+  never keeps a voter out. Keycloak logs what the page found (`no`, `found` or
+  `continued`, anything else as `unknown`) as `desktop_site` on the
+  `record: ocr camera` line and on a start over.
 - **Buttons stay in view.** The buttons that move the voter on (Register on
   the enrollment form, Start, Submit on the code page, Confirm and enroll, Try
   again) and the submit button of every FreeMarker form stay at the bottom of
