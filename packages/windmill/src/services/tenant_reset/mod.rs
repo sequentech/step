@@ -184,28 +184,34 @@ pub type ByElection = BTreeMap<(String, String), u64>;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CastBallots {
     pub total: u64,
-    /// For the events that still exist.
-    pub by_election: ByElection,
+    /// By election, for the events that still exist, when they were counted
+    /// that way: the other tenants a super-admin reset may delete are
+    /// counted in total only.
+    pub by_election: Option<ByElection>,
 }
 
 impl From<u64> for CastBallots {
     fn from(total: u64) -> Self {
         CastBallots {
             total,
-            by_election: ByElection::new(),
+            by_election: None,
         }
     }
 }
 
 /// The elections that hold the `cast` ballots and the `seals`, named from
-/// `events` and `elections` by ID.
+/// `events` and `elections` by ID. None when the ballots were counted in
+/// total only: the seals alone would read as elections with no ballots.
 pub fn election_ballots(
     cast: &CastBallots,
     seals: &ByElection,
     events: &BTreeMap<String, Named>,
     elections: &BTreeMap<String, Named>,
 ) -> Vec<ElectionBallots> {
-    let keys: BTreeSet<&(String, String)> = cast.by_election.keys().chain(seals.keys()).collect();
+    let Some(by_election) = &cast.by_election else {
+        return vec![];
+    };
+    let keys: BTreeSet<&(String, String)> = by_election.keys().chain(seals.keys()).collect();
     keys.into_iter()
         .map(|key| {
             let (event, election) = key;
@@ -218,7 +224,7 @@ pub fn election_ballots(
                     .get(election)
                     .cloned()
                     .unwrap_or_else(|| Named::unnamed(election)),
-                cast: cast.by_election.get(key).copied().unwrap_or(0),
+                cast: by_election.get(key).copied().unwrap_or(0),
                 sealed: seals.get(key).copied().unwrap_or(0),
             }
         })
@@ -422,6 +428,7 @@ async fn count_cast(tenant_id: &str) -> Result<CastBallots> {
     let databases = get_event_databases().await?;
     let tenant = Uuid::parse_str(tenant_id)?;
     let mut cast = CastBallots::default();
+    let mut by_election = ByElection::new();
     for event in databases.events().await? {
         if Uuid::parse_str(&event.tenant_id)? != tenant {
             continue;
@@ -440,8 +447,7 @@ async fn count_cast(tenant_id: &str) -> Result<CastBallots> {
         for row in rows {
             let count = row.get::<_, i64>(1) as u64;
             cast.total += count;
-            *cast
-                .by_election
+            *by_election
                 .entry((event.election_event_id.to_string(), row.get(0)))
                 .or_default() += count;
         }
@@ -449,6 +455,7 @@ async fn count_cast(tenant_id: &str) -> Result<CastBallots> {
     // Deleted events' retired copies keep their ballots until erased, and a
     // reset drops them: they count, so erasing them needs ERASE_BALLOTS too.
     cast.total += databases.retired_ballots(tenant_id).await?;
+    cast.by_election = Some(by_election);
     Ok(cast)
 }
 
@@ -838,11 +845,25 @@ pub async fn preview(tenant_id: &str, caller: Option<&str>) -> Result<Preview> {
     preview.refusals =
         settle_nothing_to_reset(std::mem::take(&mut preview.refusals), &preview.leftovers);
     if let Some(caller) = caller {
-        if let Some(access) = caller_check(tenant_id, caller).await? {
-            preview.refusals.push(Refusal::CallerAccess { access });
-        }
+        let check = caller_check(tenant_id, caller).await;
+        preview
+            .refusals
+            .extend(caller_access_refusal(tenant_id, check));
     }
     Ok(preview)
+}
+
+/// The preview's refusal from the caller check. A check that can't be made,
+/// say with Keycloak unreachable, refuses nothing here: the reset makes it
+/// again before it claims the tenant.
+fn caller_access_refusal(tenant_id: &str, check: Result<Option<CallerRefusal>>) -> Option<Refusal> {
+    match check {
+        Ok(access) => access.map(|access| Refusal::CallerAccess { access }),
+        Err(error) => {
+            warn!("Can't check the admin's access for a reset of {tenant_id}: {error:#}");
+            None
+        }
+    }
 }
 
 /// Why restoring the tenant's realm would cost `caller` their account or
@@ -2041,7 +2062,7 @@ mod tests {
         let cast = CastBallots {
             // One more in a deleted event's retired copy.
             total: 4,
-            by_election: ByElection::from([(("e1".to_string(), "a".to_string()), 3)]),
+            by_election: Some(ByElection::from([(("e1".to_string(), "a".to_string()), 3)])),
         };
         let seals = ByElection::from([
             (("e1".to_string(), "a".to_string()), 1),
@@ -2070,6 +2091,30 @@ mod tests {
                     sealed: 1,
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn ballots_counted_in_total_only_name_no_election() {
+        let seals = ByElection::from([(("e1".to_string(), "a".to_string()), 2)]);
+        let events = BTreeMap::from([("e1".to_string(), named("e1", "General"))]);
+        let elections = BTreeMap::from([("a".to_string(), named("a", "Mayor"))]);
+        assert!(election_ballots(&CastBallots::from(5), &seals, &events, &elections).is_empty());
+    }
+
+    #[test]
+    fn a_caller_check_that_cant_be_made_is_left_to_the_reset() {
+        let access = CallerRefusal::RolesLost {
+            roles: vec!["publish-election-write".to_string()],
+        };
+        assert_eq!(
+            caller_access_refusal("t", Ok(Some(access.clone()))),
+            Some(Refusal::CallerAccess { access })
+        );
+        assert_eq!(caller_access_refusal("t", Ok(None)), None);
+        assert_eq!(
+            caller_access_refusal("t", Err(anyhow!("Keycloak can't be reached"))),
+            None
         );
     }
 
