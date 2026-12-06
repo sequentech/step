@@ -271,7 +271,7 @@ describe("face check on an iPad", () => {
         })
     })
 
-    it("sends the second failed face check to Keycloak's verdict, which counts it", () => {
+    it("sends the second failed face check to Keycloak's verdict", () => {
         const failed = captureReducer(face, {type: "faceFailed"})
         const again = captureReducer(failed, {type: "tryAgain"})
         const second = captureReducer(again, {type: "faceFailed"})

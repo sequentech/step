@@ -58,11 +58,8 @@ export enum FaceCheckPolicy {
 }
 
 /**
- * How many more face checks a guided page offers after a failed one. The
- * page opens the face check again with the same token, and Keycloak keeps
- * only the last result of a token: a failure the page sends on to Keycloak is
- * counted, one it retries is not. So once per capture page, and every new
- * attempt comes with a new capture page.
+ * How many more face checks a guided page offers after a failed one, with the
+ * same token: once per capture page (sequentech/meta#15788).
  */
 export const FACE_RETRIES = 1
 
