@@ -103,6 +103,12 @@
             "requester_signing": "not-allowed"
         },
         {
+            "action": "generate-vvpat",
+            "requirement": "not-required",
+            "signatures": 1,
+            "requester_signing": "not-allowed"
+        },
+        {
             "action": "transmit-results",
             "requirement": "not-required",
             "signatures": 1,

@@ -9,6 +9,7 @@ use super::comelec_tests::{
 };
 use super::*;
 use crate::config::ballot_images_config::{DEFAULT_VVPAT_TEMPLATE, DEFAULT_VVPAT_TITLE};
+use crate::pipes::generate_reports::{COPY_NUMBER_VAR, COPY_TOTAL_VAR};
 
 const SYSTEM_TEMPLATE: &str = include_str!("../../src/resources/ballot_images_system.hbs");
 
@@ -157,4 +158,19 @@ fn an_invalid_ballot_prints_null_ballot_only() {
     let html = String::from_utf8(html).unwrap();
     assert!(html.contains("NULL BALLOT"));
     assert!(!html.contains("class=\"vvpat-contest-name\""));
+}
+
+/// The slips read the copy from the data's annotations through `../`, as
+/// they read the configuration stamp.
+#[test]
+fn a_vvpat_printed_in_several_copies_numbers_each_slip() {
+    let mut config = no_pdf(PipeConfigBallotImages::vvpat());
+    config.execution_annotations = Some(HashMap::from([
+        (COPY_NUMBER_VAR.to_string(), "2".to_string()),
+        (COPY_TOTAL_VAR.to_string(), "7".to_string()),
+    ]));
+    let html = render(&config);
+    assert_eq!(html.matches("<div>Copy 2 of 7</div>").count(), 2, "{html}");
+    let single = render(&no_pdf(PipeConfigBallotImages::vvpat()));
+    assert!(!single.contains("Copy "), "{single}");
 }

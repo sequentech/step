@@ -81,6 +81,9 @@ security markings. No tracker and nothing that links a voter. --}}
     {{#each contest_choices}}{{#if digital_signature}}<div>SIG {{@index}}: {{digital_signature}}</div>{{/if}}{{/each}}
     {{#if ../execution_annotations.report_hash}}<div>Report hash: {{sanitize_html (expr ../execution_annotations.report_hash)}}</div>{{/if}}
     {{#if ../execution_annotations.configuration_revision}}<div>Config revision {{sanitize_html ../execution_annotations.configuration_revision}}, SHA-256 {{sanitize_html ../execution_annotations.configuration_manifest_sha256}}</div>{{/if}}
+    {{#if ../execution_annotations.copy_total}}
+    <div>Copy {{sanitize_html ../execution_annotations.copy_number}} of {{sanitize_html ../execution_annotations.copy_total}}</div>
+    {{/if}}
     {{#if ../execution_annotations.app_hash}}<div>System hash: {{sanitize_html (expr ../execution_annotations.app_hash)}}</div>{{/if}}
     <div>Version {{#if ../execution_annotations.software_version}}{{sanitize_html (expr ../execution_annotations.software_version)}}{{else}}{{sanitize_html (expr ../execution_annotations.app_version)}}{{/if}}</div>
   </div>
