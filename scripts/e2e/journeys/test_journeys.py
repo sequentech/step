@@ -3228,7 +3228,7 @@ class BackendJourneys(unittest.TestCase):
         self.assertIn("NO. OF EBS WITH VOTING PRIVILEGE WHO VOTED:", text.upper())
         # Area Norte Uno: the revoter and the disabled voter voted; the
         # non-voter is its one registered voter who did not.
-        self.assertIn("No. of voters who voted: 2 No. of voters who did not vote: 1 Total No. of voters: 3", text)
+        self.assertIn("No. of voters who voted: 2 No. of EBs with Voting Privilege who voted: 0 No. of voters who did not vote: 1 Total No. of voters: 3", text)
 
         # One Post.
         post3 = post_ids[2]
