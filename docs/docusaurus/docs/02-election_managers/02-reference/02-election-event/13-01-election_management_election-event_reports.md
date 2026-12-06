@@ -52,10 +52,14 @@ voters. A report without a Post needs every Post's permission label.
 
 What the list contains:
 
-- **Who voted, not when or how.** For each Post and each of its areas: number,
-  name (last name, first name, suffix, middle name) and username. It never
-  shows a ballot time, channel, ballot ID or choice. The 2025 report's *Date
-  voted* column is not printed.
+- **Who voted and on which date, not how.** For each Post and each of its
+  areas: number, name (last name, first name, suffix, middle name), username
+  and *Date voted*: the date the voter's first accepted ballot in the Post was
+  accepted, in the Post's timezone. It never shows a channel, ballot ID or
+  choice. In events whose ballots carry pseudonyms the date is shown as `-`:
+  the system records that a voter voted, but not when.
+- **TEST elections are left out.** A list of all Posts leaves out each Post's
+  TEST election, and a vote in a TEST election never dates a voter.
 - **Accepted ballots only.** A voter who revoted is listed once. Ballots
   waiting for an external confirmation (pending) and rejected ballots are not
   accepted votes.
@@ -63,6 +67,11 @@ What the list contains:
   total. Voters whose account is in no area of the Post close the Post's list,
   and a voter whose account no longer exists is shown as *(voter record not
   found)*.
+- **No. of EBs with Voting Privilege who voted** (proposed reading, pending
+  confirmation): the voters who voted at the Post although their account is in
+  none of its areas, as electoral board members may vote where they serve.
+  Each area shows 0; the closing list of voters in no area of the Post shows
+  how many of them have an account.
 - **Large lists** print the PDF in parts (by default 1,000 voters per part,
   the template's *Max items per report*), delivered in a ZIP. The CSV holds
   every voter.

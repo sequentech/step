@@ -3,8 +3,9 @@
   SPDX-License-Identifier: AGPL-3.0-only
 
   List of voters who actually voted. One page per area of each Post, after a
-  summary of the Posts listed. It names who voted, never when or how: there
-  is no ballot time, channel or choice in its data.
+  summary of the Posts listed. It names who voted and on which date, in the
+  Post's timezone, never how: there is no ballot, channel or choice in its
+  data. A pseudonymous event's voters have no date (-).
 
   It names voters, so it is rendered with scripts disabled: no script-drawn QR
   code (2025 drew one with the report hash, system hash, version, time and
@@ -100,6 +101,7 @@
               <td><strong>No.</strong></td>
               <td><strong>Name</strong></td>
               <td><strong>Voter ID</strong></td>
+              <td><strong>Date voted</strong></td>
             </tr>
           </thead>
           <tbody>
@@ -110,6 +112,7 @@
                 {{#if record_missing}}(voter record not found){{else}}{{last_name}}, {{first_name}} {{suffix}} {{middle_name}}{{/if}}
               </td>
               <td>{{username}}</td>
+              <td>{{datetime_zone date_voted ../time_zone output_format="%b %d, %Y" style="plain"}}</td>
             </tr>
             {{/each}}
           </tbody>
@@ -126,6 +129,10 @@
           <tr>
             <td class="key"><strong>No. of voters who voted:</strong></td>
             <td class="value">{{voted}}</td>
+          </tr>
+          <tr>
+            <td class="key"><strong>No. of EBs with Voting Privilege who voted:</strong></td>
+            <td class="value">{{voting_privilege_voted}}</td>
           </tr>
           <tr>
             <td class="key"><strong>No. of voters who did not vote:</strong></td>
