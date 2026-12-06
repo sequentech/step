@@ -4235,6 +4235,11 @@ const frenchTranslation: TranslationType = {
                 published: "Bulletin publié",
                 change_status: "État de votation changé",
             },
+            startNeedsPublication: {
+                event: "Pour commencer le vote, il faut une publication de l'événement : publiez d'abord l'événement, ou commencez chaque élection depuis son propre onglet Publier.",
+                election:
+                    "Pour commencer le vote, il faut une publication de cette élection : publiez-la d'abord.",
+            },
             sealRefusals: {
                 startAgain:
                     "Le vote ne peut pas reprendre : avec Sceller à la clôture, un vote clôturé reste clos et ses urnes sont scellées.",

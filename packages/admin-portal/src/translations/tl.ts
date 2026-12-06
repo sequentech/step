@@ -4247,6 +4247,11 @@ const tagalogTranslation: TranslationType = {
                 published: "Balota inilathala",
                 change_status: "Katayuan ng halalan nabago",
             },
+            startNeedsPublication: {
+                event: "Kailangan ng publication ng event para Simulan ang Pagboto: i-publish muna ang event, o simulan ang bawat Post mula sa sarili nitong Publish tab.",
+                election:
+                    "Kailangan ng publication ng Post na ito para Simulan ang Pagboto: i-publish muna ito.",
+            },
             sealRefusals: {
                 startAgain:
                     "Hindi na muling masisimulan ang botohan: sa I-seal sa pagsasara, nananatiling sarado ang botohang naisara na at naka-seal ang mga ballot box nito.",

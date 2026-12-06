@@ -4,7 +4,7 @@
 import React from "react"
 import {fireEvent, render, screen, within} from "@testing-library/react"
 import {PublishActions, PublishActionsProps} from "./PublishActions"
-import {PublishStatus} from "./EPublishStatus"
+import {ElectionEventStatus, PublishStatus} from "./EPublishStatus"
 import {EPublishActions} from "@/types/publishActions"
 import {EPublishActionsType, EPublishType} from "./EPublishType"
 
@@ -43,6 +43,8 @@ jest.mock("./usePublishPermissions", () => ({
     usePublishPermissions: () => ({
         canPublishChanges: true,
         canPublishRegenerate: true,
+        canPublishStartVoting: true,
+        canPublishPauseVoting: true,
         canPublishStopVoting: true,
     }),
 }))
@@ -250,5 +252,106 @@ describe("Post publication and voting actions", () => {
         const text = screen.getByRole("dialog").textContent ?? ""
         expect(text).toContain("publish.dialog.sealNotEnabled")
         expect(text).not.toContain("publish.dialog.sealHolding")
+    })
+})
+
+describe("The voting status row of a Publish tab with no publication (meta#15766)", () => {
+    const info = (is_channel_enabled: boolean, status: string) =>
+        ({is_channel_enabled, status}) as PublishActionsProps["onlineModeEnabled"]
+    const off = info(false, "NOT_STARTED")
+    const renderStatusRow = (props: Partial<PublishActionsProps> = {}) =>
+        render(
+            React.createElement(PublishActions, {
+                status: PublishStatus.Started,
+                publishType: EPublishType.Event,
+                type: EPublishActionsType.Status,
+                electionStatus: null,
+                electionPresentation: null,
+                changingStatus: false,
+                onlineModeEnabled: info(true, "OPEN"),
+                kioskModeEnabled: off,
+                earlyVotingEnabled: off,
+                telephoneVotingEnabled: off,
+                onGenerate: jest.fn(),
+                ...props,
+            })
+        )
+    const button = (name: string) => screen.getByRole("button", {name}) as HTMLButtonElement
+    const menuItem = (menuButton: string, item: string) => {
+        fireEvent.click(button(menuButton))
+        return within(screen.getByRole("menu")).getByText(item).closest("li") as HTMLElement
+    }
+
+    it("shows Start, Pause and Stop, without the publication's own buttons", () => {
+        renderStatusRow()
+        expect(button("publish.action.startVotingPeriod")).toBeTruthy()
+        expect(button("publish.action.pauseVotingPeriod").disabled).toBe(false)
+        expect(button("publish.action.stopVotingPeriod").disabled).toBe(false)
+        expect(screen.queryByRole("button", {name: "publish.action.publish"})).toBeNull()
+        expect(screen.queryByRole("button", {name: "publish.action.generate"})).toBeNull()
+    })
+
+    it("keeps the event's Start disabled and says why", () => {
+        renderStatusRow({onlineModeEnabled: info(true, "NOT_STARTED")})
+        expect(button("publish.action.startVotingPeriod").disabled).toBe(true)
+        expect(screen.getByText("publish.startNeedsPublication.event")).toBeTruthy()
+    })
+
+    it("keeps a Post's Start disabled and says why", () => {
+        renderStatusRow({
+            publishType: EPublishType.Election,
+            onlineModeEnabled: info(true, "NOT_STARTED"),
+        })
+        expect(button("publish.action.startVotingPeriod").disabled).toBe(true)
+        expect(screen.getByText("publish.startNeedsPublication.election")).toBeTruthy()
+    })
+
+    it("stops the event's open channel through the event status change", () => {
+        const onChangeStatus = jest.fn()
+        renderStatusRow({onChangeStatus})
+        fireEvent.click(
+            menuItem("publish.action.stopVotingPeriod", "publish.action.stopOnlineVoting")
+        )
+        fireEvent.click(screen.getByRole("button", {name: "Confirm publication"}))
+        expect(onChangeStatus).toHaveBeenCalledWith(ElectionEventStatus.Closed, ["ONLINE"])
+    })
+
+    it("pauses the event's open channel", () => {
+        const onChangeStatus = jest.fn()
+        renderStatusRow({onChangeStatus})
+        fireEvent.click(
+            menuItem("publish.action.pauseVotingPeriod", "publish.action.pauseOnlineVoting")
+        )
+        fireEvent.click(screen.getByRole("button", {name: "Confirm publication"}))
+        expect(onChangeStatus).toHaveBeenCalledWith(ElectionEventStatus.Paused, ["ONLINE"])
+    })
+
+    it.each(["OPEN", "PAUSED"])(
+        "offers stopping an event channel the event doesn't enable that is %s",
+        (status) => {
+            renderStatusRow({onlineModeEnabled: off, kioskModeEnabled: info(false, status)})
+            expect(
+                menuItem(
+                    "publish.action.stopVotingPeriod",
+                    "publish.action.stopKioskVotingPeriod"
+                ).getAttribute("aria-disabled")
+            ).not.toBe("true")
+        }
+    )
+
+    it("offers pausing an event channel the event doesn't enable that is OPEN", () => {
+        renderStatusRow({onlineModeEnabled: off, kioskModeEnabled: info(false, "OPEN")})
+        expect(
+            menuItem(
+                "publish.action.pauseVotingPeriod",
+                "publish.action.pauseKioskVoting"
+            ).getAttribute("aria-disabled")
+        ).not.toBe("true")
+    })
+
+    it("disables Pause and Stop while the event has no channel in use", () => {
+        renderStatusRow({onlineModeEnabled: info(true, "NOT_STARTED")})
+        expect(button("publish.action.pauseVotingPeriod").disabled).toBe(true)
+        expect(button("publish.action.stopVotingPeriod").disabled).toBe(true)
     })
 })

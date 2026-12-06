@@ -4193,6 +4193,11 @@ const galegoTranslation: TranslationType = {
                 published: "Papeleta publicada",
                 change_status: "Estado da elección cambiado",
             },
+            startNeedsPublication: {
+                event: "Para iniciar a votación cómpre unha publicación do evento: publique primeiro o evento ou inicie cada elección desde a súa propia lapela Publicar.",
+                election:
+                    "Para iniciar a votación cómpre unha publicación desta elección: publíquea primeiro.",
+            },
             sealRefusals: {
                 startAgain:
                     "A votación non pode volver comezar: con Selar ao pechar, a votación que xa se pechou segue pechada e as súas urnas están seladas.",

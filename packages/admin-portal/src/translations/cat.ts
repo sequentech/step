@@ -4213,6 +4213,11 @@ const catalanTranslation: TranslationType = {
                 published: "Papereta publicada",
                 change_status: "Votació canviada d'estat",
             },
+            startNeedsPublication: {
+                event: "Per començar la votació cal una publicació de l'esdeveniment: publiqueu primer l'esdeveniment o comenceu cada elecció des de la seva pròpia pestanya Publicar.",
+                election:
+                    "Per començar la votació cal una publicació d'aquesta elecció: publiqueu-la primer.",
+            },
             sealRefusals: {
                 startAgain:
                     "La votació no pot tornar a començar: amb «Segellar en tancar», la votació que s'ha tancat continua tancada i les seves urnes estan segellades.",

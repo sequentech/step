@@ -4668,6 +4668,11 @@ const spanishTranslation: TranslationType = {
                 published: "Papeleta publicada",
                 change_status: "Elección cambiada de estado",
             },
+            startNeedsPublication: {
+                event: "Para comenzar la votación hace falta una publicación del evento: publique primero el evento o comience cada elección desde su propia pestaña Publicar.",
+                election:
+                    "Para comenzar la votación hace falta una publicación de esta elección: publíquela primero.",
+            },
             sealRefusals: {
                 startAgain:
                     "La votación no puede volver a empezar: con Sellar al cierre, la votación que se ha cerrado sigue cerrada y sus urnas están selladas.",
