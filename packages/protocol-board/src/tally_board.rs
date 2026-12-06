@@ -206,6 +206,15 @@ impl SignedBallots {
         Ok(Ballots::<Ctx, 1>::deser(body)?.ciphertexts)
     }
 
+    /// The board row the protocol manager signed this message for: the
+    /// `tally_id` it declares, read back as the row's UUID.
+    pub fn board_row_id(&self) -> Result<Uuid> {
+        let Predicate::Ballots(ballots) = &self.predicate else {
+            bail!("not a Ballots message");
+        };
+        Ok(Uuid::from_u128(ballots.tally_id))
+    }
+
     /// The message's canonical bytes, which is what the database stores.
     pub fn to_bytes(&self) -> Vec<u8> {
         self.message.ser()
@@ -421,6 +430,13 @@ mod tests {
             assert_eq!(board.name, BoardName::for_tally(&session, batch));
             let tally_id = ballots_of(board.input.predicate()).tally_id;
             assert_eq!(Uuid::from_u128(tally_id), row);
+            // A stored message reads back the row it was signed for.
+            let stored = SignedBallots::parse(
+                &board.input.to_bytes(),
+                &fixture.dkg.configuration,
+            )
+            .unwrap();
+            assert_eq!(stored.board_row_id().unwrap(), row);
             tally_ids.push(tally_id);
         }
         // Sibling tallies under one Configuration need distinct identifiers.

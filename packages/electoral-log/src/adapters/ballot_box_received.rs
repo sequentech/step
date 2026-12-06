@@ -112,7 +112,53 @@ pub(crate) const RECEIVED_COLUMNS: &str = "id::text, election_event_id::text, el
      voter_ballot_signature, received_at, key_id, received_signature, status, cast_at, \
      cast_signature, cast_receipt_signature";
 
-const BY_HASH: &str = "election_event_id = $1::text::uuid AND election_id = $2::text::uuid \
+/// What a check of a ballot's inclusion in a tally reads of a received
+/// ballot: the signed receipt, its ballot's content and status. Never the
+/// voter, the row id or the cast receipt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiptEvidence {
+    pub election_event_id: String,
+    pub election_id: String,
+    pub area_id: String,
+    /// The short Ballot ID.
+    pub ballot_id: String,
+    pub ballot_hash: String,
+    pub content: String,
+    pub voter_signing_pk: String,
+    pub voter_ballot_signature: String,
+    pub received_at: DateTime<Utc>,
+    pub key_id: String,
+    pub received_signature: String,
+    pub status: ReceivedStatus,
+}
+
+/// The columns of [`ReceiptEvidence`], in its order: no `voter_id`.
+pub(crate) const RECEIPT_EVIDENCE_COLUMNS: &str = "election_event_id::text, \
+     election_id::text, area_id::text, ballot_id, ballot_hash, content, \
+     voter_signing_pk, voter_ballot_signature, received_at, key_id, \
+     received_signature, status";
+
+pub(crate) fn receipt_evidence(row: &Row) -> Result<ReceiptEvidence> {
+    let status: String = row.try_get(11)?;
+    Ok(ReceiptEvidence {
+        election_event_id: row.try_get(0)?,
+        election_id: row.try_get(1)?,
+        area_id: row.try_get(2)?,
+        ballot_id: row.try_get(3)?,
+        ballot_hash: row.try_get(4)?,
+        content: row.try_get(5)?,
+        voter_signing_pk: row.try_get(6)?,
+        voter_ballot_signature: row.try_get(7)?,
+        received_at: row.try_get(8)?,
+        key_id: row.try_get(9)?,
+        received_signature: row.try_get(10)?,
+        status: status
+            .parse()
+            .map_err(|_| anyhow!("Unknown received ballot status {status:?}"))?,
+    })
+}
+
+const BY_HASH: &str ="election_event_id = $1::text::uuid AND election_id = $2::text::uuid \
      AND voter_id = $3 AND ballot_hash = $4";
 
 pub(crate) fn received_ballot(row: &Row) -> Result<ReceivedBallot> {
@@ -398,56 +444,57 @@ impl PostgresStore {
             .transpose()
     }
 
-    /// The received ballot with this short Ballot ID in an election event,
-    /// whoever's it is. A Ballot ID is unique in its event, so there is at
-    /// most one.
-    pub async fn received_ballot_in_event(
+    /// The receipt evidence of the received ballot with this short Ballot ID
+    /// in an election event. A Ballot ID is unique in its event, so there is
+    /// at most one. Never reads who received it.
+    pub async fn receipt_evidence_in_event(
         &self,
         election_event_id: &str,
         ballot_id: &str,
-    ) -> Result<Option<ReceivedBallot>> {
+    ) -> Result<Option<ReceiptEvidence>> {
         self.client()
             .await?
             .query_opt(
                 &format!(
-                    "SELECT {RECEIVED_COLUMNS} FROM ballot_box_received \
+                    "SELECT {RECEIPT_EVIDENCE_COLUMNS} FROM ballot_box_received \
                      WHERE election_event_id = $1::text::uuid AND ballot_id = $2"
                 ),
                 &[&election_event_id, &ballot_id],
             )
             .await
-            .context("Error reading the received ballot")?
+            .context("Error reading the receipt evidence")?
             .as_ref()
-            .map(received_ballot)
+            .map(receipt_evidence)
             .transpose()
     }
 
-    /// Up to `limit` received ballots of an election event, in any of
-    /// `election_ids`, whose ballot hash is exactly `ballot_hash`, whoever's
-    /// they are. A ballot hash is unique only per voter and election, so a
-    /// caller that needs one asks for two and refuses any other count.
-    pub async fn received_ballots_by_hash_in_event(
+    /// The receipt evidence of up to `limit` received ballots of an election
+    /// event, in any of `election_ids`, whose ballot hash is exactly
+    /// `ballot_hash`. A ballot hash is unique only per voter and election, so
+    /// a caller that needs one asks for two and refuses any other count.
+    /// Never reads who received them.
+    pub async fn receipt_evidence_by_hash_in_event(
         &self,
         election_event_id: &str,
         election_ids: &[String],
         ballot_hash: &str,
         limit: i64,
-    ) -> Result<Vec<ReceivedBallot>> {
+    ) -> Result<Vec<ReceiptEvidence>> {
         self.client()
             .await?
             .query(
                 &format!(
-                    "SELECT {RECEIVED_COLUMNS} FROM ballot_box_received \
+                    "SELECT {RECEIPT_EVIDENCE_COLUMNS} FROM ballot_box_received \
                      WHERE election_event_id = $1::text::uuid AND ballot_hash = $2 \
                        AND election_id::text = ANY($3) \
-                     ORDER BY id LIMIT $4"
+                     ORDER BY ballot_id LIMIT $4"
                 ),
                 &[&election_event_id, &ballot_hash, &election_ids, &limit],
             )
             .await
-            .context("Error reading the received ballots")?
+            .context("Error reading the receipt evidence")?
             .iter()
-            .map(received_ballot)
+            .map(receipt_evidence)
             .collect()
     }
 
@@ -532,5 +579,24 @@ mod tests {
         }
         assert!(schema.contains("CHECK (status IN ('received', 'cast', 'audited'))"));
         assert!(schema.contains("AND (cast_signature IS NULL OR status = 'cast')"));
+    }
+
+    #[test]
+    fn receipt_evidence_never_reads_the_voter_or_the_cast_receipt() {
+        let columns: Vec<&str> = RECEIPT_EVIDENCE_COLUMNS
+            .split(',')
+            .map(|column| column.trim().trim_end_matches("::text"))
+            .collect();
+        assert_eq!(columns.len(), 12);
+        for private in [
+            "voter_id",
+            "id",
+            "cast_at",
+            "cast_signature",
+            "cast_receipt_signature",
+        ] {
+            assert!(!columns.contains(&private), "{private}");
+        }
+        assert_eq!(columns[11], "status");
     }
 }

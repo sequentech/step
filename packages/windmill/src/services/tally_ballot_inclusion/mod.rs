@@ -10,13 +10,20 @@
 //! names at most one received ballot of the event; and the full ballot hash
 //! the receipt signs, which must name exactly one received ballot of the
 //! session's elections. Either way the receipt must verify against the
-//! event's ballot box key, and the ballot must be cast in an election and
-//! area of the session.
+//! public ballot box key retained for the event under the receipt's key ID
+//! (never the signing key), and the ballot must be cast in an election and
+//! area of the session. Only the receipt, the ballot's content and status
+//! are read: never who received it.
 //!
 //! Only a finished electoral results tally is checked: an initialization
-//! report counts no cast ballot. Every contest area (election, contest,
-//! area) of the session the ballot belongs to must count it, each from its
-//! own evidence, never another's:
+//! report counts no cast ballot. A session's local id is never taken to be
+//! the one its run signed: the tally worker must have recorded results for
+//! that exact id counting the ballot's election, and a board's inputs count
+//! only when it is named for the session and batch and its `Ballots`
+//! message was signed for its own row (see [`provenance`]).
+//!
+//! Every contest area (election, contest, area) of the session the ballot
+//! belongs to must count it, each from its own evidence, never another's:
 //! - a contest area its run counted from a sealed ballot box answers from
 //!   the stored, immutable seal whose hash the run recorded: the ballot is
 //!   counted when the manifest counts its ballot hash. This holds for sealed
@@ -35,26 +42,28 @@
 //! contest, the choices or any other ballot data.
 
 pub mod decision;
+pub mod provenance;
 pub mod seal;
 
-use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::protocol_board::get_tally_boards_with_dkg;
+use crate::postgres::tally_provenance::latest_session_results_event;
 use crate::postgres::tally_session::get_tally_session_by_id_if_exist;
 use crate::postgres::tally_session_contest::get_tally_session_contests;
-use crate::services::ballot_box_key::{get_ballot_box_signing_key, published_key};
 use crate::services::ballot_box_reads::get_event_ballot_box;
 use crate::services::cast_vote_seal::{sealing, Sealing};
 use crate::services::ceremonies::tally_boards::area_ballot;
+use crate::services::public_ballot_keys;
 use crate::services::receive_ballot::format_signed_time;
 use anyhow::{anyhow, Result};
 use cryptography::context::RistrettoCtx;
 use cryptography::cryptosystem::naoryung::Ciphertext;
 use deadpool_postgres::Transaction;
 use decision::{AreaEvidence, BallotReference, Inclusion, UnavailableReason};
-use electoral_log::adapters::ballot_box_received::{ReceivedBallot, ReceivedStatus};
+use electoral_log::adapters::ballot_box_received::{ReceiptEvidence, ReceivedStatus};
 use electoral_log::adapters::ballot_box_seal::{BallotBoxId, SealOutcome};
 use electoral_log::adapters::postgres::PostgresStore;
 use protocol_board::{SignedBallots, SignedConfiguration};
+use provenance::{bound_to_session, receipt_key, run_provenance, StoredBoard};
 use seal::{seal_evidence, BoxScope};
 use sequent_core::ballot::{
     BallotBoxKey, ContestEncryptionPolicy, HashableBallot, SignedHashableBallot,
@@ -70,6 +79,7 @@ use sequent_core::types::hasura::core::{TallySessionContest, TallySessionContest
 use sequent_core::types::keycloak::VOTE_WEIGHT_BATCHES;
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
+use uuid::Uuid;
 
 /// A ballot ciphertext, as the tally boards hold them.
 type BoardCiphertext = Ciphertext<RistrettoCtx, 1>;
@@ -125,9 +135,9 @@ fn is_electoral(tally_type: Option<&str>) -> bool {
     }
 }
 
-/// Whether the receipt verifies against the event's ballot box key and its
-/// Ballot ID follows from it.
-fn authentic(tenant_id: &str, received: &ReceivedBallot, key: &BallotBoxKey) -> bool {
+/// Whether the receipt verifies against the event's public ballot box key
+/// and its Ballot ID follows from it.
+fn authentic(tenant_id: &str, received: &ReceiptEvidence, key: &BallotBoxKey) -> bool {
     let receipt = SignedReceipt {
         statement: ReceivedStatement {
             tenant_id: tenant_id.to_string(),
@@ -166,23 +176,23 @@ fn content_matches_hash(
     computed.as_deref() == Some(ballot_hash)
 }
 
-/// The one received ballot `reference` names among the session's elections,
-/// if it names exactly one.
+/// The receipt evidence of the one received ballot `reference` names among
+/// the session's elections, if it names exactly one.
 async fn resolve(
     store: &PostgresStore,
     election_event_id: &str,
     election_ids: &[String],
     reference: &BallotReference,
-) -> Result<Option<ReceivedBallot>> {
+) -> Result<Option<ReceiptEvidence>> {
     match reference {
         BallotReference::ShortId(ballot_id) => {
             store
-                .received_ballot_in_event(election_event_id, ballot_id)
+                .receipt_evidence_in_event(election_event_id, ballot_id)
                 .await
         }
         BallotReference::BallotHash(ballot_hash) => {
             let mut found = store
-                .received_ballots_by_hash_in_event(
+                .receipt_evidence_by_hash_in_event(
                     election_event_id,
                     election_ids,
                     ballot_hash,
@@ -199,30 +209,44 @@ async fn resolve(
 
 /// Every board of the session by batch, with its inputs as its stored
 /// `Ballots` message reads once checked against its DKG board's
-/// `Configuration`; `None` for one that does not.
+/// `Configuration`, and only when the board is the session's own: named for
+/// `session` and its batch, its message signed for its own row. `None` for
+/// one that is not, which then never proves absence.
 async fn session_boards(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
-    tally_session_id: &str,
+    session: &Uuid,
 ) -> Result<Vec<SessionBoard>> {
     let boards = get_tally_boards_with_dkg(
         hasura_transaction,
         tenant_id,
         election_event_id,
-        tally_session_id,
+        &session.to_string(),
     )
     .await?;
     Ok(boards
         .iter()
         .map(|board| {
+            let batch = i64::from(board.batch);
             let inputs = SignedConfiguration::parse(&board.configuration_message)
                 .and_then(|configuration| {
                     SignedBallots::parse(&board.ballots_message, &configuration)
                 })
-                .and_then(|ballots| ballots.ciphertexts())
-                .ok();
-            (i64::from(board.batch), inputs)
+                .ok()
+                .filter(|ballots| {
+                    ballots.board_row_id().is_ok_and(|signed_row_id| {
+                        let stored = StoredBoard {
+                            row_id: &board.tally_board_id,
+                            batch,
+                            name: &board.tally_board,
+                            signed_row_id: &signed_row_id,
+                        };
+                        bound_to_session(session, stored)
+                    })
+                })
+                .and_then(|ballots| ballots.ciphertexts().ok());
+            (batch, inputs)
         })
         .collect())
 }
@@ -351,18 +375,24 @@ async fn inclusion(
         return Ok(unavailable(UnavailableReason::NotElectoral));
     }
 
-    // Resolve the reference: one received ballot of an election and area
-    // this session counts, with an authentic receipt.
-    let election_ids = session.election_ids.clone().unwrap_or_default();
-    let event = get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
-    let Some(signing_key) = get_ballot_box_signing_key(hasura_transaction, &event).await? else {
+    let Ok(session_uuid) = Uuid::parse_str(tally_session_id) else {
         return Ok(unavailable(UnavailableReason::Unresolved));
     };
-    let key = published_key(&signing_key)?;
+
+    // Resolve the reference: one received ballot of an election and area
+    // this session counts, with a receipt the public ballot box key retained
+    // for the event under the receipt's key ID verifies. The signing key is
+    // never read.
+    let election_ids = session.election_ids.clone().unwrap_or_default();
     let ballot_box = get_event_ballot_box(hasura_transaction, tenant_id, election_event_id).await?;
     let store = ballot_box.store;
     let received = resolve(&store, election_event_id, &election_ids, &reference).await?;
     let Some(received) = received else {
+        return Ok(unavailable(UnavailableReason::Unresolved));
+    };
+    let retained =
+        public_ballot_keys::list(hasura_transaction, tenant_id, election_event_id).await?;
+    let Some(key) = receipt_key(&retained, election_event_id, &received.key_id) else {
         return Ok(unavailable(UnavailableReason::Unresolved));
     };
     let in_scope = election_ids.contains(&received.election_id)
@@ -387,6 +417,20 @@ async fn inclusion(
         == Some(TallyExecutionStatus::SUCCESS);
     if !finished {
         return Ok(unavailable(UnavailableReason::Incomplete));
+    }
+
+    // The session's local id is editable, and new for an imported session:
+    // only results the tally worker recorded for this exact id, counting the
+    // ballot's election, prove the run was this session's.
+    let recorded = latest_session_results_event(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+    )
+    .await?;
+    if let Err(reason) = run_provenance(recorded.as_ref(), &received.election_id) {
+        return Ok(unavailable(reason));
     }
 
     // The ballot's contest areas in this session, each answering for itself.
@@ -429,7 +473,7 @@ async fn inclusion(
             hasura_transaction,
             tenant_id,
             election_event_id,
-            tally_session_id,
+            &session_uuid,
         )
         .await?
     } else {
