@@ -329,6 +329,13 @@ export const readProjects = (raw: unknown): ProjectsView | undefined => {
 export const needsProjectsTimezone = (view: ApplicationView | null | undefined): boolean =>
     view?.projects?.choice === "import" && view.projects.state === "needs-timezone"
 
+/** A chosen Projects import that cannot be planned refuses the run: its
+ * recorded errors, as blockers. */
+const projectsBlockers = (projects: ProjectsView | undefined): string[] =>
+    projects?.state === "blocked" || projects?.state === "needs-timezone"
+        ? projects.errors.map((error) => `projects: ${error}`)
+        : []
+
 /** Every Apply that imports Projects names the operator's exact successful
  * Preview, whatever else the package requires. */
 export const projectsPreviewTaskId = (
@@ -458,10 +465,7 @@ export const readApplication = (annotations: unknown): ApplicationView | null =>
             ...sections.flatMap((s) =>
                 (s.preview?.blockers ?? []).map((b) => `${s.section}: ${b}`)
             ),
-            // A chosen Projects import that cannot be planned refuses the run.
-            ...(projects?.state === "blocked" || projects?.state === "needs-timezone"
-                ? projects.errors.map((error) => `projects: ${error}`)
-                : []),
+            ...projectsBlockers(projects),
         ],
         ...(projects ? {projects} : {}),
         ...(typeof record.resumedFrom === "string" ? {resumedFrom: record.resumedFrom} : {}),
@@ -672,11 +676,14 @@ export const readRefusedPreview = (
     if (view?.mode !== "preview" || view.outcome !== "refused") return null
     const coverage = asObject(asObject(asObject(task.annotations).application).coverage)
     return {
-        blockers: view.sections.flatMap(({section, state, preview}) =>
-            state === "blocked"
-                ? (preview?.blockers ?? []).map((reason) => `${section}: ${reason}`)
-                : []
-        ),
+        blockers: [
+            ...view.sections.flatMap(({section, state, preview}) =>
+                state === "blocked"
+                    ? (preview?.blockers ?? []).map((reason) => `${section}: ${reason}`)
+                    : []
+            ),
+            ...projectsBlockers(view.projects),
+        ],
         missingSections: view.sections
             .filter(({state}) => state === "missing")
             .map(({section}) => section),

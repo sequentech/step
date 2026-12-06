@@ -384,6 +384,29 @@ it("names missing required sections and census even without a recorded blocker s
     expect(mockApply).toHaveBeenCalledTimes(1)
 })
 
+it("names the recorded Projects reason when Projects alone refused the preview", async () => {
+    mockApply.mockResolvedValue(accepted("task-p"))
+    const {rerender} = render(<SettingsConfigurationPackage />)
+    await upload()
+    const {application} = refusedPreview([])
+    mockTask = task("task-p", "FAILED", {
+        application: {
+            ...application,
+            projects: {
+                choice: "import",
+                status: {state: "needs-timezone", errors: ["Choose the project's timezone"]},
+            },
+        },
+    })
+    rerender(<SettingsConfigurationPackage />)
+    const alert = screen.getByTestId("package-blocked")
+    expect(alert.textContent).toContain("projects: Choose the project's timezone")
+    expect(alert.textContent).not.toContain(
+        "configurationPackage.workflow.previewRefusalWithoutDetails"
+    )
+    expect(applyButton().disabled).toBe(true)
+})
+
 it("does not use a different task's refused preview as the current blocker", async () => {
     mockApply.mockResolvedValue(accepted("current-task"))
     const {rerender} = render(<SettingsConfigurationPackage />)
