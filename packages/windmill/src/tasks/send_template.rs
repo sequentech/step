@@ -623,6 +623,7 @@ pub async fn find_voter(
             has_voted: None,
             permitted_election_ids: None,
             authorized_to_election_alias: None,
+            election_areas: None,
         },
     )
     .await?;
@@ -1050,6 +1051,7 @@ pub async fn send_template(
             has_voted: None,
             permitted_election_ids: permitted_election_ids.clone(),
             authorized_to_election_alias: None,
+            election_areas: None,
         };
 
         let (users, total_count) = match audience_selection {

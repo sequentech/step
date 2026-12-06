@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::postgres::area::get_areas;
+use crate::postgres::election::ElectionAreaLink;
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::services::ballot_box_reads::get_event_ballot_box;
 use crate::services::cast_votes::get_users_with_vote_info_in_elections;
 use crate::services::database::PgConfig;
+use crate::services::signing::context::SigningCaller;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use electoral_log::adapters::ballot_box_status::VoterBallotState;
@@ -23,7 +25,7 @@ use std::env;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     convert::From,
 };
 use strum_macros::{Display, EnumString};
@@ -553,6 +555,8 @@ fn multiplicity_select(
             // names only this delegate and has no valid ballot of their own.
             let no_service_account_delegators = service_account_exclusion("delegator");
             let delegator_group = census_group_membership("delegator", voter_group);
+            let delegator_authorized =
+                escaped_election_authorization_condition("delegator.id", election_alias_escaped);
             format!(
                 r#"
             ,(
@@ -564,8 +568,6 @@ fn multiplicity_select(
                     user_attribute AS ua_delegate ON delegator.id = ua_delegate.user_id
                 JOIN
                     user_attribute AS ua_delegator_area ON delegator.id = ua_delegator_area.user_id AND ua_delegator_area.name = '{AREA_ID_ATTR_NAME}'
-                LEFT JOIN
-                    user_attribute AS ua_delegator_elections ON delegator.id = ua_delegator_elections.user_id AND ua_delegator_elections.name = '{AUTHORIZED_ELECTION_IDS_NAME}'
                 WHERE
                     delegator.realm_id = u.realm_id AND
                     {no_service_account_delegators} {delegator_group} AND
@@ -573,7 +575,7 @@ fn multiplicity_select(
                     ua_delegate.name = '{DELEGATE_TO_ATTR_NAME}' AND
                     ua_delegate.value = u.username AND
                     ua_delegator_area.value = '{area_id_escaped}' AND
-                    (ua_delegator_elections.value = '{election_alias_escaped}' OR ua_delegator_elections.value IS NULL) AND
+                    {delegator_authorized} AND
                     NOT EXISTS (
                         SELECT 1
                         FROM user_attribute AS ua_other_delegate
@@ -761,6 +763,7 @@ pub async fn list_keycloak_enabled_users_with_identity(
 
     let no_service_accounts = service_account_exclusion("u");
     let voter_group = census_group_membership("u", group_name.as_deref());
+    let authorized = escaped_election_authorization_condition("u.id", &election_alias_escaped);
 
     let statement = format!(
         r#"
@@ -773,14 +776,12 @@ pub async fn list_keycloak_enabled_users_with_identity(
             realm ra ON u.realm_id = ra.id
         LEFT JOIN
             user_attribute ua_area ON u.id = ua_area.user_id AND ua_area.name = '{AREA_ID_ATTR_NAME}'
-        LEFT JOIN
-            user_attribute ua_elections ON u.id = ua_elections.user_id AND ua_elections.name = '{AUTHORIZED_ELECTION_IDS_NAME}'
         WHERE
             ra.name = '{realm_escaped}' AND
             {no_service_accounts} {voter_group} AND
             u.enabled IS TRUE AND
             ua_area.value = '{area_id_escaped}' AND
-            (ua_elections.value = '{election_alias_escaped}' OR ua_elections.value IS NULL)
+            {authorized}
         GROUP BY
             u.id
         ORDER BY
@@ -861,7 +862,7 @@ pub async fn list_keycloak_enabled_users_with_identity(
 /// A voter qualifies exactly as in
 /// [`list_keycloak_enabled_users_by_area_id_and_authorized_elections`]: an
 /// enabled account that is not a service account, in the event's realm, whose
-/// authorized elections are unset or include the election.
+/// authorized elections are unset, hold only "", or include the election.
 #[instrument(skip(keycloak_transaction), err)]
 pub async fn count_keycloak_enabled_voters_of_areas(
     keycloak_transaction: &Transaction<'_>,
@@ -874,6 +875,11 @@ pub async fn count_keycloak_enabled_voters_of_areas(
         return Ok(0);
     }
     let no_service_accounts = service_account_exclusion("u");
+    let authorized = election_authorization_condition(
+        "u.id",
+        &format!("'{AUTHORIZED_ELECTION_IDS_NAME}'"),
+        "$4",
+    );
     let statement = format!(
         r#"
         SELECT
@@ -898,19 +904,7 @@ pub async fn count_keycloak_enabled_voters_of_areas(
                     ua_area.name = '{AREA_ID_ATTR_NAME}' AND
                     ua_area.value = ANY($3)
             ) AND
-            (
-                NOT EXISTS (
-                    SELECT 1 FROM user_attribute AS ua_elections
-                    WHERE ua_elections.user_id = u.id AND
-                        ua_elections.name = '{AUTHORIZED_ELECTION_IDS_NAME}'
-                ) OR
-                EXISTS (
-                    SELECT 1 FROM user_attribute AS ua_elections
-                    WHERE ua_elections.user_id = u.id AND
-                        ua_elections.name = '{AUTHORIZED_ELECTION_IDS_NAME}' AND
-                        (ua_elections.value = $4 OR ua_elections.value IS NULL)
-                )
-            )
+            {authorized}
     "#
     );
     let row = keycloak_transaction
@@ -1122,6 +1116,100 @@ pub struct ListUsersFilter {
     pub sort: Option<HashMap<String, String>>,
     pub has_voted: Option<bool>,
     pub authorized_to_election_alias: Option<String>,
+    /// The areas of the elections a Post-limited caller lists: when set, only
+    /// the voters of one of these areas authorized for its election.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub election_areas: Option<Vec<ElectionArea>>,
+}
+
+/// An area of an election, with the value naming that election in a voter's
+/// `authorized-election-ids`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ElectionArea {
+    pub area_id: String,
+    pub election_alias: String,
+}
+
+/// Why a Post-limited caller may not read a list of voters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VoterListRefusal {
+    /// The event-level list, while the caller's labels miss an election of
+    /// the event.
+    EventLevel,
+    /// The voters of an alias that no election of the event has, or that an
+    /// election outside the caller's Posts has.
+    OutsidePosts(String),
+}
+
+impl std::fmt::Display for VoterListRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            VoterListRefusal::EventLevel => write!(
+                formatter,
+                "Your Posts do not reach every election of the event: list voters per election, \
+                 with authorized_to_election_alias"
+            ),
+            VoterListRefusal::OutsidePosts(alias) => {
+                write!(formatter, "Election {alias} is outside your Post")
+            }
+        }
+    }
+}
+
+/// The voters a caller lists ([`ListUsersFilter::election_areas`]), given the
+/// elections of the event and their areas (`links`):
+/// - a caller who is not limited to Posts (a tenant admin, the system) lists
+///   every voter: `None`;
+/// - with an `alias`, a labelled caller must reach every election it names,
+///   and lists the voters of those elections' areas authorized for it;
+/// - without one, the event-level list, a labelled caller must reach every
+///   election of the event, and lists the voters each election lists.
+///
+/// An unlabelled election is reached, as [`SigningCaller::reaches`] says.
+pub fn voter_list_election_areas(
+    caller: &SigningCaller,
+    alias: Option<&str>,
+    links: &[ElectionAreaLink],
+) -> Result<Option<Vec<ElectionArea>>, VoterListRefusal> {
+    if !caller.limited_to_posts() {
+        return Ok(None);
+    }
+    let reached = |link: &&ElectionAreaLink| caller.reaches(link.permission_label.as_deref());
+    let election_areas: BTreeSet<ElectionArea> = match alias {
+        Some(alias) => {
+            let named: Vec<&ElectionAreaLink> = links
+                .iter()
+                .filter(|link| link.is_named_by(alias))
+                .collect();
+            if named.is_empty() || !named.iter().all(reached) {
+                return Err(VoterListRefusal::OutsidePosts(alias.to_string()));
+            }
+            named
+                .into_iter()
+                .filter_map(|link| {
+                    link.area_id.clone().map(|area_id| ElectionArea {
+                        area_id,
+                        election_alias: alias.to_string(),
+                    })
+                })
+                .collect()
+        }
+        None => {
+            if !links.iter().all(|link| reached(&link)) {
+                return Err(VoterListRefusal::EventLevel);
+            }
+            links
+                .iter()
+                .filter_map(|link| {
+                    link.area_id.clone().map(|area_id| ElectionArea {
+                        area_id,
+                        election_alias: link.authorization_alias().to_string(),
+                    })
+                })
+                .collect()
+        }
+    };
+    Ok(Some(election_areas.into_iter().collect()))
 }
 
 impl ListUsersFilter {
@@ -1150,6 +1238,123 @@ impl std::fmt::Debug for ListUsersFilter {
             .field("offset", &self.offset)
             .finish_non_exhaustive()
     }
+}
+
+/// Whether the voter `user_sql` is authorized for the election `alias_sql`
+/// names: their `authorized-election-ids` attribute (named by `name_sql`)
+/// holds it, or holds no election, as when it is absent or holds only "".
+/// The voter lists and counts, the census and the tally all read eligibility
+/// through it.
+fn election_authorization_condition(user_sql: &str, name_sql: &str, alias_sql: &str) -> String {
+    format!(
+        r#"(
+            NOT EXISTS (
+                SELECT 1 FROM user_attribute AS election_authorization
+                WHERE election_authorization.user_id = {user_sql}
+                    AND election_authorization.name = {name_sql}
+                    AND election_authorization.value <> ''
+            )
+            OR EXISTS (
+                SELECT 1 FROM user_attribute AS election_authorization
+                WHERE election_authorization.user_id = {user_sql}
+                    AND election_authorization.name = {name_sql}
+                    AND election_authorization.value = {alias_sql}
+            )
+        )"#
+    )
+}
+
+/// [`election_authorization_condition`] for queries that cannot take
+/// parameters (COPY), with the election alias already escaped.
+fn escaped_election_authorization_condition(
+    user_sql: &str,
+    election_alias_escaped: &str,
+) -> String {
+    election_authorization_condition(
+        user_sql,
+        &format!("'{AUTHORIZED_ELECTION_IDS_NAME}'"),
+        &format!("'{election_alias_escaped}'"),
+    )
+}
+
+/// [`ListUsersFilter::election_areas`] as the two arrays the queries unnest.
+struct ElectionAreaColumns {
+    area_ids: Vec<String>,
+    election_aliases: Vec<String>,
+}
+
+impl ElectionAreaColumns {
+    fn of(election_areas: Option<&Vec<ElectionArea>>) -> Option<Self> {
+        election_areas.map(|election_areas| {
+            let (area_ids, election_aliases) = election_areas
+                .iter()
+                .map(|election_area| {
+                    (
+                        election_area.area_id.clone(),
+                        election_area.election_alias.clone(),
+                    )
+                })
+                .unzip();
+            ElectionAreaColumns {
+                area_ids,
+                election_aliases,
+            }
+        })
+    }
+}
+
+/// The WHERE conditions of `authorized_to_election_alias` and of
+/// [`ListUsersFilter::election_areas`] (a voter with an area of one of the
+/// pairs, authorized for that pair's election), shared by the voter count and
+/// listing queries so both select the same voters. Pushes their parameters
+/// onto `params`, numbered from `next_param_number` on.
+fn election_authorization_clause<'a>(
+    alias: Option<&'a String>,
+    election_areas: Option<&'a ElectionAreaColumns>,
+    params: &mut Vec<&'a (dyn ToSql + Sync)>,
+    next_param_number: &mut i32,
+) -> String {
+    let mut clause = String::new();
+    if let Some(alias) = alias {
+        let name_param = format!("${}", *next_param_number);
+        let alias_param = format!("${}", *next_param_number + 1);
+        clause.push_str(&format!(
+            "AND {}\n",
+            election_authorization_condition("u.id", &name_param, &alias_param)
+        ));
+        params.push(&AUTHORIZED_ELECTION_IDS_NAME);
+        params.push(alias);
+        *next_param_number += 2;
+    }
+    if let Some(columns) = election_areas {
+        let area_ids_param = *next_param_number;
+        let aliases_param = area_ids_param + 1;
+        let area_name_param = area_ids_param + 2;
+        let authorized = election_authorization_condition(
+            "u.id",
+            &format!("${}", area_ids_param + 3),
+            "election_area.election_alias",
+        );
+        clause.push_str(&format!(
+            r#"AND EXISTS (
+            SELECT 1
+            FROM user_attribute AS election_area_attr
+            INNER JOIN UNNEST(${area_ids_param}::text[], ${aliases_param}::text[])
+                AS election_area(area_id, election_alias)
+                ON election_area.area_id = election_area_attr.value
+            WHERE election_area_attr.user_id = u.id
+                AND election_area_attr.name = ${area_name_param}
+                AND {authorized}
+        )
+        "#
+        ));
+        params.push(&columns.area_ids);
+        params.push(&columns.election_aliases);
+        params.push(&AREA_ID_ATTR_NAME);
+        params.push(&AUTHORIZED_ELECTION_IDS_NAME);
+        *next_param_number += 4;
+    }
+    clause
 }
 
 fn get_query_bool_condition(field: &str, value: Option<bool>) -> String {
@@ -1355,33 +1560,13 @@ pub async fn count_keycloak_users(
         next_param_number += 1;
     }
 
-    // Handle optional authorized election alias filtering.
-    let (election_alias, authorized_alias_join_clause, authorized_alias_where_clause) = match filter
-        .authorized_to_election_alias
-    {
-        Some(election_alias) => (
-            Some(election_alias),
-            format!(
-                r#"
-                    LEFT JOIN 
-                        user_attribute AS authorization_attr ON u.id = authorization_attr.user_id AND authorization_attr.name = ${}
-                    "#,
-                next_param_number
-            ),
-            format!(
-                r#"
-                    AND (authorization_attr.value = ${} OR authorization_attr.user_id IS NULL)
-                    "#,
-                next_param_number + 1
-            ),
-        ),
-        None => (None, String::new(), String::new()),
-    };
-    if election_alias.is_some() {
-        params.push(&AUTHORIZED_ELECTION_IDS_NAME);
-        params.push(&election_alias);
-        next_param_number += 2;
-    }
+    let election_area_columns = ElectionAreaColumns::of(filter.election_areas.as_ref());
+    let authorization_where_clause = election_authorization_clause(
+        filter.authorized_to_election_alias.as_ref(),
+        election_area_columns.as_ref(),
+        &mut params,
+        &mut next_param_number,
+    );
 
     // Append boolean conditions.
     let enabled_condition = get_query_bool_condition("enabled", filter.enabled);
@@ -1425,11 +1610,10 @@ pub async fn count_keycloak_users(
         FROM user_entity AS u
         INNER JOIN realm AS ra ON ra.id = u.realm_id
         {area_ids_join_clause}
-        {authorized_alias_join_clause}
         WHERE
             {scope_clause}
             {area_ids_where_clause}
-            {authorized_alias_where_clause}
+            {authorization_where_clause}
             {enabled_condition}
             {email_verified_condition}
             {dynamic_attr_clause}
@@ -1535,35 +1719,13 @@ async fn list_users_page(
         next_param_number += 1;
     }
 
-    let (election_alias, authorized_alias_join_clause, authorized_alias_where_clause) = match filter
-        .authorized_to_election_alias
-    {
-        Some(election_alias) => (
-            Some(election_alias),
-            format!(
-                r#"
-            LEFT JOIN 
-                user_attribute AS authorization_attr ON u.id = authorization_attr.user_id AND authorization_attr.name = ${}
-            "#,
-                next_param_number
-            ),
-            format!(
-                r#"
-            AND (
-                authorization_attr.value = ${} OR authorization_attr.user_id IS NULL
-            )
-            "#,
-                next_param_number + 1
-            ),
-        ),
-        None => (None, "".to_string(), "".to_string()),
-    };
-
-    if election_alias.is_some() {
-        params.push(&AUTHORIZED_ELECTION_IDS_NAME);
-        params.push(&election_alias);
-        next_param_number += 2;
-    }
+    let election_area_columns = ElectionAreaColumns::of(filter.election_areas.as_ref());
+    let authorization_where_clause = election_authorization_clause(
+        filter.authorized_to_election_alias.as_ref(),
+        election_area_columns.as_ref(),
+        &mut params,
+        &mut next_param_number,
+    );
 
     let enabled_condition = get_query_bool_condition("enabled", filter.enabled);
     let email_verified_condition =
@@ -1649,11 +1811,10 @@ async fn list_users_page(
             INNER JOIN
                 realm AS ra ON ra.id = u.realm_id
             {area_ids_join_clause}
-            {authorized_alias_join_clause}
             WHERE
                 {scope_clause}
                 {area_ids_where_clause}
-                {authorized_alias_where_clause}
+                {authorization_where_clause}
                 {enabled_condition}
                 {email_verified_condition}
                 {dynamic_attr_clause}
@@ -1711,11 +1872,10 @@ async fn list_users_page(
     INNER JOIN
         realm AS ra ON ra.id = u.realm_id
     {area_ids_join_clause}
-    {authorized_alias_join_clause}
     WHERE
         {scope_clause}
         {area_ids_where_clause}
-        {authorized_alias_where_clause}
+        {authorization_where_clause}
         {enabled_condition}
         {email_verified_condition}
         {dynamic_attr_clause}
@@ -2690,7 +2850,8 @@ mod tests {
         assert!(select.contains("COUNT(DISTINCT delegator.id)"));
         assert!(select.contains("delegator.realm_id = u.realm_id"));
         assert!(select.contains(&format!("ua_delegator_area.value = '{AREA}'")));
-        assert!(select.contains("ua_delegator_elections.value = 'election-a'"));
+        assert!(select.contains("election_authorization.user_id = delegator.id"));
+        assert!(select.contains("election_authorization.value = 'election-a'"));
         assert!(select.contains(&format!("pg_temp.{VOTERS_WITH_VALID_BALLOT_TABLE}")));
         assert!(select.contains("AS delegate_count"));
     }

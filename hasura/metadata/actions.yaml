@@ -1740,6 +1740,21 @@ actions:
           - role: admin-dashboard-view
           - role: admin-user
       comment: whether the caller reads the event-level dashboard or only election-level ones
+    - name: getElectionEventVoterListScope
+      definition:
+          kind: ""
+          handler: http://{{HARVEST_DOMAIN}}/election-event/voter-list-scope
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: voter-read
+          - role: admin-user
+      comment: whether the caller reads the event-level voter list or only election-level ones
     - name: getElectionStats
       definition:
           kind: ""
@@ -3613,6 +3628,14 @@ custom_types:
               - description: null
                 is_deprecated: null
                 value: ELECTION
+        - name: ElectionEventVoterListScope
+          values:
+              - description: null
+                is_deprecated: null
+                value: EVENT
+              - description: null
+                is_deprecated: null
+                value: ELECTION
         - name: EarlyVotingPolicy
           values:
               - description: null
@@ -3768,6 +3791,7 @@ custom_types:
         - name: VotersByChannel
         - name: ElectionEventStatsOutput
         - name: ElectionEventDashboardScopeOutput
+        - name: ElectionEventVoterListScopeOutput
         - name: ElectionStatsOutput
         - name: ConfirmKeyCustodyOutput
         - name: TemplateOutput

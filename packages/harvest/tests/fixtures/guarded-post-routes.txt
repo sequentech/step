@@ -49,6 +49,7 @@
 /election-event/dashboard-scope
 /election-event/stats
 /election-event/top-votes-by-ip
+/election-event/voter-list-scope
 /election/stats
 /electoral-log
 /electoral-log-console/page

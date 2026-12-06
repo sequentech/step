@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React, {useContext} from "react"
+import {useQuery} from "@apollo/client"
+import {Box, CircularProgress} from "@mui/material"
 import {ListUsers} from "@/resources/User/ListUsers"
 import {Sequent_Backend_Election, Sequent_Backend_Election_Event} from "@/gql/graphql"
 import {useRecordContext} from "react-admin"
@@ -10,6 +12,8 @@ import {AuthContext} from "@/providers/AuthContextProvider"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {IPermissions} from "@/types/keycloak"
 import {electionAuthorizationAlias} from "@/services/electionAuthorizationAlias"
+import {GET_ELECTION_EVENT_VOTER_LIST_SCOPE} from "@/queries/GetElectionEventVoterListScope"
+import {IVoterListScopeQuery, needsVoterListScope, showVoterList} from "./voterListAccess"
 
 export interface EditElectionEventUsersProps {
     /** The username of the voter a link asked to show. */
@@ -35,12 +39,25 @@ export const EditElectionEventUsers: React.FC<EditElectionEventUsersProps> = ({
         ? electionAuthorizationAlias(record)
         : undefined
 
-    // The server lists a Post-limited user's voters per election only (meta#15728):
-    // the event-level list has no election alias, so it would be refused.
-    const eventLevelForLabelled =
-        !authorizedElectionAlias && authContext.permissionLabels.length > 0
+    const eventLevel = !authorizedElectionAlias
+    const needsScope = showUsers && needsVoterListScope(eventLevel, authContext.permissionLabels)
+    const {data, loading} = useQuery<IVoterListScopeQuery>(GET_ELECTION_EVENT_VOTER_LIST_SCOPE, {
+        variables: {electionEventId},
+        skip: !needsScope || !electionEventId,
+        fetchPolicy: "network-only",
+    })
 
-    if (!showUsers || eventLevelForLabelled) {
+    if (!showUsers) {
+        return null
+    }
+    if (loading) {
+        return (
+            <Box>
+                <CircularProgress />
+            </Box>
+        )
+    }
+    if (!showVoterList(eventLevel, authContext.permissionLabels, data?.voterListScope?.scope)) {
         return null
     }
 
