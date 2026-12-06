@@ -11,6 +11,7 @@ use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
+use windmill::postgres::election::ElectionAreaLink;
 use windmill::services::audit_log::AuditActor;
 use windmill::services::export::export_users::ExportBody;
 use windmill::tasks::import_users::ImportUsersBody;
@@ -37,6 +38,8 @@ pub struct UserTasksState {
     pub audits: Vec<(String, String, String, String)>,
     pub document_count: usize,
     pub connection_count: usize,
+    /// How many times the elections' areas were read.
+    pub election_area_link_reads: usize,
     failures: HashMap<UserTaskCall, String>,
 }
 
@@ -155,6 +158,25 @@ impl UserTaskAuthorization for InMemoryUserTasks {
         _event_id: &str,
     ) -> UserTaskResult<Vec<String>> {
         Ok(vec!["election-a".into()])
+    }
+
+    /// Two elections, each with its permission label and its area.
+    async fn election_area_links(
+        &self,
+        _claims: &JwtClaims,
+        _event_id: &str,
+    ) -> UserTaskResult<Vec<ElectionAreaLink>> {
+        let mut state = self.state();
+        state.election_area_link_reads += 1;
+        Ok(["a", "b"]
+            .into_iter()
+            .map(|name| ElectionAreaLink {
+                election_id: format!("election-{name}"),
+                external_id: None,
+                permission_label: Some(format!("post-{name}")),
+                area_id: Some(format!("area-{name}")),
+            })
+            .collect())
     }
 
     fn authorize(
