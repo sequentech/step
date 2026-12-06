@@ -6,6 +6,7 @@ import type {DeepPartial} from "keycloakify/tools/DeepPartial"
 import {createKcPageStory} from "../KcPageStory"
 import type {KcContext} from "../KcContext"
 import {CameraChoice} from "../scanovate/camera"
+import {orientationOf, userAgentClass} from "../scanovate/device"
 import {ScanovateErrorCode} from "../scanovate/types"
 
 const {KcPageStory} = createKcPageStory({pageId: "scanovate-capture.ftl"})
@@ -202,14 +203,25 @@ function keepSubmissions() {
 // The form that moves a finished capture on: the action, and which camera the
 // document scan used, for Keycloak's log. With no camera chosen on the device
 // and none set by the realm the scan asks for the back one, and the page can't
-// see the camera it opened, so no label or detail of the device is sent.
-const CAPTURED = [
+// see the camera it opened, so no label or detail of the device is sent. Then
+// the device as this browser tells it, what the checks of its settings found
+// (nothing, on a desktop), and the camera the face check's page showed: here
+// a canvas stream, which Chrome names at random.
+const captured = () => [
     ["action", "capture"],
     ["camera_requested", "back"],
     ["camera_facing", "unknown"],
     ["camera_label", ""],
     ["camera_zoom", "false"],
     ["camera_detail", ""],
+    ["device_ua", userAgentClass()],
+    ["device_touch", String(navigator.maxTouchPoints)],
+    ["device_ipad", "false"],
+    ["device_orientation", orientationOf()],
+    ["device_desktop_site", "no"],
+    ["device_ipad_browser", "no"],
+    ["face_camera_label", expect.any(String)],
+    ["face_camera_detail", "640x360"],
 ]
 
 // Starts as a device where no camera was chosen for the document scan.
@@ -596,6 +608,55 @@ export const FaceStepInTheSameFrame: Story = {
     },
 }
 
+// An iPad in Chrome with Request Desktop Site on, where the face check works:
+// Desktop Safari's user agent with CriOS added, touch, and WebKit's `standalone`.
+const IPAD_CHROME_DESKTOP = {
+    userAgent:
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131 Version/18.2 Safari/605.1.15",
+    platform: "MacIntel",
+    maxTouchPoints: 5,
+    standalone: false,
+}
+
+/** The page sees the browser as `shown` until the story ends. */
+function seenAs(shown: Record<string, unknown>) {
+    for (const [name, value] of Object.entries(shown)) {
+        Object.defineProperty(navigator, name, {configurable: true, get: () => value})
+    }
+    return () => {
+        for (const name of Object.keys(shown)) Reflect.deleteProperty(navigator, name)
+    }
+}
+
+/**
+ * On an iPad, the face check carries a tip about Center Stage and Chrome; the
+ * voter can tap its close button, which nothing covers or lets taps through.
+ */
+export const FaceStepCenterStageTip: Story = {
+    beforeEach: () => seenAs(IPAD_CHROME_DESKTOP),
+    play: async ({canvasElement}) => {
+        // Chrome with Request Desktop Site on is not asked to switch.
+        await heading(canvasElement, "Scan your ID")
+        await press(canvasElement, FAKE_OCR, "Finish")
+        await heading(canvasElement, "Check your face")
+        const page = within(canvasElement.ownerDocument.body)
+        const tip = await page.findByTestId("center-stage-tip")
+        await expect(tip).toHaveTextContent("turn off Center Stage in Control Center")
+        await expect(tip).toHaveTextContent("use Chrome with Request Desktop Site on")
+        const close = within(tip).getByRole("button", {name: "Close tip"})
+        await waitFor(() => {
+            const box = close.getBoundingClientRect()
+            const onTop = document.elementFromPoint(
+                box.left + box.width / 2,
+                box.top + box.height / 2
+            )
+            expect(close.contains(onTop)).toBe(true)
+        })
+        await userEvent.click(close)
+        await waitFor(() => expect(page.queryByTestId("center-stage-tip")).toBeNull())
+    },
+}
+
 /** Both pages finished: the page only moves the flow on, Keycloak has the results. */
 export const Checking: Story = {
     beforeEach: () => {
@@ -611,7 +672,7 @@ export const Checking: Story = {
         await expect(canvas.getByText("ID scan and face check finished")).toBeVisible()
         await expect(canvas.getByText("Checking your ID and your face")).toBeVisible()
         await waitFor(() => expect(submissions).toHaveLength(1))
-        await expect([...submissions[0].entries()]).toEqual(CAPTURED)
+        await expect([...submissions[0].entries()]).toEqual(captured())
     },
 }
 
@@ -936,7 +997,7 @@ export const HoldingStep: Story = {
         await userEvent.click(canvas.getByRole("button", {name: "Use this photo"}))
 
         await waitFor(() => expect(submissions).toHaveLength(1))
-        await expect([...submissions[0].entries()]).toEqual(CAPTURED)
+        await expect([...submissions[0].entries()]).toEqual(captured())
         await expect(uploads).toHaveLength(1)
         const {init} = uploads[0]
         await expect(init.method).toBe("PUT")
