@@ -81,7 +81,6 @@ use windmill::services::users::{
 };
 use windmill::services::users::{
     voter_list_election_areas, ElectionArea, FilterOption, ListUsersFilter,
-    VoterListRefusal,
 };
 use windmill::services::voter_secret_attributes::{
     decrypt_attribute_values, encrypt_secret_attribute_map,
@@ -431,9 +430,39 @@ pub struct DeleteUsersBody {
     authorized_to_election_alias: Option<String>,
 }
 
+/// A get-users, count-users or delete-users error as the JSON error a Hasura
+/// action reads. A server error's details stay in the log.
+fn users_response_error((status, message): (Status, String)) -> JsonError {
+    let code = if status == Status::Unauthorized || status == Status::Forbidden
+    {
+        ErrorCode::Unauthorized
+    } else if status.class().is_client_error() {
+        ErrorCode::UnknownError
+    } else {
+        tracing::error!("Users request failed: {message}");
+        return ErrorResponse::new(
+            status,
+            "Could not complete the users request.",
+            ErrorCode::InternalServerError,
+        );
+    };
+    ErrorResponse::new(status, &message, code)
+}
+
 #[instrument(skip(claims, body, services))]
 #[post("/delete-users", format = "json", data = "<body>")]
 pub async fn delete_users(
+    claims: jwt::JwtClaims,
+    body: Json<DeleteUsersBody>,
+    services: &State<HarvestServices>,
+    activity: TenantActivityRecorder<'_>,
+) -> Result<Json<DeleteUsersOutput>, JsonError> {
+    delete_users_response(claims, body, services, activity)
+        .await
+        .map_err(users_response_error)
+}
+
+async fn delete_users_response(
     claims: jwt::JwtClaims,
     body: Json<DeleteUsersBody>,
     services: &State<HarvestServices>,
@@ -713,9 +742,19 @@ pub struct CountUserOutput {
     count: i64,
 }
 
-#[instrument(skip(claims, body), ret)]
+#[instrument(skip(claims, body))]
 #[post("/count-users", format = "json", data = "<body>")]
 pub async fn count_users(
+    claims: jwt::JwtClaims,
+    body: Json<GetUsersBody>,
+) -> Result<Json<CountUserOutput>, JsonError> {
+    count_users_response(claims, body)
+        .await
+        .map_err(users_response_error)
+}
+
+#[instrument(skip_all, ret)]
+async fn count_users_response(
     claims: jwt::JwtClaims,
     body: Json<GetUsersBody>,
 ) -> Result<Json<CountUserOutput>, (Status, String)> {
@@ -845,23 +884,20 @@ pub async fn count_users(
 }
 
 /// Which voters a caller lists or counts ([`voter_list_election_areas`]):
-/// `links` are the elections of the event and their areas, `None` for the
-/// tenant's users, which a Post-limited caller does not list. With an `alias`
-/// the list keeps to that alias's areas.
+/// `links` are the elections of the event and their areas. With an `alias`
+/// the list keeps to that alias's areas. `None` is the tenant's own users:
+/// its administrators, not voters, whom the user permissions alone gate,
+/// whatever the caller's Post labels.
 fn voter_list_scope(
     caller: &SigningCaller,
     alias: Option<&str>,
     links: Option<&[ElectionAreaLink]>,
 ) -> Result<Option<Vec<ElectionArea>>, (Status, String)> {
-    match links {
-        Some(links) => voter_list_election_areas(caller, alias, links),
-        None if caller.limited_to_posts() => Err(match alias {
-            Some(alias) => VoterListRefusal::OutsidePosts(alias.to_string()),
-            None => VoterListRefusal::EventLevel,
-        }),
-        None => Ok(None),
-    }
-    .map_err(|refusal| (Status::Forbidden, refusal.to_string()))
+    let Some(links) = links else {
+        return Ok(None);
+    };
+    voter_list_election_areas(caller, alias, links)
+        .map_err(|refusal| (Status::Forbidden, refusal.to_string()))
 }
 
 /// [`voter_list_scope`] for a get-users, count-users or delete-users request.
@@ -988,6 +1024,15 @@ fn keep_permitted_votes(user: &mut User, elections: Option<&[String]>) {
 #[instrument(skip(claims, body))]
 #[post("/get-users", format = "json", data = "<body>")]
 pub async fn get_users(
+    claims: jwt::JwtClaims,
+    body: Json<GetUsersBody>,
+) -> Result<Json<DataList<User>>, JsonError> {
+    get_users_response(claims, body)
+        .await
+        .map_err(users_response_error)
+}
+
+async fn get_users_response(
     claims: jwt::JwtClaims,
     body: Json<GetUsersBody>,
 ) -> Result<Json<DataList<User>>, (Status, String)> {
@@ -3126,8 +3171,14 @@ mod user_ballot_guards;
 mod account_audit_routes;
 
 #[cfg(test)]
+#[path = "../../tests/support/user_list_routes.rs"]
+mod user_list_routes;
+
+#[cfg(test)]
 mod voter_list_scope_tests {
     use super::*;
+    use rocket::http::ContentType;
+    use windmill::services::users::VoterListRefusal;
 
     fn caller(labels: &[&str]) -> SigningCaller {
         let mut caller = SigningCaller::from_claims(
@@ -3329,15 +3380,69 @@ mod voter_list_scope_tests {
     }
 
     #[test]
-    fn labelled_caller_does_not_list_the_tenants_users() {
-        for alias in [None, Some("ELEC")] {
-            assert_eq!(
-                voter_list_scope(&caller(&POSTS), alias, None)
-                    .unwrap_err()
-                    .0,
-                Status::Forbidden
-            );
+    fn labelled_caller_lists_and_counts_the_tenants_users() {
+        for labels in [&POSTS[..], &POSTS[..1]] {
+            for alias in [None, Some("ELEC")] {
+                assert_eq!(
+                    voter_list_scope(&caller(labels), alias, None).unwrap(),
+                    None
+                );
+            }
         }
+    }
+
+    #[post("/event-level-refusal")]
+    fn event_level_refusal() -> Result<(), JsonError> {
+        voter_list_scope(&caller(&POSTS[..1]), None, Some(&posts()))
+            .map(drop)
+            .map_err(users_response_error)
+    }
+
+    #[rocket::async_test]
+    async fn an_event_level_refusal_is_a_json_error_hasura_reads() {
+        let client = rocket::local::asynchronous::Client::tracked(
+            rocket::build().mount("/", routes![event_level_refusal]),
+        )
+        .await
+        .unwrap();
+        let response = client.post("/event-level-refusal").dispatch().await;
+        assert_eq!(response.status(), Status::Forbidden);
+        assert_eq!(response.content_type(), Some(ContentType::JSON));
+        assert_eq!(
+            response.into_json::<serde_json::Value>().await.unwrap(),
+            json!({
+                "message": VoterListRefusal::EventLevel.to_string(),
+                "extensions": {"code": "Unauthorized"},
+            })
+        );
+    }
+
+    #[test]
+    fn a_server_error_keeps_its_details_in_the_log() {
+        let error = users_response_error((
+            Status::InternalServerError,
+            "Error listing users: connection to 10.0.0.5 refused".into(),
+        ));
+        assert_eq!(error.0, Status::InternalServerError);
+        assert_eq!(
+            serde_json::to_value(error.1.into_inner()).unwrap(),
+            json!({
+                "message": "Could not complete the users request.",
+                "extensions": {"code": "InternalServerError"},
+            })
+        );
+        let error = users_response_error((
+            Status::BadRequest,
+            "select_all requires an election event".into(),
+        ));
+        assert_eq!(error.0, Status::BadRequest);
+        assert_eq!(
+            serde_json::to_value(error.1.into_inner()).unwrap(),
+            json!({
+                "message": "select_all requires an election event",
+                "extensions": {"code": "UnknownError"},
+            })
+        );
     }
 
     #[test]
