@@ -1573,6 +1573,18 @@ mod tests {
     }
 
     #[test]
+    fn a_template_can_print_each_date_voted_in_a_fixed_zone() {
+        let line = r#"{{datetime from_rfc3339=date_voted output_format="%b %d, %Y" with_timezone="Asia/Manila"}}"#;
+        // 14:30 in New York on 5 December is 03:30 on the 6th in Manila.
+        let new_york = serde_json::json!({"date_voted": "2026-12-05T14:30:00-05:00"});
+        assert_eq!(render(line, new_york), "Dec 06, 2026");
+        assert_eq!(
+            render(line, serde_json::json!({"date_voted": NO_DATE})),
+            "-"
+        );
+    }
+
+    #[test]
     fn voters_found_outside_the_posts_areas_are_its_voting_privilege_voters() {
         let areas = vec![("a1".to_string(), "North".to_string())];
         assert_eq!(
