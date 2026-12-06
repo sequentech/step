@@ -34,16 +34,26 @@ jest.mock("@/providers/AuthContextProvider", () => ({
 jest.mock("@/providers/SettingsContextProvider", () => ({
     SettingsContext: require("react").createContext({globalSettings: {}}),
 }))
+let mockCanReadPublish = true
 jest.mock("./usePublishPermissions", () => ({
-    usePublishPermissions: () => ({canReadPublish: true, canPublishCreate: true}),
+    usePublishPermissions: () => ({canReadPublish: mockCanReadPublish, canPublishCreate: true}),
 }))
 // Which toolbar the list shows; its buttons have their own tests.
 jest.mock("./PublishActions", () => ({
-    PublishActions: ({type, publishType}: {type: string; publishType: string}) =>
+    PublishActions: ({
+        type,
+        publishType,
+        eventActions,
+    }: {
+        type: string
+        publishType: string
+        eventActions?: React.ReactNode
+    }) =>
         require("react").createElement(
             "div",
             {"data-testid": "publish-actions"},
-            `${publishType}:${type}`
+            `${publishType}:${type}`,
+            eventActions
         ),
 }))
 jest.mock("@sequentech/ui-essentials", () => ({Dialog: () => null, IconButton: () => null}), {
@@ -59,7 +69,11 @@ jest.mock("@/components/AdminDateTime", () => ({AdminDateField: () => null}))
 
 const channel = {is_channel_enabled: true, status: "OPEN"} as IChannelButtonInfo
 
-const renderList = (publishType: EPublishType.Election | EPublishType.Event, data: RaRecord[]) =>
+const renderList = (
+    publishType: EPublishType.Election | EPublishType.Event,
+    data: RaRecord[],
+    eventActions?: React.ReactNode
+) =>
     render(
         <AdminContext
             dataProvider={testDataProvider({
@@ -84,9 +98,53 @@ const renderList = (publishType: EPublishType.Election | EPublishType.Event, dat
                 onChangeStatus={jest.fn()}
                 setBallotPublicationId={jest.fn()}
                 onPreview={jest.fn()}
+                eventActions={eventActions}
             />
         </AdminContext>
     )
+
+beforeEach(() => {
+    mockCanReadPublish = true
+})
+
+describe("The event's own actions on its Publish tab (meta#15804)", () => {
+    const action = <button>event action</button>
+
+    it("passes them to the toolbar once there is a publication", async () => {
+        renderList(
+            EPublishType.Event,
+            [{id: "publication", is_generated: true, created_at: "2026-12-06T00:00:00Z"}],
+            action
+        )
+        expect(await screen.findByText("publication")).toBeTruthy()
+        expect(screen.getAllByTestId("publish-actions").map((row) => row.textContent)).toEqual([
+            "event:listevent action",
+        ])
+        expect(screen.getAllByRole("button", {name: "event action"})).toHaveLength(1)
+    })
+
+    it("passes them to the status row with no publication", async () => {
+        renderList(EPublishType.Event, [], action)
+        expect(await screen.findByText("publish.empty.header")).toBeTruthy()
+        expect(screen.getAllByTestId("publish-actions").map((row) => row.textContent)).toEqual([
+            "event:statusevent action",
+        ])
+    })
+
+    it("keeps them without publish-read, with no publication list", () => {
+        mockCanReadPublish = false
+        renderList(EPublishType.Event, [], action)
+        expect(screen.getByText("publish.empty.header")).toBeTruthy()
+        expect(screen.queryByTestId("publish-actions")).toBeNull()
+        expect(screen.getAllByRole("button", {name: "event action"})).toHaveLength(1)
+    })
+
+    it("never shows them on a Post's tab without publish-read", () => {
+        mockCanReadPublish = false
+        renderList(EPublishType.Election, [], action)
+        expect(screen.queryByRole("button", {name: "event action"})).toBeNull()
+    })
+})
 
 describe("PublishList with no publication (meta#15766)", () => {
     it.each([EPublishType.Event, EPublishType.Election] as const)(

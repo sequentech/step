@@ -197,10 +197,24 @@ const TallySheetImportsTab: React.FC<{
 
 const PublishTab: React.FC<{showList: string | undefined}> = ({showList}) => {
     const record = useRecordContext<Sequent_Backend_Election_Event>()
+    // The tab is hidden while locked down; the banner then offers ending it (meta#15804).
+    const eventActions = useMemo(
+        () =>
+            record &&
+            record.presentation?.locked_down !== EElectionEventLockedDown.LOCKED_DOWN ? (
+                <LockdownNowButton event={record} locked={false} />
+            ) : null,
+        [record]
+    )
     return (
         <Suspense fallback={<div>Loading Publish...</div>}>
             <FailedSealsBanner electionEventId={record?.id} presentation={record?.presentation} />
-            <Publish electionEventId={record?.id} type={EPublishType.Event} showList={showList} />
+            <Publish
+                electionEventId={record?.id}
+                type={EPublishType.Event}
+                showList={showList}
+                eventActions={eventActions}
+            />
         </Suspense>
     )
 }
@@ -722,9 +736,6 @@ const ElectionEventTabsContent: React.FC<{dashboardScope?: EEventDashboardScope}
                 title={aliasRenderer(record)}
                 subtitle="electionEventScreen.common.subtitle"
             />
-            {record && !isElectionEventLocked && (
-                <LockdownNowButton event={record} locked={false} />
-            )}
             {isElectionEventLocked && <LockdownBanner event={record} />}
             <Box sx={{bgcolor: "background.paper"}}>
                 <RecordContextProvider value={record}>

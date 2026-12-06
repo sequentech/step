@@ -82,10 +82,12 @@ type TPublish = {
     electionEventId: string
     type: EPublishType.Election | EPublishType.Event
     showList?: string
+    /** The event's own controls on its Publish toolbar; event level only (meta#15804). */
+    eventActions?: React.ReactNode
 }
 
 const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.memo(
-    ({electionEventId, electionId, type, showList}: TPublish): React.JSX.Element => {
+    ({electionEventId, electionId, type, showList, eventActions}: TPublish): React.JSX.Element => {
         const MAX_DIFF_LINES = convertToNumber(process.env.MAX_DIFF_LINES) ?? 500
         const notify = useNotify()
         const {t} = useTranslation()
@@ -767,6 +769,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                             setBallotPublicationId(id)
                         }}
                         onPreview={onPreview}
+                        eventActions={type === EPublishType.Event ? eventActions : undefined}
                     />
                 )}
                 {(viewMode === ViewMode.Edit || viewMode === ViewMode.View) && (
