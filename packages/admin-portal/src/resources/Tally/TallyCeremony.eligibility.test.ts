@@ -124,6 +124,7 @@ jest.mock("@/components/ElectionHeader", () => ({__esModule: true, default: () =
 jest.mock("@/components/ListActions", () => ({ListActions: () => null}))
 jest.mock("@/components/tally/ExportElectionMenu", () => ({ExportElectionMenu: () => null}))
 jest.mock("./TallyTrusteesList", () => ({TallyTrusteesList: () => null}))
+jest.mock("./InProgressTallyAlert", () => ({InProgressTallyAlert: () => null}))
 jest.mock("./TallyStartDate", () => ({TallyStartDate: () => null}))
 jest.mock("./TallyElectionsProgress", () => ({TallyElectionsProgress: () => null}))
 jest.mock("./TallyElectionsResults", () => ({TallyElectionsResults: () => null}))
