@@ -34,8 +34,10 @@ pub fn receipt_key(
     key_id: &str,
 ) -> Option<BallotBoxKey> {
     let mut found: Option<BallotBoxKey> = None;
-    let named = retained.iter().filter(|key| key.ballot_box_key_id == key_id);
-    for retained in named {
+    for retained in retained {
+        if retained.ballot_box_key_id != key_id {
+            continue;
+        }
         if retained.election_event_id != election_event_id {
             return None;
         }
@@ -225,9 +227,11 @@ mod tests {
 
     #[test]
     fn recorded_results_must_count_the_ballots_election() {
-        assert_eq!(run_provenance(Some(&recorded(&[ELECTION])), ELECTION), Ok(()));
+        let counted = recorded(&[ELECTION]);
+        assert_eq!(run_provenance(Some(&counted), ELECTION), Ok(()));
         let upper = ELECTION.to_uppercase();
-        assert_eq!(run_provenance(Some(&recorded(&[&upper])), ELECTION), Ok(()));
+        let counted = recorded(&[upper.as_str()]);
+        assert_eq!(run_provenance(Some(&counted), ELECTION), Ok(()));
         assert_eq!(
             run_provenance(Some(&recorded(&[OTHER_ELECTION])), ELECTION),
             Err(UnavailableReason::Incomplete)
@@ -258,7 +262,8 @@ mod tests {
         // Imported under a new local session id: the board names the old.
         assert!(!bound_to_session(&Uuid::new_v4(), board));
         // Another batch's board.
-        assert!(!bound_to_session(&session, StoredBoard { batch: 4, ..board }));
+        let other_batch = StoredBoard { batch: 4, ..board };
+        assert!(!bound_to_session(&session, other_batch));
         // A message signed for another board row.
         let elsewhere = Uuid::new_v4();
         let resigned = StoredBoard {

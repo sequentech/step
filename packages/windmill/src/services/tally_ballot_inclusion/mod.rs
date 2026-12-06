@@ -235,15 +235,16 @@ async fn session_boards(
                 })
                 .ok()
                 .filter(|ballots| {
-                    ballots.board_row_id().is_ok_and(|signed_row_id| {
-                        let stored = StoredBoard {
-                            row_id: &board.tally_board_id,
-                            batch,
-                            name: &board.tally_board,
-                            signed_row_id: &signed_row_id,
-                        };
-                        bound_to_session(session, stored)
-                    })
+                    let Ok(signed_row_id) = ballots.board_row_id() else {
+                        return false;
+                    };
+                    let stored = StoredBoard {
+                        row_id: &board.tally_board_id,
+                        batch,
+                        name: &board.tally_board,
+                        signed_row_id: &signed_row_id,
+                    };
+                    bound_to_session(session, stored)
                 })
                 .and_then(|ballots| ballots.ciphertexts().ok());
             (batch, inputs)
