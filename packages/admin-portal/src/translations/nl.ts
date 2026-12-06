@@ -4208,6 +4208,11 @@ const dutchTranslation: TranslationType = {
                 published: "Stembiljet gepubliceerd",
                 change_status: "Verkiezingsstatus gewijzigd",
             },
+            startNeedsPublication: {
+                event: "Voor het starten van de stemming is een publicatie van het evenement nodig: publiceer eerst het evenement, of start elke Post vanaf zijn eigen tabblad Publiceren.",
+                election:
+                    "Voor het starten van de stemming is een publicatie van deze Post nodig: publiceer die eerst.",
+            },
             sealRefusals: {
                 startAgain:
                     "De stemming kan niet opnieuw starten: met Verzegelen bij sluiting blijft een gesloten stemming gesloten en zijn de stembussen verzegeld.",

@@ -1,3 +1,4 @@
+use crate::postgres::election::get_elections;
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::election_event::update_election_event_status;
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
@@ -21,6 +22,7 @@ use sequent_core::types::hasura::core::ElectionEvent;
 use sequent_core::types::hasura::core::VotingChannels;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 use tracing::info;
 use tracing::instrument;
 
@@ -71,8 +73,7 @@ pub async fn update_election_status(
     // its seals, so a refusal or a failed seal hook can't leave an entry on
     // the log that the database rolled back (VOTE-FREEZE).
     let mut changed_channels = vec![];
-    let mut event_opened = vec![];
-    for voting_channel in voting_channels {
+    for voting_channel in &voting_channels {
         if election_event_status::change_election_voting_status(
             &tenant_id,
             user_id,
@@ -80,29 +81,39 @@ pub async fn update_election_status(
             election_event_id,
             election_id,
             voting_status,
-            voting_channel,
+            *voting_channel,
             &hasura_transaction,
         )
         .await?
         {
-            changed_channels.push(voting_channel);
-        }
-        let current_event_status = event_status.status_by_channel(voting_channel);
-
-        info!("current_voting_status={current_event_status:?} next_voting_status={voting_status:?}, voting_channel={voting_channel:?}");
-
-        if voting_status.clone() == VotingStatus::OPEN
-            && current_event_status == VotingStatus::NOT_STARTED
-        {
-            info!("Updating election event status to OPEN");
-            event_status
-                .close_early_voting_if_online_status_change(voting_channel, VotingStatus::OPEN);
-            event_status.set_status_by_channel(voting_channel, VotingStatus::OPEN);
-            event_opened.push(voting_channel);
+            changed_channels.push(*voting_channel);
         }
     }
+    let posts_open = if *voting_status == VotingStatus::CLOSED {
+        channels_open_at_posts(hasura_transaction, &tenant_id, election_event_id).await?
+    } else {
+        HashSet::new()
+    };
+    let mut event_changed = vec![];
+    for voting_channel in voting_channels {
+        let current_event_status = event_status.status_by_channel(voting_channel);
+        let Some(next_event_status) = event_status_following_post(
+            &current_event_status,
+            voting_status,
+            posts_open.contains(&voting_channel),
+        ) else {
+            continue;
+        };
+        info!("Election event status {voting_channel:?}: {current_event_status:?} -> {next_event_status:?}");
+        if next_event_status == VotingStatus::OPEN {
+            event_status
+                .close_early_voting_if_online_status_change(voting_channel, VotingStatus::OPEN);
+        }
+        event_status.set_status_by_channel(voting_channel, next_event_status);
+        event_changed.push((voting_channel, next_event_status));
+    }
     let channels_changed = !changed_channels.is_empty();
-    for voting_channel in event_opened {
+    for (voting_channel, next_event_status) in event_changed {
         update_board_on_status_change(
             &hasura_transaction,
             &tenant_id,
@@ -110,7 +121,7 @@ pub async fn update_election_status(
             username,
             election_event.id.to_string(),
             election_event.bulletin_board_reference.clone(),
-            voting_status.clone(),
+            next_event_status,
             voting_channel,
             None,
             Some(vec![election_id.to_string()]),
@@ -298,6 +309,59 @@ pub async fn update_board_on_status_change(
     Ok(())
 }
 
+/// How the event's status in a channel follows a change of one of its Posts
+/// to `post_status` there, `None` when it stays as it is: it opens with a
+/// Post that opens (unless an event-wide pause holds it), and closes with
+/// the last Post whose voting is open or paused there (`any_post_open`
+/// says whether one still is, after the change). The voting portal needs
+/// both statuses open, and a tenant reset needs both closed.
+pub fn event_status_following_post(
+    event_status: &VotingStatus,
+    post_status: &VotingStatus,
+    any_post_open: bool,
+) -> Option<VotingStatus> {
+    match post_status {
+        VotingStatus::OPEN => matches!(
+            event_status,
+            VotingStatus::NOT_STARTED | VotingStatus::CLOSED
+        )
+        .then_some(VotingStatus::OPEN),
+        VotingStatus::CLOSED => {
+            (event_status.is_open() && !any_post_open).then_some(VotingStatus::CLOSED)
+        }
+        VotingStatus::NOT_STARTED | VotingStatus::PAUSED => None,
+    }
+}
+
+/// The channels in which a Post of the event has voting open or paused.
+async fn channels_open_at_posts(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<HashSet<VotingStatusChannel>> {
+    let elections = get_elections(hasura_transaction, tenant_id, election_event_id)
+        .await
+        .with_context(|| "Error obtaining elections")?;
+    let mut open = HashSet::new();
+    for election in elections {
+        let status =
+            election_event_status::get_election_status(election.status.clone()).unwrap_or_default();
+        for channel in ALL_CHANNELS {
+            if status.status_by_channel(channel).is_open() {
+                open.insert(channel);
+            }
+        }
+    }
+    Ok(open)
+}
+
+const ALL_CHANNELS: [VotingStatusChannel; 4] = [
+    VotingStatusChannel::ONLINE,
+    VotingStatusChannel::KIOSK,
+    VotingStatusChannel::EARLY_VOTING,
+    VotingStatusChannel::TELEPHONE,
+];
+
 /// Longest wait for queueing a checkpoint publication when voting opens or closes.
 const CHECKPOINT_QUEUE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -437,5 +501,88 @@ mod voting_checkpoint_tests {
         );
         assert_eq!(voting_checkpoint_reason(&VotingStatus::PAUSED), None);
         assert_eq!(voting_checkpoint_reason(&VotingStatus::NOT_STARTED), None);
+    }
+}
+
+#[cfg(test)]
+mod event_follows_posts_tests {
+    use super::*;
+
+    #[test]
+    fn the_event_opens_with_a_post_that_opens() {
+        for event in [VotingStatus::NOT_STARTED, VotingStatus::CLOSED] {
+            assert_eq!(
+                event_status_following_post(&event, &VotingStatus::OPEN, true),
+                Some(VotingStatus::OPEN),
+                "{event:?}"
+            );
+        }
+        assert_eq!(
+            event_status_following_post(&VotingStatus::OPEN, &VotingStatus::OPEN, true),
+            None
+        );
+    }
+
+    /// An event-wide pause holds every Post: one opening doesn't resume the rest.
+    #[test]
+    fn a_paused_event_stays_paused_while_a_post_opens() {
+        assert_eq!(
+            event_status_following_post(&VotingStatus::PAUSED, &VotingStatus::OPEN, true),
+            None
+        );
+    }
+
+    #[test]
+    fn the_event_closes_with_its_last_open_post() {
+        for event in [VotingStatus::OPEN, VotingStatus::PAUSED] {
+            assert_eq!(
+                event_status_following_post(&event, &VotingStatus::CLOSED, false),
+                Some(VotingStatus::CLOSED),
+                "{event:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_event_stays_open_while_another_post_is_open_or_paused() {
+        for event in [VotingStatus::OPEN, VotingStatus::PAUSED] {
+            assert_eq!(
+                event_status_following_post(&event, &VotingStatus::CLOSED, true),
+                None,
+                "{event:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_closing_post_leaves_an_event_that_never_opened_or_already_closed() {
+        for event in [VotingStatus::NOT_STARTED, VotingStatus::CLOSED] {
+            assert_eq!(
+                event_status_following_post(&event, &VotingStatus::CLOSED, false),
+                None,
+                "{event:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pausing_a_post_leaves_the_event_as_it_is() {
+        for event in [
+            VotingStatus::NOT_STARTED,
+            VotingStatus::OPEN,
+            VotingStatus::PAUSED,
+            VotingStatus::CLOSED,
+        ] {
+            for any_post_open in [false, true] {
+                assert_eq!(
+                    event_status_following_post(&event, &VotingStatus::PAUSED, any_post_open),
+                    None
+                );
+                assert_eq!(
+                    event_status_following_post(&event, &VotingStatus::NOT_STARTED, any_post_open),
+                    None
+                );
+            }
+        }
     }
 }

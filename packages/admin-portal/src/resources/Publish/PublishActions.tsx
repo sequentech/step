@@ -134,7 +134,7 @@ export type PublishActionsProps = {
     initializing?: boolean
     perCountryInitialization?: boolean
     initializationReportPolicy?: EInitializeReportPolicy
-    type: EPublishActionsType.List | EPublishActionsType.Generate
+    type: EPublishActionsType.List | EPublishActionsType.Generate | EPublishActionsType.Status
 }
 
 export const PublishActions: React.FC<PublishActionsProps> = ({
@@ -793,8 +793,14 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
         )
     }
 
+    // The event's status opens in the channel a Post opens, enabled at the
+    // event or not, so an event channel whose voting is open or paused is in use.
+    const isEventChannelInUse = (info?: IChannelButtonInfo): boolean =>
+        publishType === EPublishType.Event &&
+        (info?.status === EVotingStatus.OPEN || info?.status === EVotingStatus.PAUSED)
+
     const isPauseChannelDisabled = (info?: IChannelButtonInfo): boolean => {
-        const channelEnabled = info?.is_channel_enabled ?? false
+        const channelEnabled = (info?.is_channel_enabled ?? false) || isEventChannelInUse(info)
         const st = info?.status
         return (
             !channelEnabled ||
@@ -818,7 +824,11 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
             const {holding, notEnabled} = sealProgress(sealChannels())
             return !holding.includes(channel) && !notEnabled.includes(channel)
         }
-        return !channelEnabled || st === EVotingStatus.CLOSED || st === EVotingStatus.NOT_STARTED
+        return (
+            !(channelEnabled || isEventChannelInUse(info)) ||
+            st === EVotingStatus.CLOSED ||
+            st === EVotingStatus.NOT_STARTED
+        )
     }
 
     const initializationReportNotGenerated = (): boolean => {
@@ -835,6 +845,8 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
 
         return (
             changingStatus ||
+            // With no publication, Start opens Posts that have no ballot.
+            type === EPublishActionsType.Status ||
             [PublishStatus.GeneratedLoading].includes(status) ||
             allChannelsDisabled
         )
@@ -878,6 +890,20 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
 
     return (
         <>
+            {type === EPublishActionsType.Status && canChangeStatus && canPublishStartVoting ? (
+                <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    sx={{textAlign: "right", mb: 1}}
+                    className="publish-start-needs-publication"
+                >
+                    {t(
+                        publishType === EPublishType.Event
+                            ? "publish.startNeedsPublication.event"
+                            : "publish.startNeedsPublication.election"
+                    )}
+                </Typography>
+            ) : null}
             {electionHasSeals ? (
                 <Typography
                     variant="body2"
@@ -890,11 +916,15 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
             ) : null}
             <PublishActionsStyled.Container>
                 <div className="list-actions">
-                    {type === EPublishActionsType.List ? (
+                    {type !== EPublishActionsType.Generate ? (
                         <>
-                            {showPublishColumns ? <SelectColumnsButton /> : null}
-                            {showPublishFilters ? <FilterButton /> : null}
-                            {canInitialize && (
+                            {type === EPublishActionsType.List && showPublishColumns ? (
+                                <SelectColumnsButton />
+                            ) : null}
+                            {type === EPublishActionsType.List && showPublishFilters ? (
+                                <FilterButton />
+                            ) : null}
+                            {type === EPublishActionsType.List && canInitialize && (
                                 <StyledStatusButton
                                     onClick={handleInitialize}
                                     className={"initializeVoting"}
@@ -1163,7 +1193,7 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                                 </>
                             )}
 
-                            {canWrite && canPublishChanges && (
+                            {type === EPublishActionsType.List && canWrite && canPublishChanges && (
                                 <StatusButton
                                     Icon={Publish}
                                     onClick={() => handlePublish(false)}

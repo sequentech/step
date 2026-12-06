@@ -145,6 +145,29 @@ async fn update_event_status_response(
             .await
             .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?
         {
+            // A Stop that closes no Post isn't one: it closes the event's
+            // own status once none of its Posts has voting open or paused.
+            if input.voting_status == VotingStatus::CLOSED
+                && election_event_status::close_event_status_without_open_posts(
+                    &hasura_transaction,
+                    tenant_id,
+                    Some(&user_id),
+                    username.as_deref(),
+                    &input.election_event_id,
+                    &input.voting_channels,
+                )
+                .await
+                .map_err(voting_service_error)?
+            {
+                hasura_transaction.commit().await.map_err(|e| {
+                    (Status::InternalServerError, format!("{:?}", e))
+                })?;
+                kick_audit_log_outbox();
+                return Ok(Json(UpdateEventVotingStatusOutput {
+                    election_event_id: input.election_event_id.clone(),
+                    skipped_elections: vec![],
+                }));
+            }
             return Err(Guarded::Signing(signing_required(action_title(
                 action,
             ))));

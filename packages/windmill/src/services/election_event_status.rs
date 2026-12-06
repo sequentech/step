@@ -54,6 +54,78 @@ pub struct SkippedElection {
     pub reason: String,
 }
 
+/// Closes the event's own voting status in `channels` (the event's enabled
+/// ones when `None`) when none of its Posts has voting open or paused there:
+/// such a close changes no Post. Returns whether it did; `false` leaves
+/// everything as it was, for the caller to make the usual change.
+#[instrument(err)]
+pub async fn close_event_status_without_open_posts(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    user_id: Option<&str>,
+    username: Option<&str>,
+    election_event_id: &str,
+    channels: &Option<Vec<VotingStatusChannel>>,
+) -> Result<bool> {
+    lock_status_rows(hasura_transaction, tenant_id, election_event_id, None).await?;
+    let election_event = get_election_event_by_id(hasura_transaction, tenant_id, election_event_id)
+        .await
+        .with_context(|| "Error obtaining election event")?;
+    if election_event.is_archived {
+        return Ok(false);
+    }
+    let channels = super::voting_status::resolve_voting_channels(&election_event, channels)?;
+    let elections = get_elections(hasura_transaction, tenant_id, election_event_id)
+        .await
+        .with_context(|| "Error obtaining elections")?;
+    let post_open = elections.iter().any(|election| {
+        let status = get_election_status(election.status.clone()).unwrap_or_default();
+        channels
+            .iter()
+            .any(|channel| status.status_by_channel(*channel).is_open())
+    });
+    let mut status = get_election_event_status(election_event.status.clone()).unwrap_or_default();
+    let closing: Vec<VotingStatusChannel> = channels
+        .into_iter()
+        .filter(|channel| status.status_by_channel(*channel).is_open())
+        .collect();
+    if post_open || closing.is_empty() {
+        return Ok(false);
+    }
+    for channel in &closing {
+        status.set_status_by_channel(*channel, VotingStatus::CLOSED);
+    }
+    trusted_write(hasura_transaction).await?;
+    update_election_event_status(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        serde_json::to_value(&status).with_context(|| "Error parsing status")?,
+    )
+    .await
+    .with_context(|| "Error updating election event status")?;
+    for channel in closing {
+        update_board_on_status_change(
+            hasura_transaction,
+            tenant_id,
+            user_id,
+            username,
+            election_event.id.to_string(),
+            election_event.bulletin_board_reference.clone(),
+            VotingStatus::CLOSED,
+            channel,
+            None,
+            None,
+        )
+        .await
+        .with_context(|| "Error updating electoral board on status change")?;
+    }
+    if let Some(reason) = voting_checkpoint_reason(&VotingStatus::CLOSED) {
+        queue_voting_checkpoint(tenant_id, election_event_id, reason).await;
+    }
+    Ok(true)
+}
+
 /// A manual event-wide voting status change. Returns the event and the
 /// Posts it left as they were (with Seal at close, an opening leaves closed
 /// Posts closed).

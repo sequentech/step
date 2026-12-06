@@ -4182,6 +4182,11 @@ const basqueTranslation: TranslationType = {
                 published: "Bozketa argitaratua",
                 change_status: "Hauteskunde egoera aldatua",
             },
+            startNeedsPublication: {
+                event: "Bozketa hasteko gertaeraren argitalpen bat behar da: argitaratu lehenik gertaera, edo hasi hauteskunde bakoitza bere Argitaratu fitxatik.",
+                election:
+                    "Bozketa hasteko hauteskunde honen argitalpen bat behar da: argitaratu lehenik.",
+            },
             sealRefusals: {
                 startAgain:
                     "Bozketa ezin da berriro hasi: Zigilatu ixtean aukerarekin, itxi den bozketa itxita geratzen da eta bere hautestontziak zigilatuta daude.",

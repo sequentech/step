@@ -4774,6 +4774,10 @@ const englishTranslation = {
                 published: "Ballot published",
                 change_status: "Election status changed",
             },
+            startNeedsPublication: {
+                event: "Start Voting needs an event publication: publish the event first, or start each Post from its own Publish tab.",
+                election: "Start Voting needs a publication of this Post: publish it first.",
+            },
             sealRefusals: {
                 startAgain:
                     "Voting can't start again: with Seal at close, voting that has closed stays closed and its ballot boxes are sealed.",
