@@ -750,9 +750,27 @@ pub fn to_json(
         // Serialize the parameter to JSON
         let json = to_string(param.value()).unwrap_or_else(|_| "null".to_string());
         // Write the JSON to the template output
-        out.write(&json)?;
+        out.write(&escape_json_for_script(&json))?;
     }
     Ok(())
+}
+
+/// Escapes characters in serialized JSON that are significant inside an
+/// inline script element, using JSON Unicode escapes so the decoded value is
+/// unchanged.
+fn escape_json_for_script(json: &str) -> String {
+    let mut escaped = String::with_capacity(json.len());
+    for c in json.chars() {
+        match c {
+            '<' => escaped.push_str("\\u003c"),
+            '>' => escaped.push_str("\\u003e"),
+            '&' => escaped.push_str("\\u0026"),
+            '\u{2028}' => escaped.push_str("\\u2028"),
+            '\u{2029}' => escaped.push_str("\\u2029"),
+            _ => escaped.push(c),
+        }
+    }
+    escaped
 }
 
 #[allow(non_camel_case_types)]
@@ -863,5 +881,22 @@ mod tests {
         variables.insert("value".to_string(), json!(["private", "values"]));
 
         assert!(render_template_text("{{url_encode value}}", variables).is_err());
+    }
+
+    #[test]
+    fn to_json_escapes_script_sensitive_characters_and_round_trips() {
+        let value = json!({"note": "A < B & C > D\u{2028}next\u{2029}end"});
+        let mut variables = Map::new();
+        variables.insert("value".to_string(), value.clone());
+
+        let rendered =
+            render_template_text("{{{to_json value}}}", variables).expect("template should render");
+
+        for c in ['<', '>', '&', '\u{2028}', '\u{2029}'] {
+            assert!(!rendered.contains(c));
+        }
+        let decoded: serde_json::Value =
+            serde_json::from_str(&rendered).expect("output should be valid JSON");
+        assert_eq!(decoded, value);
     }
 }
