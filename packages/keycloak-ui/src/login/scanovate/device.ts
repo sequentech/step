@@ -62,6 +62,38 @@ export function desktopSiteFor(device?: DeviceSignals): DesktopSite {
     return showsDesktopSite(device) ? DesktopSite.Found : DesktopSite.No
 }
 
+/** What the browser tells of an iPad: Safari also has `standalone`. */
+export type IPadSignals = NavigatorLike & {standalone?: boolean}
+
+/**
+ * Whether this is an iPad in a browser the face check works poorly in:
+ * Safari, which has `standalone` in both of its modes, or Chrome without
+ * Request Desktop Site, which sends an iPad's user agent. Chrome with it on
+ * sends a Mac's and has no `standalone`.
+ */
+export function needsChromeDesktopSite(device: IPadSignals = navigator): boolean {
+    try {
+        if (!isIPad(device)) return false
+        return /\biPad\b/.test(device.userAgent) || device.standalone !== undefined
+    } catch {
+        return false
+    }
+}
+
+/** The iPad browser check, as the capture page went through it. */
+export enum IPadBrowser {
+    /** Nothing to ask: not an iPad, or Chrome with Request Desktop Site on. */
+    No = "no",
+    /** Safari, or Chrome without Request Desktop Site: the voter is asked to switch. */
+    Found = "found",
+    /** Found, and the voter chose to go on as it is. */
+    Continued = "continued",
+}
+
+export function iPadBrowserFor(device?: IPadSignals): IPadBrowser {
+    return needsChromeDesktopSite(device) ? IPadBrowser.Found : IPadBrowser.No
+}
+
 /**
  * Where a voter starts the enrollment on another device: the voting portal's
  * enrollment link, the very link the invitation sends

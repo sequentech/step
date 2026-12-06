@@ -5,10 +5,14 @@ import {
     DesktopSite,
     desktopSiteFor,
     enrollmentStartUrl,
+    IPadBrowser,
+    iPadBrowserFor,
     isIPad,
+    needsChromeDesktopSite,
     showsCenterStageTip,
     showsDesktopSite,
     type DeviceSignals,
+    type IPadSignals,
 } from "./device"
 import {CaptureStage} from "./types"
 
@@ -302,6 +306,58 @@ describe("showsDesktopSite", () => {
         it(`${shown ? "finds" : "leaves alone"} ${name}`, () => {
             expect(showsDesktopSite(device)).toBe(shown)
             expect(desktopSiteFor(device)).toBe(shown ? DesktopSite.Found : DesktopSite.No)
+        })
+    }
+})
+
+describe("needsChromeDesktopSite", () => {
+    const IPHONE_UA =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1"
+
+    const devices: [string, IPadSignals, boolean][] = [
+        [
+            "an iPad in Safari, which shows itself as a Mac",
+            {userAgent: MAC_UA, platform: "MacIntel", maxTouchPoints: 5, standalone: false},
+            true,
+        ],
+        [
+            "an iPad in Safari asking for the mobile site",
+            {userAgent: IPAD_UA, platform: "iPad", maxTouchPoints: 5, standalone: false},
+            true,
+        ],
+        [
+            "an iPad in Chrome with Request Desktop Site off",
+            {userAgent: IPAD_CHROME_UA, platform: "iPad", maxTouchPoints: 5},
+            true,
+        ],
+        [
+            "an iPad in Chrome with Request Desktop Site on",
+            {userAgent: IPAD_CHROME_DESKTOP_UA, platform: "MacIntel", maxTouchPoints: 5},
+            false,
+        ],
+        ["a Mac", {userAgent: MAC_UA, platform: "MacIntel", maxTouchPoints: 0}, false],
+        [
+            "an iPhone",
+            {userAgent: IPHONE_UA, platform: "iPhone", maxTouchPoints: 5, standalone: false},
+            false,
+        ],
+        [
+            "an Android tablet",
+            {userAgent: ANDROID_UA, platform: "Linux armv81", maxTouchPoints: 5},
+            false,
+        ],
+        [
+            "an Android tablet showing the desktop site",
+            {userAgent: DESKTOP_SITE_UA, platform: "Linux armv81", maxTouchPoints: 5},
+            false,
+        ],
+        ["a browser that tells nothing", {userAgent: "", platform: "", maxTouchPoints: 0}, false],
+    ]
+
+    for (const [name, device, asked] of devices) {
+        it(`${asked ? "asks" : "leaves alone"} ${name}`, () => {
+            expect(needsChromeDesktopSite(device)).toBe(asked)
+            expect(iPadBrowserFor(device)).toBe(asked ? IPadBrowser.Found : IPadBrowser.No)
         })
     }
 })
