@@ -138,7 +138,9 @@ export const OneDetailDiffers: Story = {
                     "to check this enrollment."
             )
         ).toBeVisible()
-        await expect(canvas.getByText("Rule 5 of matrix version 1")).toBeVisible()
+        await expect(
+            canvas.getByText("Rule 5 of matrix version 1 · Send to a person")
+        ).toBeVisible()
         await expect(canvas.getByText("Exactly 1 detail differs")).toBeVisible()
         await expect(canvas.getByText("Embassy matches")).toBeVisible()
 
@@ -456,7 +458,9 @@ export const TypedByHand: Story = {
         await expect(
             canvas.getByText(/^The voter typed their details by hand instead of scanning an ID\./)
         ).toBeVisible()
-        await expect(canvas.getByText("Rule 2 of matrix version 1")).toBeVisible()
+        await expect(
+            canvas.getByText("Rule 2 of matrix version 1 · Send to a person")
+        ).toBeVisible()
         await expect(canvas.getByText("Identity typed by hand")).toBeVisible()
         await expect(canvas.getByText("Check them face to face before approving")).toBeVisible()
         const checked = canvas.getByRole("checkbox", {
@@ -684,7 +688,15 @@ export const ApprovedEnrollment: Story = {
         await expect(
             canvas.getByText("admin approved this enrollment on Jan 13, 2026.")
         ).toBeVisible()
-        await expect(canvas.getByText("Rule 5 of matrix version 1")).toBeVisible()
+        // The decision row and the record at enrollment both show what the rules decided.
+        const decided = canvas.getAllByText("Rule 5 of matrix version 1 · Send to a person")
+        expect(decided).toHaveLength(2)
+        for (const line of decided) await expect(line).toBeVisible()
+        await expect(
+            within(canvas.getByRole("region", {name: /^At enrollment/})).getByRole("row", {
+                name: "Rules decided Rule 5 of matrix version 1 · Send to a person",
+            })
+        ).toBeVisible()
         // A decided enrollment shows what the applicant wrote, without the steps.
         await expect(canvas.getByRole("row", {name: /Embassy Lisbon/})).toBeVisible()
         expect(canvas.queryByRole("list", {name: "Review steps"})).toBeNull()
@@ -724,7 +736,7 @@ export const RejectedEnrollment: Story = {
                 "The approval rules rejected this enrollment automatically: no matching voter."
             )
         ).toBeVisible()
-        await expect(canvas.getByText("Last rule of matrix version 1")).toBeVisible()
+        await expect(canvas.getByText("Last rule of matrix version 1 · Reject")).toBeVisible()
         await userEvent.click(canvas.getByRole("button", {name: "See the rule"}))
         expect(args.onViewRule).toHaveBeenCalledWith(
             expect.objectContaining({
