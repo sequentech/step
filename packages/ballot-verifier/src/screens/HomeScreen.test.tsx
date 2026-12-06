@@ -11,7 +11,9 @@ import {ThemeProvider} from "@mui/material"
 import {theme} from "@sequentech/ui-essentials"
 import "../services/i18n"
 import {HomeScreen} from "./HomeScreen"
+import {ConfirmationScreen} from "./ConfirmationScreen"
 import {IConfirmationBallot, provideBallotService} from "../services/BallotService"
+import {EVoterSignatureCheck} from "../services/voterSignature"
 import {TenantEventProvider} from "../providers/TenantEventContext"
 import ballotStyles from "../store/ballotStyles/ballotStylesSlice"
 import {GET_BALLOT_STYLES} from "../queries/GetBallotStyles"
@@ -70,25 +72,41 @@ function renderImportStep(
     ballotStylesResponse: MockedResponse = publishedStyles(published ? [published] : [])
 ) {
     const reported = jest.fn<void, [IConfirmationBallot | null]>()
-    const ImportStep = () => {
+    const VerifierSteps = () => {
         const [confirmationBallot, setConfirmationBallot] = useState<IConfirmationBallot | null>(
             null
         )
         const [ballotId, setBallotId] = useState("")
         const [fileName, setFileName] = useState("")
         return (
-            <HomeScreen
-                confirmationBallot={confirmationBallot}
-                setConfirmationBallot={(ballot) => {
-                    reported(ballot)
-                    setConfirmationBallot(ballot)
-                }}
-                ballotId={ballotId}
-                setBallotId={setBallotId}
-                fileName={fileName}
-                setFileName={setFileName}
-                ballotService={provideBallotService()}
-            />
+            <Routes>
+                <Route
+                    path={`${eventPath}/start`}
+                    element={
+                        <HomeScreen
+                            confirmationBallot={confirmationBallot}
+                            setConfirmationBallot={(ballot) => {
+                                reported(ballot)
+                                setConfirmationBallot(ballot)
+                            }}
+                            ballotId={ballotId}
+                            setBallotId={setBallotId}
+                            fileName={fileName}
+                            setFileName={setFileName}
+                            ballotService={provideBallotService()}
+                        />
+                    }
+                />
+                <Route
+                    path={`${eventPath}/confirmation`}
+                    element={
+                        <ConfirmationScreen
+                            confirmationBallot={confirmationBallot}
+                            ballotId={ballotId}
+                        />
+                    }
+                />
+            </Routes>
         )
     }
     render(
@@ -97,13 +115,7 @@ function renderImportStep(
                 <MockedProvider mocks={[ballotStylesResponse]} addTypename={false}>
                     <MemoryRouter initialEntries={[`${eventPath}/start`]}>
                         <TenantEventProvider tenantId={IDS.tenant} eventId={IDS.event}>
-                            <Routes>
-                                <Route path={`${eventPath}/start`} element={<ImportStep />} />
-                                <Route
-                                    path={`${eventPath}/confirmation`}
-                                    element={<p>Confirmation step</p>}
-                                />
-                            </Routes>
+                            <VerifierSteps />
                         </TenantEventProvider>
                     </MemoryRouter>
                 </MockedProvider>
@@ -153,12 +165,43 @@ const expectCiphertextRejected = async () => {
     expect(screen.queryByText("Uploaded", {exact: true})).not.toBeInTheDocument()
 }
 
-const confirmationOf = ({ballot, ballotId, decoded}: RecordedBallot) => ({
-    ballot_hash: ballotId,
-    ballot_id: ballotId,
-    election_config: ballot.config,
-    decoded_questions: decoded,
+const voterSignatureOf = ({ballot}: RecordedBallot) => {
+    if (ballot.voter_credential) return EVoterSignatureCheck.CREDENTIALED
+    return ballot.voter_ballot_signature
+        ? EVoterSignatureCheck.SIGNED
+        : EVoterSignatureCheck.UNSIGNED
+}
+
+const confirmationOf = (
+    recorded: RecordedBallot,
+    voterSignature: EVoterSignatureCheck = voterSignatureOf(recorded)
+) => ({
+    ballot_hash: recorded.ballotId,
+    ballot_id: recorded.ballotId,
+    election_config: recorded.ballot.config,
+    decoded_questions: recorded.decoded,
+    voter_signature: voterSignature,
 })
+
+const voterSignatureError = () => screen.getByTestId("voter-signature-error")
+const voterSignatureResult = () => screen.findByTestId("voter-signature-result")
+const SIGNATURE_LINE = "Voter signature: valid"
+const CREDENTIAL_LINE =
+    "Voter credential: valid, issued by the event's published credential issuer"
+
+const expectVoterSignatureRefused = async () => {
+    await waitFor(() => expect(voterSignatureError()).toBeVisible())
+    expect(voterSignatureError()).toHaveTextContent("Ballot verification failed")
+    expect(voterSignatureError()).toHaveTextContent(
+        "This election event requires every ballot to carry its voter's signature and voter credential"
+    )
+    expect(screen.getByText(/problem importing/)).not.toBeVisible()
+    expect(screen.queryByText("Uploaded", {exact: true})).not.toBeInTheDocument()
+}
+
+/** The ballot without the given fields, as a file stripped of them would be. */
+const without = (ballot: RecordedBallot["ballot"], fields: readonly string[]) =>
+    Object.fromEntries(Object.entries(ballot).filter(([field]) => !fields.includes(field)))
 
 beforeEach(() => {
     resetSequentCore()
@@ -240,7 +283,9 @@ describe("importing an audited ballot", () => {
         userEvent.type(ballotIdField(), single.ballotId)
         expect(nextButton()).toBeEnabled()
         userEvent.click(nextButton())
-        expect(await screen.findByText("Confirmation step")).toBeVisible()
+        expect(
+            await screen.findByRole("heading", {name: "Verify your ballot selections"})
+        ).toBeVisible()
     })
 
     it("falls back to the multi-contest format and hashes the ballot in that format", async () => {
@@ -256,24 +301,49 @@ describe("importing an audited ballot", () => {
         expect(nextButton()).toBeEnabled()
     })
 
-    // sequent-core accepts a ballot with neither signature field as unsigned (ballot.rs).
+    // sequent-core accepts a ballot with neither signature field as unsigned
+    // (ballot.rs), and so does the verifier unless the event requires them.
     it.each([
         ["absent", undefined],
         ["null", null],
-    ])("accepts a ballot whose voter signature fields are %s", async (_form, missing) => {
-        const single = singleContestBallot()
-        const unsigned = {
-            ...single.ballot,
-            voter_signing_pk: missing,
-            voter_ballot_signature: missing,
+    ])(
+        "accepts a ballot whose voter signature fields are %s when the published ballot style names no credential issuer",
+        async (_form, missing) => {
+            const single = singleContestBallot()
+            const unsigned = {
+                ...single.ballot,
+                voter_signing_pk: missing,
+                voter_ballot_signature: missing,
+            }
+            recordSequentCore(single)
+            const {lastReported} = renderImportStep(single)
+
+            await importFile(JSON.stringify(unsigned))
+
+            await expectAccepted("audited-ballot.json")
+            expect(lastReported()).toEqual(confirmationOf(single, EVoterSignatureCheck.UNSIGNED))
+            userEvent.type(ballotIdField(), single.ballotId)
+            userEvent.click(nextButton())
+            expect(
+                await screen.findByRole("heading", {name: "Verify your ballot selections"})
+            ).toBeVisible()
+            expect(screen.queryByTestId("voter-signature-result")).not.toBeInTheDocument()
         }
+    )
+
+    it("shows only the voter signature result for a ballot signed without a credential", async () => {
+        const single = singleContestBallot()
         recordSequentCore(single)
-        const {lastReported} = renderImportStep(single)
-
-        await importFile(JSON.stringify(unsigned))
-
+        renderImportStep(single)
+        await importFile(JSON.stringify(single.ballot))
         await expectAccepted("audited-ballot.json")
-        expect(lastReported()).toEqual(confirmationOf(single))
+
+        userEvent.type(ballotIdField(), single.ballotId)
+        userEvent.click(nextButton())
+
+        const result = await voterSignatureResult()
+        expect(within(result).getByText(SIGNATURE_LINE)).toBeVisible()
+        expect(within(result).queryByText(CREDENTIAL_LINE)).not.toBeInTheDocument()
     })
 
     it.each([
@@ -503,19 +573,106 @@ describe("checking the credential of a signed ballot", () => {
 
     it("rejects a credential on a ballot that no key signed", async () => {
         const valid = credentialBallot()
-        const {
-            voter_signing_pk: _key,
-            voter_ballot_signature: _signature,
-            ...unsigned
-        } = valid.ballot
-        recordSequentCore(valid)
-        const {lastReported} = renderImportStep(valid)
+        const {voter_credential_issuer: _issuer, ...config} = valid.ballot.config
+        const withoutIssuer = {...valid, ballot: {...valid.ballot, config}}
+        recordSequentCore(withoutIssuer)
+        const {lastReported} = renderImportStep(withoutIssuer)
 
-        await importFile(JSON.stringify(unsigned), "unsigned.json")
+        await importFile(
+            JSON.stringify(
+                without(withoutIssuer.ballot, ["voter_signing_pk", "voter_ballot_signature"])
+            ),
+            "unsigned.json"
+        )
 
         await expectRejected()
         expect(sequentCore.verify_voter_credential_js).not.toHaveBeenCalled()
         expect(lastReported()).toBeNull()
+    })
+
+    it("shows the voter signature and credential results once the ballot is verified", async () => {
+        const valid = credentialBallot()
+        recordSequentCore(valid)
+        renderImportStep(valid)
+        await importFile(JSON.stringify(valid.ballot))
+        await expectAccepted("audited-ballot.json")
+
+        userEvent.type(ballotIdField(), valid.ballotId)
+        userEvent.click(nextButton())
+
+        const result = await voterSignatureResult()
+        expect(within(result).getByText(SIGNATURE_LINE)).toBeVisible()
+        expect(within(result).getByText(CREDENTIAL_LINE)).toBeVisible()
+    })
+
+    it("rejects a credentialed ballot whose voter signature has a flipped bit", async () => {
+        const valid = credentialBallot()
+        recordSequentCore(valid)
+        const {lastReported} = renderImportStep(valid)
+
+        await importFile(JSON.stringify(withModifiedSignature(valid.ballot)), "tampered.json")
+
+        await expectRejected()
+        expect(lastReported()).toBeNull()
+        expect(nextButton()).toBeDisabled()
+    })
+})
+
+describe("requiring the voter signature and credential that the event's ballot style names", () => {
+    it.each([
+        ["its voter signature", ["voter_signing_pk", "voter_ballot_signature"]],
+        ["the public key of its voter signature", ["voter_signing_pk"]],
+        ["its voter credential", ["voter_credential"]],
+        ["its voter signature and credential", ["voter_signing_pk", "voter_ballot_signature", "voter_credential"]],
+    ] as const)(
+        "refuses a ballot without %s when the published ballot style names a credential issuer",
+        async (_case, fields) => {
+            const valid = credentialBallot()
+            recordSequentCore(valid)
+            const {lastReported} = renderImportStep(valid)
+
+            await importFile(JSON.stringify(without(valid.ballot, fields)), "stripped.json")
+
+            await expectVoterSignatureRefused()
+            expect(sequentCore.verify_voter_credential_js).not.toHaveBeenCalled()
+            expect(lastReported()).toBeNull()
+            expect(nextButton()).toBeDisabled()
+        }
+    )
+
+    it("clears the refusal when the complete ballot is imported next", async () => {
+        const valid = credentialBallot()
+        recordSequentCore(valid)
+        const {lastReported} = renderImportStep(valid)
+        await importFile(JSON.stringify(without(valid.ballot, ["voter_credential"])), "stripped.json")
+        await expectVoterSignatureRefused()
+
+        await importFile(JSON.stringify(valid.ballot))
+
+        await expectAccepted("audited-ballot.json")
+        expect(voterSignatureError()).not.toBeVisible()
+        expect(lastReported()).toEqual(confirmationOf(valid))
+    })
+
+    // The Voting Portal signs only ballots that reach the ballot box.
+    it("accepts an unsigned demo ballot, which the Voting Portal does not sign", async () => {
+        const valid = credentialBallot()
+        const config = {
+            ...valid.ballot.config,
+            public_key: {...valid.ballot.config.public_key!, is_demo: true},
+        }
+        const demo = {...valid, ballot: {...valid.ballot, config}}
+        recordSequentCore(demo)
+        const {lastReported} = renderImportStep(demo)
+
+        await importFile(
+            JSON.stringify(
+                without(demo.ballot, ["voter_signing_pk", "voter_ballot_signature", "voter_credential"])
+            )
+        )
+
+        await expectAccepted("audited-ballot.json")
+        expect(lastReported()).toEqual(confirmationOf(demo, EVoterSignatureCheck.UNSIGNED))
     })
 })
 
