@@ -12,7 +12,13 @@ import {GraphQLError} from "graphql"
 import {AdminStoryProvider, EVENT_ID, graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import {type ReadState, resourceBoundary} from "@/__stories__/resourceBoundary"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
-import {STORY_IDS, type StoryRecord, eventRecord} from "@/__stories__/fixtures"
+import {
+    STORY_IDS,
+    type StoryRecord,
+    areaRecords,
+    electionRecord,
+    eventRecord,
+} from "@/__stories__/fixtures"
 import type {ElectoralLogRow} from "@/gql/graphql"
 import {WidgetsContextProvider} from "@/providers/WidgetsContextProvider"
 import {startedTask, taskHandler} from "@/components/tally/__stories__/DownloadFixture"
@@ -358,7 +364,15 @@ const meta = {
             "listed": logs,
             "none": [],
         } satisfies Record<Scenario["logs"], unknown[]>
-        data = resourceBoundary({electoral_log: rowsForScenario[args.logs]}, {reads: args.reads})
+        // The export dialog lists the event's elections and areas for its report filters.
+        data = resourceBoundary(
+            {
+                electoral_log: rowsForScenario[args.logs],
+                sequent_backend_election: [electionRecord()],
+                sequent_backend_area: areaRecords(),
+            },
+            {reads: args.reads}
+        )
         graphql = graphqlBoundary(
             {
                 ExportElectionEventLogs: ({variables}) => ({
@@ -453,6 +467,9 @@ const exported = (electionEventId: string, format: string) => [
             electionId: null,
             areaId: null,
             username: null,
+            areaIds: null,
+            accountKind: null,
+            tallyAuthorization: false,
             createdFrom: null,
             createdTo: null,
             timeZone: "UTC",
