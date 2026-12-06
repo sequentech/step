@@ -158,7 +158,7 @@ pub(crate) fn receipt_evidence(row: &Row) -> Result<ReceiptEvidence> {
     })
 }
 
-const BY_HASH: &str ="election_event_id = $1::text::uuid AND election_id = $2::text::uuid \
+const BY_HASH: &str = "election_event_id = $1::text::uuid AND election_id = $2::text::uuid \
      AND voter_id = $3 AND ballot_hash = $4";
 
 pub(crate) fn received_ballot(row: &Row) -> Result<ReceivedBallot> {

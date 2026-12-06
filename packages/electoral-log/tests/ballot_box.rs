@@ -11,11 +11,11 @@ use electoral_log::adapters::ballot_box::{
     AcceptBallot, AcceptOutcome, AcceptReceived, BallotStatus,
 };
 use electoral_log::adapters::ballot_box_reads::{
-    tally_ballots_query, BallotIdMatch, BucketRange, FirstValidVote, FirstValidVotes,
-    IpBallotsFilter, Participation, SEQUENCE_SETTLED_SECS,
+    tally_ballots_query, BallotIdMatch, BucketRange, DirectCastEvidence, FirstValidVote,
+    FirstValidVotes, IpBallotsFilter, Participation, SEQUENCE_SETTLED_SECS,
 };
 use electoral_log::adapters::ballot_box_received::{
-    ReceiveBallot, ReceiveOutcome, ReceivedSignature, ReceivedStatus,
+    ReceiptEvidence, ReceiveBallot, ReceiveOutcome, ReceivedSignature, ReceivedStatus,
 };
 use electoral_log::adapters::ballot_box_seal::{
     box_ballots, insert_seal, is_ballot_box_sealed, is_sealed_refusal, try_lock_ballot_box,
@@ -1782,6 +1782,290 @@ async fn a_received_ballot_of_a_sealed_box_stays_received() -> Result<()> {
     assert_eq!(kept.status, ReceivedStatus::Received);
     assert!(store.voter_ballots(&event, "voter-a").await?.is_empty());
     store.delete_board(&board).await
+}
+
+/// A scope of no elections, which no evidence is in.
+const NO_ELECTIONS: [String; 0] = [];
+
+/// A full ballot hash of its own: 64 lowercase hex digits.
+fn full_ballot_hash() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+/// The receipt evidence an inclusion check reads of a received ballot.
+fn receipt_evidence(
+    received: &Received,
+    ballot_id: &str,
+    status: ReceivedStatus,
+) -> ReceiptEvidence {
+    ReceiptEvidence {
+        election_event_id: received.event.clone(),
+        election_id: received.election.clone(),
+        area_id: received.area.clone(),
+        ballot_id: ballot_id.into(),
+        ballot_hash: received.hash.clone(),
+        content: "received ciphertext".into(),
+        voter_signing_pk: "voter key".into(),
+        voter_ballot_signature: "voter signature".into(),
+        received_at: received_at(),
+        key_id: "key".into(),
+        received_signature: format!("signed {ballot_id}"),
+        status,
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn inclusion_reads_a_receipt_by_its_exact_ballot_id_in_its_event() -> Result<()> {
+    let store = store().await?;
+    let (event, election, area, other_event) = ids();
+    store.create_ballot_box(&event).await?;
+    store.create_ballot_box(&other_event).await?;
+    let mut ballot = Received::new(&event, &election, &area, "voter-a");
+    ballot.hash = full_ballot_hash();
+    let ballot_id = ballot.receive(&store, &short_ballot_id()).await?;
+
+    // The signed receipt, its ballot and status: never who received it.
+    assert_eq!(
+        store.receipt_evidence_in_event(&event, &ballot_id).await?,
+        Some(receipt_evidence(&ballot, &ballot_id, ReceivedStatus::Received))
+    );
+    assert!(matches!(
+        store
+            .accept_received_ballot(&ballot.vote(1).request(), &cast(&ballot_id))
+            .await?,
+        AcceptOutcome::Accepted { .. }
+    ));
+    assert_eq!(
+        store.receipt_evidence_in_event(&event, &ballot_id).await?,
+        Some(receipt_evidence(&ballot, &ballot_id, ReceivedStatus::Cast))
+    );
+
+    // Only the exact Ballot ID of this event: the caller normalizes it, and a
+    // prefix, another case or another event's receipt is no match.
+    for (scope, reference) in [
+        (&event, ballot_id[..4].to_string()),
+        (&event, ballot_id.to_lowercase()),
+        (&event, short_ballot_id()),
+        (&event, ballot.hash.clone()),
+        (&other_event, ballot_id.clone()),
+    ] {
+        assert_eq!(
+            store.receipt_evidence_in_event(scope, &reference).await?,
+            None,
+            "{reference}"
+        );
+    }
+
+    // An event that is no UUID is an error, never an empty answer.
+    let error = store
+        .receipt_evidence_in_event("not-an-event", &ballot_id)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("Error reading the receipt evidence"),
+        "{error:#}"
+    );
+    drop_ballot_box(&store, &other_event).await?;
+    drop_ballot_box(&store, &event).await
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn inclusion_reads_receipts_by_their_full_ballot_hash_in_its_elections() -> Result<()> {
+    let store = store().await?;
+    let (event, election, area, other_election) = ids();
+    store.create_ballot_box(&event).await?;
+    let hash = full_ballot_hash();
+    let mut first = Received::new(&event, &election, &area, "voter-a");
+    first.hash = hash.clone();
+    let first_id = first.receive(&store, &short_ballot_id()).await?;
+    let elections = [election.clone()];
+
+    let found = store
+        .receipt_evidence_by_hash_in_event(&event, &elections, &hash, 2)
+        .await?;
+    assert_eq!(
+        found,
+        [receipt_evidence(&first, &first_id, ReceivedStatus::Received)]
+    );
+
+    // Only the whole hash, in lowercase as stored, of the asked elections.
+    for (scope, reference) in [
+        (&elections[..], hash[..12].to_string()),
+        (&elections[..], hash[1..].to_string()),
+        (&elections[..], hash.to_uppercase()),
+        (&elections[..], full_ballot_hash()),
+        (&[other_election.clone()][..], hash.clone()),
+        (&NO_ELECTIONS[..], hash.clone()),
+    ] {
+        assert!(
+            store
+                .receipt_evidence_by_hash_in_event(&event, scope, &reference, 2)
+                .await?
+                .is_empty(),
+            "{reference} in {scope:?}"
+        );
+    }
+    let other_event = Uuid::new_v4().to_string();
+    assert!(store
+        .receipt_evidence_by_hash_in_event(&other_event, &elections, &hash, 2)
+        .await?
+        .is_empty());
+
+    // A ballot hash is unique only per voter and election: another voter's
+    // receipt of the same hash is read too, in Ballot ID order and up to the
+    // limit, so a caller asking for two sees that it names no single ballot.
+    let mut twin = Received::new(&event, &election, &area, "voter-b");
+    twin.hash = hash.clone();
+    let twin_id = twin.receive(&store, &short_ballot_id()).await?;
+    let mut both = vec![
+        receipt_evidence(&first, &first_id, ReceivedStatus::Received),
+        receipt_evidence(&twin, &twin_id, ReceivedStatus::Received),
+    ];
+    both.sort_by(|a, b| a.ballot_id.cmp(&b.ballot_id));
+    assert_eq!(
+        store
+            .receipt_evidence_by_hash_in_event(&event, &elections, &hash, 2)
+            .await?,
+        both
+    );
+    assert_eq!(
+        store
+            .receipt_evidence_by_hash_in_event(&event, &elections, &hash, 1)
+            .await?,
+        both[..1].to_vec()
+    );
+    let all_elections = [other_election, election.clone()];
+    assert_eq!(
+        store
+            .receipt_evidence_by_hash_in_event(&event, &all_elections, &hash, 3)
+            .await?
+            .len(),
+        2
+    );
+
+    let error = store
+        .receipt_evidence_by_hash_in_event("not-an-event", &elections, &hash, 2)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("Error reading the receipt evidence"),
+        "{error:#}"
+    );
+    drop_ballot_box(&store, &event).await
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn inclusion_reads_a_direct_cast_by_its_full_digest_apart_from_receipts() -> Result<()> {
+    let store = store().await?;
+    let (event, election, area, other_event) = ids();
+    let other_election = Uuid::new_v4().to_string();
+    store.create_ballot_box(&event).await?;
+    store.create_ballot_box(&other_event).await?;
+    let elections = [election.clone()];
+
+    // A ballot cast directly under its full hash, with no receipt.
+    let mut direct = Vote::new(&event, &election, &area, "voter-d", 0)
+        .with_content("direct ciphertext");
+    direct.ballot = full_ballot_hash();
+    direct.accept(&store).await?;
+    let evidence = DirectCastEvidence {
+        election_id: election.clone(),
+        area_id: area.clone(),
+        ballot_id: direct.ballot.clone(),
+        format: "test".into(),
+        content: "direct ciphertext".into(),
+        status: BallotStatus::Valid,
+    };
+    assert_eq!(
+        store
+            .direct_cast_evidence_in_event(&event, &elections, &direct.ballot)
+            .await?,
+        Some(evidence.clone())
+    );
+    // A receipt of another event with the same hash does not hide it, and it
+    // is never read as a receipt.
+    let mut elsewhere = Received::new(&other_event, &election, &area, "voter-d");
+    elsewhere.hash = direct.ballot.clone();
+    elsewhere.receive(&store, &short_ballot_id()).await?;
+    assert_eq!(
+        store
+            .direct_cast_evidence_in_event(&event, &elections, &direct.ballot)
+            .await?,
+        Some(evidence)
+    );
+    assert!(store
+        .receipt_evidence_by_hash_in_event(&event, &elections, &direct.ballot, 2)
+        .await?
+        .is_empty());
+
+    // Its status is read as stored; the caller decides what counts.
+    let mut pending = Vote::new(&event, &election, &area, "voter-e", 0)
+        .with_status(BallotStatus::Pending);
+    pending.ballot = full_ballot_hash();
+    pending.accept(&store).await?;
+    assert_eq!(
+        store
+            .direct_cast_evidence_in_event(&event, &elections, &pending.ballot)
+            .await?
+            .map(|cast| cast.status),
+        Some(BallotStatus::Pending)
+    );
+
+    // A ballot cast from a received ballot of this event is its receipt's,
+    // never a direct cast.
+    let mut signed = Received::new(&event, &election, &area, "voter-a");
+    signed.hash = full_ballot_hash();
+    let signed_id = signed.receive(&store, &short_ballot_id()).await?;
+    assert!(matches!(
+        store
+            .accept_received_ballot(&signed.vote(1).request(), &cast(&signed_id))
+            .await?,
+        AcceptOutcome::Accepted { .. }
+    ));
+    assert_eq!(
+        store
+            .direct_cast_evidence_in_event(&event, &elections, &signed.hash)
+            .await?,
+        None
+    );
+    assert_eq!(
+        store
+            .receipt_evidence_by_hash_in_event(&event, &elections, &signed.hash, 2)
+            .await?,
+        [receipt_evidence(&signed, &signed_id, ReceivedStatus::Cast)]
+    );
+
+    // Only the whole digest, of the asked elections, in its event.
+    for (scope, asked, reference) in [
+        (&event, &elections[..], direct.ballot[..12].to_string()),
+        (&event, &elections[..], direct.ballot.to_uppercase()),
+        (&event, &elections[..], full_ballot_hash()),
+        (&event, &[other_election.clone()][..], direct.ballot.clone()),
+        (&event, &NO_ELECTIONS[..], direct.ballot.clone()),
+        (&other_event, &elections[..], direct.ballot.clone()),
+    ] {
+        assert_eq!(
+            store
+                .direct_cast_evidence_in_event(scope, asked, &reference)
+                .await?,
+            None,
+            "{reference} in {scope} {asked:?}"
+        );
+    }
+
+    let error = store
+        .direct_cast_evidence_in_event("not-an-event", &elections, &direct.ballot)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("Error reading the direct cast evidence"),
+        "{error:#}"
+    );
+    drop_ballot_box(&store, &other_event).await?;
+    drop_ballot_box(&store, &event).await
 }
 
 #[tokio::test]
