@@ -1427,6 +1427,21 @@ actions:
       permissions:
           - role: tally-results-read
       comment: One tally board's public transcript, read from the board service by Harvest
+    - name: get_tally_ballot_inclusion
+      definition:
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/tally-ballot-inclusion
+          forward_client_headers: true
+          timeout: 120
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tally-results-read
+      comment: Whether a printed Ballot ID's ballot is among a tally session's inputs; a status and reason only
     - name: export_tasks_execution
       definition:
           kind: synchronous
@@ -3779,6 +3794,7 @@ custom_types:
         - name: TallyVerificationBoard
         - name: TallyVerificationBoardsOutput
         - name: TallyVerificationTranscript
+        - name: TallyBallotInclusion
         - name: TrusteeReportOutput
         - name: TrusteeKeysRegistrationOutput
         - name: MonitoringSnapshot

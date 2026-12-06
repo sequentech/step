@@ -4,7 +4,6 @@
 
 import React, {useContext, useState} from "react"
 import {
-    Box,
     Button,
     Dialog,
     DialogActions,
@@ -85,8 +84,9 @@ export const LockdownNowButton: React.FC<{
     }
 
     return (
-        <Box sx={{mx: 2, mb: 1, display: "flex", justifyContent: "flex-end"}}>
+        <>
             <Button
+                className="lockdown-now-button"
                 size="small"
                 variant="outlined"
                 color={locked ? "primary" : "warning"}
@@ -107,6 +107,6 @@ export const LockdownNowButton: React.FC<{
                     </Button>
                 </DialogActions>
             </Dialog>
-        </Box>
+        </>
     )
 }

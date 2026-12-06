@@ -3694,6 +3694,39 @@ const catalanTranslation: TranslationType = {
                     incomplete: "Falten publicacions necessàries al tauler.",
                 },
                 download: "Descarregar les evidències",
+                actions: "Accions de verificació",
+                inclusion: {
+                    title: "Comprovar la inclusió d'una papereta",
+                    close: "Tancar",
+                    description:
+                        "Introdueix l'ID de papereta imprès al rebut d'un votant, o el hash complet de la papereta, per comprovar si la seva papereta és entre les entrades que aquest escrutini va registrar haver comptat. La resposta mai no mostra el votant ni les opcions de la papereta. Localitzar una papereta al Portal de Votació només mostra que es va emetre, no que aquest escrutini la va comptar.",
+                    ballotId: "ID de papereta",
+                    check: "Comprovar la inclusió",
+                    checking: "S'estan comprovant les entrades de l'escrutini…",
+                    included:
+                        "Inclosa: cada àrea de contesa d'aquest escrutini a la qual pertany la papereta la compta, al segell de l'urna des del qual l'escrutini va registrar comptar, a les entrades signades dels seus taulers d'escrutini, o a tots dos. Un segell sol mostra la pertinença al manifest congelat del segell, no que la papereta arribés als taulers dels custodis.",
+                    absent: "No inclosa: cap àrea de contesa d'aquest escrutini a la qual pertany la papereta la compta, segons el segell de l'urna des del qual l'escrutini va registrar comptar, segons les entrades signades completes dels seus taulers d'escrutini, o segons tots dos. Un segell sol mostra només que el manifest congelat del segell no llista la papereta com a comptada, no que s'hagi cercat als taulers dels custodis ni que no hi sigui.",
+                    malformed:
+                        "Això no és ni un ID de papereta ni un hash complet de papereta. Un ID de papereta té vuit caràcters en dos grups de quatre, com FTBE-MHRX; un hash complet té exactament 64 dígits hexadecimals.",
+                    unavailable: {
+                        unresolved:
+                            "No es pot comprovar la inclusió: aquesta referència no identifica una única papereta de les eleccions i àrees d'aquest escrutini, ni mitjançant un únic rebut signat autèntic ni, per a un hash complet amb els rebuts desactivats, com una única papereta emesa directament amb aquest hash.",
+                        not_cast:
+                            "No es pot comprovar la inclusió: la papereta amb aquest ID es va rebre però no es va emetre mai.",
+                        not_electoral:
+                            "No es pot comprovar la inclusió: aquest escrutini és un informe d'inicialització, que no compta paperetes emeses.",
+                        sealed: "No es pot comprovar la inclusió: aquesta papereta està segellada amb la clau HSM de l'esdeveniment electoral i aquest escrutini no va guardar cap segell d'urna amb què comprovar-la.",
+                        inconsistent:
+                            "No es pot comprovar la inclusió: els registres de les entrades d'aquest escrutini no coincideixen entre si. Comunica-ho als auditors de l'elecció.",
+                        partial:
+                            "No es pot confirmar la inclusió: només algunes de les preguntes d'aquesta papereta són entre les entrades d'aquest escrutini.",
+                        no_evidence:
+                            "No es pot comprovar la inclusió: aquest escrutini no va guardar cap registre de les seves entrades amb què comprovar-la.",
+                        incomplete:
+                            "No es pot comprovar la inclusió: el registre de les entrades d'aquest escrutini és incomplet, i no es pot concloure l'absència.",
+                        error: "No s'ha pogut comprovar la inclusió. Torna-ho a provar més tard.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "Publicar al lloc web de resultats",

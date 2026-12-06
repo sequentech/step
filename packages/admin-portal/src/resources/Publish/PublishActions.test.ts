@@ -255,6 +255,51 @@ describe("Post publication and voting actions", () => {
     })
 })
 
+describe("The event's own actions in the Publish toolbar (meta#15804)", () => {
+    const off = {is_channel_enabled: false} as PublishActionsProps["onlineModeEnabled"]
+    const renderToolbar = (props: Partial<PublishActionsProps>) =>
+        render(
+            React.createElement(PublishActions, {
+                status: PublishStatus.Generated,
+                publishType: EPublishType.Event,
+                type: EPublishActionsType.List,
+                electionStatus: null,
+                electionPresentation: null,
+                changingStatus: false,
+                onlineModeEnabled: off,
+                kioskModeEnabled: off,
+                earlyVotingEnabled: off,
+                telephoneVotingEnabled: off,
+                onGenerate: jest.fn(),
+                eventActions: React.createElement("button", null, "event action"),
+                ...props,
+            })
+        )
+
+    it.each([EPublishActionsType.List, EPublishActionsType.Status] as const)(
+        "sits in the event's %s toolbar row, with the voting buttons",
+        (type) => {
+            const {container} = renderToolbar({type})
+            const row = container.querySelector(".list-actions") as HTMLElement
+            expect(within(row).getByRole("button", {name: "event action"})).toBeTruthy()
+            expect(
+                within(row).getByRole("button", {name: "publish.action.startVotingPeriod"})
+            ).toBeTruthy()
+            expect(screen.getAllByRole("button", {name: "event action"})).toHaveLength(1)
+        }
+    )
+
+    it("is not on a publication's own view", () => {
+        renderToolbar({type: EPublishActionsType.Generate})
+        expect(screen.queryByRole("button", {name: "event action"})).toBeNull()
+    })
+
+    it("is never on a Post's toolbar", () => {
+        renderToolbar({publishType: EPublishType.Election})
+        expect(screen.queryByRole("button", {name: "event action"})).toBeNull()
+    })
+})
+
 describe("The voting status row of a Publish tab with no publication (meta#15766)", () => {
     const info = (is_channel_enabled: boolean, status: string) =>
         ({is_channel_enabled, status}) as PublishActionsProps["onlineModeEnabled"]

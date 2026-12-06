@@ -584,7 +584,7 @@ export const PublishLinkedById: Story = {
             path: "/sequent_backend_election_event/:id/*",
             initialEntries: [`/sequent_backend_election_event/${EVENT_ID}?tabId=publish`],
         },
-        widgets: ["PublishTab"],
+        widgets: ["ElectionEventTabsContent"],
     },
     play: async ({canvasElement}) => {
         const names = await tabNames(canvasElement)
@@ -789,12 +789,46 @@ export const TallySheetImports: Story = {
     }),
 }
 
+/** "Lock down now", which the event's Publish tab holds (meta#15804). */
+const lockdownNow = () => String(i18n.t("electionEventScreen.field.lockdownState.now.start"))
+
+/** Lock down now sits on the Publish toolbar, no longer above the tabs (meta#15804). */
 export const Publish: Story = {
-    parameters: {widgets: ["PublishTab"]},
-    play: tabPlay("Publish", {
-        text: "Publish History",
-        reads: ["getList sequent_backend_ballot_publication"],
-    }),
+    parameters: {widgets: ["ElectionEventTabsContent"]},
+    play: async (context) => {
+        const canvas = within(context.canvasElement)
+        await expect(await canvas.findByRole("tab", {name: "Publish"})).toBeVisible()
+        expect(canvas.queryByRole("button", {name: lockdownNow()})).toBeNull()
+        await tabPlay("Publish", {
+            text: "Publish History",
+            reads: ["getList sequent_backend_ballot_publication"],
+        })?.(context)
+        const [button, ...others] = await canvas.findAllByRole("button", {name: lockdownNow()})
+        expect(others).toEqual([])
+        expect(button.closest(".list-actions")).not.toBeNull()
+    },
+}
+
+/**
+ * A user who may schedule the event but has no Publish tab keeps Lock down now
+ * there, alone: no publication is read (meta#15804).
+ */
+export const LockdownOnlyForASchedulerWithoutPublishTab: Story = {
+    args: {roles: [IPermissions.SCHEDULED_EVENT_WRITE, IPermissions.ELECTION_EVENT_LOGS_TAB]},
+    parameters: {widgets: ["ElectionEventTabsContent"]},
+    play: async ({canvasElement}) => {
+        expect(await tabNames(canvasElement)).toEqual(["Publish", "Logs"])
+        await openTab(canvasElement, "Publish")
+        const canvas = within(canvasElement)
+        const [button, ...others] = await canvas.findAllByRole("button", {name: lockdownNow()})
+        expect(others).toEqual([])
+        const actions = button.closest<HTMLElement>(".publish-event-actions")
+        expect(actions).not.toBeNull()
+        expect(within(actions as HTMLElement).getAllByRole("button")).toEqual([button])
+        expect(canvas.queryByText("Publish History")).toBeNull()
+        expect(readsOf(data)).not.toContain("getList sequent_backend_ballot_publication")
+        expect(graphql.calls.filter(({name}) => name === "ManageElectionDates")).toEqual([])
+    },
 }
 
 export const Tasks: Story = {

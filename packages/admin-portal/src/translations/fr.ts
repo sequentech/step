@@ -3713,6 +3713,39 @@ const frenchTranslation: TranslationType = {
                     incomplete: "Des publications requises manquent sur le tableau.",
                 },
                 download: "Télécharger les preuves",
+                actions: "Actions de vérification",
+                inclusion: {
+                    title: "Vérifier l'inclusion d'un bulletin",
+                    close: "Fermer",
+                    description:
+                        "Saisissez l'identifiant de bulletin imprimé sur le reçu d'un électeur, ou le hachage complet du bulletin, pour vérifier si son bulletin fait partie des entrées que ce dépouillement a enregistré avoir comptées. La réponse ne montre jamais l'électeur ni les choix du bulletin. Localiser un bulletin dans le portail de vote montre seulement qu'il a été déposé, pas que ce dépouillement l'a compté.",
+                    ballotId: "Identifiant de bulletin",
+                    check: "Vérifier l'inclusion",
+                    checking: "Vérification des entrées du dépouillement…",
+                    included:
+                        "Inclus : chaque zone de scrutin de ce dépouillement à laquelle appartient le bulletin le compte, dans le scellé de l'urne à partir duquel le dépouillement a enregistré compter, dans les entrées signées de ses tableaux de dépouillement, ou dans les deux. Un scellé seul montre l'appartenance au manifeste figé du scellé, pas que le bulletin a atteint les tableaux des dépositaires.",
+                    absent: "Non inclus : aucune zone de scrutin de ce dépouillement à laquelle appartient le bulletin ne le compte, d'après le scellé de l'urne à partir duquel le dépouillement a enregistré compter, d'après les entrées signées complètes de ses tableaux de dépouillement, ou d'après les deux. Un scellé seul montre uniquement que le manifeste figé du scellé ne liste pas le bulletin comme compté, pas que les tableaux des dépositaires ont été consultés ni qu'il en est absent.",
+                    malformed:
+                        "Ceci n'est ni un identifiant de bulletin ni un hachage complet de bulletin. L'identifiant compte huit caractères en deux groupes de quatre, par exemple FTBE-MHRX ; le hachage complet compte exactement 64 chiffres hexadécimaux.",
+                    unavailable: {
+                        unresolved:
+                            "L'inclusion ne peut pas être vérifiée : cette référence ne désigne aucun bulletin unique des élections et zones de ce dépouillement, ni par un reçu signé authentique unique ni, pour un hachage complet lorsque les reçus sont désactivés, comme un bulletin unique déposé directement sous ce hachage.",
+                        not_cast:
+                            "L'inclusion ne peut pas être vérifiée : le bulletin portant cet identifiant a été reçu mais jamais déposé.",
+                        not_electoral:
+                            "L'inclusion ne peut pas être vérifiée : ce dépouillement est un rapport d'initialisation, qui ne compte aucun bulletin déposé.",
+                        sealed: "L'inclusion ne peut pas être vérifiée : ce bulletin est scellé par la clé HSM de l'événement électoral et ce dépouillement n'a conservé aucun scellé d'urne pour le vérifier.",
+                        inconsistent:
+                            "L'inclusion ne peut pas être vérifiée : les registres des entrées de ce dépouillement ne concordent pas entre eux. Signalez-le aux auditeurs de l'élection.",
+                        partial:
+                            "L'inclusion ne peut pas être confirmée : seules certaines questions de ce bulletin font partie des entrées de ce dépouillement.",
+                        no_evidence:
+                            "L'inclusion ne peut pas être vérifiée : ce dépouillement n'a conservé aucun registre de ses entrées.",
+                        incomplete:
+                            "L'inclusion ne peut pas être vérifiée : le registre des entrées de ce dépouillement est incomplet, l'absence ne peut donc pas être conclue.",
+                        error: "L'inclusion n'a pas pu être vérifiée. Réessayez plus tard.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "Publier sur le site web des résultats",

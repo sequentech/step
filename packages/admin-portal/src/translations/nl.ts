@@ -3688,6 +3688,39 @@ const dutchTranslation: TranslationType = {
                     incomplete: "Vereiste publicaties ontbreken op het prikbord.",
                 },
                 download: "Bewijs downloaden",
+                actions: "Verificatieacties",
+                inclusion: {
+                    title: "Opname van een stembiljet controleren",
+                    close: "Sluiten",
+                    description:
+                        "Voer de stembiljet-ID in die op het ontvangstbewijs van een kiezer staat, of de volledige stembiljet-hash, om te controleren of het stembiljet tot de invoer behoort die deze telling heeft vastgelegd als geteld. Het antwoord toont nooit de kiezer of de keuzes op het stembiljet. Een stembiljet terugvinden in het stemportaal toont alleen dat het is uitgebracht, niet dat deze telling het heeft geteld.",
+                    ballotId: "Stembiljet-ID",
+                    check: "Opname controleren",
+                    checking: "De invoer van de telling wordt gecontroleerd…",
+                    included:
+                        "Opgenomen: elk wedstrijdgebied van deze telling waartoe het stembiljet behoort telt het, in de stembuszegel waarvan de telling vastlegde te tellen, in de ondertekende invoer van haar tellingsborden, of in beide. Een zegel alleen toont lidmaatschap van het bevroren manifest van de zegel, niet dat het stembiljet de borden van de beheerders heeft bereikt.",
+                    absent: "Niet opgenomen: geen enkel wedstrijdgebied van deze telling waartoe het stembiljet behoort telt het, volgens de stembuszegel waarvan de telling vastlegde te tellen, volgens de volledige ondertekende invoer van haar tellingsborden, of volgens beide. Een zegel alleen toont enkel dat het bevroren manifest van de zegel het stembiljet niet als geteld vermeldt, niet dat de borden van de beheerders zijn doorzocht of dat het er niet op staat.",
+                    malformed:
+                        "Dit is geen stembiljet-ID en geen volledige stembiljet-hash. Een stembiljet-ID heeft acht tekens in twee groepen van vier, zoals FTBE-MHRX; een volledige hash heeft precies 64 hexadecimale cijfers.",
+                    unavailable: {
+                        unresolved:
+                            "Opname kan niet worden gecontroleerd: deze verwijzing wijst geen enkel stembiljet van de verkiezingen en gebieden van deze telling aan, niet via één authentiek ondertekend ontvangstbewijs en, voor een volledige hash terwijl ontvangstbewijzen uit staan, ook niet als één stembiljet dat rechtstreeks onder die hash is uitgebracht.",
+                        not_cast:
+                            "Opname kan niet worden gecontroleerd: het stembiljet met deze ID is ontvangen maar nooit uitgebracht.",
+                        not_electoral:
+                            "Opname kan niet worden gecontroleerd: deze telling is een initialisatierapport, dat geen uitgebrachte stembiljetten telt.",
+                        sealed: "Opname kan niet worden gecontroleerd: dit stembiljet is verzegeld met de HSM-sleutel van het verkiezingsevenement en deze telling heeft geen stembuszegel bewaard om het mee te controleren.",
+                        inconsistent:
+                            "Opname kan niet worden gecontroleerd: de overzichten van de invoer van deze telling spreken elkaar tegen. Meld dit aan de auditors van de verkiezing.",
+                        partial:
+                            "Opname kan niet worden bevestigd: slechts enkele vragen van dit stembiljet behoren tot de invoer van deze telling.",
+                        no_evidence:
+                            "Opname kan niet worden gecontroleerd: deze telling heeft geen overzicht van haar invoer bewaard.",
+                        incomplete:
+                            "Opname kan niet worden gecontroleerd: het overzicht van de invoer van deze telling is onvolledig, dus afwezigheid kan niet worden vastgesteld.",
+                        error: "Opname kon niet worden gecontroleerd. Probeer het later opnieuw.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "Publiceren op de resultatenwebsite",

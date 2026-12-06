@@ -3672,6 +3672,39 @@ const galegoTranslation: TranslationType = {
                     incomplete: "Faltan publicacións necesarias no taboleiro.",
                 },
                 download: "Descargar as evidencias",
+                actions: "Accións de verificación",
+                inclusion: {
+                    title: "Comprobar a inclusión dunha papeleta",
+                    close: "Pechar",
+                    description:
+                        "Introduce o ID de papeleta impreso no recibo dun votante, ou o hash completo da papeleta, para comprobar se a súa papeleta está entre as entradas que este reconto rexistrou ter contado. A resposta nunca mostra o votante nin as opcións da papeleta. Localizar unha papeleta no Portal de Votación só mostra que se emitiu, non que este reconto a contou.",
+                    ballotId: "ID de papeleta",
+                    check: "Comprobar a inclusión",
+                    checking: "Comprobando as entradas do reconto…",
+                    included:
+                        "Incluída: cada área de contenda deste reconto á que pertence a papeleta cóntaa, no selo da urna desde o que o reconto rexistrou contar, nas entradas asinadas dos seus taboleiros de reconto, ou en ambos. Un selo por si só mostra a pertenza ao manifesto conxelado do selo, non que a papeleta chegase aos taboleiros dos custodios.",
+                    absent: "Non incluída: ningunha área de contenda deste reconto á que pertence a papeleta a conta, segundo o selo da urna desde o que o reconto rexistrou contar, segundo as entradas asinadas completas dos seus taboleiros de reconto, ou segundo ambos. Un selo por si só mostra unicamente que o manifesto conxelado do selo non lista a papeleta como contada, non que se buscase nos taboleiros dos custodios nin que non estea neles.",
+                    malformed:
+                        "Isto non é nin un ID de papeleta nin un hash completo de papeleta. Un ID de papeleta ten oito caracteres en dous grupos de catro, como FTBE-MHRX; un hash completo ten exactamente 64 díxitos hexadecimais.",
+                    unavailable: {
+                        unresolved:
+                            "Non se pode comprobar a inclusión: esta referencia non identifica unha única papeleta das eleccións e áreas deste reconto, nin mediante un único recibo asinado auténtico nin, para un hash completo cos recibos desactivados, como unha única papeleta emitida directamente con ese hash.",
+                        not_cast:
+                            "Non se pode comprobar a inclusión: a papeleta con este ID recibiuse pero nunca se emitiu.",
+                        not_electoral:
+                            "Non se pode comprobar a inclusión: este reconto é un informe de inicialización, que non conta papeletas emitidas.",
+                        sealed: "Non se pode comprobar a inclusión: esta papeleta está selada coa clave HSM do evento electoral e este reconto non gardou un selo de urna co que comprobala.",
+                        inconsistent:
+                            "Non se pode comprobar a inclusión: os rexistros das entradas deste reconto non coinciden entre si. Comunícao aos auditores da elección.",
+                        partial:
+                            "Non se pode confirmar a inclusión: só algunhas das preguntas desta papeleta están entre as entradas deste reconto.",
+                        no_evidence:
+                            "Non se pode comprobar a inclusión: este reconto non gardou un rexistro das súas entradas co que comprobala.",
+                        incomplete:
+                            "Non se pode comprobar a inclusión: o rexistro das entradas deste reconto está incompleto, así que non se pode concluír a ausencia.",
+                        error: "Non se puido comprobar a inclusión. Téntao máis tarde.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "Publicar no sitio web de resultados",

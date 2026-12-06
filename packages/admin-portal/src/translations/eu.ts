@@ -3666,6 +3666,39 @@ const basqueTranslation: TranslationType = {
                     incomplete: "Beharrezko argitalpenak falta dira iragarki-taulan.",
                 },
                 download: "Deskargatu frogak",
+                actions: "Egiaztapen-ekintzak",
+                inclusion: {
+                    title: "Egiaztatu boto-txartel baten inklusioa",
+                    close: "Itxi",
+                    description:
+                        "Idatzi hautesle baten ordainagirian inprimatutako boto-txartelaren IDa, edo boto-txartelaren hash osoa, zenbaketa honek kontatu zituela erregistratu zituen sarreren artean dagoen egiaztatzeko. Erantzunak ez du inoiz hauteslea ez boto-txartelaren aukerak erakusten. Boto-txartel bat Bozketa Atarian aurkitzeak emana izan zela baino ez du erakusten, ez zenbaketa honek kontatu zuela.",
+                    ballotId: "Boto-txartelaren IDa",
+                    check: "Egiaztatu inklusioa",
+                    checking: "Zenbaketaren sarrerak egiaztatzen…",
+                    included:
+                        "Barne: boto-txartela dagokion zenbaketa honetako lehia-eremu bakoitzak kontatzen du, zenbaketak kontatzeko erregistratu zuen hautetsontziaren zigiluan, bere zenbaketa-taulen sarrera sinatuetan, edo bietan. Zigiluak berak bakarrik zigiluaren manifestu izoztuko kidetasuna erakusten du, ez boto-txartela zaintzaileen tauletara iritsi zela.",
+                    absent: "Ez dago barne: boto-txartela dagokion zenbaketa honetako lehia-eremu batek ere ez du kontatzen, zenbaketak kontatzeko erregistratu zuen hautetsontziaren zigiluaren arabera, bere zenbaketa-taulen sarrera sinatu osoen arabera, edo bien arabera. Zigiluak berak bakarrik erakusten du zigiluaren manifestu izoztuak ez duela boto-txartela kontatutzat zerrendatzen, ez zaintzaileen taulak arakatu zirenik ezta boto-txartela haietan ez dagoenik.",
+                    malformed:
+                        "Hau ez da ez boto-txartel baten IDa ez boto-txartelaren hash osoa. IDak zortzi karaktere ditu, lauko bi taldetan, adibidez FTBE-MHRX; hash osoak 64 digitu hamaseitar ditu zehazki.",
+                    unavailable: {
+                        unresolved:
+                            "Ezin da inklusioa egiaztatu: erreferentzia honek ez du zenbaketa honetako hauteskunde eta eremuetako boto-txartel bakar bat izendatzen, ez sinatutako ordainagiri benetako bakar baten bidez, ez eta, ordainagiriak desgaituta dauden bitartean hash oso baterako, hash horren pean zuzenean emandako boto-txartel bakar gisa ere.",
+                        not_cast:
+                            "Ezin da inklusioa egiaztatu: ID hau duen boto-txartela jaso zen, baina ez zen inoiz eman.",
+                        not_electoral:
+                            "Ezin da inklusioa egiaztatu: zenbaketa hau hasieratze-txosten bat da, eta ez du emandako boto-txartelik kontatzen.",
+                        sealed: "Ezin da inklusioa egiaztatu: boto-txartel hau hauteskunde-gertaeraren HSM gakoarekin zigilatuta dago, eta zenbaketa honek ez zuen hautetsontziaren zigilurik gorde hura egiaztatzeko.",
+                        inconsistent:
+                            "Ezin da inklusioa egiaztatu: zenbaketa honen sarreren erregistroak ez datoz bat elkarren artean. Jakinarazi hauteskundeko ikuskatzaileei.",
+                        partial:
+                            "Ezin da inklusioa berretsi: boto-txartel honen galdera batzuk baino ez daude zenbaketa honen sarreren artean.",
+                        no_evidence:
+                            "Ezin da inklusioa egiaztatu: zenbaketa honek ez zuen bere sarreren erregistrorik gorde.",
+                        incomplete:
+                            "Ezin da inklusioa egiaztatu: zenbaketa honen sarreren erregistroa ez dago osorik, eta ezin da ondorioztatu falta dela.",
+                        error: "Ezin izan da inklusioa egiaztatu. Saiatu berriro geroago.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "Argitaratu emaitzen webgunean",
