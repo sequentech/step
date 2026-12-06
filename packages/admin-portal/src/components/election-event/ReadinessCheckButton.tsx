@@ -71,11 +71,42 @@ type TestedEvent = GetReadinessEventsQuery["sequent_backend_election_event"][num
 /** The configuration's external id followed by this names its final test. */
 export const FINAL_TEST_EXTERNAL_ID_SUFFIX = "-tfl"
 
-/** The final test imported together with the official event, if any. */
-export const finalTestOf = (event: Event, options: TestedEvent[]): TestedEvent | null => {
+/** The configuration's external id followed by this names its rehearsal (ERT). */
+export const REHEARSAL_EXTERNAL_ID_SUFFIX = "-ert"
+
+/**
+ * The companion a signed package import created beside the official event:
+ * its external id is derived from the configuration's, never chosen, and
+ * never matched on a display name (sequent-core `election_config::companion`).
+ */
+const companionOf = (event: Event, options: TestedEvent[], suffix: string): TestedEvent | null => {
     if (!event.external_id) return null
-    const externalId = `${event.external_id}${FINAL_TEST_EXTERNAL_ID_SUFFIX}`
+    const externalId = `${event.external_id}${suffix}`
     return options.find((option) => option.external_id === externalId) ?? null
+}
+
+/** The final test imported together with the official event, if any. */
+export const finalTestOf = (event: Event, options: TestedEvent[]): TestedEvent | null =>
+    companionOf(event, options, FINAL_TEST_EXTERNAL_ID_SUFFIX)
+
+/**
+ * The peer a comparison starts from: the companion the import derived for
+ * that pair, or none when no import derives it (an STL is never derived).
+ * Only a default: the server still checks the pair it is given.
+ */
+export const linkedPeerOf = (
+    comparison: ReadinessComparison,
+    event: Event,
+    options: TestedEvent[]
+): TestedEvent | null => {
+    switch (comparison) {
+        case "production":
+            return finalTestOf(event, options)
+        case "rehearsal_official_ert":
+            return companionOf(event, options, REHEARSAL_EXTERNAL_ID_SUFFIX)
+        default:
+            return null
+    }
 }
 
 /** The server's own message for a check that could not be completed. */
@@ -114,7 +145,8 @@ export function ReadinessDialog({
     const {t, i18n} = useTranslation()
     const alias = useAliasRenderer()
     const refresh = useRefresh()
-    // Undefined until an event is chosen: production checks start from the final test.
+    // Undefined until an event is chosen for the current comparison: each starts
+    // from the companion the import derived for its pair, if any.
     const [chosen, setTested] = useState<TestedEvent | null | undefined>(undefined)
     const [comparison, setComparison] = useState<ReadinessComparison>("production")
     const [report, setReport] = useState<IReadinessReport | null>(null)
@@ -168,7 +200,7 @@ export function ReadinessDialog({
                 collator.compare(alias(left), alias(right)) ||
                 String(left.id).localeCompare(String(right.id))
         )
-    const preselected = comparison === "production" ? finalTestOf(event, options) : null
+    const preselected = linkedPeerOf(comparison, event, options)
     const tested = chosen === undefined ? preselected : chosen
     const testedId = tested?.id ?? null
 
@@ -296,6 +328,8 @@ export function ReadinessDialog({
                         disabled={pending}
                         onChange={(change) => {
                             setComparison(change.target.value as ReadinessComparison)
+                            // A peer chosen for one pair is never another pair's.
+                            setTested(undefined)
                             clearResult()
                         }}
                     >

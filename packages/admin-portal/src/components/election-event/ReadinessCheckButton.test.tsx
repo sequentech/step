@@ -5,7 +5,7 @@
 import React from "react"
 import {act, cleanup, fireEvent, render, screen, waitFor} from "@testing-library/react"
 import "@testing-library/jest-dom"
-import {finalTestOf, ReadinessCheckButton} from "./ReadinessCheckButton"
+import {finalTestOf, linkedPeerOf, ReadinessCheckButton} from "./ReadinessCheckButton"
 import {IPermissions} from "@/types/keycloak"
 
 const mockRun = jest.fn()
@@ -517,17 +517,129 @@ describe("an official event imported with its final test", () => {
         })
     })
 
-    it("keeps another chosen event and leaves rehearsal comparisons unselected", () => {
+    it("keeps another chosen event within the production check", () => {
         select("Other rehearsal")
         expect(screen.getByRole("combobox", {name: "readiness.testedEvent"})).toHaveValue(
             `Other rehearsal · ov-2028-ert · ${other}`
         )
-        cleanup()
-        render(<ReadinessCheckButton event={paired} />)
+    })
+
+    it("starts the official/ERT comparison from the ERT the import derived", async () => {
+        mockRun.mockResolvedValue({
+            data: {
+                readiness_check: {
+                    ...rehearsal("rehearsal_official_ert"),
+                    compared: {role: "ert", evidence: {event_id: other}},
+                },
+            },
+        })
+        chooseComparison("rehearsal_official_ert")
+        expect(screen.getByRole("combobox", {name: "readiness.rehearsal.roles.ert"})).toHaveValue(
+            `Other rehearsal · ov-2028-ert · ${other}`
+        )
+        fireEvent.click(screen.getByRole("button", {name: "readiness.run"}))
+        expect(await screen.findByText("readiness.rehearsal.verdicts.consistent")).toBeVisible()
+        expect(mockRun).toHaveBeenCalledWith({
+            variables: {
+                official_event_id: official,
+                tested_event_id: other,
+                comparison: "rehearsal_official_ert",
+            },
+            context: {headers: {"x-hasura-role": IPermissions.READINESS_CHECK}},
+        })
+    })
+
+    it("never carries the production peer into the ERT comparison", () => {
+        // Explicitly re-choose the final test: a choice, not the preselection.
+        select("Official", "readiness.testedEvent")
+        chooseComparison("rehearsal_official_ert")
+        expect(screen.getByRole("combobox", {name: "readiness.rehearsal.roles.ert"})).toHaveValue(
+            `Other rehearsal · ov-2028-ert · ${other}`
+        )
+        // Back to production: the final test again, not the ERT.
+        chooseComparison("production")
+        expect(screen.getByRole("combobox", {name: "readiness.testedEvent"})).toHaveValue(
+            `Official · ov-2028-tfl · ${tested}`
+        )
+    })
+
+    it.each(["rehearsal_official_stl", "rehearsal_ert_stl"])(
+        "preselects nothing for %s, whose peer no import derives",
+        (mode) => {
+            chooseComparison(mode)
+            expect(screen.getByRole("button", {name: "readiness.run"})).toBeDisabled()
+        }
+    )
+
+    it("still shows a real official/ERT mismatch the server reports", async () => {
+        const consistent = rehearsal("rehearsal_official_ert")
+        mockRun.mockResolvedValue({
+            data: {
+                readiness_check: {
+                    ...consistent,
+                    verdict: "inconsistent",
+                    checks: consistent.checks.map((check) =>
+                        check.kind === "configuration"
+                            ? {
+                                  ...check,
+                                  verdict: "inconsistent",
+                                  findings: [
+                                      {
+                                          code: "configuration_differs",
+                                          event: "both",
+                                          message: "The configurations differ",
+                                      },
+                                  ],
+                              }
+                            : check
+                    ),
+                    compared: {role: "ert", evidence: {event_id: other}},
+                },
+            },
+        })
+        chooseComparison("rehearsal_official_ert")
+        fireEvent.click(screen.getByRole("button", {name: "readiness.run"}))
+        expect(await screen.findByText("readiness.rehearsal.verdicts.inconsistent")).toBeVisible()
+        expect(screen.getByText("readiness.rehearsal.chips.inconsistent")).toBeVisible()
+        expect(screen.queryByText("readiness.success")).not.toBeInTheDocument()
+    })
+})
+
+describe("an event whose display name only looks like a companion", () => {
+    it("is never preselected without the derived external id", () => {
+        mockQuery.mockReturnValue({
+            data: {
+                sequent_backend_election_event: [
+                    {...event(other, "Official ERT"), external_id: "ov-2028-copy"},
+                    {...event(tested, "Official"), external_id: null},
+                ],
+            },
+            loading: false,
+            refetch: jest.fn(),
+        })
+        render(
+            <ReadinessCheckButton event={{...event(official, "Official"), external_id: "ov-2028"}} />
+        )
         fireEvent.click(screen.getByRole("button", {name: "readiness.action"}))
+        expect(screen.getByRole("button", {name: "readiness.run"})).toBeDisabled()
         chooseComparison("rehearsal_official_ert")
         expect(screen.getByRole("button", {name: "readiness.run"})).toBeDisabled()
     })
+})
+
+it("derives each companion only from the configuration's external id", () => {
+    const options = [
+        {...event(tested, "Official"), external_id: "ov-2028-tfl"},
+        {...event(other, "Official ERT"), external_id: "ov-2028-ert"},
+    ]
+    const paired = {id: official, presentation: null, external_id: "ov-2028"}
+    expect(linkedPeerOf("production", paired, options)?.id).toBe(tested)
+    expect(linkedPeerOf("rehearsal_official_ert", paired, options)?.id).toBe(other)
+    expect(linkedPeerOf("rehearsal_official_stl", paired, options)).toBeNull()
+    expect(linkedPeerOf("rehearsal_ert_stl", paired, options)).toBeNull()
+    expect(
+        linkedPeerOf("rehearsal_official_ert", {...paired, external_id: null}, options)
+    ).toBeNull()
 })
 
 it("preselects nothing for an event that names no final test", () => {
