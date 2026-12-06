@@ -106,6 +106,26 @@ describe("reading a refused preview for display only", () => {
             {blockers: [], missingSections: [], censusMissing: false}
         )
     })
+    it.each(["needs-timezone", "blocked"])(
+        "reads the recorded Projects errors when Projects alone (%s) refused the preview",
+        (state) => {
+            const {application} = refusedPreview([])
+            const annotations = {
+                application: {
+                    ...application,
+                    projects: {
+                        choice: "import",
+                        status: {state, errors: ["The schedule doesn't name a single timezone"]},
+                    },
+                },
+            }
+            expect(readRefusedPreview({...refused, annotations}, followed)).toEqual({
+                blockers: ["projects: The schedule doesn't name a single timezone"],
+                missingSections: [],
+                censusMissing: false,
+            })
+        }
+    )
     it.each([
         ["a different row", {id: "other"}],
         ["an unfinished row", {execution_status: "IN_PROGRESS"}],
