@@ -413,87 +413,82 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     }
     ctx.lap("quality", t);
 
-    // MRZ locate, trying 0 / 90cw / 90ccw, then 180 by reading line 2.
+    // MRZ locate at 0 / 90cw / 90ccw (180 is decided from the MRZ rows below).
     let t = Instant::now();
     let loc_until = t + std::time::Duration::from_millis(ctx.cfg.mrz_locate_budget_ms);
     let mut found = None;
-    for rot in 0..3 {
-        let (n, w) = match rot {
-            0 => (None, None),
-            1 => (
-                Some(image::imageops::rotate90(&native)),
-                Some(image::imageops::rotate90(&work)),
-            ),
-            _ => (
-                Some(image::imageops::rotate270(&native)),
-                Some(image::imageops::rotate270(&work)),
-            ),
-        };
-        let wref = w.as_ref().unwrap_or(&work);
-        let nref = n.as_ref().unwrap_or(&native);
-        if let Some(b) = locate(ctx, eng, wref, nref, loc_until) {
-            if let (Some(n), Some(w)) = (n, w) {
-                native = n;
-                work = w;
+    // Turned copies, made when a step first needs them and dropped after the last step at
+    // that rotation.
+    let mut copies = std::collections::HashMap::new();
+    let mut steps = search_steps();
+    let mut level0 = None;
+    while let Some((q, finder)) = steps.pop_front() {
+        copies.retain(|k, _| *k == q || steps.iter().any(|s| s.0 == *k));
+        let (w, n) = match q {
+            Quarter::None => (&work, &native),
+            Quarter::Cw | Quarter::Ccw => {
+                let (w, n) = copies.entry(q).or_insert_with(|| q.turn(&work, &native));
+                (&*w, &*n)
             }
-            found = Some(b);
+        };
+        let (band, level) = find(ctx, eng, w, n, finder);
+        if let Some(b) = band {
+            found = Some((q, b));
             break;
+        }
+        if finder == FINDERS[0] {
+            trace!("diag locate level {q:?} {level}");
+            match q {
+                Quarter::None => {
+                    level0 = Some(level);
+                    if level < LEVEL_LINES_MIN {
+                        quarter_turn_next(&mut steps);
+                    }
+                }
+                Quarter::Cw if level0.is_some_and(|l| level > l) => turned_first(&mut steps),
+                Quarter::Cw | Quarter::Ccw => {}
+            }
         }
         if ctx.late() || Instant::now() > loc_until {
             break;
         }
     }
-    let Some(mut band) = found else {
+    let Some(band) = found.map(|(q, b)| {
+        if let Some((w, n)) = copies.remove(&q) {
+            work = w;
+            native = n;
+        }
+        b
+    }) else {
         ctx.lap("mrz_locate", t);
         ctx.reason("mrz_not_found");
         return Outcome::default();
     };
+    drop(copies);
+    let band = unhalve(ctx, eng, &work, &native, band);
+    // Upright or upside down, from both MRZ rows read as taken and turned. Upside down,
+    // the image turns and the same band is used turned with it (a second detector run on
+    // the turned image can pair other lines). Upright, the MRZ read reuses the row reads.
     let f = native.width() as f32 / work.width() as f32;
-    let mut geo = mrz_geometry(ctx, &native, &band, f);
-    if let Some(g) = &geo {
-        if upside_down(eng, &g.crop) {
-            native = image::imageops::rotate180(&native);
-            work = image::imageops::rotate180(&work);
-            geo = None;
-            if let Some(b) = locate(ctx, eng, &work, &native, loc_until) {
-                band = b;
-                geo = mrz_geometry(ctx, &native, &band, f);
-            }
-        }
-    }
-    ctx.lap("mrz_locate", t);
-    let Some(mut geo) = geo else {
+    let Some((band, mut geo)) = settle(ctx, &native, band, f) else {
+        ctx.lap("mrz_locate", t);
         ctx.reason("mrz_not_found");
         return Outcome::default();
     };
-    // Off by one line (one row blank: the pair was line 1 + the margin above, or line 2 +
-    // the margin below, typically from a merged detector box): shift the band one line
-    // pitch (towards the blank row first, then the other way) and keep the first band with
-    // ink in both rows, before the page is mapped from it.
-    let (a, b) = geo.ink;
-    if a.min(b) * 6 < a.max(b) {
-        let (dx, dy) = (band.l2.cx - band.l1.cx, band.l2.cy - band.l1.cy);
-        let first = if a < b { 1.0 } else { -1.0 };
-        for dir in [first, -first] {
-            let mut sb = band.clone();
-            for d in [&mut sb.l1, &mut sb.l2] {
-                d.cx += dir * dx;
-                d.cy += dir * dy;
-                for q in &mut d.quad {
-                    q.0 += dir * dx;
-                    q.1 += dir * dy;
-                }
-            }
-            if let Some(g) = mrz_geometry(ctx, &native, &sb, f) {
-                let (a2, b2) = g.ink;
-                if a2.min(b2) * 6 >= a2.max(b2) {
-                    trace!("diag shifted band {dir}");
-                    geo = g;
-                    break;
-                }
-            }
-        }
+    let (facing, rows) = facing(eng, &geo);
+    let mut rows = Some(rows);
+    if facing == Facing::UpsideDown {
+        native = image::imageops::rotate180(&native);
+        let turned = band.turned(work.width() as f32, work.height() as f32);
+        let Some((_, g)) = settle(ctx, &native, turned, f) else {
+            ctx.lap("mrz_locate", t);
+            ctx.reason("mrz_not_found");
+            return Outcome::default();
+        };
+        geo = g;
+        rows = None;
     }
+    ctx.lap("mrz_locate", t);
 
     // Canonical page from the full-resolution original.
     let t = Instant::now();
@@ -529,7 +524,7 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
                 .map(|l| (l, t.elapsed().as_millis() as u64))
         });
         let t = Instant::now();
-        let r = read_mrz(eng, &geo, read_until, hard_until);
+        let r = read_mrz(eng, &geo, rows, read_until, hard_until);
         let r_ms = t.elapsed().as_millis() as u64;
         ((r, r_ms), h.join().ok().flatten())
     });
@@ -698,55 +693,229 @@ fn process(ctx: &mut Ctx, eng: &mut Engine, req: &ReadRequest, bytes: &[u8]) -> 
     out
 }
 
+/// How the two lines of a band were found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lines {
+    /// Two text-line boxes.
+    Paired,
+    /// One box holding both lines, cut in half.
+    Halved,
+}
+
 /// Two MRZ lines found by the detector on the working copy.
 #[derive(Debug, Clone)]
 struct Band {
     l1: DetBox,
     l2: DetBox,
+    lines: Lines,
 }
 
-/// Locate the MRZ pair; when nothing pairs at the working size, retry the detector at a
-/// larger and a smaller input (Python `retry_work_widths` 1600/700: small passport in a
-/// large frame, or a very close shot). Boxes stay in working-copy coordinates.
-/// A pair only counts when the MRZ geometry (ink extents, px/mm) can be measured from
-/// it; otherwise the next detector size and then the morphological finder are tried
-/// (a wrong detector pair used to end the search with `mrz_not_found`).
-fn locate(
+impl Band {
+    /// Both lines moved by (dx, dy).
+    fn shifted(&self, dx: f32, dy: f32) -> Self {
+        let mv = |b: &DetBox| {
+            let mut d = b.clone();
+            d.cx += dx;
+            d.cy += dy;
+            for q in &mut d.quad {
+                q.0 += dx;
+                q.1 += dy;
+            }
+            d
+        };
+        Self {
+            l1: mv(&self.l1),
+            l2: mv(&self.l2),
+            lines: self.lines,
+        }
+    }
+
+    /// The same two lines in the working copy turned 180° (`w` x `h`): the lower line
+    /// becomes line 1, and each box keeps its angle with its corners in reading order.
+    fn turned(&self, w: f32, h: f32) -> Self {
+        let turn = |b: &DetBox| {
+            let p = |q: (f32, f32)| (w - q.0, h - q.1);
+            let mut d = b.clone();
+            d.cx = w - b.cx;
+            d.cy = h - b.cy;
+            d.quad = [p(b.quad[2]), p(b.quad[3]), p(b.quad[0]), p(b.quad[1])];
+            d
+        };
+        Self {
+            l1: turn(&self.l2),
+            l2: turn(&self.l1),
+            lines: self.lines,
+        }
+    }
+}
+
+/// Detector input size for the second look at a halved band.
+const TURNED_DET_SIDE: u32 = 1280;
+
+/// A band cut from one merged box is often off (half a line out, or the box was another
+/// text block). The detector sees the working copy turned 180° differently: two separate
+/// lines found there, mapped back, replace the halved band.
+fn unhalve(ctx: &Ctx, eng: &mut Engine, work: &RgbImage, native: &RgbImage, band: Band) -> Band {
+    if band.lines == Lines::Paired || ctx.late() {
+        return band;
+    }
+    let f = native.width() as f32 / work.width() as f32;
+    let (w, h) = (work.width() as f32, work.height() as f32);
+    let turned = image::imageops::rotate180(work);
+    let paired = pair(ctx, &turned, detect_at(eng, &turned, TURNED_DET_SIDE))
+        .filter(|b| b.lines == Lines::Paired)
+        .map(|b| b.turned(w, h))
+        .filter(|b| mrz_geometry(ctx, native, b, f).is_some());
+    match paired {
+        Some(b) => {
+            trace!("diag unhalved band");
+            b
+        }
+        None => band,
+    }
+}
+
+/// MRZ geometry of a band. Off by one line (one row blank: the pair was line 1 + the
+/// margin above, or line 2 + the margin below, typically from a merged detector box):
+/// the band moves one line pitch (towards the blank row first, then the other way) and
+/// the first band with ink in both rows is kept, before the orientation check and the
+/// page mapping use it.
+fn settle(ctx: &Ctx, native: &RgbImage, band: Band, f: f32) -> Option<(Band, MrzGeo)> {
+    let geo = mrz_geometry(ctx, native, &band, f)?;
+    let balanced = |g: &MrzGeo| g.ink.0.min(g.ink.1) * 6 >= g.ink.0.max(g.ink.1);
+    if balanced(&geo) {
+        return Some((band, geo));
+    }
+    let (dx, dy) = (band.l2.cx - band.l1.cx, band.l2.cy - band.l1.cy);
+    let first = if geo.ink.0 < geo.ink.1 { 1.0 } else { -1.0 };
+    for dir in [first, -first] {
+        let sb = band.shifted(dir * dx, dir * dy);
+        if let Some(g) = mrz_geometry(ctx, native, &sb, f).filter(balanced) {
+            trace!("diag shifted band {dir}");
+            return Some((sb, g));
+        }
+    }
+    Some((band, geo))
+}
+
+/// A quarter turn tried by the MRZ search (clockwise).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Quarter {
+    None,
+    Cw,
+    Ccw,
+}
+
+impl Quarter {
+    /// The working copy and the original turned (`None` is not turned).
+    fn turn(self, work: &RgbImage, native: &RgbImage) -> (RgbImage, RgbImage) {
+        match self {
+            Quarter::Cw => (
+                image::imageops::rotate90(work),
+                image::imageops::rotate90(native),
+            ),
+            Quarter::Ccw => (
+                image::imageops::rotate270(work),
+                image::imageops::rotate270(native),
+            ),
+            Quarter::None => (work.clone(), native.clone()),
+        }
+    }
+}
+
+/// One MRZ finder on the working copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Finder {
+    /// The text detector at this input size.
+    Det(u32),
+    /// The Python reference's morphological line finder (blackhat + Scharr-x) at this
+    /// working width.
+    Morph(u32),
+}
+
+/// Finder order at one rotation: the detector at the working size, then smaller (a very
+/// close shot), then the morphological finder at working widths 1000 / 1600 / 700
+/// (Python `retry_work_widths`: small passport in a large frame, or a very close shot).
+/// The detector at 1600 (the working copy upscaled) never found an MRZ the other finders
+/// missed, on the real captures as taken or turned, and cost ~175 ms each time.
+const FINDERS: [Finder; 5] = [
+    Finder::Det(1280),
+    Finder::Det(736),
+    Finder::Morph(1000),
+    Finder::Morph(1600),
+    Finder::Morph(700),
+];
+
+/// Max pixels the morphological finder works on: 1600 wide, a portrait frame is ~4.5 MP
+/// and one pass took 1.3 s, well past the locate budget.
+const MORPH_MAX_PIXELS: u64 = 2_000_000;
+
+/// The MRZ search steps: every finder at each rotation, one rotation after the other.
+fn search_steps() -> std::collections::VecDeque<(Quarter, Finder)> {
+    [Quarter::None, Quarter::Cw, Quarter::Ccw]
+        .into_iter()
+        .flat_map(|q| FINDERS.into_iter().map(move |f| (q, f)))
+        .collect()
+}
+
+/// Little level text at the first detector size: the frame is likely turned a quarter,
+/// so the first finder runs a quarter turn clockwise next, before the slower finders at
+/// the current rotation spend the budget. That one turn levels the text either way: a
+/// page turned a quarter the other way ends up upside down, which the MRZ rows settle.
+/// The other steps keep their order.
+fn quarter_turn_next(steps: &mut std::collections::VecDeque<(Quarter, Finder)>) {
+    let step = (Quarter::Cw, FINDERS[0]);
+    if let Some(i) = steps.iter().position(|s| *s == step) {
+        steps.remove(i);
+        steps.push_front(step);
+    }
+}
+
+/// More level text a quarter turn clockwise than as taken: the remaining finders run at
+/// the quarter turns before the ones as taken. The order within each rotation stays.
+fn turned_first(steps: &mut std::collections::VecDeque<(Quarter, Finder)>) {
+    let (turned, taken): (Vec<_>, Vec<_>) = steps.drain(..).partition(|s| s.0 != Quarter::None);
+    steps.extend(turned);
+    steps.extend(taken);
+}
+
+/// Level text lines (long side at least 3x the short side) found at the first detector
+/// size below which a frame with no MRZ counts as turned a quarter. The detector keeps
+/// only boxes within 45° of level, so a page turned a quarter leaves few.
+const LEVEL_LINES_MIN: usize = 6;
+
+/// One finder's MRZ pair (boxes in working-copy coordinates), and the number of level
+/// text lines it saw. A pair only counts when the MRZ geometry (ink extents, px/mm) can
+/// be measured from it; otherwise the next finder is tried (a wrong detector pair used
+/// to end the search with `mrz_not_found`).
+fn find(
     ctx: &Ctx,
     eng: &mut Engine,
     work: &RgbImage,
     native: &RgbImage,
-    until: Instant,
-) -> Option<Band> {
+    finder: Finder,
+) -> (Option<Band>, usize) {
     let f = native.width() as f32 / work.width() as f32;
-    let ok = |b: &Band| mrz_geometry(ctx, native, b, f).is_some();
-    for max_side in [1280u32, 1600, 736] {
-        if let Some(b) = locate_at(ctx, eng, work, max_side).filter(ok) {
-            trace!(
-                "diag locate det{max_side} l1 ({:.0},{:.0}) w {:.0} h {:.0} | l2 ({:.0},{:.0}) w {:.0} h {:.0} | work {}x{}",
-                b.l1.cx, b.l1.cy, b.l1.w, b.l1.h, b.l2.cx, b.l2.cy, b.l2.w, b.l2.h, work.width(), work.height()
-            );
-            return Some(b);
+    let boxes = match finder {
+        Finder::Det(max_side) => detect_at(eng, work, max_side),
+        Finder::Morph(ww) => {
+            let hh = u64::from(work.height()) * u64::from(ww) / u64::from(work.width().max(1));
+            if u64::from(ww) * hh > MORPH_MAX_PIXELS {
+                return (None, 0);
+            }
+            crate::morph::lines(work, ww)
         }
-        if ctx.late() || Instant::now() > until {
-            return None;
-        }
+    };
+    let level = boxes.iter().filter(|b| b.w >= 3.0 * b.h).count();
+    let band = pair(ctx, work, boxes).filter(|b| mrz_geometry(ctx, native, b, f).is_some());
+    #[cfg(feature = "debug-trace")]
+    if let Some(b) = &band {
+        trace!(
+            "diag locate {finder:?} l1 ({:.0},{:.0}) w {:.0} h {:.0} | l2 ({:.0},{:.0}) w {:.0} h {:.0} | work {}x{}",
+            b.l1.cx, b.l1.cy, b.l1.w, b.l1.h, b.l2.cx, b.l2.cy, b.l2.w, b.l2.h, work.width(), work.height()
+        );
     }
-    // Fallback: the Python reference's morphological line finder (blackhat + Scharr-x),
-    // at working widths 1000 / 1600 / 700.
-    for ww in [1000u32, 1600, 700] {
-        if let Some(b) = pair(ctx, work, crate::morph::lines(work, ww)).filter(ok) {
-            trace!(
-                "diag locate morph{ww} l1 ({:.0},{:.0}) w {:.0} h {:.0} | l2 ({:.0},{:.0}) w {:.0} h {:.0} | work {}x{}",
-                b.l1.cx, b.l1.cy, b.l1.w, b.l1.h, b.l2.cx, b.l2.cy, b.l2.w, b.l2.h, work.width(), work.height()
-            );
-            return Some(b);
-        }
-        if ctx.late() || Instant::now() > until {
-            break;
-        }
-    }
-    None
+    (band, level)
 }
 
 /// Join detector fragments on the same text line (an MRZ line split at a filler run,
@@ -801,18 +970,17 @@ fn merge_collinear(mut v: Vec<DetBox>) -> Vec<DetBox> {
     }
 }
 
-fn locate_at(ctx: &Ctx, eng: &mut Engine, work: &RgbImage, max_side: u32) -> Option<Band> {
-    let boxes = eng
-        .detect(
-            work,
-            DetParams {
-                min_side: 640,
-                max_side,
-                ..DetParams::default()
-            },
-        )
-        .ok()?;
-    pair(ctx, work, boxes)
+/// Text-line boxes from the detector at input size `max_side` (none when inference fails).
+fn detect_at(eng: &mut Engine, work: &RgbImage, max_side: u32) -> Vec<DetBox> {
+    eng.detect(
+        work,
+        DetParams {
+            min_side: 640,
+            max_side,
+            ..DetParams::default()
+        },
+    )
+    .unwrap_or_default()
 }
 
 /// Pair two MRZ lines among text-line boxes (working-copy coordinates).
@@ -851,6 +1019,7 @@ fn pair(ctx: &Ctx, work: &RgbImage, boxes: Vec<DetBox>) -> Option<Band> {
                     Band {
                         l1: (*a).clone(),
                         l2: (*b).clone(),
+                        lines: Lines::Paired,
                     },
                     score,
                 ));
@@ -878,6 +1047,7 @@ fn pair(ctx: &Ctx, work: &RgbImage, boxes: Vec<DetBox>) -> Option<Band> {
     Some(Band {
         l1: mk(-1.0),
         l2: mk(1.0),
+        lines: Lines::Halved,
     })
 }
 
@@ -1004,22 +1174,61 @@ fn mrz_geometry(ctx: &Ctx, native: &RgbImage, band: &Band, f: f32) -> Option<Mrz
     })
 }
 
-fn mrz_score(r: &ocr::Rec) -> f32 {
-    let n = r.text.chars().filter(|c| !c.is_whitespace()).count().max(1);
-    let ok = mrz::clean(&r.text).chars().count() as f32 / n as f32;
-    let digits = r.text.chars().filter(char::is_ascii_digit).count() as f32;
-    r.conf * ok + 0.01 * digits
+/// Which way up the MRZ crop reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Facing {
+    Upright,
+    UpsideDown,
 }
 
-fn upside_down(eng: &mut Engine, crop: &RgbImage) -> bool {
-    let h = crop.height();
-    let bottom = image::imageops::crop_imm(crop, 0, h / 2, crop.width(), h - h / 2).to_image();
-    let flipped = image::imageops::rotate180(crop);
-    let fb = image::imageops::crop_imm(&flipped, 0, h / 2, flipped.width(), h - h / 2).to_image();
-    match (eng.recognise(&bottom), eng.recognise(&fb)) {
-        (Ok(a), Ok(b)) => mrz_score(&b) > mrz_score(&a) + 0.1,
-        _ => false,
+/// Evidence that a row read is upright text: valid MRZ characters times the read
+/// confidence, plus the '<' fillers, minus '>' (a '<' upside down). Read upside down, the
+/// MRZ rows come out short, unsure and without a single '<'.
+fn upright_score(r: &ocr::Rec) -> f32 {
+    let c = mrz::clean(&r.text);
+    let n = c.chars().count() as f32;
+    let fillers = c.matches('<').count() as f32;
+    let turned = r.text.matches('>').count() as f32;
+    n * r.conf + fillers - turned
+}
+
+/// '<' fillers in the MRZ rows read as taken that settle them as upright. Upside down, a
+/// '<' reads as '>' or nothing: no '<' came out of any of the turned real captures.
+const UPRIGHT_FILLERS: usize = 3;
+
+/// The MRZ crop's rows (split at the row gap) read as taken and, unless the fillers
+/// already settle it, turned 180°: upside down when the turned reads score higher. Both
+/// rows count, so a band off by one line (one row of margin) still decides on the row
+/// that holds text. Also returns the reads as taken (line 1, line 2), which the MRZ read
+/// reuses when the crop is upright.
+fn facing(eng: &mut Engine, geo: &MrzGeo) -> (Facing, [ocr::Rec; 2]) {
+    let crop = &geo.crop;
+    let (w, h) = (crop.width(), crop.height());
+    let top = image::imageops::crop_imm(crop, 0, 0, w, geo.split).to_image();
+    let bottom = image::imageops::crop_imm(crop, 0, geo.split, w, h - geo.split).to_image();
+    let mut read = |img: &RgbImage| eng.recognise(img).unwrap_or_default();
+    let taken = [read(&top), read(&bottom)];
+    let fillers: usize = taken
+        .iter()
+        .map(|r| mrz::clean(&r.text).matches('<').count())
+        .sum();
+    if fillers >= UPRIGHT_FILLERS {
+        trace!("diag facing fillers {fillers}");
+        return (Facing::Upright, taken);
     }
+    let turned = [
+        read(&image::imageops::rotate180(&bottom)),
+        read(&image::imageops::rotate180(&top)),
+    ];
+    let score = |rows: &[ocr::Rec; 2]| rows.iter().map(upright_score).sum::<f32>();
+    let (s_taken, s_turned) = (score(&taken), score(&turned));
+    trace!("diag facing taken {s_taken:.1} turned {s_turned:.1}");
+    let f = if s_turned > s_taken {
+        Facing::UpsideDown
+    } else {
+        Facing::Upright
+    };
+    (f, taken)
 }
 
 fn fit44(t: &str, line2: bool) -> String {
@@ -1289,9 +1498,12 @@ fn read_assembled(eng: &mut Engine, img: &RgbImage, geo: &MrzGeo) -> Option<[Str
 /// Read-budget extension (ms) for one more variant when only line 1 is unreadable.
 const LINE1_RESCUE_MS: u64 = 900;
 
+/// `taken`: the row reads of the plain crop when already made (the orientation check),
+/// used for the first variant.
 fn read_mrz(
     eng: &mut Engine,
     geo: &MrzGeo,
+    mut taken: Option<[ocr::Rec; 2]>,
     until: Instant,
     hard_until: Instant,
 ) -> (Option<Mrz>, Vec<String>) {
@@ -1324,10 +1536,17 @@ fn read_mrz(
             "sharp" => unsharp(crop, 2.0),
             _ => crop.clone(),
         };
-        let r1 = image::imageops::crop_imm(&img, 0, 0, w, geo.split).to_image();
-        let r2 = image::imageops::crop_imm(&img, 0, geo.split, w, h - geo.split).to_image();
-        let (Ok(a), Ok(b)) = (eng.recognise(&r1), eng.recognise(&r2)) else {
-            continue;
+        let reads = if variant == "raw" { taken.take() } else { None };
+        let [a, b] = match reads {
+            Some(r) => r,
+            None => {
+                let r1 = image::imageops::crop_imm(&img, 0, 0, w, geo.split).to_image();
+                let r2 = image::imageops::crop_imm(&img, 0, geo.split, w, h - geo.split).to_image();
+                let (Ok(a), Ok(b)) = (eng.recognise(&r1), eng.recognise(&r2)) else {
+                    continue;
+                };
+                [a, b]
+            }
         };
         let whole = [
             fit44(&mrz::clean(&a.text), false),
@@ -1751,6 +1970,121 @@ mod tests {
             assert_eq!(t, format!("middle_uncertain_{why}"), "truncated: {why}");
         }
         assert!(is_token(&middle_uncertain_reason(&"x".repeat(100))));
+    }
+
+    fn line(cx: f32, cy: f32) -> DetBox {
+        crate::ocr::make_box(cx, cy, 400.0, 20.0, 2.0)
+    }
+
+    fn close(a: (f32, f32), b: (f32, f32)) -> bool {
+        (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3
+    }
+
+    #[test]
+    fn band_turned_keeps_reading_order_and_turns_back() {
+        let band = Band {
+            l1: line(300.0, 600.0),
+            l2: line(302.0, 630.0),
+            lines: Lines::Paired,
+        };
+        let t = band.turned(640.0, 720.0);
+        assert!(t.l1.cy < t.l2.cy, "line 1 stays the upper line");
+        assert!(close((t.l1.cx, t.l1.cy), (338.0, 90.0)));
+        assert!(close((t.l2.cx, t.l2.cy), (340.0, 120.0)));
+        let tl = t.l1.quad[0];
+        assert!(tl.0 < t.l1.cx && tl.1 < t.l1.cy, "top-left corner first");
+        assert_eq!(t.l1.angle, band.l2.angle);
+        assert_eq!(t.lines, Lines::Paired);
+        let back = t.turned(640.0, 720.0);
+        for (a, b) in [(&band.l1, &back.l1), (&band.l2, &back.l2)] {
+            assert!(close((a.cx, a.cy), (b.cx, b.cy)));
+            assert_eq!((a.w, a.h, a.angle), (b.w, b.h, b.angle));
+            assert!(a.quad.iter().zip(&b.quad).all(|(p, q)| close(*p, *q)));
+        }
+    }
+
+    #[test]
+    fn band_shifted_moves_both_lines_and_corners() {
+        let band = Band {
+            l1: line(300.0, 600.0),
+            l2: line(302.0, 630.0),
+            lines: Lines::Halved,
+        };
+        let s = band.shifted(2.0, -30.0);
+        assert!(close((s.l1.cx, s.l1.cy), (302.0, 570.0)));
+        assert!(close((s.l2.cx, s.l2.cy), (304.0, 600.0)));
+        assert!(close(
+            s.l1.quad[2],
+            (band.l1.quad[2].0 + 2.0, band.l1.quad[2].1 - 30.0)
+        ));
+        assert_eq!(s.lines, Lines::Halved);
+    }
+
+    #[test]
+    fn upright_score_prefers_fillers_to_turned_reads() {
+        let rec = |text: &str, conf: f32| ocr::Rec {
+            text: text.into(),
+            conf,
+            min_conf: conf,
+        };
+        let up = rec("P<PHLDELA<CRUZ<<JUAN<SANTOS<<<<<<<<<<<<<<<<<", 0.95);
+        let down = rec(">>>>>>>>SOTNAS>NAUJ>>ZURC>ALED>LHP>P", 0.6);
+        assert!(upright_score(&up) > upright_score(&down));
+        assert!(upright_score(&down) < upright_score(&rec("", 0.0)));
+        assert_eq!(upright_score(&rec("", 0.0)), 0.0);
+    }
+
+    #[test]
+    fn little_level_text_tries_a_quarter_turn_next() {
+        let mut steps = search_steps();
+        assert_eq!(steps.len(), 3 * FINDERS.len());
+        assert_eq!(steps.pop_front(), Some((Quarter::None, FINDERS[0])));
+        let rest: Vec<_> = steps.iter().copied().collect();
+        quarter_turn_next(&mut steps);
+        assert_eq!(steps[0], (Quarter::Cw, FINDERS[0]));
+        let others: Vec<_> = rest
+            .iter()
+            .filter(|s| **s != (Quarter::Cw, FINDERS[0]))
+            .copied()
+            .collect();
+        assert_eq!(steps.iter().skip(1).copied().collect::<Vec<_>>(), others);
+        // Already next: a second call changes nothing.
+        let before: Vec<_> = steps.iter().copied().collect();
+        quarter_turn_next(&mut steps);
+        assert_eq!(steps.iter().copied().collect::<Vec<_>>(), before);
+        // Already tried: nothing to move.
+        steps.pop_front();
+        let before: Vec<_> = steps.iter().copied().collect();
+        quarter_turn_next(&mut steps);
+        assert_eq!(steps.iter().copied().collect::<Vec<_>>(), before);
+    }
+
+    #[test]
+    fn more_level_text_turned_runs_the_turned_finders_first() {
+        let mut steps = search_steps();
+        steps.pop_front();
+        quarter_turn_next(&mut steps);
+        steps.pop_front();
+        turned_first(&mut steps);
+        let n = FINDERS.len();
+        assert_eq!(steps.len(), 3 * n - 2);
+        let turned: Vec<_> = steps.iter().take(2 * n - 1).collect();
+        assert!(turned.iter().all(|s| s.0 != Quarter::None));
+        assert!(steps.iter().skip(2 * n - 1).all(|s| s.0 == Quarter::None));
+        assert_eq!(steps[0], (Quarter::Cw, FINDERS[1]));
+        assert_eq!(steps[n - 1], (Quarter::Ccw, FINDERS[0]));
+        assert_eq!(steps[2 * n - 1], (Quarter::None, FINDERS[1]));
+    }
+
+    #[test]
+    fn quarter_turn_swaps_the_sides() {
+        let (work, native) = (RgbImage::new(40, 30), RgbImage::new(80, 60));
+        for q in [Quarter::Cw, Quarter::Ccw] {
+            let (w, n) = q.turn(&work, &native);
+            assert_eq!((w.dimensions(), n.dimensions()), ((30, 40), (60, 80)));
+        }
+        let (w, n) = Quarter::None.turn(&work, &native);
+        assert_eq!((w.dimensions(), n.dimensions()), ((40, 30), (80, 60)));
     }
 
     #[test]
