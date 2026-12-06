@@ -76,21 +76,23 @@ pub enum ElectionActivity {
 ///
 /// A CLOSED channel without a start or pause is the direct close Seal at
 /// close allows for a channel that never started (`expected_next_statuses`),
-/// which took no ballot. Anything the lifecycle writers can't produce fails
-/// closed as exercised: no status, a stop date on a NOT_STARTED channel, a
-/// CLOSED channel without a stop date, or a close without start when the
-/// event doesn't seal at close.
+/// which took no ballot. No status at all is what an imported election that
+/// never ran stores (the column is nullable): with no ballot either, nothing
+/// says it opened. Anything else the lifecycle writers can't produce fails
+/// closed as exercised: ballots without a status, a stop date on a
+/// NOT_STARTED channel, a CLOSED channel without a stop date, or a close
+/// without start when the event doesn't seal at close.
 pub fn election_activity(
     status: Option<&ElectionStatus>,
     has_ballots: bool,
     seal_at_close: bool,
 ) -> ElectionActivity {
-    let Some(status) = status else {
-        return ElectionActivity::Exercised;
-    };
     if has_ballots {
         return ElectionActivity::Exercised;
     }
+    let Some(status) = status else {
+        return ElectionActivity::Untouched;
+    };
     let untouched = CHANNELS.into_iter().all(|channel| {
         let dates = status.dates_by_channel(channel);
         let never_ran = dates.first_started_at.is_none()
@@ -1469,8 +1471,12 @@ pub(crate) mod tests {
         assert_eq!(election_activity(Some(&untouched), false, true), Untouched);
         // Cast or received ballots, whatever its status says.
         assert_eq!(election_activity(Some(&untouched), true, true), Exercised);
-        // No status can't prove it never opened.
-        assert_eq!(election_activity(None, false, true), Exercised);
+        // An imported election that never ran stores no status: with no
+        // ballot nothing says it opened, whatever the seal policy.
+        assert_eq!(election_activity(None, false, true), Untouched);
+        assert_eq!(election_activity(None, false, false), Untouched);
+        // Ballots without a status are not safely closed.
+        assert_eq!(election_activity(None, true, true), Exercised);
         for prefix in ["", "kiosk_", "early_", "telephone_"] {
             let dates = format!("{prefix}voting_period_dates");
             let state = format!("{prefix}voting_status");
@@ -1536,6 +1542,56 @@ pub(crate) mod tests {
         }));
         let report = check(value);
         assert!(report.passed, "{:#?}", report.checks);
+    }
+
+    #[test]
+    fn an_imported_sibling_without_status_or_ballots_does_not_block() {
+        // Paired with a closed and sealed election that took voting.
+        let activity = election_activity(None, false, true);
+        let value = with_sibling(json!({
+            "election_id": "imported", "status": null, "activity": activity
+        }));
+        let report = check(value);
+        assert!(report.passed, "{:#?}", report.checks);
+        // With ballots stored and no status it is not safely closed: the
+        // snapshot can't prove its close (`voting_closed` false).
+        let activity = election_activity(None, true, true);
+        assert_eq!(activity, ElectionActivity::Exercised);
+        let mut value = with_sibling(json!({
+            "election_id": "imported", "status": null,
+            "activity": activity, "voting_closed": false
+        }));
+        value["tested"]["expected_boxes"] =
+            json!([["election-tested", "area"], ["imported", "area"]]);
+        value["tested"]["all_channels_closed"] = json!(false);
+        let report = check(value);
+        assert!(!report.passed);
+        let found = findings(&report, CheckKind::TestedFinished);
+        assert!(
+            found
+                .iter()
+                .any(|finding| finding.code == FindingCode::ChannelsOpen
+                    && finding.election_id.as_deref() == Some("imported")),
+            "{found:#?}"
+        );
+        // Imported elections alone, none of which took voting, still fail.
+        let mut value = evidence();
+        value["tested"]["elections"] = json!([
+            {"election_id": "a", "status": null, "activity": election_activity(None, false, true)},
+            {"election_id": "b", "status": null, "activity": election_activity(None, false, false)}
+        ]);
+        value["tested"]["expected_boxes"] = json!([]);
+        value["tested"]["sealed_boxes"] = json!([]);
+        value["tested"]["all_channels_closed"] = json!(false);
+        let report = check(value);
+        assert!(!report.passed);
+        let found = findings(&report, CheckKind::TestedFinished);
+        assert!(
+            found
+                .iter()
+                .any(|finding| finding.code == FindingCode::NoElectionVoted),
+            "{found:#?}"
+        );
     }
 
     #[test]

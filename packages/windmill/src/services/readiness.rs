@@ -305,6 +305,46 @@ pub fn published_design_problems(
         .collect()
 }
 
+/// What one active publication publishes outside its own stored scope.
+/// Digests are matched against the whole signed configuration, so a signed
+/// design of another Post would pass that comparison: each active ballot must
+/// also be one of the approved (area, Post) ballots of the publication's own
+/// Posts (`expected`, all of them for an event-wide publication), and each of
+/// its Posts must have an approved design. Only the active ballots count: a
+/// Post republished separately may leave tombstoned rows behind in an older
+/// event-wide publication, which coverage across publications then checks.
+pub fn publication_scope_problems(
+    publication_id: &str,
+    expected: &[BallotDesign],
+    published: &[DesignDigest],
+    posts_without_design: &[String],
+) -> Vec<String> {
+    let scope: BTreeSet<(&str, &str)> = expected
+        .iter()
+        .map(|design| (design.area.as_str(), design.election.as_str()))
+        .collect();
+    let outside: BTreeSet<(&str, &str)> = published
+        .iter()
+        .map(|digest| (digest.area.as_str(), digest.election.as_str()))
+        .filter(|pair| !scope.contains(pair))
+        .collect();
+    posts_without_design
+        .iter()
+        .map(|post| {
+            format!(
+                "the signed configuration approves no ballot for the Post {post} \
+                 of publication {publication_id}"
+            )
+        })
+        .chain(outside.into_iter().map(|(area, election)| {
+            format!(
+                "the ballot of {area} in {election} is outside the Posts of publication \
+                 {publication_id}"
+            )
+        }))
+        .collect()
+}
+
 /// The (election, area) ballot boxes of the event holding a cast or a
 /// received ballot, whatever its status.
 async fn boxes_with_ballots(
@@ -349,6 +389,7 @@ async fn tested_publication_evidence(
     let mut digests = Vec::new();
     let mut mismatches = Vec::new();
     let mut unreadable_styles = 0;
+    let mut scope_problems = Vec::new();
     let mut all_styles_available = true;
     // Different elections may be published separately. Combine active styles
     // from every actual publication, excluding drafts and retired styles.
@@ -371,6 +412,12 @@ async fn tested_publication_evidence(
         all_styles_available &= rows.iter().all(|row| row.ballot_eml.is_some());
         match checked {
             Some(check) => {
+                scope_problems.extend(publication_scope_problems(
+                    &id,
+                    &check.expected,
+                    &check.digests,
+                    &check.posts_without_design,
+                ));
                 digests.extend(check.digests);
                 mismatches.extend(check.mismatches);
                 unreadable_styles += check.unreadable_styles;
@@ -389,12 +436,15 @@ async fn tested_publication_evidence(
     // match: there is nothing trustworthy to compare with.
     let manifest = configuration_packages::manifest_of_event(tx, tenant, event_id).await?;
     let design_problems = match &manifest {
-        Some((manifest, _)) => published_design_problems(
-            &manifest.content.ballot_designs,
-            &digests,
-            &mismatches,
-            unreadable_styles,
-        ),
+        Some((manifest, _)) => scope_problems
+            .into_iter()
+            .chain(published_design_problems(
+                &manifest.content.ballot_designs,
+                &digests,
+                &mismatches,
+                unreadable_styles,
+            ))
+            .collect(),
         None => vec!["the event has no signed configuration to check its ballots against".into()],
     };
     let publication = publication_ids.first().map(|id| PublicationEvidence {
@@ -901,6 +951,140 @@ mod tests {
             digest("Area B", "senate", "12"),
         ];
         assert_eq!(problems(&signed, &both), Vec::<String>::new());
+    }
+
+    /// The four signed designs of two Posts, president and senate.
+    fn two_posts() -> Vec<BallotDesign> {
+        vec![
+            approved("Area A", "president", "ab"),
+            approved("Area B", "president", "cd"),
+            approved("Area A", "senate", "ef"),
+            approved("Area B", "senate", "12"),
+        ]
+    }
+
+    /// A publication's scope: the signed designs of its Posts.
+    fn scoped(signed: &[BallotDesign], posts: &[&str]) -> Vec<BallotDesign> {
+        signed
+            .iter()
+            .filter(|design| posts.contains(&design.election.as_str()))
+            .cloned()
+            .collect()
+    }
+
+    /// Readiness' problems for active publications given as (id, scope,
+    /// active ballots).
+    fn active_problems(
+        signed: &[BallotDesign],
+        publications: &[(&str, Vec<BallotDesign>, Vec<DesignDigest>)],
+    ) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut union = Vec::new();
+        for (id, expected, active) in publications {
+            found.extend(publication_scope_problems(id, expected, active, &[]));
+            union.extend(active.iter().cloned());
+        }
+        found.extend(problems(signed, &union));
+        found
+    }
+
+    #[test]
+    fn a_valid_signed_design_published_outside_its_publication_scope_is_refused() {
+        let signed = two_posts();
+        // The senate publication carries the signed president ballots: each
+        // digest matches the manifest, and together they cover president.
+        let found = active_problems(
+            &signed,
+            &[(
+                "senate-publication",
+                scoped(&signed, &["senate"]),
+                vec![
+                    digest("Area A", "president", "ab"),
+                    digest("Area B", "president", "cd"),
+                ],
+            )],
+        );
+        assert!(
+            found.iter().any(|problem| problem.contains(
+                "Area A in president is outside the Posts of publication senate-publication"
+            )),
+            "{found:?}"
+        );
+        // A Post of the publication with no approved design.
+        let found = publication_scope_problems(
+            "mayor-publication",
+            &[],
+            &[digest("Area A", "president", "ab")],
+            &["mayor".to_string()],
+        );
+        assert!(
+            found
+                .iter()
+                .any(|problem| problem.contains("no ballot for the Post mayor")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_tombstoned_event_wide_publication_and_its_post_replacement_are_valid() {
+        let signed = two_posts();
+        // The event-wide publication keeps only senate active: president was
+        // republished on its own, tombstoning the older president rows.
+        let found = active_problems(
+            &signed,
+            &[
+                (
+                    "event-wide",
+                    signed.clone(),
+                    vec![
+                        digest("Area A", "senate", "ef"),
+                        digest("Area B", "senate", "12"),
+                    ],
+                ),
+                (
+                    "president-republish",
+                    scoped(&signed, &["president"]),
+                    vec![
+                        digest("Area A", "president", "ab"),
+                        digest("Area B", "president", "cd"),
+                    ],
+                ),
+            ],
+        );
+        assert_eq!(found, Vec::<String>::new());
+        // Coverage across publications still holds: a Post published with
+        // one of its areas missing is refused.
+        let found = active_problems(
+            &signed,
+            &[(
+                "president-republish",
+                scoped(&signed, &["president"]),
+                vec![digest("Area A", "president", "ab")],
+            )],
+        );
+        assert!(
+            found
+                .iter()
+                .any(|problem| problem.contains("Area B in president is not in this publication")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_post_published_alone_leaves_its_unused_sibling_unrequired() {
+        let signed = two_posts();
+        let found = active_problems(
+            &signed,
+            &[(
+                "president-only",
+                scoped(&signed, &["president"]),
+                vec![
+                    digest("Area A", "president", "ab"),
+                    digest("Area B", "president", "cd"),
+                ],
+            )],
+        );
+        assert_eq!(found, Vec::<String>::new());
     }
 
     #[test]
