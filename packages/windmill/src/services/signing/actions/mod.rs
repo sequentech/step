@@ -363,6 +363,7 @@ pub struct EffectRefused {
     /// A stable code, kept as the request's result.
     pub code: String,
     pub message: String,
+    pub reasons: Vec<String>,
 }
 
 impl fmt::Display for EffectRefused {
@@ -375,9 +376,18 @@ impl std::error::Error for EffectRefused {}
 
 /// A refusal before acting; see [`EffectRefused`].
 pub fn refuse(code: &str, message: impl Into<String>) -> anyhow::Error {
+    refuse_with_reasons(code, message, Vec::new())
+}
+
+pub fn refuse_with_reasons(
+    code: &str,
+    message: impl Into<String>,
+    _reasons: Vec<String>,
+) -> anyhow::Error {
     anyhow::Error::new(EffectRefused {
         code: code.to_owned(),
         message: message.into(),
+        reasons: Vec::new(),
     })
 }
 

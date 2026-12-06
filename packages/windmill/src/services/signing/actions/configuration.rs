@@ -702,16 +702,18 @@ pub async fn publish(
         &lifecycle,
     )
     .await
-    .map_err(
-        |error| match error.downcast_ref::<BallotPublicationValidationError>() {
-            Some(invalid) => refuse("publication-invalid", invalid.to_string()),
-            None => error,
-        },
-    )?;
+    .map_err(publication_refusal)?;
     Ok(json!({
         "ballot_publication_id": signed.ballot_publication_id,
         "digest": signed.digest,
     }))
+}
+
+pub(super) fn publication_refusal(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast_ref::<BallotPublicationValidationError>() {
+        Some(invalid) => refuse("publication-invalid", invalid.to_string()),
+        None => error,
+    }
 }
 
 #[cfg(test)]

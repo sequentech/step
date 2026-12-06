@@ -1353,6 +1353,10 @@ pub fn execution_failure(code: &str) -> Value {
     json!({ "error": { "code": code, "message": "The action could not run." } })
 }
 
+pub fn execution_refusal(code: &str, _reasons: &[String]) -> Value {
+    execution_failure(code)
+}
+
 /// Fails a completed request that didn't run and logs it, in the caller's
 /// transaction, which holds its locks.
 async fn fail_execution(

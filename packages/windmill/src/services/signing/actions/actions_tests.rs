@@ -4,12 +4,16 @@
 
 //! What the protected actions sign, without a database.
 
-use super::configuration::{ballots_change, canonical_text, CHANGED, FIRST_VERSION, NO_CHANGES};
+use super::configuration::{
+    ballots_change, canonical_text, publication_refusal, CHANGED, FIRST_VERSION, NO_CHANGES,
+};
 use super::initialize::is_initialization;
 use super::voter::{approval_log_details, choose_post, registry_line, VoterApprovalSubject};
 use super::voting::{action_of, plan, transitioned, VotingSubject};
 use super::{refuse, EffectProgress, EffectRefused, SignedActionTask};
 use crate::postgres::signing_actions::AreaElection;
+use crate::services::ballot_styles::ballot_publication::BallotPublicationValidationError;
+use crate::services::signing::requests::{execution_failure, execution_refusal};
 use crate::services::signing::{InvalidReason, SigningError};
 use sequent_core::ballot::{ElectionStatus, VotingStatus, VotingStatusChannel};
 use sequent_core::signing::SigningAction;
@@ -264,6 +268,40 @@ fn a_refusal_keeps_its_code_and_the_point_of_no_return_is_marked_once_passed() {
     assert!(!progress.reached_outside());
     progress.reach_outside();
     assert!(progress.reached_outside());
+}
+
+/// meta#15797: a Post's publication refused after both signatures said only
+/// "The action could not run.", and the reasons were in no log anyone found.
+#[test]
+fn a_refused_publication_keeps_each_validation_reason_in_its_result() {
+    let reasons = vec![
+        "the ballot of CANBERRA in center:01010008:context:CANBERRA PE:test is not the approved design: its digest is 1f, and the signed configuration says 2e".to_string(),
+        "the ballot of SYDNEY in center:01010008:context:CANBERRA PE:test is not in the signed configuration".to_string(),
+    ];
+    let error = publication_refusal(BallotPublicationValidationError::new(reasons.clone()).into());
+    let refused = error
+        .downcast_ref::<EffectRefused>()
+        .expect("a refused publication");
+    assert_eq!(refused.code, "publication-invalid");
+    assert_eq!(
+        execution_refusal(&refused.code, &refused.reasons),
+        json!({"error": {
+            "code": "publication-invalid",
+            "message": "The action could not run.",
+            "reasons": reasons,
+        }})
+    );
+
+    // Other failures read as before.
+    assert!(publication_refusal(anyhow::anyhow!("the database went away"))
+        .downcast_ref::<EffectRefused>()
+        .is_none());
+    let plain = refuse("state-changed", "The Post changed.");
+    let plain = plain.downcast_ref::<EffectRefused>().expect("a refusal");
+    assert_eq!(
+        execution_refusal(&plain.code, &plain.reasons),
+        execution_failure("state-changed")
+    );
 }
 
 #[test]
