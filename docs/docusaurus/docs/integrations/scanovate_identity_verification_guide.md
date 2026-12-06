@@ -169,6 +169,12 @@ Some design decisions to be aware of:
   never keeps a voter out. Keycloak logs what the page found (`no`, `found` or
   `continued`, anything else as `unknown`) as `desktop_site` on the
   `record: ocr camera` line and on a start over.
+- **Chrome with Request Desktop Site on iPads.** On an iPad, the face check
+  works in Chrome with *Request Desktop Site* on (in Chrome's ⋯ menu). When
+  the capture page finds Safari, in either of its modes, or Chrome without it,
+  it asks the voter, before any camera opens, to switch, with the same
+  **Check again** and **Continue anyway**. The Center Stage tip of the face
+  check says it too.
 - **Buttons stay in view.** The buttons that move the voter on (Register on
   the enrollment form, Start, Submit on the code page, Confirm and enroll, Try
   again) and the submit button of every FreeMarker form stay at the bottom of

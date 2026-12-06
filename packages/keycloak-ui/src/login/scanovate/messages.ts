@@ -41,6 +41,12 @@ export const scanovateEnglish = {
     scanovateDesktopSitePortrait: "Hold the tablet upright.",
     scanovateDesktopSiteCheck: "Check again",
     scanovateDesktopSiteContinue: "Continue anyway",
+    scanovateIPadChromeTitle: "Use Chrome with Request Desktop Site",
+    scanovateIPadChromeText:
+        "On iPad, the face check works in Chrome with Request Desktop Site on.",
+    scanovateIPadChromeOpen: "In Safari? Open your enrollment link in Chrome and start again.",
+    scanovateIPadChromeMenu: "In Chrome, tap ⋯ at the top right and choose Request Desktop Site.",
+    scanovateIPadChromeTip: "If the face check fails, use Chrome with Request Desktop Site on.",
     scanovateIPadOtherDevice: "Continue on another device",
     scanovateIPadLead: "Scan this code with your phone to start your enrollment there.",
     scanovateIPadQrLabel: "Code to start your enrollment on your phone",
@@ -174,6 +180,15 @@ export const scanovateSpanish: Record<keyof typeof scanovateEnglish, string> = {
     scanovateDesktopSitePortrait: "Sostenga la tableta en vertical.",
     scanovateDesktopSiteCheck: "Comprobar de nuevo",
     scanovateDesktopSiteContinue: "Continuar de todos modos",
+    scanovateIPadChromeTitle: "Use Chrome con «Solicitar sitio de escritorio»",
+    scanovateIPadChromeText:
+        "En iPad, la comprobación de su cara funciona en Chrome con «Solicitar sitio de escritorio» activado.",
+    scanovateIPadChromeOpen:
+        "¿Está en Safari? Abra su enlace de inscripción en Chrome y vuelva a empezar.",
+    scanovateIPadChromeMenu:
+        "En Chrome, toque ⋯ arriba a la derecha y elija «Solicitar sitio de escritorio».",
+    scanovateIPadChromeTip:
+        "Si la comprobación de su cara falla, use Chrome con «Solicitar sitio de escritorio» activado.",
     scanovateIPadOtherDevice: "Continuar en otro dispositivo",
     scanovateIPadLead: "Escanee este código con su teléfono para empezar allí su inscripción.",
     scanovateIPadQrLabel: "Código para empezar su inscripción en su teléfono",

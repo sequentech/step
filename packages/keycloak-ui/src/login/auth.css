@@ -1051,6 +1051,10 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
 .sequent-auth .scanovate-window-note p + p {
     margin-top: 4px;
 }
+/* The rest of a note lets taps through to the camera page; its buttons take them. */
+.sequent-auth .scanovate-window-note button {
+    pointer-events: auto;
+}
 /* How to turn off the desktop site, in the order the voter does it. */
 .sequent-auth .scanovate-desktop-site-steps {
     display: flex;

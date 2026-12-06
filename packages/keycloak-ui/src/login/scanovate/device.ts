@@ -63,6 +63,36 @@ export function desktopSiteFor(device?: DeviceSignals): DesktopSite {
 }
 
 /**
+ * Whether this is an iPad in a browser the face check works poorly in:
+ * Chrome without Request Desktop Site, which sends an iPad's user agent, or
+ * any other browser. Chrome with it on sends Desktop Safari's user agent with
+ * CriOS added (Chromium's docs/ios/user_agent.md).
+ */
+export function needsChromeDesktopSite(device: NavigatorLike = navigator): boolean {
+    try {
+        if (!isIPad(device)) return false
+        const agent = device.userAgent
+        return /\biPad\b/.test(agent) || !/\bCriOS\//.test(agent)
+    } catch {
+        return false
+    }
+}
+
+/** The iPad browser check, as the capture page went through it. */
+export enum IPadBrowser {
+    /** Nothing to ask: not an iPad, or Chrome with Request Desktop Site on. */
+    No = "no",
+    /** Safari, or Chrome without Request Desktop Site: the voter is asked to switch. */
+    Found = "found",
+    /** Found, and the voter chose to go on as it is. */
+    Continued = "continued",
+}
+
+export function iPadBrowserFor(device?: NavigatorLike): IPadBrowser {
+    return needsChromeDesktopSite(device) ? IPadBrowser.Found : IPadBrowser.No
+}
+
+/**
  * Where a voter starts the enrollment on another device: the voting portal's
  * enrollment link, the very link the invitation sends
  * (`<portal>/tenant/<tenant>/event/<event>/enroll`, `get_auth_url` in

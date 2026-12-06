@@ -59,6 +59,8 @@ import {
     DesktopSite,
     desktopSiteFor,
     enrollmentStartUrl,
+    IPadBrowser,
+    iPadBrowserFor,
     isIPad,
     showsCenterStageTip,
 } from "../scanovate/device"
@@ -66,6 +68,25 @@ import {IPadHint} from "../scanovate/IPadHint"
 import {EnrollmentStep, documentName, enrollmentFrame, textFor, type Text} from "../scanovate/text"
 import {CaptureProblem, CaptureStage, ScanovateMessageKind} from "../scanovate/types"
 import {stepBack} from "../stepBack"
+
+// A browser setting the face check needs changed, asked before any camera opens.
+type SettingCard = {title: MessageKey; text: MessageKey; steps: MessageKey[]}
+
+const DESKTOP_SITE_CARD: SettingCard = {
+    title: "scanovateDesktopSiteTitle",
+    text: "scanovateDesktopSiteText",
+    steps: [
+        "scanovateDesktopSiteMenu",
+        "scanovateDesktopSiteSettings",
+        "scanovateDesktopSitePortrait",
+    ],
+}
+
+const IPAD_CHROME_CARD: SettingCard = {
+    title: "scanovateIPadChromeTitle",
+    text: "scanovateIPadChromeText",
+    steps: ["scanovateIPadChromeOpen", "scanovateIPadChromeMenu"],
+}
 
 const PROBLEMS: Record<CaptureProblem, [MessageKey, MessageKey]> = {
     [CaptureProblem.Camera]: ["scanovateCameraProblemTitle", "scanovateCameraProblemText"],
@@ -146,6 +167,10 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
     // A tablet showing the desktop site can't start the face check: the voter
     // is asked to turn it off before any camera opens.
     const [desktopSite, setDesktopSite] = useState(() => desktopSiteFor())
+    // On an iPad, the face check works in Chrome with Request Desktop Site on:
+    // Safari, or Chrome without it, is asked to switch, also before any camera
+    // opens, since switching reloads the page.
+    const [iPadBrowser, setIPadBrowser] = useState(() => iPadBrowserFor())
 
     // Keycloak has the results from Scanovate already: the form only moves the flow on.
     useEffect(() => {
@@ -169,16 +194,11 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
         back: stepBack(kcContext, text("enrollmentBack")),
     }
 
-    if (desktopSite === DesktopSite.Found) {
-        const title = text("scanovateDesktopSiteTitle")
-        const body = text("scanovateDesktopSiteText")
+    const settingCard = (setting: SettingCard, onContinue: () => void) => {
+        const title = text(setting.title)
+        const body = text(setting.text)
         const check = text("scanovateDesktopSiteCheck")
         const anyway = text("scanovateDesktopSiteContinue")
-        const steps: MessageKey[] = [
-            "scanovateDesktopSiteMenu",
-            "scanovateDesktopSiteSettings",
-            "scanovateDesktopSitePortrait",
-        ]
         return (
             <Template
                 {...card}
@@ -192,7 +212,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                     {body.text}
                 </p>
                 <ol className="scanovate-desktop-site-steps">
-                    {steps.map((key) => {
+                    {setting.steps.map((key) => {
                         const step = text(key)
                         return (
                             <li key={key} lang={step.lang}>
@@ -225,7 +245,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                         type="button"
                         variant="text"
                         size="small"
-                        onClick={() => setDesktopSite(DesktopSite.Continued)}
+                        onClick={onContinue}
                         lang={anyway.lang}
                     >
                         {anyway.text}
@@ -233,6 +253,14 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                 </Box>
             </Template>
         )
+    }
+
+    if (desktopSite === DesktopSite.Found) {
+        return settingCard(DESKTOP_SITE_CARD, () => setDesktopSite(DesktopSite.Continued))
+    }
+
+    if (iPadBrowser === IPadBrowser.Found) {
+        return settingCard(IPAD_CHROME_CARD, () => setIPadBrowser(IPadBrowser.Continued))
     }
 
     if (state.stage === CaptureStage.Checking || confirming) {
@@ -454,10 +482,12 @@ function useCameraCount(watching: boolean, frame: RefObject<HTMLIFrameElement | 
 /** The non-blocking Center Stage tip shown under the face check on an iPad. */
 function CenterStageTip({text, onClose}: {text: Text; onClose: () => void}) {
     const tip = text("scanovateIPadTip")
+    const chrome = text("scanovateIPadChromeTip")
     const close = text("scanovateIPadTipClose")
     return (
         <div className="scanovate-window-note" role="note" data-testid="center-stage-tip">
             <p lang={tip.lang}>{tip.text}</p>
+            <p lang={chrome.lang}>{chrome.text}</p>
             <Button type="button" variant="text" size="small" onClick={onClose} lang={close.lang}>
                 {close.text}
             </Button>
