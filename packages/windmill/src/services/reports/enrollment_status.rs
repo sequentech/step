@@ -16,6 +16,9 @@
 //!   officer's.
 //! - A Post's applications are the ones its Approvals tab lists (its
 //!   permission label); all of its areas are listed, never split.
+//! - For every Post of the event, TEST elections are left out and the
+//!   elections of one permission label are one Post: each application is
+//!   listed once, in the Post its own permission label names.
 //! - Decided at: the time the Approvals tab shows for a decision, the
 //!   application's last change, else its creation. None while it awaits a
 //!   manual verification.
@@ -30,13 +33,18 @@ use super::report_variables::{
 };
 use super::template_renderer::*;
 use super::utils::defuse_formula;
-use crate::postgres::application::get_applications_by_election;
+use crate::postgres::application::{
+    get_applications_by_election, get_labelled_applications, LabelledApplication,
+};
 use crate::postgres::area::get_areas_by_election_id;
 use crate::postgres::election::{get_election_by_id, get_elections};
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::reports::{ReportFormat, ReportType};
 use crate::services::consolidation::eml_generator::ValidateAnnotations;
+use crate::services::election_event_status::is_test_copy;
+use crate::services::post_scope::post_key;
 use crate::services::reports::activity_log::csv_export_writer;
+use crate::types::miru_plugin::MiruSbeiUser;
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use chrono::{SecondsFormat, Utc};
@@ -46,7 +54,7 @@ use sequent_core::services::translations::{Alias, Name};
 use sequent_core::types::hasura::core::{Application, Election};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use tokio::sync::OnceCell;
 use tracing::instrument;
@@ -143,6 +151,91 @@ pub struct PostApplications {
     /// The SBEI members of each area, by area id.
     pub sbei_members: HashMap<String, Vec<InspectorData>>,
     pub applications: Vec<Application>,
+}
+
+/// An election of the event, as the list reads it.
+#[derive(Debug, Clone, Default)]
+pub struct PostElection {
+    pub election_id: String,
+    pub election_external_id: String,
+    pub post: String,
+    pub permission_label: Option<String>,
+    /// An ERT test twin (`election_event_status::is_test_copy`).
+    pub test_copy: bool,
+    pub areas: Vec<(String, String)>,
+    /// The SBEI members of each area, by area id.
+    pub sbei_members: HashMap<String, Vec<InspectorData>>,
+}
+
+impl PostElection {
+    /// The Post of a list that names this election: the applications its
+    /// Approvals tab lists, whatever their area, TEST election or not.
+    pub fn with_applications(self, applications: Vec<Application>) -> PostApplications {
+        PostApplications {
+            election_id: self.election_id,
+            election_external_id: self.election_external_id,
+            post: self.post,
+            areas: self.areas,
+            sbei_members: self.sbei_members,
+            applications,
+        }
+    }
+}
+
+/// The Posts of the list of every Post of the event, by Post name.
+///
+/// - TEST elections are left out.
+/// - The elections of one permission label (`post_scope::post_key`) are one
+///   Post, with the areas of them all, named by the first by external id.
+/// - Each application is listed once: in the Post its own permission label
+///   names, else in the Post of the unlabelled elections, whose Approvals
+///   tab lists every application; with neither, in no Post.
+pub fn event_posts(
+    elections: Vec<PostElection>,
+    applications: Vec<LabelledApplication>,
+) -> Vec<PostApplications> {
+    let mut elections: Vec<PostElection> = elections
+        .into_iter()
+        .filter(|election| !election.test_copy)
+        .collect();
+    elections.sort_by(|a, b| {
+        a.election_external_id
+            .cmp(&b.election_external_id)
+            .then_with(|| a.election_id.cmp(&b.election_id))
+    });
+    let mut posts: BTreeMap<Option<String>, PostApplications> = BTreeMap::new();
+    for election in elections {
+        let key = post_key(election.permission_label.as_deref()).map(str::to_string);
+        match posts.get_mut(&key) {
+            None => {
+                posts.insert(key, election.with_applications(vec![]));
+            }
+            Some(post) => {
+                for (id, name) in election.areas {
+                    if !post.areas.iter().any(|(known, _)| *known == id) {
+                        post.areas.push((id, name));
+                    }
+                }
+                for (id, members) in election.sbei_members {
+                    post.sbei_members.entry(id).or_insert(members);
+                }
+            }
+        }
+    }
+    for labelled in applications {
+        let key = post_key(labelled.permission_label.as_deref()).map(str::to_string);
+        let key = if posts.contains_key(&key) { key } else { None };
+        if let Some(post) = posts.get_mut(&key) {
+            post.applications.push(labelled.application);
+        }
+    }
+    let mut posts: Vec<PostApplications> = posts.into_values().collect();
+    posts.sort_by(|a, b| {
+        a.post
+            .cmp(&b.post)
+            .then_with(|| a.election_id.cmp(&b.election_id))
+    });
+    posts
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -408,25 +501,53 @@ impl EnrollmentStatusTemplate {
         }
     }
 
-    async fn posts(&self, hasura_transaction: &Transaction<'_>) -> Result<Vec<Election>> {
-        match &self.ids.election_id {
-            Some(election_id) => Ok(vec![get_election_by_id(
-                hasura_transaction,
-                &self.ids.tenant_id,
-                &self.ids.election_event_id,
-                election_id,
-            )
-            .await
-            .context("Error reading the report's election")?
-            .ok_or_else(|| anyhow!("The report's election {election_id} does not exist"))?]),
-            None => get_elections(
-                hasura_transaction,
-                &self.ids.tenant_id,
-                &self.ids.election_event_id,
-            )
-            .await
-            .context("Error reading the event's elections"),
+    /// What the list reads of an election: its Post, label and areas.
+    async fn post_election(
+        &self,
+        hasura_transaction: &Transaction<'_>,
+        election: &Election,
+        sbei_users: &[MiruSbeiUser],
+    ) -> Result<PostElection> {
+        let language = election.get_default_language();
+        let title = election
+            .get_alias(&language)
+            .unwrap_or_else(|| election.get_name(&language));
+        let post = post_name(&extract_election_data(election).await?.post, &title);
+        let areas = get_areas_by_election_id(
+            hasura_transaction,
+            &self.ids.tenant_id,
+            &self.ids.election_event_id,
+            &election.id,
+        )
+        .await
+        .context("Error reading the Post's areas")?;
+        let mut sbei_members = HashMap::new();
+        for area in &areas {
+            let annotations = area
+                .get_annotations_or_empty_values()
+                .with_context(|| format!("Error reading the annotations of area {}", area.id))?;
+            sbei_members.insert(
+                area.id.clone(),
+                area_sbei_members(&annotations.sbei_ids, sbei_users),
+            );
         }
+        Ok(PostElection {
+            election_id: election.id.clone(),
+            election_external_id: election.external_id.clone().unwrap_or_default(),
+            post,
+            permission_label: election.permission_label.clone(),
+            test_copy: is_test_copy(election),
+            areas: areas
+                .iter()
+                .map(|area| {
+                    (
+                        area.id.clone(),
+                        area.name.clone().unwrap_or_else(|| NONE.to_string()),
+                    )
+                })
+                .collect(),
+            sbei_members,
+        })
     }
 
     async fn list(&self, hasura_transaction: &Transaction<'_>) -> Result<&EnrollmentList> {
@@ -447,52 +568,46 @@ impl EnrollmentStatusTemplate {
             .await
             .context("Error reading the election event's SBEI members")?
             .sbei_users;
-        let mut posts = Vec::new();
-        for election in self.posts(hasura_transaction).await? {
-            let language = election.get_default_language();
-            let title = election
-                .get_alias(&language)
-                .unwrap_or_else(|| election.get_name(&language));
-            let post = post_name(&extract_election_data(&election).await?.post, &title);
-            let areas =
-                get_areas_by_election_id(hasura_transaction, tenant_id, event_id, &election.id)
-                    .await
-                    .context("Error reading the Post's areas")?;
-            let applications = get_applications_by_election(
-                hasura_transaction,
-                tenant_id,
-                event_id,
-                Some(&election.id),
-            )
-            .await
-            .context("Error reading the Post's applications")?;
-            let mut sbei_members = HashMap::new();
-            for area in &areas {
-                let annotations = area.get_annotations_or_empty_values().with_context(|| {
-                    format!("Error reading the annotations of area {}", area.id)
-                })?;
-                sbei_members.insert(
-                    area.id.clone(),
-                    area_sbei_members(&annotations.sbei_ids, &sbei_users),
-                );
+        let posts = match &self.ids.election_id {
+            Some(election_id) => {
+                let election =
+                    get_election_by_id(hasura_transaction, tenant_id, event_id, election_id)
+                        .await
+                        .context("Error reading the report's election")?
+                        .ok_or_else(|| {
+                            anyhow!("The report's election {election_id} does not exist")
+                        })?;
+                let applications = get_applications_by_election(
+                    hasura_transaction,
+                    tenant_id,
+                    event_id,
+                    Some(&election.id),
+                )
+                .await
+                .context("Error reading the Post's applications")?;
+                vec![self
+                    .post_election(hasura_transaction, &election, &sbei_users)
+                    .await?
+                    .with_applications(applications)]
             }
-            posts.push(PostApplications {
-                election_id: election.id.clone(),
-                election_external_id: election.external_id.clone().unwrap_or_default(),
-                post,
-                areas: areas
-                    .iter()
-                    .map(|area| {
-                        (
-                            area.id.clone(),
-                            area.name.clone().unwrap_or_else(|| NONE.to_string()),
-                        )
-                    })
-                    .collect(),
-                sbei_members,
-                applications,
-            });
-        }
+            None => {
+                let elections = get_elections(hasura_transaction, tenant_id, event_id)
+                    .await
+                    .context("Error reading the event's elections")?;
+                let mut post_elections = Vec::with_capacity(elections.len());
+                for election in &elections {
+                    post_elections.push(
+                        self.post_election(hasura_transaction, election, &sbei_users)
+                            .await?,
+                    );
+                }
+                let applications =
+                    get_labelled_applications(hasura_transaction, tenant_id, event_id)
+                        .await
+                        .context("Error reading the event's applications")?;
+                event_posts(post_elections, applications)
+            }
+        };
         Ok(EnrollmentList {
             election_event_name,
             areas: build(posts)?,
@@ -894,6 +1009,229 @@ mod tests {
                 data.disapproved
             ),
             (4, 2, 1, 1)
+        );
+    }
+
+    fn labelled(application: Application, label: Option<&str>) -> LabelledApplication {
+        LabelledApplication {
+            application,
+            permission_label: label.map(str::to_string),
+        }
+    }
+
+    fn election(
+        id: &str,
+        external_id: &str,
+        post: &str,
+        label: Option<&str>,
+        test_copy: bool,
+        areas: &[(&str, &str)],
+    ) -> PostElection {
+        PostElection {
+            election_id: id.into(),
+            election_external_id: external_id.into(),
+            post: post.into(),
+            permission_label: label.map(str::to_string),
+            test_copy,
+            areas: areas
+                .iter()
+                .map(|(id, name)| (id.to_string(), name.to_string()))
+                .collect(),
+            sbei_members: HashMap::new(),
+        }
+    }
+
+    /// Two Posts, each with its election and its TEST election on the same
+    /// label and area.
+    fn posts_with_test_elections() -> Vec<PostElection> {
+        let au = [("au", "Australia")];
+        let th = [("th", "Thailand")];
+        vec![
+            election("e2", "P2", "Canberra PE", Some("CANBERRA"), false, &au),
+            election("e2t", "P2:test", "Canberra PE", Some("CANBERRA"), true, &au),
+            election("e1t", "P1:test", "Bangkok PE", Some("BANGKOK"), true, &th),
+            election("e1", "P1", "Bangkok PE", Some("BANGKOK"), false, &th),
+        ]
+    }
+
+    #[test]
+    fn two_elections_of_one_label_count_its_application_once() {
+        let au = [("au", "Australia")];
+        let elections = vec![
+            election("e2", "P2", "Canberra PE", Some("CANBERRA"), false, &au),
+            election("e3", "P3", "Canberra PE", Some("CANBERRA"), false, &au),
+        ];
+        let applications = vec![labelled(
+            application("1", "au", "ACCEPTED", "AUTOMATIC", "Cruz", json!({})),
+            Some("CANBERRA"),
+        )];
+        let areas = build(event_posts(elections, applications)).unwrap();
+        let listed: Vec<(&str, &str, usize)> = areas
+            .iter()
+            .map(|area| {
+                (
+                    area.election_id.as_str(),
+                    area.area_id.as_str(),
+                    area.approved,
+                )
+            })
+            .collect();
+        assert_eq!(listed, vec![("e2", "au", 1)]);
+        let data = user_data("OV 2028".into(), true, areas, annotations());
+        assert_eq!((data.total, data.approved), (1, 1));
+    }
+
+    #[test]
+    fn the_test_elections_are_left_out_of_the_rows_and_the_totals() {
+        let applications = vec![
+            labelled(
+                application("1", "au", "ACCEPTED", "AUTOMATIC", "Cruz", json!({})),
+                Some("CANBERRA"),
+            ),
+            labelled(
+                application("2", "au", "ACCEPTED", "AUTOMATIC", "Diaz", json!({})),
+                Some("CANBERRA"),
+            ),
+            labelled(
+                application("3", "au", "PENDING", "MANUAL", "Abad", json!({})),
+                Some("CANBERRA"),
+            ),
+            labelled(
+                application(
+                    "4",
+                    "th",
+                    "REJECTED",
+                    "MANUAL",
+                    "Reyes",
+                    json!({"verified_by": "ofov-1", "verified_by_role": ["admin"]}),
+                ),
+                Some("BANGKOK"),
+            ),
+        ];
+        let areas = build(event_posts(posts_with_test_elections(), applications)).unwrap();
+        let listed: Vec<(&str, &str, &str, usize)> = areas
+            .iter()
+            .map(|area| {
+                (
+                    area.post.as_str(),
+                    area.election_id.as_str(),
+                    area.election_external_id.as_str(),
+                    area.rows.len(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            vec![
+                ("Bangkok PE", "e1", "P1", 1),
+                ("Canberra PE", "e2", "P2", 3)
+            ]
+        );
+        let data = user_data("OV 2028".into(), true, areas, annotations());
+        assert_eq!(
+            (
+                data.total,
+                data.approved,
+                data.manual_verification,
+                data.disapproved
+            ),
+            (4, 2, 1, 1)
+        );
+    }
+
+    #[test]
+    fn each_application_is_listed_once_in_the_post_its_own_label_names() {
+        let it = [("it", "Italy")];
+        let elections = vec![
+            election("rome", "R", "Rome PE", Some("ROME"), false, &it),
+            election("rome-t", "R:test", "Rome PE", Some("ROME-TEST"), true, &it),
+            election("general", "G", "General", None, false, &it),
+        ];
+        let pending = |id: &str| application(id, "it", "PENDING", "MANUAL", "Cruz", json!({}));
+        let applications = vec![
+            labelled(pending("1"), Some("ROME")),
+            // The legacy TEST label names the same Post.
+            labelled(pending("2"), Some("ROME-TEST")),
+            // A label of no Post: the unlabelled election's tab lists it.
+            labelled(pending("3"), Some("PARIS")),
+            labelled(pending("4"), None),
+        ];
+        let posts = event_posts(elections, applications);
+        let listed: Vec<(&str, Vec<&str>)> = posts
+            .iter()
+            .map(|post| {
+                (
+                    post.election_id.as_str(),
+                    post.applications
+                        .iter()
+                        .map(|application| application.id.as_str())
+                        .collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            vec![("general", vec!["3", "4"]), ("rome", vec!["1", "2"])]
+        );
+    }
+
+    #[test]
+    fn a_post_joins_its_elections_areas() {
+        let elections = vec![
+            election(
+                "e1",
+                "P1",
+                "Bangkok PE",
+                Some("BANGKOK"),
+                false,
+                &[("th", "Thailand")],
+            ),
+            election(
+                "e5",
+                "P5",
+                "Bangkok PE",
+                Some("BANGKOK"),
+                false,
+                &[("la", "Laos")],
+            ),
+        ];
+        let areas = build(event_posts(elections, vec![])).unwrap();
+        let listed: Vec<(&str, &str)> = areas
+            .iter()
+            .map(|area| (area.election_id.as_str(), area.area.as_str()))
+            .collect();
+        assert_eq!(listed, vec![("e1", "Laos"), ("e1", "Thailand")]);
+    }
+
+    #[test]
+    fn a_report_for_one_election_lists_it_as_before_test_election_or_not() {
+        let twin = election(
+            "e2t",
+            "P2:test",
+            "Canberra PE",
+            Some("CANBERRA"),
+            true,
+            &[("au", "Australia")],
+        );
+        let applications = vec![
+            application("1", "au", "ACCEPTED", "AUTOMATIC", "Cruz", json!({})),
+            application("2", "nz", "PENDING", "MANUAL", "Diaz", json!({})),
+        ];
+        let areas = build(vec![twin.with_applications(applications)]).unwrap();
+        let listed: Vec<(&str, &str, &str, usize)> = areas
+            .iter()
+            .map(|area| {
+                (
+                    area.election_external_id.as_str(),
+                    area.area_id.as_str(),
+                    area.area.as_str(),
+                    area.rows.len(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            vec![("P2:test", "nz", "-", 1), ("P2:test", "au", "Australia", 1)]
         );
     }
 
