@@ -650,7 +650,9 @@ describe("an event whose display name only looks like a companion", () => {
             refetch: jest.fn(),
         })
         render(
-            <ReadinessCheckButton event={{...event(official, "Official"), external_id: "ov-2028"}} />
+            <ReadinessCheckButton
+                event={{...event(official, "Official"), external_id: "ov-2028"}}
+            />
         )
         fireEvent.click(screen.getByRole("button", {name: "readiness.action"}))
         expect(screen.getByRole("button", {name: "readiness.run"})).toBeDisabled()
@@ -762,7 +764,9 @@ describe("a derived external id several events carry", () => {
             refetch: jest.fn(),
         })
         render(
-            <ReadinessCheckButton event={{...event(official, "Official"), external_id: "ov-2028"}} />
+            <ReadinessCheckButton
+                event={{...event(official, "Official"), external_id: "ov-2028"}}
+            />
         )
         fireEvent.click(screen.getByRole("button", {name: "readiness.action"}))
     })
