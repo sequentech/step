@@ -14,9 +14,13 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import lombok.extern.jbosslog.JBossLog;
 import sequent.keycloak.authenticator.diagnostics.ScanovateDiagnostics;
 
@@ -50,6 +54,13 @@ public class OnPremSessions {
   private static final String READING = "reading";
   private static final String DOCUMENT = "document";
   private static final String SIDE_PREFIX = "side.";
+  private static final String INJECTION = "injection";
+  private static final String INJECTION_SCORE = "injection-score";
+  private static final String INJECTION_POLICY = "injection-policy";
+  private static final String INJECTION_VERDICT = "injection_attack_check_passed";
+  private static final Pattern SCORE_FIELD = Pattern.compile("[A-Za-z0-9_]{1,64}");
+  private static final int MAX_SCORES = 8;
+  private static final int MAX_SCORE_DEPTH = 3;
   private static final String STATUS_PENDING = "pending";
   private static final Set<String> RUNNING = Set.of(STATUS_PENDING, "session_started");
   private static final SecureRandom RANDOM = new SecureRandom();
@@ -75,6 +86,11 @@ public class OnPremSessions {
    * @param document the photo of the document OCR read, as the camera took it, for Document
    *     Liveness; only when passed, and only for OCR
    * @param sides the status of each side of the document OCR processed, for diagnostics
+   * @param injection the verdict of Liveness Plus's injection attack check, for diagnostics: {@code
+   *     true}, {@code false}, {@code missing} (it didn't run) or {@code invalid}
+   * @param injectionScore the score of the injection attack check, for diagnostics, or {@code
+   *     missing}
+   * @param injectionPolicy whether the injection attack check had to pass
    */
   public record SessionResult(
       String status,
@@ -82,7 +98,16 @@ public class OnPremSessions {
       Optional<byte[]> face,
       Optional<JsonNode> reading,
       Optional<byte[]> document,
-      Map<String, String> sides) {}
+      Map<String, String> sides,
+      String injection,
+      String injectionScore,
+      InjectionCheckPolicy injectionPolicy) {
+
+    /** Whether the injection attack check passed. */
+    public boolean injectionPassed() {
+      return Boolean.toString(true).equals(injection);
+    }
+  }
 
   /** What a result callback says. */
   private record Reading(
@@ -102,15 +127,36 @@ public class OnPremSessions {
     this.sleeper = sleeper;
   }
 
-  /** Creates a token for the given case, whose callbacks must carry the given secret. */
+  /**
+   * Creates a token for the given case, whose callbacks must carry the given secret, with the
+   * injection attack check required.
+   */
   public String create(String caseId, String secret) {
+    return create(caseId, secret, InjectionCheckPolicy.REQUIRED);
+  }
+
+  /**
+   * Creates a token for the given case, whose callbacks must carry the given secret. The policy is
+   * kept with the token, as the result callbacks don't come through the voter's realm.
+   */
+  public String create(String caseId, String secret, InjectionCheckPolicy injectionPolicy) {
     byte[] bytes = new byte[32];
     RANDOM.nextBytes(bytes);
     String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     store.put(
         key(token),
         LIFESPAN_SECONDS,
-        Map.of(CASE_ID, caseId, SECRET, secret, SESSIONS, "0", STATUS, STATUS_PENDING));
+        Map.of(
+            CASE_ID,
+            caseId,
+            SECRET,
+            secret,
+            SESSIONS,
+            "0",
+            STATUS,
+            STATUS_PENDING,
+            INJECTION_POLICY,
+            injectionPolicy.name()));
     return token;
   }
 
@@ -167,12 +213,15 @@ public class OnPremSessions {
                     || key.equals(FACE)
                     || key.equals(READING)
                     || key.equals(DOCUMENT)
+                    || key.equals(INJECTION)
+                    || key.equals(INJECTION_SCORE)
                     || key.startsWith(SIDE_PREFIX));
     updated.put(STATUS, MESSAGE_START.equals(messageType) ? "session_started" : status.asText());
     if (MESSAGE_RESULT.equals(messageType)) {
+      InjectionCheckPolicy policy = InjectionCheckPolicy.parse(entry.get().get(INJECTION_POLICY));
       Optional<Reading> reading =
           switch (service) {
-            case LIVENESS -> readLiveness(status.asText(), body);
+            case LIVENESS -> readLiveness(status.asText(), body, policy);
             case OCR -> readOcr(status.asText(), body);
           };
       if (reading.isEmpty()) {
@@ -183,12 +232,29 @@ public class OnPremSessions {
       reading.get().reading().ifPresent(text -> updated.put(READING, text));
       reading.get().document().ifPresent(document -> updated.put(DOCUMENT, document));
       reading.get().sides().forEach((side, result) -> updated.put(SIDE_PREFIX + side, result));
+      String injection = "";
+      if (service == OnPremService.LIVENESS) {
+        JsonNode processing = body.at("/scan/processing_result");
+        Map<String, Double> scores = injectionScores(processing);
+        updated.put(
+            INJECTION, ScanovateDiagnostics.check(verdict(processing.get(INJECTION_VERDICT))));
+        updated.put(
+            INJECTION_SCORE,
+            scores.values().stream()
+                .findFirst()
+                .map(ScanovateDiagnostics::score)
+                .orElse(ScanovateDiagnostics.MISSING));
+        injection =
+            ", injection=%s, injection scores=%s, injection policy=%s"
+                .formatted(updated.get(INJECTION), format(scores), policy);
+      }
       log.infov(
-          "record: {0} session of case {1} ended with {2}, passed={3}",
+          "record: {0} session of case {1} ended with {2}, passed={3}{4}",
           service.path(),
           ScanovateDiagnostics.caseId(entry.get().get(CASE_ID)),
           ScanovateDiagnostics.status(status.asText()),
-          reading.get().passed());
+          reading.get().passed(),
+          injection);
       if (service == OnPremService.LIVENESS && !reading.get().passed()) {
         log.infov(
             "record: liveness session of case {0} failed: {1}",
@@ -218,7 +284,7 @@ public class OnPremSessions {
     if (!isTrue(processing, "presentation_attack_check_passed")) {
       failed.add("PAD");
     }
-    if (!isTrue(processing, "injection_attack_check_passed")) {
+    if (!isTrue(processing, INJECTION_VERDICT)) {
       failed.add("IAD");
     }
     if (text(processing, "image").or(() -> text(processing, "face_image")).isEmpty()) {
@@ -228,23 +294,82 @@ public class OnPremSessions {
   }
 
   /**
+   * The scores of the injection attack check in a Liveness Plus result, by field name: the numbers
+   * under a field whose name says injection, other than the verdict, for the log.
+   */
+  static Map<String, Double> injectionScores(JsonNode processing) {
+    Map<String, Double> scores = new TreeMap<>();
+    collectInjectionScores(processing, "", 0, scores);
+    return scores;
+  }
+
+  private static void collectInjectionScores(
+      JsonNode node, String path, int depth, Map<String, Double> scores) {
+    if (node == null || !node.isObject() || depth > MAX_SCORE_DEPTH) {
+      return;
+    }
+    node.fields()
+        .forEachRemaining(
+            field -> {
+              String name = path.isEmpty() ? field.getKey() : path + "." + field.getKey();
+              JsonNode value = field.getValue();
+              if (scores.size() >= MAX_SCORES
+                  || !SCORE_FIELD.matcher(field.getKey()).matches()
+                  || INJECTION_VERDICT.equals(name)) {
+                return;
+              }
+              if (value.isNumber() && name.toLowerCase(Locale.ROOT).contains(INJECTION)) {
+                scores.put(name, value.asDouble());
+              } else if (value.isObject()) {
+                collectInjectionScores(value, name, depth + 1, scores);
+              }
+            });
+  }
+
+  private static String format(Map<String, Double> scores) {
+    return scores.entrySet().stream()
+        .map(
+            score ->
+                score.getKey()
+                    + "="
+                    + (Double.isFinite(score.getValue())
+                        ? String.format(Locale.ROOT, "%.4f", score.getValue())
+                        : "invalid"))
+        .collect(Collectors.joining(",", "[", "]"));
+  }
+
+  /** A verdict of the result as a value of {@link ScanovateDiagnostics#check}. */
+  private static Object verdict(JsonNode value) {
+    if (value == null || value.isNull()) {
+      return null;
+    }
+    return value.isBoolean() ? value.asBoolean() : value;
+  }
+
+  /**
    * Reads the result of a Liveness Plus session. It passes if the session completed and passed the
    * liveness, presentation attack and injection attack checks, and has the picture of the voter.
+   * With the {@link InjectionCheckPolicy#ADVISORY} policy, an injection attack check that failed or
+   * didn't run doesn't fail it, nor does the overall liveness verdict that includes that check: the
+   * session must still complete, pass the presentation attack check and have the picture.
    *
    * @return empty if the picture is not valid base64
    */
-  private static Optional<Reading> readLiveness(String status, JsonNode body) {
+  private static Optional<Reading> readLiveness(
+      String status, JsonNode body, InjectionCheckPolicy policy) {
     JsonNode processing = body.at("/scan/processing_result");
     Optional<String> image = text(processing, "image").or(() -> text(processing, "face_image"));
     if (image.isPresent() && decode(image.get()).isEmpty()) {
       return Optional.empty();
     }
+    boolean injectionPassed = isTrue(processing, INJECTION_VERDICT);
     boolean passed =
         STATUS_COMPLETED.equals(status)
-            && isTrue(processing, "liveness_check_passed")
             && isTrue(processing, "presentation_attack_check_passed")
-            && isTrue(processing, "injection_attack_check_passed")
-            && image.isPresent();
+            && image.isPresent()
+            && (injectionPassed
+                ? isTrue(processing, "liveness_check_passed")
+                : policy == InjectionCheckPolicy.ADVISORY);
     return Optional.of(
         new Reading(
             passed,
@@ -362,7 +487,10 @@ public class OnPremSessions {
             passed ? face : Optional.empty(),
             passed ? reading : Optional.empty(),
             passed ? document : Optional.empty(),
-            Map.copyOf(sides)));
+            Map.copyOf(sides),
+            entry.getOrDefault(INJECTION, ScanovateDiagnostics.MISSING),
+            entry.getOrDefault(INJECTION_SCORE, ScanovateDiagnostics.MISSING),
+            InjectionCheckPolicy.parse(entry.get(INJECTION_POLICY))));
   }
 
   private static Optional<JsonNode> parse(String json) {

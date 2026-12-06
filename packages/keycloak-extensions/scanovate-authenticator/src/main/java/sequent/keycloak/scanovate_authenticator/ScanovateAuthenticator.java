@@ -466,7 +466,8 @@ public class ScanovateAuthenticator implements Authenticator {
     AuthenticationSessionModel authSession = context.getAuthenticationSession();
     OnPremSessions sessions = sessionsFactory.apply(service, context.getSession());
     sessions.discard(authSession.getAuthNote(tokenNote));
-    String token = sessions.create(caseId, settings.secret());
+    String token =
+        sessions.create(caseId, settings.secret(), InjectionCheckPolicy.of(context.getRealm()));
     authSession.setAuthNote(tokenNote, token);
     return Map.of(FTL_PAGE_URL, settings.pageUrl(service, caseId, token, parameters));
   }
@@ -532,6 +533,11 @@ public class ScanovateAuthenticator implements Authenticator {
     }
     diagnostic(context, "liveness_status", ScanovateDiagnostics.status(liveness.get().status()));
     diagnostic(context, "liveness_passed", Boolean.toString(liveness.get().passed()));
+    if (!liveness.get().injectionPassed()) {
+      diagnostic(context, "liveness_injection", liveness.get().injection());
+      diagnostic(context, "liveness_injection_score", liveness.get().injectionScore());
+      diagnostic(context, "injection_policy", liveness.get().injectionPolicy().value());
+    }
     if (!liveness.get().passed()) {
       log.warnv(
           "capture: liveness of {0} did not pass, status={1}",

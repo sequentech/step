@@ -14,6 +14,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_SELF;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -530,14 +531,16 @@ class ScanovateAuthenticatorTest {
   }
 
   private void livenessResult(String token, boolean passed) {
+    livenessResult(token, json(OnPremSessionsTest.result("completed", passed, JPEG)));
+  }
+
+  /** Liveness Plus posts the given result for the pending capture. */
+  private void livenessResult(String token, JsonNode result) {
+    ObjectNode body = result.deepCopy();
+    body.putObject("onprem_params").put("case_id", caseId());
     assertEquals(
         OnPremSessions.RecordOutcome.RECORDED,
-        livenessSessions.record(
-            token,
-            "callback-secret",
-            json(
-                OnPremSessionsTest.result("completed", passed, JPEG)
-                    .replace("\"proc-1\"", "\"" + caseId() + "\""))));
+        livenessSessions.record(token, "callback-secret", body));
   }
 
   /** OCR posts what it read from the document, {@link #ocrResponse}, for the pending capture. */
@@ -1435,6 +1438,59 @@ class ScanovateAuthenticatorTest {
     verifyFailedAttempt(ScanovateError.LIVENESS_FAILED.messageKey());
     assertEquals("false", lastFailure().get("scanovate_liveness_passed"));
     assertEquals("liveness", lastFailure().get("scanovate_stage"));
+    verify(faceMatch, never()).compare(any(), any(), anyBoolean());
+  }
+
+  @Test
+  void theInjectionCheckIsRequiredUnlessTheRealmSaysOtherwise() throws IOException {
+    String token = startCapture();
+    ocrResult();
+    livenessResult(token, OnPremSessionsTest.attackChecks(true, "false", 0.0));
+    submitCapture();
+
+    authenticator.action(context);
+
+    verifyFailedAttempt(ScanovateError.LIVENESS_FAILED.messageKey());
+    assertEquals("false", lastFailure().get("scanovate_liveness_injection"));
+    assertEquals("0.0000", lastFailure().get("scanovate_liveness_injection_score"));
+    assertEquals("required", lastFailure().get("scanovate_injection_policy"));
+    verify(faceMatch, never()).compare(any(), any(), anyBoolean());
+  }
+
+  @Test
+  void anAdvisoryInjectionCheckLetsTheFaceCheckGoOnWithoutIt() throws IOException {
+    when(context.getRealm().getAttribute(InjectionCheckPolicy.REALM_ATTRIBUTE))
+        .thenReturn("ADVISORY");
+    config.put(ScanovateAuthenticatorFactory.ATTRIBUTES_TO_STORE, "{}");
+    String token = startCapture();
+    ocrResult();
+    livenessResult(token, OnPremSessionsTest.attackChecks(true, "false", 0.0));
+    holdingPhoto();
+    submitCapture();
+
+    authenticator.action(context);
+
+    assertTrue(failures.isEmpty());
+    verify(faceMatch, atLeastOnce()).compare(any(), any(), anyBoolean());
+    Map<String, String> details = eventData.getDetails();
+    assertEquals("true", details.get("scanovate_liveness_passed"));
+    assertEquals("false", details.get("scanovate_liveness_injection"));
+    assertEquals("advisory", details.get("scanovate_injection_policy"));
+  }
+
+  @Test
+  void anAdvisoryInjectionCheckStillNeedsThePresentationAttackCheck() throws IOException {
+    when(context.getRealm().getAttribute(InjectionCheckPolicy.REALM_ATTRIBUTE))
+        .thenReturn("ADVISORY");
+    String token = startCapture();
+    ocrResult();
+    livenessResult(token, OnPremSessionsTest.attackChecks(false, "false", 0.0));
+    submitCapture();
+
+    authenticator.action(context);
+
+    verifyFailedAttempt(ScanovateError.LIVENESS_FAILED.messageKey());
+    assertEquals("advisory", lastFailure().get("scanovate_injection_policy"));
     verify(faceMatch, never()).compare(any(), any(), anyBoolean());
   }
 

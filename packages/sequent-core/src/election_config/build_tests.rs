@@ -3219,6 +3219,37 @@ fn an_explicit_realm_parameter_wins_over_anything_derived() {
 }
 
 #[test]
+fn a_realm_attribute_parameter_joins_the_attributes_the_realm_already_has() {
+    let workbook = with_sheet(
+        "Parameters",
+        vec![
+            vec![text("type"), text("key"), text("value")],
+            vec![
+                text("event"),
+                text("keycloak_event_realm.attributes.scanovate-injection-check-policy"),
+                text("ADVISORY"),
+            ],
+        ],
+    );
+    let bundle = built(&workbook);
+    assert_eq!(
+        bundle.realm_patch.patch["attributes"]
+            ["scanovate-injection-check-policy"],
+        json!("ADVISORY")
+    );
+
+    let mut realm = base_realm();
+    realm["attributes"] = json!({"frontendUrl": "https://vote.example.org"});
+    let bundle = over(&workbook, realm).expect("builds");
+    let attributes = &bundle.export["keycloak_event_realm"]["attributes"];
+    assert_eq!(
+        attributes["scanovate-injection-check-policy"],
+        json!("ADVISORY")
+    );
+    assert_eq!(attributes["frontendUrl"], json!("https://vote.example.org"));
+}
+
+#[test]
 fn admin_realm_parameters_travel_separately_because_they_are_tenant_scoped() {
     let bundle = built(&with_sheet(
         "Parameters",
