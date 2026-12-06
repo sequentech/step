@@ -202,6 +202,8 @@ pub async fn get_tally_boards_by_session(
 /// `presentation`, which hold their names, and its area's name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TallyBoardWithDkg {
+    /// The tally board row, whose id its `Ballots` message declares.
+    pub tally_board_id: Uuid,
     pub dkg_board: String,
     pub tally_board: String,
     pub batch: i32,
@@ -227,6 +229,7 @@ pub async fn get_tally_boards_with_dkg(
         .query(
             r#"
                 SELECT
+                    tally.id AS tally_board_id,
                     dkg.name AS dkg_board,
                     tally.name AS tally_board,
                     tally.batch,
@@ -285,6 +288,7 @@ pub async fn get_tally_boards_with_dkg(
     Ok(rows
         .iter()
         .map(|row| TallyBoardWithDkg {
+            tally_board_id: row.get("tally_board_id"),
             dkg_board: row.get("dkg_board"),
             tally_board: row.get("tally_board"),
             batch: row.get("batch"),

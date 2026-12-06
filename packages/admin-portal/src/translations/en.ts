@@ -4246,6 +4246,39 @@ const englishTranslation = {
                     incomplete: "Required publications are missing from the board.",
                 },
                 download: "Download evidence",
+                actions: "Verification actions",
+                inclusion: {
+                    title: "Check a ballot's inclusion",
+                    close: "Close",
+                    description:
+                        "Enter the Ballot ID printed on a voter's receipt, or the full ballot hash, to check whether its ballot is among the inputs this tally recorded counting. The answer never shows the voter or the ballot's choices. Locating a ballot in the Voting Portal shows only that it was cast, not that this tally counted it.",
+                    ballotId: "Ballot ID",
+                    check: "Check inclusion",
+                    checking: "Checking the tally's inputs…",
+                    included:
+                        "Included: every contest area of this tally that the ballot belongs to counts it, in the ballot box seal the tally recorded counting from, in the signed inputs of its tally boards, or both. A seal alone shows membership in the seal's frozen manifest, not that the ballot reached the trustees' boards.",
+                    absent: "Not included: no contest area of this tally that the ballot belongs to counts it, by the ballot box seal the tally recorded counting from, by the complete signed inputs of its tally boards, or both. A seal alone shows only that the seal's frozen manifest does not list the ballot as counted, not that the trustees' boards were searched or lack it.",
+                    malformed:
+                        "This is neither a Ballot ID nor a full ballot hash. A Ballot ID has eight characters in two groups of four, such as FTBE-MHRX; a full ballot hash has exactly 64 hexadecimal digits.",
+                    unavailable: {
+                        unresolved:
+                            "Inclusion cannot be checked: this reference names no single ballot of this tally's elections and areas, neither through one authentic signed receipt nor, for a full ballot hash while receipts are off, as one ballot cast directly under it.",
+                        not_cast:
+                            "Inclusion cannot be checked: the ballot with this Ballot ID was received but never cast.",
+                        not_electoral:
+                            "Inclusion cannot be checked: this tally is an initialization report, which counts no cast ballots.",
+                        sealed: "Inclusion cannot be checked: this ballot is sealed to the election event's HSM key, and this tally kept no ballot box seal to check it against.",
+                        inconsistent:
+                            "Inclusion cannot be checked: this tally's records of its inputs disagree with each other. Report it to the election's auditors.",
+                        partial:
+                            "Inclusion cannot be confirmed: only some of this ballot's contests are among this tally's inputs.",
+                        no_evidence:
+                            "Inclusion cannot be checked: this tally kept no record of its inputs to check against.",
+                        incomplete:
+                            "Inclusion cannot be checked: this tally's record of its inputs is incomplete, so absence cannot be concluded.",
+                        error: "Inclusion could not be checked. Try again later.",
+                    },
+                },
             },
             resultsPublication: {
                 sectionTitle: "Publish to results website",

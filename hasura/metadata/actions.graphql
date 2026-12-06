@@ -84,6 +84,19 @@ type TallyVerificationTranscript {
     tally_messages: [String!]!
 }
 
+type Query {
+    get_tally_ballot_inclusion(
+        election_event_id: String!
+        tally_session_id: String!
+        ballot_id: String!
+    ): TallyBallotInclusion!
+}
+
+type TallyBallotInclusion {
+    status: String!
+    reason: String
+}
+
 type TrusteeReportOutput {
     accepted: Boolean!
 }

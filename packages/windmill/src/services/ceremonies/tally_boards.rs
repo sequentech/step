@@ -475,7 +475,7 @@ pub struct ExtractedContestArea {
 }
 
 /// The ballot of one stored cast vote the contest area counts.
-fn area_ballot(
+pub(crate) fn area_ballot(
     content: &str,
     contest_encryption_policy: &ContestEncryptionPolicy,
     tally_session_contest: &TallySessionContest,
