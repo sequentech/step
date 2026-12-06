@@ -298,6 +298,16 @@ pub async fn update_board_on_status_change(
     Ok(())
 }
 
+/// How the event's status in a channel follows a change of one of its Posts
+/// to `post_status` there.
+pub fn event_status_following_post(
+    _event_status: &VotingStatus,
+    _post_status: &VotingStatus,
+    _any_post_open: bool,
+) -> Option<VotingStatus> {
+    None
+}
+
 /// Longest wait for queueing a checkpoint publication when voting opens or closes.
 const CHECKPOINT_QUEUE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -437,5 +447,88 @@ mod voting_checkpoint_tests {
         );
         assert_eq!(voting_checkpoint_reason(&VotingStatus::PAUSED), None);
         assert_eq!(voting_checkpoint_reason(&VotingStatus::NOT_STARTED), None);
+    }
+}
+
+#[cfg(test)]
+mod event_follows_posts_tests {
+    use super::*;
+
+    #[test]
+    fn the_event_opens_with_a_post_that_opens() {
+        for event in [VotingStatus::NOT_STARTED, VotingStatus::CLOSED] {
+            assert_eq!(
+                event_status_following_post(&event, &VotingStatus::OPEN, true),
+                Some(VotingStatus::OPEN),
+                "{event:?}"
+            );
+        }
+        assert_eq!(
+            event_status_following_post(&VotingStatus::OPEN, &VotingStatus::OPEN, true),
+            None
+        );
+    }
+
+    /// An event-wide pause holds every Post: one opening doesn't resume the rest.
+    #[test]
+    fn a_paused_event_stays_paused_while_a_post_opens() {
+        assert_eq!(
+            event_status_following_post(&VotingStatus::PAUSED, &VotingStatus::OPEN, true),
+            None
+        );
+    }
+
+    #[test]
+    fn the_event_closes_with_its_last_open_post() {
+        for event in [VotingStatus::OPEN, VotingStatus::PAUSED] {
+            assert_eq!(
+                event_status_following_post(&event, &VotingStatus::CLOSED, false),
+                Some(VotingStatus::CLOSED),
+                "{event:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_event_stays_open_while_another_post_is_open_or_paused() {
+        for event in [VotingStatus::OPEN, VotingStatus::PAUSED] {
+            assert_eq!(
+                event_status_following_post(&event, &VotingStatus::CLOSED, true),
+                None,
+                "{event:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_closing_post_leaves_an_event_that_never_opened_or_already_closed() {
+        for event in [VotingStatus::NOT_STARTED, VotingStatus::CLOSED] {
+            assert_eq!(
+                event_status_following_post(&event, &VotingStatus::CLOSED, false),
+                None,
+                "{event:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pausing_a_post_leaves_the_event_as_it_is() {
+        for event in [
+            VotingStatus::NOT_STARTED,
+            VotingStatus::OPEN,
+            VotingStatus::PAUSED,
+            VotingStatus::CLOSED,
+        ] {
+            for any_post_open in [false, true] {
+                assert_eq!(
+                    event_status_following_post(&event, &VotingStatus::PAUSED, any_post_open),
+                    None
+                );
+                assert_eq!(
+                    event_status_following_post(&event, &VotingStatus::NOT_STARTED, any_post_open),
+                    None
+                );
+            }
+        }
     }
 }
