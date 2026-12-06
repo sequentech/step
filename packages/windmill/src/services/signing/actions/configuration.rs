@@ -20,7 +20,7 @@
 //! The approval also signs the lifecycle policies, Open/Close voting rules,
 //! initialization report policies and target schedules with their fingerprints.
 
-use super::{event_ids, gate, refuse, subject_of, EffectProgress};
+use super::{event_ids, gate, refuse, refuse_with_reasons, subject_of, EffectProgress};
 use crate::adapters::publication_files::PgPublicationRows;
 use crate::ports::publication_files::PublicationRows;
 use crate::postgres::ballot_publication::get_ballot_publication_by_id;
@@ -709,9 +709,15 @@ pub async fn publish(
     }))
 }
 
+/// A publication its validation refused, as a refusal that shows people the
+/// validation's reasons; any other error as it is.
 pub(super) fn publication_refusal(error: anyhow::Error) -> anyhow::Error {
     match error.downcast_ref::<BallotPublicationValidationError>() {
-        Some(invalid) => refuse("publication-invalid", invalid.to_string()),
+        Some(invalid) => refuse_with_reasons(
+            "publication-invalid",
+            invalid.to_string(),
+            invalid.reasons.clone(),
+        ),
         None => error,
     }
 }

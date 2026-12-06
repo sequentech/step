@@ -293,9 +293,11 @@ fn a_refused_publication_keeps_each_validation_reason_in_its_result() {
     );
 
     // Other failures read as before.
-    assert!(publication_refusal(anyhow::anyhow!("the database went away"))
-        .downcast_ref::<EffectRefused>()
-        .is_none());
+    assert!(
+        publication_refusal(anyhow::anyhow!("the database went away"))
+            .downcast_ref::<EffectRefused>()
+            .is_none()
+    );
     let plain = refuse("state-changed", "The Post changed.");
     let plain = plain.downcast_ref::<EffectRefused>().expect("a refusal");
     assert_eq!(
