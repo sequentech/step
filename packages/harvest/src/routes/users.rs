@@ -3418,7 +3418,7 @@ mod voter_list_scope_tests {
     }
 
     #[test]
-    fn a_server_error_keeps_its_details_in_the_log() {
+    fn a_server_error_answers_without_its_details() {
         let error = users_response_error((
             Status::InternalServerError,
             "Error listing users: connection to 10.0.0.5 refused".into(),
