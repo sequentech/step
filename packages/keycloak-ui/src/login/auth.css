@@ -1047,6 +1047,51 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     margin-top: 4px;
 }
 /*
+ * On an iPad, the step before the face check: over the finished document
+ * page, which stays in its frame, in the window's own colours.
+ */
+.sequent-auth .scanovate-window-interstitial {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    box-sizing: border-box;
+    padding: calc(var(--auth-fullscreen-brand-top, 0px) + 24px) 24px
+        max(24px, env(safe-area-inset-bottom));
+    background: #173449;
+    color: #ffffff;
+    text-align: center;
+}
+.sequent-auth .scanovate-window-interstitial h2 {
+    margin: 0;
+    font-size: 1.5rem;
+    line-height: 1.25;
+}
+.sequent-auth .scanovate-window-interstitial p {
+    max-width: 480px;
+    margin: 0;
+    font-size: 1rem;
+    line-height: 1.5;
+}
+.sequent-auth .scanovate-window-interstitial .auth-submit {
+    width: auto;
+    min-width: 200px;
+}
+/* How to turn off the desktop site, in the order the voter does it. */
+.sequent-auth .scanovate-desktop-site-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding-inline-start: 1.25rem;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+}
+/*
  * The other camera, in the same corner of every camera step that has a choice,
  * however the device is held. Under the mark of whose page it is, which is
  * drawn over the camera window, as far down as Template measured it reach

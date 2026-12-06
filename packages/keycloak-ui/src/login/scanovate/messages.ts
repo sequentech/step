@@ -31,7 +31,25 @@ export const scanovateEnglish = {
     scanovateFaceFrameTitle: "Face check",
     scanovateIPadTip:
         "If the camera keeps zooming or moving, turn off Center Stage in Control Center.",
-    scanovateIPadTipClose: "Close tip",
+    scanovateBeforeFaceTitle: "Before the face check",
+    scanovateBeforeFaceClose:
+        "Hold the iPad at eye level, close enough that your face fills the frame.",
+    scanovateContinue: "Continue",
+    scanovateFaceRetryTitle: "The face check didn’t work",
+    scanovateFaceRetryText:
+        "Turn off Center Stage in Control Center, find good light, and hold the iPad close enough that your face fills the frame. You can try once more.",
+    scanovateCameraDismissedTitle: "Allow the camera",
+    scanovateCameraDismissedText:
+        "The camera was not allowed for this site. In Settings > Safari > Camera, choose Ask or Allow, or tap aA in the address bar > Website Settings > Camera > Allow. Then start over.",
+    scanovateDesktopSiteTitle: "Turn off Desktop site",
+    scanovateDesktopSiteText:
+        "This tablet is opening the desktop version of websites, and the face check can’t start that way.",
+    scanovateDesktopSiteMenu: "In Chrome, tap ⋮ at the top right and untick Desktop site.",
+    scanovateDesktopSiteSettings:
+        "Or go to Chrome’s Settings > Site settings > Desktop site and turn it off.",
+    scanovateDesktopSitePortrait: "Hold the tablet upright.",
+    scanovateDesktopSiteCheck: "Check again",
+    scanovateDesktopSiteContinue: "Continue anyway",
     scanovateIPadOtherDevice: "Continue on another device",
     scanovateIPadLead: "Scan this code with your phone to start your enrollment there.",
     scanovateIPadQrLabel: "Code to start your enrollment on your phone",
@@ -153,7 +171,26 @@ export const scanovateSpanish: Record<keyof typeof scanovateEnglish, string> = {
     scanovateFaceFrameTitle: "Comprobación facial",
     scanovateIPadTip:
         "Si la cámara no deja de acercarse o moverse, desactive Encuadre centrado en el Centro de control.",
-    scanovateIPadTipClose: "Cerrar consejo",
+    scanovateBeforeFaceTitle: "Antes de comprobar su cara",
+    scanovateBeforeFaceClose:
+        "Sostenga el iPad a la altura de los ojos, lo bastante cerca para que su cara llene el recuadro.",
+    scanovateContinue: "Continuar",
+    scanovateFaceRetryTitle: "La comprobación de su cara no funcionó",
+    scanovateFaceRetryText:
+        "Desactive Encuadre centrado en el Centro de control, busque buena luz y sostenga el iPad lo bastante cerca para que su cara llene el recuadro. Puede intentarlo una vez más.",
+    scanovateCameraDismissedTitle: "Permita la cámara",
+    scanovateCameraDismissedText:
+        "No se permitió la cámara para este sitio. En Ajustes > Safari > Cámara, elija Preguntar o Permitir, o toque aA en la barra de direcciones > Ajustes del sitio web > Cámara > Permitir. Después, vuelva a empezar.",
+    scanovateDesktopSiteTitle: "Desactive «Sitio de escritorio»",
+    scanovateDesktopSiteText:
+        "Esta tableta abre la versión de escritorio de los sitios web, y así no puede empezar la comprobación de su cara.",
+    scanovateDesktopSiteMenu:
+        "En Chrome, toque ⋮ arriba a la derecha y desmarque «Sitio de escritorio».",
+    scanovateDesktopSiteSettings:
+        "O vaya a Configuración de Chrome > Configuración de sitios > Sitio de escritorio y desactívelo.",
+    scanovateDesktopSitePortrait: "Sostenga la tableta en vertical.",
+    scanovateDesktopSiteCheck: "Comprobar de nuevo",
+    scanovateDesktopSiteContinue: "Continuar de todos modos",
     scanovateIPadOtherDevice: "Continuar en otro dispositivo",
     scanovateIPadLead: "Escanee este código con su teléfono para empezar allí su inscripción.",
     scanovateIPadQrLabel: "Código para empezar su inscripción en su teléfono",

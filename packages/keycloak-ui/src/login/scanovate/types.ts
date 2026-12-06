@@ -7,6 +7,8 @@
 export enum CaptureStage {
     // Scanovate's OCR page scans the document.
     Document = "DOCUMENT",
+    // On some devices, a step the voter reads before the face check opens.
+    BeforeFace = "BEFORE_FACE",
     // Scanovate's Liveness Plus page checks the voter's face.
     Face = "FACE",
     // The voter takes a photo of themselves holding their document.
@@ -18,6 +20,9 @@ export enum CaptureStage {
 // What the page tells the voter after a Scanovate page reports an error.
 export enum CaptureProblem {
     Camera = "CAMERA",
+    // The voter closed the browser's question about the camera: Safari keeps
+    // that answer for the page, and only a new page asks again.
+    CameraDismissed = "CAMERA_DISMISSED",
     Expired = "EXPIRED",
     // The one-time token is no longer valid: only new tokens from Keycloak help.
     InvalidToken = "INVALID_TOKEN",
@@ -25,6 +30,8 @@ export enum CaptureProblem {
     Closed = "CLOSED",
     // The holding photo couldn't be sent to Keycloak.
     Upload = "UPLOAD",
+    // Keycloak has a failed face check, and the page may offer it once more.
+    FaceNotConfirmed = "FACE_NOT_CONFIRMED",
     Generic = "GENERIC",
 }
 

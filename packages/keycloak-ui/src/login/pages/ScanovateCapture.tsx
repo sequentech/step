@@ -24,6 +24,7 @@ import {
     captureReducer,
     initialCaptureState,
     parseScanovateMessage,
+    shownProblem,
     type CaptureEvent,
 } from "../scanovate/capture"
 import {
@@ -32,6 +33,7 @@ import {
     frameDevices,
     mostCameras,
     otherFacing,
+    shownCamera,
     startingFacing,
     deviceStorage,
     storeFacing,
@@ -39,6 +41,7 @@ import {
     touchesFrameCamera,
     watchFrame,
     watchRearCamera,
+    type CameraSeen,
     type CameraUsed,
 } from "../scanovate/camera"
 import {
@@ -49,12 +52,27 @@ import {
     CAMERA_REQUESTED_PARAM,
     CAMERA_ZOOM_PARAM,
     CaptureAction,
+    DEVICE_DESKTOP_SITE_PARAM,
+    DEVICE_IPAD_PARAM,
+    DEVICE_ORIENTATION_PARAM,
+    DEVICE_TOUCH_PARAM,
+    DEVICE_UA_PARAM,
+    FACE_CAMERA_DETAIL_PARAM,
+    FACE_CAMERA_LABEL_PARAM,
 } from "../scanovate/form"
 import type {ScanovatePageProps} from "../scanovate/pageProps"
 import {HoldingCamera} from "../scanovate/HoldingCamera"
 import {keepLaidOut} from "../scanovate/layout"
 import {AttemptsLeft, CameraSwitch} from "../scanovate/parts"
-import {enrollmentStartUrl, isIPad, showsCenterStageTip} from "../scanovate/device"
+import {
+    DesktopSite,
+    desktopSiteFor,
+    enrollmentStartUrl,
+    faceCheckFor,
+    isIPad,
+    orientationOf,
+    userAgentClass,
+} from "../scanovate/device"
 import {IPadHint} from "../scanovate/IPadHint"
 import {EnrollmentStep, documentName, enrollmentFrame, textFor, type Text} from "../scanovate/text"
 import {CaptureProblem, CaptureStage, ScanovateMessageKind} from "../scanovate/types"
@@ -62,6 +80,11 @@ import {stepBack} from "../stepBack"
 
 const PROBLEMS: Record<CaptureProblem, [MessageKey, MessageKey]> = {
     [CaptureProblem.Camera]: ["scanovateCameraProblemTitle", "scanovateCameraProblemText"],
+    [CaptureProblem.CameraDismissed]: [
+        "scanovateCameraDismissedTitle",
+        "scanovateCameraDismissedText",
+    ],
+    [CaptureProblem.FaceNotConfirmed]: ["scanovateFaceRetryTitle", "scanovateFaceRetryText"],
     [CaptureProblem.Expired]: ["scanovateSessionExpiredTitle", "scanovateSessionExpiredText"],
     [CaptureProblem.InvalidToken]: ["scanovateStartAgainTitle", "scanovateStartAgainText"],
     [CaptureProblem.Closed]: ["scanovateClosedTitle", "scanovateClosedText"],
@@ -84,6 +107,9 @@ const FRAMES: Record<FrameStage, {title: MessageKey; lead: MessageKey; frame: Me
     },
 }
 
+// The face check is guided on the devices that need it (device.ts).
+const startingState = (holding: boolean) => initialCaptureState(holding, faceCheckFor())
+
 export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-capture.ftl">) {
     const {kcContext, i18n, Template, doUseDefaultCss, classes} = props
     const {scanovate, url} = kcContext
@@ -91,7 +117,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
     const [state, dispatch] = useReducer(
         captureReducer,
         scanovate.holding !== undefined,
-        initialCaptureState
+        startingState
     )
     const formRef = useRef<HTMLFormElement | null>(null)
     // After the face check, while the page asks Keycloak whether it passed.
@@ -120,7 +146,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                 dispatch(passed === false ? {type: "faceFailed"} : {type: "done"})
             })
         },
-        [stage, livenessResult]
+        [stage, livenessResult, dispatch]
     )
     // The camera of the document scan: as last chosen on this device, and
     // until then the one the realm starts with.
@@ -132,10 +158,21 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
     const frameRef = useRef<HTMLIFrameElement | null>(null)
     const cameras = useCameraCount(state.stage === CaptureStage.Document, frameRef)
     // iPads are supported. Their front camera may be reframed by Center Stage,
-    // which a page cannot turn off: the face check carries a tip, by the
-    // device alone, that the voter can close (sequentech/meta#15697).
+    // which a page cannot turn off: the face check is guided there, by the
+    // device alone (sequentech/meta#15697).
     const onIPad = useMemo(() => isIPad(), [])
-    const [tipDismissed, setTipDismissed] = useState(false)
+    // A tablet showing the desktop site can't start the face check: the voter
+    // is asked to turn it off before any camera opens.
+    const [desktopSite, setDesktopSite] = useState(() => desktopSiteFor())
+    const faceCamera = useShownCamera(state.stage === CaptureStage.Face, frameRef)
+    const userAgent = useMemo(() => userAgentClass(), [])
+    const device: DeviceReport = {
+        userAgent,
+        touchPoints: navigator.maxTouchPoints ?? 0,
+        onIPad,
+        desktopSite,
+        faceCamera,
+    }
 
     // Keycloak has the results from Scanovate already: the form only moves the flow on.
     useEffect(() => {
@@ -157,6 +194,72 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
         classes,
         ...enrollmentFrame(kcContext, i18n, EnrollmentStep.VerifyIdentity),
         back: stepBack(kcContext, text("enrollmentBack")),
+    }
+
+    if (desktopSite === DesktopSite.Found) {
+        const title = text("scanovateDesktopSiteTitle")
+        const body = text("scanovateDesktopSiteText")
+        const check = text("scanovateDesktopSiteCheck")
+        const anyway = text("scanovateDesktopSiteContinue")
+        const steps: MessageKey[] = [
+            "scanovateDesktopSiteMenu",
+            "scanovateDesktopSiteSettings",
+            "scanovateDesktopSitePortrait",
+        ]
+        return (
+            <Template
+                {...card}
+                displayMessage={false}
+                symbol={<CameraOffIcon />}
+                symbolTone={SymbolTone.Warning}
+                headerNode={title.text}
+                titleLang={title.lang}
+            >
+                <p className="auth-lead" lang={body.lang}>
+                    {body.text}
+                </p>
+                <ol className="scanovate-desktop-site-steps">
+                    {steps.map((key) => {
+                        const step = text(key)
+                        return (
+                            <li key={key} lang={step.lang}>
+                                {step.text}
+                            </li>
+                        )
+                    })}
+                </ol>
+                {/* A new page, with whatever the browser now sends: checked again. */}
+                <Box
+                    component="form"
+                    method="post"
+                    action={url.loginAction}
+                    className="auth-actions"
+                >
+                    <input type="hidden" name={ACTION_PARAM} value={CaptureAction.Retry} />
+                    <DeviceFields device={device} />
+                    <Button
+                        type="submit"
+                        variant="contained"
+                        fullWidth
+                        className="auth-submit"
+                        endIcon={<ArrowIcon />}
+                        lang={check.lang}
+                    >
+                        {check.text}
+                    </Button>
+                    {/* The check can be wrong: it never keeps a voter out. */}
+                    <Button
+                        type="button"
+                        variant="text"
+                        size="small"
+                        onClick={() => setDesktopSite(DesktopSite.Continued)}
+                        lang={anyway.lang}
+                    >
+                        {anyway.text}
+                    </Button>
+                </Box>
+            </Template>
+        )
     }
 
     if (state.stage === CaptureStage.Checking || confirming) {
@@ -198,6 +301,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                             name={CAMERA_DETAIL_PARAM}
                             value={camera?.detail ?? ""}
                         />
+                        <DeviceFields device={device} />
                     </form>
                 )}
             </Template>
@@ -205,7 +309,8 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
     }
 
     if (state.problem !== null) {
-        const [titleKey, bodyKey] = PROBLEMS[state.problem]
+        const problem = shownProblem(state.problem, state.faceCheck)
+        const [titleKey, bodyKey] = PROBLEMS[problem]
         const title = text(titleKey)
         const body = text(bodyKey)
         return (
@@ -226,7 +331,13 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                 <ProblemActions
                     text={text}
                     loginAction={url.loginAction}
-                    canTryAgain={state.problem !== CaptureProblem.InvalidToken}
+                    canTryAgain={
+                        problem !== CaptureProblem.InvalidToken &&
+                        problem !== CaptureProblem.CameraDismissed
+                    }
+                    // The face check once more, on the same tokens; starting
+                    // over would give new ones.
+                    canStartOver={problem !== CaptureProblem.FaceNotConfirmed}
                     onTryAgain={() => dispatch({type: "tryAgain"})}
                 />
             </Template>
@@ -259,15 +370,18 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
         )
     }
 
-    const frame = FRAMES[state.stage as FrameStage]
-    const service = state.stage === CaptureStage.Document ? scanovate.ocr : scanovate.liveness
+    // The step before the face check keeps the document page in the frame, as
+    // it was, until the voter goes on: Safari keeps the camera allowed there.
+    const shownStage = state.stage === CaptureStage.BeforeFace ? CaptureStage.Document : state.stage
+    const frame = FRAMES[shownStage as FrameStage]
+    const service = shownStage === CaptureStage.Document ? scanovate.ocr : scanovate.liveness
     const message = state.stage === CaptureStage.Document ? kcContext.message : undefined
     const attemptsUsed = scanovate.attemptsLeft < scanovate.maxAttempts
     const ownOrigin = (url: string) => canChooseCamera(url, window.location.href)
     // Only the document scan picks a side, and only a page of this origin can
     // be told which. The face check's camera is left entirely as Liveness Plus
     // opens it, unzoomed too: its injection attack detection looks for changes.
-    const cameraChoice = touchesFrameCamera(state.stage, service.url, window.location.href)
+    const cameraChoice = touchesFrameCamera(shownStage, service.url, window.location.href)
     // Pages of this origin follow each other in one frame: Safari remembers
     // that the voter allowed the camera for the frame that asked, and a new
     // frame for the face check has it ask the voter again.
@@ -281,7 +395,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
             // The document scan leaves room for the page's own controls around
             // Scanovate's page; the face check keeps the whole window (auth.css).
             className={
-                state.stage === CaptureStage.Document
+                shownStage === CaptureStage.Document
                     ? "scanovate-window-document"
                     : "scanovate-window-face"
             }
@@ -291,7 +405,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
             <ScanovateFrame
                 // A new mount opens a new Scanovate session with the same token.
                 // The other camera opens the page again, in the same frame.
-                key={oneFrame ? `${state.attempt}` : `${state.stage}-${state.attempt}`}
+                key={oneFrame ? `${state.attempt}` : `${shownStage}-${state.attempt}`}
                 frameRef={frameRef}
                 url={service.url}
                 title={text(frame.frame)}
@@ -302,7 +416,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                 // the device by itself. Only a page of this origin can be asked.
                 laidOutAgain={cameraChoice}
             />
-            {cameraChoice && cameras > 1 && (
+            {cameraChoice && cameras > 1 && state.stage === CaptureStage.Document && (
                 <CameraSwitch
                     label={switchLabel}
                     onClick={() => {
@@ -312,9 +426,8 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                     }}
                 />
             )}
-            {/* On an iPad, a tip under the face check; it can be closed. */}
-            {showsCenterStageTip(state.stage, onIPad, tipDismissed) && (
-                <CenterStageTip text={text} onClose={() => setTipDismissed(true)} />
+            {state.stage === CaptureStage.BeforeFace && (
+                <BeforeFace text={text} onContinue={() => dispatch({type: "continue"})} />
             )}
             {/* Under the document scan, clear of its text. The face check's page
                 takes the whole window, with nothing of ours over its text. */}
@@ -366,6 +479,99 @@ function useCameraCount(watching: boolean, frame: RefObject<HTMLIFrameElement | 
 }
 
 /**
+ * The camera the face check's page shows, while `watching`, read every second
+ * and kept once seen. Read only: Liveness Plus checks that nothing touches its
+ * camera. Nothing for a page of another origin.
+ */
+function useShownCamera(
+    watching: boolean,
+    frame: RefObject<HTMLIFrameElement | null>
+): CameraSeen | null {
+    const [seen, setSeen] = useState<CameraSeen | null>(null)
+    useEffect(() => {
+        if (!watching) return
+        const look = () => {
+            const camera = shownCamera(frame.current)
+            if (camera === null) return
+            setSeen((last) =>
+                last?.label === camera.label && last.detail === camera.detail ? last : camera
+            )
+        }
+        look()
+        const timer = window.setInterval(look, 1000)
+        return () => window.clearInterval(timer)
+    }, [watching, frame])
+    return seen
+}
+
+/** What Keycloak's log is told of the device: technical data, nothing of the voter. */
+type DeviceReport = {
+    userAgent: string
+    touchPoints: number
+    onIPad: boolean
+    desktopSite: DesktopSite
+    faceCamera: CameraSeen | null
+}
+
+function DeviceFields({device}: {device: DeviceReport}) {
+    return (
+        <>
+            <input type="hidden" name={DEVICE_UA_PARAM} value={device.userAgent} />
+            <input type="hidden" name={DEVICE_TOUCH_PARAM} value={String(device.touchPoints)} />
+            <input type="hidden" name={DEVICE_IPAD_PARAM} value={String(device.onIPad)} />
+            <input type="hidden" name={DEVICE_ORIENTATION_PARAM} value={orientationOf()} />
+            <input type="hidden" name={DEVICE_DESKTOP_SITE_PARAM} value={device.desktopSite} />
+            <input
+                type="hidden"
+                name={FACE_CAMERA_LABEL_PARAM}
+                value={device.faceCamera?.label ?? ""}
+            />
+            <input
+                type="hidden"
+                name={FACE_CAMERA_DETAIL_PARAM}
+                value={device.faceCamera?.detail ?? ""}
+            />
+        </>
+    )
+}
+
+/**
+ * On an iPad, before the face check opens the front camera: what keeps it
+ * from framing the face too small. The voter goes on when ready.
+ */
+function BeforeFace({text, onContinue}: {text: Text; onContinue: () => void}) {
+    const title = text("scanovateBeforeFaceTitle")
+    const tip = text("scanovateIPadTip")
+    const close = text("scanovateBeforeFaceClose")
+    const go = text("scanovateContinue")
+    return (
+        <div
+            className="scanovate-window-interstitial"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="scanovate-before-face-title"
+        >
+            <h2 id="scanovate-before-face-title" lang={title.lang}>
+                {title.text}
+            </h2>
+            <p lang={tip.lang}>{tip.text}</p>
+            <p lang={close.lang}>{close.text}</p>
+            <Button
+                type="button"
+                variant="contained"
+                className="auth-submit"
+                endIcon={<ArrowIcon />}
+                onClick={onContinue}
+                lang={go.lang}
+                autoFocus
+            >
+                {go.text}
+            </Button>
+        </div>
+    )
+}
+
+/**
  * The layout of every camera step: the camera covers the whole window.
  *
  * The face check needs it (ID R&D's face capture inside Scanovate's page takes
@@ -374,20 +580,6 @@ function useCameraCount(watching: boolean, frame: RefObject<HTMLIFrameElement | 
  * way out of a step is its close button, which leads to the card that offers
  * to try again, start over or go back.
  */
-/** The non-blocking Center Stage tip shown under the face check on an iPad. */
-function CenterStageTip({text, onClose}: {text: Text; onClose: () => void}) {
-    const tip = text("scanovateIPadTip")
-    const close = text("scanovateIPadTipClose")
-    return (
-        <div className="scanovate-window-note" role="note" data-testid="center-stage-tip">
-            <p lang={tip.lang}>{tip.text}</p>
-            <Button type="button" variant="text" size="small" onClick={onClose} lang={close.lang}>
-                {close.text}
-            </Button>
-        </div>
-    )
-}
-
 function CaptureWindow(
     props: Pick<
         ScanovatePageProps<"scanovate-capture.ftl">,
@@ -515,9 +707,10 @@ function ProblemActions(props: {
     text: Text
     loginAction: string
     canTryAgain: boolean
+    canStartOver?: boolean
     onTryAgain: () => void
 }) {
-    const {text, loginAction, canTryAgain, onTryAgain} = props
+    const {text, loginAction, canTryAgain, canStartOver = true, onTryAgain} = props
     const tryAgain = text("scanovateTryAgain")
     const startOver = text("scanovateStartOver")
     // Start over: new one-time tokens from Keycloak, without using up an attempt.
@@ -537,16 +730,18 @@ function ProblemActions(props: {
                     {tryAgain.text}
                 </Button>
             )}
-            <Button
-                type="submit"
-                variant={canTryAgain ? "outlined" : "contained"}
-                fullWidth
-                className={canTryAgain ? undefined : "auth-submit"}
-                endIcon={canTryAgain ? undefined : <ArrowIcon />}
-                lang={startOver.lang}
-            >
-                {startOver.text}
-            </Button>
+            {canStartOver && (
+                <Button
+                    type="submit"
+                    variant={canTryAgain ? "outlined" : "contained"}
+                    fullWidth
+                    className={canTryAgain ? undefined : "auth-submit"}
+                    endIcon={canTryAgain ? undefined : <ArrowIcon />}
+                    lang={startOver.lang}
+                >
+                    {startOver.text}
+                </Button>
+            )}
         </Box>
     )
 }

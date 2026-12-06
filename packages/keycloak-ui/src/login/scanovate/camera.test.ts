@@ -14,6 +14,7 @@ import {
     mirrorFrontCamera,
     mostCameras,
     otherFacing,
+    shownCamera,
     startingFacing,
     storeFacing,
     storedFacing,
@@ -666,5 +667,71 @@ describe("touchesFrameCamera", () => {
         expect(touchesFrameCamera(CaptureStage.Face, "/scanovate/liveness/", page)).toBe(false)
         expect(touchesFrameCamera(CaptureStage.Face, "https://liveness.example/", page)).toBe(false)
         expect(touchesFrameCamera(CaptureStage.Holding, "/scanovate/liveness/", page)).toBe(false)
+    })
+})
+
+describe("shownCamera", () => {
+    // A camera that fails the test if anything tries to change it.
+    function untouchable(label: string) {
+        const touched = vi.fn(() => {
+            throw new Error("the face check's camera was touched")
+        })
+        const track = {
+            kind: "video",
+            label,
+            readyState: "live",
+            getSettings: () => ({width: 1080, height: 1920, zoom: 1, facingMode: "user"}),
+            getCapabilities: () => ({zoom: {min: 1, max: 3}}),
+            applyConstraints: touched,
+            stop: touched,
+        }
+        return {track, touched}
+    }
+
+    function pageShowing(track: unknown, inShadow = false) {
+        const page = document.implementation.createHTMLDocument("face check")
+        const video = page.createElement("video")
+        Object.defineProperty(video, "srcObject", {
+            value: track === undefined ? null : {getVideoTracks: () => [track]},
+        })
+        if (inShadow) {
+            const host = page.createElement("div")
+            host.attachShadow({mode: "open"}).append(video)
+            page.body.append(host)
+        } else {
+            page.body.append(video)
+        }
+        return {contentDocument: page}
+    }
+
+    it("reads the name, size and zoom of the camera the page shows", () => {
+        const {track, touched} = untouchable("Front Ultra Wide Camera")
+        expect(shownCamera(pageShowing(track))).toEqual({
+            label: "Front Ultra Wide Camera",
+            detail: "1080x1920 zoom=1 zooms=1-3",
+        })
+        expect(touched).not.toHaveBeenCalled()
+    })
+
+    it("finds the video inside the page's components", () => {
+        const {track, touched} = untouchable("Front Camera")
+        expect(shownCamera(pageShowing(track, true))?.label).toBe("Front Camera")
+        expect(touched).not.toHaveBeenCalled()
+    })
+
+    it("caps the name", () => {
+        const {track} = untouchable("x".repeat(500))
+        expect(shownCamera(pageShowing(track))?.label).toHaveLength(100)
+    })
+
+    it("is null without a camera shown, or for a page out of reach", () => {
+        expect(shownCamera(pageShowing(undefined))).toBeNull()
+        expect(shownCamera(null)).toBeNull()
+        const crossOrigin = {
+            get contentDocument(): Document | null {
+                throw new DOMException("Blocked a frame", "SecurityError")
+            },
+        }
+        expect(shownCamera(crossOrigin)).toBeNull()
     })
 })

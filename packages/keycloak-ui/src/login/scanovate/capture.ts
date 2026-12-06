@@ -38,7 +38,7 @@ const PROBLEMS: Partial<Record<number, CaptureProblem>> = {
     [ScanovateErrorCode.CameraPermissionBlocked]: CaptureProblem.Camera,
     [ScanovateErrorCode.CameraNotFound]: CaptureProblem.Camera,
     [ScanovateErrorCode.CouldNotOpenCamera]: CaptureProblem.Camera,
-    [ScanovateErrorCode.CameraPermissionDismissed]: CaptureProblem.Camera,
+    [ScanovateErrorCode.CameraPermissionDismissed]: CaptureProblem.CameraDismissed,
     [ScanovateErrorCode.SessionExpired]: CaptureProblem.Expired,
     [ScanovateErrorCode.InvalidToken]: CaptureProblem.InvalidToken,
     [ScanovateErrorCode.UserPressedClose]: CaptureProblem.Closed,
@@ -48,6 +48,31 @@ export function problemFor(code: number | null): CaptureProblem {
     return (code === null ? undefined : PROBLEMS[code]) ?? CaptureProblem.Generic
 }
 
+/** What the page does around the face check, by device. */
+export enum FaceCheckPolicy {
+    // Straight to the face check; a failed one goes to Keycloak's verdict.
+    Direct = "DIRECT",
+    // A step with the device's advice before the face check, and the face
+    // check once more after a failed one (iPads: Center Stage).
+    Guided = "GUIDED",
+}
+
+/**
+ * How many more face checks a guided page offers after a failed one. The
+ * page opens the face check again with the same token, and Keycloak keeps
+ * only the last result of a token: a failure the page sends on to Keycloak is
+ * counted, one it retries is not. So once per capture page, and every new
+ * attempt comes with a new capture page.
+ */
+export const FACE_RETRIES = 1
+
+/** The problem as the voter sees it: the dismissed camera has its own card on an iPad only. */
+export function shownProblem(problem: CaptureProblem, faceCheck: FaceCheckPolicy): CaptureProblem {
+    return problem === CaptureProblem.CameraDismissed && faceCheck !== FaceCheckPolicy.Guided
+        ? CaptureProblem.Camera
+        : problem
+}
+
 export type CaptureState = {
     stage: CaptureStage
     problem: CaptureProblem | null
@@ -55,6 +80,9 @@ export type CaptureState = {
     attempt: number
     // Whether Keycloak asks for the photo of the voter holding their document.
     holding: boolean
+    faceCheck: FaceCheckPolicy
+    // The face checks the page opened again after a failed one.
+    faceRetries: number
 }
 
 export type CaptureEvent =
@@ -65,14 +93,30 @@ export type CaptureEvent =
     // Keycloak already has a failed face check: straight to its verdict, without
     // the photo holding the document, which could not change it.
     | {type: "faceFailed"}
+    // The voter read the step before the face check.
+    | {type: "continue"}
 
-export function initialCaptureState(holding = false): CaptureState {
-    return {stage: CaptureStage.Document, problem: null, attempt: 0, holding}
+export function initialCaptureState(
+    holding = false,
+    faceCheck: FaceCheckPolicy = FaceCheckPolicy.Direct
+): CaptureState {
+    return {
+        stage: CaptureStage.Document,
+        problem: null,
+        attempt: 0,
+        holding,
+        faceCheck,
+        faceRetries: 0,
+    }
 }
 
 function next(state: CaptureState): CaptureStage {
     switch (state.stage) {
         case CaptureStage.Document:
+            return state.faceCheck === FaceCheckPolicy.Guided
+                ? CaptureStage.BeforeFace
+                : CaptureStage.Face
+        case CaptureStage.BeforeFace:
             return CaptureStage.Face
         case CaptureStage.Face:
             return state.holding ? CaptureStage.Holding : CaptureStage.Checking
@@ -85,7 +129,14 @@ function next(state: CaptureState): CaptureStage {
 export function captureReducer(state: CaptureState, event: CaptureEvent): CaptureState {
     switch (event.type) {
         case "done":
-            if (state.problem !== null || state.stage === CaptureStage.Checking) return state
+            // Only the voter moves on from the step before the face check.
+            if (
+                state.problem !== null ||
+                state.stage === CaptureStage.Checking ||
+                state.stage === CaptureStage.BeforeFace
+            ) {
+                return state
+            }
             return {...state, stage: next(state)}
         case "error":
             if (state.problem !== null || state.stage === CaptureStage.Checking) return state
@@ -95,10 +146,24 @@ export function captureReducer(state: CaptureState, event: CaptureEvent): Captur
             return {...state, problem: event.problem}
         case "tryAgain":
             if (state.problem === null) return state
-            return {...state, problem: null, attempt: state.attempt + 1}
+            return {
+                ...state,
+                problem: null,
+                attempt: state.attempt + 1,
+                faceRetries:
+                    state.problem === CaptureProblem.FaceNotConfirmed
+                        ? state.faceRetries + 1
+                        : state.faceRetries,
+            }
         case "faceFailed":
             if (state.problem !== null || state.stage !== CaptureStage.Face) return state
+            if (state.faceCheck === FaceCheckPolicy.Guided && state.faceRetries < FACE_RETRIES) {
+                return {...state, problem: CaptureProblem.FaceNotConfirmed}
+            }
             return {...state, stage: CaptureStage.Checking}
+        case "continue":
+            if (state.problem !== null || state.stage !== CaptureStage.BeforeFace) return state
+            return {...state, stage: next(state)}
     }
 }
 
