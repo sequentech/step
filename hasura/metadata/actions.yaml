@@ -3429,6 +3429,30 @@ actions:
           - role: sign-key-ceremony
           - role: sign-tally-key
       comment: "The election event's time zone and, for a reader of the certificates, the signers' titles"
+    - name: signingWaitingRequests
+      definition:
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/signing-requests/waiting
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: sign-initialize-voting
+          - role: sign-open-voting
+          - role: sign-close-voting
+          - role: sign-generate-election-returns
+          - role: sign-generate-reports
+          - role: sign-generate-vvpat
+          - role: sign-transmit-results
+          - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
+          - role: sign-approve-configuration
+      comment: "The election event's waiting signing requests the caller may sign, and those they signed"
     - name: signingHeldReportRequests
       definition:
           type: query
@@ -3913,6 +3937,7 @@ custom_types:
         - name: SigningPutRuleOutput
         - name: SigningRuleCapacityOutput
         - name: SigningEventInfoOutput
+        - name: SigningWaitingRequestsOutput
         - name: SigningHeldReportRequestsOutput
         - name: SigningRequestSummary
         - name: SigningPdfPrepareOutput

@@ -375,6 +375,27 @@ export interface ISigningRequestDetail {
 }
 
 /** `POST /signing-requests/get` (`signingGetRequest`): everything the panel shows. */
+/** Whether someone may sign a request, or the first reason they may not. */
+export enum SignerEligibility {
+    Eligible = "eligible",
+    NoPermission = "no-permission",
+    OutsidePost = "outside-post",
+    Requester = "requester",
+    NotTheTrustee = "not-the-trustee",
+    NoTrusteeLink = "no-trustee-link",
+    KeyDisabled = "key-disabled",
+}
+
+export enum SigningCompletionState {
+    CanComplete = "can-complete",
+    CannotComplete = "cannot-complete",
+}
+
+/** Whether those who may still sign a waiting request can give it the signatures it needs. */
+export type ISigningCompletion =
+    | {state: SigningCompletionState.CanComplete}
+    | {state: SigningCompletionState.CannotComplete; needed: number; available: number}
+
 export interface ISigningRequestPanel {
     request: ISigningRequest
     /** The rule as it was when the request started. */
@@ -382,7 +403,12 @@ export interface ISigningRequestPanel {
     count: number
     /** Signatures needed (the request's, from its rule when it started). */
     required?: number
+    /** Who signed, and who may still sign: the server leaves out whoever may not. */
     signers: ISigningSigner[]
+    /** Whether the viewer may sign it, or why not. */
+    viewer_eligibility?: SignerEligibility
+    /** Whether those who may still sign can complete a waiting request. */
+    completion?: ISigningCompletion
     document_url: string | null
     document_name?: string | null
     document_pages?: number | null

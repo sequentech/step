@@ -6203,6 +6203,24 @@ const frenchTranslation: TranslationType = {
                 openDocument: "Ouvrir le document",
                 configurationVersion: "Version de configuration {{version}}",
                 configurationChanges: "Modifications de cette version",
+                ineligible: {
+                    "no-permission":
+                        "Vous pouvez voir cette demande, mais vous ne signez pas cette action.",
+                    "outside-post":
+                        "Vous pouvez voir cette demande, mais elle concerne un $t(signing.terms.post) pour lequel vous ne signez pas.",
+                    "requester":
+                        "Vous avez lancé cette demande, et sa règle ne permet pas à la personne qui l'a lancée de la signer.",
+                    "not-the-trustee":
+                        "Vous pouvez voir cette demande, mais seul son dépositaire la signe.",
+                    "no-trustee-link":
+                        "Vous pouvez voir cette demande, mais vous ne pouvez pas la signer : votre compte n'est lié à aucun dépositaire.",
+                    "key-disabled":
+                        "Vous pouvez voir cette demande, mais vous ne pouvez pas la signer : votre clé conservée sur le serveur est désactivée.",
+                },
+                cannotComplete_one:
+                    "Cette demande ne peut pas aboutir : il lui faut encore {{count}} signature, mais seules {{available}} autres personnes peuvent la signer.",
+                cannotComplete_other:
+                    "Cette demande ne peut pas aboutir : il lui faut encore {{count}} signatures, mais seules {{available}} autres personnes peuvent la signer.",
             },
             dialog: {
                 title: "Signature : {{object}}",

@@ -6179,6 +6179,24 @@ const dutchTranslation: TranslationType = {
                 openDocument: "Het document openen",
                 configurationVersion: "Configuratieversie {{version}}",
                 configurationChanges: "Wijzigingen in deze versie",
+                ineligible: {
+                    "no-permission":
+                        "U kunt dit verzoek bekijken, maar u ondertekent deze actie niet.",
+                    "outside-post":
+                        "U kunt dit verzoek bekijken, maar het is voor een $t(signing.terms.post) waarvoor u niet ondertekent.",
+                    "requester":
+                        "U bent dit verzoek gestart, en de regel ervan staat niet toe dat degene die het startte het ondertekent.",
+                    "not-the-trustee":
+                        "U kunt dit verzoek bekijken, maar alleen de trustee ervan ondertekent het.",
+                    "no-trustee-link":
+                        "U kunt dit verzoek bekijken, maar niet ondertekenen: uw account is niet aan een trustee gekoppeld.",
+                    "key-disabled":
+                        "U kunt dit verzoek bekijken, maar niet ondertekenen: uw sleutel op de server is uitgeschakeld.",
+                },
+                cannotComplete_one:
+                    "Dit verzoek kan niet worden voltooid: het heeft nog {{count}} handtekening nodig, maar slechts {{available}} andere personen kunnen het ondertekenen.",
+                cannotComplete_other:
+                    "Dit verzoek kan niet worden voltooid: het heeft nog {{count}} handtekeningen nodig, maar slechts {{available}} andere personen kunnen het ondertekenen.",
             },
             dialog: {
                 title: "Ondertekenen: {{object}}",

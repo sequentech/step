@@ -6130,6 +6130,23 @@ const galegoTranslation: TranslationType = {
                 openDocument: "Abrir o documento",
                 configurationVersion: "Versión de configuración {{version}}",
                 configurationChanges: "Cambios nesta versión",
+                ineligible: {
+                    "no-permission": "Podes ver esta solicitude, pero non asinas esta acción.",
+                    "outside-post":
+                        "Podes ver esta solicitude, pero é dun $t(signing.terms.post) para o que non asinas.",
+                    "requester":
+                        "Iniciaches esta solicitude e a súa regra non permite asinala a quen a iniciou.",
+                    "not-the-trustee":
+                        "Podes ver esta solicitude, pero só a asina o seu fideicomisario.",
+                    "no-trustee-link":
+                        "Podes ver esta solicitude, pero non podes asinala: a túa conta non está vinculada a ningún fideicomisario.",
+                    "key-disabled":
+                        "Podes ver esta solicitude, pero non podes asinala: a túa chave gardada no servidor está desactivada.",
+                },
+                cannotComplete_one:
+                    "Esta solicitude non se pode completar: aínda precisa {{count}} sinatura, pero só {{available}} persoas máis poden asinala.",
+                cannotComplete_other:
+                    "Esta solicitude non se pode completar: aínda precisa {{count}} sinaturas, pero só {{available}} persoas máis poden asinala.",
             },
             dialog: {
                 title: "Asinar {{object}}",

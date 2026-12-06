@@ -6137,6 +6137,24 @@ const basqueTranslation: TranslationType = {
                 openDocument: "Ireki dokumentua",
                 configurationVersion: "{{version}}. konfigurazio-bertsioa",
                 configurationChanges: "Bertsio honetako aldaketak",
+                ineligible: {
+                    "no-permission":
+                        "Eskaera hau ikus dezakezu, baina ez duzu ekintza hau sinatzen.",
+                    "outside-post":
+                        "Eskaera hau ikus dezakezu, baina sinatzen ez duzun $t(signing.terms.post) baterakoa da.",
+                    "requester":
+                        "Zuk hasi zenuen eskaera hau, eta bere arauak ez dio uzten hasi zuenari sinatzen.",
+                    "not-the-trustee":
+                        "Eskaera hau ikus dezakezu, baina bere fideikomisarioak bakarrik sinatzen du.",
+                    "no-trustee-link":
+                        "Eskaera hau ikus dezakezu, baina ezin duzu sinatu: zure kontua ez dago fideikomisario bati lotuta.",
+                    "key-disabled":
+                        "Eskaera hau ikus dezakezu, baina ezin duzu sinatu: zerbitzarian gordetako zure gakoa desgaituta dago.",
+                },
+                cannotComplete_one:
+                    "Eskaera hau ezin da osatu: oraindik {{count}} sinadura behar du, baina beste {{available}} pertsonak bakarrik sina dezakete.",
+                cannotComplete_other:
+                    "Eskaera hau ezin da osatu: oraindik {{count}} sinadura behar ditu, baina beste {{available}} pertsonak bakarrik sina dezakete.",
             },
             dialog: {
                 title: "Sinatu: {{object}}",

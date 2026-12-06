@@ -6676,6 +6676,23 @@ const spanishTranslation: TranslationType = {
                 openDocument: "Abrir el documento",
                 configurationVersion: "Versión de configuración {{version}}",
                 configurationChanges: "Cambios en esta versión",
+                ineligible: {
+                    "no-permission": "Puedes ver esta solicitud, pero no firmas esta acción.",
+                    "outside-post":
+                        "Puedes ver esta solicitud, pero es de un $t(signing.terms.post) para el que no firmas.",
+                    "requester":
+                        "Iniciaste esta solicitud y su regla no permite firmarla a quien la inició.",
+                    "not-the-trustee":
+                        "Puedes ver esta solicitud, pero solo la firma su fideicomisario.",
+                    "no-trustee-link":
+                        "Puedes ver esta solicitud, pero no puedes firmarla: tu cuenta no está vinculada a un fideicomisario.",
+                    "key-disabled":
+                        "Puedes ver esta solicitud, pero no puedes firmarla: tu clave guardada en el servidor está desactivada.",
+                },
+                cannotComplete_one:
+                    "Esta solicitud no se puede completar: aún necesita {{count}} firma, pero solo {{available}} personas más pueden firmarla.",
+                cannotComplete_other:
+                    "Esta solicitud no se puede completar: aún necesita {{count}} firmas, pero solo {{available}} personas más pueden firmarla.",
             },
             dialog: {
                 title: "Firmar {{object}}",

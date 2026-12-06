@@ -3076,6 +3076,9 @@ type Query {
 
 type Query {
     signingEventInfo(election_event_id: uuid!): SigningEventInfoOutput!
+    signingWaitingRequests(
+        election_event_id: uuid!
+    ): SigningWaitingRequestsOutput!
     signingHeldReportRequests(
         election_event_id: uuid!
     ): SigningHeldReportRequestsOutput!
@@ -3126,6 +3129,10 @@ type SigningArchiveOutput {
 type SigningEventInfoOutput {
     time_zone: String
     titles: jsonb!
+}
+
+type SigningWaitingRequestsOutput {
+    requests: jsonb!
 }
 
 type SigningRuleCapacityOutput {

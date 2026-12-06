@@ -6273,6 +6273,24 @@ const tagalogTranslation: TranslationType = {
                 openDocument: "Buksan ang dokumento",
                 configurationVersion: "Bersyon ng configuration {{version}}",
                 configurationChanges: "Mga pagbabago sa bersyong ito",
+                ineligible: {
+                    "no-permission":
+                        "Makikita mo ang kahilingang ito, pero hindi mo pinipirmahan ang aksyong ito.",
+                    "outside-post":
+                        "Makikita mo ang kahilingang ito, pero para ito sa isang $t(signing.terms.post) na hindi mo pinipirmahan.",
+                    "requester":
+                        "Ikaw ang nagsimula ng kahilingang ito, at hindi pinapayagan ng patakaran nito na pirmahan ito ng nagsimula.",
+                    "not-the-trustee":
+                        "Makikita mo ang kahilingang ito, pero ang tagapangasiwa lang nito ang pumipirma.",
+                    "no-trustee-link":
+                        "Makikita mo ang kahilingang ito, pero hindi mo ito mapipirmahan: hindi naka-link ang account mo sa isang tagapangasiwa.",
+                    "key-disabled":
+                        "Makikita mo ang kahilingang ito, pero hindi mo ito mapipirmahan: naka-disable ang key mo na nasa server.",
+                },
+                cannotComplete_one:
+                    "Hindi makukumpleto ang kahilingang ito: kailangan pa nito ng {{count}} pirma, pero {{available}} lang na tao ang puwede pang pumirma.",
+                cannotComplete_other:
+                    "Hindi makukumpleto ang kahilingang ito: kailangan pa nito ng {{count}} pirma, pero {{available}} lang na tao ang puwede pang pumirma.",
             },
             dialog: {
                 title: "Pirmahan ang {{object}}",
