@@ -18,7 +18,7 @@
 // opening the dialog or typing again, also when the Settings tab is built
 // again meanwhile.
 
-import React, {useContext, useEffect, useId, useState} from "react"
+import React, {useContext, useEffect, useId, useRef, useState} from "react"
 import {useTranslation} from "react-i18next"
 import {useLazyQuery, useMutation, useQuery} from "@apollo/client"
 import {
@@ -38,12 +38,16 @@ import {
     Typography,
 } from "@mui/material"
 import {AuthContext} from "@/providers/AuthContextProvider"
+import {MISSING_ALIAS, useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {IPermissions} from "@/types/keycloak"
 import {RESET_TENANT, TENANT_RESET_PREVIEW} from "@/queries/TenantReset"
 import {GET_PACKAGE_TASK} from "@/queries/ApplyConfigurationPackage"
 
 const ROLE = {headers: {"x-hasura-role": IPermissions.TENANT_RESET}}
 const POLL_INTERVAL_MS = 3000
+/** How often an open dialog reads the preview again: what stops a reset
+ * changes meanwhile, as when a ballot box is sealed or voting closes. */
+export const PREVIEW_REFRESH_MS = 10_000
 
 /** The Settings tab this card is on, so the Gold sign-in comes back to it. */
 export const CONFIGURATION_PACKAGE_TAB_ID = "configuration-package"
@@ -181,15 +185,46 @@ const endResumedReset = () => {
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
+/** An election event or election as a refusal names it: what the sidebar
+ * tree reads its name from. */
+export interface NamedRecord {
+    id: string
+    presentation?: unknown
+    labels?: unknown
+}
+
+/** The ballots of one election that stop a reset: those cast, and its
+ * ballot boxes sealed. */
+export interface ElectionBallots {
+    election_event: NamedRecord
+    election: NamedRecord
+    cast: number
+    sealed: number
+}
+
+// Servers before rc.61 send no names.
 export type Refusal =
     | {kind: "disabled"}
     | {kind: "other_tenant"; tenant_id: string; slug: string; refusal: Refusal}
     | {kind: "operator_provisioned"; tables: string[]}
     | {kind: "nothing_to_reset"}
     | {kind: "task_running"; task_id: string; name: string}
-    | {kind: "voting_open"; election_event_id: string}
-    | {kind: "locked_down"; election_event_id: string}
-    | {kind: "ballots"; cast: number; sealed: number; overridable: boolean}
+    | {
+          kind: "voting_open"
+          election_event_id: string
+          election_event?: NamedRecord
+          /** The elections with voting open: none when only the event's is. */
+          elections?: NamedRecord[]
+      }
+    | {kind: "locked_down"; election_event_id: string; election_event?: NamedRecord}
+    | {
+          kind: "ballots"
+          cast: number
+          sealed: number
+          overridable: boolean
+          /** By election; ballots of events deleted earlier are in none. */
+          elections?: ElectionBallots[]
+      }
     | {kind: "ballots_unknown"}
 
 /** Another tenant, which the super-admin tenant's reset deletes only when
@@ -216,7 +251,8 @@ export interface TenantResetPreview {
     sealed_ballots: number
     refusals: Refusal[]
     erase_ballots_phrase: string
-    slug: string
+    /** What the admin types to confirm. */
+    confirmation_phrase: string
     /** For the super-admin tenant, the other tenants its reset may delete. */
     other_tenants?: OtherTenant[]
 }
@@ -276,6 +312,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
 }) => {
     const {t} = useTranslation()
     const auth = useContext(AuthContext)
+    const aliasRenderer = useAliasRenderer()
     const titleId = useId()
     // A confirmed reset that went to verify with Gold reopens the dialog, as
     // far as it got.
@@ -396,7 +433,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     const canConfirm =
         !!preview &&
         blocking.length === 0 &&
-        confirmation.trim() === preview.slug &&
+        confirmation.trim() === preview.confirmation_phrase &&
         tenantsTyped &&
         phase === "idle" &&
         // A reset waiting for Gold is saved for its admin, known once their
@@ -479,6 +516,13 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
             ...otherTenants.flatMap((tenant) => tenant.election_events),
         ].find((e) => e.id === id)?.name ?? id
 
+    /** The name the sidebar tree shows for a record, else the one the
+     * preview lists for its ID, else the ID. */
+    const nameOf = (record: NamedRecord | undefined, id: string): string => {
+        const name = record ? aliasRenderer(record) : MISSING_ALIAS
+        return name !== MISSING_ALIAS ? name : eventName(id)
+    }
+
     const submit = async () => {
         if (!canConfirm) return
         setError(null)
@@ -510,6 +554,16 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     const otherAdmin = !!resume && !!auth.userId && auth.userId !== resume.pending.userId
     // Until then, the resumed dialog stays closed.
     const awaitingOwner = !!resume && resume === resumedReset && (!auth.userId || otherAdmin)
+
+    // While the dialog waits for the admin, what it shows is kept current.
+    const reloadRef = useRef(reloadPreview)
+    reloadRef.current = reloadPreview
+    const waitingForAdmin = open && !awaitingOwner && phase === "idle"
+    useEffect(() => {
+        if (!waitingForAdmin) return
+        const timer = window.setInterval(() => reloadRef.current(), PREVIEW_REFRESH_MS)
+        return () => window.clearInterval(timer)
+    }, [waitingForAdmin])
     useEffect(() => {
         if (!otherAdmin) return
         setGold("none")
@@ -568,7 +622,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
             case "locked_down":
                 return String(
                     t(`configurationPackage.reset.refusal.${r.kind}`, {
-                        event: eventName(r.election_event_id),
+                        event: nameOf(r.election_event, r.election_event_id),
                     })
                 )
             case "ballots":
@@ -582,6 +636,51 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                 )
             default:
                 return String(t(`configurationPackage.reset.refusal.${r.kind}`))
+        }
+    }
+
+    /** What a refusal names under its text: the elections with voting
+     * open, and each election's ballots. */
+    const refusalDetails = (r: Refusal): React.ReactNode => {
+        switch (r.kind) {
+            case "other_tenant":
+                return refusalDetails(r.refusal)
+            case "voting_open":
+                return r.elections?.length ? (
+                    <Box component="span" sx={{display: "block"}}>
+                        {t("configurationPackage.reset.votingOpenIn", {
+                            elections: r.elections.map((e) => nameOf(e, e.id)).join(", "),
+                        })}
+                    </Box>
+                ) : null
+            case "ballots": {
+                const elections = r.elections ?? []
+                if (elections.length === 0) return null
+                const inDeletedEvents = r.cast - elections.reduce((sum, e) => sum + e.cast, 0)
+                return (
+                    <Box component="ul" sx={{m: 0, pl: 2}}>
+                        {elections.map((e) => (
+                            <li key={`${e.election_event.id}/${e.election.id}`}>
+                                {t("configurationPackage.reset.ballotsIn", {
+                                    event: nameOf(e.election_event, e.election_event.id),
+                                    election: nameOf(e.election, e.election.id),
+                                    cast: e.cast,
+                                    sealed: e.sealed,
+                                })}
+                            </li>
+                        ))}
+                        {inDeletedEvents > 0 && (
+                            <li>
+                                {t("configurationPackage.reset.ballotsInDeletedEvents", {
+                                    cast: inDeletedEvents,
+                                })}
+                            </li>
+                        )}
+                    </Box>
+                )
+            }
+            default:
+                return null
         }
     }
 
@@ -706,17 +805,6 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                                     rows: totalRows(preview.rows),
                                 })}
                             </Typography>
-                            {preview.election_events.length > 0 && (
-                                <Box component="ul" sx={{m: 0, pl: 2.5}}>
-                                    {preview.election_events.map((e) => (
-                                        <li key={e.id}>
-                                            <Typography variant="body2">
-                                                {e.name ?? e.id}
-                                            </Typography>
-                                        </li>
-                                    ))}
-                                </Box>
-                            )}
                             <Typography variant="body2">
                                 {preview.has_baseline
                                     ? t("configurationPackage.reset.keeps")
@@ -789,7 +877,10 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                                 <Alert severity="error" data-testid="tenant-reset-refusals">
                                     <Box component="ul" sx={{m: 0, pl: 2}}>
                                         {blocking.map((r, i) => (
-                                            <li key={i}>{refusalText(r)}</li>
+                                            <li key={i}>
+                                                {refusalText(r)}
+                                                {refusalDetails(r)}
+                                            </li>
                                         ))}
                                     </Box>
                                 </Alert>
@@ -842,7 +933,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                             ))}
                             <TextField
                                 label={t("configurationPackage.reset.confirmLabel", {
-                                    slug: preview.slug,
+                                    phrase: preview.confirmation_phrase,
                                 })}
                                 value={confirmation}
                                 onChange={(e) => setConfirmation(e.target.value)}
@@ -861,6 +952,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                 </DialogContent>
                 <DialogActions>
                     <Button
+                        variant="secondary"
                         onClick={closeDialog}
                         disabled={phase === "submitting" || phase === "running"}
                     >
@@ -870,8 +962,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                     </Button>
                     {(phase === "idle" || phase === "submitting") && (
                         <Button
-                            color="error"
-                            variant="contained"
+                            variant="solidWarning"
                             disabled={!canConfirm}
                             onClick={() => void submit()}
                             data-testid="tenant-reset-confirm"

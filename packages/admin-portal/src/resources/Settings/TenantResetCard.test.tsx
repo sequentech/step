@@ -10,6 +10,7 @@ import {
     PENDING_RESET_KEY,
     PENDING_RESET_MAX_AGE_MS,
     PENDING_RESET_PARAM,
+    PREVIEW_REFRESH_MS,
     readPendingReset,
     TenantResetCard,
     type TenantResetPreview,
@@ -44,7 +45,7 @@ const preview = (over: Partial<TenantResetPreview> = {}): TenantResetPreview => 
     sealed_ballots: 0,
     refusals: [],
     erase_ballots_phrase: "ERASE BALLOTS",
-    slug: "acme",
+    confirmation_phrase: "RESET",
     ...over,
 })
 
@@ -67,8 +68,16 @@ jest.mock("@apollo/client", () => ({
     }),
 }))
 jest.mock("react-i18next", () => ({
-    useTranslation: () => ({t: (key: string) => key}),
+    useTranslation: () => ({
+        t: (key: string, values?: Record<string, unknown>) =>
+            values ? `${key} ${JSON.stringify(values)}` : key,
+        i18n: {language: "en"},
+    }),
 }))
+// The names come from the sidebar tree's renderer, which reads records
+// through ui-core and react-admin; this Jest setup loads neither.
+jest.mock("@sequentech/ui-core", () => jest.requireActual("../../../../ui-core/src/services/translate"))
+jest.mock("react-admin", () => ({useGetOne: () => ({data: undefined})}))
 jest.mock("@/providers/AuthContextProvider", () => ({
     AuthContext: require("react").createContext({
         isAuthorized: () => mockAuthorized,
@@ -113,19 +122,21 @@ test("is hidden without the reset permission", () => {
     expect(screen.queryByTestId("tenant-reset-card")).not.toBeInTheDocument()
 })
 
-test("resets only after the tenant's identifier is typed", async () => {
+test("resets only after RESET is typed, not the tenant's identifier", async () => {
     openDialog()
     expect(confirmButton()).toBeDisabled()
-    type("tenant-reset-confirmation", "acm")
-    expect(confirmButton()).toBeDisabled()
     type("tenant-reset-confirmation", "acme")
+    expect(confirmButton()).toBeDisabled()
+    type("tenant-reset-confirmation", "reset")
+    expect(confirmButton()).toBeDisabled()
+    type("tenant-reset-confirmation", " RESET ")
     expect(confirmButton()).toBeEnabled()
     fireEvent.click(confirmButton())
     await waitFor(() =>
         expect(mockReset).toHaveBeenCalledWith({
             variables: {
                 tenant_id: TENANT,
-                confirmation: "acme",
+                confirmation: "RESET",
                 erase_ballots_confirmation: null,
                 delete_tenant_ids: [],
                 delete_tenants_confirmation: [],
@@ -133,6 +144,14 @@ test("resets only after the tenant's identifier is typed", async () => {
         })
     )
     expect(await screen.findByText("configurationPackage.reset.running")).toBeInTheDocument()
+})
+
+test("Cancel is the white button and the reset button the red one", () => {
+    openDialog()
+    expect(screen.getByRole("button", {name: "configurationPackage.reset.cancel"})).toHaveClass(
+        "MuiButton-secondary"
+    )
+    expect(confirmButton()).toHaveClass("MuiButton-solidWarning")
 })
 
 test("a tenant with no pre-import state says it goes back to a new tenant and can be reset", () => {
@@ -143,7 +162,7 @@ test("a tenant with no pre-import state says it goes back to a new tenant and ca
     )
     expect(screen.getByText("configurationPackage.reset.keepsNewTenant")).toBeInTheDocument()
     expect(screen.queryByText("configurationPackage.reset.keeps")).not.toBeInTheDocument()
-    type("tenant-reset-confirmation", "acme")
+    type("tenant-reset-confirmation", "RESET")
     expect(confirmButton()).toBeEnabled()
 })
 
@@ -163,8 +182,92 @@ test("shows what the server refused and keeps the reset off", () => {
     expect(screen.getByTestId("tenant-reset-refusals")).toHaveTextContent(
         "configurationPackage.reset.refusal.voting_open"
     )
-    type("tenant-reset-confirmation", "acme")
+    type("tenant-reset-confirmation", "RESET")
     expect(confirmButton()).toBeDisabled()
+})
+
+/** An election event or election as a refusal names it. */
+const named = (id: string, i18n: Record<string, Record<string, string>>, labels?: object) => ({
+    id,
+    presentation: {i18n},
+    ...(labels ? {labels} : {}),
+})
+
+test("names only the election events and elections that stop the reset, as the sidebar does", () => {
+    mockPreview = preview({
+        election_events: [
+            {id: "e1", name: "General election"},
+            {id: "e2", name: "By-election"},
+            {id: "e3", name: "Unrelated event"},
+        ],
+        rows: {election_event: 3},
+        refusals: [
+            {
+                kind: "voting_open",
+                election_event_id: "e1",
+                election_event: named("e1", {en: {name: "General election", alias: "GE 2026"}}),
+                elections: [named("m1", {en: {name: "Mayor"}})],
+            },
+            {
+                kind: "ballots",
+                cast: 5,
+                sealed: 2,
+                overridable: false,
+                elections: [
+                    {
+                        election_event: named(
+                            "e2",
+                            {en: {name: "By-election"}},
+                            {display_name_suffix: "ERT"}
+                        ),
+                        election: named("c1", {en: {name: "Council", alias: "City council"}}),
+                        cast: 3,
+                        sealed: 2,
+                    },
+                ],
+            },
+        ],
+    })
+    openDialog()
+    const refusals = screen.getByTestId("tenant-reset-refusals")
+    // The alias when there is one, and an event's suffix, as in the sidebar.
+    expect(refusals).toHaveTextContent("GE 2026")
+    expect(refusals).toHaveTextContent("Mayor")
+    expect(refusals).toHaveTextContent("By-election ERT")
+    expect(refusals).toHaveTextContent("City council")
+    expect(refusals).toHaveTextContent('"cast":3,"sealed":2')
+    // Two of the five ballots are in events deleted earlier.
+    expect(refusals).toHaveTextContent("configurationPackage.reset.ballotsInDeletedEvents")
+    expect(refusals).toHaveTextContent('"cast":2')
+    const dialog = screen.getByRole("dialog")
+    expect(dialog).not.toHaveTextContent("General election")
+    expect(dialog).not.toHaveTextContent("Unrelated event")
+})
+
+test("a refusal from a server that sends no names still names its event", () => {
+    mockPreview = preview({refusals: [{kind: "locked_down", election_event_id: "e1"}]})
+    openDialog()
+    expect(screen.getByTestId("tenant-reset-refusals")).toHaveTextContent("General election")
+})
+
+test("while the dialog waits for the admin, the preview is read again, so new seals show", () => {
+    jest.useFakeTimers()
+    try {
+        openDialog()
+        mockRefetch.mockClear()
+        act(() => {
+            jest.advanceTimersByTime(PREVIEW_REFRESH_MS)
+        })
+        expect(mockRefetch).toHaveBeenCalledWith({tenant_id: TENANT})
+        fireEvent.click(screen.getByRole("button", {name: "configurationPackage.reset.cancel"}))
+        mockRefetch.mockClear()
+        act(() => {
+            jest.advanceTimersByTime(PREVIEW_REFRESH_MS * 2)
+        })
+        expect(mockRefetch).not.toHaveBeenCalled()
+    } finally {
+        jest.useRealTimers()
+    }
 })
 
 const pending = () => JSON.parse(window.sessionStorage.getItem(PENDING_RESET_KEY) ?? "null")
@@ -178,7 +281,7 @@ const savePending = (over: Record<string, unknown> = {}, returned = true) => {
         PENDING_RESET_KEY,
         JSON.stringify({
             tenantId: TENANT,
-            confirmation: "acme",
+            confirmation: "RESET",
             phrase: "",
             deleteTenants: [],
             typedTenants: {},
@@ -203,7 +306,7 @@ test("without fresh Gold, a confirmed reset waits while the admin verifies with 
     expect(screen.getByTestId("tenant-reset-gold")).toHaveTextContent(
         "configurationPackage.reset.gold"
     )
-    type("tenant-reset-confirmation", "acme")
+    type("tenant-reset-confirmation", "RESET")
     expect(confirmButton()).toHaveTextContent("configurationPackage.reset.confirmWithGold")
     fireEvent.click(confirmButton())
     await waitFor(() => expect(mockReauthWithGold).toHaveBeenCalledTimes(1))
@@ -212,7 +315,7 @@ test("without fresh Gold, a confirmed reset waits while the admin verifies with 
     expect(new URL(url).searchParams.get("tabId")).toBe("configuration-package")
     expect(pending()).toMatchObject({
         tenantId: TENANT,
-        confirmation: "acme",
+        confirmation: "RESET",
         phrase: "",
         userId: ADMIN,
     })
@@ -229,7 +332,7 @@ test("back from Gold, the confirmed reset is sent once and not kept", async () =
         expect(mockReset).toHaveBeenCalledWith({
             variables: {
                 tenant_id: TENANT,
-                confirmation: "acme",
+                confirmation: "RESET",
                 erase_ballots_confirmation: "ERASE BALLOTS",
                 delete_tenant_ids: [],
                 delete_tenants_confirmation: [],
@@ -252,7 +355,7 @@ test("back without Gold, nothing is sent and the dialog says so", async () => {
     first.unmount()
     render(<TenantResetCard tenantId={TENANT} />)
     expect(await screen.findByTestId("tenant-reset-gold-incomplete")).toBeInTheDocument()
-    expect(screen.getByTestId("tenant-reset-confirmation")).toHaveValue("acme")
+    expect(screen.getByTestId("tenant-reset-confirmation")).toHaveValue("RESET")
     expect(mockReset).not.toHaveBeenCalled()
 })
 
@@ -279,7 +382,7 @@ test("back from Gold, a card built again before the preview loads still sends th
     expect(mockReset).toHaveBeenCalledWith({
         variables: {
             tenant_id: TENANT,
-            confirmation: "acme",
+            confirmation: "RESET",
             erase_ballots_confirmation: null,
             delete_tenant_ids: [],
             delete_tenants_confirmation: [],
@@ -341,7 +444,7 @@ test("in StrictMode, as the portal runs in development, a card built again sends
 test("cancelling once the reset waits for Gold drops it, even if the redirect goes on", async () => {
     mockGold = false
     openDialog()
-    type("tenant-reset-confirmation", "acme")
+    type("tenant-reset-confirmation", "RESET")
     fireEvent.click(confirmButton())
     await waitFor(() => expect(mockReauthWithGold).toHaveBeenCalledTimes(1))
     expect(pending()).not.toBeNull()
@@ -364,7 +467,7 @@ test("a reset can't go to verify with Gold before the admin's profile is known",
     mockGold = false
     mockUserId = ""
     openDialog()
-    type("tenant-reset-confirmation", "acme")
+    type("tenant-reset-confirmation", "RESET")
     expect(confirmButton()).toBeDisabled()
     // One saved without an admin is never resumed.
     savePending({userId: ""})
@@ -424,14 +527,14 @@ test("a waiting reset of another tenant, or an old one, is never sent", () => {
     window.sessionStorage.setItem(PENDING_RESET_KEY, "{not json")
     expect(readPendingReset(TENANT, now)).toBeNull()
     savePending({savedAt: now})
-    expect(readPendingReset(TENANT, now)).toMatchObject({confirmation: "acme"})
+    expect(readPendingReset(TENANT, now)).toMatchObject({confirmation: "RESET"})
     render(<TenantResetCard tenantId="22222222-2222-4222-8222-222222222222" />)
     expect(mockReset).not.toHaveBeenCalled()
 })
 
 test("with fresh Gold, the reset is sent without signing in again", async () => {
     openDialog()
-    type("tenant-reset-confirmation", "acme")
+    type("tenant-reset-confirmation", "RESET")
     expect(confirmButton()).toHaveTextContent(/^configurationPackage\.reset\.confirm$/)
     fireEvent.click(confirmButton())
     await waitFor(() => expect(mockReset).toHaveBeenCalledTimes(1))
@@ -444,7 +547,7 @@ test("erases ballots only where allowed and after the phrase", async () => {
         refusals: [{kind: "ballots", cast: 3, sealed: 0, overridable: true}],
     })
     openDialog()
-    type("tenant-reset-confirmation", "acme")
+    type("tenant-reset-confirmation", "RESET")
     expect(confirmButton()).toBeDisabled()
     type("tenant-reset-phrase", "ERASE BALLOTS")
     expect(confirmButton()).toBeEnabled()
@@ -453,7 +556,7 @@ test("erases ballots only where allowed and after the phrase", async () => {
         expect(mockReset).toHaveBeenCalledWith({
             variables: {
                 tenant_id: TENANT,
-                confirmation: "acme",
+                confirmation: "RESET",
                 erase_ballots_confirmation: "ERASE BALLOTS",
                 delete_tenant_ids: [],
                 delete_tenants_confirmation: [],
@@ -482,7 +585,7 @@ test("a ballot refusal the deployment does not allow stays", () => {
 const startReset = async (onReset?: () => void) => {
     const view = render(<TenantResetCard tenantId={TENANT} onReset={onReset} />)
     fireEvent.click(screen.getByRole("button", {name: "configurationPackage.reset.open"}))
-    type("tenant-reset-confirmation", "acme")
+    type("tenant-reset-confirmation", "RESET")
     fireEvent.click(confirmButton())
     expect(await screen.findByText("configurationPackage.reset.running")).toBeInTheDocument()
     return view
@@ -542,14 +645,14 @@ test("the administration tenant's reset lists the other tenants and keeps them u
     expect(listed.querySelectorAll("input[type=checkbox]")).toHaveLength(2)
     expect(screen.queryByTestId("tenant-reset-tenants")).not.toBeInTheDocument()
     expect(screen.queryByTestId("tenant-reset-delete-alpha")).not.toBeInTheDocument()
-    type("tenant-reset-confirmation", "acme")
+    type("tenant-reset-confirmation", "RESET")
     expect(confirmButton()).toBeEnabled()
     fireEvent.click(confirmButton())
     await waitFor(() =>
         expect(mockReset).toHaveBeenCalledWith({
             variables: {
                 tenant_id: TENANT,
-                confirmation: "acme",
+                confirmation: "RESET",
                 erase_ballots_confirmation: null,
                 delete_tenant_ids: [],
                 delete_tenants_confirmation: [],
@@ -561,7 +664,7 @@ test("the administration tenant's reset lists the other tenants and keeps them u
 test("a tenant ticked is deleted once its slug is typed, and the others are kept", async () => {
     mockPreview = preview({other_tenants: [alpha, beta]})
     openDialog()
-    type("tenant-reset-confirmation", "acme")
+    type("tenant-reset-confirmation", "RESET")
     choose("beta")
     expect(screen.getByTestId("tenant-reset-tenants")).toHaveTextContent(
         "configurationPackage.reset.deletesTenants"
@@ -581,7 +684,7 @@ test("a tenant ticked is deleted once its slug is typed, and the others are kept
         expect(mockReset).toHaveBeenCalledWith({
             variables: {
                 tenant_id: TENANT,
-                confirmation: "acme",
+                confirmation: "RESET",
                 erase_ballots_confirmation: null,
                 delete_tenant_ids: [beta.id],
                 delete_tenants_confirmation: ["beta"],
@@ -599,7 +702,7 @@ test("a tenant that can't be deleted says why, and stops the reset only when tic
         "configurationPackage.reset.tenantRefusals"
     )
     expect(screen.queryByTestId("tenant-reset-refusals")).not.toBeInTheDocument()
-    type("tenant-reset-confirmation", "acme")
+    type("tenant-reset-confirmation", "RESET")
     expect(confirmButton()).toBeEnabled()
     choose("alpha")
     type("tenant-reset-delete-alpha", "alpha")
@@ -621,7 +724,7 @@ test("the erase phrase also lifts the ballot refusal of a tenant to delete", () 
     expect(blockingRefusals([other], false)).toEqual([other])
     mockPreview = preview({other_tenants: [{...alpha, refusals: [ballots]}]})
     openDialog()
-    type("tenant-reset-confirmation", "acme")
+    type("tenant-reset-confirmation", "RESET")
     expect(screen.queryByTestId("tenant-reset-phrase")).not.toBeInTheDocument()
     choose("alpha")
     type("tenant-reset-delete-alpha", "alpha")
@@ -633,7 +736,7 @@ test("the erase phrase also lifts the ballot refusal of a tenant to delete", () 
 test("with nothing imported, ticking a tenant to delete is something to reset", () => {
     mockPreview = preview({refusals: [{kind: "nothing_to_reset"}], other_tenants: [beta]})
     openDialog()
-    type("tenant-reset-confirmation", "acme")
+    type("tenant-reset-confirmation", "RESET")
     expect(confirmButton()).toBeDisabled()
     choose("beta")
     type("tenant-reset-delete-beta", "beta")
@@ -644,7 +747,7 @@ test("the tenants ticked wait with the confirmation while the admin verifies wit
     mockGold = false
     mockPreview = preview({other_tenants: [alpha, beta]})
     openDialog()
-    type("tenant-reset-confirmation", "acme")
+    type("tenant-reset-confirmation", "RESET")
     choose("beta")
     type("tenant-reset-delete-beta", "beta")
     fireEvent.click(confirmButton())
@@ -663,7 +766,7 @@ test("back from Gold, the tenants ticked are deleted with the reset", async () =
         expect(mockReset).toHaveBeenCalledWith({
             variables: {
                 tenant_id: TENANT,
-                confirmation: "acme",
+                confirmation: "RESET",
                 erase_ballots_confirmation: null,
                 delete_tenant_ids: [beta.id],
                 delete_tenants_confirmation: ["beta"],
@@ -683,7 +786,7 @@ test("back from Gold, a refused reset keeps what was typed until the dialog clos
     first.unmount()
     const {rerender} = render(<TenantResetCard tenantId={TENANT} />)
     expect(await screen.findByTestId("tenant-reset-refusals")).toBeInTheDocument()
-    expect(screen.getByTestId("tenant-reset-confirmation")).toHaveValue("acme")
+    expect(screen.getByTestId("tenant-reset-confirmation")).toHaveValue("RESET")
     expect(screen.getByTestId("tenant-reset-delete-beta")).toHaveValue("beta")
     // Allowed again later, it waits for the admin: it is not sent by itself.
     mockPreview = preview({other_tenants: [alpha, beta]})
@@ -701,7 +804,7 @@ test("back from Gold, a refused reset keeps what was typed until the dialog clos
 test("a tenant whose ballots can't be counted says so, and stops the reset only when ticked", () => {
     mockPreview = preview({other_tenants: [{...alpha, refusals: [{kind: "ballots_unknown"}]}]})
     openDialog()
-    type("tenant-reset-confirmation", "acme")
+    type("tenant-reset-confirmation", "RESET")
     expect(confirmButton()).toBeEnabled()
     choose("alpha")
     type("tenant-reset-delete-alpha", "alpha")
