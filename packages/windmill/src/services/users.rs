@@ -19,6 +19,7 @@ use keycloak::KeycloakError;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
 use sequent_core::services::keycloak::{get_event_realm, KeycloakAdminClient, PubKeycloakAdmin};
 use sequent_core::types::keycloak::*;
+use sequent_core::types::templates::AudienceSelection;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::env;
@@ -1209,6 +1210,39 @@ pub fn voter_list_election_areas(
                 .collect()
         }
     };
+    Ok(Some(election_areas.into_iter().collect()))
+}
+
+/// The voters a bulk send reaches ([`ListUsersFilter::election_areas`]),
+/// given the elections of the event and their areas (`links`, `None` for a
+/// send to the tenant's users, which a Post-limited caller does not list):
+/// - a caller who is not limited to Posts reaches every voter: `None`;
+/// - a send to selected voters reaches those of them that the list of an
+///   election the caller reaches shows;
+/// - any other send reaches the voters of the event-level list, as
+///   [`voter_list_election_areas`] says.
+pub fn bulk_send_election_areas(
+    caller: &SigningCaller,
+    audience: Option<&AudienceSelection>,
+    links: Option<&[ElectionAreaLink]>,
+) -> Result<Option<Vec<ElectionArea>>, VoterListRefusal> {
+    if !caller.limited_to_posts() {
+        return Ok(None);
+    }
+    let links = links.ok_or(VoterListRefusal::EventLevel)?;
+    if audience != Some(&AudienceSelection::SELECTED) {
+        return voter_list_election_areas(caller, None, links);
+    }
+    let election_areas: BTreeSet<ElectionArea> = links
+        .iter()
+        .filter(|link| caller.reaches(link.permission_label.as_deref()))
+        .filter_map(|link| {
+            link.area_id.clone().map(|area_id| ElectionArea {
+                area_id,
+                election_alias: link.authorization_alias().to_string(),
+            })
+        })
+        .collect();
     Ok(Some(election_areas.into_iter().collect()))
 }
 

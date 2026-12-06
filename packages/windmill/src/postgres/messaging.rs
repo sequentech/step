@@ -4,6 +4,7 @@
 
 //! Sending accounts, the message ledger and Messenger links.
 
+use crate::services::users::ElectionArea;
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
@@ -1471,12 +1472,21 @@ pub async fn record_bulk_send(
     created_by: Option<&str>,
     payload: &Value,
 ) -> Result<Uuid> {
-    record_bulk_send_with_participation(tx, tenant_id, election_event_id, created_by, payload, None)
-        .await
+    record_bulk_send_with_participation(
+        tx,
+        tenant_id,
+        election_event_id,
+        created_by,
+        payload,
+        None,
+        None,
+    )
+    .await
 }
 
-/// Called by the authenticated producer with an explicit election snapshot.
-/// The grant lives outside the publicly writable event_payload/annotations.
+/// Called by the authenticated producer with an explicit election snapshot
+/// and, for a sender limited to Posts, the voters the send may reach. The
+/// grant lives outside the publicly writable event_payload/annotations.
 pub async fn record_bulk_send_with_participation(
     tx: &Transaction<'_>,
     tenant_id: &Uuid,
@@ -1484,6 +1494,7 @@ pub async fn record_bulk_send_with_participation(
     created_by: Option<&str>,
     payload: &Value,
     permitted_election_ids: Option<Vec<String>>,
+    election_areas: Option<Vec<ElectionArea>>,
 ) -> Result<Uuid> {
     use crate::services::participation_authorization::{
         ParticipationAuthorization, ParticipationCommand,
@@ -1493,8 +1504,8 @@ pub async fn record_bulk_send_with_participation(
     if let Some(object) = payload.as_object_mut() {
         object.insert("send_id".to_string(), Value::String(id.to_string()));
     }
-    let grant = permitted_election_ids
-        .map(|election_ids| -> Result<Value> {
+    let grant = (permitted_election_ids.is_some() || election_areas.is_some())
+        .then(|| -> Result<Value> {
             Ok(serde_json::to_value(ParticipationAuthorization {
                 tenant_id: tenant_id.to_string(),
                 election_event_id: election_event_id
@@ -1505,7 +1516,8 @@ pub async fn record_bulk_send_with_participation(
                     .to_string(),
                 command: ParticipationCommand::BulkSend,
                 command_id: id.to_string(),
-                election_ids,
+                election_ids: permitted_election_ids.unwrap_or_default(),
+                election_areas,
             })?)
         })
         .transpose()?;
