@@ -325,13 +325,12 @@ function inWindow(frame: HTMLIFrameElement, selector: string): DOMRect {
 
 /**
  * The document scan's frame covers the window, but for a note's strip under
- * it. Scanovate's title and close button are across its top, with the switch
- * (when there is one) beside the close button, above the title and the frame
- * the document goes in. The mark is over the bottom of the camera, under the
- * frame; a note (when there is one) is under the camera, which reaches down to
- * it, above the mark, or over the camera under the frame, across from the
- * mark, when the window is low. All in the window and clear of Scanovate's text
- * and of each other.
+ * it. Scanovate's title and close button are across its top, with the mark at
+ * the top left and the switch (when there is one) beside the close button:
+ * both above the frame the document goes in, and on a phone above the title
+ * too. A note (when there is one) is under the camera, which reaches down to
+ * it, or over the camera under the frame when the window is low. All in the
+ * window and clear of Scanovate's text and of each other.
  */
 async function expectFrameClearOfOverlays(canvasElement: HTMLElement) {
     await waitFor(() => {
@@ -341,6 +340,8 @@ async function expectFrameClearOfOverlays(canvasElement: HTMLElement) {
         expect([view.left, view.top, view.width]).toEqual([0, 0, window.innerWidth])
         const card = inWindow(frame, ".frame-overlay")
         const theirs = [".title", ".close"].map((selector) => inWindow(frame, selector))
+        const [title] = theirs
+        const phone = Math.min(window.innerWidth, window.innerHeight) < TABLET
         const mark = document.querySelector(".auth-fullscreen-brand")
         const cameraSwitch = document.querySelector(".scanovate-camera-switch")
         const note = document.querySelector(".scanovate-window-note")
@@ -362,16 +363,19 @@ async function expectFrameClearOfOverlays(canvasElement: HTMLElement) {
                 expect(overlaps(ours, other.getBoundingClientRect()), `${name} clear`).toBe(false)
             }
         }
-        if (mark !== null) {
-            expect(
-                mark.getBoundingClientRect().top,
-                "the mark under the frame"
-            ).toBeGreaterThanOrEqual(card.bottom)
-        }
-        if (cameraSwitch !== null) {
-            const shown = cameraSwitch.getBoundingClientRect()
-            expect(shown.bottom, "the switch above the frame").toBeLessThanOrEqual(card.top)
-            expect(shown.top, "the switch in the window").toBeGreaterThanOrEqual(0)
+        for (const [name, element] of [
+            ["the mark", mark],
+            ["the switch", cameraSwitch],
+        ] as const) {
+            if (element === null) continue
+            const shown = element.getBoundingClientRect()
+            expect(shown.bottom, `${name} above the frame`).toBeLessThanOrEqual(card.top)
+            expect(shown.top, `${name} in the window`).toBeGreaterThanOrEqual(0)
+            if (phone) {
+                expect(shown.bottom, `${name} above Scanovate's title`).toBeLessThanOrEqual(
+                    title.top
+                )
+            }
         }
         if (note === null) {
             expect(view.height).toBe(window.innerHeight)
@@ -471,6 +475,14 @@ export const DocumentStep: Story = {
         const frame = await scanovateFrame(canvasElement, FAKE_OCR)
         await expectFillsWindow(canvasElement, ".scanovate-window")
         await expectFrameClearOfOverlays(canvasElement)
+        // The theme's logo alone, in its chip at the top left.
+        const mark = canvasElement.ownerDocument.querySelector(".auth-fullscreen-brand")!
+        await waitFor(() => {
+            const chip = mark.querySelector("img")!.getBoundingClientRect()
+            expect([chip.left, chip.top, chip.height]).toEqual([16, 8, 48])
+            const text = mark.querySelector(".auth-fullscreen-brand-context")!
+            expect(getComputedStyle(text).display).toBe("none")
+        })
         // Nothing of the card is left around the camera.
         await expect(canvasElement.querySelector(".auth-card")).toBeNull()
         await expect(frame).toHaveAttribute("allow", "camera *; microphone *")
@@ -1741,13 +1753,13 @@ export const HoldingSwitchClearOfMarkTablet: Story = holdingSwitchClearOfMark(80
 export const HoldingSwitchClearOfMarkComputer: Story = holdingSwitchClearOfMark(1280)
 export const HoldingSwitchClearOfMarkPhone: Story = holdingSwitchClearOfMark(390)
 
-// A realm's mark over the camera steps, drawn by its login CSS: a seal and
-// three lines that never wrap, much taller and wider than the theme's own,
-// and smaller on narrow windows.
+// A realm's mark over the camera steps, drawn by its login CSS: a seal (an
+// emblem of a fixed size on a disc) and three lines that never wrap, much
+// taller and wider than the theme's own, and smaller on narrow windows.
 const REALM_MARK_CSS = `
 .sequent-auth .auth-fullscreen-brand { display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 12px; row-gap: 0; padding: 10px 16px 10px 10px; border-radius: 12px; background: rgba(10, 36, 99, 0.94); }
 .sequent-auth .auth-fullscreen-brand img { display: none; }
-.sequent-auth .auth-fullscreen-brand::before { content: ""; grid-row: 1 / span 3; width: 52px; height: 52px; border-radius: 50%; background: #ffffff; }
+.sequent-auth .auth-fullscreen-brand::before { content: ""; grid-row: 1 / span 3; width: 52px; height: 52px; border-radius: 50%; background: #ffffff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Ccircle cx='24' cy='24' r='21' fill='none' stroke='%230a2463' stroke-width='3'/%3E%3Cpolygon points='24,13 26.9,21 35.4,21.3 28.8,26.5 31,34.7 24,30 17,34.7 19.2,26.5 12.6,21.3 21.1,21' fill='%230a2463'/%3E%3C/svg%3E") center / 48px 48px no-repeat; }
 .sequent-auth .auth-fullscreen-brand-context { display: contents; font-size: 0; }
 .sequent-auth .auth-fullscreen-brand-context::before { content: "REPUBLIC OF THE SAMPLE ISLES"; grid-column: 2; grid-row: 1; color: #c9d4f2; font: 700 10px/1.5 Roboto, Arial, sans-serif; letter-spacing: 1.8px; white-space: nowrap; }
 .sequent-auth .auth-fullscreen-brand-context::after { content: "Commission on Elections"; grid-column: 2; grid-row: 2; color: #ffffff; font: 700 17px/1.3 Georgia, "Times New Roman", serif; white-space: nowrap; }
@@ -1755,13 +1767,41 @@ const REALM_MARK_CSS = `
 @media (max-width: 720px) {
   .sequent-auth { --auth-fullscreen-brand-height: 76px; }
   .sequent-auth .auth-fullscreen-brand { column-gap: 8px; padding: 6px 12px 6px 6px; }
-  .sequent-auth .auth-fullscreen-brand::before { width: 36px; height: 36px; }
+  .sequent-auth .auth-fullscreen-brand::before { width: 36px; height: 36px; background-size: 34px 34px; }
   .sequent-auth .auth-fullscreen-brand-context::before { font-size: 8px; letter-spacing: 1.2px; }
   .sequent-auth .auth-fullscreen-brand-context::after { font-size: 13px; }
   .sequent-auth .auth-fullscreen-brand::after { font-size: 10px; }
 }
 `
 const withRealmMark = {sequent: {loginCustomCss: REALM_MARK_CSS}}
+
+// The shorter side of a tablet's window, at least.
+const TABLET = 600
+// How big the realm's seal is over the document scan: as big as the camera
+// switch on a phone, bigger on a tablet.
+const SEAL_ON_PHONE = 48
+const SEAL_ON_TABLET = 80
+
+function sealSize(width: number, height: number): number {
+    return Math.min(width, height) < TABLET ? SEAL_ON_PHONE : SEAL_ON_TABLET
+}
+
+/**
+ * Over the document scan the realm's mark is its seal alone, `size` across:
+ * none of its lines of text is drawn.
+ */
+async function expectSealAlone(canvasElement: HTMLElement, size: number) {
+    const mark = canvasElement.ownerDocument.querySelector(".auth-fullscreen-brand")!
+    await waitFor(() => {
+        const outline = mark.getBoundingClientRect()
+        expect([outline.width, outline.height]).toEqual([size, size])
+        expect(getComputedStyle(mark, "::before").width).toBe(`${size}px`)
+        expect(getComputedStyle(mark, "::before").backgroundSize).toBe("92% 92%")
+        expect(getComputedStyle(mark, "::after").display).toBe("none")
+        const text = mark.querySelector(".auth-fullscreen-brand-context")!
+        expect(getComputedStyle(text).display).toBe("none")
+    })
+}
 
 /**
  * Everything the mark holds is drawn inside it, and all of it in the window.
@@ -1913,6 +1953,7 @@ function documentRealmMarkHeld(
             })
             await expectSwitchInReach(switchButton)
             await expectMarkHoldsItsContent(canvasElement)
+            await expectSealAlone(canvasElement, sealSize(width, height))
             await expect(
                 overlaps(
                     switchButton.getBoundingClientRect(),
@@ -2126,10 +2167,10 @@ export const HoldingWebcamPluggedIn: Story = {
 }
 
 /**
- * The document scan on phones and tablets held both ways, over a light camera
- * picture and a dark one, with the realm's mark, the switch and the note of a
- * try that failed: the camera takes as much of the window as the frame the
- * document goes in allows, and what is laid over it reads and is in reach.
+ * The document scan on phones and a tablet, over a light camera picture and a
+ * dark one, with the realm's seal, the switch and the note of a try that
+ * failed: the camera takes as much of the window as the frame the document
+ * goes in allows, and what is laid over it reads and is in reach.
  */
 function documentFullBleed(width: number, height: number, picture: Picture): Story {
     const url = picture === Picture.Bright ? FAKE_OCR_BRIGHT : FAKE_OCR
@@ -2156,6 +2197,7 @@ function documentFullBleed(width: number, height: number, picture: Picture): Sto
             await expectFrameClearOfOverlays(canvasElement)
             await expectCameraAsFarAsTheFrameAllows(frame)
             await expectMarkHoldsItsContent(canvasElement)
+            await expectSealAlone(canvasElement, sealSize(width, height))
         },
     }
 }
@@ -2165,3 +2207,51 @@ export const DocumentFullBleed412x915Bright = documentFullBleed(412, 915, Pictur
 export const DocumentFullBleed412x915Dark = documentFullBleed(412, 915, Picture.Dark)
 export const DocumentFullBleed768x1024Bright = documentFullBleed(768, 1024, Picture.Bright)
 export const DocumentFullBleed768x1024Dark = documentFullBleed(768, 1024, Picture.Dark)
+
+/**
+ * The realm's seal over the document scan on the narrowest phones, in English
+ * and in Tagalog, whose title is longer: it is above Scanovate's title and
+ * clear of the frame, the switch, the close button and the note. How far the
+ * camera grows is left to the stories above: the fake title wraps on these
+ * windows, and whether Scanovate's own does is unverified. A realm that puts
+ * its mark at the bottom gets the seal at the top all the same.
+ */
+function documentSealOnNarrowPhone(
+    width: number,
+    height: number,
+    url: string,
+    loginCustomCss = REALM_MARK_CSS
+): Story {
+    return {
+        ...held(width, height),
+        args: {
+            kcContext: {
+                sequent: {loginCustomCss},
+                message: {
+                    type: "error" as const,
+                    summary: "We couldn’t use the photos or the video. Please take them again.",
+                },
+                scanovate: {ocr: {url}, attemptsLeft: 2},
+            },
+        },
+        beforeEach: DocumentStepOtherCamera.beforeEach,
+        play: async ({canvasElement}) => {
+            await expect([window.innerWidth, window.innerHeight]).toEqual([width, height])
+            await scanovateFrame(canvasElement, url)
+            await expectFillsWindow(canvasElement, ".scanovate-window")
+            await expectFrameClearOfOverlays(canvasElement)
+            await expectMarkHoldsItsContent(canvasElement)
+            await expectSealAlone(canvasElement, sealSize(width, height))
+        },
+    }
+}
+export const DocumentSeal320x568 = documentSealOnNarrowPhone(320, 568, FAKE_OCR)
+export const DocumentSeal320x568Tagalog = documentSealOnNarrowPhone(320, 568, FAKE_OCR_TAGALOG)
+export const DocumentSeal360x740 = documentSealOnNarrowPhone(360, 740, FAKE_OCR)
+export const DocumentSeal360x740Tagalog = documentSealOnNarrowPhone(360, 740, FAKE_OCR_TAGALOG)
+export const DocumentSeal360x740RealmMarkAtTheBottom = documentSealOnNarrowPhone(
+    360,
+    740,
+    FAKE_OCR,
+    `${REALM_MARK_CSS} .sequent-auth .auth-fullscreen-brand { top: auto; bottom: 16px; }`
+)

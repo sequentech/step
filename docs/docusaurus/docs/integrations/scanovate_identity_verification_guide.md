@@ -149,9 +149,13 @@ Some design decisions to be aware of:
   (`loginCustomCss`), as it does the header. The mark is as wide as what the
   realm puts in it, short of the close button, and the page measures it as
   drawn. It stays in the top left corner on every window. On the document scan
-  it heads a slim bar across the top, with the camera switch beside it, and
-  Scanovate's page takes the rest of the window, its camera filling it. On the
-  photo holding the document the camera switch sits under the mark, and the
+  Scanovate's page takes the whole window, its camera filling it, and the mark
+  is only its symbol: a realm's seal, or the logo. The seal is 48 px on a
+  phone, as big as the camera switch across from it at the top right, so both
+  stay above Scanovate's title; on a tablet it is 80 px. A realm's CSS draws
+  the seal in the mark's `::before`, without `!important`, so that the page
+  can size it there. A note, when there is one, takes a strip of its own under
+  the camera. On the photo holding the document the camera switch sits under the mark, and the
   step's title and instructions below it on a translucent panel (beside it on
   a phone held sideways). A realm whose CSS moves the mark to the bottom keeps
   the page's own messages above it. A realm no longer needs to say how tall its

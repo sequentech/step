@@ -344,6 +344,15 @@ async fn world(options: Options) -> World {
         .await
         .unwrap();
     }
+    // Every Post has published ballots, so an event-wide opening opens it.
+    tx.execute(
+        "INSERT INTO sequent_backend.ballot_publication
+             (id, tenant_id, election_event_id, is_generated, published_at, election_ids)
+         VALUES ($1, $2, $3, true, now(), $4)",
+        &[&Uuid::new_v4(), &tenant, &event, &elections],
+    )
+    .await
+    .unwrap();
     for area in areas {
         tx.execute(
             "INSERT INTO sequent_backend.area (id, tenant_id, election_event_id, name)
@@ -936,6 +945,233 @@ fn an_event_opening_leaves_closed_posts_closed() {
                 .status_by_channel(VotingStatusChannel::ONLINE),
             VotingStatus::OPEN
         );
+        w.finish().await;
+    })
+}
+
+// ---------------------------------------------------------------------------
+// An event-wide opening and the Posts without published ballots
+// ---------------------------------------------------------------------------
+
+/// Retires the event's publications and publishes the ballots of `posts`
+/// only.
+async fn publish_only(w: &World, posts: &[Uuid]) {
+    bypass(
+        w,
+        "UPDATE sequent_backend.ballot_publication SET deleted_at = now()
+         WHERE tenant_id = $1 AND election_event_id = $2",
+        &[&w.tenant, &w.event],
+    )
+    .await;
+    if !posts.is_empty() {
+        bypass(
+            w,
+            "INSERT INTO sequent_backend.ballot_publication
+                 (id, tenant_id, election_event_id, is_generated, published_at, election_ids)
+             VALUES ($1, $2, $3, true, now(), $4)",
+            &[&Uuid::new_v4(), &w.tenant, &w.event, &posts.to_vec()],
+        )
+        .await;
+    }
+}
+
+/// Seeds the event's ONLINE status as not started.
+async fn event_not_started(w: &World) {
+    bypass(
+        w,
+        "UPDATE sequent_backend.election_event SET status = $2 WHERE id = $1",
+        &[
+            &w.event,
+            &serde_json::to_value(ElectionEventStatus::default()).unwrap(),
+        ],
+    )
+    .await;
+}
+
+fn no_published_ballots(post: Uuid) -> SkippedElection {
+    SkippedElection {
+        election_id: post.to_string(),
+        election_name: post.to_string(),
+        reason: "no-published-ballots".into(),
+    }
+}
+
+/// An event-wide Start opens the Posts an active publication covers and
+/// tells the caller which it left out; a Post already open stays open,
+/// published or not.
+#[test]
+fn an_event_start_leaves_out_the_posts_without_published_ballots() {
+    event_database::run(async {
+        let w = world(Options {
+            elections: 3,
+            online_open: false,
+            ..Default::default()
+        })
+        .await;
+        let [published, unpublished, open] = [w.elections[0], w.elections[1], w.elections[2]];
+        event_not_started(&w).await;
+        let mut status = ElectionStatus::default();
+        status.set_status_by_channel(VotingStatusChannel::ONLINE, VotingStatus::OPEN);
+        bypass(
+            &w,
+            "UPDATE sequent_backend.election SET status = $2 WHERE id = $1",
+            &[&open, &serde_json::to_value(&status).unwrap()],
+        )
+        .await;
+        publish_only(&w, &[published]).await;
+        let skipped = change_event(&w, VotingStatus::OPEN).await.unwrap();
+        assert_eq!(skipped, vec![no_published_ballots(unpublished)]);
+        assert_eq!(online(&w, published).await, VotingStatus::OPEN);
+        assert_eq!(online(&w, unpublished).await, VotingStatus::NOT_STARTED);
+        assert_eq!(online(&w, open).await, VotingStatus::OPEN);
+        assert_eq!(event_online(&w).await, VotingStatus::OPEN);
+        w.finish().await;
+    })
+}
+
+/// With no Post published, an event-wide Start is refused and changes
+/// nothing; a retired publication publishes no ballots.
+#[test]
+fn an_event_start_with_no_published_ballots_is_refused() {
+    event_database::run(async {
+        let w = world(Options {
+            elections: 2,
+            online_open: false,
+            ..Default::default()
+        })
+        .await;
+        event_not_started(&w).await;
+        publish_only(&w, &[]).await;
+        let refusal = change_event(&w, VotingStatus::OPEN).await.unwrap_err();
+        assert!(
+            refusal.downcast_ref::<VotingTransitionError>().is_some(),
+            "{refusal:#}"
+        );
+        assert!(
+            refusal
+                .to_string()
+                .contains("no Post of this event has published ballots"),
+            "{refusal}"
+        );
+        for election in &w.elections {
+            assert_eq!(online(&w, *election).await, VotingStatus::NOT_STARTED);
+        }
+        assert_eq!(event_online(&w).await, VotingStatus::NOT_STARTED);
+        w.finish().await;
+    })
+}
+
+/// Resuming a paused event reopens a Post paused on its own only when it
+/// has published ballots; the other stays paused and is reported.
+#[test]
+fn an_event_resume_leaves_out_the_posts_without_published_ballots() {
+    event_database::run(async {
+        let w = world(Options {
+            elections: 2,
+            ..Default::default()
+        })
+        .await;
+        let [published, unpublished] = [w.elections[0], w.elections[1]];
+        for post in [published, unpublished] {
+            change_election(&w, post, VotingStatus::PAUSED, VotingStatusChannel::ONLINE)
+                .await
+                .unwrap();
+        }
+        assert!(change_event(&w, VotingStatus::PAUSED)
+            .await
+            .unwrap()
+            .is_empty());
+        publish_only(&w, &[published]).await;
+        let skipped = change_event(&w, VotingStatus::OPEN).await.unwrap();
+        assert_eq!(skipped, vec![no_published_ballots(unpublished)]);
+        assert_eq!(online(&w, published).await, VotingStatus::OPEN);
+        assert_eq!(online(&w, unpublished).await, VotingStatus::PAUSED);
+        assert_eq!(event_online(&w).await, VotingStatus::OPEN);
+        w.finish().await;
+    })
+}
+
+/// A Start that would open no Post in a channel, the published one kept
+/// closed and the other without published ballots, is refused: the event
+/// never shows voting open where no Post is.
+#[test]
+fn an_event_start_that_opens_no_post_for_want_of_ballots_is_refused() {
+    event_database::run(async {
+        let w = world(Options {
+            elections: 2,
+            ..Default::default()
+        })
+        .await;
+        let [closed, unpublished] = [w.elections[0], w.elections[1]];
+        close_election(&w, closed, Some(&w.user)).await;
+        change_election(
+            &w,
+            unpublished,
+            VotingStatus::PAUSED,
+            VotingStatusChannel::ONLINE,
+        )
+        .await
+        .unwrap();
+        assert!(change_event(&w, VotingStatus::PAUSED)
+            .await
+            .unwrap()
+            .is_empty());
+        publish_only(&w, &[closed]).await;
+        let refusal = change_event(&w, VotingStatus::OPEN).await.unwrap_err();
+        assert!(
+            refusal.downcast_ref::<VotingTransitionError>().is_some(),
+            "{refusal:#}"
+        );
+        assert!(
+            refusal
+                .to_string()
+                .contains("no Post would open in the ONLINE channel"),
+            "{refusal}"
+        );
+        assert_eq!(online(&w, closed).await, VotingStatus::CLOSED);
+        assert_eq!(online(&w, unpublished).await, VotingStatus::PAUSED);
+        assert_eq!(event_online(&w).await, VotingStatus::PAUSED);
+        w.finish().await;
+    })
+}
+
+/// A scheduled event-wide opening skips the Posts without published ballots
+/// and opens the rest.
+#[test]
+fn a_scheduled_event_opening_skips_the_posts_without_published_ballots() {
+    event_database::run(async {
+        let w = world(Options {
+            elections: 2,
+            online_open: false,
+            ..Default::default()
+        })
+        .await;
+        let [published, unpublished] = [w.elections[0], w.elections[1]];
+        event_not_started(&w).await;
+        publish_only(&w, &[published]).await;
+        let mut client = w.client().await;
+        let tx = client.transaction().await.unwrap();
+        let skipped = update_scheduled_event_voting_status_for(
+            &tx,
+            &w.tenant.to_string(),
+            &w.event.to_string(),
+            &VotingStatus::OPEN,
+            &Some(vec![VotingStatusChannel::ONLINE]),
+            &HashSet::new(),
+            None,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            skipped
+                .get(&unpublished.to_string())
+                .map(|(_, refusal)| refusal),
+            Some(&TransitionRefusal::NoPublishedBallots)
+        );
+        assert!(!skipped.contains_key(&published.to_string()));
+        assert_eq!(online(&w, published).await, VotingStatus::OPEN);
+        assert_eq!(online(&w, unpublished).await, VotingStatus::NOT_STARTED);
         w.finish().await;
     })
 }

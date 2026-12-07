@@ -4208,8 +4208,16 @@ const tagalogTranslation: TranslationType = {
             skippedElections: {
                 dismiss: "Isara",
                 title: "May mga halalang nananatiling sarado",
+                publicationTitle_one: "{{count}} halalan ang wala sa publication na ito",
+                publicationTitle_other: "{{count}} halalan ang wala sa publication na ito",
                 ballotBoxSealPolicy:
                     "Nananatiling sarado ang {{name}}: nagsara na ang botohan nito at pinal ang pagsasara sa I-seal sa pagsasara.",
+                keysCeremonyMissing:
+                    "Wala pang seremonya ng mga susi ang {{name}}. Isagawa ang seremonya ng mga susi nito, saka bumuo muli ng publication ng event o i-publish ito mula sa sarili nitong Publish tab.",
+                keysCeremonyUnfinished:
+                    "Hindi pa tapos ang seremonya ng mga susi ng {{name}}. Kapag tapos na ito, bumuo muli ng publication ng event o i-publish ito mula sa sarili nitong Publish tab.",
+                noPublishedBallots:
+                    "Hindi binuksan ang {{name}}: wala itong na-publish na balota. Kapag na-publish na ang mga balota nito, simulan ito mula sa sarili nitong Publish tab.",
                 other: "Hindi binago ang {{name}} ({{reason}}).",
             },
             dialog: {

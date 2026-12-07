@@ -768,6 +768,7 @@ async fn initialization_refusals_are_readable_json_for_post_and_event_opening()
         let client = services.client().await;
         let event = rows::event(&services.hasura).await;
         let election = post_of(&services.hasura, &event, "required-init").await;
+        published_for(&services.hasura, &event, &election).await;
         rows::execute(
             &services.hasura,
             "UPDATE sequent_backend.election SET presentation=$2 WHERE id=$1",

@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::postgres::ballot_box_seal::list_for_elections;
+use crate::postgres::ballot_publication::get_ballot_publication;
 use crate::postgres::election::{get_election_by_id, get_elections, update_election_voting_status};
 use crate::postgres::election_event::{get_election_event_by_id, update_election_event_status};
 use crate::postgres::trusted_write;
@@ -12,7 +13,7 @@ use deadpool_postgres::Transaction;
 use sequent_core::ballot::*;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
 use sequent_core::signing::{SigningAction, SigningRequirement};
-use sequent_core::types::hasura::core::{ElectionEvent, VotingChannels};
+use sequent_core::types::hasura::core::{BallotPublication, ElectionEvent, VotingChannels};
 use serde_json::value::Value;
 use tracing::{event, info, instrument, warn, Level};
 
@@ -343,6 +344,22 @@ async fn update_event_voting_status_impl(
         Default::default()
     };
 
+    // An opening leaves out the Posts no active publication covers: their
+    // voters would find no ballot (test twins outside their ERT event stay
+    // unopened anyway).
+    let twins_open = *new_status == VotingStatus::OPEN
+        && elections.iter().any(is_test_copy)
+        && is_rehearsal_event(hasura_transaction, tenant_id, election_event_id).await?;
+    let unpublished: HashSet<String> = if *new_status == VotingStatus::OPEN {
+        posts_without_published_ballots(
+            &elections,
+            &get_ballot_publication(hasura_transaction, tenant_id, election_event_id).await?,
+            twins_open,
+        )
+    } else {
+        HashSet::new()
+    };
+
     // With Seal at close, an event-wide opening leaves closed Posts, and
     // Posts that have seals, closed (VOTE-FREEZE).
     let sealed_elections: HashSet<String> = if *new_status == VotingStatus::OPEN
@@ -388,11 +405,19 @@ async fn update_event_voting_status_impl(
     let mut skipped: BTreeMap<String, (String, TransitionRefusal)> = elections
         .iter()
         .filter_map(|election| {
-            let refusal = opening_refusals.get(&election.id).cloned().or_else(|| {
-                // A scheduled opening leaves Posts with seals closed too.
-                (seal_policy_on && sealed_elections.contains(&election.id))
-                    .then_some(TransitionRefusal::BallotBoxSealPolicy)
-            })?;
+            let refusal = opening_refusals
+                .get(&election.id)
+                .cloned()
+                .or_else(|| {
+                    // A scheduled opening leaves Posts with seals closed too.
+                    (seal_policy_on && sealed_elections.contains(&election.id))
+                        .then_some(TransitionRefusal::BallotBoxSealPolicy)
+                })
+                .or_else(|| {
+                    unpublished
+                        .contains(&election.id)
+                        .then_some(TransitionRefusal::NoPublishedBallots)
+                })?;
             let election_channels = configured.get(&election.id)?;
             let status = elections_status.get(&election.id)?;
             channels
@@ -417,6 +442,7 @@ async fn update_event_voting_status_impl(
         .filter(|(election_id, _)| {
             !opening_refusals.contains_key(election_id)
                 && !(seal_policy_on && sealed_elections.contains(election_id))
+                && !unpublished.contains(election_id)
         })
         .collect();
     for (election_id, (name, refusal)) in &skipped {
@@ -430,6 +456,7 @@ async fn update_event_voting_status_impl(
     // The board learns of the change once it is saved (and its seals made).
     let mut board_posts: Vec<(VotingStatusChannel, Vec<String>)> = vec![];
     let mut kept_under_signatures: Vec<(VotingStatusChannel, Vec<String>)> = vec![];
+    let mut left_unpublished: Vec<(VotingStatusChannel, Vec<String>)> = vec![];
 
     let mut logged_changes = 0_usize;
     for channel in channels {
@@ -496,6 +523,10 @@ async fn update_event_voting_status_impl(
             ).into());
         }
 
+        if let Some(refusal) = no_published_ballots_refusal(&elections, &unpublished, twins_open) {
+            return Err(VotingTransitionError(refusal).into());
+        }
+
         // Only the Posts this Start opens: the ones it leaves alone (not
         // enabled, or kept closed under Seal at close) don't refuse it (R11 S2).
         let mut blocked: Vec<String> = vec![];
@@ -509,16 +540,22 @@ async fn update_event_voting_status_impl(
             if election_status.status_by_channel(channel) == VotingStatus::OPEN {
                 continue;
             }
-            let change = manual_post_change(
-                ballot_box_seal::seal_policy(&election_event),
-                closing,
-                &election.id,
-                election.voting_channels.as_ref(),
+            let change = unpublished_post_change(
+                manual_post_change(
+                    ballot_box_seal::seal_policy(&election_event),
+                    closing,
+                    &election.id,
+                    election.voting_channels.as_ref(),
+                    election_status,
+                    sealed_elections.contains(&election.id),
+                    channel,
+                    new_status,
+                )?,
+                !unpublished.contains(&election.id),
                 election_status,
-                sealed_elections.contains(&election.id),
                 channel,
                 new_status,
-            )?;
+            );
             if change == ManualPostChange::Apply {
                 blocked.push(refusal.message(&election.id, new_status, &current_voting_status));
             }
@@ -532,20 +569,42 @@ async fn update_event_voting_status_impl(
 
         let mut elections_ids: Vec<String> = Vec::new();
         let mut kept: Vec<String> = vec![];
+        let mut unpublished_names: Vec<String> = vec![];
         if *new_status == VotingStatus::OPEN || *new_status == VotingStatus::CLOSED {
             for election in &elections {
                 if let Some(status) = elections_status.get_mut(&election.id) {
-                    match manual_post_change(
-                        ballot_box_seal::seal_policy(&election_event),
-                        closing,
-                        &election.id,
-                        election.voting_channels.as_ref(),
+                    match unpublished_post_change(
+                        manual_post_change(
+                            ballot_box_seal::seal_policy(&election_event),
+                            closing,
+                            &election.id,
+                            election.voting_channels.as_ref(),
+                            status,
+                            sealed_elections.contains(&election.id),
+                            channel,
+                            new_status,
+                        )?,
+                        !unpublished.contains(&election.id),
                         status,
-                        sealed_elections.contains(&election.id),
                         channel,
                         new_status,
-                    )? {
+                    ) {
                         ManualPostChange::Apply => {}
+                        ManualPostChange::NoPublishedBallots => {
+                            info!(
+                                election_id = %election.id,
+                                ?channel,
+                                refusal = TransitionRefusal::NoPublishedBallots.code(),
+                                "Not opening this Post: no active publication covers it, so its \
+                                 voters would find no ballot"
+                            );
+                            let name = post_display_name(election, &language);
+                            unpublished_names.push(name.clone());
+                            skipped
+                                .entry(election.id.clone())
+                                .or_insert_with(|| (name, TransitionRefusal::NoPublishedBallots));
+                            continue;
+                        }
                         ManualPostChange::NotEnabled => {
                             info!(
                                 election_id = %election.id,
@@ -597,6 +656,9 @@ async fn update_event_voting_status_impl(
         if !kept.is_empty() {
             kept_under_signatures.push((channel, kept));
         }
+        if !unpublished_names.is_empty() {
+            left_unpublished.push((channel, unpublished_names));
+        }
 
         board_posts.push((channel, elections_ids));
     }
@@ -627,6 +689,18 @@ async fn update_event_voting_status_impl(
         {
             return Err(VotingTransitionError(format!(
                 "Voting can't start: no Post would open in the {channel} channel. While closing needs signatures, voting closed under signatures stays closed: {}.",
+                name_list(names)
+            ))
+            .into());
+        }
+    }
+    for (channel, names) in &left_unpublished {
+        if !elections_status
+            .values()
+            .any(|status| status.status_by_channel(*channel) == VotingStatus::OPEN)
+        {
+            return Err(VotingTransitionError(format!(
+                "Voting can't start: no Post would open in the {channel} channel. These Posts have no published ballots: {}.",
                 name_list(names)
             ))
             .into());
@@ -1025,6 +1099,9 @@ pub enum TransitionRefusal {
     /// With Do not seal, while closing needs signatures, voting closed
     /// under signatures stays closed, as at the Post's own Start.
     ClosedUnderSignatures,
+    /// No active publication covers the Post: an event-wide Start or Resume
+    /// leaves it out, as its voters would find no ballot.
+    NoPublishedBallots,
 }
 
 impl TransitionRefusal {
@@ -1040,6 +1117,7 @@ impl TransitionRefusal {
             TransitionRefusal::BallotBoxSealPolicy => "ballot-box-seal-policy",
             TransitionRefusal::TestCopyOutsideRehearsal => "test-copy-outside-rehearsal",
             TransitionRefusal::ClosedUnderSignatures => "closed-under-signatures",
+            TransitionRefusal::NoPublishedBallots => "no-published-ballots",
         }
     }
 
@@ -1074,6 +1152,9 @@ impl TransitionRefusal {
                 "election {election_id:?} is an ERT test election: it opens only in the ERT event, never in the official event or its final test"
             ),
             TransitionRefusal::ClosedUnderSignatures => "Voting can't start again: while closing needs signatures, voting closed under signatures stays closed.".to_string(),
+            TransitionRefusal::NoPublishedBallots => format!(
+                "Post {election_id:?} has no published ballots: no active publication covers it, so its voters would find no ballot."
+            ),
         }
     }
 }
@@ -1362,6 +1443,84 @@ pub enum ManualPostChange {
     /// With Do not seal, while closing needs signatures, a Start leaves a
     /// Post whose channel is CLOSED closed, as the Post's own Start does.
     ClosedUnderSignatures,
+    /// A Start or Resume leaves a Post that no active publication covers as
+    /// it is: its voters would find no ballot.
+    NoPublishedBallots,
+}
+
+/// Why a manual event-wide Start or Resume can't run at all.
+pub const NO_PUBLISHED_BALLOTS_REFUSAL: &str =
+    "Voting can't open: no Post of this event has published ballots. Publish the ballots first.";
+
+/// The Posts an event-wide opening can open: every Post of an ERT event
+/// (`twins_open`), and elsewhere all but the test twins, which stay
+/// unopened there ([`keep_test_copies_unopened`]).
+fn openable_posts(
+    elections: &[sequent_core::types::hasura::core::Election],
+    twins_open: bool,
+) -> impl Iterator<Item = &sequent_core::types::hasura::core::Election> {
+    elections
+        .iter()
+        .filter(move |election| twins_open || !is_test_copy(election))
+}
+
+/// The Posts an event-wide Start or Resume leaves out because they have no
+/// published ballots: no publication that published its ballots and hasn't
+/// been retired lists them. Test twins that stay unopened anyway aren't
+/// listed.
+pub fn posts_without_published_ballots(
+    elections: &[sequent_core::types::hasura::core::Election],
+    publications: &[BallotPublication],
+    twins_open: bool,
+) -> HashSet<String> {
+    let published: HashSet<&String> = publications
+        .iter()
+        .filter(|publication| {
+            publication.published_at.is_some() && publication.deleted_at.is_none()
+        })
+        .flat_map(|publication| publication.election_ids.iter().flatten())
+        .collect();
+    openable_posts(elections, twins_open)
+        .filter(|election| !published.contains(&election.id))
+        .map(|election| election.id.clone())
+        .collect()
+}
+
+/// The message a manual event-wide Start or Resume fails with when none of
+/// the Posts it can open has published ballots (`unpublished`, see
+/// [`posts_without_published_ballots`]): it would open an event with no
+/// ballot to cast. `None` when one has.
+pub fn no_published_ballots_refusal(
+    elections: &[sequent_core::types::hasura::core::Election],
+    unpublished: &HashSet<String>,
+    twins_open: bool,
+) -> Option<String> {
+    let mut openable = openable_posts(elections, twins_open).peekable();
+    (openable.peek().is_some() && openable.all(|election| unpublished.contains(&election.id)))
+        .then(|| NO_PUBLISHED_BALLOTS_REFUSAL.to_string())
+}
+
+/// What an event-wide change does at a Post with or without published
+/// ballots (`published`), once [`manual_post_change`] said `change`: a
+/// Start or Resume that would open a channel of a Post without them leaves
+/// the Post out. A channel already open, the other changes and the other
+/// outcomes are as `change` says.
+pub fn unpublished_post_change(
+    change: ManualPostChange,
+    published: bool,
+    status: &ElectionStatus,
+    channel: VotingStatusChannel,
+    new_status: &VotingStatus,
+) -> ManualPostChange {
+    if change == ManualPostChange::Apply
+        && !published
+        && *new_status == VotingStatus::OPEN
+        && status.status_by_channel(channel) != VotingStatus::OPEN
+    {
+        ManualPostChange::NoPublishedBallots
+    } else {
+        change
+    }
 }
 
 /// What an event-wide manual change of `channel` to `new_status` does at the
@@ -2249,6 +2408,232 @@ mod test_copy_tests {
         assert_eq!(
             board,
             vec![(VotingStatusChannel::ONLINE, vec!["e1".to_string()])]
+        );
+    }
+}
+
+#[cfg(test)]
+mod published_ballots_tests {
+    use super::*;
+    use sequent_core::types::hasura::core::Election;
+
+    fn post(id: &str) -> Election {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "tenant_id": "tenant", "election_event_id": "event",
+        }))
+        .unwrap()
+    }
+
+    fn twin(id: &str) -> Election {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "tenant_id": "tenant", "election_event_id": "event",
+            "annotations": {"test_copy_of": "a"},
+        }))
+        .unwrap()
+    }
+
+    fn publication(election_ids: &[&str], published: bool, retired: bool) -> BallotPublication {
+        serde_json::from_value(serde_json::json!({
+            "id": "publication", "tenant_id": "tenant", "election_event_id": "event",
+            "election_ids": election_ids,
+            "published_at": published.then_some("2026-12-07T08:00:00+00:00"),
+            "deleted_at": retired.then_some("2026-12-07T09:00:00+00:00"),
+        }))
+        .unwrap()
+    }
+
+    fn ids(ids: &[&str]) -> HashSet<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    fn with_channel(value: VotingStatus) -> ElectionStatus {
+        let mut status = ElectionStatus::default();
+        if value != VotingStatus::NOT_STARTED {
+            status.set_status_by_channel(VotingStatusChannel::ONLINE, VotingStatus::OPEN);
+            status.set_status_by_channel(VotingStatusChannel::ONLINE, value);
+        }
+        status
+    }
+
+    fn change_at(
+        change: ManualPostChange,
+        published: bool,
+        current: VotingStatus,
+        new_status: VotingStatus,
+    ) -> ManualPostChange {
+        unpublished_post_change(
+            change,
+            published,
+            &with_channel(current),
+            VotingStatusChannel::ONLINE,
+            &new_status,
+        )
+    }
+
+    #[test]
+    fn an_opening_leaves_out_only_the_posts_without_published_ballots() {
+        let posts = [post("a"), post("b"), post("c")];
+        assert_eq!(
+            posts_without_published_ballots(
+                &posts,
+                &[publication(&["a", "b", "c"], true, false)],
+                false
+            ),
+            ids(&[])
+        );
+        assert_eq!(
+            posts_without_published_ballots(&posts, &[publication(&["a"], true, false)], false),
+            ids(&["b", "c"])
+        );
+        assert_eq!(
+            posts_without_published_ballots(&posts, &[], false),
+            ids(&["a", "b", "c"])
+        );
+        // Per-Post publications add up.
+        assert_eq!(
+            posts_without_published_ballots(
+                &posts,
+                &[
+                    publication(&["a"], true, false),
+                    publication(&["c"], true, false)
+                ],
+                false
+            ),
+            ids(&["b"])
+        );
+    }
+
+    #[test]
+    fn a_retired_or_unpublished_publication_publishes_no_ballots() {
+        let posts = [post("a"), post("b")];
+        // The only publication of "a" was retired; "b"'s is generated but
+        // not published yet.
+        assert_eq!(
+            posts_without_published_ballots(
+                &posts,
+                &[
+                    publication(&["a"], true, true),
+                    publication(&["b"], false, false)
+                ],
+                false
+            ),
+            ids(&["a", "b"])
+        );
+        // A retired publication doesn't hide the active one.
+        assert_eq!(
+            posts_without_published_ballots(
+                &posts,
+                &[
+                    publication(&["a", "b"], true, true),
+                    publication(&["a", "b"], true, false)
+                ],
+                false
+            ),
+            ids(&[])
+        );
+    }
+
+    #[test]
+    fn test_twins_are_left_out_only_where_they_can_open() {
+        let posts = [post("a"), twin("a:test")];
+        let published = [publication(&["a"], true, false)];
+        assert_eq!(
+            posts_without_published_ballots(&posts, &published, false),
+            ids(&[])
+        );
+        assert_eq!(
+            posts_without_published_ballots(&posts, &published, true),
+            ids(&["a:test"])
+        );
+    }
+
+    #[test]
+    fn a_manual_opening_is_refused_only_when_no_post_has_published_ballots() {
+        let posts = [post("a"), post("b")];
+        assert_eq!(
+            no_published_ballots_refusal(&posts, &ids(&["a", "b"]), false).as_deref(),
+            Some(NO_PUBLISHED_BALLOTS_REFUSAL)
+        );
+        assert_eq!(
+            no_published_ballots_refusal(&posts, &ids(&["b"]), false),
+            None
+        );
+        assert_eq!(no_published_ballots_refusal(&posts, &ids(&[]), false), None);
+        assert_eq!(no_published_ballots_refusal(&[], &ids(&[]), false), None);
+        // Outside the ERT event a twin can't open, so it doesn't count.
+        let with_twin = [post("a"), twin("a:test")];
+        assert_eq!(
+            no_published_ballots_refusal(&with_twin, &ids(&["a"]), false).as_deref(),
+            Some(NO_PUBLISHED_BALLOTS_REFUSAL)
+        );
+        assert_eq!(
+            no_published_ballots_refusal(&with_twin, &ids(&["a"]), true),
+            None
+        );
+    }
+
+    #[test]
+    fn a_start_or_resume_leaves_a_post_without_published_ballots_as_it_was() {
+        for current in [VotingStatus::NOT_STARTED, VotingStatus::PAUSED] {
+            assert_eq!(
+                change_at(
+                    ManualPostChange::Apply,
+                    false,
+                    current.clone(),
+                    VotingStatus::OPEN
+                ),
+                ManualPostChange::NoPublishedBallots,
+                "{current:?}"
+            );
+            assert_eq!(
+                change_at(ManualPostChange::Apply, true, current, VotingStatus::OPEN),
+                ManualPostChange::Apply
+            );
+        }
+    }
+
+    #[test]
+    fn a_post_already_open_or_another_change_is_untouched() {
+        assert_eq!(
+            change_at(
+                ManualPostChange::Apply,
+                false,
+                VotingStatus::OPEN,
+                VotingStatus::OPEN
+            ),
+            ManualPostChange::Apply
+        );
+        for (current, new_status) in [
+            (VotingStatus::OPEN, VotingStatus::PAUSED),
+            (VotingStatus::OPEN, VotingStatus::CLOSED),
+            (VotingStatus::PAUSED, VotingStatus::CLOSED),
+        ] {
+            assert_eq!(
+                change_at(ManualPostChange::Apply, false, current, new_status),
+                ManualPostChange::Apply
+            );
+        }
+    }
+
+    #[test]
+    fn a_post_left_out_for_another_reason_keeps_that_reason() {
+        for change in [
+            ManualPostChange::NotEnabled,
+            ManualPostChange::KeptClosed,
+            ManualPostChange::ClosedUnderSignatures,
+        ] {
+            assert_eq!(
+                change_at(change, false, VotingStatus::CLOSED, VotingStatus::OPEN),
+                change
+            );
+        }
+    }
+
+    #[test]
+    fn the_reason_has_a_stable_code() {
+        assert_eq!(
+            TransitionRefusal::NoPublishedBallots.code(),
+            "no-published-ballots"
         );
     }
 }

@@ -30,8 +30,8 @@ export function brandReach(
 /**
  * Keeps how far the mark reaches on `root`, as the BRAND_TOP, BRAND_BOTTOM
  * and BRAND_RIGHT variables, while the mark changes size (fonts and images
- * load late) and place (a turn of the device, or a step of the page that puts
- * it elsewhere: the document scan has it at the bottom). Returns how to stop.
+ * load late) and place (a turn of the device, or a step of the page that draws
+ * it otherwise: the document scan shows only its symbol). Returns how to stop.
  */
 export function watchBrandReach(
     brand: HTMLElement,
