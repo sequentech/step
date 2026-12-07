@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import React from "react"
 import {Chip, Stack, SxProps, Theme} from "@mui/material"
+import {getContrastRatio} from "@mui/material/styles"
 import {useTranslation} from "react-i18next"
 import {EVotingStatus, IElectionEventStatus, IElectionStatus} from "@sequentech/ui-core"
 
@@ -54,6 +55,17 @@ export const PostPausedChips: React.FC<{
                     key={pause}
                     size="small"
                     color="warning"
+                    sx={({palette}) => {
+                        const {black, white} = palette.common
+                        const background = palette.warning.main
+                        return {
+                            color:
+                                getContrastRatio(background, black) >=
+                                getContrastRatio(background, white)
+                                    ? black
+                                    : white,
+                        }
+                    }}
                     className={`post-paused-${pause}`}
                     label={t(`publish.postPaused.${pause}`)}
                 />
