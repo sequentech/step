@@ -3,7 +3,7 @@
     "type": "module",
     "private": true,
     "devDependencies": {
-        "glob": "^11.1.0",
+        "glob": "^14.0.6",
         "js-yaml": "^4.3.1",
         "prettier": "^3.3.3",
         "yaml": "^2.8.3",
@@ -16,7 +16,7 @@
         "prettify:fix": "yarn sort-yaml && prettier --write ."
     },
     "resolutions": {
-        "glob": "11.1.0",
+        "glob": "14.0.6",
         "js-yaml": "4.3.1",
         "minimatch": "^10.2.3",
         "yaml": "^2.8.3"
