@@ -294,6 +294,17 @@ describe("account actions", () => {
         expect(localStorage.getItem("token")).toBeNull()
     })
 
+    it("sends the logout a return address without leftover OIDC parameters", async () => {
+        const {openEvent} = renderProvider()
+        await openEvent()
+        await screen.findByText(signedIn)
+        window.history.replaceState(null, "", "/?lang=en&state=leftover#session_state=leftover")
+
+        act(() => auth.logout())
+
+        expect(client().logout).toHaveBeenCalledWith({redirectUri: "http://localhost/?lang=en"})
+    })
+
     it("opens the voter's Keycloak account page", async () => {
         const {openEvent} = renderProvider()
         await openEvent()

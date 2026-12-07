@@ -4,7 +4,11 @@
 
 import {act, renderHook, waitFor} from "@testing-library/react"
 import {afterEach, beforeEach, expect, it, jest} from "@jest/globals"
-import Keycloak, {type KeycloakInitOptions} from "keycloak-js"
+import Keycloak, {
+    type KeycloakAccountOptions,
+    type KeycloakInitOptions,
+    type KeycloakLogoutOptions,
+} from "keycloak-js"
 import {useAuthenticatedResults} from "./useAuthenticatedResults"
 import type {GlobalSettings} from "../providers/SettingsContextProvider"
 
@@ -34,8 +38,11 @@ function session(token: string) {
         }),
         updateToken: jest.fn(async () => false),
         loadUserProfile: jest.fn(async () => ({username: "synthetic-voter"})),
-        logout: jest.fn(async () => {}),
-        accountManagement: jest.fn(async () => {}),
+        logout: jest.fn(async (_options?: KeycloakLogoutOptions) => {}),
+        /** A hash on the current page, the one navigation jsdom performs. */
+        createAccountUrl: jest.fn(
+            (_options?: KeycloakAccountOptions) => new URL("#account", window.location.href).href
+        ),
         onTokenExpired: undefined as (() => void) | undefined,
     }
     return {adapter, finish: () => finish(true)}
@@ -93,3 +100,32 @@ for (const change of ["event", "server", "client"] as const) {
         hook.unmount()
     })
 }
+
+it("sends Keycloak return addresses without leftover OIDC parameters", async () => {
+    window.history.replaceState(
+        null,
+        "",
+        "/results?lang=en&code=leftover&state=leftover#iss=leftover"
+    )
+    const {adapter, finish} = session("token-clean")
+    jest.mocked(Keycloak).mockImplementationOnce(() => adapter as unknown as jest.Mocked<Keycloak>)
+    const hook = renderHook(() =>
+        useAuthenticatedResults(settings, "tenant-synthetic", "event-clean", true)
+    )
+    await act(async () => finish())
+    await waitFor(() => expect(hook.result.current.token).toBe("token-clean"))
+    expect(window.location.href).toBe("http://localhost/results?lang=en")
+    expect(adapter.init).toHaveBeenCalledWith(
+        expect.objectContaining({redirectUri: "http://localhost/results?lang=en"})
+    )
+
+    window.history.replaceState(null, "", "/results?lang=en&error=leftover#top")
+    act(() => hook.result.current.userProfile?.openLink?.())
+    expect(adapter.createAccountUrl).toHaveBeenCalledWith({
+        redirectUri: "http://localhost/results?lang=en",
+    })
+
+    act(() => hook.result.current.logout?.())
+    expect(adapter.logout).toHaveBeenCalledWith({redirectUri: "http://localhost/results?lang=en"})
+    hook.unmount()
+})

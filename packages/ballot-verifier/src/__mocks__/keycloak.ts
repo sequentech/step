@@ -5,6 +5,7 @@ import type {
     KeycloakAccountOptions,
     KeycloakConfig,
     KeycloakInitOptions,
+    KeycloakLogoutOptions,
     KeycloakProfile,
 } from "keycloak-js"
 
@@ -45,7 +46,7 @@ export default class FakeKeycloak {
         if (profile instanceof Error) throw profile
         return profile
     })
-    readonly logout = jest.fn(async () => undefined)
+    readonly logout = jest.fn(async (_options?: KeycloakLogoutOptions) => undefined)
     readonly hasRealmRole = jest.fn((role: string) => role === "voter")
     /** A hash on the current page, the one navigation jsdom performs. */
     readonly createAccountUrl = jest.fn(

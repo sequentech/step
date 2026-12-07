@@ -288,7 +288,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
             return
         }
         localStorage.removeItem("token")
-        keycloak.logout()
+        keycloak.logout({redirectUri: getCleanHref()})
     }
 
     const login = (tenantId: string, eventId: string, defaultLocale?: string) => {
