@@ -3502,6 +3502,10 @@ const spanishTranslation: TranslationType = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Rechazado",
+                    skipped: "Sin cambios",
+                    mixed: "Resultados mixtos",
+                    unknownOutcome: "Intentado (resultado desconocido)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },

@@ -3057,6 +3057,10 @@ const dutchTranslation: TranslationType = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Geweigerd",
+                    skipped: "Geen wijziging",
+                    mixed: "Gemengde uitkomsten",
+                    unknownOutcome: "Geprobeerd (uitkomst onbekend)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },

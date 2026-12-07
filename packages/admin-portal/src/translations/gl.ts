@@ -3046,6 +3046,10 @@ const galegoTranslation: TranslationType = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Rexeitado",
+                    skipped: "Sen cambios",
+                    mixed: "Resultados mixtos",
+                    unknownOutcome: "Tentado (resultado descoñecido)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },

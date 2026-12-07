@@ -3037,6 +3037,10 @@ const basqueTranslation: TranslationType = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Baztertuta",
+                    skipped: "Aldaketarik ez",
+                    mixed: "Emaitza mistoak",
+                    unknownOutcome: "Saiakera eginda (emaitza ezezaguna)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },

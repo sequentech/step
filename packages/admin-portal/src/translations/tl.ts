@@ -3070,6 +3070,10 @@ const tagalogTranslation: TranslationType = {
                 statusKind: {
                     pending: "Nakabinbin",
                     ran: "Tumakbo",
+                    refused: "Tinanggihan",
+                    skipped: "Walang pagbabago",
+                    mixed: "Magkakaibang resulta",
+                    unknownOutcome: "Sinubukan (hindi alam ang resulta)",
                     cancelled: "Kinansela",
                     overdue: "Lampas na",
                 },

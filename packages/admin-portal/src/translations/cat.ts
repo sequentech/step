@@ -3066,6 +3066,10 @@ const catalanTranslation: TranslationType = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Rebutjat",
+                    skipped: "Sense canvis",
+                    mixed: "Resultats diversos",
+                    unknownOutcome: "Intentat (resultat desconegut)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },
