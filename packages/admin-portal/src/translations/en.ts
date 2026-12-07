@@ -5367,6 +5367,8 @@ const englishTranslation = {
                 registrySearch: "Not in the list? Search the registry by name or email",
                 registryLoading: "Looking in the registry",
                 registryError: "The registry could not be searched.",
+                registryOutOfReach:
+                    "Your permission labels don't reach this enrollment's Post, so its voters can't be looked up in the registry.",
                 noCandidates: "No voter in the registry matches. Try searching by name or email.",
                 candidates: "Voters in the registry",
                 alreadyEnrolled: "Already enrolled",

@@ -4814,6 +4814,8 @@ const catalanTranslation: TranslationType = {
                     "No és a la llista? Cerqueu al registre per nom o correu electrònic",
                 registryLoading: "S'està cercant al registre",
                 registryError: "No s'ha pogut cercar al registre.",
+                registryOutOfReach:
+                    "Les vostres etiquetes de permís no arriben al Lloc d'aquesta inscripció, així que no se'n poden cercar els votants al registre.",
                 noCandidates:
                     "Cap votant del registre coincideix. Proveu de cercar per nom o correu electrònic.",
                 candidates: "Votants del registre",

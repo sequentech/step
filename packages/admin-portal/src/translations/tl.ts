@@ -4847,6 +4847,8 @@ const tagalogTranslation: TranslationType = {
                 registrySearch: "Wala sa listahan? Maghanap sa talaan ayon sa pangalan o email",
                 registryLoading: "Naghahanap sa talaan",
                 registryError: "Hindi makapaghanap sa talaan.",
+                registryOutOfReach:
+                    "Hindi saklaw ng iyong mga label ng pahintulot ang Post ng enrollment na ito, kaya hindi mahahanap sa talaan ang mga botante nito.",
                 noCandidates:
                     "Walang botante sa talaan na tumutugma. Subukang maghanap ayon sa pangalan o email.",
                 candidates: "Mga botante sa talaan",

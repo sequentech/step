@@ -23,6 +23,7 @@ import {
     voterValue,
 } from "./approvalReview"
 import {Avatar, Help, Muted, Notice, OptionCard, OptionTitle, Tag} from "./approvalStyles"
+import {ERegistryLookup} from "./registryLookup"
 
 /** The choice of step 2 when no registry voter is the applicant. */
 export const NO_VOTER = "none"
@@ -79,8 +80,8 @@ export interface ApprovalVoterStepProps {
     onChoose: (chosen: string) => void
     search: string
     onSearch: (search: string) => void
-    loading: boolean
-    failed: boolean
+    /** Where the lookup of the candidates stands. */
+    lookup: ERegistryLookup
     /** A decided enrollment is shown without the choice. */
     readOnly?: boolean
     /** The enrollment compared, to say how viz-ocr read a passport's middle name. */
@@ -98,8 +99,7 @@ export const ApprovalVoterStep: React.FC<ApprovalVoterStepProps> = ({
     onChoose,
     search,
     onSearch,
-    loading,
-    failed,
+    lookup,
     readOnly = false,
     application,
     enrolledBecause,
@@ -138,9 +138,14 @@ export const ApprovalVoterStep: React.FC<ApprovalVoterStepProps> = ({
                     ? t("approvalsScreen.review.registrySearching")
                     : t("approvalsScreen.review.registryHelp", {fields})}
             </Help>
-            {failed && (
+            {lookup === ERegistryLookup.FAILED && (
                 <Notice data-tone="error" role="alert" sx={{marginBottom: "12px"}}>
                     {t("approvalsScreen.review.registryError")}
+                </Notice>
+            )}
+            {lookup === ERegistryLookup.OUT_OF_REACH && (
+                <Notice data-tone="warning" role="status" sx={{marginBottom: "12px"}}>
+                    {t("approvalsScreen.review.registryOutOfReach")}
                 </Notice>
             )}
             <Box
@@ -148,13 +153,13 @@ export const ApprovalVoterStep: React.FC<ApprovalVoterStepProps> = ({
                 aria-label={String(t("approvalsScreen.review.candidates"))}
                 sx={{display: "flex", flexDirection: "column", gap: "10px"}}
             >
-                {loading && (
+                {lookup === ERegistryLookup.LOADING && (
                     <CircularProgress
                         size={24}
                         aria-label={String(t("approvalsScreen.review.registryLoading"))}
                     />
                 )}
-                {!loading && !failed && candidates.length === 0 && (
+                {lookup === ERegistryLookup.DONE && candidates.length === 0 && (
                     <Muted>{t("approvalsScreen.review.noCandidates")}</Muted>
                 )}
                 {candidates.map((candidate) => {

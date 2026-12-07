@@ -4791,6 +4791,8 @@ const galegoTranslation: TranslationType = {
                     "Non está na lista? Busque no rexistro por nome ou correo electrónico",
                 registryLoading: "Buscando no rexistro",
                 registryError: "Non se puido buscar no rexistro.",
+                registryOutOfReach:
+                    "As súas etiquetas de permisos non alcanzan o Posto desta inscrición, así que non se poden buscar os seus votantes no rexistro.",
                 noCandidates:
                     "Ningún votante do rexistro coincide. Probe a buscar por nome ou correo electrónico.",
                 candidates: "Votantes do rexistro",
