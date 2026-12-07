@@ -18,6 +18,7 @@ import {useTenantStore} from "@/providers/TenantContextProvider"
 import {SET_ROLE_PERMISSION} from "@/queries/SetRolePermission"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {canEditRolePermission, rolePermissionEdit} from "@/services/RolePermissionEdit"
+import {permissionQuickFilter} from "./permissionQuickFilter"
 
 type EnumObject = {[key: string]: number | string}
 type EnumObjectEnum<E extends EnumObject> = E extends {[key: string]: infer ET | string}
@@ -58,7 +59,7 @@ export const EditRole: React.FC<EditRoleProps> = ({id, close, permissions}) => {
 
     let validPermissions = getEnumValues(IPermissions)
 
-    let rows: Array<IPermission & {id: string; active: boolean; editable: boolean}> = (
+    let rows: Array<IPermission & {id: string; active: boolean; editable: boolean; displayName?: string}> = (
         permissions || []
     )
         .filter(
@@ -67,7 +68,7 @@ export const EditRole: React.FC<EditRoleProps> = ({id, close, permissions}) => {
         .map((permission) => ({
             ...permission,
             id: permission.id || "",
-            name: permission.name && t(`usersAndRolesScreen.permissions.${permission.name}`),
+            displayName: permission.name && t(`usersAndRolesScreen.permissions.${permission.name}`),
             active: (!!permission.name && rolePermissions.includes(permission.name)) || false,
             editable: !!permission.name && canEditRolePermission(edit, permission.name),
         }))
@@ -105,7 +106,8 @@ export const EditRole: React.FC<EditRoleProps> = ({id, close, permissions}) => {
 
     const columns: GridColDef[] = [
         {
-            field: "name",
+            field: "displayName",
+            getApplyQuickFilterFn: permissionQuickFilter,
             headerName: "Permission",
             width: 350,
             editable: false,
