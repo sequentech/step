@@ -79,6 +79,10 @@ pub enum Queue {
     ElectoralLogBatch,
     #[strum(serialize = "electoral_log_event_queue")]
     ElectoralLogEvent,
+    /// Electoral log events that are not stored, kept for an operator. No
+    /// worker consumes it.
+    #[strum(serialize = "electoral_log_dead_letter_queue")]
+    ElectoralLogDeadLetter,
 }
 
 impl Queue {
