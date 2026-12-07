@@ -26,7 +26,7 @@ window.kcContext.sequentRegistration = {
 <#-- What the voter submitted in the channel choice, when the form comes back with errors. -->
 <#if register?? && register.formData??>
 window.kcContext.messagingFormData = {
-<#list ["sequent.otp-channel", "sequent.whatsapp-number", "sequent.viber-number", "sequent.message-consent"] as field>
+<#list ["sequent.otp-channel", "sequent.second-factor", "sequent.whatsapp-number", "sequent.viber-number", "sequent.message-consent"] as field>
 <#if (register.formData[field])?? && register.formData[field]?is_string>
     "${field}": decodeHtmlEntities("${register.formData[field]?js_string}"),
 </#if>
@@ -72,6 +72,15 @@ window.kcContext.clientBaseUrl = decodeHtmlEntities("${client.baseUrl?js_string}
 <#list storedAttributes as attribute>
 <#if attribute.key??>
 <#assign scanovateKeys = scanovateKeys + [attribute.key]>
+</#if>
+</#list>
+</#if>
+<#-- The names of the authenticator apps the set-up page lists, as Keycloak's bundles have them. -->
+<#assign authenticatorAppKeys = []>
+<#if enrollmentAuthenticatorApp?? && enrollmentAuthenticatorApp.applications??>
+<#list enrollmentAuthenticatorApp.applications as application>
+<#if application?is_string>
+<#assign authenticatorAppKeys = authenticatorAppKeys + [application]>
 </#if>
 </#list>
 </#if>
@@ -207,8 +216,9 @@ window.kcContext.clientBaseUrl = decodeHtmlEntities("${client.baseUrl?js_string}
     "enrollmentOutcomeValidated", "registerFinishTitle", "registerFinishMessage",
     "registerFinishManualTitle", "registerFinishManualMessage", "registerFinishRejectedTitle",
     "registerFinishRejectedMessage", "rejectReasonListItems", "messageFinishTitle",
-    "messageFinish", "pageExpiredMsg2", "doClickHere", "empty"
-] + scanovateKeys as key>
+    "messageFinish", "pageExpiredMsg2", "doClickHere", "empty",
+    "loginTotpType", "loginTotp.totp", "loginTotpAlgorithm", "loginTotpDigits", "loginTotpInterval"
+] + scanovateKeys + authenticatorAppKeys as key>
 <#if msg(key) != key>
 window.kcContext["x-keycloakify"].messages["${key}"] = decodeHtmlEntities("${msg(key)?js_string}");
 </#if>

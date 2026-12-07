@@ -10,11 +10,11 @@ import {
     RegistrationFormMode,
     type SequentRegistration,
 } from "../KcContext"
-import ChannelChoice, {asksForChannel} from "../enrollment/ChannelChoice"
+import ChannelChoice, {asksForChannel, useChannelChoice} from "../enrollment/ChannelChoice"
 import {approvedConsentNotice, consentNoticeFor} from "../enrollment/consentPlacement"
 import CredentialFields from "../enrollment/CredentialFields"
 import type {EnrollmentPageProps} from "../enrollment/pageProps"
-import ProfileFields, {useProfileForm} from "../enrollment/ProfileFields"
+import ProfileFields, {useProfileForm, withRequired} from "../enrollment/ProfileFields"
 import {credentialPlacement, visibleAttributes} from "../enrollment/profile"
 import {EnrollmentStep, enrollmentFrame} from "../scanovate/text"
 
@@ -40,12 +40,18 @@ export default function Register(props: EnrollmentPageProps<"register.ftl">) {
             ),
         [profile.attributesByName, registration.hiddenAttributes]
     )
-    const form = useProfileForm({
+    const profileForm = useProfileForm({
         kcContext,
         i18n,
         attributes,
         locked: registration.lockedAttributes,
     })
+    const choice = useChannelChoice(profileForm)
+    // Codes by Email, or for the app, which confirms the address by Email, need the email.
+    const form =
+        choice.current?.channel === MessageChannel.Email
+            ? withRequired(profileForm, "email")
+            : profileForm
     const placement = credentialPlacement({
         attributes,
         emailAsUsername: realm.registrationEmailAsUsername,
@@ -86,6 +92,7 @@ export default function Register(props: EnrollmentPageProps<"register.ftl">) {
     const channelChoice = channelAnchor !== undefined && (
         <ChannelChoice
             form={form}
+            choice={choice}
             consentSlot={consentNotice === undefined ? null : consentSlot}
             freshConsentAfterChannelChange={consentNotice !== undefined}
         />

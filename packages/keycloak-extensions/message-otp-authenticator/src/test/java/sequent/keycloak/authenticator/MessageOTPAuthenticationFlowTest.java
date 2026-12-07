@@ -210,6 +210,33 @@ class MessageOTPAuthenticationFlowTest {
   }
 
   @Test
+  void aWrongCodeInAnAlternativeStepShowsTheCodeFormAgain() throws Exception {
+    context.getExecution().setRequirement(AuthenticationExecutionModel.Requirement.ALTERNATIVE);
+    parameters.putSingle(Utils.CODE, "000000");
+    authenticator.action(context);
+    verify(event).error(MessageOTPAuthenticator.INVALID_CODE);
+    verify(context).failureChallenge(AuthenticationFlowError.INVALID_CREDENTIALS, response);
+    verify(context, never()).attempted();
+    verify(context, never()).success();
+    verify(sms).sendFeedback(PHONE, false, realm, user, session);
+    assertEquals(CODE, notes.get(Utils.CODE));
+  }
+
+  @Test
+  void usedUpAttemptsInAnAlternativeStepEndOnTheCodePage() throws Exception {
+    context.getExecution().setRequirement(AuthenticationExecutionModel.Requirement.ALTERNATIVE);
+    for (int attempt = 0; attempt < 5; attempt++) {
+      parameters.putSingle(Utils.CODE, "000000");
+      authenticator.action(context);
+    }
+    verify(event).error(MessageOTPAuthenticator.TOO_MANY_ATTEMPTS);
+    verify(context, org.mockito.Mockito.times(5))
+        .failureChallenge(AuthenticationFlowError.INVALID_CREDENTIALS, response);
+    verify(context, never()).attempted();
+    assertNull(notes.get(Utils.CODE));
+  }
+
+  @Test
   void alternativeOtlCannotFallThroughToOtpAuthentication() {
     configMap.put(Utils.ONE_TIME_LINK, "true");
     context.getExecution().setRequirement(AuthenticationExecutionModel.Requirement.ALTERNATIVE);

@@ -8,6 +8,7 @@ import {
     CredentialFieldPosition,
     MessageChannel,
     MessagingConsentScope,
+    SecondFactor,
     type MessagingConsentPlacement,
 } from "../KcContext"
 import {expectStickyActions} from "../scanovate/stickyActions"
@@ -881,5 +882,173 @@ export const ChannelChoiceKeepsWhatWasSubmitted: Story = {
         await expect(canvas.getByRole("radio", {name: "WhatsApp"})).toBeChecked()
         await expect(canvas.getByLabelText(/^WhatsApp number/)).toHaveValue("+15550000999")
         await expect(canvas.getByRole("checkbox", {name: /by WhatsApp\./})).toBeChecked()
+    },
+}
+
+// The authenticator app as the second factor: the code that confirms the address goes to Email, so
+// only a Post that offers Email offers the app. Email is optional until a choice needs it.
+const APP_CHOICE = {
+    ...CHANNEL_CHOICE,
+    profile: {
+        attributesByName: {
+            email: attribute("email", "${email}", {required: false}),
+            post: CHANNEL_CHOICE.profile.attributesByName.post,
+        },
+    },
+    messagingChannels: [MessageChannel.Sms],
+    messagingChannelsByPost: {
+        "post-a": [MessageChannel.Email, MessageChannel.Sms],
+        "post-b": [MessageChannel.Sms, MessageChannel.WhatsApp],
+    },
+    messagingSecondFactors: [SecondFactor.MessageCode, SecondFactor.AuthenticatorApp],
+}
+const APP_HELP =
+    "We will email you a code to confirm your address. Then you will set up Google Authenticator or Microsoft Authenticator, which gives you a code each time you sign in."
+
+const emailField = (canvasElement: HTMLElement) =>
+    canvasElement.querySelector<HTMLInputElement>("#email")!
+
+const emailMarkedRequired = (canvasElement: HTMLElement) =>
+    canvasElement.querySelector("label[for='email'] .auth-required") !== null
+
+/** Offered by the flow and the Post, the app comes last, after the channels. */
+export const AuthenticatorAppFollowsThePost: Story = {
+    args: {kcContext: APP_CHOICE},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        await expect(canvas.queryByRole("radio", {name: "Authenticator app"})).toBeNull()
+        await choosePost(canvasElement, "post-a")
+        const group = canvas.getByRole("radiogroup", {name: /Get codes and updates by/})
+        const radios = within(group).getAllByRole("radio")
+        await expect(radios.map((radio) => radio.id)).toEqual([
+            "otp-channel-SMS",
+            "otp-channel-EMAIL",
+            "otp-channel-AUTHENTICATOR_APP",
+        ])
+        await expect(radios[2]).toHaveAccessibleName("Authenticator app")
+        await expect(radios[2]).toHaveAttribute("value", "EMAIL")
+        await expect(radios[2].closest("label")?.querySelector("svg")).not.toBeNull()
+
+        // A Post without Email doesn't offer it.
+        await choosePost(canvasElement, "post-b")
+        await expect(canvas.queryByRole("radio", {name: "Authenticator app"})).toBeNull()
+        await expect(channelValues(canvasElement)).toEqual(["WHATSAPP", "SMS"])
+    },
+}
+
+/** A flow that offers only codes by message has no app option. */
+export const AuthenticatorAppNotOffered: Story = {
+    args: {kcContext: {...APP_CHOICE, messagingSecondFactors: [SecondFactor.MessageCode]}},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        await choosePost(canvasElement, "post-a")
+        await expect(channelValues(canvasElement)).toEqual(["SMS", "EMAIL"])
+        await expect(canvas.queryByRole("radio", {name: "Authenticator app"})).toBeNull()
+    },
+}
+
+/** The app sends Email with its consent and the app as the second factor, and needs the email. */
+export const AuthenticatorAppChoice: Story = {
+    args: {kcContext: APP_CHOICE},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        await choosePost(canvasElement, "post-a")
+        await expect(emailField(canvasElement)).not.toBeRequired()
+        await expect(emailMarkedRequired(canvasElement)).toBe(false)
+
+        const app = canvas.getByRole("radio", {name: "Authenticator app"})
+        await userEvent.click(app)
+        await expect(app).toBeChecked()
+        await expect(canvas.getByRole("radio", {name: "Email"})).not.toBeChecked()
+        await expect(canvas.getByText(APP_HELP)).toBeVisible()
+        await expect(app).toHaveAccessibleDescription(APP_HELP)
+        await expect(emailField(canvasElement)).toBeRequired()
+        await expect(emailMarkedRequired(canvasElement)).toBe(true)
+
+        const consent = canvas.getByRole("checkbox", {name: EMAIL_CONSENT})
+        await expect(consent).toHaveAttribute("value", "1:EMAIL")
+        await userEvent.click(consent)
+        const data = new FormData(registerForm(canvasElement))
+        await expect(data.get("sequent.otp-channel")).toBe("EMAIL")
+        await expect(data.get("sequent.second-factor")).toBe("AUTHENTICATOR_APP")
+        await expect(data.getAll("sequent.message-consent")).toEqual(["1:EMAIL"])
+    },
+}
+
+/** Moving to a channel drops the app's help, and codes by message are the second factor. */
+export const AuthenticatorAppThenAChannel: Story = {
+    args: {kcContext: APP_CHOICE},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        await choosePost(canvasElement, "post-a")
+        await userEvent.click(canvas.getByRole("radio", {name: "Authenticator app"}))
+        await userEvent.click(canvas.getByRole("radio", {name: "SMS"}))
+        await expect(canvas.queryByText(APP_HELP)).toBeNull()
+        await expect(emailField(canvasElement)).not.toBeRequired()
+        let data = new FormData(registerForm(canvasElement))
+        await expect(data.get("sequent.otp-channel")).toBe("SMS")
+        await expect(data.get("sequent.second-factor")).toBe("MESSAGE_CODE")
+
+        // Email by message needs the email too.
+        await userEvent.click(canvas.getByRole("radio", {name: "Email"}))
+        await expect(canvas.queryByText(APP_HELP)).toBeNull()
+        await expect(emailField(canvasElement)).toBeRequired()
+        await expect(emailMarkedRequired(canvasElement)).toBe(true)
+        data = new FormData(registerForm(canvasElement))
+        await expect(data.get("sequent.otp-channel")).toBe("EMAIL")
+        await expect(data.get("sequent.second-factor")).toBe("MESSAGE_CODE")
+    },
+}
+
+/** Shown again with errors, the form keeps the app chosen, with Email's consent. */
+export const AuthenticatorAppKeepsWhatWasSubmitted: Story = {
+    args: {
+        kcContext: {
+            ...APP_CHOICE,
+            profile: {
+                attributesByName: {
+                    ...APP_CHOICE.profile.attributesByName,
+                    post: {...APP_CHOICE.profile.attributesByName.post, values: ["post-a"]},
+                },
+            },
+            messagingFormData: {
+                "sequent.otp-channel": "EMAIL",
+                "sequent.second-factor": "AUTHENTICATOR_APP",
+                "sequent.message-consent": "1:EMAIL",
+            },
+        },
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        await expect(canvas.getByRole("radio", {name: "Authenticator app"})).toBeChecked()
+        await expect(canvas.getByRole("radio", {name: "Email"})).not.toBeChecked()
+        await expect(canvas.getByText(APP_HELP)).toBeVisible()
+        await expect(canvas.getByRole("checkbox", {name: EMAIL_CONSENT})).toBeChecked()
+        await expect(new FormData(registerForm(canvasElement)).get("sequent.second-factor")).toBe(
+            "AUTHENTICATOR_APP"
+        )
+    },
+}
+
+/** The option and its help in Spanish. */
+export const AuthenticatorAppSpanish: Story = {
+    args: {locale: "es", kcContext: APP_CHOICE},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        await choosePost(canvasElement, "post-a")
+        const app = canvas.getByRole("radio", {name: "App de autenticación"})
+        await expect(app.closest("label")?.querySelector("[lang]")).toHaveAttribute("lang", "es")
+        await userEvent.click(app)
+        await expect(
+            canvas.getByText(
+                "Le enviaremos un código por email para confirmar su dirección. Después configurará Google Authenticator o Microsoft Authenticator, que le dará un código cada vez que inicie sesión."
+            )
+        ).toHaveAttribute("lang", "es")
     },
 }

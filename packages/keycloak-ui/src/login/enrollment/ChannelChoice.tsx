@@ -5,8 +5,10 @@ import {createPortal} from "react-dom"
 import Checkbox from "@mui/material/Checkbox"
 import FormControlLabel from "@mui/material/FormControlLabel"
 import ChannelIcon from "../../../../ui-essentials/src/components/ChannelIcon/ChannelIcon"
+import {getAuthenticatorAppCopy} from "../authenticatorApp/copy"
 import {messageLanguage} from "../i18n"
-import {MessageChannel, inChannelOrder, type KcContext} from "../KcContext"
+import {AuthenticatorAppIcon} from "../icons"
+import {MessageChannel, SecondFactor, inChannelOrder, type KcContext} from "../KcContext"
 import {consentNoticeFor} from "./consentPlacement"
 import {FieldError, RequiredMark, optionLabel, type ProfileForm} from "./ProfileFields"
 
@@ -15,6 +17,7 @@ type Register = Extract<KcContext, {pageId: "register.ftl"}>
 // The enrollment form's fields for the channel, as voter-enrollment reads them.
 export const CHANNEL_FIELD = "sequent.otp-channel"
 export const CONSENT_FIELD = "sequent.message-consent"
+export const SECOND_FACTOR_FIELD = "sequent.second-factor"
 const NUMBER_FIELDS: Partial<Record<MessageChannel, string>> = {
     [MessageChannel.WhatsApp]: "sequent.whatsapp-number",
     [MessageChannel.Viber]: "sequent.viber-number",
@@ -52,6 +55,69 @@ function submitted(kcContext: Register, field: string): string | undefined {
     return kcContext.messagingFormData?.[field]
 }
 
+/** One way to get codes: by a channel, or from the app, which confirms the address by Email. */
+export type ChannelOption = {
+    id: MessageChannel | SecondFactor.AuthenticatorApp
+    channel: MessageChannel
+    secondFactor: SecondFactor
+}
+
+/**
+ * The options for the Post's channels: codes by each channel, when the flow offers codes by message
+ * (as it does without a list), then the app, when the flow offers it and the Post offers Email.
+ */
+export function channelOptions(kcContext: Register, channels: MessageChannel[]): ChannelOption[] {
+    const factors = kcContext.messagingSecondFactors
+    const byMessage =
+        factors === undefined || factors.includes(SecondFactor.MessageCode)
+            ? channels.map((channel) => ({
+                  id: channel,
+                  channel,
+                  secondFactor: SecondFactor.MessageCode,
+              }))
+            : []
+    const app =
+        factors?.includes(SecondFactor.AuthenticatorApp) === true &&
+        channels.includes(MessageChannel.Email)
+            ? [
+                  {
+                      id: SecondFactor.AuthenticatorApp,
+                      channel: MessageChannel.Email,
+                      secondFactor: SecondFactor.AuthenticatorApp,
+                  } as const,
+              ]
+            : []
+    return [...byMessage, ...app]
+}
+
+export type ChannelChoiceState = {
+    post: string | undefined
+    channels: MessageChannel[]
+    options: ChannelOption[]
+    // The chosen option, or the only one there is.
+    current: ChannelOption | undefined
+    select: (id: ChannelOption["id"]) => void
+}
+
+/** The voter's choice, which the page reads too: Email, by message or for the app, needs the address. */
+export function useChannelChoice(form: ProfileForm): ChannelChoiceState {
+    const {kcContext} = form
+    const postAttribute = kcContext.messagingPostAttribute
+    const post = postAttribute === undefined ? undefined : form.values[postAttribute]?.[0]
+    const channels = postChannels(kcContext, post)
+    const options = channelOptions(kcContext, channels)
+    const [selected, select] = useState<string | undefined>(() =>
+        submitted(kcContext, SECOND_FACTOR_FIELD) === SecondFactor.AuthenticatorApp
+            ? SecondFactor.AuthenticatorApp
+            : submitted(kcContext, CHANNEL_FIELD)
+    )
+    // An option the new Post doesn't offer is no longer chosen.
+    const current =
+        options.find((option) => option.id === selected) ??
+        (options.length === 1 ? options[0] : undefined)
+    return {post, channels, options, current, select}
+}
+
 /**
  * "Get codes and updates by": one channel per voter, from the channels the voter's Post offers.
  * The list follows the Post field. Only the chosen channel's number and consent are on the form,
@@ -64,23 +130,20 @@ function submitted(kcContext: Register, field: string): string | undefined {
  */
 export default function ChannelChoice(props: {
     form: ProfileForm
+    choice: ChannelChoiceState
     consentSlot?: HTMLElement | null
     freshConsentAfterChannelChange?: boolean
 }) {
-    const {form, consentSlot, freshConsentAfterChannelChange = false} = props
+    const {form, choice, consentSlot, freshConsentAfterChannelChange = false} = props
     const {kcContext, i18n} = form
     const {msg, msgStr} = i18n
     const {messagesPerField} = kcContext
+    const {post, channels, options, select} = choice
     const postAttribute = kcContext.messagingPostAttribute
-    const post = postAttribute === undefined ? undefined : form.values[postAttribute]?.[0]
-    const channels = postChannels(kcContext, post)
-    const [selected, setSelected] = useState<string | undefined>(() =>
-        submitted(kcContext, CHANNEL_FIELD)
-    )
-    // A channel the new Post doesn't offer is no longer chosen.
-    const current =
-        channels.find((channel) => channel === selected) ??
-        (channels.length === 1 ? channels[0] : undefined)
+    // Email for the app is the same channel as Email by message, with the same consent.
+    const current = choice.current?.channel
+    const app = getAuthenticatorAppCopy(i18n.currentLanguage.languageTag)
+    const appChosen = choice.current?.secondFactor === SecondFactor.AuthenticatorApp
     // Error rendering can restore the consent once, but never after changing channel.
     const [channelHistory, setChannelHistory] = useState({current, changed: false})
     if (freshConsentAfterChannelChange && current !== channelHistory.current) {
@@ -132,19 +195,33 @@ export default function ChannelChoice(props: {
                 aria-invalid={channelInvalid || undefined}
                 aria-required="true"
             >
-                {channels.map((channel) => (
-                    <label key={channel} className="auth-channel-option">
+                {options.map((option) => (
+                    <label key={option.id} className="auth-channel-option">
                         <input
                             type="radio"
-                            id={`otp-channel-${channel}`}
+                            id={`otp-channel-${option.id}`}
                             name={CHANNEL_FIELD}
-                            value={channel}
-                            checked={current === channel}
+                            value={option.channel}
+                            checked={choice.current?.id === option.id}
                             required
-                            onChange={() => setSelected(channel)}
+                            aria-describedby={
+                                appChosen && option.secondFactor === SecondFactor.AuthenticatorApp
+                                    ? "authenticator-app-help"
+                                    : undefined
+                            }
+                            onChange={() => select(option.id)}
                         />
-                        <ChannelIcon channel={channel} />
-                        <span>{label(channel)}</span>
+                        {option.secondFactor === SecondFactor.AuthenticatorApp ? (
+                            <>
+                                <AuthenticatorAppIcon />
+                                <span lang={app.languageTag}>{app.option}</span>
+                            </>
+                        ) : (
+                            <>
+                                <ChannelIcon channel={option.channel} />
+                                <span>{label(option.channel)}</span>
+                            </>
+                        )}
                     </label>
                 ))}
             </div>
@@ -152,6 +229,22 @@ export default function ChannelChoice(props: {
                 <FieldError
                     id="input-error-otp-channel"
                     html={messagesPerField.get(CHANNEL_FIELD)}
+                />
+            )}
+            {appChosen && (
+                <div
+                    id="authenticator-app-help"
+                    className="auth-helper after"
+                    lang={app.languageTag}
+                >
+                    {app.optionHelp}
+                </div>
+            )}
+            {kcContext.messagingSecondFactors !== undefined && choice.current !== undefined && (
+                <input
+                    type="hidden"
+                    name={SECOND_FACTOR_FIELD}
+                    value={choice.current.secondFactor}
                 />
             )}
             {current !== undefined && (
