@@ -11,7 +11,8 @@
 //! `admin` group gets: `sign-change-signing-rules` and `sign-generate-vvpat`.
 //! The OVCS signed packages give `admin` the latter and
 //! `publish-election-write`, and a tenant reset must not take them from the
-//! admin doing it. The messaging roles
+//! admin doing it. `admin` also gets `publish-write`, to publish the whole
+//! event, as the realm templates give it. The messaging roles
 //! replace the `admin-user` reads the release removes, so without a group
 //! every administrator of an existing tenant would lose the event Messaging
 //! tab, Logs and Send Notification: the groups `admin` and `admin-light`
@@ -171,6 +172,9 @@ pub const TEMPLATE_GROUP_GRANTS: [(&str, &[Permissions]); 2] = [
             // refused to run (sequentech/meta#15768).
             Permissions::PUBLISH_ELECTION_WRITE,
             Permissions::SIGN_GENERATE_VVPAT,
+            // Generate Publication for the whole event needs it; the COMELEC
+            // template's `admin` lacked it (sequentech/meta#15827).
+            Permissions::PUBLISH_WRITE,
         ],
     ),
     (

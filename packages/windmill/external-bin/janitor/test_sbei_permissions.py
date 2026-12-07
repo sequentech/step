@@ -29,6 +29,20 @@ class SbeiPermissionsTest(unittest.TestCase):
         signers = [g["name"] for g in groups if "sign-generate-vvpat" in g["realmRoles"]]
         self.assertEqual(sorted(signers), ["admin", "sbei"])
 
+    def test_admins_publish_the_whole_event(self):
+        # meta#15827: the event-level Generate Publication needs publish-write.
+        self.assertIn("publish-write", group_roles("admin"))
+        self.assertIn("publish-election-write", group_roles("admin"))
+
+    def test_other_groups_publish_one_election_at_a_time(self):
+        # meta#15449: every other group's Publish is one election's own.
+        with open(TEMPLATE) as handle:
+            groups = json.load(handle)["groups"]
+        whole = [g["name"] for g in groups if "publish-write" in g["realmRoles"]]
+        self.assertEqual(whole, ["admin"])
+        for name in ["admin-light", "admin-lockdown", "sbei"]:
+            self.assertIn("publish-election-write", group_roles(name))
+
 
 if __name__ == "__main__":
     unittest.main()
