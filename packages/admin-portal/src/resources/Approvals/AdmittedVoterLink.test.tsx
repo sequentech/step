@@ -20,6 +20,7 @@ const ELECTIONS = [
 ]
 
 let mockLabels: string[] = []
+let mockUserId = "reviewer"
 let mockElectionsFail = false
 let mockUsersFail = false
 const mockGetList = jest.fn(async (resource: string, params: {filter: Record<string, unknown>}) => {
@@ -42,6 +43,9 @@ jest.mock("react-admin", () => ({useDataProvider: () => ({getList: mockGetList})
 jest.mock("@/providers/TenantContextProvider", () => ({useTenantStore: () => ["tenant"]}))
 jest.mock("@/providers/AuthContextProvider", () => ({
     AuthContext: require("react").createContext({
+        get userId() {
+            return mockUserId
+        },
         get permissionLabels() {
             return mockLabels
         },
@@ -61,6 +65,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
     mockLabels = []
+    mockUserId = "reviewer"
     mockElectionsFail = false
     mockUsersFail = false
     mockGetList.mockClear()
@@ -111,6 +116,14 @@ it("keeps the event-wide lookup for a user without labels", async () => {
         {tenant_id: "tenant", election_event_id: EVENT, user_ids: [VOTER.id]},
     ])
     expect(mockGetList).not.toHaveBeenCalledWith("sequent_backend_election", expect.anything())
+})
+
+it("asks nothing before the reviewer's profile, and with it their labels, is known", async () => {
+    mockUserId = ""
+    renderLink()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(mockGetList).not.toHaveBeenCalled()
+    expect(screen.queryByRole("link")).toBeNull()
 })
 
 it("says the Post is out of reach, without asking for the voter", async () => {

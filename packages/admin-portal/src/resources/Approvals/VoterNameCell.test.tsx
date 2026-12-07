@@ -41,6 +41,7 @@ const APPLICATIONS = [
 ]
 
 let mockLabels: string[] = []
+let mockUserId = "reviewer"
 const mockGetList = jest.fn(async (resource: string, params: {filter: Record<string, unknown>}) => {
     if (resource === "sequent_backend_election") {
         return {data: ELECTIONS, total: ELECTIONS.length}
@@ -54,6 +55,9 @@ jest.mock("react-admin", () => ({useDataProvider: () => ({getList: mockGetList})
 jest.mock("@/providers/TenantContextProvider", () => ({useTenantStore: () => ["tenant"]}))
 jest.mock("@/providers/AuthContextProvider", () => ({
     AuthContext: require("react").createContext({
+        get userId() {
+            return mockUserId
+        },
         get permissionLabels() {
             return mockLabels
         },
@@ -73,6 +77,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
     mockLabels = []
+    mockUserId = "reviewer"
     mockGetList.mockClear()
 })
 

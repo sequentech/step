@@ -23,7 +23,10 @@ const ALL_ELECTIONS = 9999
 const MATCHED_VOTERS_STALE_MS = 5 * 60 * 1000
 
 export interface IRegistryReach {
-    /** LOADING while the event's elections load, FAILED if they can't be read, DONE after. */
+    /**
+     * LOADING until the user's profile, and with it their permission labels, is known and the
+     * event's elections load, FAILED if they can't be read, DONE after.
+     */
     status: ERegistryLookup
     /** The get_users scopes of the voters of a Post (`registryScopes`). */
     scopesFor: (postLabel: string | null | undefined) => IRegistryScope[]
@@ -41,11 +44,13 @@ export interface IRegistryReach {
 export const useRegistryReach = (electionEventId: string): IRegistryReach => {
     const dataProvider = useDataProvider()
     const [tenantId] = useTenantStore()
-    const {permissionLabels} = useContext(AuthContext)
+    const {userId, permissionLabels} = useContext(AuthContext)
+    // The permission labels arrive with the profile: until then every user looks unlabeled.
+    const known = !!userId
     const limited = permissionLabels.length > 0
     const elections = useQuery({
         queryKey: ["registry-elections", tenantId, electionEventId],
-        enabled: limited && !!electionEventId,
+        enabled: known && limited && !!electionEventId,
         queryFn: async () => {
             const {data} = await dataProvider.getList<Sequent_Backend_Election>(
                 "sequent_backend_election",
@@ -58,13 +63,15 @@ export const useRegistryReach = (electionEventId: string): IRegistryReach => {
             return data
         },
     })
-    const status = !limited
-        ? ERegistryLookup.DONE
-        : elections.isError
-          ? ERegistryLookup.FAILED
-          : elections.isSuccess
-            ? ERegistryLookup.DONE
-            : ERegistryLookup.LOADING
+    const status = !known
+        ? ERegistryLookup.LOADING
+        : !limited
+          ? ERegistryLookup.DONE
+          : elections.isError
+            ? ERegistryLookup.FAILED
+            : elections.isSuccess
+              ? ERegistryLookup.DONE
+              : ERegistryLookup.LOADING
     return {
         status,
         scopesFor: (postLabel) => registryScopes(permissionLabels, postLabel, elections.data ?? []),

@@ -48,6 +48,7 @@ const mockTask = {
 }
 
 let mockLabels: string[] = []
+let mockUserId = "reviewer"
 let mockUsersFail = false
 const isLike = (value: unknown, text: string) =>
     !value || text.toLowerCase().includes(String((value as {IsLike: string}).IsLike).toLowerCase())
@@ -86,6 +87,9 @@ jest.mock("@/hooks/useSignedAction", () => ({useSignedAction: () => jest.fn()}))
 jest.mock("@/providers/TenantContextProvider", () => ({useTenantStore: () => ["tenant"]}))
 jest.mock("@/providers/AuthContextProvider", () => ({
     AuthContext: require("react").createContext({
+        get userId() {
+            return mockUserId
+        },
         get permissionLabels() {
             return mockLabels
         },
@@ -110,6 +114,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
     mockLabels = []
+    mockUserId = "reviewer"
     mockUsersFail = false
     mockGetList.mockClear()
 })
@@ -189,6 +194,16 @@ it("keeps the event-wide lookup for a user without labels", async () => {
         expect(filter).not.toHaveProperty("authorized_to_election_alias")
     })
     expect(mockGetList).not.toHaveBeenCalledWith("sequent_backend_election", expect.anything())
+})
+
+it("looks nothing up before the reviewer's profile, and with it their labels, is known", async () => {
+    mockUserId = ""
+    renderReview()
+    expect(
+        await screen.findByRole("progressbar", {name: "Looking in the registry"})
+    ).toBeInTheDocument()
+    expect(screen.queryByText(NO_MATCH)).toBeNull()
+    expect(mockGetList).not.toHaveBeenCalled()
 })
 
 it("says the Post is out of reach instead of finding nobody", async () => {
