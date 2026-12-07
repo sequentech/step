@@ -7,10 +7,12 @@
 use super::configuration::{
     ballots_change, canonical_text, publication_refusal, CHANGED, FIRST_VERSION, NO_CHANGES,
 };
-use super::initialize::is_initialization;
+use super::design::design_refusal;
+use super::initialize::{is_initialization, tally_refusal};
 use super::voter::{approval_log_details, choose_post, registry_line, VoterApprovalSubject};
 use super::voting::{action_of, plan, transitioned, VotingSubject};
 use super::{refuse, EffectProgress, EffectRefused, SignedActionTask};
+use crate::domain::tally_ceremony::TallyValidationError;
 use crate::postgres::signing_actions::AreaElection;
 use crate::services::ballot_styles::ballot_publication::BallotPublicationValidationError;
 use crate::services::signing::requests::{execution_failure, execution_refusal};
@@ -303,6 +305,51 @@ fn a_refused_publication_keeps_each_validation_reason_in_its_result() {
     assert_eq!(
         execution_refusal(&plain.code, &plain.reasons),
         execution_failure("state-changed")
+    );
+}
+
+/// meta#15840: Initialize voting on a Post without a keys ceremony was
+/// refused as "The action could not run.", and only the service's log said
+/// why.
+#[test]
+fn a_refused_initialization_keeps_its_reason_in_its_result() {
+    let reason = "The selected elections have no keys ceremony";
+    let error = tally_refusal(TallyValidationError::new(reason).into());
+    let refused = error
+        .downcast_ref::<EffectRefused>()
+        .expect("a refused initialization");
+    assert_eq!(refused.code, "tally-invalid");
+    assert_eq!(
+        execution_refusal(&refused.code, &refused.reasons),
+        json!({"error": {
+            "code": "tally-invalid",
+            "message": "The action could not run.",
+            "reasons": [reason],
+        }})
+    );
+
+    // Other failures read as before.
+    assert!(tally_refusal(anyhow::anyhow!("the database went away"))
+        .downcast_ref::<EffectRefused>()
+        .is_none());
+}
+
+#[test]
+fn a_refused_design_publish_keeps_its_reason_in_its_result() {
+    let reason = "Design Publish needs an event imported from a signed configuration; import a \
+                  signed revision first";
+    let error = design_refusal(anyhow::anyhow!(reason));
+    let refused = error
+        .downcast_ref::<EffectRefused>()
+        .expect("a refused Design Publish");
+    assert_eq!(refused.code, "design-not-approved");
+    assert_eq!(
+        execution_refusal(&refused.code, &refused.reasons),
+        json!({"error": {
+            "code": "design-not-approved",
+            "message": "The action could not run.",
+            "reasons": [reason],
+        }})
     );
 }
 
