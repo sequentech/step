@@ -129,9 +129,9 @@ final class ScanCamera {
   }
 
   /**
-   * What the page's iPad browser check found: {@code no}, {@code found} (the voter was asked to use
-   * Chrome with Request Desktop Site on) or {@code continued} (and went on anyway); anything else
-   * is {@code unknown}.
+   * What the page's iPad browser check found: {@code no}, {@code found} (the voter, in Chrome on an
+   * iPad, was asked to turn on Request Desktop Site in Chrome) or {@code continued} (and went on
+   * anyway); anything else is {@code unknown}.
    */
   static String iPadBrowser(String value) {
     return known(value, SETTING_CHECKS);

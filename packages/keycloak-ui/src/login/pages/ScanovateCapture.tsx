@@ -98,7 +98,7 @@ const DESKTOP_SITE_CARD: SettingCard = {
 const IPAD_CHROME_CARD: SettingCard = {
     title: "scanovateIPadChromeTitle",
     text: "scanovateIPadChromeText",
-    steps: ["scanovateIPadChromeOpen", "scanovateIPadChromeMenu"],
+    steps: ["scanovateIPadChromeMenu", "scanovateIPadChromeCheck"],
 }
 
 const PROBLEMS: Record<CaptureProblem, [MessageKey, MessageKey]> = {
@@ -188,9 +188,9 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
     // A tablet showing the desktop site can't start the face check: the voter
     // is asked to turn it off before any camera opens.
     const [desktopSite, setDesktopSite] = useState(() => desktopSiteFor())
-    // On an iPad, the face check works in Chrome with Request Desktop Site on:
-    // Safari, or Chrome without it, is asked to switch, also before any camera
-    // opens, since switching reloads the page.
+    // Chrome on an iPad without Request Desktop Site is asked to turn it on,
+    // also before any camera opens, since turning it on reloads the page.
+    // Safari and every other browser go straight on.
     const [iPadBrowser, setIPadBrowser] = useState(() => iPadBrowserFor())
     const faceCamera = useShownCamera(state.stage === CaptureStage.Face, frameRef)
     const userAgent = useMemo(() => userAgentClass(), [])
@@ -456,7 +456,11 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
             )}
             {/* On an iPad, a tip under the face check; it can be closed. */}
             {showsCenterStageTip(state.stage, onIPad, tipDismissed) && (
-                <CenterStageTip text={text} onClose={() => setTipDismissed(true)} />
+                <CenterStageTip
+                    text={text}
+                    desktopSiteHint={iPadBrowser === IPadBrowser.Continued}
+                    onClose={() => setTipDismissed(true)}
+                />
             )}
             {/* Under the document scan, clear of its text. The face check's page
                 takes the whole window, with nothing of ours over its text. */}
@@ -575,15 +579,27 @@ function DeviceFields({device}: {device: DeviceReport}) {
  * way out of a step is its close button, which leads to the card that offers
  * to try again, start over or go back.
  */
-/** The non-blocking Center Stage tip shown under the face check on an iPad. */
-function CenterStageTip({text, onClose}: {text: Text; onClose: () => void}) {
+/**
+ * The non-blocking Center Stage tip shown under the face check on an iPad.
+ * Chrome without Request Desktop Site, gone on anyway, is also told how to
+ * turn it on.
+ */
+function CenterStageTip({
+    text,
+    desktopSiteHint,
+    onClose,
+}: {
+    text: Text
+    desktopSiteHint: boolean
+    onClose: () => void
+}) {
     const tip = text("scanovateIPadTip")
     const chrome = text("scanovateIPadChromeTip")
     const close = text("scanovateIPadTipClose")
     return (
         <div className="scanovate-window-note" role="note" data-testid="center-stage-tip">
             <p lang={tip.lang}>{tip.text}</p>
-            <p lang={chrome.lang}>{chrome.text}</p>
+            {desktopSiteHint && <p lang={chrome.lang}>{chrome.text}</p>}
             <Button type="button" variant="text" size="small" onClick={onClose} lang={close.lang}>
                 {close.text}
             </Button>
