@@ -237,7 +237,9 @@ impl KeysCeremonyTrustees for MemoryKeysCeremonyStore {
 
     async fn lock_trustee_registration_shared(&self, tenant_id: &str) -> Result<()> {
         let mut tables = self.tables();
-        tables.trustee_calls.push("lock_trustee_registration_shared");
+        tables
+            .trustee_calls
+            .push("lock_trustee_registration_shared");
         tables.registration_locks.push(tenant_id.to_string());
         Ok(())
     }

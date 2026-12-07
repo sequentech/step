@@ -1009,17 +1009,11 @@ mod tests {
         // The trustee rows come back from the baseline; what their runners
         // registered does not, so a ceremony waits for them to register
         // again.
-        assert_eq!(
-            table_role("trustee_runner_binding"),
-            TableRole::NotRestored
-        );
+        assert_eq!(table_role("trustee_runner_binding"), TableRole::NotRestored);
         // Which trustees a runner manages survives the reset, so that a
         // restored or relabelled row is still checked; it is not
         // operator-provisioned, so deleting the tenant still deletes it.
-        assert_eq!(
-            table_role("trustee_runner_identity"),
-            TableRole::Preserved
-        );
+        assert_eq!(table_role("trustee_runner_identity"), TableRole::Preserved);
         assert!(RESET_OWN_TABLES.contains(&"trustee_runner_identity"));
         // Never captured into a baseline or restored from one, and not
         // operator-provisioned: deleting the whole tenant still deletes them.
