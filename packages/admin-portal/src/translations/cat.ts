@@ -4182,6 +4182,8 @@ const catalanTranslation: TranslationType = {
                     "{{name}} encara no té cerimònia de claus. Feu la seva cerimònia de claus i després torneu a generar la publicació de l'esdeveniment o publiqueu-la des de la seva pròpia pestanya Publicar.",
                 keysCeremonyUnfinished:
                     "La cerimònia de claus de {{name}} no ha acabat. Quan acabi, torneu a generar la publicació de l'esdeveniment o publiqueu-la des de la seva pròpia pestanya Publicar.",
+                noPublishedBallots:
+                    "{{name}} no s'ha obert: no té paperetes publicades. Quan es publiquin les seves paperetes, inicieu-la des de la seva pròpia pestanya Publicar.",
                 other: "{{name}} s'ha deixat com estava ({{reason}}).",
             },
             dialog: {

@@ -4167,6 +4167,8 @@ const galegoTranslation: TranslationType = {
                     "{{name}} aínda non ten cerimonia de chaves. Realice a súa cerimonia de chaves e despois volva xerar a publicación do evento ou publíquea desde a súa propia lapela Publicar.",
                 keysCeremonyUnfinished:
                     "A cerimonia de chaves de {{name}} non rematou. Cando remate, volva xerar a publicación do evento ou publíquea desde a súa propia lapela Publicar.",
+                noPublishedBallots:
+                    "{{name}} non se abriu: non ten papeletas publicadas. Cando se publiquen as súas papeletas, iníciea desde a súa propia lapela Publicar.",
                 other: "{{name}} quedou como estaba ({{reason}}).",
             },
             dialog: {

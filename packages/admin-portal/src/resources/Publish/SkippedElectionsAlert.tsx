@@ -14,6 +14,8 @@ export enum ESkippedElectionReason {
     KEYS_CEREMONY_MISSING = "keys-ceremony-missing",
     /** The election's keys ceremony has no verified public key yet. */
     KEYS_CEREMONY_UNFINISHED = "keys-ceremony-unfinished",
+    /** No active publication covers the election, so voting doesn't open there. */
+    NO_PUBLISHED_BALLOTS = "no-published-ballots",
 }
 
 /** The event-wide change that left the elections out. */
@@ -37,6 +39,7 @@ const REASON_TEXT_KEYS: Record<ESkippedElectionReason, string> = {
     [ESkippedElectionReason.KEYS_CEREMONY_MISSING]: "publish.skippedElections.keysCeremonyMissing",
     [ESkippedElectionReason.KEYS_CEREMONY_UNFINISHED]:
         "publish.skippedElections.keysCeremonyUnfinished",
+    [ESkippedElectionReason.NO_PUBLISHED_BALLOTS]: "publish.skippedElections.noPublishedBallots",
 }
 
 const TITLE_KEYS: Record<ESkippedElectionsVariant, string> = {

@@ -4159,6 +4159,8 @@ const basqueTranslation: TranslationType = {
                     "{{name}}: oraindik ez dago gakoen zeremoniarik. Egin hauteskundearen gakoen zeremonia, eta ondoren sortu berriro gertaeraren argitalpena edo argitaratu hauteskundea bere Argitaratu fitxatik.",
                 keysCeremonyUnfinished:
                     "{{name}}: gakoen zeremonia ez da amaitu. Amaitzen denean, sortu berriro gertaeraren argitalpena edo argitaratu hauteskundea bere Argitaratu fitxatik.",
+                noPublishedBallots:
+                    "{{name}}: ez da ireki, ez baitu argitaratutako boto-txartelik. Boto-txartelak argitaratzen direnean, hasi hauteskundea bere Argitaratu fitxatik.",
                 other: "{{name}} zegoen bezala utzi da ({{reason}}).",
             },
             dialog: {

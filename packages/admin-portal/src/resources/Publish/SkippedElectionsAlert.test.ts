@@ -62,3 +62,13 @@ it("titles the list by what left the elections out", () => {
         'publish.skippedElections.publicationTitle {"count":3}'
     )
 })
+
+it("explains a Post an event-wide Start left out for having no published ballots", () => {
+    expect(
+        skippedElectionText(t, {
+            election_id: "e1",
+            election_name: "Madrid Post",
+            reason: "no-published-ballots",
+        })
+    ).toBe('publish.skippedElections.noPublishedBallots {"name":"Madrid Post"}')
+})
