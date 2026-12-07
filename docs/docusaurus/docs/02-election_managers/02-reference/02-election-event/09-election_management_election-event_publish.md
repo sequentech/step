@@ -31,8 +31,9 @@ All publications and their respective changes can be viewed in the table using t
 Elections that have published ballots, so no voter signs in to an Election with
 no ballot. It leaves the other Elections as they were and lists them, each with
 the reason. Once an Election's ballots are published, start it from its own
-Publish tab. If no Election has published ballots, the Election Event doesn't
-start. Elections whose voting is already open are left as they are.
+Publish tab. If no Election would open, because none has published ballots or
+those that have stay closed, the Election Event doesn't start. Elections whose
+voting is already open are left as they are.
 
 ---
 

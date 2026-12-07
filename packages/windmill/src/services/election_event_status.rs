@@ -456,6 +456,7 @@ async fn update_event_voting_status_impl(
     // The board learns of the change once it is saved (and its seals made).
     let mut board_posts: Vec<(VotingStatusChannel, Vec<String>)> = vec![];
     let mut kept_under_signatures: Vec<(VotingStatusChannel, Vec<String>)> = vec![];
+    let mut left_unpublished: Vec<(VotingStatusChannel, Vec<String>)> = vec![];
 
     let mut logged_changes = 0_usize;
     for channel in channels {
@@ -568,6 +569,7 @@ async fn update_event_voting_status_impl(
 
         let mut elections_ids: Vec<String> = Vec::new();
         let mut kept: Vec<String> = vec![];
+        let mut unpublished_names: Vec<String> = vec![];
         if *new_status == VotingStatus::OPEN || *new_status == VotingStatus::CLOSED {
             for election in &elections {
                 if let Some(status) = elections_status.get_mut(&election.id) {
@@ -596,12 +598,11 @@ async fn update_event_voting_status_impl(
                                 "Not opening this Post: no active publication covers it, so its \
                                  voters would find no ballot"
                             );
-                            skipped.entry(election.id.clone()).or_insert_with(|| {
-                                (
-                                    post_display_name(election, &language),
-                                    TransitionRefusal::NoPublishedBallots,
-                                )
-                            });
+                            let name = post_display_name(election, &language);
+                            unpublished_names.push(name.clone());
+                            skipped
+                                .entry(election.id.clone())
+                                .or_insert_with(|| (name, TransitionRefusal::NoPublishedBallots));
                             continue;
                         }
                         ManualPostChange::NotEnabled => {
@@ -655,6 +656,9 @@ async fn update_event_voting_status_impl(
         if !kept.is_empty() {
             kept_under_signatures.push((channel, kept));
         }
+        if !unpublished_names.is_empty() {
+            left_unpublished.push((channel, unpublished_names));
+        }
 
         board_posts.push((channel, elections_ids));
     }
@@ -685,6 +689,18 @@ async fn update_event_voting_status_impl(
         {
             return Err(VotingTransitionError(format!(
                 "Voting can't start: no Post would open in the {channel} channel. While closing needs signatures, voting closed under signatures stays closed: {}.",
+                name_list(names)
+            ))
+            .into());
+        }
+    }
+    for (channel, names) in &left_unpublished {
+        if !elections_status
+            .values()
+            .any(|status| status.status_by_channel(*channel) == VotingStatus::OPEN)
+        {
+            return Err(VotingTransitionError(format!(
+                "Voting can't start: no Post would open in the {channel} channel. These Posts have no published ballots: {}.",
                 name_list(names)
             ))
             .into());

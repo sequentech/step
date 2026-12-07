@@ -1091,6 +1091,50 @@ fn an_event_resume_leaves_out_the_posts_without_published_ballots() {
     })
 }
 
+/// A Start that would open no Post in a channel, the published one kept
+/// closed and the other without published ballots, is refused: the event
+/// never shows voting open where no Post is.
+#[test]
+fn an_event_start_that_opens_no_post_for_want_of_ballots_is_refused() {
+    event_database::run(async {
+        let w = world(Options {
+            elections: 2,
+            ..Default::default()
+        })
+        .await;
+        let [closed, unpublished] = [w.elections[0], w.elections[1]];
+        close_election(&w, closed, Some(&w.user)).await;
+        change_election(
+            &w,
+            unpublished,
+            VotingStatus::PAUSED,
+            VotingStatusChannel::ONLINE,
+        )
+        .await
+        .unwrap();
+        assert!(change_event(&w, VotingStatus::PAUSED)
+            .await
+            .unwrap()
+            .is_empty());
+        publish_only(&w, &[closed]).await;
+        let refusal = change_event(&w, VotingStatus::OPEN).await.unwrap_err();
+        assert!(
+            refusal.downcast_ref::<VotingTransitionError>().is_some(),
+            "{refusal:#}"
+        );
+        assert!(
+            refusal
+                .to_string()
+                .contains("no Post would open in the ONLINE channel"),
+            "{refusal}"
+        );
+        assert_eq!(online(&w, closed).await, VotingStatus::CLOSED);
+        assert_eq!(online(&w, unpublished).await, VotingStatus::PAUSED);
+        assert_eq!(event_online(&w).await, VotingStatus::PAUSED);
+        w.finish().await;
+    })
+}
+
 /// A scheduled event-wide opening skips the Posts without published ballots
 /// and opens the rest.
 #[test]
