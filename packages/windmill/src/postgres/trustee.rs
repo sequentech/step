@@ -260,7 +260,7 @@ impl TrusteeRunnerBinding {
 
 /// Record the keys the runner registered for the trustee, replacing the
 /// ones it registered before.
-#[instrument(err, skip(hasura_transaction, binding), fields(tenant_id = %binding.tenant_id, trustee_id = %binding.trustee_id))]
+#[instrument(err, skip_all)]
 pub async fn upsert_runner_binding(
     hasura_transaction: &Transaction<'_>,
     binding: &TrusteeRunnerBinding,

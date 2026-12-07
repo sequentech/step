@@ -326,7 +326,8 @@ fn check_runner_bindings(
         trustees = ?unbound,
         "a keys ceremony is refused until the HSM runners of these trustees register their current keys"
     );
-    Err(anyhow::Error::new(TrusteeKeysError::RunnerNotRegistered).context(format!(
+    let error = anyhow::Error::new(TrusteeKeysError::RunnerNotRegistered);
+    Err(error.context(format!(
         "trustees {}: their HSM runners have not registered the keys the platform holds for them; retry in a few minutes",
         unbound.join(", ")
     )))
@@ -382,9 +383,7 @@ where
     if sealed > 0 {
         let sealed_ids = trustees
             .iter()
-            .filter(|row| {
-                custodies.get(&row.name) == Some(&TrusteeKeysCustody::HSM_SEALED)
-            })
+            .filter(|row| custodies.get(&row.name) == Some(&TrusteeKeysCustody::HSM_SEALED))
             .map(|row| row.id.clone())
             .collect::<Vec<_>>();
         let bindings = store.runner_bindings(tenant_id, &sealed_ids).await?;

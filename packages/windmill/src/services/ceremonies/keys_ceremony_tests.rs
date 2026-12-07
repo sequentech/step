@@ -915,17 +915,11 @@ async fn a_sealed_trustee_whose_runner_has_not_registered_is_refused_before_anyt
 async fn a_binding_that_is_not_exactly_the_rows_is_refused() {
     type Change = fn(&mut TrusteeRunnerBinding);
     let changes: [(&str, Change); 5] = [
-        ("signing key", |binding| {
-            binding.signing_public_key = "rewound".into()
-        }),
-        ("encryption key", |binding| {
-            binding.share_encryption_public_key = "rewound".into()
-        }),
+        ("signing key", |binding| binding.signing_public_key = "rewound".into()),
+        ("encryption key", |binding| binding.share_encryption_public_key = "rewound".into()),
         ("tenant", |binding| binding.tenant_id = "other-tenant".into()),
         ("trustee id", |binding| binding.trustee_id = "other-id".into()),
-        ("trustee name", |binding| {
-            binding.trustee_name = THIRD_TRUSTEE.into()
-        }),
+        ("trustee name", |binding| binding.trustee_name = THIRD_TRUSTEE.into()),
     ];
     for (what, change) in changes {
         let fixture = with_sealed_trustee(Fixture::new(), OTHER_TRUSTEE);

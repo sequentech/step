@@ -478,7 +478,8 @@ pub enum CreateKeysError {
 /// Whether the ceremony was refused because an HSM runner has not registered
 /// the keys its trustee's row holds: retryable, not a server failure.
 fn runner_not_registered(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<TrusteeKeysError>() == Some(&TrusteeKeysError::RunnerNotRegistered)
+    error.downcast_ref::<TrusteeKeysError>()
+        == Some(&TrusteeKeysError::RunnerNotRegistered)
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -587,7 +588,7 @@ pub async fn create_keys_ceremony(
             }));
         }
         Err(error) => {
-            return Err((Status::InternalServerError, format!("{:?}", error)))
+            return Err((Status::InternalServerError, format!("{:?}", error)));
         }
     };
 

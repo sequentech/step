@@ -334,7 +334,8 @@ fn a_custody_this_copy_does_not_know_is_an_error_not_a_decision() {
     ] {
         let unknown = row(Some(annotations.clone()));
         assert!(trustee_custody(&unknown).is_err(), "{annotations}");
-        assert!(registration_decision(NAME, &new_keys(), Some(&unknown), &[]).is_err());
+        let decided = registration_decision(NAME, &new_keys(), Some(&unknown), &[]);
+        assert!(decided.is_err());
     }
     assert_eq!(
         trustee_custody(&sealed_row()).unwrap(),
