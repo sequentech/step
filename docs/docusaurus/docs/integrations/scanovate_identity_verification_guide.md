@@ -169,15 +169,16 @@ Some design decisions to be aware of:
   never keeps a voter out. Keycloak logs what the page found (`no`, `found` or
   `continued`, anything else as `unknown`) as `desktop_site` on the
   `record: ocr camera` line and on a start over.
-- **Chrome with Request Desktop Site on iPads.** On an iPad, the face check
-  works in Chrome with *Request Desktop Site* on (in Chrome's ⋯ menu). When
-  the capture page finds any other browser, Safari in either of its modes
-  included, or Chrome without it, it asks the voter, before any camera opens,
-  to switch, with the same **Check again** and **Continue anyway**. The Center
-  Stage tip of the face check says it too. With `holding-photo` `REQUIRED`,
-  an iPad offers a failed face check once more, with how to frame the face. A
-  camera the voter didn't allow has a card of its own that says where to
-  allow it.
+- **Request Desktop Site in Chrome on iPads.** Only Chrome on an iPad without
+  *Request Desktop Site* (an iPad user agent with `CriOS`) is asked, before
+  any camera opens, to turn it on in Chrome's ⋯ menu, with the same **Check
+  again** and **Continue anyway**. Safari, in either of its modes, and every
+  other browser go straight to the face check: nobody is asked to switch
+  browsers. The Center Stage tip of the face check mentions Request Desktop
+  Site only to those Chrome voters who chose **Continue anyway**. With
+  `holding-photo` `REQUIRED`, an iPad offers a failed face check once more,
+  with how to frame the face. A camera the voter didn't allow has a card of
+  its own that says where to allow it.
 - **The device on the log line.** With `desktop_site`, Keycloak logs on the
   `record: ocr camera` line, and on a start over from the Desktop site or
   iPad browser card, what the page tells of the device: `ipad_browser` (the

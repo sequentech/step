@@ -618,6 +618,24 @@ const IPAD_CHROME_DESKTOP = {
     standalone: false,
 }
 
+// An iPad in Safari, which shows itself as a Mac with touch.
+const IPAD_SAFARI = {
+    userAgent:
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15",
+    platform: "MacIntel",
+    maxTouchPoints: 5,
+    standalone: false,
+}
+
+// An iPad in Chrome without Request Desktop Site: an iPad's user agent with CriOS.
+const IPAD_CHROME = {
+    userAgent:
+        "Mozilla/5.0 (iPad; CPU OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1",
+    platform: "iPad",
+    maxTouchPoints: 5,
+    standalone: false,
+}
+
 /** The page sees the browser as `shown` until the story ends. */
 function seenAs(shown: Record<string, unknown>) {
     for (const [name, value] of Object.entries(shown)) {
@@ -629,20 +647,21 @@ function seenAs(shown: Record<string, unknown>) {
 }
 
 /**
- * On an iPad, the face check carries a tip about Center Stage and Chrome; the
- * voter can tap its close button, which nothing covers or lets taps through.
+ * On an iPad, the face check carries a tip about Center Stage; the voter can
+ * tap its close button, which nothing covers or lets taps through.
  */
 export const FaceStepCenterStageTip: Story = {
     beforeEach: () => seenAs(IPAD_CHROME_DESKTOP),
     play: async ({canvasElement}) => {
-        // Chrome with Request Desktop Site on is not asked to switch.
+        // Chrome with Request Desktop Site on is asked nothing.
         await heading(canvasElement, "Scan your ID")
         await press(canvasElement, FAKE_OCR, "Finish")
         await heading(canvasElement, "Check your face")
         const page = within(canvasElement.ownerDocument.body)
         const tip = await page.findByTestId("center-stage-tip")
         await expect(tip).toHaveTextContent("turn off Center Stage in Control Center")
-        await expect(tip).toHaveTextContent("use Chrome with Request Desktop Site on")
+        await expect(tip).not.toHaveTextContent("Chrome")
+        await expect(tip).not.toHaveTextContent("Request Desktop Site")
         const close = within(tip).getByRole("button", {name: "Close tip"})
         await waitFor(() => {
             const box = close.getBoundingClientRect()
@@ -654,6 +673,80 @@ export const FaceStepCenterStageTip: Story = {
         })
         await userEvent.click(close)
         await waitFor(() => expect(page.queryByTestId("center-stage-tip")).toBeNull())
+    },
+}
+
+/** iPadOS Safari goes straight to the scan and the face check: no card, no word of Chrome. */
+export const IPadSafariStraightToTheFaceCheck: Story = {
+    beforeEach: () => seenAs(IPAD_SAFARI),
+    play: async ({canvasElement}) => {
+        const body = canvasElement.ownerDocument.body
+        await heading(canvasElement, "Scan your ID")
+        await expect(body).not.toHaveTextContent("Chrome")
+        await press(canvasElement, FAKE_OCR, "Finish")
+        await heading(canvasElement, "Check your face")
+        const tip = await within(body).findByTestId("center-stage-tip")
+        await expect(tip).toHaveTextContent("turn off Center Stage in Control Center")
+        await expect(body).not.toHaveTextContent("Chrome")
+        await expect(body).not.toHaveTextContent("Request Desktop Site")
+    },
+}
+
+/**
+ * Chrome on an iPad without Request Desktop Site is asked to turn it on before
+ * any camera opens. Check again starts over with what the browser now sends,
+ * using no attempt.
+ */
+export const IPadChromeAskedForDesktopSite: Story = {
+    beforeEach: () => {
+        const seen = seenAs(IPAD_CHROME)
+        const kept = keepSubmissions()
+        return () => {
+            kept()
+            seen()
+        }
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await heading(canvasElement, "Turn on Request Desktop Site in Chrome")
+        await expect(
+            canvas.getByText("For the face check, Chrome on iPad needs Request Desktop Site on.")
+        ).toBeVisible()
+        const steps = canvas.getAllByRole("listitem").map((step) => step.textContent)
+        await expect(steps).toEqual([
+            "Tap ⋯ at the top right and choose Request Desktop Site.",
+            "Then tap Check again.",
+        ])
+        await expect(canvasElement).not.toHaveTextContent("Safari")
+        await expect(canvasElement.textContent).not.toMatch(/\bopen\b|start again/i)
+        await expect(canvasElement.querySelector(".scanovate-frame iframe")).toBeNull()
+
+        await userEvent.click(canvas.getByRole("button", {name: "Check again"}))
+        await waitFor(() => expect(submissions).toHaveLength(1))
+        const sent = Object.fromEntries(submissions[0].entries())
+        await expect(sent.action).toBe("retry")
+        await expect(sent.device_ipad).toBe("true")
+        await expect(sent.device_ipad_browser).toBe("found")
+    },
+}
+
+/**
+ * Chrome without Request Desktop Site can go on anyway, to the scan and the
+ * face check, whose tip then also says how to turn it on.
+ */
+export const IPadChromeContinuedFaceStepTip: Story = {
+    beforeEach: () => seenAs(IPAD_CHROME),
+    play: async ({canvasElement}) => {
+        await heading(canvasElement, "Turn on Request Desktop Site in Chrome")
+        await userEvent.click(within(canvasElement).getByRole("button", {name: "Continue anyway"}))
+        await heading(canvasElement, "Scan your ID")
+        await press(canvasElement, FAKE_OCR, "Finish")
+        await heading(canvasElement, "Check your face")
+        const tip = await within(canvasElement.ownerDocument.body).findByTestId("center-stage-tip")
+        await expect(tip).toHaveTextContent("turn off Center Stage in Control Center")
+        await expect(tip).toHaveTextContent(
+            "If the face check fails, turn on Request Desktop Site in Chrome (⋯ menu)."
+        )
     },
 }
 
