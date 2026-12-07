@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Developers Windmill | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/release-preview/release/10.0/docs/developers/windmill/developers_windmill"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Developers Windmill | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/release-preview/release/10.0/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/release-preview/release/10.0/docs/developers/windmill/developers_windmill"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/release-preview/release/10.0/docs/developers/windmill/developers_windmill" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/release-preview/release/10.0/docs/developers/windmill/developers_windmill" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Developers Windmill","item":"https://sequentech.github.io/docusaurus/release-preview/release/10.0/docs/developers/windmill/developers_windmill"}]}</script><link rel="stylesheet" href="/docusaurus/release-preview/release/10.0/assets/css/styles.fc78c976.css">
-<script src="/docusaurus/release-preview/release/10.0/assets/js/runtime~main.69ae021f.js" defer="defer"></script>
+<script src="/docusaurus/release-preview/release/10.0/assets/js/runtime~main.139f2414.js" defer="defer"></script>
 <script src="/docusaurus/release-preview/release/10.0/assets/js/main.7072c430.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -151,10 +151,20 @@ complete attribute map.</p>
 beat task reads them in batches of <code>DEFAULT_SQL_BATCH_SIZE</code>, writes them to the
 election event&#x27;s board and acknowledges each event only after its board&#x27;s
 immudb transaction is committed.</p>
+<p>Windmill queues its own entries (&quot;internal&quot; events) already signed. One is
+stored only if both of its signatures verify, the system one with the election
+event&#x27;s protocol-manager key, it was sent by that key, its statement belongs to
+the election event the queue entry names, and its <code>user_id</code> matches the voter
+pseudonym in the statement. Its <code>election_id</code> and <code>ballot_id</code> are taken from the
+statement.</p>
+<p>Known limit: the signatures cover the statement only, so an internal entry&#x27;s
+<code>username</code> and <code>area_id</code> are stored as queued, unverified. Its <code>user_id</code> is
+checked against the signed pseudonym, so a changed username or area shows up
+against the voter&#x27;s account.</p>
 <p>An event that can never be written is copied to the durable
 <code>&lt;ENV_SLUG&gt;_electoral_log_dead_letter_queue</code> and removed from the event queue.
-This covers messages that cannot be decoded, invalid tenant or election event
-IDs, election events that no longer exist or have no board, entries that
+This covers messages that cannot be decoded, internal entries that do not
+verify, invalid tenant or election event IDs, election events that no longer exist or have no board, entries that
 cannot be built, and entries with a value longer than its board column
 (<code>statement_kind</code>, <code>user_id</code>, <code>election_id</code>, <code>area_id</code> or <code>ballot_id</code>). Windmill logs the reason as
 <code>Moving electoral log event to the dead-letter queue</code>. Nothing consumes the
