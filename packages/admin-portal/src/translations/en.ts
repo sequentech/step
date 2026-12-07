@@ -4853,6 +4853,12 @@ const englishTranslation = {
                 event: "Start Voting needs an event publication: publish the event first, or start each Post from its own Publish tab.",
                 election: "Start Voting needs a publication of this Post: publish it first.",
             },
+            initializeNeedsKeysCeremony: "Run the key ceremony for this Post first.",
+            postPaused: {
+                column: "Status",
+                post: "Paused",
+                event: "Paused at event level",
+            },
             sealRefusals: {
                 startAgain:
                     "Voting can't start again: with Seal at close, voting that has closed stays closed and its ballot boxes are sealed.",

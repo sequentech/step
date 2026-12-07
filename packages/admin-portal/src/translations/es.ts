@@ -4749,6 +4749,12 @@ const spanishTranslation: TranslationType = {
                 election:
                     "Para comenzar la votación hace falta una publicación de esta elección: publíquela primero.",
             },
+            initializeNeedsKeysCeremony: "Ejecute primero la ceremonia de claves de esta elección.",
+            postPaused: {
+                column: "Estado",
+                post: "En pausa",
+                event: "En pausa a nivel del evento",
+            },
             sealRefusals: {
                 startAgain:
                     "La votación no puede volver a empezar: con Sellar al cierre, la votación que se ha cerrado sigue cerrada y sus urnas están selladas.",

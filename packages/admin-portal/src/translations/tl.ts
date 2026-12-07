@@ -4324,6 +4324,12 @@ const tagalogTranslation: TranslationType = {
                 election:
                     "Kailangan ng publication ng Post na ito para Simulan ang Pagboto: i-publish muna ito.",
             },
+            initializeNeedsKeysCeremony: "Patakbuhin muna ang key ceremony para sa Post na ito.",
+            postPaused: {
+                column: "Status",
+                post: "Naka-pause",
+                event: "Naka-pause sa antas ng event",
+            },
             sealRefusals: {
                 startAgain:
                     "Hindi na muling masisimulan ang botohan: sa I-seal sa pagsasara, nananatiling sarado ang botohang naisara na at naka-seal ang mga ballot box nito.",
