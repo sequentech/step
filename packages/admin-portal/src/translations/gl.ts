@@ -2695,6 +2695,8 @@ const galegoTranslation: TranslationType = {
                 "admin-dashboard-view": "Vista del Panel de Administración",
                 "monitoring-view": "Ver Paneis de Monitorización",
                 "monitoring-configure": "Configurar Paneis de Monitorización",
+                "monitoring-helpdesk-write":
+                    "Rexistrar incidencias de soporte e cambiar o seu estado",
                 "election-event-signatures-tab": "Lapela Sinaturas do Evento Electoral",
                 "signing-rules-read": "Sinaturas: ver accións protexidas",
                 "signing-rules-write": "Sinaturas: editar accións protexidas",
@@ -5206,6 +5208,7 @@ const galegoTranslation: TranslationType = {
                 notUpdated: "Aínda sen reconto",
                 refresh: "cada {{seconds}} s",
                 export: "Exportar",
+                helpdesk: "Incidencias de soporte",
                 editDashboard: "Editar o panel",
                 preset: "Axuste predefinido de paneis",
                 reload: "Buscar cifras novas",
@@ -5266,6 +5269,14 @@ const galegoTranslation: TranslationType = {
                     "Debuxado coa configuración máis recente; as cifras cóntanse con ela na próxima pasada.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Debuxado coa configuración actual: a configuración coa que se contaron as cifras xa non se conserva.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Cifras provisionais: as deteccións cóntanse a partir dos eventos de inicio de sesión coas regras propias de Step ata que se conecte unha fonte de detección de ataques.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Cifras provisionais: incidencias rexistradas en Step ata que se conecte un sistema de soporte.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Cifras provisionais: as deteccións cóntanse a partir dos eventos de inicio de sesión coas regras propias de Step ata que se conecte a fonte de detección de ataques de {{owner}}.",
             },
             unavailable: {
                 notConnected: "Non conectado · {{reason}}",
@@ -5367,6 +5378,55 @@ const galegoTranslation: TranslationType = {
                         "{{widget}} xa non ten a opción «{{selector}}». Recargue o panel e volva exportar.",
                     unknownOption:
                         "O valor escollido para «{{selector}}» en {{widget}} xa non se ofrece. Escóllao de novo e exporte.",
+                },
+            },
+            helpdesk: {
+                title: "Incidencias de soporte",
+                close: "Pechar",
+                saved: "Gardado. As cifras do panel actualízanse no seguinte reconto, nun máximo de {{seconds}} segundos.",
+                timeZone: "As horas están en {{timeZone}}.",
+                invalid: "Algúns valores da incidencia non se aceptan.",
+                log: {
+                    title: "Rexistrar incidencia",
+                    post: "Posto",
+                    region: "Rexión",
+                    none: "Sen especificar",
+                    category: "Categoría",
+                    categoryHelp: "Obrigatoria, como máximo {{max}} caracteres.",
+                    reference: "Referencia",
+                    referenceHelp: "A referencia da incidencia nun sistema de soporte, se a ten.",
+                    status: "Estado",
+                    submit: "Rexistrar incidencia",
+                },
+                list: {
+                    title: "Incidencias",
+                    filter: "Amosar",
+                    ALL: "Todas",
+                    PENDING: "Pendentes",
+                    RESOLVED: "Resoltas",
+                    empty: "Non hai incidencias que amosar.",
+                    loading: "Cargando incidencias",
+                    failed: "Non se puideron cargar as incidencias.",
+                },
+                columns: {
+                    reference: "Referencia",
+                    post: "Posto",
+                    region: "Rexión",
+                    category: "Categoría",
+                    status: "Estado",
+                    reported: "Notificada",
+                    resolved: "Resolta",
+                    actions: "Accións",
+                },
+                status: {
+                    OPEN: "Aberta",
+                    IN_PROGRESS: "En curso",
+                    RESOLVED: "Resolta",
+                },
+                actions: {
+                    markInProgress: "Marcar en curso",
+                    markResolved: "Marcar como resolta",
+                    reopen: "Reabrir",
                 },
             },
             editor: {

@@ -60,7 +60,8 @@ fn migrated_labels_in_the_portal() -> BTreeMap<String, String> {
                     || key == "forensic-read"
                     || key == "voter-pseudonym-resolve"
                     || key == "tenant-reset"
-                    || key == "publish-election-write");
+                    || key == "publish-election-write"
+                    || key == "monitoring-helpdesk-write");
             let value = value.trim_end_matches(',');
             (migrated && value.starts_with('"'))
                 .then(|| (key.to_string(), value.trim_matches('"').to_string()))
@@ -71,7 +72,7 @@ fn migrated_labels_in_the_portal() -> BTreeMap<String, String> {
 #[test]
 fn the_migration_adds_release_permissions_with_their_labels() {
     let expected = migrated_labels_in_the_portal();
-    assert_eq!(expected.len(), 33, "{expected:?}");
+    assert_eq!(expected.len(), 34, "{expected:?}");
     let roles: BTreeMap<String, String> = migrated_roles()
         .into_iter()
         .map(|role| (role.name.unwrap(), role.description.unwrap()))
@@ -108,6 +109,7 @@ fn groups_already_granted(realm: &str) -> Vec<Exchange> {
         "publish-election-write",
         "sign-generate-vvpat",
         "publish-write",
+        "monitoring-helpdesk-write",
     ];
     vec![
         Exchange::json(
@@ -279,6 +281,7 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
         role("publish-election-write"),
         role("sign-generate-vvpat"),
         role("publish-write"),
+        role("monitoring-helpdesk-write"),
         Exchange::json(
             "POST",
             &format!("/admin/realms/{realm}/groups/admin-id/role-mappings/realm"),
@@ -318,6 +321,7 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
                     "publish-election-write".to_string(),
                     "sign-generate-vvpat".to_string(),
                     "publish-write".to_string(),
+                    "monitoring-helpdesk-write".to_string(),
                 ],
             },
             GroupGrant {
@@ -354,7 +358,8 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
                     "sign-change-signing-rules",
                     "publish-election-write",
                     "sign-generate-vvpat",
-                    "publish-write"
+                    "publish-write",
+                    "monitoring-helpdesk-write"
                 ]),
             ),
             (
@@ -421,6 +426,7 @@ fn the_granted_roles_are_the_realm_templates() {
                         || *role == "tenant-reset"
                         || *role == "sign-change-signing-rules"
                         || *role == "sign-generate-vvpat"
+                        || *role == "monitoring-helpdesk-write"
                         || (group == "admin" && *role == "publish-write")
                 })
                 .map(str::to_string)

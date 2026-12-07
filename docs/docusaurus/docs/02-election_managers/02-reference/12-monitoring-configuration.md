@@ -284,7 +284,8 @@ the portal's typeface.
 
 ## Settings
 
-Where the event's voters and Posts keep each fact the data sources count by.
+Where the event's voters and Posts keep each fact the data sources count by,
+and the thresholds of the interim attack detection rules.
 Settings decide who is counted (for example, who
 counts as pre-enrolled, a denominator), so the editor cannot change them:
 only resetting the event to a preset writes them.
@@ -297,6 +298,7 @@ only resetting the event to a preset writes them.
 | `dimensions` | map of name to dimension mapping | No | The voter dimensions widgets may group and filter by, such as `sex` or `age_band`. A name may not be a built-in dimension. |
 | `unknown_label` | text | No | How a missing value is shown. Default: Unknown. Its key stays `__unknown__` whatever the label. |
 | `selectors` | map of `region`, `post`, `country` to `{label, all}` | No | What the dashboard selectors are called, such as `{label: Campus, all: All campuses}`. A selector not named here takes the portal's translated words. |
+| `detections` | [attack detection thresholds](#attack-detection-thresholds) | No | How attack detections are counted until an attack detection feed is connected. Absent: the defaults. |
 
 ### Dimension mapping
 
@@ -338,6 +340,36 @@ selectors:
   country: {label: Nationality, all: All nationalities}
 ```
 
+### Attack detection thresholds
+
+Until an attack detection feed is connected, the platform counts
+[attack detections](#data-sources) from sign-in events by its own rules.
+`detections` sets those rules. The block is optional, and so is each of its
+fields:
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `owner` | text | None | The team or system that will deliver the real feed. The widget's notice names it. Not empty when given. |
+| `credential_stuffing_failures` | integer, 1 or more | 20 | Sign-in failures for usernames that match no account that make a quarter hour a credential stuffing detection. |
+| `otp_abuse_requests` | integer, 1 or more | 20 | Password reset requests (a code or a new password sent by message) that make a quarter hour an OTP abuse detection. |
+
+A quarter hour is one of UTC, the grain at which sign-in attempts are
+counted. A threshold of 0 is refused. Changing the block, by resetting to a
+preset, recounts like any other settings change.
+
+The notice reads "Interim figures: detections are counted from sign-in
+events by Step's own rules until {owner}'s attack detection feed is
+connected." Without an owner it ends "until an attack detection feed is
+connected." The `comelec` preset names the owner; the `campus` preset leaves
+it out.
+
+```yaml
+detections:
+  owner: the security team
+  credential_stuffing_failures: 20
+  otp_abuse_requests: 20
+```
+
 ## Data sources
 
 A data source is a set of facts with a fixed counting unit. Configuration
@@ -355,8 +387,8 @@ a source is a code change.
 | `counting_transmission` | Posts in scope | `posts`, `tallied`, `transmitted`, `transmission_failed` | `summary`, `by_group`, `by_post`, `by_measure` | `region`, `post`, `state` | Connected |
 | `voting_enrollment_activity` | Each voter's first valid vote or approval, in the bucket it happened | `approved`, `voted` | `summary`, `timeseries`, `by_measure` | `region`, `post`, `country` | Connected |
 | `access_security` | Attempts, not people | `logins`, `login_failures`, `login_failures_valid_user`, `login_failures_unregistered`, `password_resets`, `password_reset_requests` | `summary`, `by_group`, `timeseries`, `by_measure` | `region`, `post` | Connected |
-| `attack_detections` | Detections | `detections` | `summary`, `by_group`, `timeseries`, `by_measure` | `category` | Not connected: no attack detection feed is connected |
-| `helpdesk` | Reported issues | `issues`, `pending_issues` | `summary`, `by_group`, `timeseries`, `by_measure` | `region`, `post`, `category` | Not connected: no helpdesk system is connected |
+| `attack_detections` | Detections | `detections` | `summary`, `by_group`, `timeseries`, `by_measure` | `category` | Connected, by an interim rule: counted from sign-in events |
+| `helpdesk` | Reported issues | `issues`, `pending_issues` | `summary`, `by_group`, `timeseries`, `by_measure` | `region`, `post`, `category` | Connected, by an interim rule: the issues recorded in Step |
 
 Notes:
 
@@ -371,7 +403,8 @@ Notes:
 - Time series are counted for: `voter_turnout` (`voted`), `test_voting`
   (`test_voted`), `enrollment_decisions` (`approved`, `disapproved`),
   `voting_enrollment_activity` (`approved`, `voted`), `voting_credentials`
-  (`credentials_issued`) and `access_security` (every measure). A series of any other measure is refused when the
+  (`credentials_issued`), `access_security` (every measure),
+  `attack_detections` (`detections`) and `helpdesk` (`issues`). A series of any other measure is refused when the
   widget is drawn, rather than shown as zero.
 - **Poll status.** A Post is `not_initialized`, `initialized` (its
   initialization report was generated), `opened`, `paused` or `closed`.
@@ -420,9 +453,39 @@ Notes:
   when credentials are issued, a voter's credentials count as issued when
   their Keycloak password is set, the earliest time seen; every figure of the
   source carries the notice `CREDENTIALS_ISSUED_WHEN_PASSWORD_SET`.
+- **Attack detections.** Until an attack detection feed is connected,
+  detections are counted from the sign-in events `access_security` counts,
+  in quarter hours of UTC, plus the account lockouts Keycloak records. The
+  `category` dimension is `brute_force` (Brute force: each lockout; the
+  realm's brute-force protection settings decide when an account is
+  locked), `credential_stuffing` (Credential stuffing: each quarter hour in
+  which `login_failures_unregistered` reaches `credential_stuffing_failures`)
+  or `otp_abuse` (OTP abuse: each quarter hour in which
+  `password_reset_requests` reaches `otp_abuse_requests`); see
+  [Attack detection thresholds](#attack-detection-thresholds). `detections`
+  is their sum, and a series places each detection in the hour its quarter
+  hour starts in. Detections belong to the whole event, so no dashboard
+  selector narrows them; a viewer limited to some Posts sees the detections
+  from the attempts they could see in `access_security`: attempts naming no
+  account, and those of accounts whose area votes in their Posts. Sign-in
+  attempts are counted by Keycloak event type, not by error, so a wrong
+  one-time code and a wrong password look alike; both count towards
+  Keycloak's lockouts, which `brute_force` counts. Every figure carries the
+  notice `DETECTIONS_BY_SIGN_IN_RULES`.
+- **Helpdesk.** Until a helpdesk system is connected, the source counts the
+  issues recorded in Step, which users with `monitoring-helpdesk-write` log
+  and resolve from **Helpdesk issues** in the dashboard header (see
+  [Helpdesk issues](./02-election-event/02-election_management_election-event_monitoring.md#helpdesk-issues)).
+  `issues` counts every issue in scope, and `pending_issues` those not yet
+  resolved. An issue's region is the one recorded with it, or else its
+  Post's; its `category` is free text, shown as written. An issue with no
+  Post counts for the whole event only, and only for viewers who see every
+  Post. A series places each issue in the hour it was reported. Every figure
+  carries the notice `ISSUES_RECORDED_IN_STEP`.
 - A source that is **not connected** is declared so a widget can be placed
-  today. Its widget shows "Not connected" with the reason until the producer
-  exists, never zero.
+  before its producer exists. Its widget shows "Not connected" with the
+  reason until the producer exists, never zero. Every source above is
+  counted, three of them by an interim rule whose notice the widget shows.
 
 ## The chart block
 

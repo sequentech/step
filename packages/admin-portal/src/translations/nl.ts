@@ -2709,6 +2709,7 @@ const dutchTranslation: TranslationType = {
                 "admin-dashboard-view": "Beheerdersdashboard Bekijken",
                 "monitoring-view": "Monitoringdashboards Bekijken",
                 "monitoring-configure": "Monitoringdashboards Configureren",
+                "monitoring-helpdesk-write": "Helpdeskmeldingen vastleggen en hun status wijzigen",
                 "election-event-signatures-tab": "Tabblad Handtekeningen Verkiezingsevenement",
                 "signing-rules-read": "Handtekeningen: beschermde acties bekijken",
                 "signing-rules-write": "Handtekeningen: beschermde acties bewerken",
@@ -5239,6 +5240,7 @@ const dutchTranslation: TranslationType = {
                 notUpdated: "Nog niet geteld",
                 refresh: "elke {{seconds}} s",
                 export: "Exporteren",
+                helpdesk: "Helpdeskmeldingen",
                 editDashboard: "Dashboard bewerken",
                 preset: "Dashboardvoorinstelling",
                 reload: "Nieuwe cijfers ophalen",
@@ -5299,6 +5301,14 @@ const dutchTranslation: TranslationType = {
                     "Getekend met de nieuwste instellingen; de cijfers worden er bij de volgende telling mee geteld.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Getekend met de huidige instellingen: de instellingen waarmee de cijfers zijn geteld, worden niet meer bewaard.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Voorlopige cijfers: detecties worden geteld uit aanmeldgebeurtenissen volgens de eigen regels van Step totdat er een bron voor aanvalsdetectie is gekoppeld.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Voorlopige cijfers: meldingen die in Step zijn vastgelegd, totdat er een helpdesksysteem is gekoppeld.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Voorlopige cijfers: detecties worden geteld uit aanmeldgebeurtenissen volgens de eigen regels van Step totdat de bron voor aanvalsdetectie van {{owner}} is gekoppeld.",
             },
             unavailable: {
                 notConnected: "Niet gekoppeld · {{reason}}",
@@ -5402,6 +5412,56 @@ const dutchTranslation: TranslationType = {
                         "{{widget}} heeft de keuze ‘{{selector}}’ niet meer. Laad het dashboard opnieuw en exporteer opnieuw.",
                     unknownOption:
                         "De gekozen waarde voor ‘{{selector}}’ in {{widget}} wordt niet meer aangeboden. Kies deze opnieuw en exporteer.",
+                },
+            },
+            helpdesk: {
+                title: "Helpdeskmeldingen",
+                close: "Sluiten",
+                saved: "Opgeslagen. De cijfers van het dashboard volgen bij de volgende telling, binnen {{seconds}} seconden.",
+                timeZone: "Tijden zijn in {{timeZone}}.",
+                invalid: "Sommige waarden van de melding worden niet geaccepteerd.",
+                log: {
+                    title: "Melding vastleggen",
+                    post: "Post",
+                    region: "Regio",
+                    none: "Geen",
+                    category: "Categorie",
+                    categoryHelp: "Verplicht, maximaal {{max}} tekens.",
+                    reference: "Referentie",
+                    referenceHelp:
+                        "De referentie van de melding in een helpdesksysteem, als die er is.",
+                    status: "Status",
+                    submit: "Melding vastleggen",
+                },
+                list: {
+                    title: "Meldingen",
+                    filter: "Tonen",
+                    ALL: "Alle",
+                    PENDING: "Openstaand",
+                    RESOLVED: "Opgelost",
+                    empty: "Geen meldingen om te tonen.",
+                    loading: "Meldingen laden",
+                    failed: "De meldingen konden niet worden geladen.",
+                },
+                columns: {
+                    reference: "Referentie",
+                    post: "Post",
+                    region: "Regio",
+                    category: "Categorie",
+                    status: "Status",
+                    reported: "Gemeld",
+                    resolved: "Opgelost",
+                    actions: "Acties",
+                },
+                status: {
+                    OPEN: "Open",
+                    IN_PROGRESS: "In behandeling",
+                    RESOLVED: "Opgelost",
+                },
+                actions: {
+                    markInProgress: "Markeren als in behandeling",
+                    markResolved: "Markeren als opgelost",
+                    reopen: "Heropenen",
                 },
             },
             editor: {

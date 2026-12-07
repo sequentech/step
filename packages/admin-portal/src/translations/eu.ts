@@ -2689,6 +2689,8 @@ const basqueTranslation: TranslationType = {
                 "admin-dashboard-view": "Admin Panela Ikusi",
                 "monitoring-view": "Monitorizazio-panelak ikusi",
                 "monitoring-configure": "Monitorizazio-panelak konfiguratu",
+                "monitoring-helpdesk-write":
+                    "Laguntza-gorabeherak erregistratu eta haien egoera aldatu",
                 "election-event-signatures-tab": "Hauteskunde Ekitaldiaren Sinadurak Fitxa",
                 "signing-rules-read": "Sinadurak: ikusi ekintza babestuak",
                 "signing-rules-write": "Sinadurak: editatu ekintza babestuak",
@@ -5205,6 +5207,7 @@ const basqueTranslation: TranslationType = {
                 notUpdated: "Oraindik zenbatu gabe",
                 refresh: "{{seconds}} s-ro",
                 export: "Esportatu",
+                helpdesk: "Laguntza-gorabeherak",
                 editDashboard: "Editatu panela",
                 preset: "Panelen aurrezarpena",
                 reload: "Bilatu datu berriak",
@@ -5265,6 +5268,14 @@ const basqueTranslation: TranslationType = {
                     "Azken ezarpenekin marraztua; zifrak hurrengo zenbaketan zenbatzen dira haiekin.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Uneko ezarpenekin marraztua: zifrak zenbatzeko erabili ziren ezarpenak ez dira gordetzen.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Behin-behineko zifrak: detekzioak saio-hasierako gertaeretatik zenbatzen dira, Step-en arau propioen arabera, erasoak detektatzeko iturri bat konektatu arte.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Behin-behineko zifrak: Step-en erregistratutako gorabeherak, laguntza-sistema bat konektatu arte.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Behin-behineko zifrak: detekzioak saio-hasierako gertaeretatik zenbatzen dira, Step-en arau propioen arabera, {{owner}} erakundearen erasoak detektatzeko iturria konektatu arte.",
             },
             unavailable: {
                 notConnected: "Konektatu gabe · {{reason}}",
@@ -5367,6 +5378,56 @@ const basqueTranslation: TranslationType = {
                         "{{widget}} widgetak ez du jada «{{selector}}» aukera. Kargatu berriro panela eta esportatu berriro.",
                     unknownOption:
                         "{{widget}} widgetean «{{selector}}» aukerarako hautatutako balioa ez dago jada eskuragarri. Hautatu berriro eta esportatu.",
+                },
+            },
+            helpdesk: {
+                title: "Laguntza-gorabeherak",
+                close: "Itxi",
+                saved: "Gordeta. Panelaren zifrak hurrengo zenbaketan eguneratuko dira, gehienez {{seconds}} segundoko epean.",
+                timeZone: "Orduak {{timeZone}} ordu-eremuan daude.",
+                invalid: "Gorabeheraren balio batzuk ez dira onartzen.",
+                log: {
+                    title: "Gorabehera erregistratu",
+                    post: "Postua",
+                    region: "Eskualdea",
+                    none: "Zehaztu gabe",
+                    category: "Kategoria",
+                    categoryHelp: "Derrigorrezkoa, gehienez {{max}} karaktere.",
+                    reference: "Erreferentzia",
+                    referenceHelp:
+                        "Gorabeheraren erreferentzia laguntza-sistema batean, baldin badu.",
+                    status: "Egoera",
+                    submit: "Gorabehera erregistratu",
+                },
+                list: {
+                    title: "Gorabeherak",
+                    filter: "Erakutsi",
+                    ALL: "Guztiak",
+                    PENDING: "Egiteke",
+                    RESOLVED: "Konponduak",
+                    empty: "Ez dago erakusteko gorabeherarik.",
+                    loading: "Gorabeherak kargatzen",
+                    failed: "Ezin izan dira gorabeherak kargatu.",
+                },
+                columns: {
+                    reference: "Erreferentzia",
+                    post: "Postua",
+                    region: "Eskualdea",
+                    category: "Kategoria",
+                    status: "Egoera",
+                    reported: "Jakinarazia",
+                    resolved: "Konpondua",
+                    actions: "Ekintzak",
+                },
+                status: {
+                    OPEN: "Irekita",
+                    IN_PROGRESS: "Martxan",
+                    RESOLVED: "Konponduta",
+                },
+                actions: {
+                    markInProgress: "Markatu martxan",
+                    markResolved: "Markatu konponduta",
+                    reopen: "Berrireki",
                 },
             },
             editor: {

@@ -31,8 +31,8 @@ use sequent_core::monitoring::payload::{
 };
 use sequent_core::monitoring::scope::ScopeKey;
 use sequent_core::monitoring::sources::{
-    BuiltinDimension, DataSourceId, Measure, PendingProducer, PostState, Producer, QueryTemplate,
-    VoterDimensions,
+    BuiltinDimension, DataSourceId, DetectionCategory, HelpdeskIssueStatus, Measure,
+    PendingProducer, PostState, Producer, QueryTemplate, VoterDimensions,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -99,6 +99,19 @@ pub struct LoginRow {
     pub attempts: u64,
 }
 
+/// A helpdesk issue recorded in Step: see
+/// [`sequent_core::monitoring::sources::InterimRule::IssuesRecordedInStep`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct IssueRow {
+    /// The Post it concerns; `None` when it concerns no one Post.
+    pub post_id: Option<Uuid>,
+    /// The region as reported; `None` takes the Post's.
+    pub region: Option<String>,
+    pub category: String,
+    pub status: HelpdeskIssueStatus,
+    pub reported_at: DateTime<Utc>,
+}
+
 /// A set of elections a viewer may see, and its key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElectionSet {
@@ -121,6 +134,7 @@ pub struct EventFacts {
     /// annotation; empty otherwise.
     pub area_regions: HashMap<Uuid, String>,
     pub logins: Vec<LoginRow>,
+    pub issues: Vec<IssueRow>,
 }
 
 /// Whether a source was counted, and why not.
@@ -219,6 +233,8 @@ pub fn produce(facts: &EventFacts, sets: &[ElectionSet]) -> Vec<SourceFigures> {
         let mut voters = voter_sources(facts, set);
         let posts = post_sources(facts, set);
         let logins = access_security(facts, set);
+        let detections = attack_detections(facts, set);
+        let issues = helpdesk(facts, set);
         for source in DataSourceId::iter() {
             let (status, scopes) = match source.spec().producer {
                 Producer::Pending(pending) => {
@@ -231,6 +247,8 @@ pub fn produce(facts: &EventFacts, sets: &[ElectionSet]) -> Vec<SourceFigures> {
                         DataSourceId::FinalTestingLockdown => posts.final_testing.clone(),
                         DataSourceId::CountingTransmission => posts.counting.clone(),
                         DataSourceId::AccessSecurity => logins.clone(),
+                        DataSourceId::AttackDetections => detections.clone(),
+                        DataSourceId::Helpdesk => issues.clone(),
                         _ => voters.remove(&source).unwrap_or_default(),
                     },
                 ),
@@ -491,9 +509,7 @@ impl Tally {
                 let rows = rows
                     .into_iter()
                     .map(|(key, counts)| GroupRow {
-                        label: (dimension == BuiltinDimension::Post.to_string())
-                            .then(|| labels.get(&key).cloned())
-                            .flatten(),
+                        label: group_label(source, &dimension, &key, labels),
                         key,
                         counts: complete(source, counts),
                     })
@@ -523,6 +539,27 @@ impl Tally {
                 .chain(interim_notices(source))
                 .collect(),
         }
+    }
+}
+
+/// How a group row is shown when that differs from its key: a Post's name,
+/// a detection category's words.
+fn group_label(
+    source: DataSourceId,
+    dimension: &str,
+    key: &str,
+    labels: &HashMap<String, String>,
+) -> Option<String> {
+    if dimension == BuiltinDimension::Post.to_string() {
+        labels.get(key).cloned()
+    } else if source == DataSourceId::AttackDetections
+        && dimension == BuiltinDimension::Category.to_string()
+    {
+        key.parse::<DetectionCategory>()
+            .ok()
+            .map(|category| category.label().to_string())
+    } else {
+        None
     }
 }
 
@@ -969,6 +1006,188 @@ fn access_security(facts: &EventFacts, set: &ElectionSet) -> BTreeMap<String, Sc
             } else {
                 Notice::UnregisteredAttemptsExcluded
             });
+            let payload = tally.payload(source, &facts.settings, facts.zone, &labels);
+            (scope, payload)
+        })
+        .collect()
+}
+
+/// The Keycloak event types of an account lockout by its brute-force
+/// protection.
+const LOCKOUT_EVENTS: [&str; 2] = [
+    "USER_DISABLED_BY_TEMPORARY_LOCKOUT",
+    "USER_DISABLED_BY_PERMANENT_LOCKOUT",
+];
+
+/// Whether a set's viewers see a sign-in attempt, as Access and security
+/// counts it: one naming no account, one by a voter whose area votes in a
+/// Post of the set, and one by a voter placed in no Post only when the set
+/// has every election.
+fn sees_attempt(facts: &EventFacts, set: &ElectionSet, full: bool, login: &LoginRow) -> bool {
+    if !login.registered {
+        return true;
+    }
+    match login
+        .area_id
+        .and_then(|area| facts.area_elections.get(&area))
+        .filter(|elections| !elections.is_empty())
+    {
+        Some(elections) => elections
+            .iter()
+            .any(|election| set.elections.contains(election)),
+        None => full,
+    }
+}
+
+/// The detections in the attempts a set sees, each with the quarter hour
+/// it happened in and how many it is: every account lockout is a brute
+/// force detection, and a quarter hour whose failures for unknown usernames
+/// or password reset requests reach the settings' threshold is one
+/// credential stuffing or OTP abuse detection.
+pub fn detections(
+    facts: &EventFacts,
+    set: &ElectionSet,
+) -> Vec<(DetectionCategory, DateTime<Utc>, u64)> {
+    let thresholds = facts.settings.detections();
+    let full = facts
+        .posts
+        .iter()
+        .all(|post| set.elections.contains(&post.id));
+    let mut found = Vec::new();
+    let mut unknown_failures: BTreeMap<DateTime<Utc>, u64> = BTreeMap::new();
+    let mut reset_requests: BTreeMap<DateTime<Utc>, u64> = BTreeMap::new();
+    for login in facts
+        .logins
+        .iter()
+        .filter(|login| sees_attempt(facts, set, full, login))
+    {
+        let event_type = login.event_type.as_str();
+        if LOCKOUT_EVENTS.contains(&event_type) {
+            found.push((
+                DetectionCategory::BruteForce,
+                login.bucket_start,
+                login.attempts,
+            ));
+        } else if event_type == "LOGIN_ERROR" && !login.registered {
+            *unknown_failures.entry(login.bucket_start).or_default() += login.attempts;
+        } else if event_type == "SEND_RESET_PASSWORD" {
+            *reset_requests.entry(login.bucket_start).or_default() += login.attempts;
+        }
+    }
+    for (category, quarters, threshold) in [
+        (
+            DetectionCategory::CredentialStuffing,
+            unknown_failures,
+            thresholds.credential_stuffing_failures,
+        ),
+        (
+            DetectionCategory::OtpAbuse,
+            reset_requests,
+            thresholds.otp_abuse_requests,
+        ),
+    ] {
+        found.extend(
+            quarters
+                .into_iter()
+                .filter(|(_, count)| *count >= threshold)
+                .map(|(quarter, _)| (category, quarter, 1)),
+        );
+    }
+    found
+}
+
+/// Attack detections, for the whole event only: the source has no region,
+/// Post or country. Every category has its row, zero included.
+fn attack_detections(facts: &EventFacts, set: &ElectionSet) -> BTreeMap<String, ScopePayload> {
+    let source = DataSourceId::AttackDetections;
+    let mut tally = Tally::default();
+    for category in DetectionCategory::iter() {
+        tally.group(
+            BuiltinDimension::Category,
+            &category.to_string(),
+            &zeros(source),
+        );
+    }
+    for (category, quarter, count) in detections(facts, set) {
+        let counts: Counts = [(Measure::Detections, count)].into();
+        add(&mut tally.totals, &counts);
+        tally.group(BuiltinDimension::Category, &category.to_string(), &counts);
+        tally.event(facts.zone, Measure::Detections, quarter, count);
+    }
+    let payload = tally.payload(source, &facts.settings, facts.zone, &HashMap::new());
+    [(canonical(None, None, None), payload)].into()
+}
+
+/// Helpdesk issues. An issue counts at the event, its Post, and its region,
+/// or else the regions of its Post. One that concerns no Post, or a Post no
+/// longer in the event, counts for the whole event only, and only for the
+/// set of every election: a set restricted to some Posts cannot tell
+/// whether it is one of theirs.
+fn helpdesk(facts: &EventFacts, set: &ElectionSet) -> BTreeMap<String, ScopePayload> {
+    let source = DataSourceId::Helpdesk;
+    let regions_of: HashMap<Uuid, &BTreeSet<String>> = facts
+        .posts
+        .iter()
+        .map(|post| (post.id, &post.regions))
+        .collect();
+    let full = facts
+        .posts
+        .iter()
+        .all(|post| set.elections.contains(&post.id));
+    let event_scope = canonical(None, None, None);
+    let mut tallies: BTreeMap<String, Tally> = BTreeMap::new();
+    tallies.entry(event_scope.clone()).or_default();
+    for issue in &facts.issues {
+        let post = issue.post_id.filter(|post| regions_of.contains_key(post));
+        match post {
+            Some(post) if !set.elections.contains(&post) => continue,
+            None if !full => continue,
+            _ => {}
+        }
+        let counts: Counts = [
+            (Measure::Issues, 1),
+            (Measure::PendingIssues, u64::from(issue.status.is_pending())),
+        ]
+        .into();
+        let regions: BTreeSet<&str> = match (issue.region.as_deref(), post) {
+            (Some(region), _) => [region].into(),
+            (None, Some(post)) => regions_of
+                .get(&post)
+                .map(|regions| regions.iter().map(String::as_str).collect())
+                .unwrap_or_default(),
+            (None, None) => BTreeSet::new(),
+        };
+        let post_key = post.map_or_else(|| UNKNOWN_KEY.to_string(), |post| post.to_string());
+        let mut scopes: Vec<(String, Option<&str>)> = vec![(event_scope.clone(), None)];
+        if let Some(post) = post {
+            scopes.push((canonical(None, Some(post), None), None));
+        }
+        for region in &regions {
+            scopes.push((canonical(Some(region), None, None), Some(*region)));
+        }
+        for (scope, region_scope) in scopes {
+            let tally = tallies.entry(scope).or_default();
+            add(&mut tally.totals, &counts);
+            tally.event(facts.zone, Measure::Issues, issue.reported_at, 1);
+            tally.group(BuiltinDimension::Category, &issue.category, &counts);
+            tally.group(BuiltinDimension::Post, &post_key, &counts);
+            match region_scope {
+                Some(region) => tally.group(BuiltinDimension::Region, region, &counts),
+                None if regions.is_empty() => {
+                    tally.group(BuiltinDimension::Region, UNKNOWN_KEY, &counts)
+                }
+                None => {
+                    for region in &regions {
+                        tally.group(BuiltinDimension::Region, region, &counts);
+                    }
+                }
+            }
+        }
+    }
+    let labels = post_labels(facts);
+    tallies
+        .into_iter()
+        .map(|(scope, tally)| {
             let payload = tally.payload(source, &facts.settings, facts.zone, &labels);
             (scope, payload)
         })

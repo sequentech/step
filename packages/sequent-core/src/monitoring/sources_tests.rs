@@ -21,14 +21,81 @@ fn only_sources_whose_facts_the_platform_records_are_connected() {
     ] {
         assert_eq!(producer(source), Producer::Available, "{source}");
     }
-    let pending = [
-        (AttackDetections, PendingProducer::AttackDetectionFeed),
-        (Helpdesk, PendingProducer::HelpdeskIntegration),
+    let interim = [
+        (VotingCredentials, InterimRule::CredentialsAtPasswordSet),
+        (AttackDetections, InterimRule::DetectionsBySignInRules),
+        (Helpdesk, InterimRule::IssuesRecordedInStep),
     ];
-    for (source, reason) in pending {
-        assert_eq!(producer(source), Producer::Pending(reason), "{source}");
+    for (source, rule) in interim {
+        assert_eq!(producer(source), Producer::Interim(rule), "{source}");
     }
+    assert!(
+        DataSourceId::iter().all(|source| producer(source).counts()),
+        "no source is left pending"
+    );
     assert_eq!(DataSourceId::iter().count(), 11);
+}
+
+/// Attack detections are counted by Step's sign-in rules until a detection
+/// feed exists, by category, for the whole event.
+#[test]
+fn attack_detections_are_counted_by_sign_in_rules_until_a_feed_exists() {
+    let rule = InterimRule::DetectionsBySignInRules;
+    let spec = DataSourceId::AttackDetections.spec();
+    assert_eq!(spec.producer, Producer::Interim(rule));
+    assert_eq!(rule.stands_in_for(), PendingProducer::AttackDetectionFeed);
+    assert_eq!(rule.notice(), Notice::DetectionsBySignInRules);
+    assert_eq!(spec.counting_unit, CountingUnit::Detections);
+    assert_eq!(spec.measures, [Measure::Detections]);
+    assert!(spec.counts_per_hour(Measure::Detections));
+    assert!(spec.may_group_by("category"));
+    for dimension in ["region", "post", "country"] {
+        assert!(!spec.may_group_by(dimension), "{dimension}");
+    }
+    assert_eq!(
+        DetectionCategory::iter()
+            .map(|category| (category.to_string(), category.label()))
+            .collect::<Vec<_>>(),
+        [
+            ("brute_force".to_string(), "Brute force"),
+            ("credential_stuffing".to_string(), "Credential stuffing"),
+            ("otp_abuse".to_string(), "OTP abuse"),
+        ]
+    );
+    assert_eq!(
+        "otp_abuse".parse::<DetectionCategory>(),
+        Ok(DetectionCategory::OtpAbuse)
+    );
+    assert!("bot_traffic".parse::<DetectionCategory>().is_err());
+}
+
+/// Helpdesk issues are the ones recorded in Step until a helpdesk system is
+/// connected; an issue is pending until it is resolved.
+#[test]
+fn helpdesk_issues_are_recorded_in_step_until_a_helpdesk_is_connected() {
+    let rule = InterimRule::IssuesRecordedInStep;
+    let spec = DataSourceId::Helpdesk.spec();
+    assert_eq!(spec.producer, Producer::Interim(rule));
+    assert_eq!(rule.stands_in_for(), PendingProducer::HelpdeskIntegration);
+    assert_eq!(rule.notice(), Notice::IssuesRecordedInStep);
+    assert_eq!(spec.counting_unit, CountingUnit::ReportedIssues);
+    assert_eq!(spec.measures, [Measure::Issues, Measure::PendingIssues]);
+    assert!(spec.counts_per_hour(Measure::Issues));
+    for dimension in ["region", "post", "category"] {
+        assert!(spec.may_group_by(dimension), "{dimension}");
+    }
+    use HelpdeskIssueStatus as S;
+    assert_eq!(
+        S::iter()
+            .map(|status| status.to_string())
+            .collect::<Vec<_>>(),
+        ["OPEN", "IN_PROGRESS", "RESOLVED"]
+    );
+    assert!(S::Open.is_pending());
+    assert!(S::InProgress.is_pending());
+    assert!(!S::Resolved.is_pending());
+    assert_eq!("IN_PROGRESS".parse::<S>(), Ok(S::InProgress));
+    assert!("CLOSED".parse::<S>().is_err());
 }
 
 /// Credentials are counted by a stand-in until DEV-ENROLLMENT's event

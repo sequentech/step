@@ -2717,6 +2717,8 @@ const tagalogTranslation: TranslationType = {
                 "admin-dashboard-view": "Tingnan ang Dashboard ng Admin",
                 "monitoring-view": "Tingnan ang mga Dashboard ng Pagsubaybay",
                 "monitoring-configure": "I-configure ang mga Dashboard ng Pagsubaybay",
+                "monitoring-helpdesk-write":
+                    "Magtala ng mga isyu sa helpdesk at baguhin ang kanilang katayuan",
                 "election-event-signatures-tab": "Tab ng mga Pirma ng Kaganapan sa Halalan",
                 "signing-rules-read": "Mga Pirma: tingnan ang mga protektadong aksyon",
                 "signing-rules-write": "Mga Pirma: i-edit ang mga protektadong aksyon",
@@ -5273,6 +5275,7 @@ const tagalogTranslation: TranslationType = {
                 notUpdated: "Hindi pa nabibilang",
                 refresh: "bawat {{seconds}} s",
                 export: "I-export",
+                helpdesk: "Mga isyu sa helpdesk",
                 editDashboard: "I-edit ang dashboard",
                 preset: "Preset ng dashboard",
                 reload: "Tingnan ang bagong bilang",
@@ -5333,6 +5336,14 @@ const tagalogTranslation: TranslationType = {
                     "Iginuhit gamit ang pinakabagong setting; bibilangin ang mga numero gamit ito sa susunod na pagbilang.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Iginuhit gamit ang kasalukuyang setting: hindi na itinatago ang setting na ginamit sa pagbilang ng mga numero.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Pansamantalang mga numero: binibilang ang mga natukoy mula sa mga event ng pag-login ayon sa sariling mga panuntunan ng Step hanggang maikonekta ang isang feed ng pagtukoy ng atake.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Pansamantalang mga numero: mga isyung naitala sa Step hanggang maikonekta ang isang helpdesk system.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Pansamantalang mga numero: binibilang ang mga natukoy mula sa mga event ng pag-login ayon sa sariling mga panuntunan ng Step hanggang maikonekta ang feed ng pagtukoy ng atake ng {{owner}}.",
             },
             unavailable: {
                 notConnected: "Hindi nakakonekta · {{reason}}",
@@ -5435,6 +5446,55 @@ const tagalogTranslation: TranslationType = {
                         "Wala nang pagpipiliang “{{selector}}” ang {{widget}}. I-reload ang dashboard at mag-export muli.",
                     unknownOption:
                         "Hindi na iniaalok ang halagang pinili para sa “{{selector}}” sa {{widget}}. Piliin itong muli at mag-export.",
+                },
+            },
+            helpdesk: {
+                title: "Mga isyu sa helpdesk",
+                close: "Isara",
+                saved: "Na-save. Susunod ang mga numero ng dashboard sa susunod na pagbilang, sa loob ng {{seconds}} segundo.",
+                timeZone: "Ang mga oras ay nasa {{timeZone}}.",
+                invalid: "Hindi tinatanggap ang ilan sa mga value ng isyu.",
+                log: {
+                    title: "Magtala ng isyu",
+                    post: "Post",
+                    region: "Rehiyon",
+                    none: "Wala",
+                    category: "Kategorya",
+                    categoryHelp: "Kailangan, hanggang {{max}} na character.",
+                    reference: "Reference",
+                    referenceHelp: "Ang reference ng isyu sa isang helpdesk system, kung mayroon.",
+                    status: "Katayuan",
+                    submit: "Magtala ng isyu",
+                },
+                list: {
+                    title: "Mga isyu",
+                    filter: "Ipakita",
+                    ALL: "Lahat",
+                    PENDING: "Nakabinbin",
+                    RESOLVED: "Nalutas na",
+                    empty: "Walang isyung maipapakita.",
+                    loading: "Nilo-load ang mga isyu",
+                    failed: "Hindi ma-load ang mga isyu.",
+                },
+                columns: {
+                    reference: "Reference",
+                    post: "Post",
+                    region: "Rehiyon",
+                    category: "Kategorya",
+                    status: "Katayuan",
+                    reported: "Iniulat",
+                    resolved: "Nalutas",
+                    actions: "Mga aksyon",
+                },
+                status: {
+                    OPEN: "Bukas",
+                    IN_PROGRESS: "Isinasagawa",
+                    RESOLVED: "Nalutas na",
+                },
+                actions: {
+                    markInProgress: "Markahang isinasagawa",
+                    markResolved: "Markahang nalutas na",
+                    reopen: "Buksan muli",
                 },
             },
             editor: {

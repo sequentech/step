@@ -2749,6 +2749,31 @@ type Mutation {
     ): MonitoringExportOutput!
 }
 
+type Query {
+    monitoringListHelpdeskIssues(
+        election_event_id: uuid!
+        election_id: uuid
+        status: String
+        limit: Int
+        offset: Int
+    ): MonitoringListHelpdeskIssuesOutput!
+}
+
+type Mutation {
+    monitoringRecordHelpdeskIssues(
+        election_event_id: uuid!
+        issues: jsonb!
+    ): MonitoringRecordHelpdeskIssuesOutput!
+}
+
+type Mutation {
+    monitoringSetHelpdeskIssueStatus(
+        election_event_id: uuid!
+        issue_id: uuid!
+        status: String!
+    ): MonitoringSetHelpdeskIssueStatusOutput!
+}
+
 type MonitoringSnapshot {
     revision: Int!
     as_of: String!
@@ -2930,6 +2955,31 @@ type MonitoringGetConfigOutput {
 type MonitoringExportOutput {
     document_id: String!
     task_execution: tasks_execution_type
+}
+
+type MonitoringHelpdeskIssue {
+    id: String!
+    post_id: String
+    post: String
+    region: String
+    category: String!
+    status: String!
+    reported_at: String!
+    resolved_at: String
+    external_id: String
+}
+
+type MonitoringListHelpdeskIssuesOutput {
+    issues: [MonitoringHelpdeskIssue!]!
+    total: Int!
+}
+
+type MonitoringRecordHelpdeskIssuesOutput {
+    issue_ids: [String!]!
+}
+
+type MonitoringSetHelpdeskIssueStatusOutput {
+    issue: MonitoringHelpdeskIssue!
 }
 
 type Mutation {

@@ -159,6 +159,12 @@ pub enum Notice {
     /// Credentials count as issued when the voter's password is set, until
     /// the platform records their issue.
     CredentialsIssuedWhenPasswordSet,
+    /// Detections are counted from sign-in events by Step's own rules until
+    /// an attack detection feed is connected.
+    DetectionsBySignInRules,
+    /// Issues are the ones recorded in Step until a helpdesk system is
+    /// connected.
+    IssuesRecordedInStep,
 }
 
 impl Cube {

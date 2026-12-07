@@ -62,6 +62,7 @@ pub mod miru_plugin;
 pub mod monitoring;
 pub mod monitoring_config;
 pub mod monitoring_export;
+pub mod monitoring_helpdesk;
 #[cfg(feature = "operational-signing-candidate")]
 pub(crate) mod operational_initialize;
 #[cfg(feature = "operational-signing-candidate")]

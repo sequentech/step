@@ -179,6 +179,9 @@ pub enum Permissions {
     // edit their widgets, dashboards and themes, or reset them to a preset
     #[strum(serialize = "monitoring-configure")]
     MONITORING_CONFIGURE,
+    // record helpdesk issues in Step's issue log and change their status
+    #[strum(serialize = "monitoring-helpdesk-write")]
+    MONITORING_HELPDESK_WRITE,
     #[strum(serialize = "tally-sheet-view")]
     TALLY_SHEET_VIEW,
     #[strum(serialize = "tally-sheet-create")]

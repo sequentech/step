@@ -98,13 +98,14 @@ empty or hold the id of that tenant, and the import is rejected for any other va
 ## Monitoring Dashboard Permissions
 
 Once an election event is set up for monitoring, its **Dashboard** tab shows the event's monitoring
-dashboards, and each election's **Dashboard** tab shows them for that election's Post. Two
+dashboards, and each election's **Dashboard** tab shows them for that election's Post. Three
 permissions govern them:
 
 | Permission | Allows |
 |---|---|
 | `monitoring-view` | See the monitoring dashboards, view a widget's data and export it. |
 | `monitoring-configure` | Edit widgets, dashboards and themes, and reset the event to a preset. |
+| `monitoring-helpdesk-write` | Record helpdesk issues and change their status, from **Helpdesk issues** in the dashboard header. The Helpdesk figures count these issues until a helpdesk system is connected. |
 
 The tab itself still needs `admin-dashboard-view` on the event, or `election-dashboard-tab` on an
 election. With the tab but without `monitoring-view`, a user sees the standard dashboard. Permission
@@ -114,11 +115,14 @@ cannot choose any other.
 Configuring changes the event, so it also needs `election-event-write`, and it is not possible once
 the event is locked down.
 
-New tenant realms come with both permissions: the default tenant realm template and the COMELEC
-template grant both to the `admin` group and only `monitoring-view` to `admin-light`. A deployment
-that stores the tenant template in S3 (`KEYCLOAK_TENANT_REALM_CONFIG_S3_KEY`) must upload the updated
-template before new tenants get them. Existing realms are not changed; grant the permissions to the
-intended roles by hand.
+New tenant realms come with all three permissions: the default tenant realm template and the
+COMELEC template grant all three to the `admin` group and only `monitoring-view` to `admin-light`. A
+deployment that stores the tenant template in S3 (`KEYCLOAK_TENANT_REALM_CONFIG_S3_KEY`) must upload
+the updated template before new tenants get them. Existing tenant realms get
+`monitoring-helpdesk-write`, and their `admin` group gets it too, when Windmill's scheduler (beat)
+starts after an upgrade; `step-cli step migrate-realm-permissions` does the same by hand.
+`monitoring-view` and `monitoring-configure` are not added to existing realms; grant them to the
+intended roles by hand. Users must log in again for a change to apply.
 
 See [Monitoring](../../02-election-event/02-election_management_election-event_monitoring.md) for what
 each permission shows and allows.
