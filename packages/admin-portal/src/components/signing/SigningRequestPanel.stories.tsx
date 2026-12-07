@@ -133,6 +133,19 @@ export const WaitingNoSignatures: Story = {
     },
 }
 
+export const WaitingDirectFooter: Story = {
+    args: {panel: {signingMode: "hsm-demo-direct-action"}},
+    play: async () => {
+        const view = await panel()
+        await expect(view.getByRole("button", {name: /^Approve$/})).toBeVisible()
+        expect(view.queryByText(/demo only: signatures use a software test token/i)).toBeNull()
+        const footer = within(view.getByTestId("signing-request-footer"))
+        await expect(footer.getByRole("button", {name: "Next member signs in"})).toBeVisible()
+        await expect(footer.getByRole("button", {name: "Cancel request"})).toBeVisible()
+        expect(footer.queryByRole("button", {name: /^Approve$/})).toBeNull()
+    },
+}
+
 /** Times follow the election event's zone: 11:30 UTC is 19:30 in Manila, on a 24-hour clock. */
 export const EventTimeZone: Story = {
     args: {viewer: JOSE, panel: {signed: [MARIA], timeZone: "Asia/Manila"}},
@@ -288,6 +301,62 @@ export const Expired: Story = {
         ).toBeVisible()
         await expect(view.queryByRole("button", {name: "Sign"})).toBeNull()
         await expect(view.queryByRole("button", {name: "Next member signs in"})).toBeNull()
+    },
+}
+
+export const ActionRefused: Story = {
+    args: {
+        viewer: JOSE,
+        panel: {
+            status: SigningRequestStatus.Failed,
+            signed: [MARIA, JOSE, ANA],
+            executionResult: {
+                error: {
+                    reasons: [
+                        "The election event is not locked down.",
+                        "The ballot publication changed after it was requested.",
+                    ],
+                },
+            },
+        },
+    },
+    parameters: {widgets: ["StatusLine", "SignerList", "FailedRequestAlert"]},
+    play: async () => {
+        const view = await panel()
+        await expect(view.getByTestId("signing-status")).toHaveTextContent(/^Failed/)
+        const refused = view.getByTestId("signing-request-refused")
+        await expect(refused).toHaveTextContent(
+            "All signatures are in, but the action was refused:"
+        )
+        await expect(
+            within(refused)
+                .getAllByRole("listitem")
+                .map((item) => item.textContent)
+        ).toEqual([
+            "The election event is not locked down.",
+            "The ballot publication changed after it was requested.",
+        ])
+        await expect(view.queryByRole("button", {name: "Sign"})).toBeNull()
+    },
+}
+
+export const ActionFailed: Story = {
+    args: {
+        viewer: JOSE,
+        panel: {
+            status: SigningRequestStatus.Failed,
+            signed: [MARIA, JOSE, ANA],
+            executionResult: {error: "Synthetic action failure"},
+        },
+    },
+    parameters: {widgets: ["StatusLine", "SignerList", "FailedRequestAlert"]},
+    play: async () => {
+        const view = await panel()
+        await expect(
+            view.getByText("All signatures are in, but the action failed. The log has the details.")
+        ).toBeVisible()
+        await expect(view.queryByTestId("signing-request-refused")).toBeNull()
+        await expect(view.queryByText("Synthetic action failure")).toBeNull()
     },
 }
 

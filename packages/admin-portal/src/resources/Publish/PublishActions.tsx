@@ -35,7 +35,6 @@ import {EPublishActions} from "@/types/publishActions"
 import {VotingStatusChannel} from "@/gql/graphql"
 import {Sequent_Backend_Election} from "@/gql/graphql"
 import {
-    EBallotBoxSealPolicy,
     EGracePeriodPolicy,
     EInitializeReportPolicy,
     EVotingPeriodEnd,
@@ -45,6 +44,7 @@ import {
     IChannelButtonInfo,
 } from "@sequentech/ui-core"
 import {usePublishPermissions} from "./usePublishPermissions"
+import {canWritePublication} from "./publicationWrite"
 import PublishExport from "./PublishExport"
 import {useEventPresentation} from "@/hooks/useZonedFormat"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
@@ -62,6 +62,7 @@ import {
     sealProgress,
     stopSealOutcome,
 } from "@/services/sealOnStop"
+import {isSealAtClose} from "@/services/ballotBoxSealPolicy"
 import {useSealReadRole} from "@/hooks/useSealReadRole"
 import {useQuery} from "@apollo/client"
 import {GET_BALLOT_BOX_SEALS} from "@/queries/GetBallotBoxSeals"
@@ -71,10 +72,26 @@ type SvgIconComponent = typeof SvgIcon
 
 const PublishActionsStyled = {
     Container: styled("div")`
-        display: flex;
-        margin-bottom: 8px;
-        justify-content: flex-end;
         width: 100%;
+        min-width: 0;
+        margin-bottom: 8px;
+
+        & > .list-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 4px;
+        }
+
+        & > .list-actions .MuiButtonBase-root {
+            max-width: 100%;
+            min-height: 35px;
+            height: auto !important;
+            white-space: normal;
+            overflow-wrap: anywhere;
+            border-right: 1px solid #0f054c;
+        }
     `,
 }
 
@@ -117,7 +134,9 @@ export type PublishActionsProps = {
     initializing?: boolean
     perCountryInitialization?: boolean
     initializationReportPolicy?: EInitializeReportPolicy
-    type: EPublishActionsType.List | EPublishActionsType.Generate
+    /** The event's own controls (e.g. Lock down now), on the event's toolbar only. */
+    eventActions?: React.ReactNode
+    type: EPublishActionsType.List | EPublishActionsType.Generate | EPublishActionsType.Status
 }
 
 export const PublishActions: React.FC<PublishActionsProps> = ({
@@ -139,13 +158,19 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
     initializing = false,
     perCountryInitialization = false,
     initializationReportPolicy,
+    eventActions,
     data,
 }) => {
     const {t, i18n} = useTranslation()
     const [tenantId] = useTenantStore()
     const authContext = useContext(AuthContext)
     const {isGoldUser, reauthWithGold} = authContext
-    const canWrite = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_WRITE)
+    const canWrite = canWritePublication(
+        (permission) => authContext.isAuthorized(true, tenantId, permission),
+        publishType
+    )
+    // Exporting is not part of publishing one election's own publication.
+    const canExport = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_WRITE)
     const record = useRecordContext<Sequent_Backend_Election>()
     const isVotingPeriodEndDisallowed =
         electionPresentation?.voting_period_end == EVotingPeriodEnd.DISALLOWED
@@ -184,7 +209,7 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
         canPublishChanges,
         showPublishColumns,
         showPublishFilters,
-    } = usePublishPermissions()
+    } = usePublishPermissions(publishType)
 
     const IconOrProgress = ({st, Icon}: {st: PublishStatus; Icon: SvgIconComponent}) => {
         return nextStatus(st) === status && status !== PublishStatus.Void ? (
@@ -248,7 +273,10 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
     ) => {
         // The event and election tabs select Publish by id; its position depends on permissions.
         baseUrl.searchParams.set("tabId", "publish")
-        sessionStorage.setItem(action, "true")
+        sessionStorage.setItem(
+            action,
+            action === EPublishActions.PENDING_PUBLISH_ACTION ? baseUrl.pathname : "true"
+        )
         if (
             voting_channels &&
             (action === EPublishActions.PENDING_START_VOTING ||
@@ -263,8 +291,7 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
         }
     }
 
-    const sealsAtClose =
-        eventPresentation?.ballot_box_seal_policy === EBallotBoxSealPolicy.SEAL_AT_CLOSE
+    const sealsAtClose = isSealAtClose(eventPresentation)
 
     // The event's elections, for what an event-wide Start or Stop does to each.
     const {data: eventElections} = useGetList<Sequent_Backend_Election>(
@@ -640,7 +667,12 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
         setCurrentCallback(() => async () => onInitialize?.())
     }
 
+    // The service refuses a Post without a keys ceremony after the signatures; say so first.
+    const missingKeysCeremony =
+        publishType === EPublishType.Election && !!record && !record.keys_ceremony_id
+
     const isInitializeDisabled = (): boolean =>
+        missingKeysCeremony ||
         changingStatus ||
         initializing ||
         (!!record?.initialization_report_generated && !perCountryInitialization) ||
@@ -769,8 +801,14 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
         )
     }
 
+    // The event's status opens in the channel a Post opens, enabled at the
+    // event or not, so an event channel whose voting is open or paused is in use.
+    const isEventChannelInUse = (info?: IChannelButtonInfo): boolean =>
+        publishType === EPublishType.Event &&
+        (info?.status === EVotingStatus.OPEN || info?.status === EVotingStatus.PAUSED)
+
     const isPauseChannelDisabled = (info?: IChannelButtonInfo): boolean => {
-        const channelEnabled = info?.is_channel_enabled ?? false
+        const channelEnabled = (info?.is_channel_enabled ?? false) || isEventChannelInUse(info)
         const st = info?.status
         return (
             !channelEnabled ||
@@ -780,16 +818,25 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
         )
     }
 
-    const isStopChannelDisabled = (info?: IChannelButtonInfo): boolean => {
+    const isStopChannelDisabled = (
+        channel: VotingStatusChannel,
+        info?: IChannelButtonInfo
+    ): boolean => {
         const channelEnabled = info?.is_channel_enabled ?? false
         const st = info?.status
-        // With Seal at close, an election's Stop closes any channel that
-        // isn't CLOSED, enabled or not and started or not, so none holds the
-        // seal: closing lets no ballot in (D1, R10 B1).
+        // With Seal at close, an election's Stop offers each channel that
+        // holds its seal, enabled or not and started or not, so it can be
+        // released: closing lets no ballot in (D1, R10 B1). A channel the
+        // election doesn't enable that never started holds nothing.
         if (sealsAtClose && publishType === EPublishType.Election) {
-            return st === EVotingStatus.CLOSED
+            const {holding, notEnabled} = sealProgress(sealChannels())
+            return !holding.includes(channel) && !notEnabled.includes(channel)
         }
-        return !channelEnabled || st === EVotingStatus.CLOSED || st === EVotingStatus.NOT_STARTED
+        return (
+            !(channelEnabled || isEventChannelInUse(info)) ||
+            st === EVotingStatus.CLOSED ||
+            st === EVotingStatus.NOT_STARTED
+        )
     }
 
     const initializationReportNotGenerated = (): boolean => {
@@ -806,6 +853,8 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
 
         return (
             changingStatus ||
+            // With no publication, Start opens Posts that have no ballot.
+            type === EPublishActionsType.Status ||
             [PublishStatus.GeneratedLoading].includes(status) ||
             allChannelsDisabled
         )
@@ -831,10 +880,10 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
 
     const isStopButtonDisabled = (): boolean => {
         const allChannelsDisabled =
-            isStopChannelDisabled(kioskModeEnabled) &&
-            isStopChannelDisabled(onlineModeEnabled) &&
-            isStopChannelDisabled(earlyVotingEnabled) &&
-            isStopChannelDisabled(telephoneVotingEnabled)
+            isStopChannelDisabled(VotingStatusChannel.Kiosk, kioskModeEnabled) &&
+            isStopChannelDisabled(VotingStatusChannel.Online, onlineModeEnabled) &&
+            isStopChannelDisabled(VotingStatusChannel.EarlyVoting, earlyVotingEnabled) &&
+            isStopChannelDisabled(VotingStatusChannel.Telephone, telephoneVotingEnabled)
 
         return (
             changingStatus ||
@@ -849,6 +898,30 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
 
     return (
         <>
+            {type === EPublishActionsType.Status && canChangeStatus && canPublishStartVoting ? (
+                <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    sx={{textAlign: "right", mb: 1}}
+                    className="publish-start-needs-publication"
+                >
+                    {t(
+                        publishType === EPublishType.Event
+                            ? "publish.startNeedsPublication.event"
+                            : "publish.startNeedsPublication.election"
+                    )}
+                </Typography>
+            ) : null}
+            {type === EPublishActionsType.List && canInitialize && missingKeysCeremony ? (
+                <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    sx={{textAlign: "right", mb: 1}}
+                    className="publish-initialize-needs-keys-ceremony"
+                >
+                    {t("publish.initializeNeedsKeysCeremony")}
+                </Typography>
+            ) : null}
             {electionHasSeals ? (
                 <Typography
                     variant="body2"
@@ -860,20 +933,17 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                 </Typography>
             ) : null}
             <PublishActionsStyled.Container>
-                <div
-                    className="list-actions"
-                    style={{
-                        display: "flex",
-                        gap: 0,
-                        alignItems: "center",
-                        justifyContent: "flex-end",
-                    }}
-                >
-                    {type === EPublishActionsType.List ? (
+                <div className="list-actions">
+                    {type !== EPublishActionsType.Generate ? (
                         <>
-                            {showPublishColumns ? <SelectColumnsButton /> : null}
-                            {showPublishFilters ? <FilterButton /> : null}
-                            {canInitialize && (
+                            {type === EPublishActionsType.List && showPublishColumns ? (
+                                <SelectColumnsButton />
+                            ) : null}
+                            {type === EPublishActionsType.List && showPublishFilters ? (
+                                <FilterButton />
+                            ) : null}
+                            {publishType === EPublishType.Event ? eventActions : null}
+                            {type === EPublishActionsType.List && canInitialize && (
                                 <StyledStatusButton
                                     onClick={handleInitialize}
                                     className={"initializeVoting"}
@@ -1074,8 +1144,10 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                                     >
                                         <StyledMenuItem
                                             disabled={
-                                                isStopChannelDisabled(onlineModeEnabled) ||
-                                                isVotingPeriodEndDisallowed
+                                                isStopChannelDisabled(
+                                                    VotingStatusChannel.Online,
+                                                    onlineModeEnabled
+                                                ) || isVotingPeriodEndDisallowed
                                             }
                                             onClick={() => {
                                                 setStopAnchorEl(null)
@@ -1089,7 +1161,10 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                                             {t("publish.action.stopOnlineVoting")}
                                         </StyledMenuItem>
                                         <StyledMenuItem
-                                            disabled={isStopChannelDisabled(kioskModeEnabled)}
+                                            disabled={isStopChannelDisabled(
+                                                VotingStatusChannel.Kiosk,
+                                                kioskModeEnabled
+                                            )}
                                             onClick={() => {
                                                 setStopAnchorEl(null)
                                                 handleChangeVotingPeriod(
@@ -1102,7 +1177,10 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                                             {t("publish.action.stopKioskVotingPeriod")}
                                         </StyledMenuItem>
                                         <StyledMenuItem
-                                            disabled={isStopChannelDisabled(earlyVotingEnabled)}
+                                            disabled={isStopChannelDisabled(
+                                                VotingStatusChannel.EarlyVoting,
+                                                earlyVotingEnabled
+                                            )}
                                             onClick={() => {
                                                 setStopAnchorEl(null)
                                                 handleChangeVotingPeriod(
@@ -1115,7 +1193,10 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                                             {t("publish.action.stopEarlyVoting")}
                                         </StyledMenuItem>
                                         <StyledMenuItem
-                                            disabled={isStopChannelDisabled(telephoneVotingEnabled)}
+                                            disabled={isStopChannelDisabled(
+                                                VotingStatusChannel.Telephone,
+                                                telephoneVotingEnabled
+                                            )}
                                             onClick={() => {
                                                 setStopAnchorEl(null)
                                                 handleChangeVotingPeriod(
@@ -1131,7 +1212,7 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                                 </>
                             )}
 
-                            {canWrite && canPublishChanges && (
+                            {type === EPublishActionsType.List && canWrite && canPublishChanges && (
                                 <StatusButton
                                     Icon={Publish}
                                     onClick={() => handlePublish(false)}
@@ -1156,7 +1237,7 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                                 </div>
                             )}
 
-                            {canWrite && (
+                            {canExport && (
                                 <PublishExport ballotPublicationId={ballotPublicationId} />
                             )}
                         </>

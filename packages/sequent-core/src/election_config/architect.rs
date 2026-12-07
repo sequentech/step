@@ -45,6 +45,7 @@ use std::cmp::Ordering;
 use crate::election_config::archive::{Artifact, Layout};
 use crate::election_config::build::{
     build, BuildOptions, Bundle, ImageFile, MaterialFile,
+    PARAM_MAX_RECEIVER_REUSE,
 };
 use crate::election_config::ids::IdFactory;
 use crate::election_config::paths::Cell;
@@ -79,7 +80,19 @@ use serde::{Deserialize, Serialize};
 /// into the workbook and into `export_voters-<id>.csv`. The members travel as a
 /// census now, and [`migrate_v3`] lifts them out of an older document so it opens
 /// with everybody still in it.
-pub const BLUEPRINT_VERSION: u32 = 5;
+pub const BLUEPRINT_VERSION: u32 = 7;
+
+/// The version a plan that declares no companion events is written as: the
+/// shape it has is version 5's exactly, so it is labelled 5 and its
+/// `blueprint.json`, a signed member of every delivery, keeps the bytes it
+/// had before version 6 existed. See [`as_written`].
+pub const BLUEPRINT_VERSION_WITHOUT_COMPANIONS: u32 = 5;
+
+/// The version a plan that declares companion events but no project tasks is
+/// written as: version 6's shape, and version 6's bytes. Only a plan that
+/// states [`Blueprint::project_tasks`] (an empty list included) is written as
+/// [`BLUEPRINT_VERSION`]. See [`as_written`].
+pub const BLUEPRINT_VERSION_WITH_COMPANIONS: u32 = 6;
 
 /// Bring a version 1 plan up to date, in place.
 ///
@@ -258,16 +271,31 @@ fn migrate_v3(document: &mut serde_json::Value) -> Vec<PlannedVoter> {
 /// `version` says — one built directly, or by a caller that never went through
 /// [`read_plan_value`], can still say 4 while carrying a v5 `signing`. Written
 /// as 4, a v4-only build would read it and drop `signing` silently. So an
-/// older, supported version is written as [`BLUEPRINT_VERSION`]. A newer one
+/// older, supported version is written as the version of the shape it has:
+/// [`BLUEPRINT_VERSION`] (7) when it states project tasks, which only v7
+/// knows; [`BLUEPRINT_VERSION_WITH_COMPANIONS`] (6) when it declares
+/// companion events, which only v6 knows; and
+/// [`BLUEPRINT_VERSION_WITHOUT_COMPANIONS`] (5) otherwise, so a plan that
+/// never opted in to either is written byte for byte as before. A newer one
 /// is never relabelled: that plan was refused by `validate_plan` and is
 /// written back as it said.
 pub fn as_written(plan: &Blueprint) -> std::borrow::Cow<'_, Blueprint> {
-    if plan.version < BLUEPRINT_VERSION {
-        let mut current = plan.clone();
-        current.version = BLUEPRINT_VERSION;
-        std::borrow::Cow::Owned(current)
+    if plan.version > BLUEPRINT_VERSION {
+        return std::borrow::Cow::Borrowed(plan);
+    }
+    let shape = if plan.project_tasks.is_some() {
+        BLUEPRINT_VERSION
+    } else if !plan.companion_events.is_none() {
+        BLUEPRINT_VERSION_WITH_COMPANIONS
     } else {
+        BLUEPRINT_VERSION_WITHOUT_COMPANIONS
+    };
+    if plan.version == shape {
         std::borrow::Cow::Borrowed(plan)
+    } else {
+        let mut current = plan.clone();
+        current.version = shape;
+        std::borrow::Cow::Owned(current)
     }
 }
 
@@ -288,6 +316,44 @@ fn migrate_v4(document: &mut serde_json::Value) {
         return;
     }
     object.insert("version".to_string(), serde_json::json!(5));
+}
+
+/// v5 → v6: the plan gained [`Blueprint::companion_events`].
+///
+/// Nothing to move: a v5 plan never declared a companion event, which v6
+/// reads as `none`. The bump is for the other direction, as v5's was: a
+/// build that only knows v5 would drop `companion_events` and sign a package
+/// with one event where the author asked for two. A plan that declares
+/// companions is written as 6 and refused there as saved by a newer version.
+/// One that doesn't is still written as 5 ([`as_written`]), because its
+/// shape is v5's and its bytes must not change.
+fn migrate_v5(document: &mut serde_json::Value) {
+    let Some(object) = document.as_object_mut() else {
+        return;
+    };
+    if object.get("version").and_then(serde_json::Value::as_u64) != Some(5) {
+        return;
+    }
+    object.insert("version".to_string(), serde_json::json!(6));
+}
+
+/// v6 → v7: the plan gained [`Blueprint::project_tasks`].
+///
+/// Nothing to move: a v6 plan never stated a project plan, which v7 reads as
+/// `None` — no `ProjectTasks` tab and no `projects_tasks.json`. The bump is,
+/// as v5's and v6's were, for the other direction: a v6-only build would
+/// drop `project_tasks` as an unknown field and sign a package without the
+/// author's project plan. A plan that states one is written as 7 and refused
+/// there; one that doesn't keeps its v5 or v6 label and bytes
+/// ([`as_written`]).
+fn migrate_v6(document: &mut serde_json::Value) {
+    let Some(object) = document.as_object_mut() else {
+        return;
+    };
+    if object.get("version").and_then(serde_json::Value::as_u64) != Some(6) {
+        return;
+    }
+    object.insert("version".to_string(), serde_json::json!(7));
 }
 
 /// A plan as it came off disk, and whatever came with it.
@@ -346,6 +412,26 @@ pub fn read_plan_value(
     migrate_v2(&mut value);
     let lifted = migrate_v3(&mut value);
     migrate_v4(&mut value);
+    migrate_v5(&mut value);
+    migrate_v6(&mut value);
+
+    // The same policy the `ProjectTasks` tab is read with, before serde: a
+    // plan opened as JSON must not accept what a workbook would refuse, nor
+    // turn an invalid list into an absent one. A plan from a newer version
+    // is left to `validate_plan`, which says so.
+    if value
+        .get("version")
+        .and_then(serde_json::Value::as_u64)
+        .is_some_and(|version| version <= u64::from(BLUEPRINT_VERSION))
+    {
+        if let Err(problems) = super::project_tasks::from_plan_value(&value) {
+            let first = problems
+                .into_iter()
+                .next()
+                .expect("a refusal names a problem");
+            return Err(first);
+        }
+    }
 
     let plan: Blueprint = serde_json::from_value(value).map_err(|error| {
         Problem::error(
@@ -356,6 +442,14 @@ pub fn read_plan_value(
         .id("plan.unreadable")
         .detail("error", error)
     })?;
+
+    super::demo_credentials::reject_ordinary_credentials(&plan.platform)
+        .map_err(|_| Problem::error(Code::NotApproved, "plan", "ordinary plans cannot carry administrator or trustee credentials"))?;
+
+    super::portable_messaging::validate_workbook_sheets(
+        &plan.platform,
+        plan.base_export.as_ref(),
+    )?;
 
     Ok(ReadPlan {
         sources: Sources {
@@ -671,6 +765,13 @@ pub struct Blueprint {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<PlannedMessage>,
 
+    /// The tenant's message templates: OTP, enrollment notices, approval and
+    /// rejection, per channel and language. The workbook's MessageTemplates
+    /// tab; each becomes a platform template per language in the package's
+    /// "Message templates" section. See `message_templates`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub message_templates: Vec<super::message_templates::PlannedTemplate>,
+
     /// Which of the four authentication flows this event uses.
     ///
     /// `None` leaves the environment's own configuration alone, which is the
@@ -681,6 +782,21 @@ pub struct Blueprint {
     /// twice and gets differently the second time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_preset: Option<String>,
+
+    /// How many voters may share one phone number or email address.
+    ///
+    /// `0` is no limit. `None` leaves the environment's own limit alone, which
+    /// is what every plan written before this field did; Keycloak's default is
+    /// one voter per contact.
+    ///
+    /// Independent of [`Blueprint::auth_preset`]: a voter enrolling or changing
+    /// a contact is refused over this limit whichever way they sign in, so it is
+    /// set on every code step in the realm and on the messaging-app reset —
+    /// see `build_realm`'s `apply_receiver_reuse`. Travels as the
+    /// [`PARAM_MAX_RECEIVER_REUSE`] parameter, the road a janitor's workbook
+    /// takes to the same place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_receiver_reuse: Option<u32>,
 
     /// How contests behave unless they say otherwise.
     ///
@@ -743,7 +859,8 @@ pub struct Blueprint {
     /// Parameters, Admin Users, Permissions, Templates and Reports describe the
     /// *platform* rather than the ballot: a tenant, an authentication type, realm
     /// patches, administrator accounts, the permission matrix, communication
-    /// templates, scheduled reports. The wizard asks about none of it, and a
+    /// templates, scheduled reports, and imported per-election schedules.
+    /// The wizard asks about none of it, and a
     /// delivery engineer who opens a real janitor workbook here would otherwise
     /// lose all of it the moment they rebuilt.
     ///
@@ -824,6 +941,35 @@ pub struct Blueprint {
         skip_serializing_if = "super::signing_sheet::PlannedSigning::is_empty"
     )]
     pub signing: super::signing_sheet::PlannedSigning,
+
+    /// Whether the signed package of this plan also creates its final-test
+    /// event: `final-test` declares, in the signed content, a companion
+    /// whose external id is this plan's followed by
+    /// [`super::companion::FINAL_TEST_EXTERNAL_ID_SUFFIX`]. `none`, the
+    /// default, is one package, one event, as every plan before this field.
+    ///
+    /// A property of the signed package rather than of the event, so it is
+    /// not written to the workbook and the event's entities are the same
+    /// either way: both events are imported from the same delivery.
+    /// Skipped while `none`, so an existing `blueprint.json` is unchanged.
+    #[serde(
+        default,
+        skip_serializing_if = "super::companion::CompanionEventsPolicy::is_none"
+    )]
+    pub companion_events: super::companion::CompanionEventsPolicy,
+
+    /// The delivery project's tasks and milestones: the workbook's optional
+    /// `ProjectTasks` tab, and the signed record-only root member
+    /// `projects_tasks.json`. See [`super::project_tasks`].
+    ///
+    /// `None`, the default, is "no project plan": no tab, no member. `Some`
+    /// of an empty list is an explicit, authenticated empty plan. Never an
+    /// election schedule and never read by the build of the event; the
+    /// `Milestones` tab ([`Schedule::milestones`]) is a different thing.
+    /// Skipped while `None`, so an existing `blueprint.json` is unchanged,
+    /// and a plan that states it is written as version 7 ([`as_written`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_tasks: Option<Vec<super::project_tasks::ProjectTask>>,
 }
 
 /// One report the platform generates.
@@ -1089,6 +1235,12 @@ pub struct Schedule {
 
     #[serde(default)]
     pub voting_closes: Option<Timestamp>,
+
+    /// The closing date voters are told to expect, shown on the ballot list
+    /// when nothing closes voting on schedule (meta#15607). Display only: no
+    /// scheduled event is made from it, so closing stays manual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned_close: Option<Timestamp>,
 
     #[serde(default)]
     pub tally_ceremony: Option<Timestamp>,
@@ -1815,6 +1967,17 @@ fn election_identifier_problem(plan: &Blueprint) -> Option<Problem> {
 /// different questions and an author needs both answers.
 pub fn validate_plan(plan: &Blueprint, sources: &Sources) -> Report {
     let mut report = Report::default();
+    if let Err(credentials) =
+        super::demo_credentials::reject_ordinary_credentials(&plan.platform)
+    {
+        report.problems.extend(credentials.problems);
+    }
+    if let Err(problem) = super::portable_messaging::validate_workbook_sheets(
+        &plan.platform,
+        plan.base_export.as_ref(),
+    ) {
+        report.push(problem);
+    }
     if let Some(problem) = election_identifier_problem(plan) {
         report.push(problem);
     }
@@ -1842,6 +2005,68 @@ pub fn validate_plan(plan: &Blueprint, sources: &Sources) -> Report {
 .id("event.no-identifier"));
     }
 
+    // The project plan, by the rules its tab and its package member are read
+    // with, so a list edited in memory cannot build what neither door admits.
+    if let Some(tasks) = &plan.project_tasks {
+        for problem in super::project_tasks::validate(tasks, "project_tasks") {
+            report.push(problem);
+        }
+    }
+
+    // Refused here, where the wizard can point at it, as every verifier will
+    // refuse the signed package: a final test can't have its own.
+    // The ERT census is bound when the revision is made, from the package's
+    // own member; here only the companions' identities are checked.
+    for problem in super::companion::companion_problems(
+        &plan.external_id,
+        &super::companion::companion_events(
+            plan.companion_events,
+            &plan.external_id,
+        ),
+        "companion_events",
+    )
+    .into_iter()
+    .filter(|problem| {
+        problem.id.as_deref() != Some("package.companion-census-missing")
+    }) {
+        report.push(problem);
+    }
+    let rehearses = plan
+        .companion_events
+        .roles()
+        .contains(&super::companion::CompanionRole::Rehearsal);
+    let ert_rows = plan
+        .platform
+        .iter()
+        .filter(|sheet| {
+            super::sheet::normalise_sheet_name(&sheet.name)
+                == super::sheet::SHEET_ERT_VOTERS
+        })
+        .map(|sheet| sheet.rows.len())
+        .sum::<usize>();
+    if rehearses && ert_rows == 0 {
+        report.push(
+            Problem::error(
+                Code::MissingField,
+                "companion_events",
+                "the ERT event needs its synthetic test voters (the Voters rows \
+                 marked ert = TRUE); real voters are never its roster",
+            )
+            .id("ert.roster-missing"),
+        );
+    }
+    if !rehearses && ert_rows > 0 {
+        report.push(
+            Problem::error(
+                Code::ConflictingColumns,
+                "companion_events",
+                "the plan carries ERT test voters but declares no ERT event; \
+                 they are refused rather than imported with the official event",
+            )
+            .id("ert.roster-without-event"),
+        );
+    }
+
     if let Err(problem) = super::messaging_config::from_plan(plan) {
         report.push(problem);
     }
@@ -1854,6 +2079,9 @@ pub fn validate_plan(plan: &Blueprint, sources: &Sources) -> Report {
             "signing.rules",
             &mut report,
         );
+    }
+    if let Some(problem) = plan.signing.receiver_notice("signing.rules") {
+        report.push(problem);
     }
     // Trust configuration the opened archive had and the Architect does not
     // carry: said on every validation, so it survives a save and a reopen and
@@ -1873,22 +2101,6 @@ pub fn validate_plan(plan: &Blueprint, sources: &Sources) -> Report {
             )
             .id("signing.trust-not-carried")
             .detail("member", member),
-        );
-    }
-    // The workbook is the one output an older Architect can still open: it
-    // ignores sheets it does not know, so it would drop these without a word.
-    if !plan.signing.is_policy_empty() {
-        report.push(
-            Problem::warning(
-                Code::InvalidValue,
-                "signing",
-                "election_workbook.xlsx carries this signing configuration in \
-                 its SigningRules, SigningChecks and ApprovalMatrix sheets, which \
-                 an Architect older than this one ignores. Reopen the plan from \
-                 blueprint.json or the delivery zip, or with an up-to-date \
-                 Architect, to keep it.",
-            )
-            .id("signing.workbook-needs-current-architect"),
         );
     }
 
@@ -2026,6 +2238,15 @@ fn check_reports(plan: &Blueprint, report: &mut Report) {
             }
         }
 
+        if let Some(alias) = planned
+            .template
+            .as_deref()
+            .map(str::trim)
+            .filter(|alias| !alias.is_empty())
+        {
+            check_report_template(plan, &path, &kind, alias, report);
+        }
+
         let repeated = plan.reports[..index].iter().any(|earlier| {
             earlier.report_type == planned.report_type
                 && earlier.election == planned.election
@@ -2041,6 +2262,62 @@ fn check_reports(plan: &Blueprint, report: &mut Report) {
                 .detail("report", &kind),
             );
         }
+    }
+}
+
+/// Whether a report's design is a template the plan carries, made for it.
+///
+/// The Templates sheet travels in [`Blueprint::platform`]; `build` refuses a
+/// report whose alias has no row there, so saying so in the review rather than
+/// only at build is the same rule asked earlier (Meta #15597). A row whose
+/// `type` names another report is the platform's to refuse later: it prints
+/// the wrong report's layout, so it is a problem here too. A blank `type` says
+/// nothing, so it is not a mismatch.
+fn check_report_template(
+    plan: &Blueprint,
+    path: &str,
+    kind: &str,
+    alias: &str,
+    report: &mut Report,
+) {
+    let row = plan
+        .platform
+        .iter()
+        .filter(|sheet| sheet.key == super::sheet::SHEET_TEMPLATES)
+        .flat_map(|sheet| sheet.rows.iter())
+        .find(|row| row.text("alias").map(str::trim) == Some(alias));
+    let Some(row) = row else {
+        report.push(
+            Problem::error(
+                Code::DanglingReference,
+                format!("{path}.template"),
+                format!(
+                    "the {kind} report uses template '{alias}', which the \
+                     workbook's Templates sheet doesn't have"
+                ),
+            )
+            .id("reports.unknown-template")
+            .detail("report", kind)
+            .detail("template", alias),
+        );
+        return;
+    };
+    let template_type = row.text("type").map(str::trim).unwrap_or_default();
+    if !template_type.is_empty() && !template_type.eq_ignore_ascii_case(kind) {
+        report.push(
+            Problem::error(
+                Code::InvalidValue,
+                format!("{path}.template"),
+                format!(
+                    "the {kind} report uses template '{alias}', which is a \
+                     {template_type} template"
+                ),
+            )
+            .id("reports.template-type-mismatch")
+            .detail("report", kind)
+            .detail("template", alias)
+            .detail("template_type", template_type),
+        );
     }
 }
 
@@ -2555,8 +2832,63 @@ fn check_trustees(plan: &Blueprint, report: &mut Report) {
     // it once: the trustees section's own hint, and the reference page.
 }
 
+/// Whether every election both opens and ends on schedule, from the
+/// event-wide window or the carried ScheduledEvents rows (its own or an
+/// event-wide one). A voting period that is never stopped automatically but
+/// has ALLOW_VOTING_PERIOD_END scheduled counts as ending on schedule
+/// (Meta #15588): it is the platform's way to let the period end.
+fn every_window_is_scheduled(plan: &Blueprint) -> bool {
+    use crate::types::scheduled_event::EventProcessors;
+    let rows: Vec<(String, String)> = plan
+        .platform
+        .iter()
+        .filter(|sheet| sheet.key == "scheduledevents")
+        .flat_map(|sheet| sheet.rows.iter())
+        .map(|row| {
+            (
+                row.text("election.external_id")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
+                row.text("event_type")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
+            )
+        })
+        .collect();
+    let has = |election: &str, kinds: &[EventProcessors]| {
+        rows.iter().any(|(scope, kind)| {
+            (scope.is_empty() || scope == election)
+                && kinds.iter().any(|each| each.to_string() == *kind)
+        })
+    };
+    !plan.elections.is_empty()
+        && plan.elections.iter().all(|election| {
+            let id = election.external_id.as_str();
+            (plan.schedule.voting_opens.is_some()
+                || has(id, &[EventProcessors::START_VOTING_PERIOD]))
+                && (plan.schedule.voting_closes.is_some()
+                    || has(
+                        id,
+                        &[
+                            EventProcessors::END_VOTING_PERIOD,
+                            EventProcessors::ALLOW_VOTING_PERIOD_END,
+                        ],
+                    ))
+        })
+}
+
 fn check_schedule(plan: &Blueprint, report: &mut Report) {
     let schedule = &plan.schedule;
+
+    for sheet in plan
+        .platform
+        .iter()
+        .filter(|sheet| sheet.key == "scheduledevents")
+    {
+        super::plan_from_workbook::check_imported_schedule(plan, sheet, report);
+    }
 
     // Each moment on its own first: an ordering complaint about a time that is
     // not a time would send somebody looking at the wrong field.
@@ -2582,13 +2914,14 @@ fn check_schedule(plan: &Blueprint, report: &mut Report) {
     }
 
     match (&schedule.voting_opens, &schedule.voting_closes) {
-        (None, _) | (_, None) => report.push(Problem::warning(
+        (None, _) | (_, None) if !every_window_is_scheduled(plan) => report.push(Problem::warning(
             Code::MissingSchedule,
             "schedule",
             "the voting window is incomplete, so the period will have to be opened \
              or closed by hand in the Admin Portal",
         )
 .id("schedule.window-incomplete")),
+        (None, _) | (_, None) => {}
         (Some(opens), Some(closes)) => {
             // By instant, not by text. Two moments in different zones sort by
             // their strings in whatever order the digits happen to fall.
@@ -3254,6 +3587,12 @@ fn to_workbook_with_base(
     sources: &Sources,
     base_export: Option<&serde_json::Value>,
 ) -> Result<Workbook, Problem> {
+    super::demo_credentials::reject_ordinary_credentials(&plan.platform)
+        .map_err(|_| Problem::error(Code::NotApproved, "workbook", "ordinary workbooks cannot carry administrator or trustee credentials"))?;
+    super::portable_messaging::validate_workbook_sheets(
+        &plan.platform,
+        plan.base_export.as_ref(),
+    )?;
     if let Some(problem) = election_identifier_problem(plan) {
         return Err(problem);
     }
@@ -3284,6 +3623,14 @@ fn to_workbook_with_base(
     // The signing configuration, one sheet per field the plan states.
     sheets.extend(plan.signing.sheets());
 
+    // The project plan, only when the plan states one: a header-only tab
+    // for an explicit empty list, no tab at all for none. `build` reads it
+    // back into the bundle, which is what puts `projects_tasks.json` in the
+    // delivery — the one place that member is minted.
+    if let Some(tasks) = &plan.project_tasks {
+        sheets.push(super::project_tasks::sheet(tasks));
+    }
+
     // What only a plan holds. `build` never reads these.
     for maybe in [
         contacts_sheet(plan),
@@ -3291,6 +3638,7 @@ fn to_workbook_with_base(
         ceremony_sheet(plan),
         milestones_sheet(plan),
         messages_sheet(plan, &languages),
+        message_templates_sheet(plan, &languages),
         notes_sheet(plan),
     ] {
         if let Some(sheet) = maybe {
@@ -3329,13 +3677,23 @@ fn to_workbook_with_base(
     // `parameters` is the one exception, and only when there is wording to add:
     // the copy pushed above *is* the carried sheet with rows appended, so passing
     // the original through as well would be that refusal.
-    sheets.extend(
-        plan.platform
-            .iter()
-            .filter(|sheet| !(replaced && sheet.key == SHEET_PARAMETERS))
-            .filter(|sheet| !(reports_replaced && sheet.key == SHEET_REPORTS))
-            .cloned(),
-    );
+    //
+    // `scheduledevents` is the other: the carried actions (`ALLOW_INIT_REPORT`,
+    // the enrollment period) may sit beside the event-wide window written
+    // above, and the two are one sheet in the platform's format.
+    for carried in plan
+        .platform
+        .iter()
+        .filter(|sheet| !(replaced && sheet.key == SHEET_PARAMETERS))
+        .filter(|sheet| !(reports_replaced && sheet.key == SHEET_REPORTS))
+    {
+        match sheets.iter_mut().find(|sheet| {
+            carried.key == "scheduledevents" && sheet.key == carried.key
+        }) {
+            Some(window) => merge_schedule(window, carried),
+            None => sheets.push(carried.clone()),
+        }
+    }
 
     Workbook::new(sheets)
 }
@@ -3598,6 +3956,8 @@ fn event_sheet(
     columns.push("presentation.elections_order".to_string());
     columns.push("presentation.show_cast_vote_logs".to_string());
     columns.push("presentation.ceremonies_policy".to_string());
+    columns.push("presentation.electoral_log_signer_policy".to_string());
+    columns.push("presentation.voter_signing_policy".to_string());
     columns
         .push("presentation.language_conf.enabled_language_codes".to_string());
     columns
@@ -3629,30 +3989,29 @@ fn event_sheet(
     // The event's, which the Admin Portal's ceremony screens read: the
     // ceremony itself is made there after import, so no other place reaches.
     row.push(Cell::text(plan.ceremony_policy.to_string()));
+    // Events the Architect configures always have their electoral log signed
+    // by the installation's external signer; an installation without one
+    // refuses to make their boards rather than sign them in software.
+    row.push(Cell::text(
+        crate::ballot::ElectoralLogSignerPolicy::EXTERNAL.to_string(),
+    ));
+    // And they take only ballots signed by a key the voter's browser keeps,
+    // which a credential the installation's HSM signs binds to the voter.
+    row.push(Cell::text(
+        crate::ballot::VoterSigningPolicy::WITH_CREDENTIAL.to_string(),
+    ));
     // A plan that chose no language leaves both blank: the event then takes
     // the template's, and the voter realm keeps the locales it already has,
     // where writing the English fallback would replace them with English alone.
-    if plan.languages.iter().all(|code| code.trim().is_empty()) {
-        row.push(Cell::Blank);
-        row.push(Cell::Blank);
-    } else {
-        // A JSON array in one cell: the reader parses bracketed text as JSON,
-        // which is how a list fits in a spreadsheet and therefore in a
-        // synthesised one too.
-        row.push(Cell::text(
-            serde_json::to_string(languages)
-                .unwrap_or_else(|_| "[]".to_string()),
-        ));
-        // The chosen default, or the first language when nobody chose. A
-        // default naming a language the ballot is not offered in is refused by
-        // `check_languages` rather than written here, so this cannot emit one.
-        row.push(Cell::text(
-            plan.default_language
-                .clone()
-                .filter(|chosen| languages.iter().any(|each| each == chosen))
-                .or_else(|| languages.first().cloned())
-                .unwrap_or_else(|| "en".to_string()),
-        ));
+    match language_cells(plan, languages) {
+        Some((enabled, default)) => {
+            row.push(enabled);
+            row.push(default);
+        }
+        None => {
+            row.push(Cell::Blank);
+            row.push(Cell::Blank);
+        }
     }
 
     for (column, cell) in plan.voting_channels.columns_for_sheet() {
@@ -3853,6 +4212,40 @@ fn materials_sheet(
     Some(sheet_of("Materials", columns, rows))
 }
 
+/// The event's `language_conf` cells, enabled codes then default, or `None`
+/// when the plan chose no language.
+///
+/// A plan that chose no language leaves them blank: the event then takes the
+/// template's, and the voter realm keeps the locales it already has, where
+/// writing the English fallback would replace them with English alone.
+fn language_cells(
+    plan: &Blueprint,
+    languages: &[String],
+) -> Option<(Cell, Cell)> {
+    if plan.languages.iter().all(|code| code.trim().is_empty()) {
+        return None;
+    }
+    Some((
+        // A JSON array in one cell: the reader parses bracketed text as JSON,
+        // which is how a list fits in a spreadsheet and therefore in a
+        // synthesised one too.
+        Cell::text(
+            serde_json::to_string(languages)
+                .unwrap_or_else(|_| "[]".to_string()),
+        ),
+        // The chosen default, or the first language when nobody chose. A
+        // default naming a language the ballot is not offered in is refused by
+        // `check_languages` rather than written here, so this cannot emit one.
+        Cell::text(
+            plan.default_language
+                .clone()
+                .filter(|chosen| languages.iter().any(|each| each == chosen))
+                .or_else(|| languages.first().cloned())
+                .unwrap_or_else(|| "en".to_string()),
+        ),
+    ))
+}
+
 fn elections_sheet(
     plan: &Blueprint,
     languages: &[String],
@@ -3868,6 +4261,21 @@ fn elections_sheet(
     columns.push("presentation.grace_period_secs".to_string());
     columns.push("presentation.start_screen_title_policy".to_string());
     columns.push("presentation.contests_order".to_string());
+    // The event's languages and default, on every election. The election
+    // template offers English alone, and the Admin Portal reads an election
+    // with no `language_conf` as offering none, so an election that says
+    // nothing is an English-only ballot inside a bilingual event. A plan has
+    // one set of languages, the event's, and every election follows it
+    // (meta#15584).
+    let spoken_in = language_cells(plan, languages);
+    if spoken_in.is_some() {
+        columns.push(
+            "presentation.language_conf.enabled_language_codes".to_string(),
+        );
+        columns.push(
+            "presentation.language_conf.default_language_code".to_string(),
+        );
+    }
     // The event's set, on every election. Named once here and filled from the
     // same method below so the two cannot drift apart.
     let channels = plan.voting_channels.columns_for_sheet();
@@ -3887,6 +4295,16 @@ fn elections_sheet(
         .any(|election| !election.annotations.is_empty());
     if annotated {
         columns.push(ANNOTATIONS_COLUMN.to_string());
+    }
+    // The planned close, on every election: display only (meta#15607).
+    let planned_close = match &plan.schedule.planned_close {
+        Some(stamp) => Some((stamp.to_rfc3339()?, stamp.zone.clone())),
+        None => None,
+    };
+    if planned_close.is_some() {
+        columns
+            .push("presentation.planned_voting_close.scheduled_at".to_string());
+        columns.push("presentation.planned_voting_close.timezone".to_string());
     }
 
     let rows = plan
@@ -3910,6 +4328,10 @@ fn elections_sheet(
             row.push(Cell::Int(election.grace_period_secs));
             row.push(Cell::text(election.start_screen_title_policy.clone()));
             row.push(Cell::text(election.contests_order.clone()));
+            if let Some((enabled, default)) = &spoken_in {
+                row.push(enabled.clone());
+                row.push(default.clone());
+            }
             row.extend(channels.iter().map(|(_, cell)| cell.clone()));
             if spoken {
                 row.push(
@@ -3919,6 +4341,14 @@ fn elections_sheet(
             }
             if annotated {
                 row.push(annotations_cell(&election.annotations));
+            }
+            if let Some((at, zone)) = &planned_close {
+                row.push(Cell::text(at.clone()));
+                row.push(if zone.is_empty() {
+                    Cell::Blank
+                } else {
+                    Cell::text(zone.clone())
+                });
             }
             row
         })
@@ -4491,6 +4921,22 @@ fn messages_sheet(
     Some(sheet_of("Messages", columns, rows))
 }
 
+/// The tenant's message templates, one row per template, channel and language.
+fn message_templates_sheet(
+    plan: &Blueprint,
+    languages: &[String],
+) -> Option<Result<Sheet, Problem>> {
+    use super::message_templates::{rows, COLUMNS, SHEET_TITLE};
+    if plan.message_templates.is_empty() {
+        return None;
+    }
+    Some(sheet_of(
+        SHEET_TITLE,
+        COLUMNS.iter().map(|column| column.to_string()).collect(),
+        rows(&plan.message_templates, languages),
+    ))
+}
+
 /// The sign-in page's wording, as realm parameters.
 ///
 /// `keycloak_event_realm.localizationTexts.<locale>.<key>`, one row each, which is
@@ -4651,6 +5097,9 @@ fn parameters_sheet(
     base_export: Option<&serde_json::Value>,
 ) -> Option<Result<Sheet, Problem>> {
     let mut rows = keycloak_message_rows(plan);
+    if let Some(limit) = plan.max_receiver_reuse {
+        rows.push((PARAM_MAX_RECEIVER_REUSE.to_string(), limit.to_string()));
+    }
     let carried = plan
         .platform
         .iter()
@@ -4741,6 +5190,13 @@ fn parameters_sheet(
     // uses. `Row.cells` holds only non-blank cells, keyed by raw header, so there
     // is nothing to pad and no column order to guess at.
     let mut merged = carried.clone();
+    // The plan's limit replaces the workbook's: the builder takes the first row
+    // with a key, and the plan's is appended after it.
+    if plan.max_receiver_reuse.is_some() {
+        merged.rows.retain(|row| {
+            row.text("key").map(str::trim) != Some(PARAM_MAX_RECEIVER_REUSE)
+        });
+    }
     let key_header = merged
         .headers
         .iter()
@@ -4977,6 +5433,26 @@ fn scheduled_events_sheet(plan: &Blueprint) -> Result<Option<Sheet>, Problem> {
     .map(Some)
 }
 
+/// The carried per-election rows after the event-wide window's, renumbered so a
+/// problem still names a line of the one sheet.
+fn merge_schedule(window: &mut Sheet, carried: &Sheet) {
+    for header in &carried.headers {
+        if !window.headers.contains(header) {
+            window.headers.push(header.clone());
+        }
+    }
+    let mut number =
+        window.rows.iter().map(|row| row.number).max().unwrap_or(1);
+    for row in &carried.rows {
+        number += 1;
+        window.rows.push(Row {
+            sheet: window.name.clone(),
+            number,
+            cells: row.cells.clone(),
+        });
+    }
+}
+
 /// The files the architect produces that are not part of an import.
 ///
 /// A ceremony schedule, a list of who to call, and a list of who holds the key.
@@ -4988,6 +5464,11 @@ fn scheduled_events_sheet(plan: &Blueprint) -> Result<Option<Sheet>, Problem> {
 /// without parsing its own output back, which is how the TypeScript version did it
 /// and why its round trip lost the trustee threshold and every ceremony date.
 pub fn side_files(plan: &Blueprint) -> Vec<(String, String)> {
+    if super::demo_credentials::reject_ordinary_credentials(&plan.platform)
+        .is_err()
+    {
+        return Vec::new();
+    }
     let mut files = Vec::new();
 
     let plan_json = serde_json::to_string_pretty(&as_written(plan))

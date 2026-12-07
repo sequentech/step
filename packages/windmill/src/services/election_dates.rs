@@ -372,19 +372,6 @@ pub fn rule_warnings(
     warnings
 }
 
-/// The processors that only make sense for one election.
-pub fn is_election_scoped_only(processor: &EventProcessors) -> bool {
-    matches!(
-        processor,
-        EventProcessors::START_READINESS_TEST
-            | EventProcessors::END_READINESS_TEST
-            | EventProcessors::START_FINAL_TESTING
-            | EventProcessors::END_FINAL_TESTING
-            | EventProcessors::START_TEST_VOTING
-            | EventProcessors::END_TEST_VOTING
-    )
-}
-
 fn checks_voting_rules(processor: &EventProcessors) -> bool {
     matches!(
         processor,
@@ -392,6 +379,45 @@ fn checks_voting_rules(processor: &EventProcessors) -> bool {
             | EventProcessors::END_VOTING_PERIOD
             | EventProcessors::START_FINAL_TESTING
     )
+}
+
+/// Lockdown freezes the event's setup only: an admin can still open, stop,
+/// close or extend voting while it is locked down.
+pub(crate) fn is_voting_window_processor(processor: &EventProcessors) -> bool {
+    matches!(
+        processor,
+        EventProcessors::START_VOTING_PERIOD
+            | EventProcessors::END_VOTING_PERIOD
+            | EventProcessors::ALLOW_VOTING_PERIOD_END
+    )
+}
+
+/// How far in the past a lockdown date may be and still count as "now":
+/// the portal's "Lock down now" / "End lockdown now" send the browser's now.
+const LOCKDOWN_NOW_GRACE_SECS: i64 = 120;
+
+fn schedule_presentation(value: Option<Value>) -> Result<Option<ElectionEventPresentation>> {
+    value.map(deserialize_value).transpose().map_err(|err| {
+        warn!("Unreadable election event presentation: {err}");
+        invalid("Cannot verify lockdown because the election event presentation is unreadable.")
+    })
+}
+
+/// Bulk schedule mutations have no exception during lockdown.
+pub(crate) async fn require_unlocked_schedule(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    event_id: &str,
+) -> Result<()> {
+    let event = get_election_event_by_id(tx, tenant_id, event_id).await?;
+    if schedule_presentation(event.presentation)?.and_then(|p| p.locked_down)
+        == Some(sequent_core::ballot::LockedDown::LOCKED_DOWN)
+    {
+        return Err(invalid(
+            "The election event is locked down. Its schedule is read-only.",
+        ));
+    }
+    Ok(())
 }
 
 /// Saves (or, with an empty date, archives) the scheduled date of
@@ -408,8 +434,10 @@ pub async fn save_schedule(
     voting_channels: Option<Vec<VotingStatusChannel>>,
     actor: &Actor,
 ) -> Result<SavedSchedule> {
-    if election_id.is_none() && is_election_scoped_only(event_processor) {
-        return Err(invalid(format!("{event_processor} needs an election")));
+    if is_lockdown_processor(event_processor) && election_id.is_some() {
+        return Err(invalid(
+            "A lockdown schedule must apply to the whole election event.",
+        ));
     }
     crate::postgres::scheduled_event::lock_scheduling_event(
         hasura_transaction,
@@ -418,16 +446,20 @@ pub async fn save_schedule(
     )
     .await?;
     let event = get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
-    let event_presentation: Option<ElectionEventPresentation> = event
-        .presentation
-        .clone()
-        .and_then(|value| match deserialize_value(value) {
-            Ok(presentation) => Some(presentation),
-            Err(err) => {
-                warn!("Unreadable presentation of election event {election_event_id}: {err}");
-                None
-            }
-        });
+    let event_presentation = schedule_presentation(event.presentation)?;
+    let locked = event_presentation
+        .as_ref()
+        .and_then(|p| p.locked_down.as_ref())
+        == Some(&sequent_core::ballot::LockedDown::LOCKED_DOWN);
+    if locked
+        && (event.is_archived
+            || !(event_processor == &EventProcessors::END_LOCKDOWN_PERIOD
+                || is_voting_window_processor(event_processor)))
+    {
+        return Err(invalid(
+            "The election event is locked down. Its schedule is read-only.",
+        ));
+    }
     let elections = get_elections(hasura_transaction, tenant_id, election_event_id).await?;
     let election = match election_id {
         Some(id) => Some(
@@ -452,6 +484,95 @@ pub async fn save_schedule(
         .and_then(|cron| cron.scheduled_date.clone());
 
     match election_id {
+        None if is_lockdown_processor(event_processor) => {
+            if let Some(cron) = cron_config {
+                let rows = find_scheduled_event_by_election_event_id_and_event_processor(
+                    hasura_transaction,
+                    tenant_id,
+                    election_event_id,
+                    &event_processor.to_string(),
+                )
+                .await?;
+                let mut pending = rows.iter().filter(|row| row.stopped_at.is_none());
+                let current = pending.next();
+                if pending.next().is_some()
+                    || current.is_some_and(|row| pending_lockdown_time(row).is_none())
+                {
+                    return Err(invalid(
+                        "Cannot change an ambiguous or invalid lockdown schedule.",
+                    ));
+                }
+                if let Some(at) = scheduled_date.as_deref().map(parse_instant).transpose()? {
+                    let counterpart = match event_processor {
+                        EventProcessors::START_LOCKDOWN_PERIOD => {
+                            EventProcessors::END_LOCKDOWN_PERIOD
+                        }
+                        _ => EventProcessors::START_LOCKDOWN_PERIOD,
+                    };
+                    let others = find_scheduled_event_by_election_event_id_and_event_processor(
+                        hasura_transaction,
+                        tenant_id,
+                        election_event_id,
+                        &counterpart.to_string(),
+                    )
+                    .await?;
+                    let other_times: Vec<_> =
+                        others.iter().filter_map(pending_lockdown_time).collect();
+                    if let Some(refusal) = lockdown_order_refusal(event_processor, at, &other_times)
+                    {
+                        return Err(invalid(refusal));
+                    }
+                }
+                if (locked || (current.is_none() && !rows.is_empty()))
+                    && !scheduled_date
+                        .as_deref()
+                        .map(parse_instant)
+                        .transpose()?
+                        .is_some_and(|at| {
+                            at > Utc::now() - chrono::Duration::seconds(LOCKDOWN_NOW_GRACE_SECS)
+                        })
+                {
+                    return Err(invalid("Choose a future date for the lockdown schedule."));
+                }
+                if let Some(row) = current.filter(|_| !locked) {
+                    update_scheduled_event(hasura_transaction, tenant_id, &row.id, cron, None)
+                        .await?;
+                } else {
+                    if let Some(row) = current {
+                        archive_scheduled_event(hasura_transaction, tenant_id, &row.id).await?;
+                    }
+                    let task = generate_manage_date_task_name(
+                        tenant_id,
+                        election_event_id,
+                        None,
+                        event_processor,
+                    );
+                    insert_scheduled_event(
+                        hasura_transaction,
+                        tenant_id,
+                        election_event_id,
+                        event_processor.clone(),
+                        &task,
+                        cron,
+                        json!({"election_id": null}),
+                    )
+                    .await?;
+                }
+            } else {
+                // Cancellation cannot change lockdown state. Disarm all matching pending
+                // occurrences, even legacy rows we cannot safely run or deserialize.
+                let archived = archive_pending_lockdown_schedules(
+                    hasura_transaction,
+                    tenant_id,
+                    election_event_id,
+                    event_processor,
+                )
+                .await?;
+                if archived == 0 {
+                    return Err(invalid("There is no pending lockdown schedule to cancel."));
+                }
+            }
+        }
         Some(id) => {
             manage_dates(
                 hasura_transaction,
@@ -491,13 +612,15 @@ pub async fn save_schedule(
         warnings.extend(rule_warnings(tenant_id, election_event_id, &events, &posts));
     }
 
-    scheduled_outcome::recompute_predictions(
-        hasura_transaction,
-        tenant_id,
-        election_event_id,
-        actor,
-    )
-    .await?;
+    if !locked {
+        scheduled_outcome::recompute_predictions(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            actor,
+        )
+        .await?;
+    }
 
     Ok(SavedSchedule {
         scheduled_date,
@@ -626,6 +749,21 @@ pub fn apply_display_voting_close(
         entry.scheduled_at = close.scheduled_at.clone();
         entry.timezone = close.timezone.clone();
     }
+}
+
+/// The refusal when a lockdown start at `at` is not before every pending end,
+/// or an end at `at` is not after every pending start (`others`).
+pub(crate) fn lockdown_order_refusal(
+    event_processor: &EventProcessors,
+    at: DateTime<Utc>,
+    others: &[DateTime<Utc>],
+) -> Option<&'static str> {
+    let out_of_order = match event_processor {
+        EventProcessors::START_LOCKDOWN_PERIOD => others.iter().any(|end| *end <= at),
+        EventProcessors::END_LOCKDOWN_PERIOD => others.iter().any(|start| at <= *start),
+        _ => false,
+    };
+    out_of_order.then_some("The lockdown must end after it starts.")
 }
 
 #[cfg(test)]

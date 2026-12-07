@@ -126,6 +126,10 @@ export enum EMonitoringNotice {
     UNREGISTERED_ATTEMPTS_EXCLUDED = "UNREGISTERED_ATTEMPTS_EXCLUDED",
     /** Voting credentials: counted when the password is set, until their issue is recorded. */
     CREDENTIALS_ISSUED_WHEN_PASSWORD_SET = "CREDENTIALS_ISSUED_WHEN_PASSWORD_SET",
+    /** Attack detections: counted from sign-in events by Step's rules, until a detection feed is connected. */
+    DETECTIONS_BY_SIGN_IN_RULES = "DETECTIONS_BY_SIGN_IN_RULES",
+    /** Helpdesk: the issues recorded in Step, until a helpdesk system is connected. */
+    ISSUES_RECORDED_IN_STEP = "ISSUES_RECORDED_IN_STEP",
     /** Drawn with the live configuration: the snapshot's has not this widget yet. */
     CONFIG_NEWER_THAN_SNAPSHOT = "CONFIG_NEWER_THAN_SNAPSHOT",
     /** Drawn with the live configuration: the snapshot's is no longer kept. */
@@ -169,6 +173,27 @@ export enum EValidationResult {
     VALID = "VALID",
     INVALID = "INVALID",
 }
+
+/** Where a helpdesk issue stands; every issue not resolved is pending. */
+export enum EHelpdeskIssueStatus {
+    OPEN = "OPEN",
+    IN_PROGRESS = "IN_PROGRESS",
+    RESOLVED = "RESOLVED",
+}
+
+/** Which helpdesk issues the list shows. */
+export enum EHelpdeskIssueFilter {
+    ALL = "ALL",
+    /** Every issue not resolved. */
+    PENDING = "PENDING",
+    RESOLVED = "RESOLVED",
+}
+
+/** A helpdesk issue's category is at most this many characters. */
+export const HELPDESK_CATEGORY_MAX_LENGTH = 100
+
+/** Helpdesk issues listed at once. */
+export const HELPDESK_PAGE_SIZE = 20
 
 // ---------------------------------------------------------------------
 // Configuration documents (sequent_core::monitoring::config)
@@ -285,6 +310,8 @@ export interface MonitoringScopeOptions {
 export interface MonitoringSettingsView {
     unknown_label?: string | null
     selectors?: Partial<Record<EScopeSelector, MonitoringSelectorWords>>
+    /** Who delivers the attack detection feed, which the interim figures' notice names. */
+    detections_owner?: string | null
 }
 
 export interface MonitoringSourceInfo {
@@ -449,6 +476,39 @@ export interface MonitoringPreset {
     title: string
 }
 
+export interface MonitoringHelpdeskIssue {
+    id: string
+    post_id?: string | null
+    /** The Post's (election's) name. */
+    post?: string | null
+    region?: string | null
+    category: string
+    status: EHelpdeskIssueStatus
+    /** RFC 3339, UTC. */
+    reported_at: string
+    resolved_at?: string | null
+    /** The issue's reference in a helpdesk system, unique in the event. */
+    external_id?: string | null
+}
+
+/** An issue as record-issues takes it: one whose `external_id` the event has updates that issue. */
+export interface MonitoringHelpdeskIssueInput {
+    external_id?: string
+    post_id?: string
+    region?: string
+    category: string
+    status?: EHelpdeskIssueStatus
+    reported_at?: string
+    resolved_at?: string
+}
+
+export interface MonitoringListHelpdeskIssuesResponse {
+    /** The newest reported first. */
+    issues: MonitoringHelpdeskIssue[]
+    /** Every issue the filter keeps, beyond this page. */
+    total: number
+}
+
 // ---------------------------------------------------------------------
 // Portal state
 // ---------------------------------------------------------------------
@@ -545,4 +605,36 @@ export interface MonitoringListConfigQuery {
 
 export interface MonitoringGetConfigQuery {
     monitoringGetConfig: MonitoringGetConfigResponse
+}
+
+export interface MonitoringListHelpdeskIssuesQuery {
+    monitoringListHelpdeskIssues: MonitoringListHelpdeskIssuesResponse
+}
+
+export interface MonitoringListHelpdeskIssuesVariables {
+    electionEventId: string
+    electionId?: string | null
+    /** A status, or PENDING for every issue not resolved; every issue when absent. */
+    status?: EHelpdeskIssueStatus | EHelpdeskIssueFilter.PENDING | null
+    limit?: number | null
+    offset?: number | null
+}
+
+export interface MonitoringRecordHelpdeskIssuesMutation {
+    monitoringRecordHelpdeskIssues: {issue_ids: string[]}
+}
+
+export interface MonitoringRecordHelpdeskIssuesVariables {
+    electionEventId: string
+    issues: MonitoringHelpdeskIssueInput[]
+}
+
+export interface MonitoringSetHelpdeskIssueStatusMutation {
+    monitoringSetHelpdeskIssueStatus: {issue: MonitoringHelpdeskIssue}
+}
+
+export interface MonitoringSetHelpdeskIssueStatusVariables {
+    electionEventId: string
+    issueId: string
+    status: EHelpdeskIssueStatus
 }

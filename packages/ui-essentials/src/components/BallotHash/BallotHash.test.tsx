@@ -7,7 +7,7 @@ import React from "react"
 import {act, fireEvent, render, screen} from "@testing-library/react"
 import "@testing-library/jest-dom"
 import {ThemeProvider} from "@mui/material/styles"
-import BallotHash, {copyBallotHash, CopyBallotHashStatus} from "./BallotHash"
+import BallotHash, {BallotHashCopyButton, copyBallotHash, CopyBallotHashStatus} from "./BallotHash"
 import theme from "../../services/theme"
 
 jest.mock("../LinkBehavior/LinkBehavior", () => "a")
@@ -175,5 +175,79 @@ describe("BallotHash", () => {
         )
 
         expect(screen.getByRole("button", {name: "About your Ballot ID"})).toBeInTheDocument()
+    })
+})
+
+describe("BallotHashCopyButton with its short labels", () => {
+    const labelled = {...copyLabels, short: {copy: "Copy", copied: "Copied"}}
+
+    const renderButton = (hash = "abc123") =>
+        render(
+            <ThemeProvider theme={theme}>
+                <BallotHashCopyButton hash={hash} copyLabels={labelled} />
+            </ThemeProvider>
+        )
+
+    afterEach(() => {
+        jest.useRealTimers()
+        Reflect.deleteProperty(navigator, "clipboard")
+    })
+
+    it("prints Copy on a 44 px button named by the long label", () => {
+        renderButton()
+
+        const button = screen.getByRole("button", {name: copyLabels.copy})
+        expect(button).toHaveTextContent("Copy")
+        expect(button).toHaveAttribute("type", "button")
+        expect(button).toHaveAttribute("data-state", CopyBallotHashStatus.Idle)
+        expect(button).toHaveStyle({minWidth: "44px", minHeight: "44px"})
+        expect(button).not.toHaveClass("icon-button")
+        expect(button).toHaveClass("hash-copy-button")
+    })
+
+    it("says Copied for two seconds after a copy, then Copy again", async () => {
+        jest.useFakeTimers()
+        const writeText = jest.fn().mockResolvedValue(undefined)
+        Object.defineProperty(navigator, "clipboard", {configurable: true, value: {writeText}})
+        renderButton()
+
+        await act(async () => fireEvent.click(screen.getByRole("button", {name: copyLabels.copy})))
+
+        expect(writeText).toHaveBeenCalledWith("abc123")
+        const copied = screen.getByRole("button", {name: copyLabels.copied})
+        expect(copied).toHaveTextContent("Copied")
+        expect(copied).toHaveAttribute("data-state", CopyBallotHashStatus.Copied)
+        expect(screen.getByRole("status")).toHaveTextContent(copyLabels.copied)
+
+        act(() => jest.advanceTimersByTime(1999))
+        expect(screen.getByRole("button", {name: copyLabels.copied})).toHaveTextContent("Copied")
+
+        act(() => jest.advanceTimersByTime(1))
+        const again = screen.getByRole("button", {name: copyLabels.copy})
+        expect(again).toHaveTextContent("Copy")
+        expect(again).not.toHaveTextContent("Copied")
+        expect(again).toHaveAttribute("data-state", CopyBallotHashStatus.Idle)
+        expect(screen.getByRole("status")).toBeEmptyDOMElement()
+    })
+
+    it("keeps offering Copy when the clipboard refuses, and announces why", async () => {
+        Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: {writeText: jest.fn().mockRejectedValue(new Error("denied"))},
+        })
+        renderButton()
+
+        await act(async () => fireEvent.click(screen.getByRole("button", {name: copyLabels.copy})))
+
+        const failed = screen.getByRole("button", {name: copyLabels.error})
+        expect(failed).toHaveTextContent("Copy")
+        expect(failed).toHaveAttribute("data-state", CopyBallotHashStatus.Error)
+        expect(screen.getByRole("status")).toHaveTextContent(copyLabels.error)
+    })
+
+    it("draws nothing for an empty hash", () => {
+        renderButton("")
+
+        expect(screen.queryByRole("button")).toBeNull()
     })
 })

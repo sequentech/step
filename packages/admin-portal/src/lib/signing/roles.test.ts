@@ -126,6 +126,13 @@ describe("signingOperationRole", () => {
             [IPermissions.ADMIN_CEREMONY, IPermissions.PUBLISH_WRITE],
             IPermissions.ADMIN_CEREMONY,
         ],
+        [
+            "a requester who publishes one election cancels its configuration version",
+            SigningOperation.Cancel,
+            SigningAction.ApproveConfiguration,
+            [IPermissions.PUBLISH_ELECTION_WRITE],
+            IPermissions.PUBLISH_ELECTION_WRITE,
+        ],
     ])("%s", (_label, operation, action, held, role) => {
         expect(signingOperationRole(operation, action, holding(...held))).toBe(role)
     })
@@ -169,8 +176,8 @@ describe("the roles the widget sends", () => {
             "signingPdfPrepare",
             "signingApprove",
             "signingOpenFailure",
-            "signingHandover",
         ],
+        [SigningOperation.Handover]: ["signingHandover"],
         [SigningOperation.Cancel]: ["signingCancel"],
     }
     const permissions = Object.values(IPermissions)
@@ -240,7 +247,9 @@ describe("configuration approval comparisons", () => {
         expect(permission.filter._and).toEqual(
             expect.arrayContaining([
                 {tenant_id: {_eq: "X-Hasura-Tenant-Id"}},
-                {action: {_eq: "approve-configuration"}},
+                // The configuration signer signs Publish and Design Publish
+                // (meta#15524), and reads the requests of those two only.
+                {action: {_in: ["approve-configuration", "publish-design"]}},
             ])
         )
         expect(permission.filter._and[2]._or).toContainEqual({

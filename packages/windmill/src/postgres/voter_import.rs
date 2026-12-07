@@ -40,14 +40,46 @@ pub async fn latest_voter_import(
     tenant: &str,
     event: &str,
 ) -> Result<Option<VotersImportedEvidence>> {
+    // Strict evidence only: a rehearsal-only receipt (an ERT census imported
+    // from its signed package) is never an event's independent certification.
     tx.query_opt(
         "SELECT details FROM sequent_backend.audit_log_outbox
          WHERE tenant_id = $1 AND election_event_id = $2 AND statement_kind = 'VotersImported'
+           AND NOT (details ? 'rehearsal')
          ORDER BY seq DESC LIMIT 1",
         &[&parse_uuid_v4(tenant)?, &parse_uuid_v4(event)?],
     )
     .await?
     .map(|row| serde_json::from_value(row.get(0)).context("Invalid completed voter-import receipt"))
+    .transpose()
+}
+
+/// The newest rehearsal-only receipt of the event, with its signed scope:
+/// what only the read-only Official vs ERT rehearsal may read, and only once
+/// [`crate::services::readiness::rehearsal_receipt_binds`] binds it to the
+/// event, its package and its roster.
+pub async fn latest_rehearsal_voter_import(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    event: &str,
+) -> Result<Option<(VotersImportedEvidence, serde_json::Value)>> {
+    tx.query_opt(
+        "SELECT details FROM sequent_backend.audit_log_outbox
+         WHERE tenant_id = $1 AND election_event_id = $2 AND statement_kind = 'VotersImported'
+           AND details ? 'rehearsal'
+         ORDER BY seq DESC LIMIT 1",
+        &[&parse_uuid_v4(tenant)?, &parse_uuid_v4(event)?],
+    )
+    .await?
+    .map(
+        |row| -> Result<(VotersImportedEvidence, serde_json::Value)> {
+            let details: serde_json::Value = row.get(0);
+            let scope = details["rehearsal"].clone();
+            let evidence = serde_json::from_value(details)
+                .context("Invalid rehearsal voter-import receipt")?;
+            Ok((evidence, scope))
+        },
+    )
     .transpose()
 }
 
@@ -59,6 +91,36 @@ pub async fn record_voter_import(
     event: &str,
     task_id: &str,
     actor: Option<&AuditActor>,
+    evidence: VotersImportedEvidence,
+) -> Result<VotersImportedEvidence> {
+    let evidence = stage_voter_import_receipt(tx, tenant, event, actor, None, evidence).await?;
+    merge_task_execution_annotations(
+        tx,
+        tenant,
+        task_id,
+        &json!({
+            "document_id": evidence.document_id,
+            "voter_import_receipt": evidence,
+        }),
+    )
+    .await?;
+    Ok(evidence)
+}
+
+/// The signed `VotersImported` receipt of one event's census, staged in `tx`
+/// for delivery: what readiness reads as the event's own census evidence.
+/// Called only after the Keycloak transaction committed, so a receipt never
+/// names voters that were rolled back; the caller commits it with the rest
+/// of the import, or not at all.
+///
+/// `rehearsal` marks a rehearsal-only receipt, inside the signed statement:
+/// strict production readiness never reads one (see [`latest_voter_import`]).
+pub async fn stage_voter_import_receipt(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    event: &str,
+    actor: Option<&AuditActor>,
+    rehearsal: Option<&serde_json::Value>,
     mut evidence: VotersImportedEvidence,
 ) -> Result<VotersImportedEvidence> {
     let actor = actor.cloned().unwrap_or_default();
@@ -66,6 +128,9 @@ pub async fn record_voter_import(
     // signed statement. Preserve attribution there through ID finalization.
     let mut details = serde_json::to_value(&evidence)?;
     details["actor"] = serde_json::to_value(&actor)?;
+    if let Some(scope) = rehearsal {
+        details["rehearsal"] = scope.clone();
+    }
     let id = stage_entry(
         tx,
         &NewAuditLogEntry {
@@ -94,16 +159,6 @@ pub async fn record_voter_import(
     tx.execute(
         "UPDATE sequent_backend.audit_log_outbox SET details = $1 WHERE id = $2",
         &[&details, &id],
-    )
-    .await?;
-    merge_task_execution_annotations(
-        tx,
-        tenant,
-        task_id,
-        &json!({
-            "document_id": evidence.document_id,
-            "voter_import_receipt": evidence,
-        }),
     )
     .await?;
     Ok(evidence)

@@ -4,7 +4,7 @@ import {createHash} from "node:crypto"
 import {createRequire} from "node:module"
 import initSqlJs from "sql.js"
 import type {Page} from "@playwright/test"
-import {TENANT_ID} from "../fixtures"
+import {TENANT_ID, publishedBallotBoxes} from "../fixtures"
 import type {AdminPortal} from "../fixtures"
 
 export const FIXED_TIME = "2026-01-01T00:00:00Z"
@@ -219,6 +219,10 @@ export function tallyWorld(portal: AdminPortal) {
         status: {is_published: true, voting_status: "CLOSED", allow_tally: "allowed"},
     }
     table(portal, "sequent_backend_election", () => [election])
+    // The closed election's ballot box is sealed and on the board (Seal at close).
+    publishedBallotBoxes(portal, EVENT_ID, [
+        {electionId: ELECTION_ID, areaId: AREA_ID, areaName: "Harbour area"},
+    ])
     const candidates = [
         [ALICE_ID, "Alice Example"],
         [BOB_ID, "Bob Example"],

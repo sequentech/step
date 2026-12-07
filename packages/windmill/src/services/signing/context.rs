@@ -131,6 +131,24 @@ impl SigningCaller {
         }
     }
 
+    /// Whether [`Self::reaches_voter`] limits the caller to some Posts: a
+    /// person with labels. Not a tenant admin without labels, nor the system.
+    pub fn limited_to_posts(&self) -> bool {
+        self.reach == PostReach::Labels && !self.labels.is_empty()
+    }
+
+    /// Whether the caller may act on a voter (or their application) whose
+    /// Posts carry `labels`: one reached Post is enough ([`Self::reaches`]);
+    /// a voter in no Post is unlabelled. A caller without labels (a tenant
+    /// admin) is not limited by Post here, as before Post scoping.
+    pub fn reaches_voter<'a>(&self, labels: impl IntoIterator<Item = Option<&'a str>>) -> bool {
+        if !self.limited_to_posts() {
+            return true;
+        }
+        let mut labels = labels.into_iter().peekable();
+        labels.peek().is_none() || labels.any(|label| self.reaches(label))
+    }
+
     /// Whether the caller signs for a Post with `label`, as the signer list
     /// counts them ([`signers::signs_for`]): without labels, only for
     /// unlabeled Posts.
@@ -254,6 +272,9 @@ pub enum InvalidReason {
     /// The event runs its key ceremonies automatically: no trustee takes a
     /// key step there to sign.
     AutomatedCeremonies,
+    /// A server-held key signs only right after its member's `gold-mfa`
+    /// step-up sign-in: sign in again.
+    FreshLogin,
 }
 
 impl SigningError {
@@ -303,16 +324,20 @@ impl From<tokio_postgres::Error> for SigningError {
 /// its own translated label (`signing.actions.<id>`).
 pub fn action_title(action: SigningAction) -> &'static str {
     match action {
+        SigningAction::ChangeSigningRules => "Change the protected actions settings",
         SigningAction::InitializeVoting => "Initialize voting",
         SigningAction::OpenVoting => "Open voting",
         SigningAction::CloseVoting => "Close voting",
         SigningAction::GenerateElectionReturns => "Generate election returns",
         SigningAction::GenerateReports => "Generate reports",
+        SigningAction::GenerateVvpat => "Generate VVPAT",
         SigningAction::TransmitResults => "Transmit results",
-        SigningAction::ApproveVoter => "Approve voter",
+        SigningAction::ApproveVoter => "Approve or reject an enrollment application",
+        SigningAction::AuthorizeManualVerification => "Authorize manual identity verification",
         SigningAction::ApproveConfiguration => "Approve configuration",
         SigningAction::ConfirmCustodyProof => "Confirm custody proof",
         SigningAction::ContributeCustodyProof => "Contribute custody proof",
+        SigningAction::PublishDesign => "Publish the approved design (not for voting)",
     }
 }
 
@@ -328,5 +353,52 @@ pub fn log_scope(
         election_event_id,
         election_id,
         area_id,
+    }
+}
+
+#[cfg(test)]
+mod post_reach_tests {
+    use super::*;
+
+    fn inspector(labels: &[&str]) -> SigningCaller {
+        SigningCaller {
+            labels: labels.iter().map(|label| label.to_string()).collect(),
+            reach: PostReach::Labels,
+            ..SigningCaller::system("inspector")
+        }
+    }
+
+    #[test]
+    fn inspector_reaches_only_own_post() {
+        let caller = inspector(&["POST-A"]);
+        assert!(caller.reaches(Some("POST-A")));
+        assert!(!caller.reaches(Some("POST-B")));
+        assert!(caller.reaches(None));
+    }
+
+    #[test]
+    fn unlabelled_caller_is_not_limited_to_a_post() {
+        let caller = inspector(&[]);
+        assert!(caller.reaches_voter([Some("POST-A")]));
+        assert!(caller.reaches_voter([None]));
+        assert!(caller.reaches_voter(std::iter::empty()));
+    }
+
+    #[test]
+    fn inspector_acts_only_on_voters_of_own_post() {
+        let caller = inspector(&["POST-A"]);
+        assert!(caller.reaches_voter([Some("POST-A"), Some("POST-A-TEST")]));
+        assert!(!caller.reaches_voter([Some("POST-B"), Some("POST-B-TEST")]));
+        assert!(!caller.reaches_voter([Some("POST-B")]));
+        assert!(caller.reaches_voter([None]));
+        assert!(caller.reaches_voter(std::iter::empty()));
+    }
+
+    #[test]
+    fn system_reaches_every_post() {
+        assert!(SigningCaller::system("tally").reaches_voter([Some("POST-B")]));
+        assert!(!SigningCaller::system("tally").limited_to_posts());
+        assert!(inspector(&["POST-A"]).limited_to_posts());
+        assert!(!inspector(&[]).limited_to_posts());
     }
 }

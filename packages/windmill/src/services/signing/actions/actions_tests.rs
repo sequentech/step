@@ -4,11 +4,18 @@
 
 //! What the protected actions sign, without a database.
 
-use super::configuration::{ballots_change, canonical_text, CHANGED, FIRST_VERSION, NO_CHANGES};
-use super::initialize::is_initialization;
-use super::voter::{choose_post, registry_line};
+use super::configuration::{
+    ballots_change, canonical_text, publication_refusal, CHANGED, FIRST_VERSION, NO_CHANGES,
+};
+use super::design::design_refusal;
+use super::initialize::{is_initialization, tally_refusal};
+use super::voter::{approval_log_details, choose_post, registry_line, VoterApprovalSubject};
 use super::voting::{action_of, plan, transitioned, VotingSubject};
 use super::{refuse, EffectProgress, EffectRefused, SignedActionTask};
+use crate::domain::tally_ceremony::TallyValidationError;
+use crate::postgres::signing_actions::AreaElection;
+use crate::services::ballot_styles::ballot_publication::BallotPublicationValidationError;
+use crate::services::signing::requests::{execution_failure, execution_refusal};
 use crate::services::signing::{InvalidReason, SigningError};
 use sequent_core::ballot::{ElectionStatus, VotingStatus, VotingStatusChannel};
 use sequent_core::signing::SigningAction;
@@ -150,20 +157,96 @@ fn a_registry_record_reads_last_first_and_username() {
     assert_eq!(registry_line(None, None, Some(""), "id"), "id");
 }
 
+fn approval_subject(application_id: &str) -> VoterApprovalSubject {
+    VoterApprovalSubject {
+        application_id: application_id.into(),
+        applicant_registry_id: "user-ramon".into(),
+        decision: sequent_core::signing::ApplicationDecision::Approve,
+        rejection_reason: None,
+        rejection_message: None,
+        status: "PENDING".into(),
+        submitted_at: "2028-03-02".into(),
+        reason: "Passport renewed after the registry record".into(),
+        registry_record: "Garcia, Ramon (rgarcia)".into(),
+    }
+}
+
+/// The reference Keycloak's `SupportReference` gives the same application
+/// (its test vector), so support can find the approval's entries by it.
+#[test]
+fn a_voter_approval_logs_its_application_and_support_reference() {
+    let application = "7f0c2a9e-1b3d-4c5e-8f60-123456789abc";
+    assert_eq!(
+        serde_json::Value::Object(approval_log_details(&approval_subject(application))),
+        json!({"application_id": application, "decision": "approve", "support_reference": "65SR-MSSD"})
+    );
+    // An application id that isn't a UUID has no reference to log.
+    assert_eq!(
+        serde_json::Value::Object(approval_log_details(&approval_subject("not-a-uuid"))),
+        json!({"application_id": "not-a-uuid", "decision": "approve"})
+    );
+}
+
+fn election(id: Uuid, label: Option<&str>) -> AreaElection {
+    AreaElection {
+        id,
+        permission_label: label.map(str::to_string),
+    }
+}
+
 #[test]
 fn an_application_votes_in_one_post_or_its_label_says_which() {
     let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-    assert_eq!(choose_post(&[(a, false)]).unwrap(), a);
-    assert_eq!(choose_post(&[(a, false), (b, true)]).unwrap(), b);
+    assert_eq!(choose_post(&[election(a, None)], None).unwrap(), a);
     assert_eq!(
-        reason(choose_post(&[(a, false), (b, false)])),
+        choose_post(&[election(a, Some("x"))], Some("y")).unwrap(),
+        a
+    );
+    // Two Posts on one area: the label picks one.
+    let two = [election(a, Some("rome")), election(b, Some("paris"))];
+    assert_eq!(choose_post(&two, Some("paris")).unwrap(), b);
+    assert_eq!(
+        reason(choose_post(&two, None)),
         InvalidReason::AmbiguousPost
     );
     assert_eq!(
-        reason(choose_post(&[(a, true), (b, true)])),
+        reason(choose_post(&two, Some("oslo"))),
         InvalidReason::AmbiguousPost
     );
-    assert_eq!(reason(choose_post(&[])), InvalidReason::Input);
+    assert_eq!(reason(choose_post(&[], None)), InvalidReason::Input);
+}
+
+#[test]
+fn an_official_and_a_test_election_are_one_post_scoped_to_the_official() {
+    let mut ids = [Uuid::new_v4(), Uuid::new_v4()];
+    ids.sort();
+    for (official, test) in [(ids[0], ids[1]), (ids[1], ids[0])] {
+        // TEST labelled `<LABEL>-TEST`: the official election, by label.
+        let post = [
+            election(official, Some("rome")),
+            election(test, Some("rome-TEST")),
+        ];
+        assert_eq!(choose_post(&post, Some("rome")).unwrap(), official);
+        assert_eq!(choose_post(&post, None).unwrap(), official);
+        assert_eq!(choose_post(&post, Some("rome-TEST")).unwrap(), test);
+        // A shared label (or none): the first by id, the same every time.
+        for label in [Some("rome"), None] {
+            let post = [election(official, label), election(test, label)];
+            assert_eq!(choose_post(&post, label).unwrap(), ids[0]);
+            assert_eq!(choose_post(&post, None).unwrap(), ids[0]);
+        }
+    }
+    // Another Post's TEST election on the area is still another Post.
+    let (rome, paris_test) = (Uuid::new_v4(), Uuid::new_v4());
+    let mixed = [
+        election(rome, Some("rome")),
+        election(paris_test, Some("paris-TEST")),
+    ];
+    assert_eq!(
+        reason(choose_post(&mixed, None)),
+        InvalidReason::AmbiguousPost
+    );
+    assert_eq!(choose_post(&mixed, Some("rome")).unwrap(), rome);
 }
 
 #[test]
@@ -187,6 +270,87 @@ fn a_refusal_keeps_its_code_and_the_point_of_no_return_is_marked_once_passed() {
     assert!(!progress.reached_outside());
     progress.reach_outside();
     assert!(progress.reached_outside());
+}
+
+/// meta#15797: a Post's publication refused after both signatures said only
+/// "The action could not run.", and the reasons were in no log anyone found.
+#[test]
+fn a_refused_publication_keeps_each_validation_reason_in_its_result() {
+    let reasons = vec![
+        "the ballot of CANBERRA in center:01010008:context:CANBERRA PE:test is not the approved design: its digest is 1f, and the signed configuration says 2e".to_string(),
+        "the ballot of SYDNEY in center:01010008:context:CANBERRA PE:test is not in the signed configuration".to_string(),
+    ];
+    let error = publication_refusal(BallotPublicationValidationError::new(reasons.clone()).into());
+    let refused = error
+        .downcast_ref::<EffectRefused>()
+        .expect("a refused publication");
+    assert_eq!(refused.code, "publication-invalid");
+    assert_eq!(
+        execution_refusal(&refused.code, &refused.reasons),
+        json!({"error": {
+            "code": "publication-invalid",
+            "message": "The action could not run.",
+            "reasons": reasons,
+        }})
+    );
+
+    // Other failures read as before.
+    assert!(
+        publication_refusal(anyhow::anyhow!("the database went away"))
+            .downcast_ref::<EffectRefused>()
+            .is_none()
+    );
+    let plain = refuse("state-changed", "The Post changed.");
+    let plain = plain.downcast_ref::<EffectRefused>().expect("a refusal");
+    assert_eq!(
+        execution_refusal(&plain.code, &plain.reasons),
+        execution_failure("state-changed")
+    );
+}
+
+/// meta#15840: Initialize voting on a Post without a keys ceremony was
+/// refused as "The action could not run.", and only the service's log said
+/// why.
+#[test]
+fn a_refused_initialization_keeps_its_reason_in_its_result() {
+    let reason = "The selected elections have no keys ceremony";
+    let error = tally_refusal(TallyValidationError::new(reason).into());
+    let refused = error
+        .downcast_ref::<EffectRefused>()
+        .expect("a refused initialization");
+    assert_eq!(refused.code, "tally-invalid");
+    assert_eq!(
+        execution_refusal(&refused.code, &refused.reasons),
+        json!({"error": {
+            "code": "tally-invalid",
+            "message": "The action could not run.",
+            "reasons": [reason],
+        }})
+    );
+
+    // Other failures read as before.
+    assert!(tally_refusal(anyhow::anyhow!("the database went away"))
+        .downcast_ref::<EffectRefused>()
+        .is_none());
+}
+
+#[test]
+fn a_refused_design_publish_keeps_its_reason_in_its_result() {
+    let reason = "Design Publish needs an event imported from a signed configuration; import a \
+                  signed revision first";
+    let error = design_refusal(anyhow::anyhow!(reason));
+    let refused = error
+        .downcast_ref::<EffectRefused>()
+        .expect("a refused Design Publish");
+    assert_eq!(refused.code, "design-not-approved");
+    assert_eq!(
+        execution_refusal(&refused.code, &refused.reasons),
+        json!({"error": {
+            "code": "design-not-approved",
+            "message": "The action could not run.",
+            "reasons": [reason],
+        }})
+    );
 }
 
 #[test]

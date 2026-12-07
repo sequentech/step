@@ -14,11 +14,17 @@ export enum SigningAction {
     CloseVoting = "close-voting",
     GenerateElectionReturns = "generate-election-returns",
     GenerateReports = "generate-reports",
+    /** The VVPAT, the second type of ballot images (meta#15669). */
+    GenerateVvpat = "generate-vvpat",
     TransmitResults = "transmit-results",
     ApproveVoter = "approve-voter",
+    AuthorizeManualVerification = "authorize-manual-verification",
     ApproveConfiguration = "approve-configuration",
+    ChangeSigningRules = "change-signing-rules",
     ConfirmCustodyProof = "key-ceremony",
     ContributeCustodyProof = "tally-key",
+    /** Design Publish: the signed design before keys, not for voting. */
+    PublishDesign = "publish-design",
 }
 
 /** What a request is bound to. Post = election, country = area. */
@@ -155,6 +161,8 @@ export interface ISigningActionInfo {
     mode: ExecutionMode
     document: DocumentKind
     signPermission: IPermissions
+    /** The action whose rule this one applies; it has none of its own to edit. */
+    rulesFrom?: SigningAction
 }
 
 /** The same mapping as `SigningAction`'s helpers in sequent-core, in catalog order. */
@@ -194,6 +202,13 @@ export const SIGNING_ACTIONS: Record<SigningAction, ISigningActionInfo> = {
         document: DocumentKind.Pdf,
         signPermission: IPermissions.SIGN_GENERATE_REPORTS,
     },
+    [SigningAction.GenerateVvpat]: {
+        group: SigningActionGroup.ResultsAndReports,
+        scope: SigningScope.Event,
+        mode: ExecutionMode.Deferred,
+        document: DocumentKind.NoDocument,
+        signPermission: IPermissions.SIGN_GENERATE_VVPAT,
+    },
     [SigningAction.TransmitResults]: {
         group: SigningActionGroup.ResultsAndReports,
         scope: SigningScope.PostAndCountry,
@@ -208,12 +223,35 @@ export const SIGNING_ACTIONS: Record<SigningAction, ISigningActionInfo> = {
         document: DocumentKind.NoDocument,
         signPermission: IPermissions.SIGN_APPROVE_VOTER,
     },
+    [SigningAction.AuthorizeManualVerification]: {
+        group: SigningActionGroup.Enrollment,
+        scope: SigningScope.Post,
+        mode: ExecutionMode.Deferred,
+        document: DocumentKind.NoDocument,
+        signPermission: IPermissions.SIGN_AUTHORIZE_MANUAL_VERIFICATION,
+    },
+    [SigningAction.ChangeSigningRules]: {
+        group: SigningActionGroup.ConfigurationAndKeys,
+        scope: SigningScope.Event,
+        mode: ExecutionMode.Gate,
+        document: DocumentKind.NoDocument,
+        signPermission: IPermissions.SIGN_CHANGE_SIGNING_RULES,
+    },
     [SigningAction.ApproveConfiguration]: {
         group: SigningActionGroup.ConfigurationAndKeys,
         scope: SigningScope.Event,
         mode: ExecutionMode.Deferred,
         document: DocumentKind.NoDocument,
         signPermission: IPermissions.SIGN_APPROVE_CONFIGURATION,
+    },
+    // Signed by Publish's signers under Publish's rule, as its own action.
+    [SigningAction.PublishDesign]: {
+        group: SigningActionGroup.ConfigurationAndKeys,
+        scope: SigningScope.Event,
+        mode: ExecutionMode.Deferred,
+        document: DocumentKind.NoDocument,
+        signPermission: IPermissions.SIGN_APPROVE_CONFIGURATION,
+        rulesFrom: SigningAction.ApproveConfiguration,
     },
     [SigningAction.ConfirmCustodyProof]: {
         group: SigningActionGroup.ConfigurationAndKeys,
@@ -326,6 +364,8 @@ export interface ISigningSigner {
     certificate_subject: string | null
     /** The CN of the certificate they signed with. */
     certificate_cn?: string | null
+    /** Their server-held key, when it signed rather than a certificate. */
+    member_key_id?: string | null
 }
 
 /** A labelled value of what a request signs: one per field of its subject. */
@@ -335,6 +375,27 @@ export interface ISigningRequestDetail {
 }
 
 /** `POST /signing-requests/get` (`signingGetRequest`): everything the panel shows. */
+/** Whether someone may sign a request, or the first reason they may not. */
+export enum SignerEligibility {
+    Eligible = "eligible",
+    NoPermission = "no-permission",
+    OutsidePost = "outside-post",
+    Requester = "requester",
+    NotTheTrustee = "not-the-trustee",
+    NoTrusteeLink = "no-trustee-link",
+    KeyDisabled = "key-disabled",
+}
+
+export enum SigningCompletionState {
+    CanComplete = "can-complete",
+    CannotComplete = "cannot-complete",
+}
+
+/** Whether those who may still sign a waiting request can give it the signatures it needs. */
+export type ISigningCompletion =
+    | {state: SigningCompletionState.CanComplete}
+    | {state: SigningCompletionState.CannotComplete; needed: number; available: number}
+
 export interface ISigningRequestPanel {
     request: ISigningRequest
     /** The rule as it was when the request started. */
@@ -342,7 +403,12 @@ export interface ISigningRequestPanel {
     count: number
     /** Signatures needed (the request's, from its rule when it started). */
     required?: number
+    /** Who signed, and who may still sign: the server leaves out whoever may not. */
     signers: ISigningSigner[]
+    /** Whether the viewer may sign it, or why not. */
+    viewer_eligibility?: SignerEligibility
+    /** Whether those who may still sign can complete a waiting request. */
+    completion?: ISigningCompletion
     document_url: string | null
     document_name?: string | null
     document_pages?: number | null
@@ -420,15 +486,30 @@ export interface IPutSigningRuleInput {
 }
 
 /** What saving a rule answers. */
+/** The settings-change request a rule save answers instead of saving. */
+export interface ISettingsChangeRequest {
+    id: string
+    code: string
+    required: number
+    expires_at?: string | null
+}
+
 export interface ISaveSigningRuleOutput {
     /** The rule's new revision. */
-    revision: number
-    rule: ISigningRule
+    revision?: number | null
+    rule?: ISigningRule | null
     /** The Posts with fewer people who can sign than the rule needs. */
-    short_posts: Array<{election_id: string; name: string; count: number}>
-    warnings: SigningRuleWarning[]
+    short_posts?: Array<{election_id: string; name: string; count: number}> | null
+    warnings?: SigningRuleWarning[] | null
     /** The waiting requests the save cancelled. */
-    cancelled: string[]
+    cancelled?: string[] | null
+    /**
+     * Nothing was saved: the settings-change request that signs exactly this
+     * change. Once signed, the change is sent again with its id.
+     */
+    signing_request?: ISettingsChangeRequest | null
+    /** The rule revision the request binds, sent again with the change. */
+    expected_revision?: number | null
 }
 
 /** `POST /signing-rules/capacity` (`signingRuleCapacity`): eligible signers per Post. */
@@ -574,11 +655,16 @@ export interface ISigningRequestListRow extends Pick<
     | "expires_at"
 > {
     requested_by_name?: string | null
+    /** Set while the finished request is archived: out of the default list. */
+    archived_at?: string | null
+    archived_by?: string | null
     approvals: Array<{
         id: string
         username: string
         display_name?: string | null
         signed_at: string
+        /** Set when the signer signed with their server-held key, not a certificate. */
+        member_key_id?: string | null
     }>
 }
 

@@ -543,3 +543,273 @@ async fn ballot_publication_routes_answer_500_when_the_database_is_unreachable()
     assert_eq!(status, Status::InternalServerError);
     assert!(message.contains("Connection refused"), "{message}");
 }
+
+/// A generated publication of one election only, as publishing that
+/// election's own configuration records it.
+async fn election_publication(
+    pool: &deadpool_postgres::Pool,
+    event: &Event,
+    election: &str,
+) -> String {
+    let tenant = uuid::Uuid::parse_str(&event.tenant_id).unwrap();
+    let election_event =
+        uuid::Uuid::parse_str(&event.election_event_id).unwrap();
+    let election = uuid::Uuid::parse_str(election).unwrap();
+    let id = uuid::Uuid::new_v4();
+    let annotations = serde_json::json!({
+        windmill::domain::publication_files::FILES_ANNOTATION:
+            windmill::domain::publication_files::publication_root(tenant, election_event, id, uuid::Uuid::new_v4())
+    });
+    trusted_seed(pool,
+        "INSERT INTO sequent_backend.ballot_publication
+        (id,tenant_id,election_event_id,is_generated,election_id,election_ids,published_at,annotations)
+        VALUES ($1,$2,$3,true,$4,ARRAY[$4]::uuid[],now(),$5)",
+        &[&id,&tenant,&election_event,&election,&annotations],
+    ).await;
+    id.to_string()
+}
+
+/// Holds `publish-election-write`, not `publish-write`, and reaches the
+/// elections labelled `label`.
+fn election_publisher(event: &Event, label: &str) -> Claims {
+    Claims::new(&event.tenant_id, USER_ID)
+        .roles([Permissions::PUBLISH_ELECTION_WRITE])
+        .permission_labels(&[label])
+}
+
+async fn publish_as<'c>(
+    client: &'c Client,
+    claims: &Claims,
+    event: &Event,
+    ballot_publication_id: &str,
+) -> LocalResponse<'c> {
+    post(
+        client,
+        "/publish-ballot",
+        claims,
+        &json!({
+            "election_event_id": event.election_event_id,
+            "ballot_publication_id": ballot_publication_id,
+        }),
+    )
+    .await
+}
+
+#[rocket::async_test]
+async fn an_election_publisher_publishes_its_own_elections_publication() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let election = event.labelled_election(&services.hasura, "post-a").await;
+    let publication =
+        election_publication(&services.hasura, &event, &election).await;
+
+    let claims = election_publisher(&event, "post-a");
+    assert_eq!(
+        json(publish_as(&client, &claims, &event, &publication).await).await,
+        (Status::Ok, json!({ "ballot_publication_id": publication }))
+    );
+}
+
+#[rocket::async_test]
+async fn an_election_publisher_cannot_publish_the_whole_election_event() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    event.labelled_election(&services.hasura, "post-a").await;
+    let publication =
+        generated_publication(&services.hasura, &event, true).await;
+
+    let claims = election_publisher(&event, "post-a");
+    let response = publish_as(&client, &claims, &event, &publication).await;
+    assert_eq!(response.status(), Status::Forbidden);
+    assert!(services.ledger.tasks().is_empty());
+}
+
+#[rocket::async_test]
+async fn an_election_publisher_cannot_publish_another_posts_publication() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let other = event.labelled_election(&services.hasura, "post-b").await;
+    let publication =
+        election_publication(&services.hasura, &event, &other).await;
+
+    let claims = election_publisher(&event, "post-a");
+    let response = publish_as(&client, &claims, &event, &publication).await;
+    assert_ne!(response.status(), Status::Ok);
+    assert!(services.ledger.tasks().is_empty());
+}
+
+#[rocket::async_test]
+async fn an_election_publisher_cannot_generate_the_whole_election_events_publication(
+) {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    event.labelled_election(&services.hasura, "post-a").await;
+
+    let claims = election_publisher(&event, "post-a")
+        .acr(&Permissions::GOLD.to_string())
+        .auth_time(Utc::now().timestamp());
+    let response = post(
+        &client,
+        "/generate-ballot-publication",
+        &claims,
+        &json!({"election_event_id": event.election_event_id}),
+    )
+    .await;
+    assert_eq!(response.status(), Status::Unauthorized);
+    assert!(publication_rows(&services, &event).await.is_empty());
+}
+
+async fn review_as<'c>(
+    client: &'c Client,
+    claims: &Claims,
+    event: &Event,
+    ballot_publication_id: &str,
+) -> LocalResponse<'c> {
+    post(
+        client,
+        "/check-ballot-publication-design",
+        claims,
+        &json!({
+            "election_event_id": event.election_event_id,
+            "ballot_publication_id": ballot_publication_id,
+        }),
+    )
+    .await
+}
+
+/// Whether the publication is still an unpublished draft.
+async fn still_a_draft(services: &Services, event: &Event, id: &str) -> bool {
+    rows::query(
+        &services.hasura,
+        "SELECT published_at IS NULL AND deleted_at IS NULL
+         FROM sequent_backend.ballot_publication
+         WHERE tenant_id = $1 AND election_event_id = $2 AND id = $3",
+        &[
+            &uuid::Uuid::parse_str(&event.tenant_id).unwrap(),
+            &uuid::Uuid::parse_str(&event.election_event_id).unwrap(),
+            &uuid::Uuid::parse_str(id).unwrap(),
+        ],
+    )
+    .await[0]
+        .get(0)
+}
+
+#[rocket::async_test]
+async fn reviewing_a_draft_design_changes_nothing_and_is_not_for_voting() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let publication =
+        generated_publication(&services.hasura, &event, false).await;
+    let reviewer = Claims::new(&event.tenant_id, USER_ID)
+        .roles([Permissions::PUBLISH_READ]);
+
+    let first =
+        json(review_as(&client, &reviewer, &event, &publication).await).await;
+    assert_eq!(first.0, Status::Ok, "{}", first.1);
+    assert_eq!(first.1["ballot_publication_id"], publication.as_str());
+    assert_eq!(first.1["published"], false);
+    // Not imported from a signed package: nothing to compare.
+    assert_eq!(first.1["signed"], Value::Null);
+    // No ballot with an official key: never for voting.
+    assert_eq!(first.1["official_keys"], false);
+
+    // Reviewing again answers the same and still changes nothing.
+    let second =
+        json(review_as(&client, &reviewer, &event, &publication).await).await;
+    assert_eq!(second, first);
+    assert!(still_a_draft(&services, &event, &publication).await);
+    assert!(services.ledger.tasks().is_empty());
+}
+
+#[rocket::async_test]
+async fn a_design_review_stays_within_the_reviewers_posts() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let other = event.labelled_election(&services.hasura, "post-b").await;
+    let publication =
+        election_publication(&services.hasura, &event, &other).await;
+
+    let reviewer = Claims::new(&event.tenant_id, USER_ID)
+        .roles([Permissions::PUBLISH_READ])
+        .permission_labels(&["post-a"]);
+    let response = review_as(&client, &reviewer, &event, &publication).await;
+    assert_ne!(response.status(), Status::Ok);
+    assert!(services.ledger.tasks().is_empty());
+}
+
+async fn design_publish_as<'c>(
+    client: &'c Client,
+    claims: &Claims,
+    event: &Event,
+    ballot_publication_id: &str,
+) -> LocalResponse<'c> {
+    post(
+        client,
+        "/design-publish-ballot",
+        claims,
+        &json!({
+            "election_event_id": event.election_event_id,
+            "ballot_publication_id": ballot_publication_id,
+        }),
+    )
+    .await
+}
+
+/// Whether the publication was design published.
+async fn design_published(services: &Services, id: &str) -> bool {
+    rows::query(
+        &services.hasura,
+        "SELECT design_published_at IS NOT NULL
+         FROM sequent_backend.ballot_publication WHERE id = $1",
+        &[&uuid::Uuid::parse_str(id).unwrap()],
+    )
+    .await[0]
+        .get(0)
+}
+
+#[rocket::async_test]
+async fn design_publish_needs_a_signed_configuration_and_publishes_nothing() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let publication =
+        generated_publication(&services.hasura, &event, false).await;
+
+    let (status, body) = json(
+        design_publish_as(&client, &publisher(&event), &event, &publication)
+            .await,
+    )
+    .await;
+    assert_eq!(status, Status::BadRequest, "{body}");
+    assert!(
+        body.to_string().contains("signed"),
+        "a newly signed revision is asked for: {body}"
+    );
+    assert!(!design_published(&services, &publication).await);
+    assert!(still_a_draft(&services, &event, &publication).await);
+    assert!(services.ledger.tasks().is_empty());
+}
+
+#[rocket::async_test]
+async fn an_election_publisher_cannot_design_publish_another_posts_publication()
+{
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let other = event.labelled_election(&services.hasura, "post-b").await;
+    let publication =
+        election_publication(&services.hasura, &event, &other).await;
+
+    let claims = election_publisher(&event, "post-a");
+    let response =
+        design_publish_as(&client, &claims, &event, &publication).await;
+    assert_ne!(response.status(), Status::Ok);
+    assert!(!design_published(&services, &publication).await);
+    assert!(services.ledger.tasks().is_empty());
+}

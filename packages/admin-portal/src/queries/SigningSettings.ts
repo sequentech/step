@@ -116,9 +116,33 @@ export const GET_SIGNING_RULE_CAPACITIES = gql`
             waiting
             config_version
         }
+        authorize_manual_verification: signingRuleCapacity(
+            election_event_id: $electionEventId
+            action: "authorize-manual-verification"
+        ) {
+            max
+            posts
+            posts_short
+            posts_short_without_requester
+            roles
+            waiting
+            config_version
+        }
         approve_configuration: signingRuleCapacity(
             election_event_id: $electionEventId
             action: "approve-configuration"
+        ) {
+            max
+            posts
+            posts_short
+            posts_short_without_requester
+            roles
+            waiting
+            config_version
+        }
+        change_signing_rules: signingRuleCapacity(
+            election_event_id: $electionEventId
+            action: "change-signing-rules"
         ) {
             max
             posts
@@ -215,6 +239,24 @@ export const GET_SIGNING_CERTIFICATES = gql`
     }
 `
 
+/** `POST /signing-requests/archive`: archives or restores a finished request. */
+export const SIGNING_ARCHIVE_REQUEST = gql`
+    mutation SigningArchiveRequest(
+        $election_event_id: uuid!
+        $request_id: uuid!
+        $change: String!
+    ) {
+        signingArchive(
+            election_event_id: $election_event_id
+            request_id: $request_id
+            change: $change
+        ) {
+            request_id
+            outcome
+        }
+    }
+`
+
 export const GET_SIGNING_REQUESTS = gql`
     query GetSigningRequests($electionEventId: uuid!) {
         sequent_backend_signing_request(
@@ -233,40 +275,29 @@ export const GET_SIGNING_REQUESTS = gql`
             requested_by_name
             created_at
             expires_at
+            archived_at
+            archived_by
             approvals(order_by: {signed_at: asc}) {
                 id
                 username
                 display_name
                 signed_at
+                member_key_id
             }
         }
     }
 `
 
 /**
- * The waiting requests of one action a signer may sign, in their Posts:
- * queried as that action's `sign-<action>` role, whose select permission
- * keeps to its action and the user's Post labels.
+ * `POST /signing-requests/waiting`: the event's waiting requests the signer
+ * may sign, in their Posts, and those they signed. The server leaves out a
+ * request they may not sign, such as a document their key can't get a
+ * certificate for.
  */
-export const GET_WAITING_SIGNING_REQUESTS = gql`
-    query GetWaitingSigningRequests($electionEventId: uuid!) {
-        sequent_backend_signing_request(
-            where: {election_event_id: {_eq: $electionEventId}, status: {_eq: "waiting"}}
-            order_by: {created_at: asc}
-        ) {
-            id
-            action
-            election_id
-            area_id
-            code
-            required
-            created_at
-            expires_at
-            approvals(order_by: {signed_at: asc}) {
-                id
-                user_id
-                signed_at
-            }
+export const SIGNING_WAITING_REQUESTS = gql`
+    query SigningWaitingRequests($electionEventId: uuid!) {
+        signingWaitingRequests(election_event_id: $electionEventId) {
+            requests
         }
     }
 `
@@ -295,6 +326,7 @@ export const SIGNING_PUT_RULE = gql`
         $expires_minutes: Int
         $roles: SigningRoleChangesInput
         $expected_revision: Int!
+        $signing_request_id: uuid
     ) {
         signingPutRule(
             election_event_id: $election_event_id
@@ -305,6 +337,7 @@ export const SIGNING_PUT_RULE = gql`
             expires_minutes: $expires_minutes
             roles: $roles
             expected_revision: $expected_revision
+            signing_request_id: $signing_request_id
         ) {
             revision
             cancelled
@@ -313,6 +346,13 @@ export const SIGNING_PUT_RULE = gql`
             warnings
             applies
             outcome_changes
+            signing_request {
+                id
+                code
+                required
+                expires_at
+            }
+            expected_revision
         }
     }
 `

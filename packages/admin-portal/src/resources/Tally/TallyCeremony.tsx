@@ -38,8 +38,10 @@ import {TallyElectionsProgress} from "./TallyElectionsProgress"
 import {TallyElectionsResults} from "./TallyElectionsResults"
 import {TallyResults} from "./TallyResults"
 import {TallyLogs} from "./TallyLogs"
+import {TallyFailureAlert} from "./TallyFailureAlert"
 import {TallyResolutionPanel} from "./TallyResolutionPanel"
 import {ResultsWebsitePublication} from "./ResultsWebsitePublication"
+import {TallyPublicVerification} from "./TallyPublicVerification"
 import {useGetList, useGetOne, useNotify, useRecordContext} from "react-admin"
 import {WizardStyles} from "@/components/styles/WizardStyles"
 import {UPDATE_TALLY_CEREMONY} from "@/queries/UpdateTallyCeremony"
@@ -87,6 +89,7 @@ import {
 } from "@/types/miru"
 import {IPermissions} from "@/types/keycloak"
 import {CREATE_TRANSMISSION_PACKAGE} from "@/queries/CreateTransmissionPackage"
+import {transmissionPackageStart} from "@/services/transmissionPackageStart"
 import {useAtomValue} from "jotai"
 import {tallyQueryData} from "@/atoms/tally-candidates"
 import {AuthContext} from "@/providers/AuthContextProvider"
@@ -151,6 +154,12 @@ export const TallyCeremony: React.FC = () => {
     const [tenantId] = useTenantStore()
     const authContext = useContext(AuthContext)
     const isTrustee = authContext.isAuthorized(true, tenantId, IPermissions.TRUSTEE_CEREMONY)
+    const canReadResults = authContext.isAuthorized(true, tenantId, IPermissions.TALLY_RESULTS_READ)
+    // meta#15629: deployments that do not grant the results-website keys
+    // (OVCS) should not see the "Publish to results website" section at all.
+    const canSeeResultsWebsitePublication =
+        authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_RESULTS_READ) ||
+        authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_RESULTS_WRITE)
     const [selectedElections, setSelectedElections] = useState<string[] | undefined>(undefined)
     const [selectedTrustees, setSelectedTrustees] = useState<boolean>(false)
     const [keysCeremonyId, setKeysCeremonyId] = useState<string | undefined>(undefined)
@@ -780,13 +789,14 @@ export const TallyCeremony: React.FC = () => {
                     },
                 })
 
-                console.log("createTransmissionPackage", {nextStatus, errors})
-
-                if (errors) {
+                // No task means nothing to wait for: a refusal, with the
+                // server's reason when the caller may see it.
+                const start = transmissionPackageStart(nextStatus, errors)
+                if (!start.started) {
                     updateWidgetFail(currWidget.identifier)
-                } else if (nextStatus) {
-                    const task_id = nextStatus?.create_transmission_package?.task_execution?.id
-                    setWidgetTaskId(currWidget.identifier, task_id, () => {
+                    notify(start.reason ?? t("miruExport.create.error"), {type: "error"})
+                } else {
+                    setWidgetTaskId(currWidget.identifier, start.taskId, () => {
                         refetchTallySession()
                         handleMiruExportSuccess?.({area_id, election_id})
                     })
@@ -938,6 +948,9 @@ export const TallyCeremony: React.FC = () => {
 
                     {page === WizardSteps.Tally && (
                         <>
+                            <TallyFailureAlert
+                                tallySessionExecution={tallySessionExecutions?.[0]}
+                            />
                             <Accordion
                                 sx={{width: "100%"}}
                                 expanded={expandedData["tally-data-progress"]}
@@ -1176,6 +1189,7 @@ export const TallyCeremony: React.FC = () => {
                                                 itemName={electionEventName}
                                                 tenantId={tenantId}
                                                 resultsEventId={resultsEventId}
+                                                allPostsTallyType={tally.tally_type}
                                             />
                                         ) : null}
                                     </TallyStyles.StyledSpacing>
@@ -1192,35 +1206,61 @@ export const TallyCeremony: React.FC = () => {
                                 </WizardStyles.AccordionDetails>
                             </Accordion>
 
-                            <Accordion sx={{width: "100%"}}>
-                                <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-                                    <WizardStyles.AccordionTitle>
-                                        {t("tally.resultsPublication.sectionTitle")}
-                                    </WizardStyles.AccordionTitle>
-                                </AccordionSummary>
-                                <WizardStyles.AccordionDetails>
-                                    {tenantId && record?.id ? (
-                                        <ResultsWebsitePublication
-                                            tenantId={tenantId}
-                                            electionEventId={record.id}
-                                            tallySession={tally}
-                                            tallySessionExecution={tallySessionExecutions?.[0]}
-                                            resultsEventId={resultsEventId}
-                                            contests={contests ?? []}
-                                            elections={elections ?? []}
-                                            resultsWebsitePolicy={
-                                                parseResultsWebsitePolicy(
-                                                    record.presentation?.results_website
-                                                ) ?? null
+                            {canReadResults &&
+                            tally?.id &&
+                            tally.tally_type === ETallyType.ELECTORAL_RESULTS ? (
+                                <Accordion sx={{width: "100%"}}>
+                                    <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                                        <WizardStyles.AccordionTitle>
+                                            {t("tally.publicVerification.sectionTitle")}
+                                        </WizardStyles.AccordionTitle>
+                                    </AccordionSummary>
+                                    <WizardStyles.AccordionDetails>
+                                        <TallyPublicVerification
+                                            electionEventId={tally.election_event_id}
+                                            tallySessionId={tally.id}
+                                            finished={
+                                                tally.execution_status ===
+                                                ITallyExecutionStatus.SUCCESS
                                             }
                                         />
-                                    ) : (
-                                        <Alert severity="info">
-                                            {t("tally.resultsPublication.loadingElectionContext")}
-                                        </Alert>
-                                    )}
-                                </WizardStyles.AccordionDetails>
-                            </Accordion>
+                                    </WizardStyles.AccordionDetails>
+                                </Accordion>
+                            ) : null}
+
+                            {canSeeResultsWebsitePublication ? (
+                                <Accordion sx={{width: "100%"}}>
+                                    <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                                        <WizardStyles.AccordionTitle>
+                                            {t("tally.resultsPublication.sectionTitle")}
+                                        </WizardStyles.AccordionTitle>
+                                    </AccordionSummary>
+                                    <WizardStyles.AccordionDetails>
+                                        {tenantId && record?.id ? (
+                                            <ResultsWebsitePublication
+                                                tenantId={tenantId}
+                                                electionEventId={record.id}
+                                                tallySession={tally}
+                                                tallySessionExecution={tallySessionExecutions?.[0]}
+                                                resultsEventId={resultsEventId}
+                                                contests={contests ?? []}
+                                                elections={elections ?? []}
+                                                resultsWebsitePolicy={
+                                                    parseResultsWebsitePolicy(
+                                                        record.presentation?.results_website
+                                                    ) ?? null
+                                                }
+                                            />
+                                        ) : (
+                                            <Alert severity="info">
+                                                {t(
+                                                    "tally.resultsPublication.loadingElectionContext"
+                                                )}
+                                            </Alert>
+                                        )}
+                                    </WizardStyles.AccordionDetails>
+                                </Accordion>
+                            ) : null}
 
                             {tally?.election_event_id && contests && (
                                 <TallyResolutionPanel

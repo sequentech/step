@@ -2,7 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React, {ReactElement, useContext, useEffect, useMemo, useRef, useState} from "react"
+import React, {
+    ReactElement,
+    useContext,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react"
 import {
     DatagridConfigurable,
     List,
@@ -27,6 +35,7 @@ import {
     useListContext,
     ReferenceArrayField,
     SingleFieldList,
+    useStoreContext,
 } from "react-admin"
 import {faPlus} from "@fortawesome/free-solid-svg-icons"
 import {useTenantStore} from "@/providers/TenantContextProvider"
@@ -67,14 +76,13 @@ import {
     ExportUsersMutation,
     GetUserProfileConfigurationQuery,
     ImportUsersMutation,
-    ManualVerificationMutation,
     GenerateVoterInformationLetterMutation,
     Sequent_Backend_Election_Event,
     Sequent_Backend_Support_Material,
     UserProfileAttribute,
 } from "@/gql/graphql"
 import {DELETE_USER} from "@/queries/DeleteUser"
-import {MANUAL_VERIFICATION} from "@/queries/ManualVerification"
+import {ManualVerificationDialog} from "./ManualVerification"
 import {useMutation, useQuery} from "@apollo/client"
 import {ATTR_RESET_VALUE, IPermissions} from "@/types/keycloak"
 import {isDatafixElectionEvent} from "@/services/Datafix"
@@ -121,6 +129,7 @@ import {useWidgetStore} from "@/providers/WidgetsContextProvider"
 import SelectArea from "@/components/area/SelectArea"
 import {WidgetProps} from "@/components/Widget"
 import {ResetFilters} from "@/components/ResetFilters"
+import {linkedVoterFilters} from "./voterLink"
 import {VOTER_ATTR_MESSAGE_CHANNEL} from "@/types/messaging"
 import {voterChannel} from "./voterMessaging"
 import {ThreeStateDatagridHeader} from "@/components/ThreeStateDatagridHeader"
@@ -135,12 +144,33 @@ import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {GENERATE_VOTER_INFORMATION_LETTER} from "@/queries/VoterInformationLetter"
 import {VoterInformationLetterPasswordAccess} from "@/resources/Tasks/VoterInformationLetterPasswordAccess"
 import {getVoterInformationLetterPasswordPolicyError} from "./editPasswordError"
+import {
+    carryVoterColumnSelection,
+    multivaluedSource,
+    omittedColumns,
+    realmVoterColumns,
+    voterColumnProfile,
+    voterGridKey,
+} from "./voterDefaultColumns"
 
 export const AUTHORIZED_ELECTION_IDS = "authorized-election-ids"
 export const VOTED_CHANNEL = "voted-channel"
 export const DISABLE_COMMENT = "disable-comment"
 export const SUPPORT_MATERIALS_ACKNOWLEDGED = "support-materials-acknowledged"
 export const VOTE_WEIGHT = "vote-weight"
+/** The voter's embassy or Post, which their area is named after. */
+const POST_ATTRIBUTE = "embassy"
+
+/**
+ * "BANGKOK PE (Bangkok PCG)": the voter's area with the embassy or Post enrolling compares,
+ * so the Approvals comparison and this list name the same place the same way.
+ */
+export const areaWithPost = (record: IUser): string => {
+    const area = record?.area?.name ?? ""
+    const value = record?.attributes?.[POST_ATTRIBUTE]
+    const post = String((Array.isArray(value) ? value[0] : value) ?? "").trim()
+    return post && post !== area ? `${area} (${post})` : area
+}
 
 const DataGridContainerStyle = styled(DatagridConfigurable, {
     shouldForwardProp: (prop) => prop !== "isOpenSideBar", // Prevent `isOpenSideBar` from being passed to the DOM
@@ -176,13 +206,51 @@ const SelectionAwareListActions: React.FC<React.ComponentProps<typeof ListAction
     )
 }
 
+interface LinkedVoterFilterProps {
+    username?: string | null
+    onHandled?: () => void
+}
+
+/** Filters the list to the voter a link named, once per voter. */
+const LinkedVoterFilter: React.FC<LinkedVoterFilterProps> = ({username, onHandled}) => {
+    const {setFilters} = useListContext()
+    const applied = useRef<string | null>(null)
+    useEffect(() => {
+        if (!username || applied.current === username) {
+            return
+        }
+        applied.current = username
+        const {filter, displayedFilters} = linkedVoterFilters(username)
+        setFilters(filter, displayedFilters)
+        onHandled?.()
+    }, [username, setFilters, onHandled])
+    return null
+}
+
 export interface ListUsersProps {
     aside?: ReactElement
     electionEventId?: string
     electionId?: string
+    /**
+     * The election's `authorized-election-ids` value (external_id or id). When
+     * set, the list shows only voters eligible for that election, and starts
+     * on enabled voters to match the dashboard's Eligible Voters count.
+     */
+    authorizedElectionAlias?: string
+    /** The username of the voter a link asked to show. */
+    linkedVoter?: string | null
+    /** Called once the list shows the linked voter. */
+    onLinkedVoterHandled?: () => void
 }
 
-export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, electionId}) => {
+export const ListUsers: React.FC<ListUsersProps> = ({
+    aside,
+    electionEventId,
+    electionId,
+    authorizedElectionAlias,
+    linkedVoter,
+    onLinkedVoterHandled,
+}) => {
     const privacyPresentation = useEventPresentation(electionEventId)
     const {t, i18n} = useTranslation()
     const parentTheme = useTheme()
@@ -250,6 +318,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
     const {globalSettings} = useContext(SettingsContext)
     const [isOpenSidebar] = useSidebarState()
     const location = useLocation()
+    const preferenceStore = useStoreContext()
     const navigate = useNavigate()
     const editRoute = useMatch("/user/:id")
     const routeUserId = !electionEventId ? editRoute?.params.id : undefined
@@ -265,7 +334,6 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
     const [audienceSelection, setAudienceSelection] = useState<AudienceSelection>(
         AudienceSelection.SELECTED
     )
-    const [documentId, setDocumentId] = useState<string | null>(null)
     const [addWidget, setWidgetTaskId, updateWidgetFail] = useWidgetStore()
     const [openUsersLogsModal, setOpenUsersLogsModal] = React.useState(false)
     const [openSendTemplate, setOpenSendTemplate] = React.useState(false)
@@ -296,7 +364,6 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
     const refresh = useRefresh()
     const unselectAll = useUnselectAll("user")
     const [deleteUser] = useMutation<DeleteUserMutation>(DELETE_USER)
-    const [getManualVerificationPdf] = useMutation<ManualVerificationMutation>(MANUAL_VERIFICATION)
     const [deleteUsers] = useMutation<DeleteUsersMutation>(DELETE_USERS)
     const [exportUsers] = useMutation<ExportUsersMutation>(EXPORT_USERS)
     const [generateVoterInformationLetter] = useMutation<GenerateVoterInformationLetterMutation>(
@@ -356,6 +423,32 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
             ? attributes
             : attributes.filter((attribute) => attribute.name !== VOTE_WEIGHT)
     }, [electionEventId, electionEventRecord?.presentation, userAttributes])
+
+    // Only an election event's Voters tab. The realm's user profile decides
+    // first: attributes annotated `voterListColumn: default` (sequentech/meta#15619).
+    // Without any, the deployment's opt-in setting (sequentech/meta#15530), else
+    // the table's own defaults.
+    const voterColumns = useMemo(
+        () =>
+            realmVoterColumns(visibleUserAttributes, Boolean(electionEventId)) ??
+            voterColumnProfile(globalSettings.VOTER_COLUMNS_PROFILE, Boolean(electionEventId)),
+        [visibleUserAttributes, electionEventId, globalSettings.VOTER_COLUMNS_PROFILE]
+    )
+    const votersPreferenceKey = getPreferenceKey(location.pathname, "voters")
+    // The grid's own key under a profile (see voterDefaultColumns). The
+    // operator's own selection is carried over in a layout effect, and the grid
+    // and its column chooser mount only after that, so they never read the
+    // profile's key before it holds the selection.
+    const votersGridKey = voterGridKey(votersPreferenceKey, voterColumns)
+    const [carriedTo, setCarriedTo] = useState<string | undefined>(undefined)
+    useLayoutEffect(() => {
+        carryVoterColumnSelection(preferenceStore, votersPreferenceKey, voterColumns)
+        setCarriedTo(votersGridKey)
+    }, [preferenceStore, votersPreferenceKey, voterColumns, votersGridKey])
+    // On the Voters tab, wait for the user profile: it decides the grid's key.
+    const votersGridReady =
+        (!electionEventId || visibleUserAttributes !== undefined) &&
+        (!voterColumns || carriedTo === votersGridKey)
 
     const Filters = useMemo(() => {
         let filters: ReactElement[] = []
@@ -630,35 +723,6 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
         }
     }
 
-    const confirmManualVerificationAction = async () => {
-        const {errors, data} = await getManualVerificationPdf({
-            variables: {
-                tenantId: tenantId,
-                electionEventId: electionEventId,
-                voterId: recordIds[0],
-            },
-        })
-
-        if (errors) {
-            console.log(`Error manually verifying user: ${errors}`)
-            notify(t("usersAndRolesScreen.voters.notifications.manualVerificationError"), {
-                type: "error",
-            })
-            setRecordIds([])
-            setOpenManualVerificationModal(false)
-            refresh()
-            return
-        }
-        console.log(`fetchData success: ${data}`)
-        setRecordIds([])
-        refresh()
-
-        let docId = data?.get_manual_verification_pdf?.document_id
-        if (docId) {
-            setDocumentId(docId)
-        }
-    }
-
     const confirmDeleteAction = async () => {
         const resource = electionEventId ? "voters" : "users"
         try {
@@ -716,7 +780,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
         [UserActionTypes.MANUAL_VERIFICATION]: {
             icon: <CreditScoreIcon />,
             action: manualVerificationAction,
-            showAction: () => canManuallyVerify,
+            showAction: () => Boolean(electionEventId) && canManuallyVerify,
             label: t(`usersAndRolesScreen.voters.manualVerification.label`),
             saveRecordAction: setUserRecord,
         },
@@ -1046,6 +1110,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
         tenant_id: tenantId,
         election_event_id: electionEventId,
         election_id: electionId,
+        ...(authorizedElectionAlias ? {authorized_to_election_alias: authorizedElectionAlias} : {}),
     }
 
     useEffect(() => {
@@ -1228,7 +1293,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
     const listFields = useMemo(() => {
         const basicInfoFields: UserProfileAttribute[] = []
         const attributesFields: UserProfileAttribute[] = []
-        const omitFields = ["id", "email_verified", "email", "messaging_channel"]
+        const attributeNames: string[] = []
 
         visibleUserAttributes?.forEach((attr) => {
             if (attr.name && userBasicInfo.includes(attr.name)) {
@@ -1239,12 +1304,21 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
             ) {
                 // These have dedicated columns instead of generic attribute fields.
             } else {
-                omitFields.push(`attributes['${attr.name}']`)
+                if (attr.name) {
+                    attributeNames.push(attr.name)
+                }
                 attributesFields.push(attr)
             }
         })
+        // A deployment's Voters profile, if any; a saved column selection
+        // still wins (see voterDefaultColumns).
+        const omitFields = omittedColumns(
+            ["id", "email_verified", "email", "messaging_channel"],
+            attributeNames,
+            voterColumns
+        )
         return {basicInfoFields, attributesFields, omitFields}
-    }, [electionEventId, visibleUserAttributes])
+    }, [electionEventId, visibleUserAttributes, voterColumns])
 
     const renderFields = (fields: UserProfileAttribute[]) => {
         const allFields = fields.map((attr) => {
@@ -1275,6 +1349,10 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
                 return (
                     <FunctionField
                         key={attr.name}
+                        // A source only under a Voters profile, so it can be
+                        // hidden by default there; elsewhere it renders as before.
+                        source={multivaluedSource(attr.name, voterColumns)}
+                        sortable={false}
                         label={getTranslationLabel(attr.name, attr.display_name, t)}
                         render={(record: IUser, source: string | undefined) => {
                             let value: any =
@@ -1399,11 +1477,11 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
 
         return (
             <>
-                {visibleUserAttributes && (
+                {visibleUserAttributes && votersGridReady && (
                     <ThemeProvider theme={selectionTheme}>
                         <DataGridContainerStyle
                             header={ThreeStateDatagridHeader}
-                            preferenceKey={getPreferenceKey(location.pathname, "voters")}
+                            preferenceKey={votersGridKey}
                             omit={listFields.omitFields}
                             isOpenSideBar={isOpenSidebar}
                             bulkActionButtons={<BulkActions />}
@@ -1424,7 +1502,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
                                     label={String(t("usersAndRolesScreen.users.fields.area"))}
                                     render={(record: IUser) =>
                                         record?.area?.name ? (
-                                            <Chip label={record?.area?.name ?? ""} />
+                                            <Chip label={areaWithPost(record)} />
                                         ) : (
                                             "-"
                                         )
@@ -1598,8 +1676,8 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
                     empty={hasCustomFilter ? false : <Empty />}
                     actions={
                         <SelectionAwareListActions
-                            withColumns={showVotersColumns}
-                            preferenceKey={getPreferenceKey(location.pathname, "voters")}
+                            withColumns={showVotersColumns && votersGridReady}
+                            preferenceKey={votersGridKey}
                             withFilter={showVotersFilters}
                             withImport={
                                 userType
@@ -1646,8 +1724,10 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
                     }}
                     aside={aside}
                     filters={Filters}
+                    filterDefaultValues={authorizedElectionAlias ? {enabled: true} : undefined}
                     disableSyncWithLocation
                 >
+                    <LinkedVoterFilter username={linkedVoter} onHandled={onLinkedVoterHandled} />
                     <CustomListBody />
                 </List>
             }
@@ -1699,53 +1779,24 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
                 {t(`usersAndRolesScreen.${electionEventId ? "voters" : "users"}.delete.body`)}
             </Dialog>
 
-            <Dialog
-                variant="warning"
-                open={openManualVerificationModal}
-                okEnabled={() => {
-                    return checkUserEmailAndPhoneNumber() && !documentId
-                }}
-                ok={String(t("usersAndRolesScreen.voters.manualVerification.verify"))}
-                cancel={String(t("common.label.cancel"))}
-                title={String(t("common.label.warning"))}
-                errorMessage={
-                    checkUserEmailAndPhoneNumber()
-                        ? undefined
-                        : t(`usersAndRolesScreen.voters.manualVerification.noEmailOrPhone`)
-                }
-                handleClose={(result: boolean) => {
-                    if (result) {
-                        confirmManualVerificationAction()
-                        return
-                    }
-                    setOpenManualVerificationModal(false)
-                }}
-            >
-                {t(`usersAndRolesScreen.voters.manualVerification.body`)}
-                <FormStyles.ReservedProgressSpace>
-                    {documentId ? <FormStyles.ShowProgress /> : null}
-                    {documentId ? (
-                        <DownloadDocument
-                            documentId={documentId}
-                            electionEventId={electionEventId ?? ""}
-                            fileName={`manual-verify-${electionEventId}-${documentId}.pdf`}
-                            onDownload={() => {
-                                console.log("onDownload called")
-                                notify(
-                                    t(
-                                        "usersAndRolesScreen.voters.notifications.manualVerificationSuccess"
-                                    ),
-                                    {
-                                        type: "success",
-                                    }
-                                )
-                                setOpenManualVerificationModal(false)
-                                setDocumentId(null)
-                            }}
-                        />
-                    ) : null}
-                </FormStyles.ReservedProgressSpace>
-            </Dialog>
+            {openManualVerificationModal && tenantId && electionEventId && recordIds[0] && (
+                <ManualVerificationDialog
+                    key={JSON.stringify([
+                        authContext.userId,
+                        tenantId,
+                        electionEventId,
+                        recordIds[0],
+                    ])}
+                    tenantId={tenantId}
+                    electionEventId={electionEventId}
+                    voterId={String(recordIds[0])}
+                    reachable={checkUserEmailAndPhoneNumber()}
+                    onClose={() => {
+                        setOpenManualVerificationModal(false)
+                        setRecordIds([])
+                    }}
+                />
+            )}
 
             {electionEventId && showVoterListSync ? (
                 <ReconciliationWizard

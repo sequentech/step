@@ -31,6 +31,7 @@ Keycloak form action checks the window of the Post the voter picked.
 {
   "Dubai PCG": {
     "election_id": "…",
+    "election_ids": ["…", "…"],
     "opens_at": "2028-02-08T20:00:00Z",
     "closes_at": "2028-05-08T10:00:00Z",
     "time_zone": "Asia/Dubai",
@@ -41,13 +42,14 @@ Keycloak form action checks the window of the Post the voter picked.
 ```
 
 - **Keys** are the options of the `embassy` user-profile attribute.
-- **Mapping an option to a Post.** An area whose name or description equals the option decides. Otherwise, the areas whose description contains the option decide (the enrollment application uses the same rule). Either way, the matching areas must vote in exactly one election.
-- **Problems.** An option that is ambiguous, or that has no Post, is written as a `problem` entry. Such an entry is refused, logged at ERROR, posted to the electoral log as a Keycloak event of type `enrollment-windows-problem`, and returned in `RefreshReport.problems`.
+- **Mapping an option to a Post.** An area whose name or description equals the option decides. Otherwise, the areas whose description contains the option decide (the enrollment application uses the same rule). Either way, every election those areas vote in belongs to the option's Post: a Post may hold several elections, such as an official election and its TEST election on the same areas. Their permission labels must name one Post: the same label, or `<LABEL>` and `<LABEL>-TEST` (`services/post_scope.rs`). Unlabelled elections don't split a Post. Labels of two Posts make the option `ambiguous-post`.
+- **Problems.** An option whose elections belong to more than one Post, an option with no Post, or a Post with an unreadable opening for any of its elections, is written as a `problem` entry. Such an entry is refused, logged at ERROR, posted to the electoral log as a Keycloak event of type `enrollment-windows-problem`, and returned in `RefreshReport.problems`.
 - **Times.**
-  - `opens_at`: the Post's own START_ENROLLMENT_PERIOD, else the event-wide one.
+  - `opens_at`: the earliest opening of the Post's elections, each its own START_ENROLLMENT_PERIOD, else the event-wide one. It is `null` when any of them has no opening.
+  - `election_id`: the earliest-opening election. `election_ids`: every election of the Post.
   - `closes_at`: the event-wide END_ENROLLMENT_PERIOD.
   - `null`: no limit on that side.
-  - The opening shows in `time_zone`, the Post's zone. The close shows in `close_time_zone`, the event's primary zone.
+  - The opening shows in `time_zone`, the earliest-opening election's zone. The close shows in `close_time_zone`, the event's primary zone.
 - **No schedule.** Without any enrollment scheduled event, the attribute is removed. A Post without an entry has no schedule and is let through.
 - **Nothing passes unchecked.** A problem entry, an entry the form action can't read, or an attribute that isn't a JSON object refuses the registration with `enrollment.postNotConfigured`.
 

@@ -14,6 +14,23 @@ fn utc(text: &str) -> DateTime<Utc> {
         .with_timezone(&Utc)
 }
 
+#[test]
+fn a_lockdown_must_end_after_it_starts() {
+    let start = EventProcessors::START_LOCKDOWN_PERIOD;
+    let end = EventProcessors::END_LOCKDOWN_PERIOD;
+    let noon = utc("2030-01-01T12:00:00Z");
+    let one = utc("2030-01-01T13:00:00Z");
+    let refused = Some("The lockdown must end after it starts.");
+    assert_eq!(lockdown_order_refusal(&end, one, &[noon]), None);
+    assert_eq!(lockdown_order_refusal(&start, noon, &[one]), None);
+    assert_eq!(lockdown_order_refusal(&start, noon, &[]), None);
+    assert_eq!(lockdown_order_refusal(&end, noon, &[noon]), refused);
+    assert_eq!(lockdown_order_refusal(&end, noon, &[one]), refused);
+    assert_eq!(lockdown_order_refusal(&start, one, &[noon]), refused);
+    let voting = EventProcessors::START_VOTING_PERIOD;
+    assert_eq!(lockdown_order_refusal(&voting, one, &[noon]), None);
+}
+
 fn local(local: &str, zone: Option<&str>) -> ScheduleInput {
     ScheduleInput {
         local_date_time: Some(local.into()),
@@ -447,26 +464,6 @@ fn archived_rows_and_other_posts_raise_no_warnings() {
 }
 
 #[test]
-fn lifecycle_windows_are_election_scoped() {
-    for processor in [
-        EventProcessors::START_READINESS_TEST,
-        EventProcessors::END_READINESS_TEST,
-        EventProcessors::START_FINAL_TESTING,
-        EventProcessors::END_FINAL_TESTING,
-        EventProcessors::START_TEST_VOTING,
-        EventProcessors::END_TEST_VOTING,
-    ] {
-        assert!(is_election_scoped_only(&processor));
-    }
-    assert!(!is_election_scoped_only(
-        &EventProcessors::END_VOTING_PERIOD
-    ));
-    assert!(!is_election_scoped_only(
-        &EventProcessors::START_ENROLLMENT_PERIOD
-    ));
-}
-
-#[test]
 fn the_dates_in_ballot_styles_use_the_event_wide_close_and_the_posts_own_opening() {
     let manila = parse_zone("Asia/Manila").unwrap();
     let dubai = parse_zone("Asia/Dubai").unwrap();
@@ -543,4 +540,26 @@ fn display_deadline_override_uses_authority_and_known_null() {
             .scheduled_at,
         None
     );
+}
+
+#[test]
+fn lockdown_keeps_only_the_voting_window_editable() {
+    use EventProcessors::*;
+    for processor in [
+        START_VOTING_PERIOD,
+        END_VOTING_PERIOD,
+        ALLOW_VOTING_PERIOD_END,
+    ] {
+        assert!(is_voting_window_processor(&processor), "{processor}");
+    }
+    for processor in [
+        START_LOCKDOWN_PERIOD,
+        ALLOW_TALLY,
+        START_ENROLLMENT_PERIOD,
+        END_ENROLLMENT_PERIOD,
+        START_FINAL_TESTING,
+        SEND_TEMPLATE,
+    ] {
+        assert!(!is_voting_window_processor(&processor), "{processor}");
+    }
 }

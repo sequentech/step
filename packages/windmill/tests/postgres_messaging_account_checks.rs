@@ -48,6 +48,7 @@ fn sns(sender_id: &str) -> AccountSettings {
         channel: MessageChannel::SMS,
         name: sender_id.to_string(),
         sender: AccountSender::AWS_SNS {
+            provider_endpoint: Default::default(),
             sender_id: Some(sender_id.to_string()),
             origination_number: None,
             region: Some("us-east-1".to_string()),
@@ -171,6 +172,7 @@ async fn the_daily_pass_checks_due_accounts_and_backs_off_from_failing_ones() {
         meta_graph: Some(server.base_url.clone()),
         infobip: Some(server.base_url.clone()),
         aws: Some(server.base_url.clone()),
+        ..Default::default()
     })
     .unwrap();
     let started = Utc::now();
@@ -208,7 +210,7 @@ async fn the_daily_pass_checks_due_accounts_and_backs_off_from_failing_ones() {
         async move {
             let mut client = pool.get().await.unwrap();
             let tx = client.transaction().await.unwrap();
-            let mut due: Vec<Uuid> = due_accounts(&tx, now)
+            let mut due: Vec<Uuid> = due_accounts(&tx, now, &Endpoints::default())
                 .await
                 .unwrap()
                 .into_iter()

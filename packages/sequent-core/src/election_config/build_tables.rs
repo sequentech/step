@@ -17,6 +17,7 @@ use super::{value_as_text, Builder};
 use crate::election_config::emit::{
     JsonField, MULTI_VALUE_SEPARATOR, REPORT_COLUMNS, SCHEDULED_EVENT_COLUMNS,
 };
+use crate::election_config::paths::{cell_text, coerce_scalar};
 use crate::election_config::problem::Code;
 use crate::election_config::report::{ReportFormat, ReportType};
 use crate::election_config::sheet::{
@@ -27,8 +28,10 @@ use crate::types::scheduled_event::{
     generate_manage_date_task_name, EventProcessors,
 };
 use serde_json::{json, Value};
+use std::collections::{btree_map::Entry, BTreeMap};
 use std::str::FromStr;
 use strum::IntoEnumIterator;
+use strum_macros::EnumString;
 
 /// Voter columns the builder derives or reorders.
 ///
@@ -45,6 +48,25 @@ pub const VOTER_LEADING_COLUMNS: &[&str] = &[
     "area_name",
     "authorized-election-ids",
 ];
+
+/// The optional identity column an ERT census keeps, blank, once any of its
+/// voters carries an enrollment identity (meta#15635).
+const ERT_OPTIONAL_IDENTITY_COLUMN: &str = "middleName";
+/// Columns that only an ERT voter with an enrollment identity fills.
+const ERT_IDENTITY_SIGNALS: &[&str] =
+    &["first_name", "last_name", "dateOfBirth", "embassy"];
+
+/// Whether `key` is the ERT census sheet and one of its `rows` carries an
+/// enrollment identity.
+fn carries_ert_identity(key: &str, rows: &[Row]) -> bool {
+    key == crate::election_config::sheet::SHEET_ERT_VOTERS
+        && rows.iter().any(|row| {
+            ERT_IDENTITY_SIGNALS.iter().any(|column| {
+                let text = row.get(column).map(value_as_text);
+                !text.unwrap_or_default().trim().is_empty()
+            })
+        })
+}
 
 /// A CSV to be written: header plus already-stringified rows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -134,7 +156,21 @@ impl Builder<'_> {
     /// The voters CSV, from the workbook's Voters sheet. Direct imports and
     /// plans both use this boundary for account defaults and election references.
     pub(super) fn build_voters(&mut self) -> PlainTable {
-        let Some(sheet) = self.workbook.sheet(SHEET_VOTERS).cloned() else {
+        self.build_census(SHEET_VOTERS, "Voters")
+    }
+
+    /// The ERT event's census, from the `ErtVoters` sheet, in exactly the
+    /// official census's shape. `None` without synthetic voters.
+    pub(super) fn build_ert_voters(&mut self) -> Option<PlainTable> {
+        let table = self.build_census(
+            crate::election_config::sheet::SHEET_ERT_VOTERS,
+            "ErtVoters",
+        );
+        (!table.rows.is_empty()).then_some(table)
+    }
+
+    fn build_census(&mut self, key: &str, label: &str) -> PlainTable {
+        let Some(sheet) = self.workbook.sheet(key).cloned() else {
             return PlainTable::default();
         };
 
@@ -156,10 +192,12 @@ impl Builder<'_> {
             .map(|column| (*column).to_string())
             .collect();
         columns.extend(passthrough.iter().cloned());
-        self.check_csv_headers(&columns, "Voters");
+        self.check_csv_headers(&columns, label);
 
         let mut rows: Vec<Vec<String>> = Vec::new();
-        let mut seen: Vec<(String, usize)> = Vec::new();
+        // An index, not a list: every voter is checked against all the earlier
+        // ones, so a list makes the census build quadratic in its size.
+        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
 
         for row in &sheet.rows {
             let Some(username) = self.require_unique(
@@ -229,7 +267,17 @@ impl Builder<'_> {
             );
         }
 
-        let table = self.drop_empty_voter_columns(PlainTable { columns, rows });
+        // An ERT census whose voters carry an enrollment identity keeps the
+        // optional middle-name column even when every one leaves it blank:
+        // the lookup reads that column. Without any identity it goes as
+        // before, and the official census is never concerned.
+        let keep_blank: &[&str] = if carries_ert_identity(key, &sheet.rows) {
+            &[ERT_OPTIONAL_IDENTITY_COLUMN]
+        } else {
+            &[]
+        };
+        let table = PlainTable { columns, rows };
+        let table = self.drop_empty_voter_columns(table, keep_blank);
         self.check_voter_reachability(&table);
         table
     }
@@ -321,11 +369,17 @@ impl Builder<'_> {
     /// An all-blank column carries nothing, and one of them is actively harmful:
     /// `get_copy_from_query` treats the mere presence of a `password` header as
     /// "hash a password for each of these voters", so a blank password column
-    /// would give every voter an empty credential.
-    fn drop_empty_voter_columns(&mut self, table: PlainTable) -> PlainTable {
+    /// would give every voter an empty credential. `keep_blank` names
+    /// passthrough columns kept even so.
+    fn drop_empty_voter_columns(
+        &mut self,
+        table: PlainTable,
+        keep_blank: &[&str],
+    ) -> PlainTable {
         let keep: Vec<usize> = (0..table.columns.len())
             .filter(|index| {
                 VOTER_LEADING_COLUMNS.contains(&table.columns[*index].as_str())
+                    || keep_blank.contains(&table.columns[*index].as_str())
                     || table.rows.iter().any(|row| {
                         row.get(*index).is_some_and(|value| !value.is_empty())
                     })
@@ -622,6 +676,13 @@ impl Builder<'_> {
             ]
             .into_iter()
             .filter(|processor| !covered.contains(processor))
+            // A period that is allowed to end is not left open by mistake
+            // (Meta #15588): ALLOW_VOTING_PERIOD_END stands for the close.
+            .filter(|processor| {
+                *processor != EventProcessors::END_VOTING_PERIOD
+                    || !covered
+                        .contains(&EventProcessors::ALLOW_VOTING_PERIOD_END)
+            })
             .collect();
 
             if missing.is_empty() {
@@ -873,13 +934,15 @@ impl Builder<'_> {
         let columns: Vec<String> = sheet
             .headers
             .iter()
-            .filter(|header| !header.is_empty())
+            .filter(|header| {
+                !header.is_empty()
+                    && !crate::election_config::demo_credentials::credential_column(header)
+            })
             .cloned()
             .collect();
         self.check_csv_headers(&columns, "Admin Users");
 
         let mut rows: Vec<Vec<String>> = Vec::new();
-        let mut warned_password = false;
 
         for row in &sheet.rows {
             if row.get("username").is_none() {
@@ -890,15 +953,6 @@ impl Builder<'_> {
                 );
                 continue;
             }
-            if row.get("password").is_some() && !warned_password {
-                warned_password = true;
-                self.warn(
-                    "admin_users",
-                    "Admin Users carries clear-text passwords; the emitted \
-                     admin_users CSV is a secret, not a deliverable",
-                );
-            }
-
             rows.push(
                 columns
                     .iter()
@@ -919,8 +973,9 @@ impl Builder<'_> {
     ///
     /// `export_tenant_config.rs` writes `role,permissions` with permissions
     /// joined by `|`; the source holds the transpose, one row per permission and
-    /// one column per role, marked with any non-empty cell. A matrix is what a
-    /// human can check at a glance, which is why the conversion lives here.
+    /// one column per role, marked with any non-empty cell that is not
+    /// [`Unticked`]. A matrix is what a human can check at a glance, which is
+    /// why the conversion lives here.
     pub(super) fn build_role_permissions(&mut self) -> Option<PlainTable> {
         let sheet = self.workbook.sheet(SHEET_PERMISSIONS).cloned()?;
         if sheet.rows.is_empty() {
@@ -958,7 +1013,7 @@ impl Builder<'_> {
                 continue;
             };
             for (role, permissions) in granted.iter_mut() {
-                if row.get(role).is_some() {
+                if row.get(role).is_some_and(grants) {
                     permissions.push(permission.clone());
                 }
             }
@@ -1027,7 +1082,7 @@ impl Builder<'_> {
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| alias.clone()),
                 alias,
-                document: unescape_document(&document),
+                document: document_text(&document),
                 communication_method: row
                     .get("communication_method")
                     .map(value_as_text),
@@ -1038,6 +1093,46 @@ impl Builder<'_> {
         templates
     }
 
+    /// The MessageTemplates tab's templates, one platform template per
+    /// template and language, after the Templates sheet's. An alias the
+    /// Templates sheet already has is refused: two templates under one alias
+    /// is what applying a package refuses too.
+    pub(super) fn add_message_templates(
+        &mut self,
+        templates: &mut Vec<CommunicationTemplate>,
+    ) {
+        let (planned, problems) =
+            crate::election_config::message_templates::read(self.workbook);
+        for problem in problems {
+            self.report.push(problem);
+        }
+        for template in
+            crate::election_config::message_templates::communication_templates(
+                &planned,
+            )
+        {
+            if templates.iter().any(|each| each.alias == template.alias) {
+                let origin = crate::election_config::sheet::Origin {
+                    sheet:
+                        crate::election_config::message_templates::SHEET_TITLE
+                            .to_string(),
+                    row: 0,
+                    column: Some("alias".to_string()),
+                };
+                self.problem(
+                    origin,
+                    Code::DuplicateId,
+                    format!(
+                        "the Templates sheet already has a template '{}'",
+                        template.alias
+                    ),
+                );
+                continue;
+            }
+            templates.push(template);
+        }
+    }
+
     // -- shared -----------------------------------------------------------
 
     /// A required, unique value from one column.
@@ -1046,7 +1141,7 @@ impl Builder<'_> {
         row: &Row,
         column: &str,
         missing: &str,
-        seen: &mut Vec<(String, usize)>,
+        seen: &mut BTreeMap<String, usize>,
     ) -> Option<String> {
         let value = match row.get(column).map(value_as_text) {
             Some(value) if !value.is_empty() => value,
@@ -1060,14 +1155,24 @@ impl Builder<'_> {
             }
         };
 
-        if let Some((_, earlier)) = seen.iter().find(|(id, _)| id == &value) {
-            let message =
-                format!("{column} '{value}' is already used by row {earlier}");
-            self.problem(row.origin(Some(column)), Code::DuplicateId, message);
-            return None;
+        match seen.entry(value.clone()) {
+            Entry::Occupied(earlier) => {
+                let message = format!(
+                    "{column} '{value}' is already used by row {}",
+                    earlier.get()
+                );
+                self.problem(
+                    row.origin(Some(column)),
+                    Code::DuplicateId,
+                    message,
+                );
+                None
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(row.number);
+                Some(value)
+            }
         }
-        seen.push((value.clone(), row.number));
-        Some(value)
     }
 
     /// Both CSV importers reject headers outside their `HEADER_RE`.
@@ -1128,6 +1233,34 @@ fn csv_bool(value: &Value) -> String {
     }
 }
 
+/// A Permissions matrix mark for a role left unticked, in any case.
+///
+/// `FALSE` is what the Architect's Roles screen writes; a spreadsheet holds it
+/// as a boolean or as text, and says the same with `no` or `0`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString)]
+#[strum(ascii_case_insensitive)]
+enum Unticked {
+    #[strum(serialize = "false")]
+    False,
+    #[strum(serialize = "no")]
+    No,
+    #[strum(serialize = "0")]
+    Zero,
+}
+
+/// Whether a Permissions matrix cell gives its row's permission to its role.
+///
+/// Every mark does except an [`Unticked`] one. Text is read as the workbook
+/// reader reads it, so a cell the plan carries as text and the value it
+/// becomes in an `.xlsx` agree.
+fn grants(cell: &Value) -> bool {
+    let mark = match cell {
+        Value::String(text) => cell_text(&coerce_scalar(text), false),
+        other => cell_text(other, false),
+    };
+    mark.parse::<Unticked>().is_err()
+}
+
 /// One cell of a plain CSV. Absent becomes empty, never the word "null".
 fn csv_scalar(value: Option<&Value>) -> String {
     match value {
@@ -1157,6 +1290,21 @@ fn join_multi(value: Option<&Value>) -> String {
             .join(MULTI_VALUE_SEPARATOR),
         other => csv_scalar(other),
     }
+}
+
+/// The document as the package stores it.
+///
+/// A stored template — a JSON object such as the Election Architect's report
+/// design `{document, pdf_options}` — is already JSON, and its `\n` and `\"`
+/// are JSON's own escapes: un-escaping them would make it invalid and turn the
+/// whole object into one Handlebars document (Meta #15597). Anything else is
+/// a document pasted into a cell, un-escaped as before.
+fn document_text(document: &str) -> String {
+    if serde_json::from_str::<serde_json::Map<String, Value>>(document).is_ok()
+    {
+        return document.to_string();
+    }
+    unescape_document(document)
 }
 
 /// Un-escape a document pasted into a spreadsheet cell.
@@ -1262,6 +1410,16 @@ mod tests {
     fn an_escaped_backslash_before_an_n_is_not_a_newline() {
         // The bug a two-pass replace would have: "\\n" is a backslash and an n.
         assert_eq!(unescape_document(r"a\\nb"), r"a\nb");
+    }
+
+    #[test]
+    fn a_stored_template_keeps_its_json_escapes() {
+        let stored = r#"{"document":"<h1>{{t \"Title\"}}</h1>\n<p></p>","pdf_options":{"format":"A4"}}"#;
+        assert_eq!(document_text(stored), stored);
+        assert_eq!(
+            document_text(r#"Dear {{name}},\nhi"#),
+            "Dear {{name}},\nhi"
+        );
     }
 
     #[test]

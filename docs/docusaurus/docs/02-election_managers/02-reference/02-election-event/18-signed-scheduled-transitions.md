@@ -57,6 +57,17 @@ deleted, refused or no-op opening cannot remove the earlier close. Editing the
 row does not extend voting. A replacement row's refusal and enforcement of the retained signed close
 are separate decisions; review both the live row and the published schedule.
 
+The Publish tab and the Scheduled Events list show a pending signed close as
+**Automatic close at** the Post. One sentence gives the signed time, the
+configuration and its signers. Below it are the channels the close still
+closes there: those the Post enables, within the close's channels, that aren't
+closed yet. A signed row that names no channels covers online and kiosk, as
+the scheduler reads it. The notice shows only while one of those channels is
+open or has yet to open, so it's hidden on a closed or sealed Post and on a
+Post that enables none of the close's channels. Changing the schedule doesn't
+move the close. Once the scheduler has processed it, the Publish tab shows a
+**Signed close ran** record instead.
+
 Normal signed coverage rejects replay, changed channels and a transition that is
 more than 15 minutes late. The authoritative signed close enforcement exists to
 prevent a missed scheduler tick or a live-row edit from extending an already
@@ -76,6 +87,10 @@ past its effective close.
 | Tightening/loosening notice | Says whether scheduled changes apply now or after the next approved publication. Manual actions follow current rules. |
 | Configuration approval panel | Lists what the approval authorizes and changes from the previous approved configuration. Check the schedule, channels and policy changes before signing. |
 | Scheduled transition result card | Records the actual opening/closing and its authorization, or that it closed without signatures. |
+| **Automatic close at** the Post | A signed close that still applies there, with its time, configuration, signers and the channels it still closes. Changing the schedule doesn't move it; a newer approved configuration does. It disappears once those channels are closed. |
+| **This time has passed, but the close hasn't been recorded yet** | The signed time has passed and a covered channel is still open. Check the voting status and the audit log. |
+| **Signed close ran on** … | The scheduler processed the signed close. The voting status and the audit log show what it changed. |
+| **Couldn't load the signed closing times** | Check the published schedule and the audit log. |
 | `ScheduledOutcomeChanged` | Records before/after predictions when a write changes the outcome, with its explanation and actor. It is not evidence that the transition executed. |
 | `SigningActionExecuted` | Records the scheduled transition's actual authorization or unsigned/refused result. Normal voting-period log entries record the status change. |
 | Cancelled Close voting request | A schedule closed the Post before the waiting request completed. Partial signatures remain in history and do not count as a signed close. |

@@ -19,6 +19,9 @@ use uuid::Uuid;
 
 /// Inserts the `tasks_execution` row of a signed action's task, in the
 /// caller's transaction, so it goes away with a rolled-back execution.
+/// `election_id` is the request's Post: Hasura then shows the task (and the
+/// signed results it may offer) only to admins whose permission labels reach
+/// that Post (meta#15628). `None` is a task of no Post, shown to every admin.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn insert_signed_action_task(
     hasura_transaction: &Transaction<'_>,
@@ -26,30 +29,55 @@ pub async fn insert_signed_action_task(
     election_event_id: Uuid,
     executed_by_user: &str,
     annotations: &Value,
+    name: Option<&str>,
+    election_id: Option<Uuid>,
 ) -> Result<Uuid> {
     let task_type = ETasksExecution::RUN_SIGNED_ACTION;
     let logs = serde_json::to_value(general_start_log())?;
+    let name = name.unwrap_or_else(|| task_type.to_name());
     Ok(hasura_transaction
         .query_one(
             "INSERT INTO sequent_backend.tasks_execution
                  (tenant_id, election_event_id, name, type, execution_status, annotations, logs,
-                  executed_by_user)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                  executed_by_user, election_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
              RETURNING id",
             &[
                 &tenant_id,
                 &election_event_id,
-                &task_type.to_name(),
+                &name,
                 &task_type.to_string(),
                 &TasksExecutionStatus::IN_PROGRESS.to_string(),
                 annotations,
                 &logs,
                 &executed_by_user,
+                &election_id,
             ],
         )
         .await
         .context("Error recording the signed action's task")?
         .try_get(0)?)
+}
+
+/// Merges `annotations` into a signed action's task row: a released
+/// report's `document_id`, which the task offers to download.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn annotate_signed_action_task(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    task_execution_id: Uuid,
+    annotations: &Value,
+) -> Result<()> {
+    hasura_transaction
+        .execute(
+            "UPDATE sequent_backend.tasks_execution
+             SET annotations = COALESCE(annotations, '{}'::jsonb) || $3::jsonb
+             WHERE tenant_id = $1 AND id = $2",
+            &[&tenant_id, &task_execution_id, annotations],
+        )
+        .await
+        .context("Error annotating the signed action's task")?;
+    Ok(())
 }
 
 /// Marks a signed action's task row.
@@ -284,19 +312,26 @@ pub async fn count_published_configuration_versions(
         .try_get(0)?)
 }
 
-/// The elections whose contests an area takes part in, with whether each
-/// carries `label`, by id.
+/// An election an area takes part in, with its permission label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AreaElection {
+    pub id: Uuid,
+    pub permission_label: Option<String>,
+}
+
+/// The elections whose contests an area takes part in, by id. They may be
+/// one Post (an official and a TEST election) or several
+/// (`services::post_scope`).
 #[instrument(skip(hasura_transaction), err)]
 pub async fn posts_of_area(
     hasura_transaction: &Transaction<'_>,
     tenant_id: Uuid,
     election_event_id: Uuid,
     area_id: Uuid,
-    label: Option<&str>,
-) -> Result<Vec<(Uuid, bool)>> {
+) -> Result<Vec<AreaElection>> {
     hasura_transaction
         .query(
-            "SELECT DISTINCT el.id, (el.permission_label IS NOT DISTINCT FROM $4) AS labelled
+            "SELECT DISTINCT el.id, el.permission_label
              FROM sequent_backend.area_contest ac
                  JOIN sequent_backend.contest con
                      ON con.id = ac.contest_id AND con.tenant_id = ac.tenant_id
@@ -306,12 +341,17 @@ pub async fn posts_of_area(
                      AND el.election_event_id = con.election_event_id
              WHERE ac.tenant_id = $1 AND ac.election_event_id = $2 AND ac.area_id = $3
              ORDER BY el.id",
-            &[&tenant_id, &election_event_id, &area_id, &label],
+            &[&tenant_id, &election_event_id, &area_id],
         )
         .await
         .context("Error reading the area's Posts")?
         .into_iter()
-        .map(|row| Ok((row.try_get(0)?, row.try_get(1)?)))
+        .map(|row| {
+            Ok(AreaElection {
+                id: row.try_get(0)?,
+                permission_label: row.try_get(1)?,
+            })
+        })
         .collect()
 }
 

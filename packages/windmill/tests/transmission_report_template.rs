@@ -52,6 +52,8 @@ fn data(transmitted: bool) -> UserData {
             ballots_counted: Some(5),
             voters_turnout: Some(0.4),
             servers: vec![destination(transmitted)],
+            election_dates: None,
+            results_hash: None,
             inspectors: vec![
                 InspectorData {
                     role: "Chairperson".to_string(),

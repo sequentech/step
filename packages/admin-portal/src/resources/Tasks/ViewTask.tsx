@@ -56,6 +56,7 @@ export interface ViewTaskProps {
     goBack: () => void
     electionEventRecord?: Sequent_Backend_Election_Event
     isModal?: boolean
+    taskRole?: IPermissions
 }
 
 export const ViewTask: React.FC<ViewTaskProps> = ({
@@ -63,6 +64,7 @@ export const ViewTask: React.FC<ViewTaskProps> = ({
     goBack,
     electionEventRecord,
     isModal = false,
+    taskRole,
 }) => {
     const {t} = useTranslation()
     const notify = useNotify()
@@ -92,6 +94,7 @@ export const ViewTask: React.FC<ViewTaskProps> = ({
     const {data: taskData} = useQuery<GetTaskByIdQuery>(GET_TASK_BY_ID, {
         variables: {task_id: currTaskId},
         skip: !currTaskId,
+        context: taskRole ? {headers: {"x-hasura-role": taskRole}} : undefined,
         pollInterval: globalSettings.QUERY_FAST_POLL_INTERVAL_MS,
     })
 
@@ -244,7 +247,10 @@ export const ViewTask: React.FC<ViewTaskProps> = ({
     const downloadTrigger = exportDocumentId ? (
         <DownloadDocument
             documentId={exportDocumentId}
-            showReportPasswordDialog={task.type === ETasksExecution.GENERATE_REPORT}
+            showReportPasswordDialog={
+                task.type === ETasksExecution.GENERATE_REPORT ||
+                task.type === ETasksExecution.RUN_SIGNED_ACTION
+            }
             electionEventId={task.election_event_id ?? ""}
             fileName={null}
             onDownload={() => {

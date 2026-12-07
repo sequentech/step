@@ -229,6 +229,9 @@ pub struct DocumentRef {
 pub struct SettingsView {
     unknown_label: String,
     selectors: IndexMap<ScopeSelector, SelectorWords>,
+    /// Who delivers the attack detection feed, as the settings name them:
+    /// the interim rule's notice names them.
+    detections_owner: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -399,6 +402,9 @@ pub async fn get_dashboard(
         selectors: settings
             .map(|settings| settings.selectors.clone())
             .unwrap_or_default(),
+        detections_owner: settings.and_then(|settings| {
+            settings.detections().owner().map(str::to_string)
+        }),
     };
 
     let snapshot = services

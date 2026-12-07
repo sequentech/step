@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Local};
 use deadpool_postgres::Transaction;
 use ordered_float::NotNan;
@@ -58,6 +58,8 @@ impl TryFrom<Row> for ResultsContestCandidateWrapper {
     }
 }
 
+/// Inserts the results of each candidate of each contest into the results
+/// event `results_event_id`, returning the rows inserted.
 #[instrument(err, skip(hasura_transaction, contest_candidates))]
 pub async fn insert_results_contest_candidates(
     hasura_transaction: &Transaction<'_>,
@@ -157,7 +159,7 @@ pub async fn insert_results_contest_candidates(
     let rows: Vec<Row> = hasura_transaction
         .query(&statement, &[&json_data])
         .await
-        .map_err(|err| anyhow!("Error inserting rows: {}", err))?;
+        .context("Error inserting the results_contest_candidate rows")?;
 
     // Convert rows to ResultsElection instances
     let values: Vec<ResultsContestCandidate> = rows

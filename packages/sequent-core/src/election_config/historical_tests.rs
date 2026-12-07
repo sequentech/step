@@ -6,6 +6,17 @@ use crate::election_config::{
     TemplateSet,
 };
 
+fn apply_test_candidate_rows(
+    rows: &[Row],
+    candidates: &mut BTreeMap<String, Row>,
+) -> Result<(), Problem> {
+    apply_candidate_rows(
+        rows,
+        candidates,
+        &mut super::super::workbook_photo::Budget::default(),
+    )
+}
+
 fn fixture() -> (Vec<u8>, Vec<u8>) {
     let mut sql=String::from("CREATE TABLE `allbgy` (`ID_BARANGAY` text, `AREANAME` text); INSERT INTO `allbgy` VALUES ('B01','Area One');\nCREATE TABLE `allmun` (`ID_CITY` text, `AREANAME` text); INSERT INTO `allmun` VALUES ('001002','City One');\nCREATE TABLE `polling_centers` (`ID` text, `POLLING_PLACE` text); INSERT INTO `polling_centers` VALUES ('P01','Post One');\nCREATE TABLE `pop` (`CLUSTERPOLLCENTER` text, `POLLCENTER_CODE` text, `PROV_CODE` text, `MUN_CODE` text, `BRGY_CODE` text); INSERT INTO `pop` VALUES ('B01','P01','001','002','003');\nCREATE TABLE `trans_route` (`TRANS_SOURCE_ID` text, `TRANS_DEST_ID` text); INSERT INTO `trans_route` VALUES ('0010020003','DEST01');\nCREATE TABLE `seat` (`DISTRICTCODE` text, `CONTEST` text, `ELIGIBLEAMOUNT` int, `GEOCODE` text); INSERT INTO `seat` VALUES ('S01','Example Seat',1,'G01');\nCREATE TABLE `contest` (`POSTCODE` text, `POSTNAME` text, `SORT_ORDER` int); INSERT INTO `contest` VALUES ('C01','Example Seat',1);\nCREATE TABLE `candidate` (`CAND_CODE` text, `NAMEONBALLOT` text, `POST_CODE` text, `DISTRICTCODE` text, `NOMINATEDBY` text); INSERT INTO `candidate` VALUES ('0007','Example Candidate','C01','S01','PR01');\nCREATE TABLE `party_list` (`CODE_PARTY` text, `SHORT_NAME` text, `NAME_PARTY` text); INSERT INTO `party_list` VALUES ('PR01','EP','Example Party');\nCREATE TABLE `geographical` (`GEOCODE` text); INSERT INTO `geographical` VALUES ('G01');\nCREATE TABLE `voters` (`ID` text); INSERT INTO `voters` VALUES ('private-voter-id');\n");
     for name in [
@@ -482,15 +493,27 @@ fn a_duplicate_voter_id_is_rejected() {
 }
 #[test]
 fn an_incomplete_or_impossible_date_of_birth_is_surfaced() {
-    // Month/day 99 parse as numbers but are not a real date: a visible problem, not
-    // a silently blank canonical identity.
-    let (sql, xlsx) = overseas_voter_fixture(
-        "",
-        "('v-9000','Bad','Date','Mid','','1990','99','99','90','06','0001A','O')",
-    );
-    let refused = adapt(&sql, &xlsx, &preserving()).unwrap_err();
-    assert_eq!(refused.report.problems[0].code, Code::InvalidValue);
-    assert!(refused.report.problems[0].path.contains("voters"));
+    for (date, column, reason) in [
+        ("'invalid','02','29'", "DOBYEAR", "must be numeric"),
+        ("'1984',NULL,'09'", "DOBMONTH", "is missing"),
+        ("'1990','99','99'", "DOBMONTH", "between 1 and 12"),
+        ("'1981','02','29'", "DOBDAY", "not a real calendar date"),
+    ] {
+        let (sql, xlsx) = overseas_voter_fixture(
+            "",
+            &format!(
+                "('v-9000','Bad','Date','Mid','',{date},'90','06','0001A','O')"
+            ),
+        );
+        let refused = adapt(&sql, &xlsx, &preserving()).unwrap_err();
+        let issue = &refused.report.problems[0];
+        assert_eq!(issue.code, Code::InvalidValue);
+        assert_eq!(
+            issue.path,
+            format!("SQL table voters row 81 column {column}")
+        );
+        assert!(issue.message.contains(reason));
+    }
 }
 #[test]
 fn every_failing_voter_row_is_reported_not_only_the_first() {
@@ -518,7 +541,10 @@ fn every_failing_voter_row_is_reported_not_only_the_first() {
                 "SQL table voters row 81 column PRECINCT"
             ),
             (Code::DuplicateId, "SQL table voters row 82 column ID"),
-            (Code::InvalidValue, "SQL table voters row 83 column DOBYEAR"),
+            (
+                Code::InvalidValue,
+                "SQL table voters row 83 column DOBMONTH"
+            ),
         ]
     );
 }
@@ -586,6 +612,378 @@ fn refuses_a_dangling_precinct_reference_before_building() {
     assert_eq!(refused.report.problems[0].code, Code::DanglingReference);
     assert!(!refused.report.problems[0].message.contains("MISSING"));
 }
+
+fn null_cluster_source() -> (String, Vec<u8>) {
+    let (sql, xlsx) = fixture();
+    let sql = String::from_utf8(sql)
+        .unwrap()
+        .replace(
+            "`ID_BARANGAY` text, `AREANAME` text",
+            "`ID_BARANGAY` text, `AREANAME` text, `ID_CITY` text",
+        )
+        .replace("('B01','Area One')", "('001002003','Area One','001002')")
+        .replace(
+            "('B01','P01','001','002','003')",
+            "(NULL,'P01','001','002','003')",
+        );
+    (sql, xlsx)
+}
+
+#[test]
+fn null_precinct_cluster_uses_exact_geography_without_changing_routes() {
+    let (sql, full) = null_cluster_source();
+    let exact = sql.replace("(NULL,'P01'", "('001002003','P01'");
+    let options = HistoricalOptions {
+        schedule_offset_minutes: Some(480),
+        ..reviewed()
+    };
+    for workbook in [full, defaults_workbook()] {
+        let reference = adapt(exact.as_bytes(), &workbook, &options).unwrap();
+        let post = post_qualification(sql.as_bytes());
+        for source in [&sql, &post] {
+            let result = adapt(source.as_bytes(), &workbook, &options).unwrap();
+            for sheet in ["areas", "areacontests", "contests", "candidates"] {
+                assert_eq!(
+                    result.workbook.rows(sheet)[0].cells,
+                    reference.workbook.rows(sheet)[0].cells,
+                    "{sheet}"
+                );
+            }
+            let area = &result.workbook.rows("areas")[0];
+            assert_eq!(area.text("external_id"), Some("barangay:001002003"));
+            assert_eq!(
+                area.text("annotations.miru:area-station-id"),
+                Some("0010020003")
+            );
+            assert_eq!(
+                area.text("annotations.legacy_destination_id"),
+                Some("DEST01")
+            );
+            assert_eq!(
+                result.summary.precincts[0].workbook_area_rows,
+                reference.summary.precincts[0].workbook_area_rows
+            );
+        }
+    }
+}
+
+#[test]
+fn null_precinct_cluster_never_replaces_an_explicit_value() {
+    let (sql, xlsx) = null_cluster_source();
+    let sql = sql + "INSERT INTO `allbgy` VALUES ('B01','Area One',NULL);";
+    let explicit = sql.replace("(NULL,'P01'", "('B01','P01'");
+    let result = adapt(explicit.as_bytes(), &xlsx, &reviewed()).unwrap();
+    assert_eq!(
+        result.workbook.rows("areas")[0].text("external_id"),
+        Some("barangay:B01")
+    );
+    let bad_explicit = sql.replace("(NULL,'P01'", "('UNKNOWN','P01'");
+    refused_code(
+        bad_explicit.as_bytes(),
+        &xlsx,
+        &reviewed(),
+        Code::DanglingReference,
+    );
+}
+
+#[test]
+fn null_precinct_cluster_refuses_missing_ambiguous_or_conflicting_geography() {
+    let (sql, full) = null_cluster_source();
+    let cases = [
+        (
+            sql.replace("('001002003','Area One'", "('0010020003','Area One'"),
+            Code::DanglingReference,
+            "pop row 1 column CLUSTERPOLLCENTER",
+        ),
+        (
+            sql.clone() + "INSERT INTO `allbgy` VALUES ('001002003','Other Area','001002');",
+            Code::DuplicateId,
+            "allbgy row 2 column ID_BARANGAY",
+        ),
+        (
+            sql.replace("'Area One','001002'", "'Area One','001003'"),
+            Code::ConflictingColumns,
+            "pop row 1 column CLUSTERPOLLCENTER",
+        ),
+        (
+            sql.replace("`AREANAME` text, `ID_CITY` text", "`AREANAME` text")
+                .replace("'Area One','001002'", "'Area One'"),
+            Code::MissingField,
+            "allbgy row 1 column ID_CITY",
+        ),
+        (
+            sql.replace("'002','003')", "'002','')"),
+            Code::MissingField,
+            "pop row 1 column BRGY_CODE",
+        ),
+    ];
+    let options = HistoricalOptions {
+        schedule_offset_minutes: Some(480),
+        ..reviewed()
+    };
+    for workbook in [full, defaults_workbook()] {
+        for (source, code, path) in &cases {
+            let problem =
+                refused_code(source.as_bytes(), &workbook, &options, *code);
+            assert!(problem.path.ends_with(path), "{} != {path}", problem.path);
+        }
+    }
+}
+
+fn post_qualification_route_source() -> (String, Vec<u8>) {
+    let (sql, xlsx) = null_cluster_source();
+    let sql = post_qualification(sql.as_bytes())
+        .replace(
+            "`BRGY_CODE` text);",
+            "`BRGY_CODE` text, `CLUSTER` text, `GROUPNUMBER` text, `CLUSTEREDPRECINCT` text, `CODE` text);",
+        )
+        .replace(
+            "(NULL,'P01','001','002','003')",
+            "(NULL,'P01','001','002','003','17','0017','0017A','0010020030017A')",
+        )
+        .replace("`TRANS_DEST_ID` text);", "`TRANS_DEST_ID` text, `TYPE` text);")
+        .replace(
+            "('0010020003','DEST01')",
+            "('001002','CCS01','CCS'),('0010020017','00042','OVCS')",
+        );
+    (sql, xlsx)
+}
+
+#[test]
+fn post_qualification_cluster_route_keeps_the_exact_station_and_destination() {
+    let (sql, full) = post_qualification_route_source();
+    let without_suffix = sql.replace("0017A", "0017");
+    let options = HistoricalOptions {
+        schedule_offset_minutes: Some(480),
+        ..reviewed()
+    };
+    for workbook in [full, defaults_workbook()] {
+        for source in [&sql, &without_suffix] {
+            let result = adapt(source.as_bytes(), &workbook, &options).unwrap();
+            let area = &result.workbook.rows("areas")[0];
+            assert_eq!(area.text("external_id"), Some("barangay:001002003"));
+            assert_eq!(
+                area.text("annotations.miru:area-station-id"),
+                Some("0010020017")
+            );
+            assert_eq!(
+                area.text("annotations.legacy_destination_id"),
+                Some("00042")
+            );
+        }
+    }
+}
+
+#[test]
+fn post_qualification_cluster_route_does_not_override_the_legacy_exact_route() {
+    let (sql, xlsx) = post_qualification_route_source();
+    // Even with a different cluster route in the dump, retain the old exact
+    // station and do not require cluster corroboration for it.
+    let sql = sql.replace("'17','0017'", "'17','0018'")
+        + "INSERT INTO `trans_routes` VALUES ('0010020003','00099','OVCS');";
+    let result = adapt(sql.as_bytes(), &xlsx, &reviewed()).unwrap();
+    let area = &result.workbook.rows("areas")[0];
+    assert_eq!(
+        area.text("annotations.miru:area-station-id"),
+        Some("0010020003")
+    );
+    assert_eq!(
+        area.text("annotations.legacy_destination_id"),
+        Some("00099")
+    );
+}
+
+#[test]
+fn post_qualification_cluster_route_refuses_unproven_or_conflicting_routes() {
+    let (sql, xlsx) = post_qualification_route_source();
+    let cases = [
+        (
+            sql.replace(",('0010020017','00042','OVCS')", ""),
+            Code::DanglingReference,
+            "trans_routes row 1 column TRANS_SOURCE_ID",
+        ),
+        (
+            sql.replace("'00042','OVCS'", "'00042','CCS'"),
+            Code::InvalidValue,
+            "trans_routes row 2 column TYPE",
+        ),
+        (
+            sql.clone() + "INSERT INTO `trans_routes` VALUES ('0010020017','00043','OVCS');",
+            Code::DuplicateId,
+            "trans_routes row 3 column TRANS_SOURCE_ID",
+        ),
+        (
+            sql.replace("'17','0017'", "'17','0018'"),
+            Code::ConflictingColumns,
+            "pop row 1 column GROUPNUMBER",
+        ),
+        (
+            sql.replace("'17','0017'", "'17','+17'"),
+            Code::InvalidValue,
+            "pop row 1 column GROUPNUMBER",
+        ),
+        (
+            sql.replace("0017A", "0018A"),
+            Code::ConflictingColumns,
+            "pop row 1 column CLUSTEREDPRECINCT",
+        ),
+        (
+            sql.replace("0017A", "00170A"),
+            Code::ConflictingColumns,
+            "pop row 1 column CLUSTEREDPRECINCT",
+        ),
+        (
+            sql.replace("0017A", "0017!"),
+            Code::ConflictingColumns,
+            "pop row 1 column CLUSTEREDPRECINCT",
+        ),
+        (
+            sql.replace("'0010020030017A'", "'0010020040017A'"),
+            Code::ConflictingColumns,
+            "pop row 1 column CODE",
+        ),
+        (
+            sql.clone()
+                + "INSERT INTO `pop` VALUES (NULL,'P01','001','002','003','18','0018','0018A','0010020030018A');"
+                + "INSERT INTO `trans_routes` VALUES ('0010020018','00043','OVCS');",
+            Code::ConflictingColumns,
+            "sheet Areas",
+        ),
+    ];
+    for (source, code, path) in cases {
+        let problem = refused_code(source.as_bytes(), &xlsx, &reviewed(), code);
+        assert!(problem.path.ends_with(path), "{} != {path}", problem.path);
+    }
+}
+
+#[test]
+fn historical_affiliation_ignores_only_blank_codes() {
+    let (sql, xlsx) = fixture();
+    let sql = String::from_utf8(sql).unwrap();
+    let nomination = "'Example Candidate','C01','S01','PR01'";
+    let blank =
+        sql.replace(nomination, "'Example Candidate','C01','S01','  \t  '");
+    let export = built_export(blank.as_bytes(), &xlsx);
+    assert!(export["candidates"][0]["annotations"]
+        ["miru:candidate-affiliation-id"]
+        .is_null());
+
+    let export = built_export(sql.as_bytes(), &xlsx);
+    assert_eq!(
+        export["candidates"][0]["annotations"]["miru:candidate-affiliation-id"],
+        "PR01"
+    );
+
+    for code in ["UNKNOWN", " PR01 "] {
+        let unknown = sql.replace(
+            nomination,
+            &format!("'Example Candidate','C01','S01','{code}'"),
+        );
+        let problem = refused_code(
+            unknown.as_bytes(),
+            &xlsx,
+            &reviewed(),
+            Code::DanglingReference,
+        );
+        assert!(problem.path.ends_with("candidate row 1 column NOMINATEDBY"));
+    }
+}
+
+/// meta#15538: a party-list organization is the nominee itself, and the
+/// source leaves its NOMINATEDBY explicitly blank. Its candidate row carries
+/// the three MIRU affiliation keys present and empty, which MIRU's EML
+/// template renders without <Affiliation>; no party is made up. NULL, blank
+/// on another contest, resolved codes and unresolved codes are unchanged.
+#[test]
+fn a_party_list_organization_has_an_explicitly_empty_affiliation() {
+    let (sql, xlsx) = fixture();
+    let sql = String::from_utf8(sql).unwrap();
+    let party_list = sql.replace("'Example Seat'", "'PARTY LIST'");
+    let nomination = "'Example Candidate','C01','S01','PR01'";
+    let nominated = |source: &str, value: &str| {
+        let row = format!("'Example Candidate','C01','S01',{value}");
+        source.replace(nomination, &row)
+    };
+    let affiliation = |export: &Value, key: &str| {
+        let key = format!("miru:candidate-affiliation-{key}");
+        let annotations = &export["candidates"][0]["annotations"];
+        annotations[key.as_str()].clone()
+    };
+    let keys = ["id", "registered-name", "party"];
+
+    for blank in ["''", "'   '"] {
+        let source = nominated(&party_list, blank);
+        let export = built_export(source.as_bytes(), &xlsx);
+        for key in keys {
+            assert_eq!(affiliation(&export, key), json!(""), "{blank} {key}");
+        }
+    }
+    // NULL on the party-list contest, and blank on another contest: no
+    // affiliation keys, so a transmission package stays blocked for them.
+    for (source, value) in [(&party_list, "NULL"), (&sql, "''")] {
+        let source = nominated(source, value);
+        let export = built_export(source.as_bytes(), &xlsx);
+        for key in keys {
+            assert!(affiliation(&export, key).is_null(), "{value} {key}");
+        }
+    }
+    // A resolved code keeps its party, even on the party-list contest.
+    let export = built_export(party_list.as_bytes(), &xlsx);
+    assert_eq!(affiliation(&export, "id"), json!("PR01"));
+    assert_eq!(
+        affiliation(&export, "registered-name"),
+        json!("Example Party")
+    );
+    // A code without a party row is still refused.
+    let unknown = nominated(&party_list, "'UNKNOWN'");
+    let problem = refused_code(
+        unknown.as_bytes(),
+        &xlsx,
+        &reviewed(),
+        Code::DanglingReference,
+    );
+    assert!(problem.path.ends_with("candidate row 1 column NOMINATEDBY"));
+}
+
+#[test]
+fn historical_affiliation_uses_exact_registered_name_when_short_name_is_missing(
+) {
+    let (source, xlsx) = fixture();
+    let source = String::from_utf8(source).unwrap();
+    for (short, display) in [
+        ("NULL", "Example Party"),
+        ("'  '", "Example Party"),
+        ("' EP '", " EP "),
+    ] {
+        let sql = source.replace(
+            "('PR01','EP','Example Party')",
+            &format!("('PR01',{short},'Example Party')"),
+        );
+        let export = built_export(sql.as_bytes(), &xlsx);
+        let annotations = &export["candidates"][0]["annotations"];
+        assert_eq!(annotations["miru:candidate-affiliation-id"], "PR01");
+        assert_eq!(
+            annotations["miru:candidate-affiliation-registered-name"],
+            "Example Party"
+        );
+        assert_eq!(annotations["miru:candidate-affiliation-party"], display);
+    }
+
+    for registered in ["NULL", "'   '"] {
+        let bad = source.replace(
+            "('PR01','EP','Example Party')",
+            &format!("('PR01',NULL,{registered})"),
+        );
+        let problem = refused_code(
+            bad.as_bytes(),
+            &xlsx,
+            &reviewed(),
+            Code::MissingField,
+        );
+        assert!(problem.path.ends_with("party_list row 1 column NAME_PARTY"));
+    }
+}
+
 #[test]
 fn outside_seat_candidates_require_explicit_scope_review() {
     let sql = with_second_seat(fixture().0, "('S02','Second Seat',1,'G01')")
@@ -615,6 +1013,110 @@ fn first_seat_only(sql: &[u8], xlsx: &[u8]) -> HistoricalOptions {
         ..bound_options(sql, xlsx)
     }
 }
+
+fn vice_president_source() -> (String, Vec<u8>) {
+    let (sql, xlsx) = fixture();
+    let sql = String::from_utf8(sql)
+        .unwrap()
+        .replace(
+            "('S01','Example Seat',1,'G01')",
+            "('S01','VICE PRESIDENT',1,'G01')",
+        )
+        .replace("('C01','Example Seat',1)", "('C01','VICE-PRESIDENT',7)")
+        + "INSERT INTO `candidate` VALUES ('0008','Second Example','C01','S01',NULL);";
+    (sql, xlsx)
+}
+
+#[test]
+fn historical_vice_president_alias_preserves_candidate_placement_and_labels() {
+    let (sql, xlsx) = vice_president_source();
+    let export = built_export(sql.as_bytes(), &xlsx);
+    let exact =
+        sql.replace("('C01','VICE-PRESIDENT',7)", "('C01','VICE PRESIDENT',7)");
+    let exact_export = built_export(exact.as_bytes(), &xlsx);
+    let post = post_qualification(sql.as_bytes());
+    let post_export = built_export(post.as_bytes(), &xlsx);
+    for section in ["contests", "candidates", "area_contests"] {
+        assert_eq!(export[section], exact_export[section], "{section}");
+        assert_eq!(post_export[section], exact_export[section], "{section}");
+    }
+
+    let contest = &export["contests"][0];
+    assert_eq!(localized(contest, "en", "name"), "VICE PRESIDENT");
+    assert_eq!(
+        contest["annotations"]["miru:contest-name"],
+        "VICE PRESIDENT"
+    );
+    assert_eq!(contest["presentation"]["sort_order"], 7);
+    let candidates = export["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 2);
+    for (candidate, (id, name)) in candidates
+        .iter()
+        .zip([("0007", "Example Candidate"), ("0008", "Second Example")])
+    {
+        assert_eq!(candidate["contest_id"], contest["id"]);
+        assert_eq!(candidate["annotations"]["miru:candidate-id"], id);
+        assert_eq!(localized(candidate, "en", "name"), name);
+    }
+}
+
+#[test]
+fn historical_vice_president_alias_does_not_override_an_exact_contest() {
+    let (sql, xlsx) = vice_president_source();
+    let sql = sql + "INSERT INTO `contest` VALUES ('C02','VICE PRESIDENT',9);";
+    let problem = refused_code(
+        sql.as_bytes(),
+        &xlsx,
+        &reviewed(),
+        Code::ConflictingColumns,
+    );
+    assert_eq!(problem.details["contest"], "C01");
+    assert_eq!(problem.details["seatContest"], "C02");
+
+    let exact = sql.replace("'C01','S01'", "'C02','S01'");
+    let export = built_export(exact.as_bytes(), &xlsx);
+    assert_eq!(export["contests"][0]["presentation"]["sort_order"], 9);
+    assert_eq!(export["candidates"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn historical_vice_president_alias_does_not_accept_ambiguous_or_other_names() {
+    let (sql, xlsx) = vice_president_source();
+    let duplicate = sql.clone()
+        + "INSERT INTO `contest` VALUES ('C02','VICE-PRESIDENT',9);";
+    let problem = refused_code(
+        duplicate.as_bytes(),
+        &xlsx,
+        &reviewed(),
+        Code::DuplicateId,
+    );
+    assert!(problem.path.ends_with("contest row 2 column POSTNAME"));
+
+    for (seat, contest) in [
+        ("PRESIDENT ELECT", "PRESIDENT-ELECT"),
+        ("VICE-PRESIDENT", "VICE PRESIDENT"),
+        ("Vice President", "VICE-PRESIDENT"),
+    ] {
+        let sql = sql
+            .replace(
+                "('S01','VICE PRESIDENT',1,'G01')",
+                &format!("('S01','{seat}',1,'G01')"),
+            )
+            .replace(
+                "('C01','VICE-PRESIDENT',7)",
+                &format!("('C01','{contest}',7)"),
+            );
+        let problem = refused_code(
+            sql.as_bytes(),
+            &xlsx,
+            &reviewed(),
+            Code::DanglingReference,
+        );
+        assert!(problem.path.ends_with("seat row 1 column CONTEST"));
+        assert_eq!(problem.details["reference"], seat);
+    }
+}
+
 #[test]
 fn a_valid_unselected_contest_is_excluded_and_counted_under_configured_seats_only(
 ) {
@@ -1229,6 +1731,166 @@ fn source_charsets_and_nullable_affiliations_preserve_text_without_invention() {
             .text("presentation.i18n.en.name"),
         Some("Résumé")
     );
+}
+/// mysqldump converts every value to its connection charset (`SET NAMES`), so
+/// a latin1 column arrives as UTF-8 in a default dump. Reading it by the
+/// column's declared charset turned `PEÑA` into `PEÃ‘A` without any warning.
+#[test]
+fn mysqldump_text_is_read_in_the_connection_charset_not_the_column_charset() {
+    let (source, xlsx) = fixture();
+    let source = String::from_utf8(source).unwrap();
+    let name = |sql: &[u8]| {
+        adapt(sql, &xlsx, &reviewed())
+            .unwrap()
+            .workbook
+            .rows("candidates")[0]
+            .text("presentation.i18n.en.name")
+            .map(str::to_owned)
+    };
+    // Default mysqldump: UTF-8 bytes, latin1 column.
+    let utf8_dump = format!(
+        "/*!50503 SET NAMES utf8mb4 */;\n{}",
+        source
+            .replace(
+                "`NAMEONBALLOT` text",
+                "`NAMEONBALLOT` varchar(50) CHARACTER SET latin1"
+            )
+            .replace("Example Candidate", "PEÑA, JOSÉ")
+    );
+    assert_eq!(name(utf8_dump.as_bytes()).as_deref(), Some("PEÑA, JOSÉ"));
+    // --default-character-set=latin1: latin1 bytes, utf8mb4 column.
+    let latin1_dump = format!(
+        "/*!40101 SET NAMES latin1 */;\n{}",
+        source
+            .replace(
+                "`NAMEONBALLOT` text",
+                "`NAMEONBALLOT` varchar(50) CHARACTER SET utf8mb4"
+            )
+            .replace("Example Candidate", "__NAME__")
+    );
+    let at = latin1_dump.find("__NAME__").unwrap();
+    let mut latin1_dump = latin1_dump.into_bytes();
+    latin1_dump.splice(at..at + 8, b"PE\xd1A".iter().copied());
+    assert_eq!(name(&latin1_dump).as_deref(), Some("PEÑA"));
+    // Bytes that are not valid in the connection charset are still refused.
+    let mut invalid = format!("SET NAMES utf8mb4;\n{source}").into_bytes();
+    let at = invalid
+        .windows(b"Example Candidate".len())
+        .position(|w| w == b"Example Candidate")
+        .unwrap();
+    invalid.splice(at..at + 7, [0xff]);
+    refused_code(&invalid, &xlsx, &reviewed(), Code::InvalidValue);
+}
+/// mysqldump writes `?` for every character its connection charset cannot
+/// hold, so a `?` in a column wider than that charset may be a lost letter.
+fn narrowed_dump(
+    source: &[u8],
+    names: &str,
+    column: &str,
+    name: &str,
+) -> Vec<u8> {
+    format!(
+        "/*!40101 SET NAMES {names} */;\n{}",
+        String::from_utf8(source.to_vec())
+            .unwrap()
+            .replace(
+                "`NAMEONBALLOT` text",
+                &format!("`NAMEONBALLOT` varchar(50) CHARACTER SET {column}")
+            )
+            .replace("Example Candidate", name)
+    )
+    .into_bytes()
+}
+#[test]
+fn characters_the_connection_charset_replaced_are_refused_until_reviewed() {
+    let (source, xlsx) = fixture();
+    let lossy = narrowed_dump(&source, "latin1", "utf8mb4", "PE?A");
+    let refused = refused_code(&lossy, &xlsx, &reviewed(), Code::NotApproved);
+    assert!(
+        refused.path.contains("table candidate row 1"),
+        "{}",
+        refused.path
+    );
+    assert!(refused.path.contains("NAMEONBALLOT"), "{}", refused.path);
+    assert!(refused.message.contains("latin1"), "{}", refused.message);
+    assert!(refused.message.contains("utf8mb4"), "{}", refused.message);
+
+    // Accepting the loss is a reviewed decision bound to these exact files.
+    let mut options = reviewed();
+    options.connection_charset =
+        ConnectionCharsetPolicy::AcceptReplacedCharacters;
+    let unbound = refused_code(&lossy, &xlsx, &options, Code::NotApproved);
+    assert!(unbound.path.contains("sourceDigests"), "{}", unbound.path);
+    let options = HistoricalOptions {
+        connection_charset: ConnectionCharsetPolicy::AcceptReplacedCharacters,
+        ..bound_options(&lossy, &xlsx)
+    };
+    let accepted = adapt(&lossy, &xlsx, &options).unwrap();
+    assert_eq!(
+        accepted.workbook.rows("candidates")[0]
+            .text("presentation.i18n.en.name"),
+        Some("PE?A")
+    );
+}
+#[test]
+fn a_question_mark_is_only_suspect_where_the_connection_charset_was_narrower() {
+    let (source, xlsx) = fixture();
+    let name = |sql: &[u8]| {
+        adapt(sql, &xlsx, &reviewed())
+            .unwrap()
+            .workbook
+            .rows("candidates")[0]
+            .text("presentation.i18n.en.name")
+            .map(str::to_owned)
+    };
+    // Narrower connection, but nothing was replaced.
+    let clean = narrowed_dump(&source, "latin1", "utf8mb4", "PENA");
+    assert_eq!(name(&clean).as_deref(), Some("PENA"));
+    // A connection at least as wide as the column loses nothing.
+    for (names, column) in [
+        ("utf8mb4", "latin1"),
+        ("utf8mb4", "utf8mb4"),
+        ("latin1", "latin1"),
+    ] {
+        let dump = narrowed_dump(&source, names, column, "WHO?");
+        assert_eq!(
+            name(&dump).as_deref(),
+            Some("WHO?"),
+            "{names} into {column}"
+        );
+    }
+    // utf8mb3 cannot hold what utf8mb4 can.
+    let narrower = narrowed_dump(&source, "utf8mb3", "utf8mb4", "WHO?");
+    refused_code(&narrower, &xlsx, &reviewed(), Code::NotApproved);
+    // Binary columns are never converted: a `?` byte in a picture is data.
+    let picture = String::from_utf8(clean)
+        .unwrap()
+        .replace(
+            "`NAMEONBALLOT` varchar",
+            "`PHOTO` longblob, `NAMEONBALLOT` varchar",
+        )
+        .replace("'PENA'", "_binary 'GIF?', 'PENA'");
+    assert_eq!(name(picture.as_bytes()).as_deref(), Some("PENA"));
+}
+#[test]
+fn the_connection_charset_decision_keeps_earlier_decisions_unchanged() {
+    let earlier = serde_json::to_value(reviewed()).unwrap();
+    assert!(earlier.get("connectionCharset").is_none(), "{earlier}");
+    let source = json!({"connectionCharset":"accept-replaced-characters"});
+    let options: HistoricalOptions =
+        serde_json::from_value(source.clone()).unwrap();
+    assert_eq!(
+        options.connection_charset,
+        ConnectionCharsetPolicy::AcceptReplacedCharacters
+    );
+    assert_eq!(
+        serde_json::to_value(options).unwrap()["connectionCharset"],
+        source["connectionCharset"]
+    );
+    assert!(serde_json::from_value::<HistoricalOptions>(
+        json!({"connectionCharset":"guess"})
+    )
+    .is_err());
 }
 #[test]
 fn missing_and_ambiguous_workbook_metadata_is_not_silently_filled_in() {
@@ -2098,14 +2760,14 @@ fn embassy_labels_are_formatted_as_the_registration_options_are() {
 
 #[test]
 fn a_date_of_birth_is_composed_only_from_a_valid_complete_date() {
-    assert_eq!(compose_date_of_birth("1981", "2", "29"), Err(()));
+    assert!(compose_date_of_birth("1981", "2", "29").is_err());
     assert_eq!(
         compose_date_of_birth(" 1984 ", "02", "29"),
         Ok(Some("1984-02-29".to_string()))
     );
     assert_eq!(compose_date_of_birth("", " ", ""), Ok(None));
-    assert_eq!(compose_date_of_birth("1984", "", "1"), Err(()));
-    assert_eq!(compose_date_of_birth("19x4", "1", "1"), Err(()));
+    assert!(compose_date_of_birth("1984", "", "1").is_err());
+    assert!(compose_date_of_birth("19x4", "1", "1").is_err());
 }
 
 /// The overseas fixture's SQL with its `voters` statement replaced by `voters`.
@@ -2142,6 +2804,7 @@ fn a_source_without_the_optional_identity_columns_imports_them_blank() {
         .iter()
         .find(|r| r.text("username") == Some("w-0"))
         .unwrap();
+    assert!(voter.get("sex").is_none());
     for attribute in ["middleName", "suffix", "dateOfBirth"] {
         assert_eq!(
             voter.get(attribute).and_then(Value::as_str),
@@ -2316,6 +2979,302 @@ fn defaulted() -> HistoricalOptions {
     }
 }
 
+fn postqual_mail_voters(sql: Vec<u8>, rows: &str) -> Vec<u8> {
+    with_voters(
+        sql,
+        &format!(
+            "CREATE TABLE `voters` (`ID` text, `FIRSTNAME` text, `LASTNAME` text, `MAILCOUNTRY` text, `MAILEMBASSY` text); INSERT INTO `voters` VALUES {rows};"
+        ),
+    )
+}
+
+fn postqual_ambiguous_mail_location(voters: &str) -> Vec<u8> {
+    let sql = String::from_utf8(post_qualification_overseas())
+        .unwrap()
+        // Register the disagreeing area first, followed by two agreeing rows.
+        // The last row must not clear the recorded ambiguity.
+        .replace(
+            "('B06','P01','90','06','001','0001A')",
+            "('B07','P01','90','06','004','0003A'),('B06','P01','90','06','001','0001A')",
+        )
+        + "INSERT INTO `allbgy` VALUES ('B07','EXAMPLE AREA');"
+        + "INSERT INTO `trans_routes` VALUES ('90060004','DESTD');";
+    postqual_mail_voters(sql.into_bytes(), voters)
+}
+
+#[test]
+fn post_qualification_unused_mail_ambiguity_does_not_block_a_unique_voter() {
+    let sql = postqual_ambiguous_mail_location(
+        "('safe','Example','Voter','90','02')",
+    );
+    let xlsx = defaults_workbook();
+    let adapted = adapt(&sql, &xlsx, &defaulted()).unwrap();
+    assert_eq!(
+        adapted.summary.source_schema,
+        SourceSchema::PostQualification
+    );
+    assert_eq!(adapted.summary.preserved_voters, 1);
+    assert_eq!(adapted.workbook.rows("areas").len(), 4);
+    let voters = adapted.workbook.rows("voters");
+    assert_eq!(voters.len(), 1);
+    assert_eq!(voters[0].text("area.external_id"), Some("barangay:B02"));
+}
+
+#[test]
+fn post_qualification_reports_ambiguous_and_unmatched_mail_voters_together() {
+    let sql = postqual_ambiguous_mail_location(
+        "('ambiguous','Example','Voter','90','06'),('missing','Example','Voter','99','99'),('safe','Example','Voter','90','02')",
+    );
+    let refused = adapt(&sql, &defaults_workbook(), &defaulted()).unwrap_err();
+    let problems: Vec<_> = refused
+        .report
+        .problems
+        .iter()
+        .map(|problem| (problem.code, problem.path.as_str()))
+        .collect();
+    assert_eq!(
+        problems,
+        [
+            (
+                Code::DuplicateId,
+                "SQL table voters row 1 column MAILEMBASSY"
+            ),
+            (
+                Code::DanglingReference,
+                "SQL table voters row 2 column MAILEMBASSY"
+            ),
+        ],
+    );
+    assert!(refused.summary.generated_rows.is_empty());
+    assert_eq!(refused.summary.preserved_voters, 0);
+}
+
+#[test]
+fn post_qualification_mail_conflict_between_in_scope_and_excluded_rows_is_refused(
+) {
+    let (sql, xlsx) = post_qualification_route_source();
+    let sql = sql
+        + "INSERT INTO `polling_centers` VALUES ('P02','Excluded Post');"
+        + "INSERT INTO `pop` VALUES ('001002003','P02','001','002','003','17','0017','0017B','0010020030017B');";
+    let sql = postqual_mail_voters(
+        sql.into_bytes(),
+        "('ambiguous','Example','Voter','001','002')",
+    );
+    let options = HistoricalOptions {
+        post_coverage: PostCoverage::WorkbookPostsOnly,
+        source_digests: bound_options(&sql, &xlsx).source_digests,
+        ..defaulted()
+    };
+    let refused = adapt(&sql, &xlsx, &options).unwrap_err();
+    assert_eq!(refused.summary.excluded_precinct_rows, 1);
+    assert!(refused.summary.generated_rows.is_empty());
+    assert_eq!(refused.report.problems.len(), 1);
+    assert_eq!(refused.report.problems[0].code, Code::DuplicateId);
+    assert_eq!(
+        refused.report.problems[0].path,
+        "SQL table voters row 1 column MAILEMBASSY"
+    );
+}
+
+#[test]
+fn post_qualification_precinct_tuple_join_retains_strict_source_checks() {
+    let (sql, xlsx) =
+        overseas_voter_fixture(",('B02','P01','90','06','001','0001A')", "");
+    let sql = post_qualification(&sql);
+    let problem =
+        refused_code(sql.as_bytes(), &xlsx, &preserving(), Code::DuplicateId);
+    assert!(problem.path.ends_with("pop row 5 column PRECINCT"));
+}
+
+fn reviewed_mail_office_codes(sql: &[u8], xlsx: &[u8]) -> HistoricalOptions {
+    HistoricalOptions {
+        voter_area_join: Some(VoterAreaJoin::PostQualificationMailOfficeCodes),
+        source_digests: bound_options(sql, xlsx).source_digests,
+        ..defaulted()
+    }
+}
+
+fn add_synthetic_mail_office(
+    sql: String,
+    (province, municipality, barangay): (&str, &str, &str),
+    center: &str,
+    proven: bool,
+) -> String {
+    let city = format!("{province}{municipality}");
+    let id = format!("{city}{barangay}");
+    let barangay_city = if proven { city.as_str() } else { "OTHER" };
+    sql + &format!(
+        "INSERT INTO `allmun` VALUES ('{city}','Synthetic City');
+         INSERT INTO `allbgy` VALUES ('{id}','Area {id}','{barangay_city}');
+         INSERT INTO `trans_routes` VALUES ('{city}0{barangay}','SYNTHETIC','OVCS');
+         INSERT INTO `pop` VALUES ('{id}','{center}','{province}','{municipality}','{barangay}',NULL,NULL,NULL,NULL);"
+    )
+}
+
+#[test]
+fn reviewed_postqual_mail_office_codes_preserve_ordinary_and_verified_office_joins(
+) {
+    let (sql, _) = post_qualification_route_source();
+    let sql = add_synthetic_mail_office(sql, ("AA", "BB", "CC"), "P01", true);
+    let sql = postqual_mail_voters(
+        sql.into_bytes(),
+        "('ordinary','Example','Voter','001','002'),('office','Example','Voter','BB','CC')",
+    );
+    let xlsx = defaults_workbook();
+    let problem =
+        refused_code(&sql, &xlsx, &defaulted(), Code::DanglingReference);
+    assert!(problem.path.ends_with("voters row 2 column MAILEMBASSY"));
+
+    let result =
+        adapt(&sql, &xlsx, &reviewed_mail_office_codes(&sql, &xlsx)).unwrap();
+    let voters = result.workbook.rows("voters");
+    assert_eq!(voters.len(), 2);
+    assert_eq!(
+        voters[0].text("area.external_id"),
+        Some("barangay:001002003")
+    );
+    assert_eq!(voters[1].text("area.external_id"), Some("barangay:AABBCC"));
+    assert_eq!(voters[1].text("source_country"), Some("BB"));
+    assert_eq!(voters[1].text("source_embassy"), Some("CC"));
+    let provenance: Value = serde_json::from_str(
+        result.workbook.rows("electionevent")[0]
+            .text("annotations.import:provenance")
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        provenance["decisions"]["voterAreaJoin"],
+        "post-qualification-mail-office-codes"
+    );
+}
+
+#[test]
+fn reviewed_postqual_mail_office_codes_require_exact_source_binding_and_schema()
+{
+    let (sql, xlsx) = post_qualification_route_source();
+    let sql = postqual_mail_voters(
+        sql.into_bytes(),
+        "('v','Example','Voter','002','003')",
+    );
+    let exact = reviewed_mail_office_codes(&sql, &xlsx);
+    let no_hashes = HistoricalOptions {
+        source_digests: None,
+        ..exact.clone()
+    };
+    let problem = refused_code(&sql, &xlsx, &no_hashes, Code::NotApproved);
+    assert_eq!(problem.path, "historical decisions sourceDigests");
+    let configuration_only = HistoricalOptions {
+        census: CensusPolicy::ConfigurationOnly,
+        ..exact.clone()
+    };
+    let problem =
+        refused_code(&sql, &xlsx, &configuration_only, Code::InvalidValue);
+    assert_eq!(problem.path, "historical decisions voterAreaJoin");
+    for (different_sql, different_xlsx) in [
+        ([sql.as_slice(), b"\n"].concat(), xlsx.clone()),
+        (sql.clone(), [xlsx.as_slice(), b"\n"].concat()),
+    ] {
+        let problem = refused_code(
+            &different_sql,
+            &different_xlsx,
+            &exact,
+            Code::IntegrityMismatch,
+        );
+        assert_eq!(problem.path, "historical decisions sourceDigests");
+    }
+    let (legacy_sql, legacy_xlsx) = fixture();
+    let wrong_schema = reviewed_mail_office_codes(&legacy_sql, &legacy_xlsx);
+    let problem = refused_code(
+        &legacy_sql,
+        &legacy_xlsx,
+        &wrong_schema,
+        Code::InvalidValue,
+    );
+    assert_eq!(problem.path, "historical decisions voterAreaJoin");
+}
+
+#[test]
+fn reviewed_postqual_mail_office_codes_refuse_unproven_and_nonunique_areas() {
+    let (sql, _) = post_qualification_route_source();
+    let xlsx = defaults_workbook();
+    let ambiguous_direct = add_synthetic_mail_office(
+        add_synthetic_mail_office(
+            sql.clone(),
+            ("002", "003", "004"),
+            "P01",
+            true,
+        ),
+        ("002", "003", "005"),
+        "P01",
+        true,
+    )
+    .replacen(
+        "INSERT INTO `allmun` VALUES ('002003','Synthetic City');",
+        "",
+        1,
+    );
+    for (input, code) in [
+        (
+            sql.replace("(NULL,'P01'", "('001002003','P01'")
+                .replace("'Area One','001002'", "'Area One','CONFLICT'"),
+            Code::DanglingReference,
+        ),
+        (
+            add_synthetic_mail_office(
+                sql.clone(),
+                ("009", "002", "003"),
+                "P01",
+                true,
+            ),
+            Code::DuplicateId,
+        ),
+        (
+            add_synthetic_mail_office(
+                sql.clone(),
+                ("009", "002", "003"),
+                "P01",
+                false,
+            ),
+            Code::DuplicateId,
+        ),
+        (
+            add_synthetic_mail_office(sql, ("002", "003", "004"), "P01", true),
+            Code::ConflictingColumns,
+        ),
+        (ambiguous_direct, Code::DuplicateId),
+    ] {
+        let input = postqual_mail_voters(
+            input.into_bytes(),
+            "('v','Example','Voter','002','003')",
+        );
+        let options = reviewed_mail_office_codes(&input, &xlsx);
+        let problem = refused_code(&input, &xlsx, &options, code);
+        assert!(problem.path.ends_with("voters row 1 column MAILEMBASSY"));
+    }
+}
+
+#[test]
+fn reviewed_postqual_mail_office_codes_never_replace_an_excluded_ordinary_key()
+{
+    let (sql, xlsx) = post_qualification_route_source();
+    let sql = add_synthetic_mail_office(
+        sql + "INSERT INTO `polling_centers` VALUES ('P02','Excluded Post');",
+        ("002", "003", "004"),
+        "P02",
+        true,
+    );
+    let sql = postqual_mail_voters(
+        sql.into_bytes(),
+        "('v','Example','Voter','002','003')",
+    );
+    let options = HistoricalOptions {
+        post_coverage: PostCoverage::WorkbookPostsOnly,
+        ..reviewed_mail_office_codes(&sql, &xlsx)
+    };
+    let problem = refused_code(&sql, &xlsx, &options, Code::ConflictingColumns);
+    assert!(problem.path.ends_with("voters row 1 column MAILEMBASSY"));
+}
+
 /// A defaults workbook: without an `Elections` sheet, the elections and areas
 /// come from the SQL. A schedule without an alias is every election's, and an
 /// area row without a name is every area's.
@@ -2457,7 +3416,11 @@ fn a_defaults_workbook_derives_elections_and_areas_and_the_mail_location_joins_v
             "{prefix} must map to {expected_area} / {expected_embassy}"
         );
     }
-    // Contact and sex stay in the source: nothing beyond the reviewed census.
+    let (date_of_birth, sex) = (col("dateOfBirth"), col("sex"));
+    assert!(v
+        .rows
+        .iter()
+        .all(|row| row[date_of_birth] == "1990-01-02" && row[sex] == "F"));
     assert!(v.rows.iter().all(|r| r[col("email")].is_empty()));
     assert!(v.column("mobile").is_none());
     // The schema has no precinct or abroad status, so neither column is emitted
@@ -3081,6 +4044,53 @@ fn templates_and_reports_pass_through_with_reports_named_by_alias() {
     assert_eq!(reports.rows[0][column], election["id"].as_str().unwrap());
 }
 
+/// A workbook with a MessageTemplates tab (meta#15596) converts, and its
+/// templates reach the build as they would from any workbook (meta#15610).
+#[test]
+fn message_templates_pass_through_the_conversion() {
+    let message = |number: usize, channel: &str, body: &str| {
+        let mut cells = vec![
+            ("alias", json!("historical_otp")),
+            ("name", json!("One-time code")),
+            ("type", json!("OTP")),
+            ("channel", json!(channel)),
+            ("language", json!("en")),
+            ("body", json!(body)),
+        ];
+        if channel == "email" {
+            cells.push(("subject", json!("Your OTP")));
+        }
+        row("MessageTemplates", number, cells)
+    };
+    let change = |sheets: &mut Vec<Sheet>| {
+        sheets.push(rows_sheet(
+            "MessageTemplates",
+            vec![
+                message(0, "email", "Your OTP is {{code}}"),
+                message(1, "sms", "OTP {{code}}"),
+            ],
+        ))
+    };
+    let adapted = adapt(
+        &post_qualification_overseas(),
+        &defaults_workbook_with(change),
+        &defaulted(),
+    )
+    .unwrap();
+    assert_eq!(
+        adapted
+            .workbook
+            .rows(crate::election_config::sheet::SHEET_MESSAGE_TEMPLATES)
+            .len(),
+        2
+    );
+    let built = built_with(change);
+    assert!(
+        built.templates.iter().any(|t| t.alias == "historical_otp"),
+        "the MessageTemplates tab reaches the build"
+    );
+}
+
 #[test]
 fn a_realm_in_the_workbook_is_the_one_its_settings_apply_to() {
     let source_event = "6ca52ac1-42f1-4f84-ba87-83f475b4e0d4";
@@ -3533,10 +4543,9 @@ fn historical_voter_overlay_preserves_accounts_through_direct_wizard_and_saved_d
         assert_eq!(value("v-0000", "email"), "synthetic@example.test");
         assert_eq!(value("v-0000", "enabled"), "false");
         assert_eq!(value("v-0000", "email_verified"), "false");
-        assert_eq!(
-            value("v-0000", "authorized-election-ids"),
-            "center:P01:context:e1"
-        );
+        // An official voter is never assigned an election: the area, one
+        // Post, decides (meta#15602).
+        assert_eq!(value("v-0000", "authorized-election-ids"), "");
         assert_eq!(value("v-0000", "first_name"), "First0");
         assert_eq!(value("v-0000", "area_name"), "KINGDOM OF THAILAND");
         assert_eq!(value("v-0001", "email"), "");
@@ -3830,4 +4839,4002 @@ fn voter_restriction_review_rejects_null_and_malformed_historical_members() {
             Some("authorized-election-ids")
         );
     }
+}
+
+#[test]
+fn candidate_supplements_preserve_localization_and_zero_order() {
+    let mut candidates = BTreeMap::from([(
+        "candidate-1".to_string(),
+        row(
+            "Candidates",
+            0,
+            vec![
+                ("external_id", json!("candidate-1")),
+                ("annotations.miru:candidate-id", json!("0007")),
+                ("presentation.sort_order", json!(1)),
+            ],
+        ),
+    )]);
+    let supplement = row(
+        "Candidates",
+        0,
+        vec![
+            ("source_candidate_id", json!("0007")),
+            ("presentation.sort_order", json!(0)),
+            ("presentation.i18n.tl.name", json!("Pangalan")),
+        ],
+    );
+    apply_test_candidate_rows(&[supplement], &mut candidates).unwrap();
+    let candidate = &candidates["candidate-1"];
+    assert_eq!(candidate.get("presentation.sort_order"), Some(&json!(0)));
+    assert_eq!(
+        candidate.get("presentation.i18n.tl.name"),
+        Some(&json!("Pangalan"))
+    );
+    assert_eq!(candidate.text("external_id"), Some("candidate-1"));
+}
+
+#[test]
+fn candidate_supplements_reject_unknown_duplicate_and_source_overrides() {
+    let make = || {
+        BTreeMap::from([(
+            "candidate-1".to_string(),
+            row(
+                "Candidates",
+                0,
+                vec![("annotations.miru:candidate-id", json!("0007"))],
+            ),
+        )])
+    };
+    let row_for = |id: &str| {
+        row(
+            "Candidates",
+            0,
+            vec![
+                ("source_candidate_id", json!(id)),
+                ("presentation.sort_order", json!(0)),
+            ],
+        )
+    };
+    assert!(
+        apply_test_candidate_rows(&[row_for("missing")], &mut make()).is_err()
+    );
+    assert!(apply_test_candidate_rows(
+        &[row_for("0007"), row_for("0007")],
+        &mut make()
+    )
+    .is_err());
+    let mut forbidden = row_for("0007");
+    set(&mut forbidden, "external_id", json!("replacement"));
+    assert!(apply_test_candidate_rows(&[forbidden], &mut make()).is_err());
+}
+
+#[test]
+fn candidate_supplements_survive_historical_conversion_and_build() {
+    use crate::election_config::{
+        architect, plan_from_workbook::plan_from_workbook,
+        workbook_photo::test_png_url,
+    };
+
+    let (sql, bytes) = fixture();
+    let workbook = read_xlsx(&bytes).unwrap();
+    let mut sheets = workbook.sheets().to_vec();
+    sheets.push(rows_sheet(
+        "Candidates",
+        vec![row(
+            "Candidates",
+            0,
+            vec![
+                ("source_candidate_id", json!("0007")),
+                ("presentation.sort_order", json!(0)),
+                ("presentation.i18n.tl.name", json!("Pangalan")),
+                ("labels", json!({"group": "example"})),
+                ("image_data_url", json!(test_png_url(4, 3))),
+            ],
+        )],
+    ));
+    let xlsx = write_xlsx(&Workbook::new(sheets).unwrap()).unwrap();
+    let adapted = adapt(&sql, &xlsx, &reviewed()).unwrap();
+    let templates = TemplateSet::builtin().unwrap();
+    let bundle = build(
+        &adapted.workbook,
+        &templates,
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .unwrap();
+    let candidate = &bundle.export["candidates"][0];
+    let read = plan_from_workbook(&adapted.workbook)
+        .expect("the same workbook can open in the wizard");
+    let opened = &read.plan.elections[0].contests[0].candidates[0];
+    assert!(!opened.columns.contains_key("image_data_url"));
+
+    // openFromHistorical returns plan JSON that compilePlan reads back.
+    let mut plan =
+        architect::read_plan_value(serde_json::to_value(&read.plan).unwrap())
+            .unwrap()
+            .plan;
+    let photo = plan.elections[0].contests[0].candidates[0]
+        .image
+        .as_ref()
+        .expect("the wizard retained the pixels");
+    assert_eq!(bundle.images.len(), 1);
+    let file = &bundle.images[0];
+    assert_eq!(file.bytes, photo.bytes);
+    assert_eq!(file.file_name, photo.file_name);
+    assert!(file.file_name.starts_with("candidate-photo-"));
+    assert!(file.file_name.ends_with(".png"));
+    // The rc.29 importer uses the image member's basename as both a temp
+    // prefix and suffix and inserts 12 random bytes between them.
+    let entry = file.entry_name();
+    let basename = entry.strip_prefix("images/").unwrap();
+    assert_eq!(basename.len(), 98);
+    assert!(2 * basename.len() + 12 <= 255);
+    assert_eq!(
+        candidate["image_document_id"].as_str(),
+        Some(file.document_id.as_str())
+    );
+    assert_eq!(
+        candidate["presentation"]["urls"],
+        json!([
+            {"is_image": true, "url": file.public_path(&bundle.tenant_id)}
+        ])
+    );
+    assert!(candidate.get("image_data_url").is_none());
+    assert_eq!(candidate["presentation"]["sort_order"], json!(0));
+    assert_eq!(
+        candidate["presentation"]["i18n"]["tl"]["name"],
+        json!("Pangalan")
+    );
+    assert_eq!(candidate["annotations"]["miru:candidate-id"], json!("0007"));
+
+    // The wizard supplies the trustees missing from the historical fixture.
+    plan.trustees = ["trustee-a", "trustee-b"]
+        .map(|name| architect::Trustee {
+            name: name.into(),
+            email: format!("{name}@example.test"),
+        })
+        .to_vec();
+    plan.trustee_threshold = 2;
+    let tenant_id = "00000000-0000-4000-8000-000000000042";
+    let options = BuildOptions {
+        tenant_id: Some(tenant_id.into()),
+        ..BuildOptions::default()
+    };
+    let compile = |plan: &architect::Blueprint| {
+        architect::compile_plan(architect::Compile {
+            plan,
+            templates: &templates,
+            options: &options,
+            profile: None,
+            sources: Some(&read.sources),
+        })
+    };
+    let compiled = compile(&plan).expect("the wizard can compile the photo");
+    assert_eq!(compiled.bundle.tenant_id, tenant_id);
+    assert_eq!(compiled.bundle.images, bundle.images);
+    assert!(compiled.layout.importable.iter().any(|entry| {
+        entry.name == file.entry_name() && entry.bytes == file.bytes
+    }));
+    let compiled_candidate = &compiled.bundle.export["candidates"][0];
+    assert!(compiled_candidate.get("image_data_url").is_none());
+    assert_eq!(compiled_candidate["labels"]["group"], "example");
+    assert_eq!(
+        compiled_candidate["image_document_id"],
+        candidate["image_document_id"]
+    );
+    let url = format!(
+        "tenant-{tenant_id}/document-{}/{}",
+        file.document_id, file.file_name
+    );
+    assert_eq!(
+        compiled_candidate["presentation"]["urls"],
+        json!([{"is_image": true, "url": url}])
+    );
+
+    plan.elections[0].contests[0].candidates[0]
+        .columns
+        .insert("image_data_url".into(), json!(test_png_url(1, 1)));
+    let conflict = compile(&plan).expect_err("two photo sources must conflict");
+    assert!(conflict.errors().any(|problem| {
+        problem.id.as_deref() == Some("candidate.inline-photo")
+            && problem.message.contains("not both")
+    }));
+
+    let duplicate = build(
+        &adapted.workbook,
+        &templates,
+        &BuildOptions {
+            images: vec![file.clone()],
+            ..BuildOptions::default()
+        },
+        &Sources::default(),
+    )
+    .err()
+    .expect("a separately attached photo cannot override the inline photo");
+    assert!(duplicate.errors().any(|problem| {
+        problem.id.as_deref() == Some("candidate.inline-photo")
+            && problem.message.contains("only one photo")
+    }));
+
+    let mut sheets = adapted.workbook.sheets().to_vec();
+    let row = &mut sheets
+        .iter_mut()
+        .find(|sheet| sheet.key == "candidates")
+        .unwrap()
+        .rows[0];
+    set(
+        row,
+        "image_data_url",
+        json!("https://invalid.example/photo.png"),
+    );
+    let invalid = Workbook::new(sheets).unwrap();
+    let direct = build(
+        &invalid,
+        &templates,
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .err()
+    .expect("direct build refuses an invalid photo without a partial archive");
+    let wizard = plan_from_workbook(&invalid)
+        .err()
+        .expect("wizard refuses the same invalid photo");
+    for report in [direct, wizard] {
+        let photo = report
+            .errors()
+            .find(|problem| {
+                problem.id.as_deref() == Some("candidate.inline-photo")
+            })
+            .expect("the problem points to the candidate photo");
+        assert_eq!(
+            photo.at.as_ref().unwrap().column.as_deref(),
+            Some("image_data_url")
+        );
+    }
+}
+
+#[test]
+fn historical_voter_overlay_preserves_reviewed_document_attributes() {
+    let (sql, _) = overseas_voter_fixture("", "");
+    let xlsx = voter_overlay(vec![row(
+        "Voters",
+        0,
+        vec![
+            ("username", json!("v-0000")),
+            ("sequent.read-only.id-card-type", json!("sample-document")),
+            ("sequent.read-only.id-card-number", json!("TEST-ONLY-0001")),
+            ("sequent.read-only.id-card-number-validated", json!("true")),
+        ],
+    )]);
+    let adapted = adapt(&sql, &xlsx, &preserving()).unwrap();
+    let built = build(
+        &adapted.workbook,
+        &TemplateSet::builtin().unwrap(),
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .unwrap();
+    let username = built.voters.column("username").unwrap();
+    let voter = built
+        .voters
+        .rows
+        .iter()
+        .find(|r| r[username] == "v-0000")
+        .unwrap();
+    for (key, expected) in [
+        ("sequent.read-only.id-card-type", "sample-document"),
+        ("sequent.read-only.id-card-number", "TEST-ONLY-0001"),
+        ("sequent.read-only.id-card-number-validated", "true"),
+    ] {
+        assert_eq!(voter[built.voters.column(key).unwrap()], expected);
+    }
+}
+
+#[test]
+fn historical_document_attributes_reject_nontext_and_keep_source_owned_fields()
+{
+    let (sql, _) = overseas_voter_fixture("", "");
+    for field in [
+        "sequent.read-only.id-card-type",
+        "sequent.read-only.id-card-number",
+        "sequent.read-only.id-card-number-validated",
+    ] {
+        for value in [json!(123), json!([]), json!({"value": "test"})] {
+            let xlsx = voter_overlay(vec![row(
+                "Voters",
+                0,
+                vec![("username", json!("v-0000")), (field, value)],
+            )]);
+            assert!(adapt(&sql, &xlsx, &preserving()).is_err());
+        }
+    }
+    for field in [
+        "first_name",
+        "last_name",
+        "area_name",
+        "source_date_of_birth",
+    ] {
+        let xlsx = voter_overlay(vec![row(
+            "Voters",
+            0,
+            vec![
+                ("username", json!("v-0000")),
+                (field, json!("must-not-override")),
+            ],
+        )]);
+        assert!(adapt(&sql, &xlsx, &preserving()).is_err());
+    }
+}
+
+/// A historical event predates `ballot_identity`, and the platform read an
+/// event that names none as voter-id: the conversion keeps that mode instead
+/// of letting the build treat it as a new, pseudonymous configuration.
+#[test]
+fn a_historical_conversion_keeps_the_prior_voter_id_mode() {
+    let (sql, xlsx) = fixture();
+    let adapted = adapt(&sql, &xlsx, &reviewed()).unwrap();
+    assert_eq!(
+        adapted.workbook.rows("electionevent")[0]
+            .text("presentation.ballot_identity"),
+        Some("voter-id")
+    );
+    let built = build(
+        &adapted.workbook,
+        &TemplateSet::builtin().unwrap(),
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .unwrap();
+    let presentation = &built.export["election_event"]["presentation"];
+    assert_eq!(presentation["ballot_identity"], json!("voter-id"));
+    assert_eq!(presentation["receipts"]["policy"], Value::Null);
+}
+
+#[test]
+fn workbook_tenant_settings_reach_the_revision_without_entering_the_event() {
+    use crate::election_config::{
+        architect, manifest, open, plan_from_workbook,
+    };
+    let (sql, xlsx) = fixture();
+    let document = json!({
+        "format": "sequent.tenant-package/1",
+        "tenantConfiguration": {"settings": {"fixture": true}},
+        "tenantSettings": {"displayName": "Example Commission", "localizationTexts": {"en": {"password":"Password"}}}
+    });
+    let xlsx = workbook_tenant_parameter(&xlsx, document);
+    let adapted = adapt(&sql, &xlsx, &reviewed()).unwrap();
+    let templates = TemplateSet::builtin().unwrap();
+    let options = BuildOptions::default();
+    let sources = Sources::default();
+    let direct =
+        build(&adapted.workbook, &templates, &options, &sources).unwrap();
+    assert!(!direct.export.to_string().contains("tenant_package"));
+    let direct_layout = archive::layout(&direct);
+    assert!(direct_layout
+        .importable
+        .iter()
+        .all(|part| !part.name.starts_with("tenant_platform-")));
+    let mut read =
+        plan_from_workbook::plan_from_workbook(&adapted.workbook).unwrap();
+    // A signed revision normally requires two named trustees. These are
+    // synthetic plan labels, without any private/public key material.
+    read.plan.trustees = ["A", "B"]
+        .into_iter()
+        .map(|name| architect::Trustee {
+            name: name.to_string(),
+            email: format!("{name}@example.invalid"),
+        })
+        .collect();
+    let draft = archive::save_file(&read.plan, &read.sources).unwrap();
+    let opened = open::open_named(&draft.bytes, Some("draft.zip")).unwrap();
+    let compiled = architect::compile_plan(architect::Compile {
+        plan: &opened.plan,
+        templates: &templates,
+        options: &options,
+        profile: None,
+        sources: Some(&opened.sources),
+    })
+    .unwrap();
+    let revision = manifest::revision_content_with_algorithm(
+        &compiled,
+        &[],
+        crate::election_config::design::DesignDigestAlgorithm::V2,
+    )
+    .unwrap();
+    let enclosed = revision
+        .members
+        .iter()
+        .find(|part| part.name == archive::ADMIN_PORTAL_MEMBER)
+        .unwrap();
+    let members =
+        manifest::read_zip(&enclosed.bytes, "signed tenant settings").unwrap();
+    for (prefix, expected) in [
+        ("tenant_platform-", json!({"settings": {"fixture": true}})),
+        (
+            "keycloak_admin-",
+            json!({"displayName": "Example Commission", "localizationTexts": {"en": {"password":"Password"}}}),
+        ),
+    ] {
+        let direct = direct_layout
+            .auxiliary
+            .iter()
+            .find(|part| part.name.starts_with(prefix))
+            .unwrap();
+        let signed_input = members
+            .iter()
+            .find(|part| part.name.starts_with(prefix))
+            .unwrap();
+        assert_eq!(signed_input.bytes, direct.bytes);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&signed_input.bytes).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn workbook_tenant_settings_cannot_provision_accounts_roles_or_secrets() {
+    let (sql, xlsx) = fixture();
+    for (field, value) in [
+        ("roleMappings", json!([])),
+        ("adminAccounts", json!([])),
+        ("trustees", json!([])),
+        ("messagingAccounts", json!([])),
+        (
+            "tenantConfiguration",
+            json!({"settings":{"gapi_key":"never-log-fixture-value"}}),
+        ),
+        (
+            "tenantConfiguration",
+            json!({"settings":{"configuration_signing":{"policy":"fixture"}}}),
+        ),
+        (
+            "tenantConfiguration",
+            json!({"settings":{"provider":{"api-key":"never-log-fixture-value"}}}),
+        ),
+    ] {
+        let mut doc = json!({"format": "sequent.tenant-package/1"});
+        doc[field] = value;
+        let xlsx = workbook_tenant_parameter(&xlsx, doc);
+        let adapted = adapt(&sql, &xlsx, &reviewed()).unwrap();
+        let report = build(
+            &adapted.workbook,
+            &TemplateSet::builtin().unwrap(),
+            &BuildOptions::default(),
+            &Sources::default(),
+        )
+        .unwrap_err();
+        assert!(
+            report.problems.iter().any(|p| p
+                .at
+                .as_ref()
+                .is_some_and(|at| at.sheet == "Parameters")),
+            "{field}"
+        );
+        assert!(!format!("{report:?}").contains("never-log-fixture-value"));
+    }
+}
+
+fn workbook_tenant_parameter(xlsx: &[u8], document: Value) -> Vec<u8> {
+    changed_workbook(xlsx, |sheets| {
+        sheets.push(rows_sheet(
+            "Parameters",
+            vec![row(
+                "Parameters",
+                0,
+                vec![("key", json!("tenant_package")), ("value", document)],
+            )],
+        ));
+    })
+}
+
+#[test]
+fn sql_picture_reaches_architect_and_native_bundle() {
+    use crate::election_config::{
+        plan_from_workbook::plan_from_workbook, workbook_photo::test_png_url,
+    };
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let (sql, xlsx) = fixture();
+    let url = test_png_url(5, 4);
+    let raw = STANDARD.decode(url.split_once(',').unwrap().1).unwrap();
+    let sql = with_sql_picture(&sql, &format!("X'{}'", hex::encode(raw)));
+    let sql = post_qualification(sql.as_bytes());
+    let adapted = adapt(sql.as_bytes(), &xlsx, &reviewed()).unwrap();
+    let plan = plan_from_workbook(&adapted.workbook).unwrap().plan;
+    let candidate = &plan.elections[0].contests[0].candidates[0];
+    let image = candidate
+        .image
+        .as_ref()
+        .expect("SQL PICTURE must reach the Architect plan");
+    assert!(image.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(!candidate.columns.contains_key("PICTURE"));
+    assert!(!candidate.columns.contains_key("image_data_url"));
+    let bundle = build(
+        &adapted.workbook,
+        &TemplateSet::builtin().unwrap(),
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .unwrap();
+    assert_eq!(bundle.images.len(), 1);
+    assert_eq!(bundle.images[0].bytes, image.bytes);
+}
+
+fn with_sql_picture(sql: &[u8], literal: &str) -> String {
+    String::from_utf8(sql.to_vec())
+        .unwrap()
+        .replace(
+            "`NOMINATEDBY` text);",
+            "`NOMINATEDBY` text, `PICTURE` longblob);",
+        )
+        .replace("'S01','PR01');", &format!("'S01','PR01',{literal});"))
+}
+
+#[test]
+fn mixed_mysql_hex_picture_formats_survive_xlsx_and_the_ballot_preview() {
+    use crate::election_config::{
+        plan_from_workbook::plan_from_workbook,
+        preview::{preview_publication, PreviewOptions},
+    };
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let (sql, xlsx) = fixture();
+    let jpeg = include_bytes!("workbook_photo/fixtures/blocks.jpeg");
+    let avif = include_bytes!("workbook_photo/fixtures/blocks.avif");
+    let webp = include_bytes!("workbook_photo/fixtures/blocks.webp");
+    let mut sql = with_sql_picture(&sql, &format!("0x{}", hex::encode(jpeg)));
+    for (code, title, photo) in [
+        ("0008", "Synthetic AVIF", Some(avif.as_slice())),
+        ("0009", "Synthetic WebP", Some(webp.as_slice())),
+        ("0010", "Synthetic no photo", None),
+    ] {
+        let literal = photo.map_or_else(
+            || "NULL".to_string(),
+            |p| format!("0x{}", hex::encode(p)),
+        );
+        sql.push_str(&format!(
+            "INSERT INTO `candidate` VALUES ('{code}','{title}','C01','S01','PR01',{literal});\n"
+        ));
+    }
+    let sql = post_qualification(sql.as_bytes());
+    let adapted = adapt(sql.as_bytes(), &xlsx, &reviewed()).unwrap();
+    let original = plan_from_workbook(&adapted.workbook).unwrap().plan;
+    let reopened = read_xlsx(&write_xlsx(&adapted.workbook).unwrap()).unwrap();
+    let roundtrip = plan_from_workbook(&reopened).unwrap().plan;
+    let candidates = &roundtrip.elections[0].contests[0].candidates;
+    assert_eq!(candidates.len(), 4);
+    let normalized: Vec<_> =
+        candidates.iter().filter_map(|c| c.image.as_ref()).collect();
+    assert_eq!(normalized.len(), 3);
+    assert!(candidates[3].image.is_none());
+    for (before, after) in original.elections[0].contests[0]
+        .candidates
+        .iter()
+        .zip(candidates)
+    {
+        assert_eq!(before.image, after.image);
+    }
+    let bundle = build(
+        &reopened,
+        &TemplateSet::builtin().unwrap(),
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .unwrap();
+    let preview =
+        preview_publication(&bundle, &PreviewOptions::default()).unwrap();
+    let ballot = serde_json::to_string(&preview.ballot_styles).unwrap();
+    for image in normalized {
+        assert!(image.file_name.ends_with(".png"));
+        assert!(image.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(bundle.images.iter().any(|doc| doc.bytes == image.bytes));
+        assert!(ballot.contains(&format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(&image.bytes)
+        )));
+    }
+    assert_eq!(bundle.images.len(), 3);
+}
+
+#[test]
+fn excel_photo_remains_the_fallback_for_empty_sql_with_unchanged_formats() {
+    use crate::election_config::plan_from_workbook::plan_from_workbook;
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let (sql, xlsx) = fixture();
+    let sql = with_sql_picture(&sql, "NULL");
+    let jpeg = include_bytes!("workbook_photo/fixtures/blocks.jpeg");
+    let webp = include_bytes!("workbook_photo/fixtures/blocks.webp");
+    let workbook_with_photo = |mime, raw: &[u8]| {
+        changed_workbook(&xlsx, |sheets| {
+            sheets.push(rows_sheet(
+                "Candidates",
+                vec![row(
+                    "Candidates",
+                    0,
+                    vec![
+                        ("source_candidate_id", json!("0007")),
+                        (
+                            "image_data_url",
+                            json!(format!(
+                                "data:{mime};base64,{}",
+                                STANDARD.encode(raw)
+                            )),
+                        ),
+                    ],
+                )],
+            ));
+        })
+    };
+    let workbook = workbook_with_photo("image/jpeg", jpeg);
+    let adapted = adapt(sql.as_bytes(), &workbook, &reviewed()).unwrap();
+    let plan = plan_from_workbook(&adapted.workbook).unwrap().plan;
+    assert!(plan.elections[0].contests[0].candidates[0]
+        .image
+        .as_ref()
+        .unwrap()
+        .bytes
+        .starts_with(b"\x89PNG\r\n\x1a\n"));
+    let workbook = workbook_with_photo("image/webp", webp);
+    let refused = adapt(sql.as_bytes(), &workbook, &reviewed()).unwrap_err();
+    assert!(refused
+        .report
+        .errors()
+        .any(|p| p.id.as_deref() == Some("candidate.inline-photo")));
+}
+
+#[test]
+fn sql_photo_absence_invalid_bytes_and_competing_excel_source_are_explicit() {
+    use crate::election_config::{
+        plan_from_workbook::plan_from_workbook, workbook_photo::test_png_url,
+    };
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let (sql, xlsx) = fixture();
+    for blank in ["NULL", "X''", "_binary ''"] {
+        let s = with_sql_picture(&sql, blank);
+        let adapted = adapt(s.as_bytes(), &xlsx, &reviewed()).unwrap();
+        assert!(plan_from_workbook(&adapted.workbook)
+            .unwrap()
+            .plan
+            .elections[0]
+            .contests[0]
+            .candidates[0]
+            .image
+            .is_none());
+    }
+    for invalid in [
+        "X'474946383961'",
+        "'https://invalid.example/photo'",
+        "X'ffd8ffe0ffd9'",
+    ] {
+        let s = with_sql_picture(&sql, invalid);
+        let refused = adapt(s.as_bytes(), &xlsx, &reviewed()).unwrap_err();
+        assert!(refused
+            .report
+            .errors()
+            .any(|p| p.path == "SQL table candidate row 1 column PICTURE"
+                && p.id.as_deref() == Some("candidate.sql-photo")));
+    }
+    let url = test_png_url(4, 3);
+    let raw = STANDARD.decode(url.split_once(',').unwrap().1).unwrap();
+    let s = with_sql_picture(&sql, &format!("0x{}", hex::encode(raw)));
+    let adapted = adapt(s.as_bytes(), &xlsx, &reviewed()).unwrap();
+    let exported = write_xlsx(&adapted.workbook).unwrap();
+    let reopened = plan_from_workbook(&read_xlsx(&exported).unwrap()).unwrap();
+    assert_eq!(
+        reopened.plan.elections[0].contests[0].candidates[0].image,
+        plan_from_workbook(&adapted.workbook)
+            .unwrap()
+            .plan
+            .elections[0]
+            .contests[0]
+            .candidates[0]
+            .image
+    );
+    let sheet = changed_workbook(&xlsx, |s| {
+        s.push(rows_sheet(
+            "Candidates",
+            vec![row(
+                "Candidates",
+                0,
+                vec![
+                    ("source_candidate_id", json!("0007")),
+                    ("image_data_url", json!(url)),
+                ],
+            )],
+        ))
+    });
+    let dual = adapt(s.as_bytes(), &sheet, &reviewed()).unwrap_err();
+    assert!(dual.report.errors().any(|p| p.id.as_deref()
+        == Some("candidate.photo-source-conflict")
+        && p.at
+            .as_ref()
+            .is_some_and(|o| o.column.as_deref() == Some("image_data_url"))));
+}
+
+#[test]
+fn large_escaped_sql_photo_roundtrips_through_real_xlsx_continuations() {
+    use crate::election_config::plan_from_workbook::plan_from_workbook;
+    // Incompressible deterministic synthetic pixels, no photographs of people.
+    let mut seed = 7u32;
+    let rgb: Vec<u8> = (0..160 * 160 * 3)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as u8
+        })
+        .collect();
+    let mut raw = Vec::new();
+    let mut encoder = png::Encoder::new(&mut raw, 160, 160);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&rgb).unwrap();
+    writer.finish().unwrap();
+    assert!(raw.len() > 32_767);
+    let (sql, xlsx) = fixture();
+    let template = with_sql_picture(&sql, "BLOB_GOES_HERE");
+    let (prefix, suffix) = template.split_once("BLOB_GOES_HERE").unwrap();
+    let mut escaped = [prefix.as_bytes(), b"_binary '"].concat();
+    for byte in raw.iter().copied() {
+        match byte {
+            0 => escaped.extend(b"\\0"),
+            0x1a => escaped.extend(b"\\Z"),
+            b'\'' | b'\\' => escaped.extend([b'\\', byte]),
+            _ => escaped.push(byte),
+        }
+    }
+    escaped.push(b'\'');
+    escaped.extend(suffix.bytes());
+    let adapted = adapt(&escaped, &xlsx, &reviewed()).unwrap();
+    let read = plan_from_workbook(&adapted.workbook).unwrap();
+    let typed = read.plan.elections[0].contests[0].candidates[0]
+        .image
+        .as_ref()
+        .unwrap();
+    let reexport = read_xlsx(&write_xlsx(&adapted.workbook).unwrap()).unwrap();
+    // The reader rejoins the physical cells and clears continuation headers.
+    // A single physical cell this large would have been rejected above.
+    assert!(
+        reexport.rows("candidates")[0]
+            .text("image_data_url")
+            .unwrap()
+            .len()
+            > 32_767
+    );
+    let reopened = plan_from_workbook(&reexport).unwrap();
+    assert_eq!(
+        reopened.plan.elections[0].contests[0].candidates[0]
+            .image
+            .as_ref(),
+        Some(typed)
+    );
+}
+
+#[test]
+fn duplicate_source_code_precedes_photo_selection_and_blank_supplement_preserves_sql(
+) {
+    use crate::election_config::workbook_photo::test_png_url;
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let (sql, xlsx) = fixture();
+    let raw = STANDARD
+        .decode(test_png_url(1, 1).split_once(',').unwrap().1)
+        .unwrap();
+    let s = with_sql_picture(&sql, &format!("0x{}", hex::encode(raw)));
+    let shadow=format!("{s}\nINSERT INTO candidate VALUES ('0007','Other','C01','S01','PR01',NULL);");
+    let refused = adapt(shadow.as_bytes(), &xlsx, &reviewed()).unwrap_err();
+    assert!(refused
+        .report
+        .errors()
+        .any(|p| p.code == Code::DuplicateId && p.path.contains("CAND_CODE")));
+    let mut made = BTreeMap::from([(
+        "context".to_string(),
+        row(
+            "Candidates",
+            0,
+            vec![
+                ("annotations.miru:candidate-id", json!("0007")),
+                ("image_data_url", json!("sql-photo")),
+            ],
+        ),
+    )]);
+    let blank = row(
+        "Candidates",
+        0,
+        vec![
+            ("source_candidate_id", json!("0007")),
+            ("image_data_url", json!("   ")),
+        ],
+    );
+    apply_test_candidate_rows(&[blank], &mut made).unwrap();
+    assert_eq!(made["context"].text("image_data_url"), Some("sql-photo"));
+}
+
+fn encrypted_sql_source() -> (Vec<u8>, Vec<u8>) {
+    let (sql, xlsx) = fixture();
+    // Synthetic Rijndael-CBC vectors produced with py3rijndael 0.3.3.
+    let sql = String::from_utf8(sql).unwrap().replace(
+        "INSERT INTO `candidate` VALUES ('0007','Example Candidate','C01','S01','PR01');",
+        "INSERT INTO `candidate` VALUES \
+         ('yIZJxF8TcWZgNwLxl+Gm1R/WRhrd9AiBnrpBbACn258=',\
+          'BelNms03X0PSDt8OtLyDs983PMxHVEE8LyYuAHcfHhA=','C01','S01',\
+          'skAcQQVTesiPZgQ8wm1iSSPrwkaRqSdGY0UksDO/bOQ='),\
+         ('tpAes8bEWnlMNCQr5Fxd9LGdKsC4Y7z0WhGi7sQ4G08=',\
+          '6o5qde3j/kXlhrB+tuOZXdWbgFGXNXiZjkksHcGIzQY/r3RM7GkuQOm4ZUFSo4Rz4x5FheKmID7gtPAqevfD/Q==',\
+          'C01','S01',NULL);",
+    ).replace("`NAMEONBALLOT` text", "`NAMEONBALLOT` text CHARACTER SET utf8mb4");
+    let xlsx = changed_workbook(&xlsx, |sheets| {
+        sheets.push(encrypted_sql_hint(
+            "candidate",
+            &["CAND_CODE", "NAMEONBALLOT", "NOMINATEDBY"],
+        ));
+        sheets.push(rows_sheet(
+            "Candidates",
+            vec![row(
+                "Candidates",
+                2,
+                vec![
+                    ("source_candidate_id", json!("0008")),
+                    ("description", json!("Description from the workbook")),
+                ],
+            )],
+        ));
+    });
+    (format!("SET NAMES latin1;\n{sql}").into_bytes(), xlsx)
+}
+
+fn encrypted_sql_hint(table: &str, columns: &[&str]) -> Sheet {
+    let mut sheet = rows_sheet(
+        "EncryptedSqlColumns",
+        columns
+            .iter()
+            .enumerate()
+            .map(|(index, column)| {
+                row(
+                    "EncryptedSqlColumns",
+                    index + 2,
+                    vec![
+                        ("SqlTable", json!(table)),
+                        ("SqlColumn", json!(column)),
+                    ],
+                )
+            })
+            .collect(),
+    );
+    sheet.headers = vec!["SqlTable".into(), "SqlColumn".into()];
+    sheet
+}
+
+#[test]
+fn encrypted_sql_workbook_requires_credentials_before_conversion() {
+    let (sql, xlsx) = encrypted_sql_source();
+    let refused = adapt(&sql, &xlsx, &reviewed()).unwrap_err();
+    assert_eq!(
+        refused.report.problems[0].id.as_deref(),
+        Some("historical.sql-column-credentials-required")
+    );
+}
+
+fn test_sql_column_credentials() -> SqlColumnCredentials {
+    SqlColumnCredentials {
+        password: "0123456789abcdef0123456789abcdef".into(),
+        iv: "fedcba9876543210fedcba9876543210".into(),
+    }
+}
+
+#[test]
+fn encrypted_sql_columns_are_applied_before_mapping_and_workbook_defaults() {
+    let (sql, xlsx) = encrypted_sql_source();
+    let adapted = adapt_with_sql_column_credentials(
+        &sql,
+        &xlsx,
+        &bound_options(&sql, &xlsx),
+        Some(&test_sql_column_credentials()),
+    )
+    .unwrap();
+    let candidates = adapted.workbook.rows("candidates");
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(
+        candidates[0].text("presentation.i18n.en.name"),
+        Some("Élodie ?")
+    );
+    assert_eq!(
+        candidates[1].text("presentation.i18n.en.name"),
+        Some("Second synthetic candidate with a name spanning blocks")
+    );
+    assert_eq!(
+        candidates[0].text("annotations.miru:candidate-affiliation-id"),
+        Some("PR01")
+    );
+    assert!(candidates[1]
+        .get("annotations.miru:candidate-affiliation-id")
+        .is_none());
+    assert_eq!(
+        candidates[1].text("description"),
+        Some("Description from the workbook")
+    );
+    assert_eq!(adapted.summary.selected_candidates, 2);
+    assert!(adapted.workbook.sheet("encryptedsqlcolumns").is_none());
+    assert_eq!(
+        adapted.workbook.rows("elections")[0].text("presentation.i18n.en.name"),
+        Some("Example Election")
+    );
+}
+
+#[test]
+fn encrypted_sql_empty_hint_preserves_the_ordinary_import() {
+    let (sql, xlsx) = fixture();
+    let ordinary = adapt(&sql, &xlsx, &reviewed()).unwrap();
+    let xlsx = changed_workbook(&xlsx, |sheets| {
+        sheets.push(encrypted_sql_hint("candidate", &[]))
+    });
+    let with_empty = adapt(&sql, &xlsx, &reviewed()).unwrap();
+    assert_ne!(
+        with_empty.summary.workbook_sha256,
+        ordinary.summary.workbook_sha256
+    );
+    assert_eq!(
+        with_empty.workbook.sheet_names(),
+        ordinary.workbook.sheet_names()
+    );
+    for (with_hint, original) in with_empty
+        .workbook
+        .sheets()
+        .iter()
+        .zip(ordinary.workbook.sheets())
+    {
+        assert_eq!(with_hint.rows.len(), original.rows.len());
+        for (with_hint, original) in with_hint.rows.iter().zip(&original.rows) {
+            assert_eq!(
+                with_hint.without(&["annotations.import:provenance"]),
+                original.without(&["annotations.import:provenance"])
+            );
+        }
+    }
+}
+
+#[test]
+fn encrypted_sql_hint_errors_precede_the_credential_prompt() {
+    let (sql, ordinary) = fixture();
+    for (column_names, message) in [
+        (vec!["UNKNOWN"], "no column"),
+        (vec!["NAMEONBALLOT", "NAMEONBALLOT"], "more than once"),
+    ] {
+        let xlsx = changed_workbook(&ordinary, |sheets| {
+            sheets.push(encrypted_sql_hint("candidate", &column_names))
+        });
+        let refused = adapt(&sql, &xlsx, &reviewed()).unwrap_err();
+        let issue = &refused.report.problems[0];
+        assert_eq!(issue.code, Code::InvalidValue);
+        assert!(issue.message.contains(message));
+        assert!(issue.path.contains("EncryptedSqlColumns"));
+    }
+    let xlsx = changed_workbook(&ordinary, |sheets| {
+        let mut hint = encrypted_sql_hint("candidate", &[]);
+        hint.headers[1] = "WrongHeader".into();
+        sheets.push(hint);
+    });
+    assert!(
+        adapt(&sql, &xlsx, &reviewed()).unwrap_err().report.problems[0]
+            .message
+            .contains("must have SqlTable and SqlColumn")
+    );
+}
+
+#[test]
+fn encrypted_sql_refuses_invalid_cells_without_exposing_the_value() {
+    let (sql, xlsx) = encrypted_sql_source();
+    let sql = String::from_utf8(sql).unwrap();
+    let credentials = test_sql_column_credentials();
+    for (ciphertext, charset, message) in [
+        ("secret-!", "utf8mb4", "valid Base64"),
+        ("YQ==", "utf8mb4", "whole 32-byte blocks"),
+        (
+            "vWuyYY89qvprqYX4WluyylGKA7xioYAl4thtUdKKT84=",
+            "utf8mb4",
+            "valid UTF-8",
+        ),
+        (
+            "YCmRwY4DkxLMthUJsDdRcyhYv/MYKZdc52XFciNetMA=",
+            "utf8mb3",
+            "declared column charset",
+        ),
+    ] {
+        let source = sql
+            .replace("BelNms03X0PSDt8OtLyDs983PMxHVEE8LyYuAHcfHhA=", ciphertext)
+            .replace("utf8mb4", charset);
+        let refused = adapt_with_sql_column_credentials(
+            source.as_bytes(),
+            &xlsx,
+            &reviewed(),
+            Some(&credentials),
+        )
+        .unwrap_err();
+        let issue = &refused.report.problems[0];
+        assert_eq!(issue.path, "SQL table candidate row 1 column NAMEONBALLOT");
+        assert!(issue.message.contains(message), "{issue:?}");
+        assert!(!format!("{issue:?}").contains(ciphertext));
+    }
+    let wrong = SqlColumnCredentials {
+        password: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx".into(),
+        ..credentials
+    };
+    let refused = adapt_with_sql_column_credentials(
+        sql.as_bytes(),
+        &xlsx,
+        &reviewed(),
+        Some(&wrong),
+    )
+    .unwrap_err();
+    assert!(refused.report.problems[0].message.contains("valid UTF-8"));
+}
+
+#[test]
+fn encrypted_sql_columns_validate_declared_keys_after_decryption() {
+    let (sql, xlsx) = encrypted_sql_source();
+    let sql = String::from_utf8(sql).unwrap()
+        .replace("`NOMINATEDBY` text); INSERT INTO `candidate`", "`NOMINATEDBY` text, UNIQUE KEY (`CAND_CODE`)); INSERT INTO `candidate`")
+        .replace("tpAes8bEWnlMNCQr5Fxd9LGdKsC4Y7z0WhGi7sQ4G08=", "yIZJxF8TcWZgNwLxl+Gm1R/WRhrd9AiBnrpBbACn258=");
+    let refused = adapt_with_sql_column_credentials(
+        sql.as_bytes(),
+        &xlsx,
+        &reviewed(),
+        Some(&test_sql_column_credentials()),
+    )
+    .unwrap_err();
+    assert_eq!(refused.report.problems[0].code, Code::DuplicateId);
+    assert!(refused.report.problems[0]
+        .message
+        .contains("declared source key"));
+}
+
+fn encrypted_voter_birth_dates(
+    first_sex_literal: &str,
+    second_sex_literal: &str,
+    additional_encrypted_columns: &[&str],
+) -> (Vec<u8>, Vec<u8>) {
+    let (sql, xlsx) = overseas_voter_fixture("", "");
+    // py3rijndael 0.3.3 ciphertext for 1984/03/09 and 2000/02/29.
+    let voters = format!(
+        "CREATE TABLE `voters` (
+            `ID` text, `FIRSTNAME` text, `LASTNAME` text,
+            `COUNTRY` text, `EMBASSY` text, `PRECINCT` text, `ABROADSTATUS` text,
+            `DOBYEAR` varchar(44) DEFAULT NULL, `DOBMONTH` varchar(44) DEFAULT NULL,
+            `DOBDAY` varchar(44) DEFAULT NULL, `SEX` varchar(44) DEFAULT NULL
+        ); INSERT INTO `voters` VALUES
+            ('v-1','First','Example','90','06','0001A','O',
+             'ttmETKTg2a6QeofXOgu5RO0Su5lihm6kDxmptojwQz8=',
+             'NgsuWxN3ghDYyyX9Um7GXii5K/kOCmrLn8o9l3rn42o=',
+             'VLJeiv/j0Emplhpezjo4iyXPGMba31+mV6OdwfVlFYk=',{first_sex_literal}),
+            ('v-2','Second','Example','90','06','0001A','O',
+             'dCliNlp28pXgSkoN1Ls+G6/qzUyZEjuJWWIXIogcAPc=',
+             'Jb+g3l4a941FtIYZL/7bsSlSPfQHzSRIlM5AN+i3Yt4=',
+             'HHV7KxbNqXg8tMKwUMV3Ayn/mudROIZ7YW0Ofr7DPBk=',{second_sex_literal}),
+            ('v-3','Third','Example','90','06','0001A','O',NULL,NULL,NULL,NULL);"
+    );
+    let mut columns = vec!["DOBYEAR", "DOBMONTH", "DOBDAY"];
+    columns.extend_from_slice(additional_encrypted_columns);
+    let xlsx = changed_workbook(&xlsx, |sheets| {
+        sheets.push(encrypted_sql_hint("voters", &columns));
+    });
+    (with_voters(sql, &voters), xlsx)
+}
+
+#[test]
+fn encrypted_sql_birth_date_parts_and_sex_reach_the_census() {
+    for (first_sex, second_sex, additional_columns) in [
+        ("'M'", "'F'", [].as_slice()),
+        (
+            "'Lcir02R+lTQRQvWxTYtjoLxl8E7iULC+ePy3ek98ubY='",
+            "'H33wBo+roA/vGs28BMf8hwyPDS1/2LuOpylS1+hRIr4='",
+            ["SEX"].as_slice(),
+        ),
+    ] {
+        let (sql, xlsx) = encrypted_voter_birth_dates(
+            first_sex,
+            second_sex,
+            additional_columns,
+        );
+        let adapted = adapt_with_sql_column_credentials(
+            &sql,
+            &xlsx,
+            &preserving(),
+            Some(&test_sql_column_credentials()),
+        )
+        .unwrap();
+        let built = build(
+            &adapted.workbook,
+            &TemplateSet::builtin().unwrap(),
+            &BuildOptions::default(),
+            &Sources::default(),
+        )
+        .unwrap();
+        let census = built.voters;
+        let date = census.column("dateOfBirth").unwrap();
+        let sex = census.column("sex").expect("sex in the exported census");
+        let source_month = census.column("source_dob_month").unwrap();
+        assert_eq!(census.rows.len(), 3);
+        assert_eq!(
+            (&*census.rows[0][date], &*census.rows[0][sex]),
+            ("1984-03-09", "M")
+        );
+        assert_eq!(
+            (&*census.rows[1][date], &*census.rows[1][sex]),
+            ("2000-02-29", "F")
+        );
+        assert_eq!(census.rows[0][source_month], "03");
+        assert_eq!((&*census.rows[2][date], &*census.rows[2][sex]), ("", ""));
+    }
+}
+
+#[test]
+fn encrypted_sql_voter_rejects_an_invalid_sex_code_at_its_source() {
+    let (sql, xlsx) =
+        encrypted_voter_birth_dates("'invalid-synthetic-sex'", "'F'", &[]);
+    let error = adapt_with_sql_column_credentials(
+        &sql,
+        &xlsx,
+        &preserving(),
+        Some(&test_sql_column_credentials()),
+    )
+    .unwrap_err();
+    let issue = &error.report.problems[0];
+    assert_eq!(issue.code, Code::InvalidValue);
+    assert_eq!(issue.path, "SQL table voters row 1 column SEX");
+    assert!(!format!("{issue:?}").contains("invalid-synthetic-sex"));
+}
+
+/// Two posts share a jurisdiction and a raw SQL place name. One post serves an
+/// island with no census rows; an unused center must not appear in the profile.
+fn postqual_location_fixture() -> (Vec<u8>, Vec<u8>, Value) {
+    let (legacy, original) = fixture();
+    let sql = post_qualification(&legacy)
+        .replace("('B01','Area One')", "('B01','COASTAL MISSION'),('B02','ISLAND'),('B03','COASTAL MISSION')")
+        .replace("('001002','City One')", "('001002','Mainland'),('001003','Islands'),('001004','Mainland')")
+        .replace("('P01','Post One')", "('P01','NORTH PE'),('P02','SOUTH PCG'),('P03','UNUSED PE')")
+        .replace("('B01','P01','001','002','003')", "('B01','P01','001','002','003'),('B02','P01','001','003','004'),('B03','P02','001','004','005')")
+        .replace("('0010020003','DEST01')", "('0010020003','DEST01'),('0010030004','DEST01'),('0010040005','DEST01')");
+    let sql = postqual_mail_voters(sql.into_bytes(), "('synthetic-a','A','Voter','001','002'),('synthetic-b','B','Voter','001','004')");
+    let profile = json!({"attributes":[
+        {"name":"country","validations":{"options":{"options":["Obsolete/Post"],"ignore.empty.value":true},"length":{"max":120}},"permissions":{"edit":["admin"]}},
+        {"name":"embassy","annotations":{"filterSelectAttribute":"country"},"validations":{"options":{"options":["Old PE"]}}},
+        {"name":"other","validations":{"options":{"options":["retain me"]}}}
+    ],"groups":[{"name":"untouched"}]});
+    let realm = json!({"sslRequired":"external","components":{"org.keycloak.userprofile.UserProfileProvider":[
+        {"providerId":"declarative-user-profile","config":{"kc.user.profile.config":[profile.to_string()],"otherConfig":["keep"]}}
+    ]}});
+    let xlsx = changed_workbook(&original, |sheets| {
+        let elections = &mut sheet_mut(sheets, "elections").rows;
+        set(&mut elections[0], "election_post", json!("NORTH PE"));
+        let mut second = elections[0].clone();
+        set(&mut second, "election_post", json!("SOUTH PCG"));
+        set(&mut second, "alias", json!("e2"));
+        elections.push(second);
+        sheet_mut(sheets, "areas").rows = [
+            ("COASTAL MISSION", "MAINLAND - NORTH PE", "NORTH PE"),
+            ("ISLAND", "ISLAND - NORTH PE", "NORTH PE"),
+            ("COASTAL MISSION", "MAINLAND - SOUTH PCG", "SOUTH PCG"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (source, name, post))| {
+            row(
+                "Areas",
+                i,
+                vec![
+                    ("source_name", json!(source)),
+                    ("name", json!(name)),
+                    ("description", json!(post)),
+                ],
+            )
+        })
+        .collect();
+    });
+    (sql, xlsx, realm)
+}
+
+fn selected_postqual(sql: &[u8], xlsx: &[u8]) -> HistoricalOptions {
+    HistoricalOptions {
+        source_digests: bound_options(sql, xlsx).source_digests,
+        post_coverage: PostCoverage::WorkbookPostsOnly,
+        ..defaulted()
+    }
+}
+
+#[test]
+fn postqual_selected_locations_survive_workbook_wizard_and_explicit_or_base_realm(
+) {
+    use crate::election_config::architect::{compile_plan, Compile, Trustee};
+    use crate::election_config::plan_from_workbook::plan_from_workbook;
+    let (sql, base_xlsx, realm) = postqual_location_fixture();
+    let templ = TemplateSet::builtin().unwrap();
+    for explicit in [false, true] {
+        let xlsx = changed_workbook(&base_xlsx, |sheets| {
+            if explicit {
+                sheets.push(rows_sheet(
+                    "Parameters",
+                    vec![row(
+                        "Parameters",
+                        0,
+                        vec![
+                            ("key", json!("keycloak_event_realm")),
+                            ("value", realm.clone()),
+                        ],
+                    )],
+                ));
+            }
+        });
+        let adapted =
+            adapt(&sql, &xlsx, &selected_postqual(&sql, &xlsx)).unwrap();
+        assert_eq!(adapted.summary.excluded_polling_centers, 1);
+        assert_eq!(adapted.workbook.rows("elections").len(), 2);
+        assert_eq!(adapted.workbook.rows("areas").len(), 3);
+        assert!(adapted
+            .workbook
+            .rows("areas")
+            .iter()
+            .all(|a| a.get("source_name").is_none()));
+        let options = BuildOptions {
+            base_export: (!explicit)
+                .then(|| json!({"keycloak_event_realm":realm})),
+            ..Default::default()
+        };
+        let direct =
+            build(&adapted.workbook, &templ, &options, &Sources::default())
+                .unwrap();
+        let mut wizard = plan_from_workbook(&adapted.workbook).unwrap();
+        wizard.plan.trustees = ["synthetic-1", "synthetic-2"]
+            .map(|name| Trustee {
+                name: name.into(),
+                email: format!("{name}@example.test"),
+            })
+            .to_vec();
+        let compiled = compile_plan(Compile {
+            plan: &wizard.plan,
+            templates: &templ,
+            options: &options,
+            profile: None,
+            sources: Some(&wizard.sources),
+        })
+        .unwrap();
+        for bundle in [&direct, &compiled.bundle] {
+            let realm = &bundle.export["keycloak_event_realm"];
+            assert_eq!(realm["sslRequired"], "external");
+            let cfg = &realm["components"]
+                ["org.keycloak.userprofile.UserProfileProvider"][0]["config"];
+            assert_eq!(cfg["otherConfig"], json!(["keep"]));
+            let profile: Value = serde_json::from_str(
+                cfg["kc.user.profile.config"][0].as_str().unwrap(),
+            )
+            .unwrap();
+            let attrs = &profile["attributes"];
+            assert_eq!(
+                attrs[0]["validations"]["options"]["options"],
+                json!([
+                    "Island/North PE",
+                    "Mainland/North PE",
+                    "Mainland/South PCG"
+                ])
+            );
+            assert_eq!(
+                attrs[1]["validations"]["options"]["options"],
+                json!(["North PE", "South PCG"])
+            );
+            assert_eq!(
+                attrs[0]["validations"]["options"]["ignore.empty.value"],
+                true
+            );
+            assert_eq!(attrs[0]["validations"]["length"]["max"], 120);
+            assert_eq!(attrs[0]["permissions"]["edit"], json!(["admin"]));
+            assert_eq!(
+                attrs[1]["annotations"]["filterSelectAttribute"],
+                "country"
+            );
+            assert_eq!(
+                attrs[2]["validations"]["options"]["options"],
+                json!(["retain me"])
+            );
+            assert_eq!(profile["groups"], json!([{"name":"untouched"}]));
+            let col = |k| bundle.voters.column(k).unwrap();
+            assert_eq!(bundle.voters.rows.len(), 2);
+            for v in &bundle.voters.rows {
+                for (i, key) in [(0, "country"), (1, "embassy")] {
+                    assert!(attrs[i]["validations"]["options"]["options"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!(v[col(key)])));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn postqual_source_name_requires_an_exact_unique_source_and_post_pair() {
+    let (sql, base, _) = postqual_location_fixture();
+    let dup = changed_workbook(&base, |s| {
+        let rows = &mut sheet_mut(s, "areas").rows;
+        let mut copy = rows[0].clone();
+        set(&mut copy, "name", json!("Other"));
+        rows.push(copy);
+    });
+    refused_code(
+        &sql,
+        &dup,
+        &selected_postqual(&sql, &dup),
+        Code::DuplicateId,
+    );
+    let wrong = changed_workbook(&base, |s| {
+        set(
+            &mut sheet_mut(s, "areas").rows[0],
+            "description",
+            json!("UNUSED PE"),
+        )
+    });
+    assert!(adapt(&sql, &wrong, &selected_postqual(&sql, &wrong)).is_err());
+}
+
+#[test]
+fn postqual_locations_keep_hyphenated_jurisdictions_and_reject_disagreeing_posts(
+) {
+    assert_eq!(
+        location("EAST-ISLAND - POST PCG", "POST PCG").0,
+        "East-Island/Post PCG"
+    );
+    assert_eq!(
+        location("EAST-ISLAND", "POST PCG").0,
+        "East-Island/Post PCG"
+    );
+    assert_eq!(
+        location("EAST-ISLAND-POST PCG", "POST PCG").0,
+        "East-Island/Post PCG"
+    );
+    let (sql, base, _) = postqual_location_fixture();
+    let wrong = changed_workbook(&base, |s| {
+        set(
+            &mut sheet_mut(s, "areas").rows[0],
+            "name",
+            json!("MAINLAND - SOUTH PCG"),
+        )
+    });
+    refused_code(
+        &sql,
+        &wrong,
+        &selected_postqual(&sql, &wrong),
+        Code::ConflictingColumns,
+    );
+}
+
+#[test]
+fn historical_location_options_reject_malformed_validators_without_replacing_the_rest(
+) {
+    let (sql, base, mut realm) = postqual_location_fixture();
+    let slot = &mut realm["components"]
+        ["org.keycloak.userprofile.UserProfileProvider"][0]["config"]
+        ["kc.user.profile.config"][0];
+    let mut profile: Value =
+        serde_json::from_str(slot.as_str().unwrap()).unwrap();
+    profile["attributes"][0]["validations"]["options"] =
+        json!("not an options validator");
+    *slot = json!(profile.to_string());
+    let adapted = adapt(&sql, &base, &selected_postqual(&sql, &base)).unwrap();
+    let options = BuildOptions {
+        base_export: Some(json!({"keycloak_event_realm":realm})),
+        ..Default::default()
+    };
+    let errors = build(
+        &adapted.workbook,
+        &TemplateSet::builtin().unwrap(),
+        &options,
+        &Sources::default(),
+    )
+    .err()
+    .expect("malformed restrictions must not become a usable package");
+    assert!(errors.problems.iter().any(|p| p.code == Code::InvalidValue
+        && p.message.contains("options validator")));
+}
+
+/// Meta #15465: an election's `ALLOW_INIT_REPORT` in the supplemental
+/// workbook survives the Architect's historical door — converted, opened as a
+/// plan (`openFromHistorical`) and compiled (`compilePlan`) — rather than only
+/// the direct build.
+#[test]
+fn an_init_report_action_survives_the_historical_plan_route() {
+    use crate::election_config::{
+        architect, plan_from_workbook::plan_from_workbook,
+    };
+
+    let (sql, bytes) = fixture();
+    let workbook = read_xlsx(&bytes).unwrap();
+    let mut sheets = workbook.sheets().to_vec();
+    let schedule = sheets
+        .iter_mut()
+        .find(|s| s.key == "scheduledevents")
+        .unwrap();
+    // The demo workbook's shape: an action, and no voting window at all.
+    schedule.rows = vec![row(
+        "ScheduledEvents",
+        0,
+        vec![
+            ("election_alias", json!("e1")),
+            ("type", json!("ALLOW_INIT_REPORT")),
+            ("date", json!("2026-11-29T12:00:00+08:00")),
+        ],
+    )];
+    let xlsx = write_xlsx(&Workbook::new(sheets).unwrap()).unwrap();
+    let adapted = adapt(&sql, &xlsx, &reviewed()).unwrap();
+    let read = plan_from_workbook(&adapted.workbook)
+        .expect("the converted workbook opens in the wizard");
+    let mut plan =
+        architect::read_plan_value(serde_json::to_value(&read.plan).unwrap())
+            .unwrap()
+            .plan;
+    plan.trustees = ["trustee-a", "trustee-b"]
+        .map(|name| architect::Trustee {
+            name: name.into(),
+            email: format!("{name}@example.test"),
+        })
+        .to_vec();
+    plan.trustee_threshold = 2;
+    let templates = TemplateSet::builtin().unwrap();
+    let compiled = architect::compile_plan(architect::Compile {
+        plan: &plan,
+        templates: &templates,
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: Some(&read.sources),
+    })
+    .unwrap_or_else(|report| panic!("the plan compiles:\n{report}"));
+    let rows = &compiled.bundle.scheduled_events.rows;
+    assert_eq!(rows.len(), 1);
+    let election_id = compiled.bundle.export["elections"][0]["id"].clone();
+    assert_eq!(
+        rows[0][8],
+        crate::election_config::JsonField::string("ALLOW_INIT_REPORT")
+    );
+    assert_eq!(
+        rows[0][9],
+        crate::election_config::JsonField::Value(json!({
+            "cron": null,
+            "scheduled_date": "2026-11-29T12:00:00+08:00",
+        }))
+    );
+    assert_eq!(
+        rows[0][10],
+        crate::election_config::JsonField::Value(
+            json!({"election_id": election_id})
+        )
+    );
+}
+
+/// The fixture's supplemental workbook with these ScheduledEvents rows,
+/// converted and opened as a plan the way the Architect's historical door does.
+fn opened_with_schedule(
+    rows: Vec<Row>,
+) -> Result<crate::election_config::plan_from_workbook::ReadPlan, Report> {
+    let (sql, bytes) = fixture();
+    let workbook = read_xlsx(&bytes).unwrap();
+    let mut sheets = workbook.sheets().to_vec();
+    sheets
+        .iter_mut()
+        .find(|s| s.key == "scheduledevents")
+        .unwrap()
+        .rows = rows;
+    let xlsx = write_xlsx(&Workbook::new(sheets).unwrap()).unwrap();
+    let adapted = adapt(&sql, &xlsx, &reviewed()).unwrap();
+    crate::election_config::plan_from_workbook::plan_from_workbook(
+        &adapted.workbook,
+    )
+}
+
+/// An election's enrollment opening in the supplemental workbook survives the
+/// historical door: converted, opened as a plan and compiled. The close is a
+/// row naming no election, which is the whole event's (Meta #15588): Step
+/// closes enrollment for every election at once.
+#[test]
+fn an_enrollment_opening_survives_the_historical_plan_route() {
+    use crate::election_config::architect;
+
+    let opening = row(
+        "ScheduledEvents",
+        0,
+        vec![
+            ("election_alias", json!("e1")),
+            ("type", json!("START_ENROLLMENT_PERIOD")),
+            ("date", json!("2026-11-29T12:00:00+08:00")),
+        ],
+    );
+    let closing = row(
+        "ScheduledEvents",
+        1,
+        vec![
+            ("type", json!("END_ENROLLMENT_PERIOD")),
+            ("date", json!("2026-12-20T17:00:00+08:00")),
+        ],
+    );
+    let read = opened_with_schedule(vec![opening, closing])
+        .expect("the converted workbook opens in the wizard");
+    let mut plan =
+        architect::read_plan_value(serde_json::to_value(&read.plan).unwrap())
+            .unwrap()
+            .plan;
+    plan.trustees = ["trustee-a", "trustee-b"]
+        .map(|name| architect::Trustee {
+            name: name.into(),
+            email: format!("{name}@example.test"),
+        })
+        .to_vec();
+    plan.trustee_threshold = 2;
+    let templates = TemplateSet::builtin().unwrap();
+    let compiled = architect::compile_plan(architect::Compile {
+        plan: &plan,
+        templates: &templates,
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: Some(&read.sources),
+    })
+    .unwrap_or_else(|report| panic!("the plan compiles:\n{report}"));
+    let rows = &compiled.bundle.scheduled_events.rows;
+    assert_eq!(rows.len(), 2);
+    let election_id = compiled.bundle.export["elections"][0]["id"].clone();
+    let of_kind = |kind: &str| {
+        rows.iter()
+            .find(|row| {
+                row[8] == crate::election_config::JsonField::string(kind)
+            })
+            .unwrap_or_else(|| panic!("{kind} is scheduled"))
+    };
+    let opens = of_kind("START_ENROLLMENT_PERIOD");
+    assert_eq!(
+        opens[9],
+        crate::election_config::JsonField::Value(json!({
+            "cron": null,
+            "scheduled_date": "2026-11-29T12:00:00+08:00",
+        }))
+    );
+    assert_eq!(
+        opens[10],
+        crate::election_config::JsonField::Value(
+            json!({"election_id": election_id})
+        )
+    );
+    let closes = of_kind("END_ENROLLMENT_PERIOD");
+    assert_eq!(
+        closes[9],
+        crate::election_config::JsonField::Value(json!({
+            "cron": null,
+            "scheduled_date": "2026-12-20T17:00:00+08:00",
+        }))
+    );
+    assert_ne!(
+        closes[10],
+        crate::election_config::JsonField::Value(
+            json!({"election_id": election_id})
+        ),
+        "the close is the event's, not one election's"
+    );
+}
+
+/// An enrollment that opens and never closes is allowed (meta#15588): no
+/// warning when the converted workbook opens, no error when it is validated.
+#[test]
+fn an_enrollment_opening_without_a_close_is_allowed_on_the_historical_route() {
+    let opening = row(
+        "ScheduledEvents",
+        0,
+        vec![
+            ("election_alias", json!("e1")),
+            ("type", json!("START_ENROLLMENT_PERIOD")),
+            ("date", json!("2026-11-29T12:00:00+08:00")),
+        ],
+    );
+    let read = opened_with_schedule(vec![opening])
+        .expect("the converted workbook opens in the wizard");
+    assert!(
+        !read
+            .report
+            .problems
+            .iter()
+            .any(|problem| problem.message.contains("ENROLLMENT")),
+        "{}",
+        read.report
+    );
+    let checked = crate::election_config::architect::validate_plan(
+        &read.plan,
+        &read.sources,
+    );
+    assert!(
+        !checked
+            .errors()
+            .any(|problem| problem.message.contains("ENROLLMENT")),
+        "{checked}"
+    );
+}
+
+/// A supplemental-workbook row with an alias is that election's, and the
+/// platform closes enrollment for the whole event, so an election's
+/// END_ENROLLMENT_PERIOD is refused when the converted workbook is opened
+/// rather than imported as a close for every election.
+#[test]
+fn an_elections_enrollment_close_is_refused_on_the_historical_plan_route() {
+    let close = row(
+        "ScheduledEvents",
+        0,
+        vec![
+            ("election_alias", json!("e1")),
+            ("type", json!("END_ENROLLMENT_PERIOD")),
+            ("date", json!("2027-01-15T17:00:00+08:00")),
+        ],
+    );
+    let refused = opened_with_schedule(vec![close])
+        .expect_err("an election's enrollment close is refused");
+    assert!(
+        refused.errors().any(|p| p.message.contains("event-wide")
+            && p.message.contains("END_ENROLLMENT_PERIOD")),
+        "{refused}"
+    );
+}
+
+fn ert_areas() -> BTreeMap<String, Row> {
+    [
+        ("area-th", "KINGDOM OF THAILAND"),
+        ("area-bd", "PEOPLES REPUBLIC OF BANGLADESH"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(n, (id, name))| {
+        (
+            id.to_string(),
+            row(
+                "Areas",
+                n,
+                vec![("external_id", json!(id)), ("name", json!(name))],
+            ),
+        )
+    })
+    .collect()
+}
+
+fn official_voters() -> Vec<Row> {
+    vec![row(
+        "Voters",
+        0,
+        vec![
+            ("username", json!("v-0000")),
+            ("area.external_id", json!("area-th")),
+        ],
+    )]
+}
+
+fn ert_row(n: usize, extra: Vec<(&str, Value)>) -> Row {
+    let mut cells = vec![
+        ("username", json!(format!("ert-th-{n:03}"))),
+        ("ert", json!(true)),
+        ("area_name", json!("KINGDOM OF THAILAND")),
+        ("authorized-election-ids", json!(["e1-test"])),
+        ("email", json!(format!("ert-th-{n:03}@example.test"))),
+    ];
+    for (column, value) in extra {
+        cells.retain(|(name, _)| *name != column);
+        cells.push((column, value));
+    }
+    row("Voters", n, cells)
+}
+
+#[test]
+fn flagged_voters_rows_become_the_ert_census_and_never_the_official_one() {
+    let sheet = rows_sheet(
+        "Voters",
+        vec![
+            ert_row(0, vec![]),
+            ert_row(1, vec![("ert", json!("TRUE")), ("enabled", json!(true))]),
+            // An official supplement beside them, as before.
+            row(
+                "Voters",
+                2,
+                vec![
+                    ("username", json!("v-0000")),
+                    ("ert", json!(false)),
+                    ("email_verified", json!(true)),
+                ],
+            ),
+        ],
+    );
+    let ert =
+        ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas()).unwrap();
+    assert_eq!(ert.len(), 2);
+    assert_eq!(ert[0].get("username"), Some(&json!("ert-th-000")));
+    assert_eq!(ert[0].get("area.external_id"), Some(&json!("area-th")));
+    assert_eq!(
+        ert[0].get("authorized-election-ids"),
+        Some(&json!(["e1-test"]))
+    );
+    assert_eq!(ert[0].get("email"), Some(&json!("ert-th-000@example.test")));
+    assert_eq!(ert[1].get("enabled"), Some(&json!(true)));
+    for voter in &ert {
+        assert!(voter.get("ert").is_none() && voter.get("area_name").is_none());
+    }
+
+    // The official census gets only its own supplement: no ERT account, and
+    // no "no source census row" refusal for the ERT usernames.
+    let mut official = official_voters();
+    apply_voter_rows(
+        Some(&sheet),
+        &mut official,
+        CensusPolicy::PreserveSourceVoters,
+    )
+    .unwrap();
+    assert_eq!(official.len(), 1);
+    assert_eq!(official[0].get("email_verified"), Some(&json!(true)));
+    assert!(official[0].get("ert").is_none());
+}
+
+#[test]
+fn an_unmarked_row_without_a_census_account_is_still_refused() {
+    for flag in [
+        None,
+        Some(json!(false)),
+        Some(json!("FALSE")),
+        Some(json!("")),
+    ] {
+        let mut cells = vec![
+            ("username", json!("ert-th-000")),
+            ("email", json!("x@example.test")),
+        ];
+        if let Some(flag) = flag.clone() {
+            cells.push(("ert", flag));
+        }
+        let sheet = rows_sheet("Voters", vec![row("Voters", 0, cells)]);
+        let mut official = official_voters();
+        let refused = apply_voter_rows(
+            Some(&sheet),
+            &mut official,
+            CensusPolicy::PreserveSourceVoters,
+        )
+        .unwrap_err();
+        assert_eq!(refused.code, Code::DanglingReference, "{flag:?}");
+        assert!(ert_voter_rows(Some(&sheet), &official, &ert_areas())
+            .unwrap()
+            .is_empty());
+    }
+    // An official row may not state an area: it comes from SQL.
+    let sheet = rows_sheet(
+        "Voters",
+        vec![row(
+            "Voters",
+            0,
+            vec![
+                ("username", json!("v-0000")),
+                ("area_name", json!("KINGDOM OF THAILAND")),
+            ],
+        )],
+    );
+    let refused = apply_voter_rows(
+        Some(&sheet),
+        &mut official_voters(),
+        CensusPolicy::PreserveSourceVoters,
+    )
+    .unwrap_err();
+    assert_eq!(refused.code, Code::ConflictingColumns);
+}
+
+#[test]
+fn a_flagged_row_is_refused_rather_than_guessed() {
+    let refusals: Vec<(Row, Option<&str>)> = vec![
+        // Only TRUE, FALSE or blank flag a row.
+        (ert_row(0, vec![("ert", json!("yes"))]), Some("ert")),
+        (ert_row(0, vec![("ert", json!(1))]), Some("ert")),
+        // Its area is a configured one, stated by name, exactly once.
+        (
+            ert_row(0, vec![("area_name", json!(""))]),
+            Some("area_name"),
+        ),
+        (
+            ert_row(0, vec![("area_name", json!("ATLANTIS"))]),
+            Some("area_name"),
+        ),
+        // A stated eligibility must still be valid.
+        (
+            ert_row(0, vec![("authorized-election-ids", json!(7))]),
+            Some("authorized-election-ids"),
+        ),
+        // It is nobody: no official username, no real address, no identity.
+        (
+            ert_row(0, vec![("username", json!("v-0000"))]),
+            Some("username"),
+        ),
+        (
+            ert_row(0, vec![("email", json!("someone@gmail.com"))]),
+            Some("email"),
+        ),
+        (
+            ert_row(
+                0,
+                vec![("sequent.read-only.id-card-number", json!("P123"))],
+            ),
+            Some("sequent.read-only.id-card-number"),
+        ),
+    ];
+    for (bad, column) in refusals {
+        let sheet = rows_sheet("Voters", vec![bad.clone()]);
+        let refused =
+            ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas())
+                .expect_err(&format!("{:?}", bad.cells));
+        assert_eq!(
+            refused.at.as_ref().and_then(|at| at.column.as_deref()),
+            column,
+            "{:?}",
+            bad.cells
+        );
+    }
+    // The same synthetic voter twice.
+    let sheet =
+        rows_sheet("Voters", vec![ert_row(0, vec![]), ert_row(0, vec![])]);
+    let refused =
+        ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas())
+            .unwrap_err();
+    assert_eq!(refused.code, Code::DuplicateId);
+    // An area name two configured areas share.
+    let mut areas = ert_areas();
+    areas.insert(
+        "area-th-2".into(),
+        row(
+            "Areas",
+            2,
+            vec![
+                ("external_id", json!("area-th-2")),
+                ("name", json!("KINGDOM OF THAILAND")),
+            ],
+        ),
+    );
+    let sheet = rows_sheet("Voters", vec![ert_row(0, vec![])]);
+    let refused =
+        ert_voter_rows(Some(&sheet), &official_voters(), &areas).unwrap_err();
+    assert!(
+        refused.message.contains("more than one"),
+        "{}",
+        refused.message
+    );
+}
+
+/// The ERT test areas, each with its configured Post as its description.
+fn ert_areas_with_posts() -> BTreeMap<String, Row> {
+    let mut areas = ert_areas();
+    for (id, post) in [("area-th", "BANGKOK PE"), ("area-bd", "DHAKA PE")] {
+        set(areas.get_mut(id).unwrap(), "description", json!(post));
+    }
+    areas
+}
+
+/// A generated, fictional identity: no real person's name or birthday.
+fn fictional_identity(n: usize) -> Vec<(&'static str, Value)> {
+    vec![
+        ("first_name", json!(format!("Testfirst{n}"))),
+        ("middleName", json!(format!("Testmiddle{n}"))),
+        ("last_name", json!(format!("Testlast{n}"))),
+        ("dateOfBirth", json!(format!("2000-01-{:02}", n + 1))),
+    ]
+}
+
+#[test]
+fn a_flagged_row_may_carry_a_generated_identity_with_its_posts_embassy() {
+    let mut rows = vec![ert_row(0, fictional_identity(0))];
+    // Blank identity values are accepted and carry nothing.
+    rows.push(ert_row(
+        1,
+        vec![
+            ("first_name", json!("")),
+            ("middleName", Value::Null),
+            ("last_name", json!("  ")),
+            ("dateOfBirth", json!("")),
+        ],
+    ));
+    // An identity-less row, as before.
+    rows.push(ert_row(2, vec![]));
+    let sheet = rows_sheet("Voters", rows);
+    let areas = ert_areas_with_posts();
+    let ert = ert_voter_rows(Some(&sheet), &official_voters(), &areas).unwrap();
+    assert_eq!(ert.len(), 3);
+    for (column, value) in fictional_identity(0) {
+        assert_eq!(ert[0].get(column), Some(&value), "{column}");
+    }
+    // The embassy is the configured Post's, formatted as the official
+    // census's is, never the area name's.
+    let post = format_embassy("BANGKOK PE");
+    assert_eq!(ert[0].get("embassy"), Some(&json!(post)));
+    assert_ne!(post, format_embassy("KINGDOM OF THAILAND"));
+    // Rows without an identity are exactly the rows they were before.
+    let plain =
+        rows_sheet("Voters", vec![ert_row(1, vec![]), ert_row(2, vec![])]);
+    let before =
+        ert_voter_rows(Some(&plain), &official_voters(), &areas).unwrap();
+    assert_eq!(ert[1].cells, before[0].cells);
+    assert_eq!(ert[2].cells, before[1].cells);
+    for voter in &ert[1..] {
+        for column in ERT_IDENTITY_COLUMNS.iter().chain(&["embassy"]) {
+            assert!(voter.get(column).is_none(), "{column}");
+        }
+    }
+}
+
+#[test]
+fn a_flagged_rows_identity_is_refused_rather_than_guessed() {
+    let refusals: Vec<(Row, &str)> = vec![
+        // dateOfBirth is a real date written strictly YYYY-MM-DD.
+        (
+            ert_row(0, vec![("dateOfBirth", json!("2000-1-01"))]),
+            "dateOfBirth",
+        ),
+        (
+            ert_row(0, vec![("dateOfBirth", json!("2000-02-30"))]),
+            "dateOfBirth",
+        ),
+        (
+            ert_row(0, vec![("dateOfBirth", json!("01/02/2000"))]),
+            "dateOfBirth",
+        ),
+        (
+            ert_row(0, vec![("dateOfBirth", json!("20000102"))]),
+            "dateOfBirth",
+        ),
+        (
+            ert_row(
+                0,
+                vec![("dateOfBirth", json!("2000-01-02T00:00:00+00:00"))],
+            ),
+            "dateOfBirth",
+        ),
+        (
+            ert_row(0, vec![("dateOfBirth", json!("+2000-01-02"))]),
+            "dateOfBirth",
+        ),
+        (
+            ert_row(0, vec![("dateOfBirth", json!(36527))]),
+            "dateOfBirth",
+        ),
+        // Names are text.
+        (ert_row(0, vec![("first_name", json!(7))]), "first_name"),
+        (ert_row(0, vec![("last_name", json!(true))]), "last_name"),
+        (
+            ert_row(0, vec![("middleName", json!("Test\u{7}"))]),
+            "middleName",
+        ),
+        // The embassy and the ID card are never stated by the row.
+        (
+            ert_row(0, vec![("embassy", json!("Bangkok PE"))]),
+            "embassy",
+        ),
+        (
+            ert_row(
+                0,
+                [
+                    fictional_identity(0),
+                    vec![("sequent.read-only.id-card-number", json!("P123"))],
+                ]
+                .concat(),
+            ),
+            "sequent.read-only.id-card-number",
+        ),
+    ];
+    for (bad, column) in refusals {
+        let sheet = rows_sheet("Voters", vec![bad.clone()]);
+        let refused = ert_voter_rows(
+            Some(&sheet),
+            &official_voters(),
+            &ert_areas_with_posts(),
+        )
+        .expect_err(&format!("{:?}", bad.cells));
+        assert_eq!(
+            refused.at.as_ref().and_then(|at| at.column.as_deref()),
+            Some(column),
+            "{:?}",
+            bad.cells
+        );
+    }
+    // An identity needs the area's configured Post; it is never invented
+    // from the area name.
+    let sheet = rows_sheet("Voters", vec![ert_row(0, fictional_identity(0))]);
+    let refused =
+        ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas())
+            .unwrap_err();
+    assert!(
+        refused.message.contains("configured Post"),
+        "{}",
+        refused.message
+    );
+    // Without an identity, an area with no Post is accepted as before.
+    let sheet = rows_sheet("Voters", vec![ert_row(0, vec![])]);
+    ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas()).unwrap();
+}
+
+#[test]
+fn an_official_row_may_not_state_an_identity_but_may_leave_it_blank() {
+    for (column, value) in fictional_identity(0) {
+        let sheet = rows_sheet(
+            "Voters",
+            vec![row(
+                "Voters",
+                0,
+                vec![
+                    ("username", json!("v-0000")),
+                    ("ert", json!(false)),
+                    (column, value.clone()),
+                ],
+            )],
+        );
+        let refused = apply_voter_rows(
+            Some(&sheet),
+            &mut official_voters(),
+            CensusPolicy::PreserveSourceVoters,
+        )
+        .unwrap_err();
+        assert_eq!(refused.code, Code::ConflictingColumns, "{column}");
+        assert_eq!(
+            refused.at.as_ref().and_then(|at| at.column.as_deref()),
+            Some(column)
+        );
+        assert!(
+            ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas())
+                .unwrap()
+                .is_empty()
+        );
+    }
+    // The identity headers are accepted; blank cells under them change nothing.
+    let sheet = rows_sheet(
+        "Voters",
+        vec![row(
+            "Voters",
+            0,
+            vec![
+                ("username", json!("v-0000")),
+                ("email_verified", json!(true)),
+                ("first_name", json!("")),
+                ("dateOfBirth", Value::Null),
+            ],
+        )],
+    );
+    let mut official = official_voters();
+    apply_voter_rows(
+        Some(&sheet),
+        &mut official,
+        CensusPolicy::PreserveSourceVoters,
+    )
+    .unwrap();
+    assert_eq!(
+        official[0].cells,
+        vec![
+            ("username".to_string(), json!("v-0000")),
+            ("area.external_id".to_string(), json!("area-th")),
+            ("email_verified".to_string(), json!(true)),
+        ]
+    );
+    // Any other identity-like header is still refused outright.
+    for header in ["embassy", "firstName", "date_of_birth", "suffix"] {
+        let sheet = rows_sheet(
+            "Voters",
+            vec![row(
+                "Voters",
+                0,
+                vec![("username", json!("v-0000")), (header, json!("x"))],
+            )],
+        );
+        let refused = apply_voter_rows(
+            Some(&sheet),
+            &mut official_voters(),
+            CensusPolicy::PreserveSourceVoters,
+        )
+        .unwrap_err();
+        assert_eq!(refused.code, Code::ConflictingColumns, "{header}");
+    }
+}
+
+/// The Voters sheet of a release-shaped workbook: every identity header
+/// present, eight synthetic ERT accounts of `area` eligible for `twin`, only
+/// the first two with a (generated) identity.
+fn release_shaped_ert_overlay(area: &str, twin: &str) -> Vec<u8> {
+    release_shaped_ert_overlay_with(area, twin, fictional_identity)
+}
+
+/// [`release_shaped_ert_overlay`], the first two accounts' identities from
+/// `identity_of`.
+fn release_shaped_ert_overlay_with(
+    area: &str,
+    twin: &str,
+    identity_of: fn(usize) -> Vec<(&'static str, Value)>,
+) -> Vec<u8> {
+    let headers: Vec<String> = [
+        "username",
+        "email",
+        "email_verified",
+        "enabled",
+        "authorized-election-ids",
+        "ert",
+        "area_name",
+        "first_name",
+        "middleName",
+        "last_name",
+        "dateOfBirth",
+    ]
+    .iter()
+    .map(|header| header.to_string())
+    .collect();
+    let rows = (0..8)
+        .map(|n| {
+            let identity = if n < 2 { identity_of(n) } else { vec![] };
+            ert_row(
+                n,
+                [
+                    vec![
+                        ("area_name", json!(area)),
+                        ("authorized-election-ids", json!([twin])),
+                        ("email_verified", json!(true)),
+                        ("enabled", json!(true)),
+                    ],
+                    identity,
+                ]
+                .concat(),
+            )
+        })
+        .collect();
+    let (_, xlsx) = overseas_voter_fixture("", "");
+    let workbook = crate::election_config::xlsx::read_xlsx(&xlsx).unwrap();
+    let mut sheets = workbook.sheets().to_vec();
+    let mut voters = rows_sheet("Voters", rows);
+    voters.headers = headers;
+    sheets.push(voters);
+    write_xlsx(&Workbook::new(sheets).unwrap()).unwrap()
+}
+
+fn read_csv(bytes: &[u8]) -> (Vec<String>, Vec<BTreeMap<String, String>>) {
+    let mut reader = csv::Reader::from_reader(bytes);
+    let headers: Vec<String> = reader
+        .headers()
+        .unwrap()
+        .iter()
+        .map(str::to_string)
+        .collect();
+    let rows = reader
+        .records()
+        .map(|record| {
+            headers
+                .iter()
+                .cloned()
+                .zip(record.unwrap().iter().map(str::to_string))
+                .collect()
+        })
+        .collect();
+    (headers, rows)
+}
+
+#[test]
+fn a_release_shaped_ert_roster_keeps_its_generated_identities_in_the_ert_census_alone(
+) {
+    let (sql, xlsx) = overseas_voter_fixture("", "");
+    let official = adapt(&sql, &xlsx, &preserving()).unwrap().workbook;
+    let (_, election, area) = ert_overlay(&sql, json!("twin"));
+    let twin = format!("{election}:test");
+    let workbook = release_shaped_ert_overlay(&area, &twin);
+    // The headers survive the xlsx round trip, identity columns included.
+    let read = crate::election_config::xlsx::read_xlsx(&workbook).unwrap();
+    let voters_sheet = read.sheet("voters").unwrap();
+    for header in ERT_IDENTITY_COLUMNS {
+        assert!(voters_sheet.headers.iter().any(|h| h == header), "{header}");
+    }
+    assert_eq!(voters_sheet.rows.len(), 8);
+
+    let paired = adapt(&sql, &workbook, &comelec_default_decisions())
+        .unwrap()
+        .workbook;
+    // The official roster is the official build's, untouched.
+    assert_eq!(
+        sheet_rows(&paired, "voters")
+            .iter()
+            .map(|row| row.cells.clone())
+            .collect::<Vec<_>>(),
+        sheet_rows(&official, "voters")
+            .iter()
+            .map(|row| row.cells.clone())
+            .collect::<Vec<_>>()
+    );
+    // The embassy is the area's configured Post, formatted as for the
+    // official voters of that area.
+    let area_row = sheet_rows(&paired, "areas")
+        .iter()
+        .find(|row| row.text("name") == Some(area.as_str()))
+        .unwrap();
+    let area_id = area_row.text("external_id").unwrap().to_string();
+    let embassy = format_embassy(area_row.text("description").unwrap());
+    assert!(!embassy.is_empty());
+    assert_ne!(embassy, format_embassy(&area));
+    for voter in sheet_rows(&paired, "voters")
+        .iter()
+        .filter(|row| row.text("area.external_id") == Some(area_id.as_str()))
+    {
+        assert_eq!(voter.text("embassy"), Some(embassy.as_str()));
+    }
+
+    let bundle = build(
+        &paired,
+        &TemplateSet::builtin().unwrap(),
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .unwrap();
+    let layout = archive::layout(&bundle);
+    let member = |name: &str| {
+        layout
+            .importable
+            .iter()
+            .find(|artifact| artifact.name == name)
+            .unwrap_or_else(|| panic!("{name} in the event zip"))
+            .bytes
+            .clone()
+    };
+    // The actual ERT census member of the event zip.
+    let (columns, ert) =
+        read_csv(&member(&format!("ert_census-{}.csv", bundle.event_id)));
+    assert_eq!(ert.len(), 8);
+    for column in ERT_IDENTITY_COLUMNS.iter().chain(&["embassy"]) {
+        assert!(columns.iter().any(|c| c == column), "{column}: {columns:?}");
+    }
+    for (n, voter) in ert.iter().enumerate() {
+        assert_eq!(voter["username"], format!("ert-th-{n:03}"));
+        assert_eq!(voter["area_name"], area);
+        assert_eq!(voter["authorized-election-ids"], twin);
+        if n < 2 {
+            for (column, value) in fictional_identity(n) {
+                assert_eq!(voter[column], value.as_str().unwrap(), "{column}");
+            }
+            assert_eq!(voter["embassy"], embassy);
+        } else {
+            // The identity-less accounts stay identity-less.
+            for column in ERT_IDENTITY_COLUMNS.iter().chain(&["embassy"]) {
+                assert_eq!(voter[*column], "", "{n} {column}");
+            }
+        }
+    }
+    // The official census member holds none of them, nor their identities.
+    let census = layout
+        .importable
+        .iter()
+        .find(|artifact| {
+            crate::election_config::package_contract::is_census_member(
+                &artifact.name,
+            )
+        })
+        .unwrap();
+    let (_, official_rows) = read_csv(&census.bytes);
+    assert_eq!(official_rows.len(), sheet_rows(&official, "voters").len());
+    let text = String::from_utf8(census.bytes.clone()).unwrap();
+    for needle in [
+        "ert-th-",
+        "Testfirst",
+        "Testmiddle",
+        "Testlast",
+        "2000-01-01",
+    ] {
+        assert!(!text.contains(needle), "{needle} in the official census");
+    }
+}
+
+/// A release-shaped roster where every identity cell is blank builds the
+/// same ERT census as one with no identity headers at all.
+#[test]
+fn blank_identity_headers_leave_the_ert_census_as_it_was() {
+    let (sql, _) = overseas_voter_fixture("", "");
+    let (plain, election, area) = ert_overlay(&sql, json!("twin"));
+    let twin = format!("{election}:test");
+    let census = |xlsx: &[u8]| {
+        let paired = adapt(&sql, xlsx, &comelec_default_decisions())
+            .unwrap()
+            .workbook;
+        build(
+            &paired,
+            &TemplateSet::builtin().unwrap(),
+            &BuildOptions::default(),
+            &Sources::default(),
+        )
+        .unwrap()
+        .ert_voters
+        .unwrap()
+    };
+    // The headers alone, no identity values: one row, as ert_overlay's.
+    let (_, xlsx) = overseas_voter_fixture("", "");
+    let workbook = crate::election_config::xlsx::read_xlsx(&xlsx).unwrap();
+    let mut sheets = workbook.sheets().to_vec();
+    let mut voters = rows_sheet(
+        "Voters",
+        vec![ert_row(
+            0,
+            vec![
+                ("area_name", json!(area)),
+                ("authorized-election-ids", json!([twin])),
+            ],
+        )],
+    );
+    voters
+        .headers
+        .extend(ERT_IDENTITY_COLUMNS.iter().map(|header| header.to_string()));
+    sheets.push(voters);
+    let headed = write_xlsx(&Workbook::new(sheets).unwrap()).unwrap();
+    assert_eq!(census(&headed[..]), census(&plain[..]));
+}
+
+/// A generated identity with its optional middle name left explicitly blank.
+fn fictional_identity_without_middle_name(
+    n: usize,
+) -> Vec<(&'static str, Value)> {
+    let mut identity = fictional_identity(n);
+    identity.retain(|(column, _)| *column != "middleName");
+    identity.push(("middleName", json!("")));
+    identity
+}
+
+/// Two furnished identities that both leave the optional middle name blank
+/// still give the ERT census its `middleName` column (blank), the column the
+/// enrollment lookup reads; the other accounts stay identity-less and the
+/// official census is untouched.
+#[test]
+fn furnished_ert_identities_keep_a_blank_middle_name_column() {
+    let (sql, xlsx) = overseas_voter_fixture("", "");
+    let official = adapt(&sql, &xlsx, &preserving()).unwrap().workbook;
+    let (_, election, area) = ert_overlay(&sql, json!("twin"));
+    let twin = format!("{election}:test");
+    let workbook = release_shaped_ert_overlay_with(
+        &area,
+        &twin,
+        fictional_identity_without_middle_name,
+    );
+    let paired = adapt(&sql, &workbook, &comelec_default_decisions())
+        .unwrap()
+        .workbook;
+    assert_eq!(
+        sheet_rows(&paired, "voters")
+            .iter()
+            .map(|row| row.cells.clone())
+            .collect::<Vec<_>>(),
+        sheet_rows(&official, "voters")
+            .iter()
+            .map(|row| row.cells.clone())
+            .collect::<Vec<_>>()
+    );
+    let ert = build(
+        &paired,
+        &TemplateSet::builtin().unwrap(),
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .unwrap()
+    .ert_voters
+    .unwrap();
+    let at = |column: &str| {
+        let index = ert.columns.iter().position(|c| c == column);
+        assert!(index.is_some(), "{column}: {:?}", ert.columns);
+        index.unwrap()
+    };
+    let middle = at("middleName");
+    let first = at("first_name");
+    let birth = at("dateOfBirth");
+    let embassy = at("embassy");
+    assert_eq!(ert.rows.len(), 8);
+    for (n, row) in ert.rows.iter().enumerate() {
+        assert_eq!(row[middle], "", "{n}");
+        if n < 2 {
+            assert_eq!(row[first], format!("Testfirst{n}"));
+            assert_eq!(row[birth], format!("2000-01-{:02}", n + 1));
+            assert!(!row[embassy].is_empty(), "{n}");
+        } else {
+            for index in [first, birth, embassy] {
+                assert_eq!(row[index], "", "{n}");
+            }
+        }
+    }
+}
+
+fn with_twins() -> HistoricalOptions {
+    HistoricalOptions {
+        ert_test_elections: true,
+        ..preserving()
+    }
+}
+
+fn sheet_rows<'a>(workbook: &'a Workbook, key: &str) -> &'a [Row] {
+    workbook.rows(key)
+}
+
+fn ids_of(rows: &[Row]) -> Vec<String> {
+    rows.iter()
+        .map(|row| row.text("external_id").unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn the_ert_test_elections_are_chosen_explicitly_and_omitted_otherwise() {
+    let encoded = serde_json::to_value(preserving()).unwrap();
+    assert!(encoded.get("ertTestElections").is_none());
+    let chosen = serde_json::to_value(with_twins()).unwrap();
+    assert_eq!(chosen["ertTestElections"], json!(true));
+    let read: HistoricalOptions = serde_json::from_value(chosen).unwrap();
+    assert!(read.ert_test_elections);
+}
+
+#[test]
+fn every_resolved_election_gets_one_test_twin_and_the_official_graph_is_unchanged(
+) {
+    let (sql, xlsx) = overseas_voter_fixture("", "");
+    let official = adapt(&sql, &xlsx, &preserving()).unwrap().workbook;
+    let (ert, _, _) = ert_overlay(&sql, json!("twin"));
+    let paired = adapt(&sql, &ert, &with_twins()).unwrap().workbook;
+    assert_eq!(
+        adapt(&sql, &ert, &with_twins()).unwrap().workbook.sheets(),
+        paired.sheets(),
+        "deterministic"
+    );
+
+    for key in ["elections", "contests", "candidates"] {
+        let originals = sheet_rows(&official, key);
+        let all = sheet_rows(&paired, key);
+        assert!(!originals.is_empty(), "{key}");
+        assert_eq!(all.len(), originals.len() * 2, "{key}");
+        // Each original is still there, exactly as the official build has
+        // it; its one twin is checked below.
+        for (id, original) in ids_of(originals).iter().zip(originals) {
+            let kept = all
+                .iter()
+                .find(|row| row.text("external_id") == Some(id))
+                .unwrap();
+            assert_eq!(kept.cells, original.cells, "{key} {id}");
+        }
+    }
+
+    let elections = sheet_rows(&paired, "elections");
+    for original in sheet_rows(&official, "elections") {
+        let id = original.text("external_id").unwrap();
+        let twin = elections
+            .iter()
+            .find(|row| row.text("external_id") == Some(&format!("{id}:test")))
+            .expect("the twin election");
+        assert_eq!(twin.get("annotations.test_copy_of"), Some(&json!(id)));
+        assert!(original.get("annotations.test_copy_of").is_none());
+        assert_eq!(
+            twin.text("alias").map(str::to_string),
+            original.text("alias").map(|alias| format!("{alias} TEST"))
+        );
+        for (column, value) in &original.cells {
+            if column.starts_with("presentation.i18n.")
+                && column.ends_with(".name")
+            {
+                assert_eq!(
+                    twin.get(column),
+                    Some(&json!(format!("{} TEST", value.as_str().unwrap())))
+                );
+            }
+        }
+    }
+
+    // Each twin contest is its original's, under the twin election.
+    let contests = sheet_rows(&paired, "contests");
+    for original in sheet_rows(&official, "contests") {
+        let id = original.text("external_id").unwrap();
+        let election = original.text("election.external_id").unwrap();
+        let twin = contests
+            .iter()
+            .find(|row| row.text("external_id") == Some(&format!("{id}:test")))
+            .expect("the twin contest");
+        assert_eq!(
+            twin.text("election.external_id"),
+            Some(format!("{election}:test").as_str())
+        );
+    }
+    // Candidates move with their contest; links reach the same areas.
+    let candidates = sheet_rows(&paired, "candidates");
+    for original in sheet_rows(&official, "candidates") {
+        let contest = original.text("contest.external_id").unwrap();
+        let id = original.text("external_id").unwrap();
+        let twin_contest = format!("{contest}:test");
+        let twin_id = id.replacen(contest, &twin_contest, 1);
+        let twin = candidates
+            .iter()
+            .find(|row| row.text("external_id") == Some(&twin_id))
+            .expect("the twin candidate");
+        assert_eq!(
+            twin.text("contest.external_id"),
+            Some(twin_contest.as_str())
+        );
+    }
+    let links = sheet_rows(&paired, "areacontests");
+    let official_links = sheet_rows(&official, "areacontests");
+    assert_eq!(links.len(), official_links.len() * 2);
+    for original in official_links {
+        let area = original.text("area.external_id").unwrap();
+        let contest = original.text("contest.external_id").unwrap();
+        assert!(links.iter().any(|row| {
+            row.text("area.external_id") == Some(area)
+                && row.text("contest.external_id")
+                    == Some(format!("{contest}:test").as_str())
+        }));
+    }
+}
+
+#[test]
+fn each_election_schedule_is_copied_to_its_twin_with_the_same_type_and_time() {
+    let (sql, xlsx) = overseas_voter_fixture("", "");
+    let official = adapt(&sql, &xlsx, &preserving()).unwrap().workbook;
+    let (ert, _, _) = ert_overlay(&sql, json!("twin"));
+    let paired = adapt(&sql, &ert, &with_twins()).unwrap().workbook;
+    let official_rows = sheet_rows(&official, "scheduledevents");
+    let paired_rows = sheet_rows(&paired, "scheduledevents");
+    assert!(!official_rows.is_empty());
+    assert_eq!(paired_rows.len(), official_rows.len() * 2);
+    let key = |row: &Row| {
+        (
+            row.text("election.external_id")
+                .unwrap_or_default()
+                .to_string(),
+            row.text("event_type").unwrap_or_default().to_string(),
+            row.get("scheduled_datetime").cloned(),
+        )
+    };
+    for original in official_rows {
+        let (election, kind, at) = key(original);
+        assert!(paired_rows.iter().any(|row| key(row) == key(original)));
+        assert_eq!(
+            paired_rows
+                .iter()
+                .filter(|row| key(row)
+                    == (format!("{election}:test"), kind.clone(), at.clone()))
+                .count(),
+            1,
+            "{election} {kind}"
+        );
+    }
+}
+
+#[test]
+fn an_event_schedule_row_is_kept_once_and_an_election_row_per_twin() {
+    let mut elections = BTreeMap::from([(
+        "e1".to_string(),
+        row(
+            "Elections",
+            0,
+            vec![("external_id", json!("e1")), ("alias", json!("E1"))],
+        ),
+    )]);
+    let mut contests = BTreeMap::new();
+    let mut candidates = BTreeMap::new();
+    let mut links = BTreeMap::new();
+    let mut schedules = vec![
+        row(
+            "ScheduledEvents",
+            0,
+            vec![
+                ("election.external_id", json!("e1")),
+                ("event_type", json!("START_VOTING_PERIOD")),
+            ],
+        ),
+        row(
+            "ScheduledEvents",
+            1,
+            vec![("event_type", json!("EVENT_WIDE"))],
+        ),
+    ];
+    add_test_twins(
+        &mut elections,
+        &mut contests,
+        &mut candidates,
+        &mut links,
+        &mut schedules,
+    )
+    .unwrap();
+    let targets: Vec<Option<&str>> = schedules
+        .iter()
+        .map(|row| row.text("election.external_id"))
+        .collect();
+    assert_eq!(targets, vec![Some("e1"), Some("e1:test"), None]);
+    // A presentation document's names are suffixed too, and it stays text.
+    let mut election = row(
+        "Elections",
+        0,
+        vec![(
+            "presentation",
+            json!(
+                r#"{"i18n":{"en":{"name":"BANGKOK PCG","alias":"BANGKOK PCG"}},"language_conf":{}}"#
+            ),
+        )],
+    );
+    twin_names(&mut election).unwrap();
+    let document: Value = serde_json::from_str(
+        election.get("presentation").unwrap().as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(document["i18n"]["en"]["name"], json!("BANGKOK PCG TEST"));
+    assert_eq!(document["i18n"]["en"]["alias"], json!("BANGKOK PCG TEST"));
+    assert_eq!(document["language_conf"], json!({}));
+}
+
+#[test]
+fn a_twin_id_that_is_already_configured_or_a_declared_twin_is_refused() {
+    let mut elections = BTreeMap::from([
+        (
+            "e1".to_string(),
+            row("Elections", 0, vec![("external_id", json!("e1"))]),
+        ),
+        (
+            "e1:test".to_string(),
+            row("Elections", 1, vec![("external_id", json!("e1:test"))]),
+        ),
+    ]);
+    let refused = add_test_twins(
+        &mut elections,
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut Vec::new(),
+    )
+    .unwrap_err();
+    assert_eq!(refused.code, Code::DuplicateId);
+    let mut declared = BTreeMap::from([(
+        "e1".to_string(),
+        row(
+            "Elections",
+            0,
+            vec![
+                ("external_id", json!("e1")),
+                ("annotations.test_copy_of", json!("x")),
+            ],
+        ),
+    )]);
+    let refused = add_test_twins(
+        &mut declared,
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut Vec::new(),
+    )
+    .unwrap_err();
+    assert_eq!(refused.code, Code::ConflictingColumns);
+}
+
+fn labelled(id: &str, label: Option<Value>) -> (String, Row) {
+    let mut cells = vec![("external_id", json!(id))];
+    if let Some(label) = label {
+        cells.push(("permission_label", label));
+    }
+    (id.to_string(), row("Elections", 0, cells))
+}
+
+fn twin_with_labels(
+    elections: Vec<(String, Row)>,
+) -> Result<BTreeMap<String, Row>, Problem> {
+    let mut elections: BTreeMap<String, Row> = elections.into_iter().collect();
+    add_test_twins(
+        &mut elections,
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut Vec::new(),
+    )?;
+    Ok(elections)
+}
+
+/// A TEST election carries its Post's label, the official election's,
+/// never a TEST label of its own (meta#15602).
+#[test]
+fn a_test_twin_carries_its_official_elections_label() {
+    let elections = twin_with_labels(vec![
+        labelled("e1", Some(json!("BANGKOK"))),
+        labelled("e2", Some(json!(" CANBERRA "))),
+        labelled("e3", None),
+        labelled("e4", Some(json!("  "))),
+        labelled("e5", Some(Value::Null)),
+    ])
+    .unwrap();
+    let label = |id: &str| elections[id].get("permission_label").cloned();
+    assert_eq!(label("e1:test"), Some(json!("BANGKOK")));
+    assert_eq!(label("e2:test"), Some(json!("CANBERRA")));
+    // An unlabelled election's twin stays unlabelled.
+    assert_eq!(label("e3:test"), None);
+    assert_eq!(label("e4:test"), Some(json!("  ")));
+    assert_eq!(label("e5:test"), Some(Value::Null));
+    // The official elections keep their labels as written.
+    assert_eq!(label("e1"), Some(json!("BANGKOK")));
+    assert_eq!(label("e2"), Some(json!(" CANBERRA ")));
+}
+
+#[test]
+fn an_official_label_is_copied_to_its_twin_as_written() {
+    // No suffix is special any more: the twin carries the label verbatim.
+    let elections =
+        twin_with_labels(vec![labelled("e1", Some(json!(" BANGKOK-TEST ")))])
+            .unwrap();
+    assert_eq!(
+        elections["e1:test"].get("permission_label"),
+        Some(&json!("BANGKOK-TEST"))
+    );
+    let elections = vec![labelled("e1", Some(json!(["A"])))];
+    let refused = twin_with_labels(elections).unwrap_err();
+    assert_eq!(refused.code, Code::InvalidValue);
+}
+
+#[test]
+fn an_official_label_that_is_not_one_atomic_label_is_refused() {
+    // A list would be read back as several labels, so as more authority.
+    let lists = ["A|B", "A||B", "A\"B", "A\\B"];
+    let controls = ["A\tB", "A\nB", "A\u{7}B"];
+    for label in lists.into_iter().chain(controls) {
+        let elections = vec![labelled("e1", Some(json!(label)))];
+        let refused = twin_with_labels(elections).unwrap_err();
+        assert_eq!(refused.code, Code::InvalidValue, "{label:?}");
+    }
+    assert!(is_atomic_label("BANGKOK PCG"));
+    assert!(!is_atomic_label("BANGKOK|TOKYO"));
+}
+
+fn admin(number: usize, labels: Option<Value>) -> Row {
+    let mut cells = vec![("username", json!(format!("admin-{number}")))];
+    if let Some(labels) = labels {
+        cells.push(("permission_labels", labels));
+    }
+    row("AdminUsers", number, cells)
+}
+
+/// `xlsx` with every election labelled POST-ONE and two administrators.
+fn labelled_with_admins(xlsx: &[u8]) -> Vec<u8> {
+    let workbook = crate::election_config::xlsx::read_xlsx(xlsx).unwrap();
+    let mut sheets = workbook.sheets().to_vec();
+    for sheet in &mut sheets {
+        if sheet.key == "elections" {
+            // The writer emits only declared columns.
+            let label = "permission_label".to_string();
+            if !sheet.headers.contains(&label) {
+                sheet.headers.push(label);
+            }
+            for election in &mut sheet.rows {
+                set(election, "permission_label", json!("POST-ONE"));
+            }
+        }
+    }
+    sheets.push(rows_sheet(
+        "AdminUsers",
+        vec![
+            admin(0, Some(json!(["POST-ONE"]))),
+            admin(1, Some(json!(["POST-TWO"]))),
+        ],
+    ));
+    write_xlsx(&Workbook::new(sheets).unwrap()).unwrap()
+}
+
+#[test]
+fn ert_twins_carry_their_posts_label_and_grant_no_administrator_anything() {
+    let (sql, _) = overseas_voter_fixture("", "");
+    // Without twins, a workbook without the synthetic ERT voters: only an
+    // ERT build may carry them, so the same workbook would be refused.
+    let plain = labelled_with_admins(&voter_overlay(vec![]));
+    let (ert, _, _) = ert_overlay(&sql, json!("twin"));
+    let ert = labelled_with_admins(&ert);
+
+    let official = adapt(&sql, &plain, &preserving()).unwrap().workbook;
+    for election in sheet_rows(&official, "elections") {
+        assert!(election.get(TEST_TWIN_OF).is_none());
+        assert_eq!(election.text("permission_label"), Some("POST-ONE"));
+    }
+    let paired = adapt(&sql, &ert, &with_twins()).unwrap().workbook;
+    let elections = sheet_rows(&paired, "elections");
+    assert!(!elections.is_empty());
+    for election in elections {
+        // Official and TEST alike: the Post's label (meta#15602).
+        assert_eq!(election.text("permission_label"), Some("POST-ONE"));
+    }
+    // No TEST label exists to grant, so the Admin Users sheet is carried as
+    // it is, with or without twins.
+    for workbook in [&official, &paired] {
+        let admins = sheet_rows(workbook, "adminusers");
+        assert_eq!(admins.len(), 2);
+        assert_eq!(
+            admins[0].get("permission_labels"),
+            Some(&json!(["POST-ONE"]))
+        );
+        assert_eq!(
+            admins[1].get("permission_labels"),
+            Some(&json!(["POST-TWO"]))
+        );
+    }
+}
+
+/// An ERT row of the fixture's first resolved area, eligible for `elections`.
+fn ert_overlay(sql: &[u8], elections: Value) -> (Vec<u8>, String, String) {
+    let plain = adapt(sql, &voter_overlay(vec![]), &preserving())
+        .unwrap()
+        .workbook;
+    let link = sheet_rows(&plain, "areacontests")
+        .iter()
+        .find(|link| {
+            link.text("contest.external_id")
+                .is_some_and(|c| !c.ends_with(":test"))
+        })
+        .unwrap()
+        .clone();
+    let area_id = link.text("area.external_id").unwrap().to_string();
+    let area = sheet_rows(&plain, "areas")
+        .iter()
+        .find(|area| area.text("external_id") == Some(&area_id))
+        .unwrap()
+        .text("name")
+        .unwrap()
+        .to_string();
+    let contest = link.text("contest.external_id").unwrap();
+    let election = sheet_rows(&plain, "contests")
+        .iter()
+        .find(|row| row.text("external_id") == Some(contest))
+        .unwrap()
+        .text("election.external_id")
+        .unwrap()
+        .to_string();
+    let elections = match elections {
+        Value::String(which) if which == "official" => {
+            json!([election.clone()])
+        }
+        Value::String(which) if which == "twin" => {
+            json!([format!("{election}:test")])
+        }
+        other => other,
+    };
+    let xlsx = voter_overlay(vec![ert_row(
+        0,
+        vec![
+            ("area_name", json!(area)),
+            ("authorized-election-ids", elections),
+        ],
+    )]);
+    (xlsx, election, area)
+}
+
+/// The elections linked to `area_name`'s area in a converted workbook.
+fn elections_of_area(workbook: &Workbook, area_name: &str) -> BTreeSet<String> {
+    let area_id = sheet_rows(workbook, "areas")
+        .iter()
+        .find(|area| area.text("name") == Some(area_name))
+        .and_then(|area| area.text("external_id"))
+        .unwrap()
+        .to_string();
+    sheet_rows(workbook, "areacontests")
+        .iter()
+        .filter(|link| link.text("area.external_id") == Some(&area_id))
+        .filter_map(|link| {
+            let contest = link.text("contest.external_id")?;
+            sheet_rows(workbook, "contests")
+                .iter()
+                .find(|row| row.text("external_id") == Some(contest))?
+                .text("election.external_id")
+                .map(str::to_string)
+        })
+        .collect()
+}
+
+/// meta#15703: a synthetic ERT voter may be eligible for the real ERT
+/// election, its TEST twin or both, explicitly or (blank cell) by its area.
+/// Every election it names must still exist and be in its own area.
+#[test]
+fn a_synthetic_ert_voter_may_be_eligible_for_the_real_and_test_elections_of_its_area(
+) {
+    let (sql, _) = overseas_voter_fixture("", "");
+    // Without the ERT test elections there is nothing for it to vote in.
+    let (xlsx, _, _) = ert_overlay(&sql, json!("twin"));
+    let refused = adapt(&sql, &xlsx, &with_twins()).map(|_| ());
+    assert!(refused.is_ok());
+    let refused = adapt(&sql, &xlsx, &preserving()).unwrap_err();
+    assert!(
+        refused.report.problems[0]
+            .message
+            .contains("ertTestElections"),
+        "{}",
+        refused.report.problems[0].message
+    );
+    let ert_restriction = |workbook: &Workbook| {
+        sheet_rows(workbook, "ertvoters")[0]
+            .get("authorized-election-ids")
+            .cloned()
+    };
+    // Explicit real + test, as the release roster writes it (`||`).
+    let (_, election, area) = ert_overlay(&sql, json!("official"));
+    let twin = format!("{election}:test");
+    let (xlsx, _, _) = ert_overlay(&sql, json!(format!("{election}||{twin}")));
+    let adapted = adapt(&sql, &xlsx, &with_twins()).unwrap();
+    let keys = ert_restriction(&adapted.workbook).unwrap();
+    let keys =
+        crate::election_config::sheet::voter_election_keys(&keys).unwrap();
+    assert_eq!(keys, vec![election.as_str(), twin.as_str()]);
+    // Explicit real only.
+    let (xlsx, _, _) = ert_overlay(&sql, json!("official"));
+    let adapted = adapt(&sql, &xlsx, &with_twins()).unwrap();
+    assert_eq!(ert_restriction(&adapted.workbook), Some(json!([election])));
+    // Explicit test only, as before.
+    let (xlsx, _, _) = ert_overlay(&sql, json!("twin"));
+    adapt(&sql, &xlsx, &with_twins()).unwrap();
+    // A blank cell is no restriction: the area gives both elections.
+    let (xlsx, _, _) = ert_overlay(&sql, json!(""));
+    let adapted = adapt(&sql, &xlsx, &with_twins()).unwrap();
+    let blank = ert_restriction(&adapted.workbook);
+    assert!(
+        blank.as_ref().is_none_or(|value| {
+            crate::election_config::sheet::voter_election_keys(value)
+                .is_ok_and(|keys| keys.is_empty())
+        }),
+        "{blank:?}"
+    );
+    let in_area = elections_of_area(&adapted.workbook, &area);
+    assert!(
+        in_area.contains(&election) && in_area.contains(&twin),
+        "{in_area:?}"
+    );
+    // An unknown election is refused.
+    let (xlsx, _, _) = ert_overlay(&sql, json!(["center:none:context:x"]));
+    let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
+    assert!(
+        refused.report.problems[0].message.contains(
+            "'center:none:context:x' is not an election of this event"
+        ),
+        "{}",
+        refused.report.problems[0].message
+    );
+    let (xlsx, _, _) = ert_overlay(&sql, json!(["center:none:context:x:test"]));
+    let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
+    assert!(refused.report.problems[0]
+        .message
+        .contains("is not an election of this event"));
+    // An election of another area is refused.
+    let all: BTreeSet<String> = sheet_rows(&adapted.workbook, "elections")
+        .iter()
+        .filter_map(|row| row.text("external_id").map(str::to_string))
+        .collect();
+    // The single-election fixture has none; the check runs when there is one.
+    if let Some(elsewhere) = all.difference(&in_area).next().cloned() {
+        let (xlsx, _, _) = ert_overlay(&sql, json!([elsewhere.clone()]));
+        let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
+        assert!(
+            refused.report.problems[0].message.contains(&format!(
+                "the election '{elsewhere}' has no contest in the voter's area"
+            )),
+            "{}",
+            refused.report.problems[0].message
+        );
+    }
+    // Malformed input is still refused.
+    let (xlsx, _, _) = ert_overlay(&sql, json!(format!("{election}|")));
+    adapt(&sql, &xlsx, &with_twins()).unwrap_err();
+}
+
+/// The decisions the COMELEC delivery profile fixes, as it hands them to the
+/// core: ERT is on by default, with nothing for the operator to choose. The
+/// voter-area join is this fixture's, since the profile's needs a mail
+/// address column the synthetic dump does not have.
+fn comelec_default_decisions() -> HistoricalOptions {
+    let mut decisions: HistoricalOptions = serde_json::from_value(json!({
+        "census": "preserve-source-voters",
+        "ballot": "seat-plurality-at-large",
+        "scope": "configured-seats-only",
+        "voterAreaJoin": "mail-country-embassy",
+        "ertTestElections": true,
+    }))
+    .expect("the COMELEC profile's decisions");
+    assert!(decisions.ert_test_elections);
+    decisions.voter_area_join = preserving().voter_area_join;
+    decisions
+}
+
+#[test]
+fn the_comelec_default_path_builds_the_ert_roster_apart_from_the_official_one()
+{
+    let (sql, xlsx) = overseas_voter_fixture("", "");
+    let official = adapt(&sql, &xlsx, &preserving()).unwrap().workbook;
+    let (ert, _, area) = ert_overlay(&sql, json!("twin"));
+    let paired = adapt(&sql, &ert, &comelec_default_decisions())
+        .unwrap()
+        .workbook;
+    // The official roster is the official build's, untouched.
+    assert_eq!(
+        sheet_rows(&paired, "voters")
+            .iter()
+            .map(|row| row.cells.clone())
+            .collect::<Vec<_>>(),
+        sheet_rows(&official, "voters")
+            .iter()
+            .map(|row| row.cells.clone())
+            .collect::<Vec<_>>()
+    );
+    assert!(sheet_rows(&paired, "voters")
+        .iter()
+        .all(|voter| voter.text("username") != Some("ert-th-000")));
+    // The ERT roster is its own sheet: the synthetic voter alone.
+    let roster = sheet_rows(&paired, "ertvoters");
+    assert_eq!(roster.len(), 1);
+    assert_eq!(roster[0].text("username"), Some("ert-th-000"));
+    assert!(sheet_rows(&paired, "areas").iter().any(|row| {
+        row.text("name") == Some(area.as_str())
+            && row.text("external_id") == roster[0].text("area.external_id")
+    }));
+    // And the twins exist, one per election.
+    assert_eq!(
+        sheet_rows(&paired, "elections").len(),
+        sheet_rows(&official, "elections").len() * 2
+    );
+
+    // Building it writes the ERT census apart from the official one.
+    let bundle = build(
+        &paired,
+        &TemplateSet::builtin().unwrap(),
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .unwrap();
+    let ert = bundle.ert_voters.as_ref().expect("the ERT census");
+    let username = ert.columns.iter().position(|c| c == "username").unwrap();
+    assert_eq!(
+        ert.rows
+            .iter()
+            .map(|row| row[username].as_str())
+            .collect::<Vec<_>>(),
+        vec!["ert-th-000"]
+    );
+    let official_usernames: Vec<&str> = {
+        let at = bundle
+            .voters
+            .columns
+            .iter()
+            .position(|c| c == "username")
+            .unwrap();
+        bundle
+            .voters
+            .rows
+            .iter()
+            .map(|row| row[at].as_str())
+            .collect()
+    };
+    assert!(!official_usernames.contains(&"ert-th-000"));
+    assert_eq!(
+        official_usernames.len(),
+        sheet_rows(&official, "voters").len()
+    );
+    // In the event zip, as its own member the census rule never matches.
+    let layout = archive::layout(&bundle);
+    let names: Vec<&str> =
+        layout.importable.iter().map(|a| a.name.as_str()).collect();
+    let ert_member = format!("ert_census-{}.csv", bundle.event_id);
+    assert!(names.contains(&ert_member.as_str()), "{names:?}");
+    assert!(!crate::election_config::package_contract::is_census_member(
+        &ert_member
+    ));
+    assert_eq!(
+        names
+            .iter()
+            .filter(|name| {
+                crate::election_config::package_contract::is_census_member(name)
+            })
+            .count(),
+        1
+    );
+    // Opened as an Architect plan, the roster is carried, never lost.
+    let read =
+        crate::election_config::plan_from_workbook::plan_from_workbook(&paired)
+            .unwrap();
+    assert!(read.plan.platform.iter().any(|sheet| {
+        crate::election_config::sheet::normalise_sheet_name(&sheet.name)
+            == "ertvoters"
+            && sheet.rows.len() == 1
+    }));
+}
+
+#[test]
+fn the_comelec_default_path_refuses_a_missing_ert_roster_instead_of_real_voters(
+) {
+    let (sql, xlsx) = overseas_voter_fixture("", "");
+    for workbook in [xlsx.clone(), voter_overlay(vec![])] {
+        let refused =
+            adapt(&sql, &workbook, &comelec_default_decisions()).unwrap_err();
+        assert_eq!(
+            refused.report.problems[0].id.as_deref(),
+            Some("ert.roster-missing"),
+            "{}",
+            refused.report.problems[0].message
+        );
+    }
+    // Only official supplements, no ERT row: still refused, never filled in.
+    let supplements = voter_overlay(vec![row(
+        "Voters",
+        0,
+        vec![
+            ("username", json!("v-0000")),
+            ("email_verified", json!(true)),
+        ],
+    )]);
+    let refused =
+        adapt(&sql, &supplements, &comelec_default_decisions()).unwrap_err();
+    assert_eq!(
+        refused.report.problems[0].id.as_deref(),
+        Some("ert.roster-missing")
+    );
+    // Other profiles, which do not choose ERT, build as before.
+    adapt(&sql, &xlsx, &preserving()).unwrap();
+}
+
+#[test]
+fn a_test_twin_outside_the_voters_area_is_refused() {
+    let elections = BTreeMap::from([(
+        "e1:test".to_string(),
+        row(
+            "Elections",
+            0,
+            vec![
+                ("external_id", json!("e1:test")),
+                ("annotations.test_copy_of", json!("e1")),
+            ],
+        ),
+    )]);
+    let contests = BTreeMap::from([(
+        "c1:test".to_string(),
+        row(
+            "Contests",
+            0,
+            vec![
+                ("external_id", json!("c1:test")),
+                ("election.external_id", json!("e1:test")),
+            ],
+        ),
+    )]);
+    let links = BTreeMap::from([(
+        ("area-bd".to_string(), "c1:test".to_string()),
+        row("AreaContests", 0, vec![]),
+    )]);
+    let voter = row(
+        "Voters",
+        0,
+        vec![
+            ("username", json!("ert-th-000")),
+            ("area.external_id", json!("area-th")),
+            ("authorized-election-ids", json!(["e1:test"])),
+        ],
+    );
+    let refused = check_ert_eligibility(
+        &[voter.clone()],
+        true,
+        &elections,
+        &contests,
+        &links,
+    )
+    .unwrap_err();
+    assert!(
+        refused.message.contains("no contest in the voter's area"),
+        "{}",
+        refused.message
+    );
+    let mut here = links.clone();
+    here.insert(
+        ("area-th".to_string(), "c1:test".to_string()),
+        row("AreaContests", 1, vec![]),
+    );
+    check_ert_eligibility(&[voter], true, &elections, &contests, &here)
+        .unwrap();
+}
+
+/// Every shape an election's presentation cell can take when it is twinned.
+#[test]
+fn twin_names_handles_every_presentation_shape() {
+    // Not JSON: refused at the cell, never copied unsuffixed.
+    let mut election =
+        row("Elections", 0, vec![("presentation", json!("{not json"))]);
+    let refused = twin_names(&mut election).unwrap_err();
+    assert_eq!(refused.code, Code::InvalidValue);
+
+    // Blank text or null: nothing to suffix, left exactly as it was.
+    for blank in [json!(""), json!("   "), Value::Null] {
+        let mut election = row("Elections", 0, vec![("presentation", blank)]);
+        let before = election.cells.clone();
+        twin_names(&mut election).unwrap();
+        assert_eq!(election.cells, before);
+    }
+
+    // A native object: its names are suffixed and it stays an object; a
+    // locale that is not an object is left alone.
+    let mut election = row(
+        "Elections",
+        0,
+        vec![(
+            "presentation",
+            json!({
+                "i18n": {
+                    "en": {"name": "BANGKOK PCG", "alias": "BANGKOK PCG"},
+                    "tl": "not an object"
+                },
+                "language_conf": {}
+            }),
+        )],
+    );
+    twin_names(&mut election).unwrap();
+    let presentation = election.get("presentation").unwrap();
+    assert!(presentation.is_object());
+    assert_eq!(
+        presentation["i18n"]["en"]["name"],
+        json!("BANGKOK PCG TEST")
+    );
+    assert_eq!(
+        presentation["i18n"]["en"]["alias"],
+        json!("BANGKOK PCG TEST")
+    );
+    assert_eq!(presentation["i18n"]["tl"], json!("not an object"));
+    assert_eq!(presentation["language_conf"], json!({}));
+}
+
+/// meta#15584, meta#15585: a companion workbook keeps the event's presentation
+/// as one JSON cell and again, whole, in Parameters (`election_event.presentation`).
+/// Opened in the wizard, the languages, CSS, logo, portal wording and sign-in
+/// page come through as the plan's own fields, and the package the wizard
+/// builds keeps every one of them.
+#[test]
+fn a_historical_events_presentation_opens_in_the_wizard_and_survives_its_build()
+{
+    use crate::election_config::{
+        architect, plan_from_workbook::plan_from_workbook,
+    };
+
+    let presentation = json!({
+        "css": ".candidate { border-color: #0f054c; }",
+        "logo_url": "data:image/svg+xml;base64,PHN2Zy8+",
+        "i18n": {
+            "en": {
+                "name": "Synthetic Event",
+                "votingPortal:breadcrumbSteps.electionList": "Ballot List"
+            },
+            "tl": {"name": "Sintetikong Halalan"}
+        },
+        "language_conf": {
+            "default_language_code": "tl",
+            "enabled_language_codes": ["en", "tl"],
+            "language_detection_policy": "browser-detect"
+        },
+        "show_user_profile": false,
+        "skip_election_list": false,
+        "show_cast_vote_logs": "show-logs-tab",
+        "otp": "disabled",
+        "ballot_identity": "pseudonym"
+    });
+    let login_css = "html.login-pf '{' color: red; '}'";
+    let (sql, bytes) = fixture();
+    let workbook = read_xlsx(&bytes).unwrap();
+    let mut sheets = workbook.sheets().to_vec();
+    let event = sheets
+        .iter()
+        .position(|sheet| sheet.key == "electionevent")
+        .unwrap();
+    // A column the read sheet did not have, so its header too.
+    sheets[event].headers.push("presentation".into());
+    sheets[event].rows[0]
+        .cells
+        .push(("presentation".into(), presentation.clone()));
+    let parameter = |number, key: &str, value: Value| {
+        row(
+            "Parameters",
+            number,
+            vec![
+                ("type", json!("event")),
+                ("key", json!(key)),
+                ("value", value),
+            ],
+        )
+    };
+    sheets.push(rows_sheet(
+        "Parameters",
+        vec![
+            parameter(0, "election_event.presentation", presentation.clone()),
+            parameter(
+                1,
+                "keycloak_event_realm.localizationTexts.en.loginCustomCss",
+                json!(login_css),
+            ),
+        ],
+    ));
+    // Elections and contests keep their names in every language inside a
+    // `presentation` cell too, with the workbook's own `language_conf`.
+    let elections = sheets
+        .iter()
+        .position(|sheet| sheet.key == "elections")
+        .unwrap();
+    sheets[elections].headers.push("presentation".into());
+    sheets[elections].rows[0].cells.push((
+        "presentation".into(),
+        json!({
+            "language_conf": {
+                "default_language_code": "en",
+                "enabled_language_codes": ["en", "tl"]
+            },
+            "initialization_report_policy": "required",
+            "i18n": {
+                "en": {"name": "Example Election", "alias": "e1"},
+                "tl": {"name": "Halimbawang Halalan", "alias": "e1"}
+            }
+        }),
+    ));
+    sheets.push(rows_sheet(
+        "Contests",
+        vec![row(
+            "Contests",
+            0,
+            vec![
+                ("name", json!("Example Seat")),
+                (
+                    "presentation",
+                    json!({"i18n": {
+                        "en": {"name": "Example Seat", "description": "Vote for one"},
+                        "tl": {"name": "Halimbawang Puwesto", "description": "Bumoto ng isa"}
+                    }}),
+                ),
+            ],
+        )],
+    ));
+    // Step 4's points of contact come from the Contacts tab.
+    sheets.push(rows_sheet(
+        "Contacts",
+        vec![row(
+            "Contacts",
+            0,
+            vec![
+                ("name", json!("Returning Officer")),
+                ("role", json!("Election officer")),
+                ("email", json!("officer@example.test")),
+            ],
+        )],
+    ));
+    let xlsx = write_xlsx(&Workbook::new(sheets).unwrap()).unwrap();
+    let adapted = adapt(&sql, &xlsx, &reviewed()).unwrap();
+
+    let read = plan_from_workbook(&adapted.workbook)
+        .expect("the converted workbook opens in the wizard");
+    assert_eq!(
+        read.plan.contacts,
+        vec![architect::Contact {
+            name: "Returning Officer".into(),
+            role: "Election officer".into(),
+            email: "officer@example.test".into(),
+        }]
+    );
+    let plan =
+        architect::read_plan_value(serde_json::to_value(&read.plan).unwrap())
+            .unwrap()
+            .plan;
+    assert_eq!(plan.languages, vec!["en".to_string(), "tl".to_string()]);
+    assert_eq!(plan.default_language.as_deref(), Some("tl"));
+    assert_eq!(plan.css, ".candidate { border-color: #0f054c; }");
+    assert_eq!(
+        plan.logo_url.as_deref(),
+        Some("data:image/svg+xml;base64,PHN2Zy8+")
+    );
+    assert_eq!(plan.name.get("tl"), Some("Sintetikong Halalan"));
+    assert_eq!(
+        plan.i18n["en"]["votingPortal:breadcrumbSteps.electionList"],
+        "Ballot List"
+    );
+    assert_eq!(plan.show_cast_vote_logs, "show-logs-tab");
+    assert_eq!(plan.skip_election_list, Some(false));
+    assert_eq!(plan.show_user_profile, Some(false));
+    assert_eq!(
+        plan.keycloak_messages["en"]["loginCustomCss"],
+        "html.login-pf { color: red; }"
+    );
+    let report = architect::validate_plan(&plan, &read.sources);
+    assert!(report
+        .problems
+        .iter()
+        .all(|problem| problem.id.as_deref() != Some("languages.none")));
+
+    // Built from the plan, the package keeps all of it.
+    let mut plan = plan;
+    plan.trustees = ["trustee-a", "trustee-b"]
+        .map(|name| architect::Trustee {
+            name: name.into(),
+            email: format!("{name}@example.test"),
+        })
+        .to_vec();
+    plan.trustee_threshold = 2;
+    let templates = TemplateSet::builtin().unwrap();
+    let options = BuildOptions {
+        tenant_id: Some("00000000-0000-4000-8000-000000000042".into()),
+        ..BuildOptions::default()
+    };
+    let compiled = architect::compile_plan(architect::Compile {
+        plan: &plan,
+        templates: &templates,
+        options: &options,
+        profile: None,
+        sources: Some(&read.sources),
+    })
+    .expect("the wizard builds the converted event");
+    let built = &compiled.bundle.export["election_event"]["presentation"];
+    assert_eq!(built["css"], presentation["css"]);
+    assert_eq!(built["logo_url"], presentation["logo_url"]);
+    assert_eq!(built["language_conf"], presentation["language_conf"]);
+    assert_eq!(
+        built["i18n"]["en"]["votingPortal:breadcrumbSteps.electionList"],
+        json!("Ballot List")
+    );
+    assert_eq!(built["i18n"]["tl"]["name"], json!("Sintetikong Halalan"));
+    assert_eq!(built["otp"], json!("disabled"));
+    assert_eq!(built["show_cast_vote_logs"], json!("show-logs-tab"));
+    // Every election offers the event's languages, with the event's default,
+    // and every election and contest is named in both (meta#15584).
+    let export = &compiled.bundle.export;
+    let elections = export["elections"].as_array().unwrap();
+    assert!(!elections.is_empty());
+    for election in elections {
+        assert_eq!(
+            election["presentation"]["language_conf"],
+            json!({"default_language_code": "tl", "enabled_language_codes": ["en", "tl"]}),
+            "{election}"
+        );
+        assert_eq!(
+            election["presentation"]["i18n"]["tl"]["name"],
+            json!("Halimbawang Halalan")
+        );
+        assert_eq!(
+            election["presentation"]["i18n"]["en"]["name"],
+            json!("Example Election")
+        );
+        assert_eq!(
+            election["presentation"]["i18n"]["tl"]["alias"],
+            json!("e1")
+        );
+        assert_eq!(
+            election["presentation"]["initialization_report_policy"],
+            json!("required")
+        );
+    }
+    let contests = export["contests"].as_array().unwrap();
+    assert!(!contests.is_empty());
+    for contest in contests {
+        assert_eq!(
+            contest["presentation"]["i18n"]["en"]["name"],
+            json!("Example Seat"),
+            "{contest}"
+        );
+        assert_eq!(
+            contest["presentation"]["i18n"]["tl"]["name"],
+            json!("Halimbawang Puwesto")
+        );
+        assert_eq!(
+            contest["presentation"]["i18n"]["tl"]["description"],
+            json!("Bumoto ng isa")
+        );
+    }
+
+    // The sign-in page's CSS reaches the realm escaped, as the workbook had it.
+    assert_eq!(
+        compiled.bundle.realm_patch.patch["localizationTexts"]["en"]
+            ["loginCustomCss"],
+        json!(login_css)
+    );
+}
+
+/// meta#15602: an official voter is never assigned an election; its area,
+/// which holds its Post's official election and the TEST twin, decides. The
+/// ERT voter keeps its explicit test elections.
+#[test]
+fn an_official_voter_of_a_one_post_area_has_no_election_restriction() {
+    let (sql, _) = overseas_voter_fixture("", "");
+    let (_, election, area) = ert_overlay(&sql, json!("twin"));
+    let twin = format!("{election}:test");
+    let official = |n| {
+        row(
+            "Voters",
+            n,
+            vec![
+                ("username", json!("v-0000")),
+                ("authorized-election-ids", json!([election.clone()])),
+            ],
+        )
+    };
+    let xlsx = voter_overlay(vec![
+        official(1),
+        ert_row(
+            2,
+            vec![
+                ("area_name", json!(area)),
+                ("authorized-election-ids", json!([twin.clone()])),
+            ],
+        ),
+    ]);
+    let adapted = adapt(&sql, &xlsx, &with_twins()).unwrap();
+    let paired = adapted.workbook;
+    let restriction = |rows: &[Row], username: &str| {
+        rows.iter()
+            .find(|row| row.text("username") == Some(username))
+            .unwrap()
+            .get("authorized-election-ids")
+            .cloned()
+    };
+    let voters = sheet_rows(&paired, "voters");
+    assert_eq!(restriction(voters, "v-0000"), None);
+    assert_eq!(restriction(voters, "v-0001"), None);
+    assert_eq!(adapted.summary.multi_post_restricted_voters, 0);
+    // Both elections of the Post are in the voter's area.
+    let area_id = voters
+        .iter()
+        .find(|row| row.text("username") == Some("v-0000"))
+        .unwrap()
+        .text("area.external_id")
+        .unwrap()
+        .to_string();
+    let in_area: BTreeSet<String> = sheet_rows(&paired, "areacontests")
+        .iter()
+        .filter(|link| link.text("area.external_id") == Some(&area_id))
+        .filter_map(|link| {
+            let contest = link.text("contest.external_id")?;
+            sheet_rows(&paired, "contests")
+                .iter()
+                .find(|row| row.text("external_id") == Some(contest))?
+                .text("election.external_id")
+                .map(str::to_string)
+        })
+        .collect();
+    assert!(in_area.contains(&election) && in_area.contains(&twin));
+    assert_eq!(
+        restriction(sheet_rows(&paired, "ertvoters"), "ert-th-002"),
+        Some(json!([twin]))
+    );
+}
+
+#[test]
+fn an_official_voter_of_a_multi_post_area_keeps_its_restriction() {
+    let mut voters = vec![
+        row(
+            "Voters",
+            1,
+            vec![
+                ("username", json!("a")),
+                ("area.external_id", json!("north")),
+                ("authorized-election-ids", json!(["e1"])),
+            ],
+        ),
+        row(
+            "Voters",
+            2,
+            vec![
+                ("username", json!("b")),
+                ("area.external_id", json!("south")),
+                ("authorized-election-ids", json!(["e1"])),
+            ],
+        ),
+    ];
+    let election = |id: &str, label: &str| {
+        (
+            id.to_string(),
+            row(
+                "Elections",
+                0,
+                vec![
+                    ("external_id", json!(id)),
+                    ("permission_label", json!(label)),
+                ],
+            ),
+        )
+    };
+    let elections: BTreeMap<String, Row> = [
+        election("e1", "ROME"),
+        election("e1:test", "ROME-TEST"),
+        election("e2", "PARIS"),
+    ]
+    .into_iter()
+    .collect();
+    let contest = |id: &str, election: &str| {
+        (
+            id.to_string(),
+            row(
+                "Contests",
+                0,
+                vec![
+                    ("external_id", json!(id)),
+                    ("election.external_id", json!(election)),
+                ],
+            ),
+        )
+    };
+    let contests: BTreeMap<String, Row> = [
+        contest("c1", "e1"),
+        contest("c1:test", "e1:test"),
+        contest("c2", "e2"),
+    ]
+    .into_iter()
+    .collect();
+    let link = |area: &str, contest: &str| {
+        (
+            (area.to_string(), contest.to_string()),
+            row("AreaContests", 0, vec![]),
+        )
+    };
+    // North holds two Posts; south holds ROME and its TEST twin only.
+    let links: BTreeMap<(String, String), Row> = [
+        link("north", "c1"),
+        link("north", "c2"),
+        link("south", "c1"),
+        link("south", "c1:test"),
+    ]
+    .into_iter()
+    .collect();
+    let mut summary = Summary::default();
+    area_voter_restrictions(
+        &mut voters,
+        &elections,
+        &contests,
+        &links,
+        &mut summary,
+    );
+    assert_eq!(
+        voters[0].get("authorized-election-ids"),
+        Some(&json!(["e1"]))
+    );
+    assert_eq!(voters[1].get("authorized-election-ids"), None);
+    assert_eq!(summary.multi_post_restricted_voters, 1);
+}
+/// The fixture workbook with extra tabs, each a `field`/`value` preview sheet.
+fn with_extra_tabs(xlsx: &[u8], tabs: &[&str]) -> Vec<u8> {
+    let mut sheets = read_workbook(xlsx, &Summary::default())
+        .unwrap()
+        .sheets()
+        .to_vec();
+    for tab in tabs {
+        sheets.push(rows_sheet(
+            tab,
+            vec![row(
+                tab,
+                0,
+                vec![
+                    ("field", json!("ballot.id")),
+                    ("value", json!("synthetic-preview")),
+                ],
+            )],
+        ));
+    }
+    write_xlsx(&Workbook::new(sheets).unwrap()).unwrap()
+}
+/// The adapted sheets with the provenance's `workbookSha256` checked against
+/// the input `xlsx` and then blanked: the digest honestly records the input
+/// bytes, which differ whenever a tab is added, so two conversions can only
+/// be compared on everything else.
+fn sheets_without_workbook_digest(
+    workbook: &Workbook,
+    xlsx: &[u8],
+) -> Vec<Sheet> {
+    let mut sheets = workbook.sheets().to_vec();
+    let mut seen = 0;
+    for row in sheets.iter_mut().flat_map(|sheet| sheet.rows.iter_mut()) {
+        for (name, value) in row.cells.iter_mut() {
+            if name != "annotations.import:provenance" {
+                continue;
+            }
+            let mut provenance: Value =
+                serde_json::from_str(value.as_str().unwrap()).unwrap();
+            assert_eq!(
+                provenance["workbookSha256"],
+                json!(format!("{:x}", Sha256::digest(xlsx)))
+            );
+            provenance["workbookSha256"] = Value::Null;
+            *value = json!(provenance.to_string());
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 1);
+    sheets
+}
+#[test]
+fn template_sample_data_tabs_are_ignored_not_imported() {
+    let (sql, xlsx) = fixture();
+    let tabs = [
+        "SampleData",
+        "SampleDataBallot",
+        "SampleData-ballot-marked",
+        "sampledata-Senate",
+    ];
+    let plain = with_extra_tabs(&xlsx, &[]);
+    let with_tabs = with_extra_tabs(&xlsx, &tabs);
+    let baseline = adapt(&sql, &plain, &reviewed()).unwrap();
+    let adapted = adapt(&sql, &with_tabs, &reviewed()).unwrap();
+    for sheet in adapted.workbook.sheets() {
+        assert!(!sheet.key.starts_with("sampledata"), "{}", sheet.name);
+    }
+    let rendered = serde_json::to_string(adapted.workbook.sheets()).unwrap();
+    assert!(!rendered.contains("synthetic-preview"));
+    assert_eq!(
+        sheets_without_workbook_digest(&adapted.workbook, &with_tabs),
+        sheets_without_workbook_digest(&baseline.workbook, &plain)
+    );
+}
+#[test]
+fn unknown_or_misspelled_tabs_are_still_refused() {
+    let (sql, xlsx) = fixture();
+    for tab in [
+        "Notes2",
+        "SampleDatas",
+        "SampleDataBallots",
+        "SampleDataVoter",
+        "SampleData-",
+        "Sample-Data",
+        "Samples",
+    ] {
+        let xlsx = with_extra_tabs(&xlsx, &[tab]);
+        let refused = adapt(&sql, &xlsx, &reviewed()).unwrap_err();
+        let problem = &refused.report.problems[0];
+        assert_eq!(problem.code, Code::InvalidValue, "{tab}");
+        assert_eq!(problem.path, format!("sheet {tab}"), "{tab}");
+        assert!(
+            problem.message.contains("unrecognized supplemental sheet"),
+            "{tab}"
+        );
+    }
+}
+#[test]
+fn template_sample_tab_names_match_the_editor_plain_and_suffixed_forms() {
+    for name in [
+        "SampleData",
+        "sampledata",
+        " SampleData ",
+        "SampleDataBallot",
+        "SAMPLEDATABALLOT",
+        " sampledataballot ",
+        "SampleData-ballot-marked",
+    ] {
+        assert!(is_template_sample_tab(name), "{name}");
+    }
+    for name in [
+        "SampleData-",
+        "SampleData- ",
+        "SampleDatas",
+        "Sample Data",
+        "SampleDataBallots",
+        "SampleDataVoter",
+        "SampleData Ballot",
+    ] {
+        assert!(!is_template_sample_tab(name), "{name}");
+    }
+}
+
+#[test]
+fn a_flagged_row_with_blank_elections_leaves_them_to_its_area() {
+    let sheet = rows_sheet(
+        "Voters",
+        vec![
+            ert_row(0, vec![("authorized-election-ids", json!(""))]),
+            ert_row(1, vec![("authorized-election-ids", Value::Null)]),
+        ],
+    );
+    let ert =
+        ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas()).unwrap();
+    assert_eq!(ert.len(), 2);
+    for voter in &ert {
+        assert!(voter.get("authorized-election-ids").is_none());
+        assert_eq!(voter.get("area.external_id"), Some(&json!("area-th")));
+    }
+}
+
+#[test]
+fn a_flagged_row_gets_its_country_derived_like_an_official_voter() {
+    let areas = ert_areas_with_posts();
+    let sheet = rows_sheet(
+        "Voters",
+        vec![ert_row(0, vec![]), ert_row(1, fictional_identity(1))],
+    );
+    let ert = ert_voter_rows(Some(&sheet), &official_voters(), &areas).unwrap();
+    let derived = voter_location(&areas["area-th"]).0;
+    assert_eq!(derived, "Kingdom Of Thailand/Bangkok PE");
+    for voter in &ert {
+        assert_eq!(voter.get("country"), Some(&json!(derived)));
+    }
+    // An area without a configured Post derives no country.
+    let plain = rows_sheet("Voters", vec![ert_row(0, vec![])]);
+    let bare =
+        ert_voter_rows(Some(&plain), &official_voters(), &ert_areas()).unwrap();
+    assert!(bare[0].get("country").is_none());
+}
+
+#[test]
+fn a_flagged_rows_country_column_is_accepted_when_it_matches() {
+    let sheet = rows_sheet(
+        "Voters",
+        vec![ert_row(
+            0,
+            vec![("country", json!(" Kingdom Of Thailand/Bangkok PE "))],
+        )],
+    );
+    let ert = ert_voter_rows(
+        Some(&sheet),
+        &official_voters(),
+        &ert_areas_with_posts(),
+    )
+    .unwrap();
+    assert_eq!(
+        ert[0].get("country"),
+        Some(&json!("Kingdom Of Thailand/Bangkok PE"))
+    );
+}
+
+#[test]
+fn a_flagged_rows_country_column_is_refused_when_it_differs() {
+    for (stated, areas) in [
+        (json!("Thailand"), ert_areas_with_posts()),
+        (
+            json!("Peoples Republic Of Bangladesh/Dhaka PE"),
+            ert_areas_with_posts(),
+        ),
+        (json!(7), ert_areas_with_posts()),
+        // No Post, nothing to derive: a stated country cannot be checked.
+        (json!("Kingdom Of Thailand/Bangkok PE"), ert_areas()),
+    ] {
+        let sheet =
+            rows_sheet("Voters", vec![ert_row(0, vec![("country", stated)])]);
+        let refused = ert_voter_rows(Some(&sheet), &official_voters(), &areas)
+            .unwrap_err();
+        assert_eq!(
+            refused.at.as_ref().and_then(|at| at.column.as_deref()),
+            Some("country")
+        );
+    }
+}
+
+/// A historical source's supplemental workbook may carry the delivery
+/// project plan in a `ProjectTasks` tab. Through a real `.xlsx`, the
+/// conversion carries it to the build, which writes `projects_tasks.json`
+/// loose at the delivery root, on the direct route and through the wizard
+/// (open, save as JSON, reopen, rebuild) alike. A header-only tab is an
+/// explicit empty list and still a member; no tab is no member. Neither
+/// changes the event or its scheduled events.
+#[test]
+fn a_supplemental_workbooks_project_tasks_reach_the_delivery_root_unchanged() {
+    use crate::election_config::project_tasks::{
+        self, ProjectTask, ProjectTaskKind,
+    };
+    use crate::election_config::{
+        architect, plan_from_workbook::plan_from_workbook, xlsx::read_xlsx,
+    };
+    let (sql, xlsx) = fixture();
+    let tasks = vec![
+        ProjectTask {
+            id: "proof-ballots".into(),
+            kind: ProjectTaskKind::Task,
+            title: "Proof the ballots".into(),
+            start: "2027-03-01T09:00:00+01:00".into(),
+            end: Some("2027-03-05T17:00:00+01:00".into()),
+        },
+        ProjectTask {
+            id: "sign-off".into(),
+            kind: ProjectTaskKind::Milestone,
+            title: "Client sign-off".into(),
+            start: "2027-03-08T12:00:00Z".into(),
+            end: None,
+        },
+    ];
+    // Both through the same `.xlsx` rewrite, so only the tab differs.
+    let rewritten = |tasks: Option<&[ProjectTask]>| {
+        let mut sheets = read_xlsx(&xlsx).unwrap().sheets().to_vec();
+        sheets.extend(tasks.map(project_tasks::sheet));
+        write_xlsx(&Workbook::new(sheets).unwrap()).unwrap()
+    };
+    let with = |tasks: &[ProjectTask]| rewritten(Some(tasks));
+    let templates = TemplateSet::builtin().unwrap();
+    let sources = Sources::default();
+    let run = |book: &Workbook| {
+        build(book, &templates, &BuildOptions::default(), &sources).unwrap()
+    };
+    let member = |bundle: &crate::election_config::Bundle| {
+        archive::layout(bundle)
+            .auxiliary
+            .into_iter()
+            .find(|artifact| artifact.name == project_tasks::MEMBER)
+            .map(|artifact| artifact.bytes)
+    };
+
+    let sha256_hex = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+    // The export's provenance honestly records the input workbook's digest,
+    // which differs once a tab is added. Check it against the input bytes,
+    // then drop only that key so everything else can be compared exactly.
+    let export_without_workbook_digest = |export: &Value, input: &[u8]| {
+        let mut export = export.clone();
+        let annotation =
+            &mut export["election_event"]["annotations"]["import:provenance"];
+        let mut provenance: Value =
+            serde_json::from_str(annotation.as_str().unwrap()).unwrap();
+        let digest = provenance
+            .as_object_mut()
+            .unwrap()
+            .remove("workbookSha256")
+            .expect("provenance records workbookSha256");
+        assert_eq!(digest, json!(sha256_hex(input)));
+        *annotation = Value::String(provenance.to_string());
+        export
+    };
+
+    let plain = rewritten(None);
+    let baseline = run(&adapt(&sql, &plain, &reviewed()).unwrap().workbook);
+    assert_eq!(member(&baseline), None, "no tab, no member");
+    let baseline_export =
+        export_without_workbook_digest(&baseline.export, &plain);
+
+    for stated in [tasks.clone(), Vec::new()] {
+        let bytes = with(&stated);
+        assert_ne!(
+            sha256_hex(&bytes),
+            sha256_hex(&plain),
+            "the tab changes the input workbook bytes"
+        );
+        let adapted = adapt(&sql, &bytes, &reviewed()).unwrap();
+        assert_eq!(
+            project_tasks::from_workbook(&adapted.workbook).unwrap(),
+            Some(stated.clone()),
+            "the conversion carries the tab as written"
+        );
+
+        let direct = run(&adapted.workbook);
+        let expected = project_tasks::member_bytes(&stated);
+        assert_eq!(member(&direct).as_ref(), Some(&expected));
+        assert_eq!(
+            project_tasks::parse_member(&expected).unwrap().tasks,
+            stated
+        );
+        // Not an election schedule: the event and its scheduled events are
+        // exactly what the same source builds without the tab, apart from
+        // the provenance's digest of the (different) input workbook bytes.
+        assert_eq!(
+            export_without_workbook_digest(&direct.export, &bytes),
+            baseline_export
+        );
+        assert_eq!(direct.scheduled_events, baseline.scheduled_events);
+
+        // The wizard route: opened as a plan, saved as JSON, reopened.
+        let read = plan_from_workbook(&adapted.workbook).unwrap();
+        assert_eq!(read.plan.project_tasks.as_ref(), Some(&stated));
+        let json =
+            serde_json::to_value(architect::as_written(&read.plan)).unwrap();
+        assert_eq!(json["version"], json!(architect::BLUEPRINT_VERSION));
+        assert_eq!(
+            json["project_tasks"],
+            serde_json::to_value(&stated).unwrap()
+        );
+        let saved = architect::read_plan_value(json).unwrap();
+        assert_eq!(saved.plan.project_tasks.as_ref(), Some(&stated));
+        let workbook = architect::to_workbook(&saved.plan, &sources).unwrap();
+        assert_eq!(member(&run(&workbook)).as_ref(), Some(&expected));
+    }
+}
+
+/// A bad `ProjectTasks` row is refused by the conversion's build with its
+/// cell, never dropped into an absent or shorter list.
+#[test]
+fn a_bad_project_task_row_refuses_the_historical_build_at_its_cell() {
+    use crate::election_config::project_tasks::{
+        self, ProjectTask, ProjectTaskKind,
+    };
+    use crate::election_config::xlsx::read_xlsx;
+    let (sql, xlsx) = fixture();
+    let mut sheets = read_xlsx(&xlsx).unwrap().sheets().to_vec();
+    sheets.push(project_tasks::sheet(&[ProjectTask {
+        id: "Kickoff".into(),
+        kind: ProjectTaskKind::Task,
+        title: "Kick-off".into(),
+        start: "2027-03-01T09:00:00".into(),
+        end: Some("2027-03-01T09:00:00Z".into()),
+    }]));
+    let bytes = write_xlsx(&Workbook::new(sheets).unwrap()).unwrap();
+    let adapted = adapt(&sql, &bytes, &reviewed()).unwrap();
+    let refused = build(
+        &adapted.workbook,
+        &TemplateSet::builtin().unwrap(),
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .unwrap_err();
+    let columns: Vec<_> = refused
+        .problems
+        .iter()
+        .filter(|p| {
+            p.id.as_deref()
+                .is_some_and(|id| id.starts_with("project-tasks."))
+        })
+        .filter_map(|p| p.at.as_ref().and_then(|at| at.column.clone()))
+        .collect();
+    assert!(columns.contains(&"id".to_string()), "{columns:?}");
+    assert!(columns.contains(&"start".to_string()), "{columns:?}");
 }

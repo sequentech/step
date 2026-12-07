@@ -253,4 +253,23 @@ class OcrResultsTest {
                 .formatted(field, value));
     return OcrResults.combine(List.of(response), TODAY).orElseThrow().at("/ocr/" + field).asText();
   }
+
+  /** The field names a reading holds, and the words of each name, never a value. */
+  @Test
+  void fieldSummaryShowsNoValue() {
+    JsonNode results =
+        json(
+            """
+            {"ocr": {"first_name_english": "JUAN CARLOS", "last_name_english": "DELA CRUZ",
+                     "document_number": "P1234567A", "middle_name_english": " ",
+                     "date_of_birth": "1990-01-15"},
+             "authentications": {"expiry_date_valid": true}}
+            """);
+    String summary = OcrResults.fieldSummary(results);
+    assertEquals(
+        "[date_of_birth, document_number, first_name_english=2w, last_name_english=2w,"
+            + " middle_name_english=0w]",
+        summary);
+    assertTrue(!summary.contains("JUAN") && !summary.contains("P1234567A"));
+  }
 }

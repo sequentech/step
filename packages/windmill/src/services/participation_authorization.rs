@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Bounded authorization for queued commands, persisted only in server-owned columns.
+use crate::services::users::ElectionArea;
 use anyhow::{bail, Context, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::types::templates::{AudienceSelection, SendTemplateBody};
@@ -39,6 +40,11 @@ pub struct ParticipationAuthorization {
     pub command_id: String,
     /// A snapshot, including an explicit empty set. Never an open-ended All.
     pub election_ids: Vec<String>,
+    /// The voters the command may reach, as the actor's voter lists show
+    /// them ([`crate::services::users::ListUsersFilter::election_areas`]);
+    /// `None` when the actor is not limited to Posts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub election_areas: Option<Vec<ElectionArea>>,
 }
 
 impl ParticipationAuthorization {

@@ -10,15 +10,19 @@ import {styled} from "@mui/material/styles"
 import {Box} from "@mui/material"
 import {useParams} from "react-router-dom"
 
-// `imageUrl` styles the box and is not an attribute of the element.
+// `imageUrl` styles the box and is not an attribute of the element. Fixed to the viewport:
+// as tall as `<main>` it was as tall as a long ballot, and iOS Safari left the ballot white
+// at the end of the scroll.
 const Background = styled(Box, {shouldForwardProp: (prop) => prop !== "imageUrl"})<{
     imageUrl: string | undefined
 }>`
-    position: absolute;
-    width: 100%;
-    height: 100%;
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
     overflow: hidden;
     z-index: -1;
+    pointer-events: none;
     &::before {
         content: "";
         position: absolute;

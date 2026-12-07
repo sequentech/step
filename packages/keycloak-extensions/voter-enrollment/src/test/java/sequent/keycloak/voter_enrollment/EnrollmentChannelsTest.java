@@ -48,9 +48,102 @@ class EnrollmentChannelsTest {
   private final MultivaluedMap<String, String> form = new MultivaluedHashMap<>();
 
   private List<String> errors() {
-    return EnrollmentChannels.validate(OFFERED, form, MOBILE, "3").stream()
+    return errors(EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS);
+  }
+
+  private List<String> errors(EnrollmentChannels.ChannelChoicePolicy policy) {
+    return EnrollmentChannels.validate(OFFERED, policy.secondFactors(), form, MOBILE, "3").stream()
         .map(error -> error.getField() + ":" + error.getMessage())
         .collect(Collectors.toList());
+  }
+
+  private static final String NOT_AVAILABLE =
+      MessagingAttributes.FORM_OTP_CHANNEL + ":messaging.channelChoice.notAvailable";
+
+  private void chooseTheApp() {
+    form.putSingle(MessagingAttributes.FORM_OTP_CHANNEL, "EMAIL");
+    form.putSingle(SecondFactor.FORM_FIELD, SecondFactor.AUTHENTICATOR_APP.name());
+    form.putSingle("email", "maria.santos@example.com");
+    form.putSingle(MessagingAttributes.FORM_MESSAGE_CONSENT, "3:EMAIL");
+  }
+
+  @Test
+  void theAuthenticatorAppIsAChoiceOnlyWhereThePolicyOffersIt() {
+    chooseTheApp();
+    assertEquals(
+        List.of(),
+        errors(EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS_AND_AUTHENTICATOR_APP));
+    assertEquals(
+        List.of(NOT_AVAILABLE), errors(EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS));
+  }
+
+  @Test
+  void theAuthenticatorAppNeedsTheEmailItsCodeVerifiesAndConsent() {
+    chooseTheApp();
+    form.remove("email");
+    form.remove(MessagingAttributes.FORM_MESSAGE_CONSENT);
+    assertEquals(
+        List.of(
+            "email:missingEmailMessage",
+            MessagingAttributes.FORM_MESSAGE_CONSENT + ":messaging.consent.required"),
+        errors(EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS_AND_AUTHENTICATOR_APP));
+  }
+
+  @Test
+  void theAuthenticatorAppGoesOnlyWithTheEmailChannel() {
+    chooseTheApp();
+    form.putSingle(MessagingAttributes.FORM_OTP_CHANNEL, "SMS");
+    form.putSingle(MOBILE, "+15550123456");
+    form.putSingle(MessagingAttributes.FORM_MESSAGE_CONSENT, "3:SMS");
+    assertEquals(
+        List.of(NOT_AVAILABLE),
+        errors(EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS_AND_AUTHENTICATOR_APP));
+  }
+
+  @Test
+  void anUnknownSecondFactorIsRefusedAndAMissingOneIsACode() {
+    chooseTheApp();
+    form.putSingle(SecondFactor.FORM_FIELD, "PASSKEY");
+    assertEquals(
+        List.of(NOT_AVAILABLE),
+        errors(EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS_AND_AUTHENTICATOR_APP));
+    form.remove(SecondFactor.FORM_FIELD);
+    assertEquals(List.of(), errors(EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS));
+    form.putSingle(SecondFactor.FORM_FIELD, SecondFactor.MESSAGE_CODE.name());
+    assertEquals(List.of(), errors(EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS));
+  }
+
+  /** Choosing the app and then going back to a code on a channel is a plain channel choice. */
+  @Test
+  void switchingFromTheAppBackToACodeValidatesAsACode() {
+    chooseTheApp();
+    form.putSingle(MessagingAttributes.FORM_OTP_CHANNEL, "SMS");
+    form.putSingle(SecondFactor.FORM_FIELD, SecondFactor.MESSAGE_CODE.name());
+    form.putSingle(MOBILE, "+15550123456");
+    form.putSingle(MessagingAttributes.FORM_MESSAGE_CONSENT, "3:SMS");
+    assertEquals(
+        List.of(),
+        errors(EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS_AND_AUTHENTICATOR_APP));
+  }
+
+  @Test
+  void thePolicyReadsItsConfigAndNamesTheSecondFactorsItOffers() {
+    assertEquals(
+        EnrollmentChannels.ChannelChoicePolicy.NONE,
+        EnrollmentChannels.ChannelChoicePolicy.fromConfig(null));
+    assertEquals(
+        EnrollmentChannels.ChannelChoicePolicy.NONE,
+        EnrollmentChannels.ChannelChoicePolicy.fromConfig("otp_channels"));
+    assertEquals(
+        EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS_AND_AUTHENTICATOR_APP,
+        EnrollmentChannels.ChannelChoicePolicy.fromConfig("OTP_CHANNELS_AND_AUTHENTICATOR_APP"));
+    assertEquals(List.of(), EnrollmentChannels.ChannelChoicePolicy.NONE.secondFactors());
+    assertEquals(
+        List.of(SecondFactor.MESSAGE_CODE),
+        EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS.secondFactors());
+    assertEquals(
+        List.of(SecondFactor.MESSAGE_CODE, SecondFactor.AUTHENTICATOR_APP),
+        EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS_AND_AUTHENTICATOR_APP.secondFactors());
   }
 
   private KeycloakSession session(Set<MessageChannel> delivered) {
@@ -357,13 +450,20 @@ class EnrollmentChannelsTest {
       assertFalse(Utils.isFormNote(key, profile, EnrollmentChannels.ChannelChoicePolicy.NONE), key);
       assertTrue(
           Utils.isFormNote(key, profile, EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS), key);
+      assertTrue(
+          Utils.isFormNote(
+              key,
+              profile,
+              EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS_AND_AUTHENTICATOR_APP),
+          key);
     }
     assertEquals(
         Set.of(
             MessagingAttributes.FORM_OTP_CHANNEL,
             MessagingAttributes.FORM_WHATSAPP_NUMBER,
             MessagingAttributes.FORM_VIBER_NUMBER,
-            MessagingAttributes.FORM_MESSAGE_CONSENT),
+            MessagingAttributes.FORM_MESSAGE_CONSENT,
+            SecondFactor.FORM_FIELD),
         Utils.CHANNEL_FIELDS);
     assertTrue(Utils.isFormNote("firstName", profile, EnrollmentChannels.ChannelChoicePolicy.NONE));
     assertTrue(Utils.isFormNote(MOBILE, profile, EnrollmentChannels.ChannelChoicePolicy.NONE));
@@ -378,6 +478,13 @@ class EnrollmentChannelsTest {
     assertEquals(
         EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS,
         DeferredRegistrationUserCreation.formChannelChoice(configMap));
+    configMap.put(
+        DeferredRegistrationUserCreation.CHANNEL_CHOICE_POLICY,
+        EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS_AND_AUTHENTICATOR_APP.name());
+    assertEquals(
+        EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS_AND_AUTHENTICATOR_APP,
+        DeferredRegistrationUserCreation.formChannelChoice(configMap));
+    assertTrue(DeferredRegistrationUserCreation.asksForChannel(configMap));
     configMap.put(DeferredRegistrationUserCreation.FORM_MODE, "LOGIN");
     assertEquals(
         EnrollmentChannels.ChannelChoicePolicy.NONE,

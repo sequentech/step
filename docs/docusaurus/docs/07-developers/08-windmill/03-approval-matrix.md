@@ -43,10 +43,13 @@ describes the feature for election managers.
 | `fields` | `{"<field>": "MATCHES" \| "DIFFERS"}` | A compared field's result |
 
 `then.decision` is `ACCEPTED`, `PENDING` or `REJECTED`; `then.reason` is `NO_VOTER`,
-`ALREADY_APPROVED`, `INSUFFICIENT_INFORMATION`, `IDENTITY_NOT_VERIFIED` or `OTHER`. `EMAIL_IN_USE` is
-not a rule's: `verify_application` rejects an accepted enrollment with it when the flow's
-`update-attributes` write the email and another voter of the realm already has it, unless the realm
-allows duplicate emails.
+`ALREADY_APPROVED`, `INSUFFICIENT_INFORMATION`, `IDENTITY_NOT_VERIFIED`, `DETAILS_DIFFER` or
+`OTHER`. `DETAILS_DIFFER` requires `PENDING` and is meant for a registry voter whose compared
+fields partly differ: the voter is told that an election officer will review the enrollment, and
+the finish page and the pending email and SMS list the fields that differ, which the finish page of
+a pending `NO_VOTER` leaves out. `EMAIL_IN_USE` is not a rule's: `verify_application` rejects an
+accepted enrollment with it when the flow's `update-attributes` write the email and another voter
+of the realm already has it, unless the realm allows duplicate emails.
 
 Another voter can take the email after windmill accepts the enrollment and before Keycloak updates
 the voter. Keycloak then checks again and asks harvest's `/reject-application-email-in-use`, as the
@@ -62,7 +65,29 @@ fails as before, with the application left accepted.
 Unknown keys and values fail deserialization. `ApprovalMatrix::validate` returns the errors that keep
 a matrix from being saved: `NO_COMPARED_FIELDS`, `DUPLICATE_COMPARED_FIELD`, `UNKNOWN_FIELD` (a rule
 on a field that is not compared), `ACCEPTS_MANUAL_ENTRY`, `ACCEPTS_ALREADY_ENROLLED`,
-`ACCEPTS_WITHOUT_VOTER`, `OTHERWISE_ACCEPTS`, `MISSING_REASON` and `UNEXPECTED_REASON`.
+`ACCEPTS_WITHOUT_VOTER`, `OTHERWISE_ACCEPTS`, `MISSING_REASON`, `UNEXPECTED_REASON` and
+`REASON_NEEDS_REVIEW` (a rule that rejects with `DETAILS_DIFFER`).
+
+## Duplicate phone and passport numbers
+
+Two realm attributes make enrollment reject a phone or passport number that another voter of the
+event realm already has. Each takes `ALLOW` or `REJECT`; a missing, empty or unknown value means
+`ALLOW`, which keeps the behaviour from before these settings (an unknown value is logged).
+
+| Realm attribute | Compared user attribute | Rejection reason |
+| --- | --- | --- |
+| `enrollmentDuplicatePhonePolicy` | `sequent.read-only.mobile-number` | `PHONE_IN_USE` |
+| `enrollmentDuplicatePassportPolicy` | `sequent.read-only.id-card-number` | `PASSPORT_IN_USE` |
+
+`verify_application` applies them after the matrix, and only to an enrollment it accepted. The
+enrollment flow's last step sends it, so the passport number is the one the identity scan wrote.
+The value is compared as stored: trimmed, and for the passport number regardless of case. A missing
+or empty value is not compared. The matched voter's own value doesn't count, so a voter enrolling
+again keeps the matrix's `ALREADY_APPROVED`. Like `EMAIL_IN_USE`, neither reason is a rule's, and
+Keycloak shows the rejection without the mismatched fields.
+
+A deployment sets them with dotted override rows on the event realm's `attributes`, for example
+`keycloak_event_realm.attributes.enrollmentDuplicatePhonePolicy` = `REJECT`.
 
 ## Evaluation
 
@@ -195,8 +220,8 @@ Opened from an application, the example is read from its decision record
   unknown, not unreadable: the recorded inputs are still replayed, but with an unknown number of
   compared candidates the decisions aren't compared. A
 compared field without a recorded result is sent without one (as the backend decides it) and
-shown as not recorded; the middle name of an ID that gives first and middle name together
-(`GivenNames::TOGETHER`) has no result of its own. The decisions are compared only when the
+shown as not recorded, like the middle name of a decision recorded before every ID compared it on
+its own. The decisions are compared only when the
 applied example replays the record exactly and one candidate or none was compared.
 
 The panel's source is in-session state of `EditElectionEventApprovals`, scoped to the tenant and

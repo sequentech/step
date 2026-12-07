@@ -110,7 +110,7 @@ flowchart LR
 
 | Database | Holds | Owner |
 | --- | --- | --- |
-| An election event's database, `<base>_<event ID as 32 hexadecimal digits>` | The event's board, the sealed logs it continues, their records, leaves and subtrees, the size and root of each log, and the event's ballot box | The dedicated electoral-log role. The provisioning role creates it |
+| An election event's database, `<base>_<event ID as 32 hexadecimal digits>` | The event's board, the sealed logs it continues, an empty board per election and area (section 10.1), their records, leaves and subtrees, the size and root of each log, and the event's ballot box | The dedicated electoral-log role. The provisioning role creates it |
 | The base database, `ELECTORAL_LOG_PG_DATABASE` (`<client>_electoral_log` in the cloud, `electoral_log` in development) | `electoral_log_events`: the catalog of the event databases, with each event's tenant and the mark of events whose ballot boxes have work for background tasks ([ballot box](03-electoral-log-ballot-box.md), section 5) | The dedicated electoral-log role |
 | Hasura's database, schema `sequent_backend` | `electoral_log_checkpoint`: published checkpoints | Hasura's database role |
 
@@ -246,7 +246,7 @@ sequenceDiagram
   - **One transaction per handoff:** the dispatcher reads the events with `pgmq.read`, which locks them, then enqueues the batch task, dead-letters the messages it cannot parse and deletes the events, all in one transaction of the task-queue database, whose statements time out after 10 seconds. If the run stops or any step fails, the transaction rolls back and every event stays in the event queue, so a batch is neither lost nor sent twice. The batch task's delivery IDs still make a retried append store nothing new.
   - **The 30-second limit:** when a run reaches it, the run is cancelled and the transaction of the batch it was building rolls back, so its events stay in the event queue. A run that cannot fetch and send one batch within 30 seconds therefore never dispatches anything. With the default of 1,000 events per batch a run fetches at most 1,000 messages before sending, so this only becomes a risk with a much larger batch size or a very slow task-queue database; it was not measured.
   - **Batch message size:** the batch travels as one PGMQ message, a row in the task-queue database written by the handoff transaction. A record queued by the backend takes several times its message's size in the batch's body, because its message bytes are encoded as a JSON array of numbers, and the message envelope base64-encodes that body. The byte limit keeps a batch at about 16 MiB by default. A larger limit makes each batch row and each handoff transaction bigger, but a batch that cannot be written is not lost: its transaction rolls back and its events stay in the event queue (section 14.1).
-  - **Batch task:** it looks up each election event and its board in Hasura, once per election event in the batch. For Keycloak events it also looks up the user's area in Keycloak, loads the protocol-manager key, also once per election event, and builds and signs the record. For a record the backend built (`internal`) it loads the same key and stores the record only once both signatures of the signed message it carries verify with that key and the message's statement belongs to the election event the queue entry names; every column of the stored record is taken from that message. Events that can never be stored go to the dead-letter queue; the rest are grouped by board, and each group is appended. It acknowledges late and retries failures up to ten times (section 6.5).
+  - **Batch task:** it looks up each election event and its board in Hasura, once per election event in the batch. For Keycloak events it also looks up the user's area in Keycloak, loads the protocol-manager key, also once per election event, and builds and signs the record. Events that can never be stored go to the dead-letter queue; the rest are grouped by board, and each group is appended. It acknowledges late and retries failures up to ten times (section 6.5).
 - **Direct appends:** administrative events are appended directly by the backend code that performs the action, with retries and exponential backoff. These include publications, voting-period changes, key ceremonies, tally steps, password changes, secret-attribute access and checkpoint publications. Each is a single-record append, and the action waits for it (section 6.5).
 - **Signing log outbox:** each step of signing a protected action, and the lifecycle and scheduling entries that travel as signing entries, is staged as two rows (USER and SYSTEM) of Hasura's `signing_log_outbox`, in the action's own transaction. `post_signing_log_outbox` (beat, every 5 seconds, `--signing-log-interval`, on `electoral_log_beat_queue`, and kicked after a signing step commits) signs each event's unposted rows, up to 200 per pass, in the order their actions committed, appends them in one append and marks them posted. A failure stops the event's entries, with a backoff of 2^attempts seconds up to 10 minutes, so none is recorded out of order.
 
@@ -308,6 +308,19 @@ electoral-log readers, including CLI and auditor tools, before enabling writers
 that emit it. Historical `ConfigurationPackage` bodies keep their original bytes
 and signatures; they have no content hash to display.
 
+A publication of an event imported from a signed package records the same
+configuration in its `PublishedConfiguration`: `design_digests` are the
+**approved** design digests from the manifest, which a verifier compares with
+the package, not the raw digests of the live ballot styles. Scheduled
+enrollment (START/END_ENROLLMENT_PERIOD) and lockdown (START/END_LOCKDOWN_PERIOD)
+change the event presentation's `enrollment` and `locked_down` after signing.
+The publication check puts only those two event-wide fields back to the values
+that reproduce the approved digests exactly, on copies used for the comparison;
+any other difference refuses the publication and calls for a newly signed
+revision. The published ballots, and every gate that reads the presentation,
+keep the actual values. The signed protected-action publication digest
+(`publication_digest_of`) still covers the actual data.
+
 Two different events with identical contents have different delivery IDs, so both are stored.
 
 ### 6.5 Failures and retries
@@ -316,7 +329,7 @@ What happens when something fails, from the database outwards:
 
 - **One append is atomic.** If anything fails, including a later chunk or a malformed row in a streamed import, nothing from that append is stored.
 - **Append failures in a batch are isolated per board.** A batch spanning several boards commits each board separately. When one board's append fails, the others are still appended, and the task fails so that it is retried. Retrying an already stored board stores nothing new.
-- **An event that can never be stored is set aside, not its batch.** The batch task dead-letters an event whose delivery ID is missing or empty, whose tenant or election event ID is not a UUID, whose election event does not exist or has no board, whose body is malformed, whose election event has no protocol-manager key, whose backend-built record does not verify with that key or belongs to another election event, or whose record cannot be built. It writes the events it sets aside to `electoral_log_dead_letter_queue`, a PGMQ queue, in one transaction, and stores the rest of the batch. The dispatcher does the same with a message it cannot parse, in its handoff transaction, so such a message does not block the event queue. Dead-lettered messages keep the event queue's format, with the reason in the PGMQ message headers, so they can be inspected and replayed (section 14.7).
+- **An event that can never be stored is set aside, not its batch.** The batch task dead-letters an event whose delivery ID is missing or empty, whose tenant or election event ID is not a UUID, whose election event does not exist or has no board, whose body is malformed, whose election event has no protocol-manager key, or whose record cannot be built. It writes the events it sets aside to `electoral_log_dead_letter_queue`, a PGMQ queue, in one transaction, and stores the rest of the batch. The dispatcher does the same with a message it cannot parse, in its handoff transaction, so such a message does not block the event queue. Dead-lettered messages keep the event queue's format, with the reason in the PGMQ message headers, so they can be inspected and replayed (section 14.7).
 - **A lookup failure fails the whole batch, for every board.** If looking up an election event or a user's area fails, or the protocol-manager key cannot be read or decoded, the task fails before appending anything, so that it is retried. These failures are treated as temporary; a key that can never be decoded is only set aside after the last retry.
 - **A failing batch is retried for about five minutes.** The task retries up to ten times, after 1, 2, 4, 8, 16 and 32 seconds and then every 60 seconds. On the last attempt it dead-letters every event of the batch, with the error, instead of failing. Events of boards whose append succeeded are dead-lettered too; replaying them stores nothing new. If writing them to the dead-letter queue fails too, or the batch's workers crashed or lost its lease five times, the batch's message stays in the batch queue's archive as `failed`, and can be sent again (section 14.5): the archive purge deletes only that archive's `succeeded` messages.
 - **An event can be dead-lettered more than once.** Dead-lettering happens before the appends, so each retry of a batch after an append failure dead-letters its bad events again, and the last attempt dead-letters the whole batch. Replaying every copy stores the event at most once.
@@ -495,13 +508,15 @@ The JSON form, used by the API and the CLI, carries `root` as an array of byte v
 ### 8.3 Signing, storing and recording a publication
 
 1. **Read** the board's current checkpoint.
-2. **Sign** the compact JSON array below with the event's protocol-manager key:
+2. **Sign** the checkpoint with the event's protocol-manager key. Its canonical bytes are the compact JSON array
 
    ```text
-   ["sequent-electoral-log-checkpoint-v2", log_name, log_uid, tree_size, hex(root), reason]
+   ["sequent-electoral-log-checkpoint-v3", log_name, log_uid, tree_size, hex(root), reason]
    ```
 
-   The log identity is a lowercase hyphenated UUID. The first format, `sequent-electoral-log-checkpoint-v1`, signed the log's key in the single electoral-log database and was replaced before release.
+   and the key signs (pure Ed25519) the signed message `sequent-electoral-log/checkpoint-signature/v3 || 0x00 || SHA-256(canonical bytes)`, the log's signature scheme v3 (`electoral_log::signature`). Every log statement's sender and system signatures follow the same rule under the domain `sequent-electoral-log/statement-signature/v3`, over the statement's record bytes. The digest is SHA-256, the same collision resistance as Ed25519 and as the log's Merkle tree; the signed message is the same few dozen bytes for every object, so keys held in a device sign it as keys in memory do.
+
+   The log identity is a lowercase hyphenated UUID. Signatures made before v3 (over the raw bytes, checkpoint formats v1 and v2) do not verify: v3 logs start from fresh data, with no migration.
 
 3. **Copy** it to the write-once bucket, when copies are on (section 8.5). With the `required` policy, a failed copy fails the publication before anything is stored.
 4. **Store** it in `sequent_backend.electoral_log_checkpoint` with `tenant_id`, `election_event_id`, `board_name`, `log_uid`, `tree_size`, `root`, `reason`, `signer_pk`, `signature` and `created_at`.
@@ -686,7 +701,7 @@ The admin portal's **Electoral Log** page (`/electoral-log-console`) lets admini
 | `electoral_log_console_query` (`POST /electoral-log-console/query`) | `electoral-log-console-query` and `electoral-log-personal-data-read`, in the super-admin tenant | Up to 1,000 rows, and 10 MiB, of a read-only query on the database of the `election_event_id` of `tenant_id`, or the server's error |
 
 - **Tenants:** pages and records read the user's own tenant unless the request names another with `tenant_id`, which only users of the super-admin tenant (`SUPER_ADMIN_TENANT_ID`) may do. Harvest checks that the election event belongs to that tenant. The super-admin tenant cannot list other tenants' events through Hasura, so the portal reads them from `electoral_log_console_tenants`.
-- **Permission labels:** the console reads the event's whole database, so pages, records and queries of an event of the user's own tenant need permission labels that allow every election of the event, and Harvest answers 403 otherwise. Labels name elections of the user's own tenant, so they do not restrict users of the super-admin tenant browsing another tenant's event.
+- **Permission labels:** a page filtered by an election reads only that election's rows, so on an event of the user's own tenant it needs labels that allow that election, which must be one of the event (400 otherwise); a record opened from such a page names the election too and must be one of it (404 otherwise). Pages and records without an election, which include the entries of no election, and queries read the event's whole database, so they need labels that allow every election of the event; Harvest answers 403 otherwise, naming each election and label the user does not reach, and for pages and records asks to choose an election. When a page fails, the screen keeps the table's columns. Labels name elections of the user's own tenant, so they do not restrict users of the super-admin tenant browsing another tenant's event.
 
 - **Tables:** `records` (the event's `electoral_log_messages`, with the board name of each record's log in `log`), `ballots` (the event's `ballot_box_ballot` rows, with the content's size instead of the content), `voters` (`ballot_box_voter`) and `queue` (the ballots in `ballot_box_pending`, with their election, area and acceptance time). Events that keep the `cast_vote` table have empty `ballots`, `voters` and `queue` tables.
 - **Paging by key:** a page has at most 200 rows, newest or oldest first by the table's key: `id` for records, `seq` for ballots and the queue, election and voter for voters. It answers with the key of its last row as `next`, and the next page starts after it, so no page reads the rows before it. The portal moves forward one page at a time and back through the pages it has read; it cannot jump to a page number.
@@ -716,7 +731,9 @@ An audit reads one consistent snapshot of the board and checks:
    - Its signer must be the event's protocol-manager key, and its signature must be valid.
    - It must belong to this log, and the root recomputed from the leaves at its size must equal its root.
 6. **Write-once copies match the published checkpoints**, when copies are on (section 8.5). Every version of every copy also goes through the checks of item 5.
-7. **The logs an imported board continues** go through checks 1 to 5 too, each against the checkpoints published of it before the export, whose signatures must verify with the key they name: the source event's key, which this environment cannot vouch for. They must be sealed, and a published checkpoint that names a log the event's database does not hold is a finding.
+7. **The logs an imported board continues** are the sealed logs of the event's database. They go through checks 1 to 5 too, each against the checkpoints published of it before the export, whose signatures must verify with the key they name: the source event's key, which this environment cannot vouch for. A published checkpoint that names a log the event's database does not hold is a finding.
+8. **Election and area boards** are open logs that the platform creates in the event's database for each election and area, named `<slug>tenant<first 17 hexadecimal digits of the tenant ID>election<election or area ID as 32 hexadecimal digits>`, and never writes to. Such a board must be empty and goes through checks 1 to 4. A board whose election or area no longer exists is accepted too. The platform publishes no checkpoints of these boards, so a published checkpoint that names one is a finding.
+9. **No other open log**: an open log that is neither the event's board nor an empty election or area board is a finding, and goes through checks 1 to 5 like a continued log.
 
 An audit reports findings and never repairs anything. It does not verify message signatures (section 5.3). Without write-once copies it can only compare the published checkpoints that still exist, so a deleted checkpoint row goes unnoticed (section 12.2).
 
