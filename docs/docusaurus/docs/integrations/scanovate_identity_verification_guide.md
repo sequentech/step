@@ -425,12 +425,14 @@ rule `{"UserAttribute": "middleName", "process": "viz", "attributePath":
 "/middle_name", "type": "text"}` makes Keycloak ask the `viz-ocr` service to
 read the printed middle name from the same photo Scanovate read. It asks only
 after document liveness and face match pass, and only for document types whose
-store rules include this rule.
+store rules include this rule. When viz-ocr is enabled but a document type's
+store rules lack the rule, Keycloak logs a warning once per realm and document
+type, and the middle name typed on the form stays.
 
 | Tier | What the voter sees |
 | --- | --- |
 | A | The middle name, or "None printed", prefilled. The voter confirms it. |
-| B | The middle name prefilled and highlighted. The voter must tick a check before confirming. |
+| B | Prefilled like tier A, with no highlight and no check to tick. The voter confirms it. |
 | C | Nothing changes: the middle name typed on the form stays, and the voter confirms it. |
 
 When the voter's typed middle name already agrees with the passport (the same

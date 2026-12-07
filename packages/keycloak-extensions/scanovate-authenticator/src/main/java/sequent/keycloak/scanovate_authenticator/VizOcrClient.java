@@ -56,7 +56,7 @@ public class VizOcrClient {
   public enum Tier {
     /** Prefilled, the voter confirms. */
     A,
-    /** Prefilled and highlighted, the voter must check it. */
+    /** Read with less certainty, but prefilled like A: the voter confirms. */
     B,
     /** Not used: the flow is the same as without the service. */
     C;
