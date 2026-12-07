@@ -6,6 +6,7 @@ import React from "react"
 import {act, fireEvent, render, screen, waitFor} from "@testing-library/react"
 import "@testing-library/jest-dom"
 import type {GridColDef} from "@mui/x-data-grid"
+import type {IPermission} from "@sequentech/ui-core"
 import en from "@/translations/en"
 import {IPermissions} from "@/types/keycloak"
 import {CreateRole} from "./CreateRole"
@@ -79,7 +80,11 @@ jest.mock("@/providers/AuthContextProvider", () => ({
     AuthContext: require("react").createContext({isAuthorized: () => false}),
 }))
 
-const permission = (name: string, index: number) => ({id: `permission-${index}`, name})
+const permission = (name: string, index: number): IPermission => ({
+    id: `permission-${index}`,
+    name,
+    attributes: {},
+})
 const permissions = [
     permission(IPermissions.SIGN_CHANGE_SIGNING_RULES, 1),
     permission(IPermissions.SIGN_OPEN_VOTING, 2),
@@ -89,10 +94,9 @@ const permissions = [
 
 /** The canonical names of the rows the grid keeps for a quick-filter term. */
 const quickFiltered = (term: string) => {
-    const column = mockGrid.columns.find((candidate) => candidate.field === "displayName")!
-    const applies = column.getApplyQuickFilterFn!(term, column, {} as never)!
+    const applies = permissionQuickFilter(term)
     return mockGrid.rows
-        .filter((row) => applies(row.displayName as never, row as never, column, {} as never))
+        .filter((row) => !applies || applies(row.displayName, row))
         .map((row) => row.name)
 }
 
