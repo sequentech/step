@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.8.1">
 <title data-rh="true">Developers Windmill | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://your-docusaurus-site.example.com/docusaurus/release-preview/release/9.0/docs/developers/Windmill/developers_windmill"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Developers Windmill | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/release-preview/release/9.0/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://your-docusaurus-site.example.com/docusaurus/release-preview/release/9.0/docs/developers/Windmill/developers_windmill"><link data-rh="true" rel="alternate" href="https://your-docusaurus-site.example.com/docusaurus/release-preview/release/9.0/docs/developers/Windmill/developers_windmill" hreflang="en"><link data-rh="true" rel="alternate" href="https://your-docusaurus-site.example.com/docusaurus/release-preview/release/9.0/docs/developers/Windmill/developers_windmill" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Developers Windmill","item":"https://your-docusaurus-site.example.com/docusaurus/release-preview/release/9.0/docs/developers/Windmill/developers_windmill"}]}</script><link rel="stylesheet" href="/docusaurus/release-preview/release/9.0/assets/css/styles.53e65a5a.css">
-<script src="/docusaurus/release-preview/release/9.0/assets/js/runtime~main.dcd6cd76.js" defer="defer"></script>
+<script src="/docusaurus/release-preview/release/9.0/assets/js/runtime~main.71a73a7e.js" defer="defer"></script>
 <script src="/docusaurus/release-preview/release/9.0/assets/js/main.73dd484d.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -29,6 +29,48 @@ receive the <code>ballot_tracker_url</code> variable as a complete link. Existin
 and custom templates need no migration, and all PDF renderer backends receive
 the same server-built link. Restart Windmill workers after updating the code or
 these URL settings.</p>
+<h2 class="anchor anchorWithStickyNavbar_LWe7" id="electoral-log-queue">Electoral log queue<a href="#electoral-log-queue" class="hash-link" aria-label="Direct link to Electoral log queue" title="Direct link to Electoral log queue">​</a></h2>
+<p>Keycloak and Windmill publish electoral log events to
+<code>&lt;ENV_SLUG&gt;_electoral_log_event_queue</code>. The <code>electoral_log_batch_dispatcher</code>
+beat task reads them in batches of <code>DEFAULT_SQL_BATCH_SIZE</code>, queues a
+<code>process_electoral_log_events_batch</code> task for each batch and then acknowledges
+the batch&#x27;s events. That task writes the events to their election events&#x27;
+boards.</p>
+<p>Windmill queues its own entries (&quot;internal&quot; events) already signed. One is
+stored only if:</p>
+<ul>
+<li>both of its signatures verify, the system one with the election event&#x27;s
+protocol-manager key;</li>
+<li>it was sent by that key, except a cast vote or cast vote error of an event
+whose voter signing policy is &quot;with signature&quot;, which the voter&#x27;s own key
+sends;</li>
+<li>its statement belongs to the election event the queue entry names, and its
+<code>user_id</code> matches the voter pseudonym in the statement.</li>
+</ul>
+<p>An event whose board key or electoral log cannot be read is requeued and
+retried after 60 seconds, up to 10 times.</p>
+<p>These events go to the durable <code>&lt;ENV_SLUG&gt;_electoral_log_dead_letter_queue</code>:
+internal entries that do not verify, events requeued 10 times, and events whose
+requeue fails. Each is an <code>enqueue_electoral_log_event</code> task with its requeue
+count reset, and the reason in its <code>x-electoral-log-rejection-reason</code> header.
+Nothing consumes the dead-letter queue: monitor its depth, and once the cause
+is fixed, move its messages back to the event queue, for example with a
+RabbitMQ shovel.</p>
+<h3 class="anchor anchorWithStickyNavbar_LWe7" id="known-limits">Known limits<a href="#known-limits" class="hash-link" aria-label="Direct link to Known limits" title="Direct link to Known limits">​</a></h3>
+<ul>
+<li>Events are acknowledged before they are written. A batch whose processing
+task fails, for example because the Hasura or Keycloak database or immudb
+cannot be reached, is lost. So is an event whose requeue and dead-letter
+publish both fail; Windmill logs <code>Error dead-lettering electoral log events</code>
+with their count. release/10.x does not have this limit: it acknowledges each
+event only after it is written.</li>
+<li>The signatures cover the statement only. The <code>username</code> and <code>area_id</code> of an
+internal entry are stored as queued, unverified. Its <code>user_id</code> is checked
+against the signed pseudonym, so a changed username or area shows up against
+the voter&#x27;s account.</li>
+<li>The sender key of a cast vote sent by the voter&#x27;s key is not checked against
+the voter&#x27;s published public key; the system signature is.</li>
+</ul>
 <h1>Tally</h1>
 <h2 class="anchor anchorWithStickyNavbar_LWe7" id="discardedauditable-ballots">Discarded/Auditable Ballots<a href="#discardedauditable-ballots" class="hash-link" aria-label="Direct link to Discarded/Auditable Ballots" title="Direct link to Discarded/Auditable Ballots">​</a></h2>
 <p>Discarded Ballots that for some reason are not included in the tally. Possible reasons:</p>
@@ -83,6 +125,6 @@ template should apply the same settings to it.</p>
 <p>Windmill does not change the clients of a realm that already exists. For each
 existing <code>tenant-&lt;id&gt;</code> realm, apply the settings above to its <code>admin-portal</code>,
 <code>account-console</code> and <code>cli-account-admin</code> clients in the Keycloak admin
-console, and list every URL that serves the admin portal.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col"><a href="https://github.com/sequentech/step/docs/docusaurus/docs/developers/Windmill/developers_windmill.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/release-preview/release/9.0/docs/developers/Velvet/developers_velvet"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Developers Velvet</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/release-preview/release/9.0/docs/developers/Braid/braid_trustees_configuration"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Braid Trustees Configuration</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#ballot-receipt-tracker-links" class="table-of-contents__link toc-highlight">Ballot receipt tracker links</a></li><li><a href="#discardedauditable-ballots" class="table-of-contents__link toc-highlight">Discarded/Auditable Ballots</a></li><li><a href="#eligible-voters" class="table-of-contents__link toc-highlight">Eligible Voters</a></li><li><a href="#report-document-storage" class="table-of-contents__link toc-highlight">Report document storage</a><ul><li><a href="#existing-report-objects" class="table-of-contents__link toc-highlight">Existing report objects</a></li></ul></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
+console, and list every URL that serves the admin portal.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col"><a href="https://github.com/sequentech/step/docs/docusaurus/docs/developers/Windmill/developers_windmill.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/release-preview/release/9.0/docs/developers/Velvet/developers_velvet"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Developers Velvet</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/release-preview/release/9.0/docs/developers/Braid/braid_trustees_configuration"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Braid Trustees Configuration</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#ballot-receipt-tracker-links" class="table-of-contents__link toc-highlight">Ballot receipt tracker links</a></li><li><a href="#electoral-log-queue" class="table-of-contents__link toc-highlight">Electoral log queue</a><ul><li><a href="#known-limits" class="table-of-contents__link toc-highlight">Known limits</a></li></ul></li><li><a href="#discardedauditable-ballots" class="table-of-contents__link toc-highlight">Discarded/Auditable Ballots</a></li><li><a href="#eligible-voters" class="table-of-contents__link toc-highlight">Eligible Voters</a></li><li><a href="#report-document-storage" class="table-of-contents__link toc-highlight">Report document storage</a><ul><li><a href="#existing-report-objects" class="table-of-contents__link toc-highlight">Existing report objects</a></li></ul></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
 </body>
 </html>
