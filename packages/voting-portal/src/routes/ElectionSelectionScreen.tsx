@@ -78,6 +78,8 @@ import {
     votingClosedMessage,
     withPlannedClose,
 } from "../services/ElectionTimeZones"
+import {cardElectionDates, cardVotingState} from "../services/CardElectionDates"
+import {ETestBallotGate, testBallotGates} from "../services/TestBallotGate"
 
 // `StyledTitle`, `TitleSection`, `PageActions` and `ElectionContainer` were here.
 // They are `ElectionListLayout` in `ui-essentials` now, with the class names they
@@ -95,7 +97,7 @@ interface ElectionWrapperProps {
 
     electionId: string
     bypassChooser: boolean
-    canVoteTest: boolean
+    testBallotGate: ETestBallotGate
     materialsGate: boolean
 }
 
@@ -139,7 +141,7 @@ const ElectionWrapper: React.FC<ElectionWrapperProps> = ({
     electionId,
     summary,
     bypassChooser,
-    canVoteTest,
+    testBallotGate,
     materialsGate,
 }) => {
     const navigate = useNavigate()
@@ -209,7 +211,7 @@ const ElectionWrapper: React.FC<ElectionWrapperProps> = ({
             return false
         }
 
-        if (!canVoteTest) {
+        if (testBallotGate === ETestBallotGate.AWAITING_TEST_BALLOT) {
             return false
         }
 
@@ -267,17 +269,21 @@ const ElectionWrapper: React.FC<ElectionWrapperProps> = ({
         }
     }, [bypassChooser, visitedBypassChooser, setVisitedBypassChooser, ballotStyle])
 
+    const isOpen = isVotingOpen()
+    const isPaused = isElectionPaused({
+        electionStatus,
+        eventStatus,
+        channels: election.voting_channels,
+        isKiosk,
+    })
+    const isStarted = isVotingStarted()
+
     return (
         <>
             <SelectElection
                 isActive={canVote()}
-                isOpen={isVotingOpen()}
-                isPaused={isElectionPaused({
-                    electionStatus,
-                    eventStatus,
-                    channels: election.voting_channels,
-                    isKiosk,
-                })}
+                isOpen={isOpen}
+                isPaused={isPaused}
                 title={
                     translateFromPresentation(election, "name", i18n.language, {
                         defaultLanguageCode,
@@ -287,18 +293,23 @@ const ElectionWrapper: React.FC<ElectionWrapperProps> = ({
                 onClickToVote={canVote() ? onClickToVote : undefined}
                 onClickBallotLocator={handleClickBallotLocator}
                 resultsUrl={resultsUrl}
-                electionDates={withPlannedClose(
-                    currentElectionDates(
-                        summary?.election_dates ?? ballotStyle?.ballot_eml?.election_dates,
-                        electionStatus,
-                        isKiosk
+                electionDates={cardElectionDates(
+                    withPlannedClose(
+                        currentElectionDates(
+                            summary?.election_dates ?? ballotStyle?.ballot_eml?.election_dates,
+                            electionStatus,
+                            isKiosk
+                        ),
+                        (election?.presentation ??
+                            ballotStyle?.ballot_eml?.election_presentation) as
+                            | IElectionPresentation
+                            | null
+                            | undefined
                     ),
-                    (election?.presentation ?? ballotStyle?.ballot_eml?.election_presentation) as
-                        | IElectionPresentation
-                        | null
-                        | undefined
+                    cardVotingState({isOpen, isPaused, isStarted}),
+                    new Date()
                 )}
-                isStarted={isVotingStarted()}
+                isStarted={isStarted}
                 className={electionClassName}
                 timeZone={zones?.timeZone}
                 closeTimeZone={zones?.closeTimeZone}
@@ -336,11 +347,7 @@ const ElectionSelectionScreen: React.FC = () => {
     const electionsById = useAppSelector((state) => state.elections)
     const ballotStylesById = useAppSelector((state) => state.ballotStyles)
     const dispatch = useAppDispatch()
-    const [canVoteTest, setCanVoteTest] = useState<boolean>(true)
-    const [testElectionId, setTestElectionId] = useState<string | null>(null)
-    const castVotesTestElection = useAppSelector(
-        selectCastVotesByElectionId(String(testElectionId || tenantId))
-    )
+    const castVotesByElection = useAppSelector((state) => state.castVotes)
     const [openChooserHelp, setOpenChooserHelp] = useState(false)
     // Presentation comes from the immutable S3 publication snapshot.
     const materialsPolicy = getPublishedSupportMaterialsPolicy(
@@ -359,6 +366,14 @@ const ElectionSelectionScreen: React.FC = () => {
             : undefined
 
     const {data, error, loading, summaries, refetch: refreshVoterStatus} = useVoterContext()
+    const testGates = testBallotGates({
+        elections: data?.sequent_backend_election ?? [],
+        eventStatus: electionEvent?.status as IElectionEventStatus | null | undefined,
+        areaPresentation: (electionId) =>
+            summaries?.[electionId]?.area_presentation as IAreaPresentation | undefined,
+        isKiosk: isKioskVoter,
+        hasCastVote: (electionId) => (castVotesByElection[electionId]?.length ?? 0) > 0,
+    })
 
     useEffect(() => {
         if (
@@ -495,32 +510,8 @@ const ElectionSelectionScreen: React.FC = () => {
                     })
                 )
             }
-
-            let foundTestElection = data.sequent_backend_election.find((election) => {
-                const name = election.presentation
-                    ? translateFromPresentation(election.presentation, "name", i18n.language, {
-                          defaultLanguageCode:
-                              election.presentation.language_conf?.default_language_code ??
-                              eventDefaultLanguageCode,
-                      })
-                    : undefined
-                return name?.includes("TEST") ?? false
-            })
-
-            if (foundTestElection) {
-                setCanVoteTest(false)
-            }
-
-            setTestElectionId(foundTestElection?.id || null)
         }
     }, [data, dispatch, eventDefaultLanguageCode, i18n.language])
-
-    useEffect(() => {
-        if (!testElectionId) {
-            return
-        }
-        setCanVoteTest(castVotesTestElection.length > 0)
-    }, [castVotesTestElection, testElectionId, setCanVoteTest])
 
     useEffect(() => {
         const record = data?.sequent_backend_election_event?.[0]
@@ -783,7 +774,7 @@ const ElectionSelectionScreen: React.FC = () => {
                         electionId={electionId}
                         key={electionId}
                         bypassChooser={bypassChooser}
-                        canVoteTest={canVoteTest || electionId === testElectionId}
+                        testBallotGate={testGates[electionId] ?? ETestBallotGate.NONE}
                         materialsGate={materialsGate}
                     />
                 ))
