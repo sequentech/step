@@ -5279,10 +5279,7 @@ const catalanTranslation: TranslationType = {
                 helpdesk: "Suport",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION: "encara no es poden marcar les eleccions de prova",
                 CREDENTIAL_ISSUED_EVENT: "encara no es registra l'emissió de credencials",
-                FINAL_TESTING_LOCKDOWN_STATE:
-                    "encara no es registren les proves finals i el bloqueig",
                 ATTACK_DETECTION_FEED: "no hi ha cap font de detecció d'atacs connectada",
                 HELPDESK_INTEGRATION: "no hi ha cap sistema de suport connectat",
             },

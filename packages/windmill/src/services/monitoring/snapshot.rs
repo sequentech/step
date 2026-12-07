@@ -26,8 +26,8 @@
 
 use super::config_store::get_live_config;
 use super::producers::{
-    poll_state, produce, voting_status, ElectionSet, Enrollment, EventFacts, LoginRow, Post,
-    SourceFigures, SourceStatus, VoterRow,
+    final_testing_state, poll_state, produce, voting_status, ElectionSet, Enrollment, EventFacts,
+    LoginRow, Post, SourceFigures, SourceStatus, VoterRow,
 };
 use super::projection::{load_event_places, refresh_voter_projection, FirstVoteSource};
 use crate::postgres::monitoring_config::EventRef;
@@ -38,6 +38,8 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use chrono_tz::Tz;
 use deadpool_postgres::{Client, Transaction};
 use futures::TryStreamExt;
+use sequent_core::ballot::{LifecycleWindow, LifecycleWindowState, LockedDown};
+use sequent_core::election_config::companion::test_copy_of;
 use sequent_core::monitoring::config::{ConfigKind, Settings};
 use sequent_core::monitoring::payload::ScopePayload;
 use sequent_core::monitoring::revision::DashboardMode;
@@ -72,7 +74,7 @@ pub const RECOUNT_EVERY: Duration = Duration::minutes(10);
 /// What reads the inputs and counts from them: a change to what a pass
 /// counts from, or to what the producers count (a new measure, say), bumps
 /// the leading number, so no run recorded before is trusted.
-const INPUTS_READER: &str = concat!("2/", env!("CARGO_PKG_VERSION"));
+const INPUTS_READER: &str = concat!("3/", env!("CARGO_PKG_VERSION"));
 
 /// What a pass counts from, recorded with the run it showed
 /// (`monitoring_snapshot_run.counted_inputs`). Two passes that find the same
@@ -97,6 +99,8 @@ pub struct CountedInputs {
     /// Which elections each area votes in.
     pub area_elections: String,
     pub tally_sessions: String,
+    /// The event's lockdown.
+    pub event: String,
     /// Every column of the event's sign-in counters.
     pub logins: String,
     /// The sets of elections still asked for.
@@ -108,7 +112,7 @@ impl CountedInputs {
     /// What moved since `earlier`, the inputs of the shown run; nothing when
     /// counting again would count its figures.
     pub fn moved_since(&self, earlier: &CountedInputs) -> Vec<&'static str> {
-        let fields: [(&'static str, bool); 12] = [
+        let fields: [(&'static str, bool); 13] = [
             ("version", self.version != earlier.version),
             (
                 "settings_revision",
@@ -131,6 +135,7 @@ impl CountedInputs {
                 "tally_sessions",
                 self.tally_sessions != earlier.tally_sessions,
             ),
+            ("event", self.event != earlier.event),
             ("logins", self.logins != earlier.logins),
             ("sets", self.sets != earlier.sets),
         ];
@@ -308,6 +313,11 @@ pub async fn read_scope(
     };
     let status: String = row.get("producer_status");
     if status == "NOT_CONNECTED" {
+        if source.spec().producer.counts() {
+            // Counted before this source had a producer: the next pass
+            // counts it.
+            return Ok(ScopeRead::NotCounted);
+        }
         let reason: Option<String> = row.get("reason");
         let reason = reason
             .as_deref()
@@ -800,6 +810,9 @@ const INPUT_DIGESTS: &str = "
                     t.is_execution_completed, t.annotations)::text), '' ORDER BY t.id), ''))
          FROM sequent_backend.tally_session t
          WHERE t.tenant_id = $1 AND t.election_event_id = $2) AS tally_sessions,
+        (SELECT md5(COALESCE((ee.presentation -> 'locked_down')::text, ''))
+         FROM sequent_backend.election_event ee
+         WHERE ee.tenant_id = $1 AND ee.id = $2) AS event,
         (SELECT md5(COALESCE(string_agg(md5(l::text), ''
                     ORDER BY l.bucket_start, l.event_type, l.registration, l.area_key), ''))
          FROM sequent_backend.monitoring_login_counter l
@@ -843,6 +856,7 @@ async fn counted_inputs(
         areas: row.get("areas"),
         area_elections: row.get("area_elections"),
         tally_sessions: row.get("tally_sessions"),
+        event: row.get::<_, Option<String>>("event").unwrap_or_default(),
         logins: row.get("logins"),
         sets: row.get("sets"),
         counted_at: now,
@@ -1254,6 +1268,7 @@ pub async fn load_facts(
     let params: [&(dyn tokio_postgres::types::ToSql + Sync); 2] =
         [&event.tenant_id, &event.election_event_id];
     let counting = counting_states(transaction, event).await?;
+    let lockdown = event_lockdown(transaction, event).await?;
     let places = load_event_places(transaction, event).await?;
     let mapping = &settings.scope.region;
     let region_of = |raw: Option<&String>| dimension_value(mapping, raw.map(String::as_str), today);
@@ -1329,7 +1344,7 @@ pub async fn load_facts(
             }
         }
     }
-    let posts = transaction
+    let elections = transaction
         .query(
             "SELECT id, presentation, external_id, annotations, status,
                     COALESCE(initialization_report_generated, false) AS initialized
@@ -1339,12 +1354,29 @@ pub async fn load_facts(
             &params,
         )
         .await
-        .context("Failed to read the event's elections")?
+        .context("Failed to read the event's elections")?;
+    let named: HashMap<String, Uuid> = elections
+        .iter()
+        .flat_map(|row| {
+            let id: Uuid = row.get("id");
+            let external_id: Option<String> = row.get("external_id");
+            [
+                Some(id.to_string()),
+                external_id.map(|text| text.trim().to_string()),
+            ]
+            .into_iter()
+            .flatten()
+            .map(move |name| (name, id))
+        })
+        .collect();
+    let posts = elections
         .iter()
         .map(|row| {
             let id: Uuid = row.get("id");
             let annotations: Option<Value> = row.get("annotations");
             let status: Option<Value> = row.get("status");
+            let test_copy_of = test_copy_of(annotations.as_ref())
+                .map(|original| copied_post(original, &named, id));
             let mut regions = post_regions.remove(&id).unwrap_or_default();
             if let Some(key) = &mapping.election_annotation {
                 let raw = annotations
@@ -1359,7 +1391,12 @@ pub async fn load_facts(
                 name: post_name(row.get("presentation"), row.get("external_id"), id),
                 regions,
                 poll: poll_state(Some(voting_status(status.as_ref())), row.get("initialized")),
+                final_testing: final_testing_state(
+                    final_testing_window(status.as_ref()),
+                    &lockdown,
+                ),
                 counting: counting.get(&id).copied().unwrap_or(PostState::NotTallied),
+                test_copy_of,
             }
         })
         .collect();
@@ -1399,6 +1436,40 @@ pub async fn load_facts(
         area_regions,
         logins,
     })
+}
+
+/// The Post an ERT test twin copies, as its `test_copy_of` names it: the
+/// election `named` holds under that text (its external id or its id),
+/// else the twin itself, so its test votes still count at a Post.
+pub fn copied_post(original: &str, named: &HashMap<String, Uuid>, twin: Uuid) -> Uuid {
+    named.get(original).copied().unwrap_or(twin)
+}
+
+/// An election's final testing window, as its status records it.
+pub fn final_testing_window(status: Option<&Value>) -> Option<LifecycleWindowState> {
+    status?
+        .get("lifecycle_windows")?
+        .get(LifecycleWindow::FINAL_TESTING.to_string())?
+        .as_str()?
+        .parse()
+        .ok()
+}
+
+/// Whether the event is locked down (`presentation.locked_down`); a value
+/// that cannot be read is not locked down.
+async fn event_lockdown(transaction: &Transaction<'_>, event: EventRef) -> Result<LockedDown> {
+    let row = transaction
+        .query_opt(
+            "SELECT presentation -> 'locked_down' FROM sequent_backend.election_event
+             WHERE tenant_id = $1 AND id = $2",
+            &[&event.tenant_id, &event.election_event_id],
+        )
+        .await
+        .context("Failed to read the event's lockdown")?;
+    Ok(row
+        .and_then(|row| row.get::<_, Option<Value>>(0))
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default())
 }
 
 const TALLY_SESSION_DATA: &str = "miru:tally-session-data";
@@ -1601,8 +1672,12 @@ pub async fn prune_snapshots(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_tallied, CountedInputs, RECOUNT_EVERY};
+    use super::{copied_post, final_testing_window, is_tallied, CountedInputs, RECOUNT_EVERY};
     use chrono::{Duration, NaiveDate, TimeZone, Utc};
+    use sequent_core::ballot::LifecycleWindowState;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use uuid::Uuid;
 
     fn inputs() -> CountedInputs {
         CountedInputs {
@@ -1616,6 +1691,7 @@ mod tests {
             areas: "a".to_string(),
             area_elections: "ae".to_string(),
             tally_sessions: "t".to_string(),
+            event: "ev".to_string(),
             logins: "l".to_string(),
             sets: "x".to_string(),
             counted_at: Utc.with_ymd_and_hms(2026, 9, 30, 12, 0, 0).unwrap(),
@@ -1631,6 +1707,9 @@ mod tests {
         later.logins = "l2".to_string();
         later.day = later.day.succ_opt().unwrap();
         assert_eq!(later.moved_since(&earlier), vec!["day", "logins"]);
+        let mut locked = inputs();
+        locked.event = "ev2".to_string();
+        assert_eq!(locked.moved_since(&earlier), vec!["event"], "a lockdown");
 
         let mut old = inputs();
         old.counted_at += RECOUNT_EVERY;
@@ -1641,6 +1720,50 @@ mod tests {
             back.moved_since(&earlier),
             vec!["counted_at"],
             "a clock that went back"
+        );
+    }
+
+    #[test]
+    fn the_final_testing_window_is_read_from_the_status() {
+        let status = |windows: serde_json::Value| json!({"lifecycle_windows": windows});
+        assert_eq!(
+            final_testing_window(Some(&status(json!({"FINAL_TESTING": "CLOSED"})))),
+            Some(LifecycleWindowState::CLOSED)
+        );
+        assert_eq!(
+            final_testing_window(Some(&status(json!({"FINAL_TESTING": "OPEN"})))),
+            Some(LifecycleWindowState::OPEN)
+        );
+        assert_eq!(
+            final_testing_window(Some(&status(json!({"TEST_VOTING": "CLOSED"})))),
+            None,
+            "another window"
+        );
+        assert_eq!(
+            final_testing_window(Some(&status(json!({"FINAL_TESTING": "DONE"})))),
+            None
+        );
+        assert_eq!(final_testing_window(Some(&json!({}))), None);
+        assert_eq!(final_testing_window(None), None);
+    }
+
+    #[test]
+    fn a_test_twin_counts_at_the_post_it_copies() {
+        let official = Uuid::from_u128(1);
+        let twin = Uuid::from_u128(2);
+        let named: HashMap<String, Uuid> = [
+            ("BKK".to_string(), official),
+            (official.to_string(), official),
+            ("BKK:test".to_string(), twin),
+            (twin.to_string(), twin),
+        ]
+        .into();
+        assert_eq!(copied_post("BKK", &named, twin), official);
+        assert_eq!(copied_post(&official.to_string(), &named, twin), official);
+        assert_eq!(
+            copied_post("MNL", &named, twin),
+            twin,
+            "an election not in the event"
         );
     }
 

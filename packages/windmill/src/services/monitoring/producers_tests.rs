@@ -31,7 +31,9 @@ fn post(n: u128, name: &str, region: Option<&str>, poll: PostState) -> Post {
         name: name.to_string(),
         regions: region.map(str::to_string).into_iter().collect(),
         poll,
+        final_testing: PostState::NotTested,
         counting: PostState::NotTallied,
+        test_copy_of: None,
     }
 }
 
@@ -238,15 +240,166 @@ fn milestones_count_the_posts_that_reached_them() {
         vec!["Madrid", "Rome", "Tokyo"]
     );
     assert_eq!(event.groups["region"].len(), 2);
-    assert!(scopes(&figures, DataSourceId::TestVoting).is_empty());
-    let test_voting = figures
+    assert!(scopes(&figures, DataSourceId::AttackDetections).is_empty());
+    let detections = figures
         .iter()
-        .find(|figure| figure.source == DataSourceId::TestVoting)
+        .find(|figure| figure.source == DataSourceId::AttackDetections)
         .unwrap();
     assert_eq!(
-        test_voting.status,
-        SourceStatus::NotConnected(PendingProducer::TestElectionDesignation)
+        detections.status,
+        SourceStatus::NotConnected(PendingProducer::AttackDetectionFeed)
     );
+}
+
+/// Madrid's ERT test twin: its ballots are test votes of Madrid.
+fn madrid_test() -> Post {
+    let mut twin = post(4, "Madrid TEST", Some("Europe"), PostState::Opened);
+    twin.test_copy_of = Some(id(1));
+    twin
+}
+
+#[test]
+fn a_test_ballot_counts_for_test_voting_at_its_post_and_never_as_a_vote() {
+    let settings = settings();
+    let pre_enrolled = |mut row: VoterRow| {
+        row.pre_enrolled_at = Some(at(1, 8, 0));
+        row
+    };
+    // Ana only rehearsed; Ben rehearsed and voted; Cara rehearsed without
+    // pre-enrolling; Dan, pre-enrolled, did neither.
+    let mut ana_test = pre_enrolled(voter("ana", 4, "Europe", Some("Spain")));
+    ana_test.first_voted_at = Some(at(2, 9, 15));
+    let ana = pre_enrolled(voter("ana", 1, "Europe", Some("Spain")));
+    let mut ben_test = pre_enrolled(voter("ben", 4, "Europe", Some("Spain")));
+    ben_test.first_voted_at = Some(at(2, 10, 5));
+    let mut ben = pre_enrolled(voter("ben", 1, "Europe", Some("Spain")));
+    ben.first_voted_at = Some(at(3, 11, 0));
+    let mut cara_test = voter("cara", 4, "Europe", Some("Spain"));
+    cara_test.has_voted = true;
+    let cara = voter("cara", 1, "Europe", Some("Spain"));
+    let dan = pre_enrolled(voter("dan", 1, "Europe", Some("Spain")));
+    let mut facts = facts(
+        &settings,
+        vec![ana, ana_test, ben, ben_test, cara, cara_test, dan],
+    );
+    facts.posts.push(madrid_test());
+    let figures = produce(&facts, &[set(&[1, 2, 3, 4])]);
+
+    let turnout = scopes(&figures, DataSourceId::VoterTurnout);
+    let event = &turnout["event"];
+    assert_eq!(event.totals[&Measure::Registered], 4);
+    assert_eq!(event.totals[&Measure::Voted], 1, "only Ben voted");
+    assert_eq!(event.totals[&Measure::VotedPreEnrolled], 1);
+    assert_eq!(turnout["region=Europe"].totals[&Measure::Voted], 1);
+    assert!(
+        !turnout.contains_key(&format!("post={}", id(4))),
+        "the twin is no Post of turnout"
+    );
+    assert!(event.groups["post"]
+        .iter()
+        .all(|row| row.key != id(4).to_string()));
+    assert_eq!(
+        event
+            .series
+            .iter()
+            .map(|bucket| bucket.counts[&Measure::Voted])
+            .sum::<u64>(),
+        1,
+        "no test ballot in the hours"
+    );
+    let activity = scopes(&figures, DataSourceId::VotingEnrollmentActivity);
+    assert_eq!(activity["event"].totals[&Measure::Voted], 1);
+
+    let test_voting = scopes(&figures, DataSourceId::TestVoting);
+    let event = &test_voting["event"];
+    assert_eq!(event.totals[&Measure::PreEnrolled], 3);
+    assert_eq!(
+        event.totals[&Measure::TestVoted],
+        2,
+        "Ana and Ben; Cara is not pre-enrolled"
+    );
+    let madrid = &test_voting[&format!("post={}", id(1))];
+    assert_eq!(madrid.totals[&Measure::TestVoted], 2);
+    assert!(
+        !test_voting.contains_key(&format!("post={}", id(4))),
+        "the twin's test votes are Madrid's"
+    );
+    assert_eq!(
+        test_voting["region=Europe&country=Spain"].totals[&Measure::TestVoted],
+        2
+    );
+    let posts = &event.groups["post"];
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].key, id(1).to_string());
+    assert_eq!(posts[0].label.as_deref(), Some("Madrid"));
+    assert_eq!(posts[0].counts[&Measure::TestVoted], 2);
+    assert_eq!(
+        event
+            .series
+            .iter()
+            .filter(|bucket| bucket.counts[&Measure::TestVoted] > 0)
+            .map(|bucket| bucket.start.as_str())
+            .collect::<Vec<_>>(),
+        vec!["2026-10-02T09:00:00", "2026-10-02T10:00:00"]
+    );
+    let status = figures
+        .iter()
+        .find(|figure| figure.source == DataSourceId::TestVoting)
+        .unwrap()
+        .status
+        .clone();
+    assert_eq!(status, SourceStatus::Connected);
+}
+
+#[test]
+fn final_testing_counts_tested_and_locked_down_posts() {
+    let settings = settings();
+    let mut facts = facts(&settings, Vec::new());
+    facts.posts[0].final_testing = PostState::LockedDown;
+    facts.posts[1].final_testing = PostState::Tested;
+    let figures = produce(&facts, &[set(&[1, 2, 3])]);
+    let final_testing = scopes(&figures, DataSourceId::FinalTestingLockdown);
+    let event = &final_testing["event"];
+    assert_eq!(event.totals[&Measure::Posts], 3);
+    assert_eq!(
+        event.totals[&Measure::Tested],
+        2,
+        "a locked down Post was tested"
+    );
+    assert_eq!(event.totals[&Measure::LockedDown], 1);
+    assert_eq!(
+        event
+            .posts
+            .iter()
+            .map(|row| (row.post.as_str(), row.state))
+            .collect::<Vec<_>>(),
+        vec![
+            ("Madrid", Some(PostState::LockedDown)),
+            ("Rome", Some(PostState::Tested)),
+            ("Tokyo", Some(PostState::NotTested)),
+        ]
+    );
+    assert_eq!(final_testing["region=Asia"].totals[&Measure::Tested], 0);
+    assert_eq!(final_testing["region=Europe"].totals[&Measure::Tested], 2);
+}
+
+#[test]
+fn a_post_is_tested_once_its_window_closed_and_locked_down_with_the_event() {
+    use LifecycleWindowState::{CLOSED, OPEN};
+    let locked = LockedDown::LOCKED_DOWN;
+    let open = LockedDown::NOT_LOCKED_DOWN;
+    assert_eq!(
+        final_testing_state(Some(CLOSED), &locked),
+        PostState::LockedDown
+    );
+    assert_eq!(final_testing_state(Some(CLOSED), &open), PostState::Tested);
+    assert_eq!(
+        final_testing_state(Some(OPEN), &locked),
+        PostState::NotTested,
+        "still testing"
+    );
+    assert_eq!(final_testing_state(None, &locked), PostState::NotTested);
+    assert_eq!(final_testing_state(None, &open), PostState::NotTested);
 }
 
 #[test]
@@ -819,7 +972,11 @@ fn an_empty_scope_has_every_group_and_the_cube() {
 fn private_participation_counts_without_creating_a_voter_vote_time() {
     let mut row = voter("private-voter", 1, "Europe", None);
     row.has_voted = true;
-    let facts = facts_of(&[&row]);
+    let facts = facts_of(&[Placed {
+        row: &row,
+        post: row.election_id,
+        ballots: Ballots::Votes,
+    }]);
     for source in [
         DataSourceId::VoterTurnout,
         DataSourceId::VotingEnrollmentActivity,

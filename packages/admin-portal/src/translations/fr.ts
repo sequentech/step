@@ -5312,11 +5312,7 @@ const frenchTranslation: TranslationType = {
                 helpdesk: "Assistance",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION:
-                    "les élections de test ne peuvent pas encore être signalées",
                 CREDENTIAL_ISSUED_EVENT: "l'émission des identifiants n'est pas encore enregistrée",
-                FINAL_TESTING_LOCKDOWN_STATE:
-                    "les tests finaux et le verrouillage ne sont pas encore enregistrés",
                 ATTACK_DETECTION_FEED: "aucun flux de détection d'attaques n'est connecté",
                 HELPDESK_INTEGRATION: "aucun système d'assistance n'est connecté",
             },

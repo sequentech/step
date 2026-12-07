@@ -11,8 +11,10 @@ fn only_sources_whose_facts_the_platform_records_are_connected() {
     let producer = |source: DataSourceId| source.spec().producer;
     for source in [
         VoterTurnout,
+        TestVoting,
         EnrollmentDecisions,
         PollStatus,
+        FinalTestingLockdown,
         CountingTransmission,
         VotingEnrollmentActivity,
         AccessSecurity,
@@ -20,11 +22,6 @@ fn only_sources_whose_facts_the_platform_records_are_connected() {
         assert_eq!(producer(source), Producer::Available, "{source}");
     }
     let pending = [
-        (TestVoting, PendingProducer::TestElectionDesignation),
-        (
-            FinalTestingLockdown,
-            PendingProducer::FinalTestingLockdownState,
-        ),
         (AttackDetections, PendingProducer::AttackDetectionFeed),
         (Helpdesk, PendingProducer::HelpdeskIntegration),
     ];
@@ -52,6 +49,51 @@ fn credentials_are_counted_at_the_password_until_their_event_exists() {
     let spec = DataSourceId::VotingCredentials.spec();
     assert_eq!(spec.counting_unit, CountingUnit::ApprovedVoters);
     assert!(spec.counts_per_hour(Measure::CredentialsIssued));
+}
+
+/// Test voting counts the pre-enrolled voters who cast a ballot in an ERT
+/// test twin, each once, and puts the test votes in hours; its Posts are
+/// the official ones the twins copy.
+#[test]
+fn test_voting_counts_pre_enrolled_voters_who_cast_a_test_ballot() {
+    let spec = DataSourceId::TestVoting.spec();
+    assert_eq!(spec.producer, Producer::Available);
+    assert_eq!(spec.counting_unit, CountingUnit::DistinctPreEnrolledVoters);
+    assert_eq!(spec.measures, [Measure::PreEnrolled, Measure::TestVoted]);
+    assert!(spec.counts_per_hour(Measure::TestVoted));
+    assert!(!spec.counts_per_hour(Measure::PreEnrolled));
+    for dimension in ["region", "post", "country"] {
+        assert!(spec.may_group_by(dimension), "{dimension}");
+    }
+    assert_eq!(spec.voter_dimensions, VoterDimensions::Configured);
+}
+
+/// Final testing and lockdown counts Posts: each is not tested, tested or
+/// locked down, and a locked down Post was tested.
+#[test]
+fn final_testing_counts_posts_tested_and_locked_down() {
+    use PostState as S;
+    let spec = DataSourceId::FinalTestingLockdown.spec();
+    assert_eq!(spec.producer, Producer::Available);
+    assert_eq!(spec.counting_unit, CountingUnit::PostsInScope);
+    assert_eq!(
+        spec.measures,
+        [Measure::Posts, Measure::Tested, Measure::LockedDown]
+    );
+    assert_eq!(spec.states, [S::NotTested, S::Tested, S::LockedDown]);
+    let reached = |state: PostState| {
+        spec.measures
+            .iter()
+            .filter(|measure| state.has_reached(**measure))
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(reached(S::NotTested), [Measure::Posts]);
+    assert_eq!(reached(S::Tested), [Measure::Posts, Measure::Tested]);
+    assert_eq!(
+        reached(S::LockedDown),
+        [Measure::Posts, Measure::Tested, Measure::LockedDown]
+    );
 }
 
 /// Failed sign-ins split by whether the username named an account, and
@@ -86,7 +128,7 @@ fn activity_counts_first_votes_and_approvals_only() {
 
 #[test]
 fn a_connected_source_offers_no_measure_only_a_pending_producer_counts() {
-    let pending_only = [Measure::CredentialsIssued, Measure::TestVoted];
+    let pending_only = [Measure::CredentialsIssued];
     for source in DataSourceId::iter() {
         let spec = source.spec();
         if spec.producer != Producer::Available {

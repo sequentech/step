@@ -5318,9 +5318,7 @@ const tagalogTranslation: TranslationType = {
                 helpdesk: "Helpdesk",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION: "hindi pa maaaring markahan ang mga pagsubok na halalan",
                 CREDENTIAL_ISSUED_EVENT: "hindi pa naitatala ang pag-isyu ng kredensyal",
-                FINAL_TESTING_LOCKDOWN_STATE: "hindi pa naitatala ang huling pagsubok at lockdown",
                 ATTACK_DETECTION_FEED: "walang nakakonektang feed ng pagtukoy ng atake",
                 HELPDESK_INTEGRATION: "walang nakakonektang helpdesk system",
             },

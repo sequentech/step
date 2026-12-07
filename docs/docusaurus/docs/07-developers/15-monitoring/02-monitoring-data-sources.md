@@ -35,14 +35,36 @@ is the only place a source's contract is stated:
 
 A `Pending` source is declared so presets can place its widgets today. The
 snapshot job records it as `NOT_CONNECTED` with its reason, and its widgets
-show "Not connected · reason" and never a zero. Four sources are pending:
+show "Not connected · reason" and never a zero. Two sources are pending:
 
 | Source | `PendingProducer` | What it waits for |
 |---|---|---|
-| `test_voting` | `TEST_ELECTION_DESIGNATION` | A way to mark an election as a test election. |
-| `final_testing_lockdown` | `FINAL_TESTING_LOCKDOWN_STATE` | A recorded final-testing and lockdown state per Post. |
 | `attack_detections` | `ATTACK_DETECTION_FEED` | A feed of detected attacks. |
 | `helpdesk` | `HELPDESK_INTEGRATION` | A helpdesk system. |
+
+## Test voting and final testing
+
+Both are counted from what the platform already records:
+
+- **`test_voting`.** An ERT test twin is an election whose annotations carry
+  `test_copy_of`, the external id of the election it copies.
+  `sequent_core::election_config::companion::is_test_election` is the one
+  reading of that marker. `load_facts` resolves each twin to the Post it
+  copies (`Post::test_copy_of`; a twin whose original is not in the event
+  stays its own Post). A voter's rows in a twin carry their test ballot in
+  `first_voted_at`, as the projection reads it from the twin's ballot box, so
+  no column is written for it. `produce` places those rows at the copied
+  Post and counts them only for `test_voting`: `test_voted` is a
+  pre-enrolled voter with a test ballot, in the hour of their first one. The
+  other voter sources count official rows only, so a test ballot is never a
+  vote in `voter_turnout` or `voting_enrollment_activity`.
+- **`final_testing_lockdown`.** A Post is `TESTED` once its
+  `status.lifecycle_windows.FINAL_TESTING` is `CLOSED` (the scheduler's
+  `END_FINAL_TESTING`), and `LOCKED_DOWN` once tested while the event's
+  `presentation.locked_down` is `locked-down`. The readiness check's signed
+  pass compares two whole events, never one Post, so it is not what makes a
+  Post tested. The event's lockdown is one of the inputs a pass digests
+  (`CountedInputs::event`), so locking down counts again.
 
 ## Interim sources
 
@@ -72,8 +94,8 @@ should fail until the step is done.
 1. **Record the facts.** Make the owning feature store what the source
    counts, in the backend database. Where the fact is per voter, prefer a
    column of `monitoring_voter`: the projection already has
-   `credentials_at` and `test_voted_at` for the credential and test-voting
-   sources. Anything new in a table goes in a migration, as nullable or
+   `credentials_at` for the credential source. Anything new in a table goes
+   in a migration, as nullable or
    defaulted columns so the change stays backwards compatible.
 2. **Read them in the pass.** Extend `load_facts` in
    `windmill/src/services/monitoring/snapshot.rs` (and the projection, for
@@ -103,8 +125,11 @@ should fail until the step is done.
    Test it in `producers_tests.rs` and, against PostgreSQL, in
    `windmill/tests/postgres_monitoring_snapshot.rs`.
 4. **Mark it available.** In `sources.rs`, change the source's `producer` to
-   `Producer::Available`. Keep the `PendingProducer` variant: stored runs
-   and older readers still name it. If the source needs a new measure,
+   `Producer::Available`, and remove its `PendingProducer` variant and the
+   variant's strings in the Admin Portal translations. A run stored before
+   still holds the source as `NOT_CONNECTED`; `read_scope` reads that as
+   not counted for a source that now counts, so the next pass counts it. If
+   the source needs a new measure,
    dimension or state, add it as a new variant; the migration's `CHECK`
    lists name every source, so a new source (not a newly connected one)
    needs a migration deployed before the code that writes it.

@@ -337,12 +337,8 @@ impl InterimRule {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 #[strum(serialize_all = "SCREAMING_SNAKE_CASE")]
 pub enum PendingProducer {
-    /// Elections cannot yet be marked as test elections.
-    TestElectionDesignation,
     /// Issuing credentials does not yet record an event.
     CredentialIssuedEvent,
-    /// Final testing and lockdown have no recorded state per Post yet.
-    FinalTestingLockdownState,
     /// No attack detection feed is connected.
     AttackDetectionFeed,
     /// No helpdesk system is connected.
@@ -523,7 +519,7 @@ impl DataSourceId {
                 VOTER_TEMPLATES,
                 SCOPE,
                 VoterDimensions::Configured,
-                Producer::Pending(PendingProducer::TestElectionDesignation),
+                Producer::Available,
             ),
             EnrollmentDecisions => (
                 CountingUnit::LatestDecisionPerVoter,
@@ -555,7 +551,7 @@ impl DataSourceId {
                 POST_TEMPLATES,
                 POSTS_BY_STATE,
                 VoterDimensions::NotApplicable,
-                Producer::Pending(PendingProducer::FinalTestingLockdownState),
+                Producer::Available,
             ),
             CountingTransmission => (
                 CountingUnit::PostsInScope,

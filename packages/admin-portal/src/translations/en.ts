@@ -5827,9 +5827,7 @@ const englishTranslation = {
                 helpdesk: "Helpdesk",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION: "test elections cannot be marked yet",
                 CREDENTIAL_ISSUED_EVENT: "issuing credentials is not recorded yet",
-                FINAL_TESTING_LOCKDOWN_STATE: "final testing and lockdown are not recorded yet",
                 ATTACK_DETECTION_FEED: "no attack detection feed is connected",
                 HELPDESK_INTEGRATION: "no helpdesk system is connected",
             },

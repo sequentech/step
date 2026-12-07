@@ -330,9 +330,11 @@ the write protocols.
    and the widget says so.
 8. **Not connected sources.** *Expect* **Helpdesk issues** on the Overview
    to show "Not connected · no helpdesk system is connected" and "Nothing is
-   shown until it is.", never a zero; the same for test voting, voting
-   credentials, final testing and lockdown and attack detections on their
-   dashboards. `monitoring_snapshot_source` records them:
+   shown until it is.", never a zero; the same for attack detections on its
+   dashboard. Test voting and final testing and lockdown are connected: with
+   no ERT test election and no closed final testing window they show zero
+   test votes and every Post **Not tested**. `monitoring_snapshot_source`
+   records each source's state:
    ```sh
    psql_dev -c "SELECT s.source, s.election_set_key, s.producer_status, s.reason
      FROM sequent_backend.monitoring_snapshot_source s
