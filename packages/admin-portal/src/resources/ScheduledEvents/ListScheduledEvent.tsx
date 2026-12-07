@@ -443,6 +443,7 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
                     const election = elections?.find((item) => item.id === electionId)
                     return election ? aliasRenderer(election) : t("eventsScreen.fields.electionId")
                 }}
+                electionOf={(electionId) => elections?.find((item) => item.id === electionId)}
                 filter={outcomeFilter}
                 onFilter={setOutcomeFilter}
                 unpublishedCount={unpublished.size}
