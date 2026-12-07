@@ -97,4 +97,10 @@ describe("testBallotGates", () => {
     it("gates nothing when the twin isn't listed", () => {
         expect(gates([official])[official.id]).toBe(ETestBallotGate.NONE)
     })
+
+    it("never locks the voter out of a Post published without its external id", () => {
+        const {external_id, ...unnamed} = official
+        expect(external_id).toBe(twin.annotations.test_copy_of)
+        expect(gates([unnamed, twin])[official.id]).toBe(ETestBallotGate.NONE)
+    })
 })
