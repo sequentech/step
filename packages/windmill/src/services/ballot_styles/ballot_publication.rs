@@ -1,20 +1,22 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use crate::postgres::audit_log_outbox::AuditLogTarget;
 use crate::postgres::ballot_publication::{
-    get_ballot_publication_by_id, get_previous_publication, get_previous_publication_election,
-    insert_ballot_publication, lock_publication_event, soft_delete_other_ballot_publications,
-    update_ballot_publication,
+    get_ballot_publication, get_ballot_publication_by_id, get_previous_publication,
+    get_previous_publication_election, insert_ballot_publication, lock_publication_event,
+    soft_delete_other_ballot_publications, update_ballot_publication,
 };
 use crate::postgres::ballot_style::get_publication_ballot_styles;
 use crate::postgres::contest::export_contests;
 use crate::postgres::election::{get_election_by_id, update_election_status};
 use crate::postgres::election_event::{get_election_event_by_id, update_election_event_status};
+use crate::services::audit_log::{
+    self, AdminAction, AdminChange, AuditActor, AuditObject, AuditOrigin,
+};
 use crate::services::celery_app::get_celery_app;
 use crate::services::election_event_board::get_election_event_board;
-use crate::services::election_event_status::{
-    get_election_event_status, get_election_status, SkippedElection,
-};
+use crate::services::election_event_status::{get_election_event_status, SkippedElection};
 use crate::services::electoral_log::*;
 use crate::services::initialization_scope::post_display_name;
 use crate::services::tasks_execution::{
@@ -182,6 +184,18 @@ fn election_has_started(status: &ElectionStatus) -> bool {
     .any(|started_at| started_at.is_some())
 }
 
+/// Whether an election's voting has started, from its stored status. A
+/// status that can't be read counts as started, so a publication never
+/// withdraws ballots that may be in use.
+fn election_status_has_started(status: Option<&Value>) -> bool {
+    match status {
+        None | Some(Value::Null) => false,
+        Some(value) => deserialize_value::<ElectionStatus>(value.clone())
+            .map(|status| election_has_started(&status))
+            .unwrap_or(true),
+    }
+}
+
 /// The live ballot styles of each election in `ballot_publication` whose
 /// voting has started, one publication per election.
 async fn started_elections_published_styles(
@@ -208,8 +222,7 @@ async fn started_elections_published_styles(
         )
         .await?
         .with_context(|| format!("Can't find election {election_id}"))?;
-        let election_status = get_election_status(election.status).unwrap_or_default();
-        if !election_has_started(&election_status) {
+        if !election_status_has_started(election.status.as_ref()) {
             continue;
         }
 
@@ -897,6 +910,9 @@ async fn validate_published_ballot_styles(
             .await?;
     let election_event =
         get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
+    // `update_publish_ballot` holds the event row's lock, which every voting
+    // status change takes first, so no Start can commit between this check
+    // and the publish.
     if ballot_publication.election_id.is_none() {
         let carried = ballot_publication
             .election_ids
@@ -1003,7 +1019,7 @@ async fn voting_on_live_ballots(
     election_event_id: &str,
     election: &Election,
 ) -> Result<bool> {
-    if !election_has_started(&get_election_status(election.status.clone()).unwrap_or_default()) {
+    if !election_status_has_started(election.status.as_ref()) {
         return Ok(false);
     }
     Ok(get_previous_publication_election(
@@ -1015,6 +1031,90 @@ async fn voting_on_live_ballots(
     )
     .await?
     .is_some_and(|publication| publication.deleted_at.is_none()))
+}
+
+/// The live publications that publishing `publishing`, an event-level
+/// publication, retires along with the ballots of elections it leaves out:
+/// each one's id and those elections. An election-level publication leaves
+/// none out.
+fn retired_left_out_ballots(
+    publishing: &BallotPublication,
+    publications: &[BallotPublication],
+) -> Vec<(String, Vec<String>)> {
+    if publishing.election_id.is_some() {
+        return vec![];
+    }
+    let carried = publishing.election_ids.as_deref().unwrap_or_default();
+    publications
+        .iter()
+        .filter(|publication| {
+            publication.id != publishing.id
+                && publication.published_at.is_some()
+                && publication.deleted_at.is_none()
+        })
+        .filter_map(|publication| {
+            let left_out: Vec<String> = publication
+                .election_ids
+                .iter()
+                .flatten()
+                .filter(|election_id| !carried.contains(election_id))
+                .cloned()
+                .collect();
+            (!left_out.is_empty()).then(|| (publication.id.clone(), left_out))
+        })
+        .collect()
+}
+
+/// Queues an entry on the event's electoral log for each election whose
+/// published ballots publishing `publishing` retires because it leaves the
+/// election out. Runs before the other publications are retired.
+#[instrument(skip(hasura_transaction, publishing), err)]
+pub async fn log_retired_left_out_ballots(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    publishing: &BallotPublication,
+    actor: &AuditActor,
+) -> Result<()> {
+    let publications =
+        get_ballot_publication(hasura_transaction, tenant_id, election_event_id).await?;
+    let retired = retired_left_out_ballots(publishing, &publications);
+    if retired.is_empty() {
+        return Ok(());
+    }
+    let election_event =
+        get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
+    let language = election_event.get_default_language();
+    let elections =
+        crate::postgres::election::get_elections(hasura_transaction, tenant_id, election_event_id)
+            .await?;
+    let target = AuditLogTarget {
+        tenant_id: uuid::Uuid::parse_str(tenant_id)?,
+        election_event_id: Some(uuid::Uuid::parse_str(election_event_id)?),
+    };
+    for (publication_id, election_ids) in retired {
+        for election_id in election_ids {
+            let name = elections
+                .iter()
+                .find(|election| election.id == election_id)
+                .map(|election| post_display_name(election, &language))
+                .unwrap_or_else(|| election_id.clone());
+            let mut change = AdminChange::new(
+                target,
+                AuditObject::new("ballot_publication", &publication_id, None),
+                AdminAction::Delete,
+                actor.clone(),
+                AuditOrigin::Windmill,
+            )
+            .with_description(format!(
+                "Retired ballot publication {publication_id} of election \"{name}\": event publication {} leaves it out",
+                publishing.id
+            ));
+            change.election_id = Some(uuid::Uuid::parse_str(&election_id)?);
+            audit_log::stage(hasura_transaction, &change).await?;
+        }
+    }
+    Ok(())
 }
 
 #[instrument(err)]
@@ -1185,6 +1285,19 @@ pub async fn update_publish_ballot(
         hasura_transaction,
         &tenant_id,
         &election_event_id,
+    )
+    .await?;
+
+    log_retired_left_out_ballots(
+        hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &ballot_publication,
+        &AuditActor {
+            user_id: Some(user_id.clone()),
+            username: Some(username.clone()),
+            role: None,
+        },
     )
     .await?;
 
@@ -2345,5 +2458,105 @@ mod tests {
         ]));
 
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_missing_or_null_election_status_has_not_started() {
+        assert!(!election_status_has_started(None));
+        assert!(!election_status_has_started(Some(&Value::Null)));
+        assert!(!election_status_has_started(Some(&json!({}))));
+    }
+
+    #[test]
+    fn a_readable_election_status_has_started_once_a_channel_opened() {
+        assert!(!election_status_has_started(Some(&json!({
+            "voting_status": "NOT_STARTED"
+        }))));
+        assert!(election_status_has_started(Some(&json!({
+            "voting_status": "OPEN",
+            "voting_period_dates": {"first_started_at": "2026-12-07T08:00:00Z"}
+        }))));
+        assert!(election_status_has_started(Some(&json!({
+            "kiosk_voting_period_dates": {"first_started_at": "2026-12-07T08:00:00Z"}
+        }))));
+    }
+
+    #[test]
+    fn an_unreadable_election_status_counts_as_started() {
+        assert!(election_status_has_started(Some(&json!("open"))));
+        assert!(election_status_has_started(Some(&json!({
+            "voting_status": "SOMETIMES"
+        }))));
+        assert!(election_status_has_started(Some(&json!({
+            "voting_period_dates": {"first_started_at": 42}
+        }))));
+    }
+
+    fn ballot_publication(
+        id: &str,
+        election_id: Option<&str>,
+        election_ids: &[&str],
+        published: bool,
+        retired: bool,
+    ) -> BallotPublication {
+        BallotPublication {
+            id: id.into(),
+            tenant_id: "tenant".into(),
+            election_event_id: "event".into(),
+            labels: None,
+            annotations: None,
+            created_at: None,
+            deleted_at: retired.then(Local::now),
+            created_by_user_id: None,
+            is_generated: Some(true),
+            election_ids: Some(election_ids.iter().map(|id| id.to_string()).collect()),
+            published_at: published.then(Local::now),
+            election_id: election_id.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn an_event_publish_retires_the_ballots_of_the_elections_it_leaves_out() {
+        let publishing = ballot_publication("new", None, &["a"], false, false);
+        let publications = [
+            ballot_publication("event", None, &["a", "b"], true, false),
+            ballot_publication("post", Some("c"), &["c"], true, false),
+            publishing.clone(),
+        ];
+        assert_eq!(
+            retired_left_out_ballots(&publishing, &publications),
+            vec![
+                ("event".to_string(), vec!["b".to_string()]),
+                ("post".to_string(), vec!["c".to_string()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_event_publish_carrying_every_published_election_retires_none() {
+        let publishing = ballot_publication("new", None, &["a", "b"], false, false);
+        let publications = [
+            ballot_publication("event", None, &["a", "b"], true, false),
+            ballot_publication("post", Some("b"), &["b"], true, false),
+        ];
+        assert!(retired_left_out_ballots(&publishing, &publications).is_empty());
+    }
+
+    #[test]
+    fn drafts_and_retired_publications_publish_no_ballots_to_retire() {
+        let publishing = ballot_publication("new", None, &["a"], false, false);
+        let publications = [
+            ballot_publication("draft", None, &["a", "b"], false, false),
+            ballot_publication("retired", None, &["a", "b"], true, true),
+            ballot_publication("none", None, &[], true, false),
+        ];
+        assert!(retired_left_out_ballots(&publishing, &publications).is_empty());
+    }
+
+    #[test]
+    fn an_election_publish_retires_no_left_out_ballots() {
+        let publishing = ballot_publication("new", Some("a"), &["a"], false, false);
+        let publications = [ballot_publication("post", Some("b"), &["b"], true, false)];
+        assert!(retired_left_out_ballots(&publishing, &publications).is_empty());
     }
 }
