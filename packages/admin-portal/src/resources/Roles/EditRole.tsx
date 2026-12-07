@@ -59,9 +59,9 @@ export const EditRole: React.FC<EditRoleProps> = ({id, close, permissions}) => {
 
     let validPermissions = getEnumValues(IPermissions)
 
-    let rows: Array<IPermission & {id: string; active: boolean; editable: boolean; displayName?: string}> = (
-        permissions || []
-    )
+    let rows: Array<
+        IPermission & {id: string; active: boolean; editable: boolean; displayName?: string}
+    > = (permissions || [])
         .filter(
             (permission) => permission.name && validPermissions.includes(permission.name as any)
         )
