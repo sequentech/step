@@ -103,6 +103,8 @@ public class Utils {
                   LookupAndUpdateUser.EMAIL_IN_USE_REJECTION_NOTE,
                   LookupAndUpdateUser.FIELDS_MATCH,
                   LookupAndUpdateUser.IDENTITY_METHOD,
+                  EnrollmentAuthenticatorApp.NOTE_SECRET,
+                  EnrollmentAuthenticatorApp.NOTE_CONFIRMED,
                   KEYS_USERDATA,
                   USER_ID))
           .collect(Collectors.toUnmodifiableSet());
@@ -123,7 +125,8 @@ public class Utils {
           MessagingAttributes.FORM_OTP_CHANNEL,
           MessagingAttributes.FORM_WHATSAPP_NUMBER,
           MessagingAttributes.FORM_VIBER_NUMBER,
-          MessagingAttributes.FORM_MESSAGE_CONSENT);
+          MessagingAttributes.FORM_MESSAGE_CONSENT,
+          SecondFactor.FORM_FIELD);
 
   /**
    * Whether a submitted field may become an authentication note: an allowlist of the profile's
@@ -141,13 +144,17 @@ public class Utils {
     return FORM_FIELDS.contains(key) || profileAttributes.contains(key);
   }
 
-  /** The form's messaging channel fields: the channel, its numbers and the consent. */
+  /**
+   * The form's messaging channel fields: the channel, its numbers, the consent and the second
+   * factor.
+   */
   static final Set<String> CHANNEL_FIELDS =
       Set.of(
           MessagingAttributes.FORM_OTP_CHANNEL,
           MessagingAttributes.FORM_WHATSAPP_NUMBER,
           MessagingAttributes.FORM_VIBER_NUMBER,
-          MessagingAttributes.FORM_MESSAGE_CONSENT);
+          MessagingAttributes.FORM_MESSAGE_CONSENT,
+          SecondFactor.FORM_FIELD);
 
   /**
    * {@link #isFormNote(String, Set)} for a form whose channel choice is {@code choice}: the channel
@@ -155,8 +162,7 @@ public class Utils {
    */
   static boolean isFormNote(
       String key, Set<String> profileAttributes, EnrollmentChannels.ChannelChoicePolicy choice) {
-    if (CHANNEL_FIELDS.contains(key)
-        && choice != EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS) {
+    if (CHANNEL_FIELDS.contains(key) && !choice.asksForChannel()) {
       return false;
     }
     return isFormNote(key, profileAttributes);
@@ -213,11 +219,15 @@ public class Utils {
         getRealmUserProfileAttributes(context.getSession()).stream()
             .map(UPAttribute::getName)
             .collect(Collectors.toSet());
-    if (channelChoice != EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS) {
+    if (!channelChoice.asksForChannel()) {
       // A form that doesn't ask for a channel can't set one, nor keep one set earlier (R7-09).
       CHANNEL_FIELDS.forEach(sessionModel::removeAuthNote);
       sessionModel.removeAuthNote(MessagingAttributes.NOTE_OFFERED_CHANNELS);
     }
+    // Only this form chooses the second factor: one it leaves out is a code, and an authenticator
+    // app set up for an earlier form is set up again.
+    sessionModel.removeAuthNote(SecondFactor.FORM_FIELD);
+    EnrollmentAuthenticatorApp.forget(sessionModel);
 
     Map<Boolean, List<String>> fieldsByStored =
         formData.keySet().stream()
