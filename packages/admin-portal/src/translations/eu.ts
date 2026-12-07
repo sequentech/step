@@ -4784,6 +4784,8 @@ const basqueTranslation: TranslationType = {
                     "Ez dago zerrendan? Bilatu erregistroan izenaren edo helbide elektronikoaren arabera",
                 registryLoading: "Erregistroan bilatzen",
                 registryError: "Ezin izan da erregistroan bilatu.",
+                registryOutOfReach:
+                    "Zure baimen etiketak ez dira izen-emate honen Postura iristen; beraz, ezin dira haren bozkatzaileak erregistroan bilatu.",
                 noCandidates:
                     "Erregistroko bozkatzaile bat ere ez dator bat. Saiatu izenaren edo helbide elektronikoaren arabera bilatzen.",
                 candidates: "Erregistroko bozkatzaileak",

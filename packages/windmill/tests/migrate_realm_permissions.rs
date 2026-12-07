@@ -107,6 +107,7 @@ fn groups_already_granted(realm: &str) -> Vec<Exchange> {
         "sign-change-signing-rules",
         "publish-election-write",
         "sign-generate-vvpat",
+        "publish-write",
     ];
     vec![
         Exchange::json(
@@ -277,6 +278,7 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
         role("sign-change-signing-rules"),
         role("publish-election-write"),
         role("sign-generate-vvpat"),
+        role("publish-write"),
         Exchange::json(
             "POST",
             &format!("/admin/realms/{realm}/groups/admin-id/role-mappings/realm"),
@@ -315,6 +317,7 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
                     "sign-change-signing-rules".to_string(),
                     "publish-election-write".to_string(),
                     "sign-generate-vvpat".to_string(),
+                    "publish-write".to_string(),
                 ],
             },
             GroupGrant {
@@ -350,7 +353,8 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
                     "tenant-reset",
                     "sign-change-signing-rules",
                     "publish-election-write",
-                    "sign-generate-vvpat"
+                    "sign-generate-vvpat",
+                    "publish-write"
                 ]),
             ),
             (
@@ -382,6 +386,9 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
 /// The groups and roles the migration grants are the realm templates' own,
 /// apart from `publish-election-write`: the signed packages give it to
 /// `admin`, and the tenant realm template doesn't (sequentech/meta#15768).
+/// Both templates give `admin` `publish-write`; only the tenant realm template
+/// gives it to `admin-light`, which the COMELEC one keeps to one election's
+/// publications (sequentech/meta#15449).
 #[test]
 fn the_granted_roles_are_the_realm_templates() {
     for (name, text) in [
@@ -414,6 +421,7 @@ fn the_granted_roles_are_the_realm_templates() {
                         || *role == "tenant-reset"
                         || *role == "sign-change-signing-rules"
                         || *role == "sign-generate-vvpat"
+                        || (group == "admin" && *role == "publish-write")
                 })
                 .map(str::to_string)
                 .collect();

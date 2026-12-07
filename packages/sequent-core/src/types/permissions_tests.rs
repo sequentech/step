@@ -841,8 +841,9 @@ fn the_tenant_template_grants_projects_to_its_administrators_only() {
 }
 
 /// Both realms define `publish-election-write`. The COMELEC template's groups
-/// publish one election's own publication at a time: none holds
-/// `publish-write`, which would also publish the whole election event.
+/// publish one election's own publication at a time; only `admin` also holds
+/// `publish-write`, which publishes the whole election event too
+/// (sequentech/meta#15827).
 #[test]
 fn comelec_groups_publish_one_election_at_a_time() {
     let whole = Permissions::PUBLISH_WRITE.to_string();
@@ -859,7 +860,10 @@ fn comelec_groups_publish_one_election_at_a_time() {
         assert!(defined, "{name} does not define {one}");
     }
     let comelec: Value = serde_json::from_str(REALMS[1].1).unwrap();
-    assert_eq!(groups_granting(&comelec, &whole), BTreeSet::new());
+    assert_eq!(
+        groups_granting(&comelec, &whole),
+        BTreeSet::from(["admin".to_string()])
+    );
     assert_eq!(
         groups_granting(&comelec, &one),
         ["admin", "admin-light", "admin-lockdown", "sbei"]

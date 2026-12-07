@@ -4838,6 +4838,8 @@ const frenchTranslation: TranslationType = {
                 registrySearch: "Absent de la liste ? Cherchez dans le registre par nom ou e-mail",
                 registryLoading: "Recherche dans le registre",
                 registryError: "La recherche dans le registre a échoué.",
+                registryOutOfReach:
+                    "Vos étiquettes d’autorisation n’atteignent pas le Poste de cette inscription : ses électeurs ne peuvent pas être recherchés dans le registre.",
                 noCandidates:
                     "Aucun électeur du registre ne correspond. Essayez de chercher par nom ou e-mail.",
                 candidates: "Électeurs du registre",

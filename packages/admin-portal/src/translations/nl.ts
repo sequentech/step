@@ -4809,6 +4809,8 @@ const dutchTranslation: TranslationType = {
                 registrySearch: "Niet in de lijst? Zoek in het register op naam of e-mailadres",
                 registryLoading: "Bezig met zoeken in het register",
                 registryError: "Er kon niet in het register worden gezocht.",
+                registryOutOfReach:
+                    "Uw machtigingslabels reiken niet tot de Post van deze inschrijving, dus de kiezers ervan kunnen niet in het register worden opgezocht.",
                 noCandidates:
                     "Geen kiezer in het register komt overeen. Probeer te zoeken op naam of e-mailadres.",
                 candidates: "Kiezers in het register",
