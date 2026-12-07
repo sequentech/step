@@ -221,6 +221,7 @@ const spanishTranslation: TranslationType = {
                 "La elección comienza en {{years}} años, {{months}} meses, {{weeks}} semanas, {{days}} días, {{hours}} horas, {{minutes}} minutos, {{seconds}} segundos",
             openElection: "Abierta",
             closedElection: "Cerrada",
+            pausedElection: "En pausa",
             voted: "Votado",
             notVoted: "No votado",
             resultsButton: "Resultados de Votación",

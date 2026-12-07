@@ -221,6 +221,7 @@ const tagalogTranslation: TranslationType = {
                 "Magsisimula ang halalan sa loob ng {{years}} taon, {{months}} buwan, {{weeks}} linggo, {{days}} araw, {{hours}} oras, {{minutes}} minuto, {{seconds}} segundo",
             openElection: "Bukas na",
             closedElection: "Sarado",
+            pausedElection: "Naka-pause",
             voted: "Nakaboto",
             notVoted: "Hindi pa nakaboto",
             resultsButton: "Mga Resulta ng Balota",
