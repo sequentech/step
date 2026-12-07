@@ -5891,7 +5891,7 @@ const frenchTranslation: TranslationType = {
                     object: "ouverture du vote",
                     appliesTo: "Chaque $t(signing.terms.post)",
                     description:
-                        "Lancée dans Publier avec Commencer la période de vote. Ouvre le vote au $t(signing.terms.post).",
+                        "Lancée dans Publier avec Commencer la période de vote. Ouvre le vote au $t(signing.terms.post) ; lancée pour tout l'événement électoral, elle ouvre l'événement et les $t(signing.terms.posts) que liste sa demande.",
                 },
                 "close-voting": {
                     label: "Clôturer le vote",

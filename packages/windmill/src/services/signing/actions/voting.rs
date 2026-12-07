@@ -444,8 +444,9 @@ pub async fn gate_election_status(
 
 /// Whether an event-wide opening runs now. While opening needs signatures
 /// it answers one request of the event for the Posts the opening would open
-/// now; it runs at once when it would change nothing. Closing the whole
-/// event is not gated here.
+/// now. One that would change nothing is refused, as a Post's is: run
+/// unsigned, it would open whatever a Pause committed before it took the
+/// status locks. Closing the whole event is not gated here.
 pub async fn gate_event_status(
     hasura_transaction: &Transaction<'_>,
     caller: &SigningCaller,
@@ -472,7 +473,10 @@ pub async fn gate_event_status(
         Err(error) => SigningError::from(error),
     })?;
     if plan.is_empty() {
-        return Ok(GuardOutcome::Proceed);
+        return Err(SigningError::invalid(
+            InvalidReason::Transition,
+            "The event's voting is already open in every channel this Start covers.",
+        ));
     }
     let subject = EventVotingSubject::new(&plan);
     gate(

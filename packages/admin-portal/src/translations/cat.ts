@@ -5853,7 +5853,7 @@ const catalanTranslation: TranslationType = {
                     object: "obertura de la votació",
                     appliesTo: "Cada $t(signing.terms.post)",
                     description:
-                        "S'inicia a Publicar amb Començar el període de votació. Obre la votació al $t(signing.terms.post).",
+                        "S'inicia a Publicar amb Començar el període de votació. Obre la votació al $t(signing.terms.post); iniciada per a tot l'esdeveniment electoral, obre l'esdeveniment i els $t(signing.terms.posts) que llista la seva sol·licitud.",
                 },
                 "close-voting": {
                     label: "Tancar la votació",

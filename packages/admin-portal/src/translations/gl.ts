@@ -5822,7 +5822,7 @@ const galegoTranslation: TranslationType = {
                     object: "apertura da votación",
                     appliesTo: "Cada $t(signing.terms.post)",
                     description:
-                        "Iníciase en Publicar con Iniciar Votación. Abre a votación no $t(signing.terms.post).",
+                        "Iníciase en Publicar con Iniciar Votación. Abre a votación no $t(signing.terms.post); iniciada para todo o evento electoral, abre o evento e os $t(signing.terms.posts) que lista a súa solicitude.",
                 },
                 "close-voting": {
                     label: "Pechar a votación",

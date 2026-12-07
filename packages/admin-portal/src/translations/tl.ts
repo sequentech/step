@@ -5955,7 +5955,7 @@ const tagalogTranslation: TranslationType = {
                     object: "pagbubukas ng pagboto",
                     appliesTo: "Bawat $t(signing.terms.post)",
                     description:
-                        "Sinisimulan sa I-publish gamit ang Simulan ang Pagboto. Binubuksan ang pagboto sa $t(signing.terms.post).",
+                        "Sinisimulan sa I-publish gamit ang Simulan ang Pagboto. Binubuksan ang pagboto sa $t(signing.terms.post); kapag sinimulan para sa buong election event, binubuksan nito ang event at ang $t(signing.terms.posts) na nakalista sa request.",
                 },
                 "close-voting": {
                     label: "Isara ang pagboto",

@@ -93,6 +93,7 @@ use windmill::services::signing::actions::voting::{
     SealRecord as CloseRecord, StatusCloser,
 };
 use windmill::services::signing::actions::{EffectProgress, EffectRefused, SealRecordSink};
+use windmill::services::signing::context::{InvalidReason, SigningError};
 use windmill::services::signing::guard::GuardOutcome;
 use windmill::services::signing::{PostReach, SigningCaller};
 use windmill::services::users::VoterMultiplicityColumn;
@@ -4474,9 +4475,9 @@ async fn paused_event_with_four_posts() -> World {
     w
 }
 
-/// The request an event-wide Start of ONLINE answers.
-async fn event_start_request(w: &World) -> SigningRequestRow {
-    let caller = SigningCaller {
+/// The admin who starts voting for the whole event.
+fn event_starter(w: &World) -> SigningCaller {
+    SigningCaller {
         user_id: w.user.clone(),
         username: ADMIN.into(),
         display_name: ADMIN.into(),
@@ -4485,12 +4486,16 @@ async fn event_start_request(w: &World) -> SigningRequestRow {
         auth_time: None,
         trustee: None,
         reach: PostReach::Labels,
-    };
+    }
+}
+
+/// The request an event-wide Start of ONLINE answers.
+async fn event_start_request(w: &World) -> SigningRequestRow {
     let mut client = w.client().await;
     let tx = client.transaction().await.unwrap();
     let outcome = gate_event_status(
         &tx,
-        &caller,
+        &event_starter(w),
         &w.tenant.to_string(),
         &w.event.to_string(),
         &Some(vec![VotingStatusChannel::ONLINE]),
@@ -4574,6 +4579,54 @@ fn a_signed_event_start_is_refused_when_the_posts_it_would_open_changed() {
         assert_eq!(event_online(&w).await, VotingStatus::PAUSED);
         assert_eq!(online(&w, published).await, VotingStatus::PAUSED);
         assert_eq!(online(&w, unpublished).await, VotingStatus::PAUSED);
+        w.finish().await;
+    })
+}
+
+/// While opening needs signatures, an event-wide Start that would change
+/// nothing is refused, as a Post's is, and starts no request: it never runs
+/// unsigned, even when a Pause commits before the Start takes the locks.
+#[test]
+fn an_event_start_that_changes_nothing_is_refused_while_opening_needs_signatures() {
+    event_database::run(async {
+        let w = world(Options {
+            policy: "do-not-seal",
+            ..Default::default()
+        })
+        .await;
+        needs_signatures(&w, SigningAction::OpenVoting).await;
+        assert_eq!(event_online(&w).await, VotingStatus::OPEN);
+        let mut client = w.client().await;
+        let tx = client.transaction().await.unwrap();
+        let outcome = gate_event_status(
+            &tx,
+            &event_starter(&w),
+            &w.tenant.to_string(),
+            &w.event.to_string(),
+            &Some(vec![VotingStatusChannel::ONLINE]),
+        )
+        .await;
+        assert!(
+            matches!(
+                outcome,
+                Err(SigningError::Invalid {
+                    reason: InvalidReason::Transition,
+                    ..
+                })
+            ),
+            "{outcome:?}"
+        );
+        let requests: i64 = tx
+            .query_one(
+                "SELECT count(*) FROM sequent_backend.signing_request
+                 WHERE tenant_id = $1 AND election_event_id = $2",
+                &[&w.tenant, &w.event],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(requests, 0);
+        tx.rollback().await.unwrap();
         w.finish().await;
     })
 }

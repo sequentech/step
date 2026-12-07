@@ -5862,7 +5862,7 @@ const dutchTranslation: TranslationType = {
                     object: "opening van de stemming",
                     appliesTo: "Elke $t(signing.terms.post)",
                     description:
-                        "Gestart in Publiceren met Stemperiode Starten. Opent de stemming op de $t(signing.terms.post).",
+                        "Gestart in Publiceren met Stemperiode Starten. Opent de stemming op de $t(signing.terms.post); gestart voor het hele verkiezingsevenement, opent het dat evenement en de $t(signing.terms.posts) in het verzoek.",
                 },
                 "close-voting": {
                     label: "Stemming sluiten",
