@@ -6434,6 +6434,7 @@ const dutchTranslation: TranslationType = {
                 voter_id: "Kiezersaccount",
                 initiation_id: "Verificatieverzoek",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Kiesgebied van de kiezer",
                 requester_id: "Account van de aanvrager",
                 secret_attributes: "Namen van beschermde kenmerken",

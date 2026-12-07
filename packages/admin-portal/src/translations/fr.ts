@@ -6460,6 +6460,7 @@ const frenchTranslation: TranslationType = {
                 voter_id: "Compte électeur",
                 initiation_id: "Demande de vérification",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Zone de l’électeur",
                 requester_id: "Compte de l’agent demandeur",
                 secret_attributes: "Noms des attributs protégés",

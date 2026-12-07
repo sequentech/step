@@ -6931,6 +6931,7 @@ const spanishTranslation: TranslationType = {
                 voter_id: "Cuenta del votante",
                 initiation_id: "Solicitud de verificación",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Área del votante",
                 requester_id: "Cuenta del personal solicitante",
                 secret_attributes: "Nombres de los atributos protegidos",

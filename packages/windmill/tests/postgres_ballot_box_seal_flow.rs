@@ -60,6 +60,7 @@ use windmill::postgres::ballot_publication::{
 };
 use windmill::postgres::election_event::{delete_election_event, SEALED_EVENT_DELETE_REFUSAL};
 use windmill::postgres::signing::upsert_signing_rule;
+use windmill::postgres::signing::{get_signing_request, SigningRequestRow};
 use windmill::postgres::trusted_write;
 use windmill::services::audit_log::AuditActor;
 use windmill::services::ballot_box_seal::database::{
@@ -88,9 +89,12 @@ use windmill::services::electoral_log_board::{
 };
 use windmill::services::insert_cast_vote::{check_seal_deadline, CastVoteError};
 use windmill::services::signing::actions::voting::{
-    ClosingSignature, PostCloser, SealRecord as CloseRecord, StatusCloser,
+    change_status, gate_event_status, ClosingSignature, EventVotingSubject, PostCloser,
+    SealRecord as CloseRecord, StatusCloser,
 };
-use windmill::services::signing::actions::SealRecordSink;
+use windmill::services::signing::actions::{EffectProgress, EffectRefused, SealRecordSink};
+use windmill::services::signing::guard::GuardOutcome;
+use windmill::services::signing::{PostReach, SigningCaller};
 use windmill::services::users::VoterMultiplicityColumn;
 use windmill::services::voting_status::update_election_status;
 
@@ -1327,6 +1331,11 @@ fn a_scheduled_event_opening_skips_the_posts_without_published_ballots() {
 
 /// Makes closing voting need signatures in the event; opening needs none.
 async fn closing_needs_signatures(w: &World) {
+    needs_signatures(w, SigningAction::CloseVoting).await;
+}
+
+/// Makes `action` need two signatures in the event.
+async fn needs_signatures(w: &World, action: SigningAction) {
     let mut client = w.client().await;
     let tx = client.transaction().await.unwrap();
     upsert_signing_rule(
@@ -1334,7 +1343,7 @@ async fn closing_needs_signatures(w: &World) {
         w.tenant,
         w.event,
         &SigningRule {
-            action: SigningAction::CloseVoting,
+            action,
             requirement: SigningRequirement::Required,
             signatures: 2,
             requester_signing: RequesterSigning::NotAllowed,
@@ -4430,6 +4439,141 @@ fn the_ballot_database_is_sealed_once_every_box_is_published() {
                 .unwrap(),
             DatabaseSealOutcome::AlreadyPublished
         );
+        w.finish().await;
+    })
+}
+
+// ---------------------------------------------------------------------------
+// A signed event-wide Start
+// ---------------------------------------------------------------------------
+
+/// Opening and closing need signatures. The event's ONLINE voting is
+/// paused; of its Posts, the first is paused with published ballots, the
+/// second paused with none, the third has published ballots but closed
+/// under signatures, and the fourth is still open.
+async fn paused_event_with_four_posts() -> World {
+    let w = world(Options {
+        policy: "do-not-seal",
+        elections: 4,
+        ..Default::default()
+    })
+    .await;
+    needs_signatures(&w, SigningAction::CloseVoting).await;
+    needs_signatures(&w, SigningAction::OpenVoting).await;
+    close_election(&w, w.elections[2], Some(&w.user)).await;
+    for post in [w.elections[0], w.elections[1]] {
+        change_election(&w, post, VotingStatus::PAUSED, VotingStatusChannel::ONLINE)
+            .await
+            .unwrap();
+    }
+    assert!(change_event(&w, VotingStatus::PAUSED)
+        .await
+        .unwrap()
+        .is_empty());
+    publish_only(&w, &[w.elections[0], w.elections[2], w.elections[3]]).await;
+    w
+}
+
+/// The request an event-wide Start of ONLINE answers.
+async fn event_start_request(w: &World) -> SigningRequestRow {
+    let caller = SigningCaller {
+        user_id: w.user.clone(),
+        username: ADMIN.into(),
+        display_name: ADMIN.into(),
+        roles: HashSet::new(),
+        labels: vec![],
+        auth_time: None,
+        trustee: None,
+        reach: PostReach::Labels,
+    };
+    let mut client = w.client().await;
+    let tx = client.transaction().await.unwrap();
+    let outcome = gate_event_status(
+        &tx,
+        &caller,
+        &w.tenant.to_string(),
+        &w.event.to_string(),
+        &Some(vec![VotingStatusChannel::ONLINE]),
+    )
+    .await
+    .unwrap();
+    let GuardOutcome::SigningRequired(summary) = outcome else {
+        panic!("an event-wide Start needs signatures");
+    };
+    let request = get_signing_request(&tx, w.tenant, w.event, summary.id)
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
+    request
+}
+
+/// The signed effect of `request`, committed when it succeeds.
+async fn run_signed(w: &World, request: &SigningRequestRow) -> anyhow::Result<Value> {
+    let mut client = w.client().await;
+    let tx = client.transaction().await.unwrap();
+    let result = change_status(&tx, request, &EffectProgress::default()).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+/// One request of the event signs the Posts the Start would open; once
+/// signed, the event and those Posts open together. The Post with no
+/// published ballots and the one closed under signatures stay as they were,
+/// and the one already open isn't listed.
+#[test]
+fn a_signed_event_start_opens_the_event_and_the_posts_it_lists() {
+    event_database::run(async {
+        let w = paused_event_with_four_posts().await;
+        let [published, unpublished, closed, open] = [
+            w.elections[0],
+            w.elections[1],
+            w.elections[2],
+            w.elections[3],
+        ];
+        let request = event_start_request(&w).await;
+        assert_eq!(request.action, SigningAction::OpenVoting);
+        assert_eq!(request.election_id, None);
+        let subject: EventVotingSubject = serde_json::from_value(request.subject.clone()).unwrap();
+        assert_eq!(subject.channels, vec!["ONLINE".to_string()]);
+        assert_eq!(subject.from, vec!["ONLINE=PAUSED".to_string()]);
+        assert_eq!(subject.election_ids, vec![published.to_string()]);
+        assert_eq!(subject.posts.len(), 1);
+        // Nothing opens before the signatures.
+        assert_eq!(event_online(&w).await, VotingStatus::PAUSED);
+        assert_eq!(online(&w, published).await, VotingStatus::PAUSED);
+
+        let result = run_signed(&w, &request).await.unwrap();
+        assert_eq!(result["election_ids"], json!([published.to_string()]));
+        assert_eq!(event_online(&w).await, VotingStatus::OPEN);
+        assert_eq!(online(&w, published).await, VotingStatus::OPEN);
+        assert_eq!(online(&w, unpublished).await, VotingStatus::PAUSED);
+        assert_eq!(online(&w, closed).await, VotingStatus::CLOSED);
+        assert_eq!(online(&w, open).await, VotingStatus::OPEN);
+        w.finish().await;
+    })
+}
+
+/// When the Posts the Start would open are no longer the ones signed, the
+/// signed effect is refused and opens nothing.
+#[test]
+fn a_signed_event_start_is_refused_when_the_posts_it_would_open_changed() {
+    event_database::run(async {
+        let w = paused_event_with_four_posts().await;
+        let [published, unpublished] = [w.elections[0], w.elections[1]];
+        let request = event_start_request(&w).await;
+        publish_only(&w, &[published, unpublished]).await;
+
+        let error = run_signed(&w, &request).await.unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<EffectRefused>()
+                .map(|refused| refused.code.as_str()),
+            Some("state-changed")
+        );
+        assert_eq!(event_online(&w).await, VotingStatus::PAUSED);
+        assert_eq!(online(&w, published).await, VotingStatus::PAUSED);
+        assert_eq!(online(&w, unpublished).await, VotingStatus::PAUSED);
         w.finish().await;
     })
 }

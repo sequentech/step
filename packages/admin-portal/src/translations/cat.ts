@@ -6418,6 +6418,7 @@ const catalanTranslation: TranslationType = {
                 voter_id: "Compte del votant",
                 initiation_id: "Sol·licitud de verificació",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Àrea del votant",
                 requester_id: "Compte del personal sol·licitant",
                 secret_attributes: "Noms dels atributs protegits",

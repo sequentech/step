@@ -451,6 +451,20 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                         votingChannel,
                     },
                 })
+                if (
+                    openSigning(data?.update_event_voting_status, {
+                        onChange: () => refresh(),
+                    })
+                ) {
+                    // One request for the event and its Posts: nothing changes until it is signed.
+                    const current = (record?.status as IElectionEventStatus | undefined)
+                        ?.voting_status
+                    handleSetPublishStatus(
+                        current ? MAP_ELECTION_EVENT_STATUS_PUBLISH[current] : PublishStatus.Void
+                    )
+                    setChangingStatus(false)
+                    return
+                }
                 setSkippedElections(
                     (data?.update_event_voting_status?.skipped_elections ?? []).map((election) => ({
                         election_id: String(election.election_id),

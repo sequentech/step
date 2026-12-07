@@ -7008,6 +7008,7 @@ const englishTranslation = {
                 voter_id: "Voter account",
                 initiation_id: "Verification request",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Voter area",
                 requester_id: "Requesting staff account",
                 secret_attributes: "Protected attribute names",

@@ -66,6 +66,9 @@ impl RequestScope {
     /// Refuses a scope that doesn't fit the action's.
     fn check(&self, action: SigningAction) -> SigningResult<()> {
         let fits = match action.scope() {
+            // Opening voting event-wide is one request of the event: its
+            // subject lists the Posts it opens.
+            SigningScope::Post if action == SigningAction::OpenVoting => self.area_id.is_none(),
             SigningScope::Post | SigningScope::PostAndCountry => self.election_id.is_some(),
             // A Post's own publication is a configuration version of that
             // Post: its request carries the Post, so its permission label
@@ -663,10 +666,20 @@ mod scope_tests {
     }
 
     #[test]
-    fn a_post_action_still_needs_its_post() {
-        assert!(scope(None, None).check(SigningAction::OpenVoting).is_err());
-        assert!(scope(Some(Uuid::new_v4()), None)
+    fn opening_voting_may_belong_to_the_event_or_to_one_post() {
+        let post = Some(Uuid::new_v4());
+        assert!(scope(None, None).check(SigningAction::OpenVoting).is_ok());
+        assert!(scope(post, None).check(SigningAction::OpenVoting).is_ok());
+        assert!(scope(None, Some(Uuid::new_v4()))
             .check(SigningAction::OpenVoting)
+            .is_err());
+    }
+
+    #[test]
+    fn a_post_action_still_needs_its_post() {
+        assert!(scope(None, None).check(SigningAction::CloseVoting).is_err());
+        assert!(scope(Some(Uuid::new_v4()), None)
+            .check(SigningAction::CloseVoting)
             .is_ok());
     }
 }

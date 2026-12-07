@@ -1882,6 +1882,7 @@ type GenerateBallotPublicationOutput {
 type UpdateEventVotingStatusOutput {
     election_event_id: uuid
     skipped_elections: [SkippedElection!]
+    signing_request: SigningRequestSummary
 }
 
 type SkippedElection {

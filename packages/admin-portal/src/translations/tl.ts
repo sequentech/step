@@ -6527,6 +6527,7 @@ const tagalogTranslation: TranslationType = {
                 voter_id: "Account ng botante",
                 initiation_id: "Kahilingan sa pagpapatunay",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Lugar ng botante",
                 requester_id: "Account ng kawani na humiling",
                 secret_attributes: "Mga pangalan ng protektadong katangian",

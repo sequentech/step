@@ -6385,6 +6385,7 @@ const galegoTranslation: TranslationType = {
                 voter_id: "Conta do votante",
                 initiation_id: "Solicitude de verificación",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Área do votante",
                 requester_id: "Conta do persoal solicitante",
                 secret_attributes: "Nomes dos atributos protexidos",

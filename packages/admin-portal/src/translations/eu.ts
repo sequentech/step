@@ -6393,6 +6393,7 @@ const basqueTranslation: TranslationType = {
                 voter_id: "Hauteslearen kontua",
                 initiation_id: "Egiaztapen-eskaera",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Hauteslearen eremua",
                 requester_id: "Eskaera egin duen langilearen kontua",
                 secret_attributes: "Babestutako atributuen izenak",
