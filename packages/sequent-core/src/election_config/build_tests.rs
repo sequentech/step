@@ -1313,6 +1313,130 @@ fn a_voter_with_no_election_restriction_gets_no_election_ids() {
     }
 }
 
+/// meta#15784, the ERT event's shape: four Post areas, each linked to its
+/// Post's election and that election's TEST twin, and two synthetic voters in
+/// each that give only their area. The ERT census names each voter's area and
+/// leaves `authorized-election-ids` empty, so the import stores no election
+/// attribute and the area decides: both elections of the voter's Post.
+#[test]
+fn ert_voters_with_only_an_area_get_both_elections_of_their_post() {
+    use std::collections::{BTreeMap, BTreeSet};
+    const POSTS: [&str; 4] = ["bangkok", "canberra", "riyadh", "tokyo"];
+    let mut elections =
+        vec![vec![text("external_id"), text("presentation.i18n.en.name")]];
+    let mut contests = vec![vec![
+        text("external_id"),
+        text("election.external_id"),
+        text("presentation.i18n.en.name"),
+        text("max_votes"),
+    ]];
+    let mut candidates = vec![vec![
+        text("external_id"),
+        text("contest.external_id"),
+        text("presentation.i18n.en.name"),
+    ]];
+    let mut areas = vec![vec![text("external_id"), text("name")]];
+    let mut links =
+        vec![vec![text("area.external_id"), text("contest.external_id")]];
+    let mut voters = vec![vec![
+        text("username"),
+        text("authorized-election-ids"),
+        text("area.external_id"),
+    ]];
+    for post in POSTS {
+        let area = format!("{post}-area");
+        areas.push(vec![text(&area), text(&post.to_uppercase())]);
+        for election in [post.to_string(), format!("{post}:test")] {
+            let contest = format!("{election}:seat");
+            elections.push(vec![text(&election), text(&election)]);
+            contests.push(vec![
+                text(&contest),
+                text(&election),
+                text("Seat"),
+                Cell::Int(1),
+            ]);
+            candidates.push(vec![
+                text(&format!("{election}:candidate")),
+                text(&contest),
+                text("Candidate"),
+            ]);
+            links.push(vec![text(&area), text(&contest)]);
+        }
+        // A blank cell and a cell of spaces: neither restricts its voter.
+        voters.push(vec![
+            text(&format!("ert-{post}-1")),
+            Cell::Blank,
+            text(&area),
+        ]);
+        voters.push(vec![
+            text(&format!("ert-{post}-2")),
+            text("  "),
+            text(&area),
+        ]);
+    }
+    let bundle = built(&workbook(vec![
+        (
+            "ElectionEvent",
+            vec![
+                vec![text("external_id"), text("presentation.i18n.en.name")],
+                vec![text("ert-2027"), text("ERT 2027")],
+            ],
+        ),
+        ("Elections", elections),
+        ("Contests", contests),
+        ("Candidates", candidates),
+        ("Areas", areas),
+        ("AreaContests", links),
+        ("ErtVoters", voters),
+    ]));
+
+    let ert = bundle.ert_voters.as_ref().expect("the ERT census");
+    let at = |column: &str| ert.column(column).unwrap();
+    assert_eq!(ert.rows.len(), 8);
+    for (n, row) in ert.rows.iter().enumerate() {
+        let post = POSTS[n / 2];
+        assert_eq!(row[at("username")], format!("ert-{post}-{}", n % 2 + 1));
+        assert_eq!(row[at("area_name")], post.to_uppercase());
+        assert_eq!(row[at("authorized-election-ids")], "", "{n}");
+    }
+
+    // What the area decides: its Post's election and that election's twin.
+    let field_by_id = |key: &str, field: &str| -> BTreeMap<String, String> {
+        bundle.export[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entity| {
+                (
+                    entity["id"].as_str().unwrap().to_string(),
+                    entity[field].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let area_names = field_by_id("areas", "name");
+    let contest_elections = field_by_id("contests", "election_id");
+    let election_external_ids = field_by_id("elections", "external_id");
+    let mut elections_of_area: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for link in bundle.export["area_contests"].as_array().unwrap() {
+        let area = &area_names[link["area_id"].as_str().unwrap()];
+        let contest = link["contest_id"].as_str().unwrap();
+        let election = &election_external_ids[&contest_elections[contest]];
+        elections_of_area
+            .entry(area.as_str())
+            .or_default()
+            .insert(election.as_str());
+    }
+    for post in POSTS {
+        let twin = format!("{post}:test");
+        assert_eq!(
+            elections_of_area[post.to_uppercase().as_str()],
+            BTreeSet::from([post, twin.as_str()]),
+            "{post}"
+        );
+    }
+}
+
 #[test]
 fn a_restricted_voter_keeps_the_canonical_election_external_id() {
     let bundle = built(&with_voters(vec![
@@ -3216,6 +3340,37 @@ fn an_explicit_realm_parameter_wins_over_anything_derived() {
         bundle.realm_patch.patch["displayName"],
         json!("Chosen By Hand")
     );
+}
+
+#[test]
+fn a_realm_attribute_parameter_joins_the_attributes_the_realm_already_has() {
+    let workbook = with_sheet(
+        "Parameters",
+        vec![
+            vec![text("type"), text("key"), text("value")],
+            vec![
+                text("event"),
+                text("keycloak_event_realm.attributes.scanovate-injection-check-policy"),
+                text("ADVISORY"),
+            ],
+        ],
+    );
+    let bundle = built(&workbook);
+    assert_eq!(
+        bundle.realm_patch.patch["attributes"]
+            ["scanovate-injection-check-policy"],
+        json!("ADVISORY")
+    );
+
+    let mut realm = base_realm();
+    realm["attributes"] = json!({"frontendUrl": "https://vote.example.org"});
+    let bundle = over(&workbook, realm).expect("builds");
+    let attributes = &bundle.export["keycloak_event_realm"]["attributes"];
+    assert_eq!(
+        attributes["scanovate-injection-check-policy"],
+        json!("ADVISORY")
+    );
+    assert_eq!(attributes["frontendUrl"], json!("https://vote.example.org"));
 }
 
 #[test]
@@ -5643,62 +5798,4 @@ fn an_internet_image_is_a_warning() {
         .problems
         .iter()
         .any(|p| p.id.as_deref() == Some("page.internet-image")));
-}
-
-/// meta#15602: an administrator of a Post (`<LABEL>`) also gets the Post's
-/// TEST label (`<LABEL>-TEST`) when this document has both, so the TEST
-/// elections are not hidden from them. Nobody else gains anything.
-#[test]
-fn a_posts_administrator_also_gets_its_test_label() {
-    let mut sheets: Vec<Sheet> = sound()
-        .sheets()
-        .iter()
-        .filter(|sheet| sheet.name != "Elections")
-        .cloned()
-        .collect();
-    sheets.push(
-        Sheet::from_grid(
-            "Elections",
-            &[
-                vec![text("external_id"), text("permission_label")],
-                vec![text("statewide"), text("BANGKOK PCG")],
-                vec![text("statewide:test"), text("BANGKOK PCG-TEST")],
-                vec![text("orphan:test"), text("TOKYO-TEST")],
-            ],
-        )
-        .unwrap(),
-    );
-    sheets.push(
-        Sheet::from_grid(
-            "Admin Users",
-            &[
-                vec![text("username"), text("permission_labels")],
-                vec![text("post-admin"), text("BANGKOK PCG")],
-                vec![text("both"), text("BANGKOK PCG || BANGKOK PCG-TEST")],
-                vec![text("other"), text("MANILA")],
-                vec![text("tokyo"), text("TOKYO")],
-                vec![text("none"), Cell::Blank],
-            ],
-        )
-        .unwrap(),
-    );
-    let bundle = built(&Workbook::new(sheets).unwrap());
-    let admins = bundle.admin_users.expect("an admin users table");
-    let labels: Vec<&str> =
-        admins.rows.iter().map(|row| row[1].as_str()).collect();
-    assert_eq!(
-        labels,
-        [
-            "BANGKOK PCG|BANGKOK PCG-TEST",
-            "BANGKOK PCG|BANGKOK PCG-TEST",
-            "MANILA",
-            // TOKYO-TEST names a Post no election of this document has.
-            "TOKYO",
-            "",
-        ]
-    );
-    // The TEST label is held now, so it is not reported as nobody's.
-    assert!(!bundle.warnings.warnings().any(|problem| problem
-        .message
-        .contains("'BANGKOK PCG-TEST'")));
 }

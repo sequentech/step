@@ -13,7 +13,17 @@ import {
     refusedPreview,
     remainingPreview,
 } from "./configurationPackage.fixture"
-import {COMPLETE_DELIVERY} from "./configurationPackage"
+import {
+    DEFAULT_IMPORT,
+    DEFAULT_REQUIREMENTS,
+    PACKAGE_SECTIONS,
+    importSectionNames,
+} from "./configurationPackage"
+
+/** What the import checklist sends by default: all but Trustees, census with the event. */
+const DEFAULT_IMPORT_NAMES = importSectionNames(DEFAULT_IMPORT)
+/** A continuation of a run that recorded no selection imports everything, explicitly. */
+const ALL_IMPORT_NAMES = importSectionNames([...PACKAGE_SECTIONS])
 import {
     notifyConfigurationPackageElectionImported,
     useConfigurationPackageElectionRefresh,
@@ -133,6 +143,8 @@ jest.mock("@/providers/TenantContextProvider", () => ({
 }))
 // The reset card has tests of its own (TenantResetCard.test.tsx).
 jest.mock("./TenantResetCard", () => ({TenantResetCard: () => null}))
+const mockUpdateToken = jest.fn()
+const mockPluginRefresh = jest.fn(async () => undefined)
 jest.mock("@/providers/AuthContextProvider", () => {
     const React = require("react")
     return {
@@ -142,9 +154,13 @@ jest.mock("@/providers/AuthContextProvider", () => {
             get userId() {
                 return mockActor
             },
+            updateTokenAndPermissionLabels: () => mockUpdateToken(),
         }),
     }
 })
+jest.mock("@/plugins/PluginProvider", () => ({
+    usePlugins: () => ({refresh: mockPluginRefresh}),
+}))
 // The real drawer and screen are exercised in SettingsConfigurationPackage.upload.test.tsx.
 jest.mock("@/components/election-event/import-data/ImportScreen", () => ({
     ImportScreen: ({doImport, doCancel}: any) => (
@@ -319,11 +335,12 @@ it("shows the recorded FAILED/refused preview blocker without allowing Apply", a
                 "tenant-settings",
                 "role-permissions",
                 "admin-accounts",
-                "trustees",
                 "election-event",
             ],
             census: "required",
         },
+        projects: "import",
+        importSections: DEFAULT_IMPORT_NAMES,
     })
     expect(applyButton().disabled).toBe(true)
 
@@ -365,6 +382,29 @@ it("names missing required sections and census even without a recorded blocker s
     expect(screen.getByTestId("section-trustees").textContent).toContain("missing")
     expect(applyButton().disabled).toBe(true)
     expect(mockApply).toHaveBeenCalledTimes(1)
+})
+
+it("names the recorded Projects reason when Projects alone refused the preview", async () => {
+    mockApply.mockResolvedValue(accepted("task-p"))
+    const {rerender} = render(<SettingsConfigurationPackage />)
+    await upload()
+    const {application} = refusedPreview([])
+    mockTask = task("task-p", "FAILED", {
+        application: {
+            ...application,
+            projects: {
+                choice: "import",
+                status: {state: "needs-timezone", errors: ["Choose the project's timezone"]},
+            },
+        },
+    })
+    rerender(<SettingsConfigurationPackage />)
+    const alert = screen.getByTestId("package-blocked")
+    expect(alert.textContent).toContain("projects: Choose the project's timezone")
+    expect(alert.textContent).not.toContain(
+        "configurationPackage.workflow.previewRefusalWithoutDetails"
+    )
+    expect(applyButton().disabled).toBe(true)
 })
 
 it("does not use a different task's refused preview as the current blocker", async () => {
@@ -412,6 +452,70 @@ it("applies exactly what was previewed and shows each section's task and reconci
     expect(screen.getByTestId("section-tenant-configuration").textContent).toContain("task-tc")
     expect(screen.getByTestId("section-tenant-configuration").textContent).toContain("reconciled")
     expect(screen.getByTestId("section-election-event").textContent).toContain("task-ev")
+})
+
+const withProjects = (state: string, extra: Record<string, unknown> = {}) => {
+    const applied = record("applied") as any
+    applied.application.projects = {
+        choice: "import",
+        status: {
+            state,
+            result: {projectId: "p-1", enabledPlugin: true, source: {}, counts: {}},
+            ...extra,
+        },
+        history: {applied: state === "applied"},
+    }
+    return applied
+}
+
+it("binds an Import Projects Apply to its Preview and shows the Gantt without a reload", async () => {
+    const view = await previewed()
+    mockApply.mockResolvedValueOnce(accepted("task-a"))
+    await apply()
+    // Legitimate tenant-admin + projects-manage: the default import is sent,
+    // naming the exact Preview; nothing elevates the operator.
+    expect(mockApply.mock.calls[1][0].variables).toMatchObject({
+        mode: "apply",
+        projects: "import",
+        previewTaskId: "task-p",
+    })
+    expect(mockPluginRefresh).not.toHaveBeenCalled()
+    mockTask = task("task-a", "SUCCESS", withProjects("applied"))
+    view.rerender(<SettingsConfigurationPackage />)
+    await waitFor(() => expect(mockPluginRefresh).toHaveBeenCalledTimes(1))
+    expect(mockUpdateToken).toHaveBeenCalledTimes(1)
+    // Once per finished task.
+    view.rerender(<SettingsConfigurationPackage />)
+    expect(mockPluginRefresh).toHaveBeenCalledTimes(1)
+})
+
+it("never refreshes for a refused Projects import or a run without projects-manage", async () => {
+    const view = await previewed()
+    mockApply.mockResolvedValueOnce(accepted("task-a"))
+    await apply()
+    const refused = withProjects("blocked", {errors: ["needs projects-manage"]})
+    refused.application.outcome = "refused"
+    mockTask = task("task-a", "FAILED", refused)
+    view.rerender(<SettingsConfigurationPackage />)
+    expect(mockPluginRefresh).not.toHaveBeenCalled()
+    expect(mockUpdateToken).not.toHaveBeenCalled()
+    view.unmount()
+
+    // Without the right the choice is not offered or sent, and no Preview
+    // binding is required for the Skip.
+    jest.clearAllMocks()
+    sessionStorage.clear()
+    mockTask = null
+    mockAllowed = (permission: string) => permission !== "projects-manage"
+    const second = await previewed()
+    mockApply.mockResolvedValueOnce(accepted("task-b"))
+    await apply()
+    expect(mockApply.mock.calls[1][0].variables.projects).toBe("skip")
+    // The separate explicit section selection is still bound to this exact Preview.
+    expect(mockApply.mock.calls[1][0].variables.previewTaskId).toBe("task-p")
+    mockTask = task("task-b", "SUCCESS", record("applied"))
+    second.rerender(<SettingsConfigurationPackage />)
+    expect(mockPluginRefresh).not.toHaveBeenCalled()
 })
 
 it("shows a matching historical receipt without offering another Apply", async () => {
@@ -669,7 +773,7 @@ it("previews the original six requirements with the same protected upload only o
     mockEncryptedSha = retryNotice.packageSha256
     mockApply.mockResolvedValueOnce(accepted("changed-options"))
     const {rerender} = render(<SettingsConfigurationPackage />)
-    for (const section of COMPLETE_DELIVERY.sections.filter(
+    for (const section of DEFAULT_REQUIREMENTS.sections.filter(
         (value) => value !== "election-event"
     )) {
         fireEvent.click(screen.getByRole("checkbox", {name: section}))
@@ -694,6 +798,8 @@ it("previews the original six requirements with the same protected upload only o
         documentId: "doc-1",
         mode: "preview",
         requirements: originalRetryRequirements,
+        projects: "import",
+        importSections: DEFAULT_IMPORT_NAMES,
         encryptedPayloadSha256: retryNotice.packageSha256,
     })
     expect(mockManagedApply).not.toHaveBeenCalled()
@@ -883,6 +989,579 @@ it("restores the remembered requirements after a reload", () => {
     expect((screen.getByLabelText("census") as HTMLInputElement).checked).toBe(false)
     expect((screen.getByLabelText("trustees") as HTMLInputElement).checked).toBe(true)
     expect((screen.getByLabelText("election-event") as HTMLInputElement).checked).toBe(false)
+    // An entry from before the Projects choice existed chose none.
+    expect((screen.getByLabelText("projects") as HTMLInputElement).checked).toBe(false)
+})
+
+describe("the import checklist", () => {
+    const picker = () => within(screen.getByTestId("package-import-picker"))
+    const importBox = (part: string) =>
+        picker().getByRole("checkbox", {name: `import ${part}`}) as HTMLInputElement
+    const projectsBox = () => screen.getByRole("checkbox", {name: "projects"}) as HTMLInputElement
+
+    it("starts with all nine importable parts ticked except Trustees", () => {
+        render(<SettingsConfigurationPackage />)
+        showAdvanced()
+        const ticked = [
+            ...PACKAGE_SECTIONS.filter((section) => section !== "trustees").map(importBox),
+            importBox("census"),
+            projectsBox(),
+        ]
+        // Seven sections, the census and Projects: nine ticked.
+        expect(ticked).toHaveLength(9)
+        for (const input of ticked) expect(input.checked).toBe(true)
+        expect(importBox("trustees").checked).toBe(false)
+        expect(importBox("trustees").disabled).toBe(false)
+        // Message templates and accounts are imported though not required.
+        expect(importBox("message-templates").checked).toBe(true)
+        expect(importBox("messaging-accounts").checked).toBe(true)
+        expect(
+            (screen.getByRole("checkbox", {name: "message-templates"}) as HTMLInputElement).checked
+        ).toBe(false)
+        // The census follows the signed event zip: shown, never toggled alone.
+        expect(importBox("census").disabled).toBe(true)
+        // One list: each section once, with its import box and, separately,
+        // its requirement box; Projects has an import box only.
+        expect(picker().getAllByRole("checkbox", {name: /^import /})).toHaveLength(
+            PACKAGE_SECTIONS.length + 1
+        )
+        for (const section of PACKAGE_SECTIONS) {
+            expect(picker().getAllByTestId(`package-option-${section}`)).toHaveLength(1)
+            expect(picker().getByRole("checkbox", {name: section})).toBeTruthy()
+        }
+        expect(picker().getAllByTestId("package-option-projects")).toHaveLength(1)
+        expect(screen.queryByRole("group", {name: "configurationPackage.requirements"})).toBeNull()
+        expect(mockApply).not.toHaveBeenCalled()
+    })
+
+    it("sends the ticked parts, not the requirements, and skips Trustees by default", async () => {
+        mockApply.mockResolvedValue(accepted("task-p"))
+        render(<SettingsConfigurationPackage />)
+        await upload()
+        const variables = mockApply.mock.calls[0][0].variables
+        expect(variables.importSections).toEqual([
+            "tenant-configuration",
+            "tenant-settings",
+            "role-permissions",
+            "admin-accounts",
+            "message-templates",
+            "messaging-accounts",
+            "election-event",
+            "census",
+        ])
+        expect(variables.requirements).toEqual(DEFAULT_REQUIREMENTS)
+        expect(
+            JSON.parse(sessionStorage.getItem("configurationPackage.active.t1")!).importSections
+        ).not.toContain("trustees")
+    })
+
+    it("imports Trustees only when ticked, without changing the requirements", async () => {
+        mockApply.mockResolvedValue(accepted("task-p"))
+        render(<SettingsConfigurationPackage />)
+        showAdvanced()
+        fireEvent.click(importBox("trustees"))
+        expect(importBox("trustees").checked).toBe(true)
+        expect((screen.getByRole("checkbox", {name: "trustees"}) as HTMLInputElement).checked).toBe(
+            false
+        )
+        await upload()
+        const variables = mockApply.mock.calls[0][0].variables
+        expect(variables.importSections).toEqual(ALL_IMPORT_NAMES)
+        expect(variables.requirements.sections).not.toContain("trustees")
+    })
+
+    it("clears what needs the election event with it, and shows the prerequisite", async () => {
+        mockApply.mockResolvedValue(accepted("task-p"))
+        render(<SettingsConfigurationPackage />)
+        showAdvanced()
+        fireEvent.click(importBox("election-event"))
+        expect(importBox("election-event").checked).toBe(false)
+        expect(importBox("census").checked).toBe(false)
+        expect(importBox("messaging-accounts").checked).toBe(false)
+        expect(importBox("messaging-accounts").disabled).toBe(true)
+        expect(projectsBox().checked).toBe(false)
+        expect(projectsBox().disabled).toBe(true)
+        expect(
+            screen.getAllByText("configurationPackage.importChoice.needsEvent").length
+        ).toBeGreaterThan(0)
+        await upload()
+        const variables = mockApply.mock.calls[0][0].variables
+        expect(variables.importSections).toEqual([
+            "tenant-configuration",
+            "tenant-settings",
+            "role-permissions",
+            "admin-accounts",
+            "message-templates",
+        ])
+        expect(variables.projects).toBe("skip")
+    })
+
+    it("needs a fresh preview after the selection changes, and applies exactly the previewed one", async () => {
+        const view = await previewed()
+        expect(applyButton().disabled).toBe(false)
+        expect(mockApply.mock.calls[0][0].variables.importSections).toEqual(DEFAULT_IMPORT_NAMES)
+        showAdvanced()
+        fireEvent.click(importBox("trustees"))
+        // Another selection is not what was previewed.
+        expect(applyButton().disabled).toBe(true)
+        expect(screen.getByTestId("package-stale-reason")).toBeTruthy()
+        mockApply.mockResolvedValueOnce(accepted("task-p2"))
+        await act(async () => {
+            fireEvent.click(screen.getByTestId("package-preview-again"))
+        })
+        expect(mockApply.mock.calls[1][0].variables).toMatchObject({
+            mode: "preview",
+            importSections: ALL_IMPORT_NAMES,
+        })
+        mockTask = task("task-p2", "SUCCESS", record("previewed"))
+        view.rerender(<SettingsConfigurationPackage />)
+        expect(applyButton().disabled).toBe(false)
+        fireEvent.click(applyButton())
+        expect(screen.getByTestId("package-confirm-import").textContent).toContain(
+            "configurationPackage.importChoice.summary"
+        )
+        mockApply.mockResolvedValueOnce(accepted("task-a"))
+        await act(async () => {
+            fireEvent.click(screen.getByTestId("package-apply-confirm"))
+        })
+        expect(mockApply.mock.calls[2][0].variables).toMatchObject({
+            mode: "apply",
+            importSections: ALL_IMPORT_NAMES,
+            previewTaskId: "task-p2",
+        })
+    })
+
+    it("reports a skipped Trustees section of an otherwise-present sample as skipped", async () => {
+        const view = await previewed()
+        const skipped = record("previewed") as any
+        skipped.application.selection = DEFAULT_IMPORT_NAMES
+        skipped.application.coverage.sections.trustees = {
+            state: "present",
+            members: ["trustees_public.json"],
+        }
+        skipped.application.sections.push({
+            section: "trustees",
+            members: [],
+            status: {state: "skipped"},
+            history: {submissions: [], inFlight: null, applied: false},
+        })
+        mockTask = task("task-p", "SUCCESS", skipped)
+        view.rerender(<SettingsConfigurationPackage />)
+        expect(
+            screen
+                .getByTestId("package-section-row-trustees")
+                .querySelector("[data-badge]")
+                ?.getAttribute("data-badge")
+        ).toBe("skipped")
+        // The run's receipt is the platform's own record of the selection.
+        expect(screen.getByTestId("package-run-import").textContent).toContain(
+            "configurationPackage.sections.trustees"
+        )
+        expect(applyButton().disabled).toBe(false)
+    })
+})
+
+describe("the Projects (Gantt) choice", () => {
+    const projectsBox = () => screen.getByRole("checkbox", {name: "projects"}) as HTMLInputElement
+    const box = (name: string) => screen.getByRole("checkbox", {name}) as HTMLInputElement
+
+    it("keeps the separate requirement boxes labeled as a strictness check", () => {
+        render(<SettingsConfigurationPackage />)
+        showAdvanced()
+        // Requirements (what the package must carry), not what is imported.
+        for (const section of DEFAULT_REQUIREMENTS.sections) {
+            expect(box(section).checked).toBe(true)
+        }
+        expect(box("trustees").checked).toBe(false)
+        expect(box("message-templates").checked).toBe(false)
+        expect(box("census").checked).toBe(true)
+        expect(
+            screen.getAllByText("configurationPackage.options.requiredMeans").length
+        ).toBeGreaterThan(0)
+        expect(mockApply).not.toHaveBeenCalled()
+    })
+
+    it("sends the choice with the preview, and a deselected one as skip", async () => {
+        mockApply.mockResolvedValue(accepted("task-p"))
+        render(<SettingsConfigurationPackage />)
+        showAdvanced()
+        fireEvent.click(projectsBox())
+        expect(projectsBox().checked).toBe(false)
+        await upload()
+        expect(mockApply.mock.calls[0][0].variables).toMatchObject({
+            mode: "preview",
+            projects: "skip",
+            requirements: DEFAULT_REQUIREMENTS,
+        })
+        expect(JSON.parse(sessionStorage.getItem("configurationPackage.active.t1")!).projects).toBe(
+            "skip"
+        )
+    })
+
+    it("needs a fresh preview after the choice changes, and applies with the previewed choice", async () => {
+        const view = await previewed()
+        expect(mockApply.mock.calls[0][0].variables.projects).toBe("import")
+        expect(applyButton().disabled).toBe(false)
+        showAdvanced()
+        fireEvent.click(projectsBox())
+        // Another choice is not what was previewed.
+        expect(applyButton().disabled).toBe(true)
+        expect(screen.getByTestId("package-stale-reason")).toBeTruthy()
+        mockApply.mockResolvedValueOnce(accepted("task-p2"))
+        await act(async () => {
+            fireEvent.click(screen.getByTestId("package-preview-again"))
+        })
+        expect(mockApply.mock.calls[1][0].variables).toMatchObject({
+            mode: "preview",
+            projects: "skip",
+        })
+        mockTask = task("task-p2", "SUCCESS", record("previewed"))
+        view.rerender(<SettingsConfigurationPackage />)
+        expect(applyButton().disabled).toBe(false)
+        mockApply.mockResolvedValueOnce(accepted("task-a"))
+        await apply()
+        expect(mockApply.mock.calls[2][0].variables).toMatchObject({
+            mode: "apply",
+            projects: "skip",
+        })
+    })
+
+    it("is not offered, and never sent, without projects-manage", async () => {
+        mockAllowed = (permission: string) => permission !== "projects-manage"
+        mockApply.mockResolvedValue(accepted("task-p"))
+        render(<SettingsConfigurationPackage />)
+        showAdvanced()
+        expect(projectsBox().checked).toBe(false)
+        expect(projectsBox().disabled).toBe(true)
+        expect(
+            screen.getAllByText("configurationPackage.projects.notPermitted").length
+        ).toBeGreaterThan(0)
+        await upload()
+        expect(mockApply.mock.calls[0][0].variables.projects).toBe("skip")
+    })
+
+    it("shows the honest Projects result of a preview and of an apply", async () => {
+        const preview = record("previewed") as any
+        preview.application.projects = {
+            choice: "import",
+            status: {
+                state: "previewed",
+                preview: {
+                    projectId: "p-1",
+                    projectExists: false,
+                    name: "General election",
+                    source: {},
+                    counts: {create: 4, update: 0, unchanged: 0, delete: 0, kept: 0},
+                    pluginEnabled: false,
+                    identical: false,
+                },
+            },
+            history: {applied: false},
+        }
+        mockApply.mockResolvedValueOnce(accepted("task-p"))
+        const view = render(<SettingsConfigurationPackage />)
+        await upload()
+        mockTask = task("task-p", "SUCCESS", preview)
+        view.rerender(<SettingsConfigurationPackage />)
+        const result = screen.getByTestId("package-projects-result")
+        expect(result.getAttribute("data-state")).toBe("previewed")
+        expect(result.textContent).toContain("configurationPackage.projects.willEnable")
+        expect(result.textContent).toContain('"create":4')
+        fireEvent.click(applyButton())
+        expect(screen.getByTestId("package-confirm-projects").textContent).toContain(
+            "configurationPackage.projects.state.previewed"
+        )
+        mockApply.mockResolvedValueOnce(accepted("task-a"))
+        await act(async () => {
+            fireEvent.click(screen.getByTestId("package-apply-confirm"))
+        })
+        const failed = record("applied") as any
+        failed.application.projects = {
+            choice: "import",
+            status: {state: "failed", error: "Projects storage failed; nothing was imported"},
+            history: {applied: false},
+        }
+        mockTask = task("task-a", "FAILED", failed)
+        view.rerender(<SettingsConfigurationPackage />)
+        expect(screen.getByTestId("package-projects-result").getAttribute("data-state")).toBe(
+            "failed"
+        )
+        expect(screen.getByTestId("package-projects-retry")).toBeTruthy()
+    })
+
+    it("refuses Apply when the chosen Projects import is blocked", async () => {
+        const preview = record("previewed") as any
+        preview.application.projects = {
+            choice: "import",
+            status: {state: "blocked", errors: ["line 3: unknown election"]},
+        }
+        mockApply.mockResolvedValueOnce(accepted("task-p"))
+        const view = render(<SettingsConfigurationPackage />)
+        await upload()
+        mockTask = task("task-p", "SUCCESS", preview)
+        view.rerender(<SettingsConfigurationPackage />)
+        expect(applyButton().disabled).toBe(true)
+        expect(screen.getByTestId("package-projects-result").textContent).toContain(
+            "line 3: unknown election"
+        )
+    })
+
+    const projectsBadgeOf = () =>
+        screen
+            .getByTestId("package-section-row-projects")
+            .querySelector("[data-badge]")
+            ?.getAttribute("data-badge")
+
+    /** A finished Preview whose record carries this Projects part. */
+    const previewWithProjects = async (projects: unknown) => {
+        const preview = record("previewed") as any
+        preview.application.projects = projects
+        mockApply.mockResolvedValueOnce(accepted("task-p"))
+        const view = render(<SettingsConfigurationPackage />)
+        await upload()
+        mockTask = task("task-p", "SUCCESS", preview)
+        view.rerender(<SettingsConfigurationPackage />)
+        return view
+    }
+
+    it("shows Projects as the ninth Sections row and rail item, with its counts and zone", async () => {
+        await previewWithProjects({
+            choice: "import",
+            status: {
+                state: "previewed",
+                preview: {
+                    projectId: "p-1",
+                    projectExists: false,
+                    name: "Overseas voting",
+                    timezone: "Asia/Manila",
+                    timezoneSource: "signed-event-primary",
+                    source: {},
+                    counts: {create: 35, update: 0, unchanged: 0, delete: 0, kept: 0},
+                    pluginEnabled: true,
+                    identical: false,
+                },
+            },
+            history: {applied: false},
+        })
+        const rows = screen.getByTestId("package-section-rows")
+        const names = Array.from(rows.querySelectorAll("[data-testid^=package-section-row-]"))
+            .map((row) => row.getAttribute("data-testid"))
+            .filter((id) => !id?.endsWith("-summary"))
+        expect(names).toEqual([
+            ...PACKAGE_SECTIONS.map((section) => `package-section-row-${section}`),
+            "package-section-row-projects",
+        ])
+        expect(projectsBadgeOf()).toBe("willChange")
+        expect(screen.getByTestId("package-section-row-projects-summary").textContent).toContain(
+            '"create":35'
+        )
+        expect(screen.getByTestId("package-rail-projects")).toBeTruthy()
+        fireEvent.click(screen.getByTestId("package-section-row-projects"))
+        const panel = screen.getByTestId("package-section-panel-projects")
+        expect(panel.textContent).toContain('"n":9,"total":9')
+        expect(
+            within(panel).getByTestId("package-projects-timezone-resolved").textContent
+        ).toContain("configurationPackage.projects.timezoneSource.signed-event-primary")
+        expect(panel.textContent).toContain('"zone":"Asia/Manila"')
+        // Never a wire section.
+        expect(mockApply.mock.calls[0][0].variables.importSections).not.toContain("projects")
+    })
+
+    it("shows a deselected Projects import as skipped, and an absent schedule as not in the package", async () => {
+        const view = await previewWithProjects({
+            choice: "skip",
+            status: {state: "not-selected"},
+        })
+        expect(projectsBadgeOf()).toBe("skipped")
+        view.unmount()
+        mockTask = null
+        sessionStorage.clear()
+        await previewWithProjects({
+            choice: "import",
+            status: {state: "no-schedule", reason: "The package carries no election event"},
+        })
+        // Optional and absent: reported, never a blocker.
+        expect(projectsBadgeOf()).toBe("notInPackage")
+        expect(applyButton().disabled).toBe(false)
+    })
+
+    it("reports a Projects failure apart from the sections it followed, in safe text", async () => {
+        const view = await previewed()
+        mockApply.mockResolvedValueOnce(accepted("task-a"))
+        await apply()
+        const failed = record("applied") as any
+        failed.application.outcome = "failed"
+        failed.application.projects = {
+            choice: "import",
+            status: {
+                state: "failed",
+                error: `The Projects import failed and was rolled back token=${"A".repeat(40)}`,
+            },
+            history: {applied: false},
+        }
+        mockTask = task("task-a", "FAILED", failed)
+        view.rerender(<SettingsConfigurationPackage />)
+        // The sections before it stay applied; Projects alone failed.
+        const badge = (section: string) =>
+            screen
+                .getByTestId(`package-section-row-${section}`)
+                .querySelector("[data-badge]")
+                ?.getAttribute("data-badge")
+        expect(badge("tenant-configuration")).toBe("applied")
+        expect(badge("election-event")).toBe("applied")
+        expect(projectsBadgeOf()).toBe("failed")
+        const summary = screen.getByTestId("package-section-row-projects-summary").textContent
+        expect(summary).toContain("The Projects import failed")
+        expect(summary).toContain("[redacted]")
+        expect(summary).not.toContain("A".repeat(40))
+        expect(screen.getByTestId("package-projects-result").textContent).not.toContain(
+            "A".repeat(40)
+        )
+        expect(screen.getByTestId("package-projects-retry")).toBeTruthy()
+    })
+
+    const projectsOnlyPreview = () => {
+        const preview = record("previewed") as any
+        for (const section of preview.application.sections) {
+            section.status = {
+                state: "unchanged",
+                preview: {needsApply: false, changes: [], blockers: []},
+            }
+        }
+        preview.application.projects = {
+            choice: "import",
+            status: {
+                state: "previewed",
+                preview: {
+                    projectId: "p-1",
+                    projectExists: false,
+                    name: "Overseas voting",
+                    source: {},
+                    counts: {create: 3, update: 0, unchanged: 0, delete: 0, kept: 0},
+                    pluginEnabled: true,
+                    identical: false,
+                },
+            },
+            history: {applied: false},
+        }
+        return preview
+    }
+
+    it("counts, lists and tabulates a preview that changes only Projects", async () => {
+        mockApply.mockResolvedValueOnce(accepted("task-p"))
+        const view = render(<SettingsConfigurationPackage />)
+        await upload()
+        mockTask = task("task-p", "SUCCESS", projectsOnlyPreview())
+        view.rerender(<SettingsConfigurationPackage />)
+        // The summary count includes Projects.
+        expect(screen.getByText('configurationPackage.toChange {"count":1}')).toBeTruthy()
+        // The result table's ninth, display-only row.
+        const row = screen.getByTestId("section-projects")
+        expect(row.textContent).toContain("configurationPackage.projects.title")
+        expect(screen.getByTestId("section-state-projects").textContent).toContain(
+            "configurationPackage.projects.state.previewed"
+        )
+        expect(within(row).getByTestId("section-details-projects").textContent).toContain(
+            '"create":3'
+        )
+        fireEvent.click(applyButton())
+        // Not "nothing to change": Projects is listed, after the sections.
+        expect(screen.queryByText("configurationPackage.nothingToChange")).toBeNull()
+        expect(screen.getByTestId("package-proposed-projects")).toBeTruthy()
+        const order = screen.getByTestId("package-confirm-order")
+        expect(Array.from(order.querySelectorAll("li")).map((li) => li.textContent)).toEqual([
+            "configurationPackage.projects.title",
+        ])
+        // Never a wire section.
+        expect(mockApply.mock.calls[0][0].variables.importSections).not.toContain("projects")
+    })
+
+    it("shows an unconfirmed Projects import as not known in the run, the table and the retry", async () => {
+        const view = await previewed()
+        mockApply.mockResolvedValueOnce(accepted("task-a"))
+        await apply()
+        // The record says applied; its task row does not confirm it.
+        mockTask = task("task-a", "FAILED", withProjects("applied"))
+        view.rerender(<SettingsConfigurationPackage />)
+        expect(screen.getByTestId("package-projects-result").getAttribute("data-state")).toBe(
+            "unknown"
+        )
+        expect(screen.getByTestId("section-state-projects").textContent).toContain(
+            "configurationPackage.projects.state.unknown"
+        )
+        expect(screen.getByTestId("package-projects-retry")).toBeTruthy()
+        expect(projectsBadgeOf()).toBe("notConfirmed")
+    })
+
+    it("does not call a timezone needed once a later preview resolved it", async () => {
+        const view = await previewWithProjects({
+            choice: "import",
+            status: {state: "needs-timezone", errors: ["no zone"]},
+        })
+        expect(screen.getByTestId("package-projects-timezone-help").textContent).toBe(
+            "configurationPackage.projects.timezoneNeeded"
+        )
+        fireEvent.change(screen.getByTestId("package-projects-timezone-select"), {
+            target: {value: "Asia/Manila"},
+        })
+        mockApply.mockResolvedValueOnce(accepted("task-p2"))
+        await act(async () => {
+            fireEvent.click(screen.getByTestId("package-preview-again"))
+        })
+        expect(mockApply.mock.calls[1][0].variables.projectsTimezone).toBe("Asia/Manila")
+        const resolved = projectsOnlyPreview()
+        resolved.application.projects.status.preview.timezone = "Asia/Manila"
+        resolved.application.projects.status.preview.timezoneSource = "operator"
+        resolved.application.projects.timezone = "Asia/Manila"
+        mockTask = task("task-p2", "SUCCESS", resolved)
+        view.rerender(<SettingsConfigurationPackage />)
+        // The explicit choice stays visible and changeable, but nothing is "needed".
+        expect(screen.getByTestId("package-projects-timezone-help").textContent).toBe(
+            "configurationPackage.projects.timezoneChosen"
+        )
+        expect(screen.queryByText("configurationPackage.projects.timezoneNeeded")).toBeNull()
+    })
+})
+
+describe("the options' information buttons", () => {
+    const picker = () => within(screen.getByTestId("package-import-picker"))
+
+    it("explain a row on keyboard focus and on click, without toggling its checkbox", async () => {
+        render(<SettingsConfigurationPackage />)
+        showAdvanced()
+        // No always-visible per-checkbox helper paragraphs.
+        expect(screen.queryByText("configurationPackage.importChoice.trusteesHelp")).toBeNull()
+        expect(screen.queryByText("configurationPackage.importChoice.censusHelp")).toBeNull()
+        expect(screen.queryByText("configurationPackage.projects.help")).toBeNull()
+        const trustees = picker().getByRole("checkbox", {
+            name: "import trustees",
+        }) as HTMLInputElement
+        const help = picker().getByTestId("package-option-help-trustees")
+        // A real button, after the label, outside it.
+        expect(help.tagName).toBe("BUTTON")
+        expect(help.closest("label")).toBeNull()
+        expect(help.getAttribute("aria-label")).toContain("configurationPackage.options.about")
+        // Keyboard focus shows the help.
+        fireEvent.keyDown(document.body, {key: "Tab"})
+        act(() => help.focus())
+        expect((await screen.findByRole("tooltip")).textContent).toContain(
+            "configurationPackage.importChoice.trusteesHelp"
+        )
+        expect(trustees.checked).toBe(false)
+        // A click (or tap) toggles it and never the checkbox.
+        fireEvent.click(help)
+        fireEvent.click(help)
+        expect(trustees.checked).toBe(false)
+        expect(trustees.disabled).toBe(false)
+    })
+
+    it("offers one information button per row, Projects and the census included", () => {
+        render(<SettingsConfigurationPackage />)
+        showAdvanced()
+        for (const row of [...PACKAGE_SECTIONS, "census", "projects", "required"]) {
+            expect(picker().getByTestId(`package-option-help-${row}`)).toBeTruthy()
+        }
+    })
 })
 
 it("names a nested member's container", async () => {
@@ -1011,7 +1690,7 @@ const finishManagedPreview = (overrides: Record<string, unknown> = {}) => {
             generation: 1,
             requiredApprovals: 2,
         },
-        managedRequirements: COMPLETE_DELIVERY,
+        managedRequirements: DEFAULT_REQUIREMENTS,
         ...overrides,
     })
     mockTask = task("task-p", "SUCCESS", annotated)
@@ -1037,8 +1716,10 @@ it("uses the exact successful server-bound Preview only after managed Apply conf
         variables: {
             tenantId: "t1",
             documentId: "doc-1",
-            requirements: COMPLETE_DELIVERY,
+            requirements: DEFAULT_REQUIREMENTS,
             previewTaskId: "task-p",
+            projects: "import",
+            importSections: DEFAULT_IMPORT_NAMES,
         },
     })
     expect(mockApply).toHaveBeenCalledTimes(1)
@@ -1059,7 +1740,7 @@ const finishPortablePreview = (sha: string | null = "a5".repeat(32), changes?: u
         },
     }
     Object.assign(annotated.application, {
-        managedRequirements: COMPLETE_DELIVERY,
+        managedRequirements: DEFAULT_REQUIREMENTS,
         ...(sha === null ? {} : {messagingPlanSha256: sha}),
     })
     if (changes) {
@@ -1090,8 +1771,10 @@ it.each(["not_enabled", "site_pinned"] as const)(
             variables: {
                 tenantId: "t1",
                 documentId: "doc-1",
-                requirements: COMPLETE_DELIVERY,
+                requirements: DEFAULT_REQUIREMENTS,
                 previewTaskId: "task-p",
+                projects: "import",
+                importSections: DEFAULT_IMPORT_NAMES,
             },
         })
         expect(mockManagedApply).toHaveBeenCalledTimes(1)
@@ -1258,7 +1941,9 @@ it("keeps managed trust roster-only and unlocks ZIP/document selection only afte
             tenantId: "t1",
             documentId: "existing-zip",
             mode: "preview",
-            requirements: COMPLETE_DELIVERY,
+            requirements: DEFAULT_REQUIREMENTS,
+            projects: "import",
+            importSections: DEFAULT_IMPORT_NAMES,
         },
     })
     expect(mockManagedApply).not.toHaveBeenCalled()
@@ -1278,6 +1963,12 @@ it("never flashes a legacy trust or document choice while receiver status is unk
 })
 
 const mockElectionRefresh = jest.fn()
+/**
+ * The import listener refreshes the operator's token before it refetches
+ * (meta#15594), so the refresh lands after pending promises settle. Let them
+ * settle before asserting either way.
+ */
+const settleImportRefresh = () => act(() => new Promise<void>((done) => setTimeout(done, 0)))
 function ScreenWithElectionRefresh() {
     useConfigurationPackageElectionRefresh(mockElectionRefresh)
     return <SettingsConfigurationPackage />
@@ -1301,16 +1992,20 @@ it("refreshes elections only once for the successful matching Apply, not upload,
     ]) {
         mockTask = row
         ui.rerender(<ScreenWithElectionRefresh />)
+        await settleImportRefresh()
         expect(mockElectionRefresh).not.toHaveBeenCalled()
     }
     mockTask = task("task-a", "SUCCESS", record("applied"))
     ui.rerender(<ScreenWithElectionRefresh />)
+    await settleImportRefresh()
     expect(mockElectionRefresh).toHaveBeenCalledTimes(1)
     mockTask = task("task-a", "SUCCESS", record("applied"))
     ui.rerender(<ScreenWithElectionRefresh />)
+    await settleImportRefresh()
     expect(mockElectionRefresh).toHaveBeenCalledTimes(1)
     ui.unmount()
     render(<ScreenWithElectionRefresh />)
+    await settleImportRefresh()
     expect(mockElectionRefresh).toHaveBeenCalledTimes(1)
 })
 
@@ -1329,6 +2024,7 @@ it("does not refresh another tenant or actor, or replay another operator's recal
         tenantId: "t1",
         actor: "operator-a",
     })
+    await settleImportRefresh()
     expect(mockElectionRefresh).not.toHaveBeenCalled()
     mockTenant = "t1"
     mockActor = "operator-b"
@@ -1337,9 +2033,11 @@ it("does not refresh another tenant or actor, or replay another operator's recal
         tenantId: "t1",
         actor: "operator-a",
     })
+    await settleImportRefresh()
     expect(mockElectionRefresh).not.toHaveBeenCalled()
     mockActor = "operator-a"
     ui.rerender(<ScreenWithElectionRefresh />)
+    await settleImportRefresh()
     expect(mockElectionRefresh).toHaveBeenCalledTimes(1)
 })
 
@@ -1442,7 +2140,7 @@ describe("configuration package hub layout", () => {
         expect(screen.queryByTestId("package-rail")).toBeNull()
     })
 
-    it("rails Overview, the eight sections in apply order, Signing trust and History", () => {
+    it("rails Overview, the eight sections in apply order, Projects, Signing trust and History", () => {
         render(<SettingsConfigurationPackage />)
         const rail = screen.getByTestId("package-rail")
         const ids = Array.from(rail.querySelectorAll("[data-testid^='package-rail-']")).map(
@@ -1458,6 +2156,7 @@ describe("configuration package hub layout", () => {
             "package-rail-message-templates",
             "package-rail-messaging-accounts",
             "package-rail-election-event",
+            "package-rail-projects",
             "package-rail-trust",
             "package-rail-history",
         ])
@@ -1537,10 +2236,12 @@ describe("configuration package hub layout", () => {
                 "package-requirements-picker"
             )
         ).toBe(picker)
+        // The requirement boxes of the one options list (the import boxes and
+        // the Projects choice share its rows).
         expect(
-            Array.from(picker.querySelectorAll("input[type=checkbox]")).map((box) =>
-                box.getAttribute("aria-label")
-            )
+            Array.from(picker.querySelectorAll("input[type=checkbox]"))
+                .map((box) => box.getAttribute("aria-label"))
+                .filter((label) => !label?.startsWith("import ") && label !== "projects")
         ).toEqual([
             "tenant-configuration",
             "tenant-settings",
@@ -1605,7 +2306,7 @@ describe("configuration package hub layout", () => {
             expect.objectContaining({
                 documentId: "doc-1",
                 mode: "preview",
-                requirements: {...COMPLETE_DELIVERY, census: "optional"},
+                requirements: {...DEFAULT_REQUIREMENTS, census: "optional"},
             }),
         ])
         expect(mockManagedApply).not.toHaveBeenCalled()
@@ -1732,7 +2433,7 @@ describe("configuration package hub layout", () => {
         fireEvent.click(screen.getByTestId("package-change-requirements"))
         // The drawer is modal: its own controls are reachable, the page behind it is not.
         const drawer = screen.getByTestId("package-upload-drawer")
-        fireEvent.click(within(drawer).getByRole("checkbox", {name: "trustees"}))
+        fireEvent.click(within(drawer).getByRole("checkbox", {name: "census"}))
         expect(
             within(drawer).getByRole("button", {
                 name: "configurationPackage.hub.actions.previewAgainSame",
@@ -1772,10 +2473,7 @@ describe("configuration package hub layout", () => {
             expect.objectContaining({
                 documentId: "doc-1",
                 mode: "preview",
-                requirements: {
-                    sections: COMPLETE_DELIVERY.sections.filter((s) => s !== "trustees"),
-                    census: "required",
-                },
+                requirements: {...DEFAULT_REQUIREMENTS, census: "optional"},
             }),
         ])
         expect(applyButton().disabled).toBe(true)
@@ -1804,7 +2502,7 @@ describe("configuration package hub layout", () => {
                 name: "configurationPackage.hub.actions.previewAgainSame",
             })
         ).toBeNull()
-        fireEvent.click(within(drawer).getByRole("checkbox", {name: "trustees"}))
+        fireEvent.click(within(drawer).getByRole("checkbox", {name: "census"}))
         mockApply.mockResolvedValueOnce(accepted("task-p2"))
         await act(async () => {
             fireEvent.click(
@@ -1819,10 +2517,7 @@ describe("configuration package hub layout", () => {
             expect.objectContaining({
                 documentId: "doc-1",
                 mode: "preview",
-                requirements: {
-                    sections: COMPLETE_DELIVERY.sections.filter((s) => s !== "trustees"),
-                    census: "required",
-                },
+                requirements: {...DEFAULT_REQUIREMENTS, census: "optional"},
             }),
         ])
         expect(applyButton().disabled).toBe(true)
@@ -1997,9 +2692,8 @@ describe("configuration package hub layout", () => {
         it("previews only what is left of the same import, then applies it after confirmation", async () => {
             mockApply.mockResolvedValueOnce(accepted("task-p"))
             const view = render(<SettingsConfigurationPackage />)
-            // Everything except Trustees: Trustees optional, Messaging accounts required.
+            // The default leaves Trustees optional; Messaging accounts made required.
             showAdvanced()
-            fireEvent.click(screen.getByRole("checkbox", {name: "trustees"}))
             fireEvent.click(screen.getByRole("checkbox", {name: "messaging-accounts"}))
             await upload()
             const first = record("previewed")
@@ -2033,11 +2727,15 @@ describe("configuration package hub layout", () => {
                 fireEvent.click(remaining)
             })
             expect(mockApply).toHaveBeenCalledTimes(3)
+            // The stopped run recorded no selection (it imported everything carried),
+            // so its continuation selects everything explicitly, Trustees included.
             expect(mockApply.mock.calls[2][0].variables).toEqual({
                 tenantId: "t1",
                 documentId: "doc-1",
                 mode: "preview",
                 requirements: ORIGINAL_REQUIREMENTS,
+                projects: "import",
+                importSections: ALL_IMPORT_NAMES,
             })
             // The signed subset is preserved in the actual Preview request above.
             // Nothing to apply until that new Preview succeeds.
@@ -2057,6 +2755,8 @@ describe("configuration package hub layout", () => {
                 documentId: "doc-1",
                 mode: "preview",
                 requirements: ORIGINAL_REQUIREMENTS,
+                projects: "import",
+                importSections: ALL_IMPORT_NAMES,
             })
             mockTask = task("task-r2", "SUCCESS", remainingPreview())
             view.rerender(<SettingsConfigurationPackage />)
@@ -2074,11 +2774,18 @@ describe("configuration package hub layout", () => {
             await act(async () => {
                 fireEvent.click(screen.getByTestId("package-apply-confirm"))
             })
+            // Importing Projects always names the operator's exact Preview,
+            // even without a managed roster or portable messaging.
             expect(mockApply.mock.calls[4][0].variables).toEqual({
                 tenantId: "t1",
                 documentId: "doc-1",
                 mode: "apply",
                 requirements: ORIGINAL_REQUIREMENTS,
+                projects: "import",
+                importSections: ALL_IMPORT_NAMES,
+                // Projects and the explicit selection both bind this
+                // operator's own Preview.
+                previewTaskId: "task-r2",
             })
             expect(mockManagedApply).not.toHaveBeenCalled()
         })
@@ -2088,12 +2795,12 @@ describe("configuration package hub layout", () => {
             render(<SettingsConfigurationPackage />)
             showAdvanced()
             const trustees = screen.getByRole("checkbox", {name: "trustees"}) as HTMLInputElement
-            expect(trustees.checked).toBe(true)
+            expect(trustees.checked).toBe(false)
             fireEvent.click(screen.getByTestId("package-preview-remaining"))
             expect(screen.getByTestId("package-recovery-identity")).toBeTruthy()
             fireEvent.click(screen.getByTestId("drawer-cancel"))
             expect(screen.queryByTestId("package-recovery-identity")).toBeNull()
-            expect(trustees.checked).toBe(true)
+            expect(trustees.checked).toBe(false)
             expect(trustees.disabled).toBe(false)
             expect(mockApply).not.toHaveBeenCalled()
         })
@@ -2139,6 +2846,8 @@ describe("configuration package hub layout", () => {
                     documentId: "doc-1",
                     mode: "preview",
                     requirements: ORIGINAL_REQUIREMENTS,
+                    projects: "import",
+                    importSections: ALL_IMPORT_NAMES,
                     encryptedPayloadSha256: ORIGINAL_SHA,
                 },
             ])

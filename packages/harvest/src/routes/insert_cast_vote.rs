@@ -345,6 +345,11 @@ pub(crate) fn cast_vote_error_response(
             &msg,
             ErrorCode::BallotIdMismatch,
         ),
+        CastVoteError::DemoPublication => ErrorResponse::new(
+            Status::Conflict,
+            ErrorCode::DemoPublication.to_string().as_str(),
+            ErrorCode::DemoPublication,
+        ),
         CastVoteError::GetBallotStyleFailed(_) => ErrorResponse::new(
             Status::InternalServerError,
             ErrorCode::InternalServerError.to_string().as_str(),

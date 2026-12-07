@@ -55,6 +55,10 @@ import {getAttributeLabel} from "@/services/UserService"
 import {ApplicationsError, IApplicationsStatus, RejectReason} from "@/types/applications"
 import {IPermissions} from "@/types/keycloak"
 import {voterLinkTarget} from "../User/voterLink"
+import {useLogsPermissions} from "../ElectionEvent/useLogsPermissions"
+import {ILogRow} from "@/components/logs/LogEntryDialog"
+import {LOGS_TAB_ID} from "@/components/logs/messagingLogFilters"
+import {ApprovalRecordedComparison} from "./ApprovalRecordedComparison"
 import {ApprovalStatusChip} from "./ApprovalChips"
 import {ApprovalVoterStep, NO_VOTER} from "./ApprovalVoterStep"
 import {convertToCamelCase} from "./UtilsApprovals"
@@ -66,23 +70,29 @@ import {
     rejectionReasonKey,
 } from "./approvalMatrix"
 import {
+    ERegistryChange,
+    ICandidate,
     IRegistryVoter,
     VoterFilter,
     applicantData,
     applicantName,
     candidateFilters,
+    closestCandidates,
     decidedBy,
     decisionDetails,
     differenceText,
     differingFields,
     displayValue,
+    enrolledAttributes,
     enrolledVoterId,
     initials,
     joinList,
-    jointNames,
     listAnnotation,
     rankCandidates,
+    recordedOutcome,
     searchFilters,
+    sentToPersonByPolicy,
+    voterEdit,
     voterName,
     voterNameAndUsername,
     waitingTime,
@@ -104,6 +114,20 @@ import {
 const LOOKUP_SIZE = 10
 /** How many registry voters the step offers. */
 const CANDIDATES_SHOWN = 5
+/** The audit log entries searched for the edit of a registry voter. */
+const EDIT_LOG_SIZE = 100
+const KEYCLOAK_ADMIN_EVENT = "KeycloakAdminEvent"
+const MIDDLE_NAME = "middleName"
+
+/** The Logs tab showing the identity provider's administration events, where voter edits are. */
+const voterEditsLogTarget = (electionEventId: string) => ({
+    pathname: `/sequent_backend_election_event/${electionEventId}`,
+    search: `?${new URLSearchParams({
+        tabId: LOGS_TAB_ID,
+        filter: JSON.stringify({statement_kind: KEYCLOAK_ADMIN_EVENT}),
+        displayedFilters: JSON.stringify({statement_kind: true}),
+    }).toString()}`,
+})
 
 const STEPS = ["identity", "voter", "decide"] as const
 type Step = (typeof STEPS)[number]
@@ -227,11 +251,18 @@ const AdmittedVoterLink: React.FC<{electionEventId: string; voterId: string}> = 
 }) => {
     const {t} = useTranslation()
     const [tenantId] = useTenantStore()
-    const {data} = useGetList<IRegistryVoter & {id: string}>("user", {
-        filter: {tenant_id: tenantId, election_event_id: electionEventId, user_ids: [voterId]},
-        pagination: {page: 1, perPage: 1},
-        sort: {field: "id", order: "ASC"},
-    })
+    const authContext = useContext(AuthContext)
+    // No election alias: refused for Post-limited users (meta#15728).
+    const isPostLimited = authContext.permissionLabels.length > 0
+    const {data} = useGetList<IRegistryVoter & {id: string}>(
+        "user",
+        {
+            filter: {tenant_id: tenantId, election_event_id: electionEventId, user_ids: [voterId]},
+            pagination: {page: 1, perPage: 1},
+            sort: {field: "id", order: "ASC"},
+        },
+        {enabled: !isPostLimited}
+    )
     const voter = data?.find((candidate) => candidate.id === voterId)
     if (!voter?.username) {
         return null
@@ -266,7 +297,6 @@ export interface ViewApprovalProps {
 
 export const ViewApproval: React.FC<ViewApprovalProps> = ({
     electionEventId,
-    electionId,
     currApprovalId,
     goBack,
     onViewRule,
@@ -336,45 +366,105 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
     const status = String(task?.status ?? "").toUpperCase()
     const isAccepted = status === IApplicationsStatus.ACCEPTED
 
-    const filters: VoterFilter[] = useMemo(
-        () =>
-            !task
-                ? []
-                : lookedUp
-                  ? searchFilters(lookedUp)
-                  : candidateFilters(task, comparedFields),
-        [task, lookedUp, comparedFields]
-    )
-    const lookup = useLookup({
-        queryKey: ["approval-candidates", electionEventId, electionId, currApprovalId, filters],
-        enabled: !!task && !isAccepted && filters.length > 0,
-        queryFn: async (): Promise<IRegistryVoter[]> => {
-            const pages = await Promise.all(
-                filters.map((filter) =>
-                    dataProvider.getList<IRegistryVoter & {id: string}>("user", {
-                        filter: {
-                            tenant_id: tenantId,
-                            election_event_id: electionEventId,
-                            election_id: electionId,
-                            ...filter,
-                        },
-                        pagination: {page: 1, perPage: LOOKUP_SIZE},
-                        sort: {field: "id", order: "ASC"},
-                    })
-                )
+    // The registry is searched as the enrollment flow searches it: the whole election event's
+    // enabled voters, not one election's.
+    const findVoters = async (filters: VoterFilter[]): Promise<IRegistryVoter[]> => {
+        // The event-wide lookup has no election alias: refused for Post-limited users.
+        if (authContext.permissionLabels.length > 0) {
+            return []
+        }
+        const pages = await Promise.all(
+            filters.map((filter) =>
+                dataProvider.getList<IRegistryVoter & {id: string}>("user", {
+                    filter: {
+                        tenant_id: tenantId,
+                        election_event_id: electionEventId,
+                        enabled: true,
+                        ...filter,
+                    },
+                    pagination: {page: 1, perPage: LOOKUP_SIZE},
+                    sort: {field: "id", order: "ASC"},
+                })
             )
-            return pages.flatMap((page) => page.data)
-        },
+        )
+        return pages.flatMap((page) => page.data)
+    }
+    const closestFilters: VoterFilter[] = useMemo(
+        () => (task ? candidateFilters(task, comparedFields) : []),
+        [task, comparedFields]
+    )
+    const searchedFilters: VoterFilter[] = useMemo(
+        () => (lookedUp ? searchFilters(lookedUp) : []),
+        [lookedUp]
+    )
+    const closestLookup = useLookup({
+        queryKey: ["approval-candidates", electionEventId, currApprovalId, closestFilters],
+        enabled: !!task && !isAccepted && closestFilters.length > 0,
+        queryFn: () => findVoters(closestFilters),
     })
-    const candidates = useMemo(
+    const searchLookup = useLookup({
+        queryKey: ["approval-search", electionEventId, currApprovalId, searchedFilters],
+        enabled: !!task && !isAccepted && searchedFilters.length > 0,
+        queryFn: () => findVoters(searchedFilters),
+    })
+    const lookup = lookedUp ? searchLookup : closestLookup
+    const rank = (voters: IRegistryVoter[] | undefined): ICandidate[] =>
+        task
+            ? rankCandidates(task, voters ?? [], comparedFields, unsetAttributes).slice(
+                  0,
+                  CANDIDATES_SHOWN
+              )
+            : []
+    // What the registry says now, against what the rules saw when they decided: every
+    // voter the lookup returned is compared before the list is cut to the few shown.
+    const closestCompared = useMemo(
         () =>
             task
-                ? rankCandidates(task, lookup.data ?? [], comparedFields, unsetAttributes).slice(
-                      0,
+                ? closestCandidates(
+                      task,
+                      decision,
+                      closestLookup.data ?? [],
+                      comparedFields,
+                      unsetAttributes,
                       CANDIDATES_SHOWN
                   )
-                : [],
-        [task, lookup.data, comparedFields, unsetAttributes]
+                : null,
+        [task, decision, closestLookup.data, comparedFields, unsetAttributes]
+    )
+    const closest = closestCompared?.shown ?? []
+    const candidates = useMemo(
+        () => (lookedUp ? rank(searchLookup.data) : closest),
+        [lookedUp, searchLookup.data, closest]
+    )
+    const change = closestLookup.isSuccess ? (closestCompared?.change ?? null) : null
+    const changedVoterId = change?.voter?.id ?? ""
+    const {canReadLogs} = useLogsPermissions()
+    const {data: editLog} = useGetList<ILogRow>(
+        "electoral_log",
+        {
+            filter: {election_event_id: electionEventId, statement_kind: KEYCLOAK_ADMIN_EVENT},
+            pagination: {page: 1, perPage: EDIT_LOG_SIZE},
+            sort: {field: "id", order: "DESC"},
+        },
+        {enabled: canReadLogs && !!changedVoterId}
+    )
+    // The rules decided when the enrollment was sent; only a later, exact edit names who.
+    const edit = changedVoterId ? voterEdit(editLog ?? [], changedVoterId, task?.created_at) : null
+    // The approved enrollments of the voters found: one makes a voter enrolled.
+    const candidateIds = candidates.map((candidate) => candidate.voter.id ?? "").filter((id) => id)
+    const {data: acceptedApplications} = useGetList<Sequent_Backend_Applications>(
+        "sequent_backend_applications",
+        {
+            filter: {
+                tenant_id: tenantId,
+                election_event_id: electionEventId,
+                applicant_id: candidateIds,
+                status: IApplicationsStatus.ACCEPTED,
+            },
+            pagination: {page: 1, perPage: CANDIDATES_SHOWN * 2},
+            sort: {field: "updated_at", order: "DESC"},
+        },
+        {enabled: !isAccepted && candidateIds.length > 0}
     )
 
     if (isLoading) {
@@ -404,7 +494,6 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
     const canDecide = !isAccepted
     const identity = decision?.identity ?? null
     const typedByHand = identity === EIdentityMethod.MANUAL_ENTRY
-    const namesTogether = jointNames(data)
     const chosenCandidate = candidates.find((candidate) => candidate.voter.id === chosen)
     const best = candidates.find((candidate) => !candidate.alreadyEnrolled)
     const officer = decidedBy(task)
@@ -435,6 +524,56 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
         verdict ?? (canApprove ? "approve" : isPending && chosen === NO_VOTER ? "reject" : null)
     const messageMissing = reason === RejectReason.OTHER && !message.trim()
 
+    const outcome = recordedOutcome(task)
+    const policyOverride = sentToPersonByPolicy(task)
+    const ruleText = decision
+        ? [
+              decision.rule === null
+                  ? t("approvalsScreen.review.ruleLast", {version: decision.matrixVersion})
+                  : t("approvalsScreen.review.rule", {
+                        rule: decision.rule,
+                        version: decision.matrixVersion,
+                    }),
+              outcome?.decision ? t(`approvalsScreen.matrix.decisions.${outcome.decision}`) : "",
+          ]
+              .filter((part) => part)
+              .join(" · ")
+        : ""
+    const acceptedOf = (voterId: string) =>
+        (acceptedApplications ?? []).find((application) => application.applicant_id === voterId)
+    /** Why a registry voter counts as enrolled: the attributes enrolling sets, or an approval. */
+    const enrolledBecause = (candidate: ICandidate): string => {
+        const attributes = enrolledAttributes(candidate.voter, unsetAttributes)
+        const accepted = acceptedOf(candidate.voter.id ?? "")
+        return [
+            attributes.length > 0
+                ? t("approvalsScreen.review.enrolledBy.attributes", {
+                      count: attributes.length,
+                      attributes: joinList(attributes.map(fieldLabel), t),
+                  })
+                : "",
+            accepted
+                ? t("approvalsScreen.review.enrolledBy.application", {
+                      date: formatDate(accepted.updated_at ?? accepted.created_at, false),
+                  })
+                : "",
+        ]
+            .filter((part) => part)
+            .join("; ")
+    }
+    const changedVoter = change?.voter ?? null
+    const changedNowEnrolled = closestCompared?.changedNowEnrolled ?? false
+    const changeText = change
+        ? t(`approvalsScreen.review.registryChanged.${change.change}`, {
+              voter: changedVoter ? voterNameAndUsername(changedVoter) : "",
+              context: changedVoter ? undefined : "unknown",
+          }) +
+          (change.change === ERegistryChange.NOW_MATCHES && changedNowEnrolled
+              ? ` ${t("approvalsScreen.review.registryChanged.nowEnrolled")}`
+              : "")
+        : ""
+    const editSeconds = edit?.statement_timestamp ?? edit?.created ?? null
+
     const why = (): string => {
         const rejectionReason = String(
             t(rejectionReasonKey((task.annotations ?? {}).rejection_reason))
@@ -459,6 +598,11 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
         if (!decision) {
             return t("approvalsScreen.review.why.unknown")
         }
+        // The rules rejected it; the event's policy sent it to a person instead.
+        // Only a recorded NO_VOTER rejection under a stored PENDING_APPROVAL policy.
+        if (policyOverride) {
+            return t("approvalsScreen.review.why.policyNoVoter")
+        }
         if (typedByHand) {
             return t("approvalsScreen.review.why.typedByHand")
         }
@@ -466,7 +610,9 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
             return t("approvalsScreen.review.why.severalVoters")
         }
         if (!decision.voterFound) {
-            return t("approvalsScreen.review.why.noVoter")
+            return outcome?.decision === IApplicationsStatus.PENDING
+                ? `${t("approvalsScreen.review.why.noVoter")} ${t("approvalsScreen.review.why.pending")}`
+                : t("approvalsScreen.review.why.noVoter")
         }
         const differing = differingFields(decision)
         if (differing.length === 0) {
@@ -627,18 +773,33 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
 
     const detailRows = (profileAttributes ?? []).flatMap((attribute) => {
         const key = convertToCamelCase(attribute.name ?? "")
-        const value = data[key]
-        return attribute.name && value
+        const value = data[key] ?? ""
+        // The middle name is always listed, also when the enrollment has none.
+        return attribute.name && (value || key === MIDDLE_NAME)
             ? [
                   <tr key={attribute.name}>
                       <th scope="row">
                           {t(getAttributeLabel(attribute.display_name ?? attribute.name))}
                       </th>
-                      <td>{t(value, {defaultValue: displayValue(value, i18n.language)})}</td>
+                      <td>
+                          {value
+                              ? t(value, {defaultValue: displayValue(value, i18n.language)})
+                              : displayValue(value, i18n.language)}
+                      </td>
                   </tr>,
               ]
             : []
     })
+
+    const recordedSection = decision ? (
+        <ApprovalRecordedComparison
+            decision={decision}
+            comparedFields={comparedFields}
+            fieldLabel={fieldLabel}
+            decidedAt={formatDate(task.created_at)}
+            outcome={ruleText}
+        />
+    ) : null
 
     const identityStep = (
         <>
@@ -893,20 +1054,22 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
                     )}
                     {decision && (
                         <TagRow sx={{marginTop: "12px"}}>
-                            <Overline sx={{margin: "0 4px 0 0"}}>
-                                {decision.rule === null
-                                    ? t("approvalsScreen.review.ruleLast", {
-                                          version: decision.matrixVersion,
-                                      })
-                                    : t("approvalsScreen.review.rule", {
-                                          rule: decision.rule,
-                                          version: decision.matrixVersion,
-                                      })}
-                            </Overline>
+                            <Overline sx={{margin: "0 4px 0 0"}}>{ruleText}</Overline>
                             {decision.rule !== null &&
                                 conditionLabels(decision.conditions, t, fieldLabel).map((label) => (
                                     <Tag key={label}>{label}</Tag>
                                 ))}
+                            {policyOverride && (
+                                <Tag
+                                    sx={{
+                                        background: "#FFF3CD",
+                                        borderColor: "#F0D58C",
+                                        color: "#7A5200",
+                                    }}
+                                >
+                                    {t("approvalsScreen.review.policyTag")}
+                                </Tag>
+                            )}
                             {onViewRule && (
                                 <Button
                                     variant="secondary"
@@ -953,26 +1116,106 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
                     {section(
                         "voter",
                         voterSummary,
-                        <ApprovalVoterStep
-                            candidates={candidates}
-                            comparedFields={comparedFields}
-                            fieldLabel={fieldLabel}
-                            chosen={chosen}
-                            onChoose={(value) => {
-                                setChosen(value)
-                                setVerdict(null)
-                            }}
-                            search={search}
-                            onSearch={setSearch}
-                            loading={lookup.isLoading}
-                            failed={lookup.isError}
-                            jointNames={namesTogether}
-                        />
+                        <>
+                            {recordedSection}
+                            {change && (
+                                <Notice
+                                    data-tone="warning"
+                                    role="status"
+                                    sx={{marginBottom: "16px"}}
+                                >
+                                    <WarningAmberIcon aria-hidden />
+                                    <div>
+                                        <NoticeTitle>
+                                            {t("approvalsScreen.review.registryChanged.title")}
+                                        </NoticeTitle>
+                                        {changeText}
+                                        {edit && editSeconds !== null && (
+                                            <>
+                                                {" "}
+                                                {t(
+                                                    "approvalsScreen.review.registryChanged.editedBy",
+                                                    {
+                                                        user: edit.username,
+                                                        date: formatDate(
+                                                            new Date(
+                                                                editSeconds * 1000
+                                                            ).toISOString()
+                                                        ),
+                                                    }
+                                                )}
+                                            </>
+                                        )}
+                                        <Box
+                                            sx={{
+                                                display: "flex",
+                                                flexWrap: "wrap",
+                                                gap: "16px",
+                                                marginTop: "8px",
+                                            }}
+                                        >
+                                            {canOpenVoters && changedVoter?.username && (
+                                                <Link
+                                                    component={RouterLink}
+                                                    to={voterLinkTarget(
+                                                        electionEventId,
+                                                        changedVoter.username
+                                                    )}
+                                                    color="inherit"
+                                                >
+                                                    {t("approvalsScreen.review.openVoter")}
+                                                </Link>
+                                            )}
+                                            {canReadLogs && (
+                                                <Link
+                                                    component={RouterLink}
+                                                    to={voterEditsLogTarget(electionEventId)}
+                                                    color="inherit"
+                                                >
+                                                    {t(
+                                                        "approvalsScreen.review.registryChanged.openLog"
+                                                    )}
+                                                </Link>
+                                            )}
+                                        </Box>
+                                        <Box sx={{marginTop: "8px"}}>
+                                            <Muted>
+                                                {t(
+                                                    "approvalsScreen.review.registryChanged.recheck"
+                                                )}
+                                            </Muted>
+                                        </Box>
+                                    </div>
+                                </Notice>
+                            )}
+                            <Box component="h4" sx={{margin: "0 0 8px", fontSize: "15px"}}>
+                                {t("approvalsScreen.review.registryNow")}
+                            </Box>
+                            <ApprovalVoterStep
+                                application={task}
+                                enrolledBecause={enrolledBecause}
+                                candidates={candidates}
+                                comparedFields={comparedFields}
+                                fieldLabel={fieldLabel}
+                                chosen={chosen}
+                                onChoose={(value) => {
+                                    setChosen(value)
+                                    setVerdict(null)
+                                }}
+                                search={search}
+                                onSearch={setSearch}
+                                loading={lookup.isLoading}
+                                failed={lookup.isError}
+                            />
+                        </>
                     )}
                     {section("decide", "", decideStep)}
                 </>
             ) : (
-                <Box sx={{marginTop: "24px"}}>{identityStep}</Box>
+                <Box sx={{marginTop: "24px"}}>
+                    {recordedSection}
+                    {identityStep}
+                </Box>
             )}
 
             <Footer>

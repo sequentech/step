@@ -84,6 +84,19 @@ type TallyVerificationTranscript {
     tally_messages: [String!]!
 }
 
+type Query {
+    get_tally_ballot_inclusion(
+        election_event_id: String!
+        tally_session_id: String!
+        ballot_id: String!
+    ): TallyBallotInclusion!
+}
+
+type TallyBallotInclusion {
+    status: String!
+    reason: String
+}
+
 type TrusteeReportOutput {
     accepted: Boolean!
 }
@@ -124,6 +137,7 @@ type Mutation {
         official_event_id: String!
         tested_event_id: String!
         comparison: ReadinessComparison
+        preflight: Boolean
     ): jsonb!
 }
 
@@ -143,6 +157,7 @@ type Query {
     electoral_log_console_record(
         tenant_id: String
         election_event_id: String!
+        election_id: String
         position: Int!
     ): jsonb!
 }
@@ -358,6 +373,8 @@ type Mutation {
         tenant_id: String!
         confirmation: String!
         erase_ballots_confirmation: String
+        delete_tenants_confirmation: [String!]
+        delete_tenant_ids: [String!]
     ): jsonb!
 }
 
@@ -522,6 +539,9 @@ type Mutation {
         election_id: String
         area_id: String
         username: String
+        area_ids: [String!]
+        account_kind: String
+        tally_authorization: Boolean
     ): ExportLogsOutput
 }
 
@@ -689,6 +709,18 @@ type Query {
 }
 
 type Query {
+    getElectionEventDashboardScope(
+        election_event_id: uuid!
+    ): ElectionEventDashboardScopeOutput
+}
+
+type Query {
+    getElectionEventVoterListScope(
+        election_event_id: uuid!
+    ): ElectionEventVoterListScopeOutput
+}
+
+type Query {
     getElectionStats(object: ElectionStatsInput!): ElectionStatsOutput
 }
 
@@ -836,6 +868,9 @@ type Mutation {
         document_id: String!
         mode: String!
         requirements: jsonb
+        projects: String
+        projects_timezone: String
+        import_sections: [String!]
     ): ApplyConfigurationPackageOutput
 }
 
@@ -1238,6 +1273,7 @@ input ElectoralLogFilter {
     outcome: String
     event_type: String
     log_type: String
+    reference: String
 }
 
 input ElectoralLogOrderBy {
@@ -1560,6 +1596,24 @@ type CastVotesPerDay {
 type VotersByChannel {
     channel: String!
     count: Int!
+}
+
+enum ElectionEventDashboardScope {
+    EVENT
+    ELECTION
+}
+
+type ElectionEventDashboardScopeOutput {
+    scope: ElectionEventDashboardScope!
+}
+
+enum ElectionEventVoterListScope {
+    EVENT
+    ELECTION
+}
+
+type ElectionEventVoterListScopeOutput {
+    scope: ElectionEventVoterListScope!
 }
 
 type ElectionEventStatsOutput {
@@ -2385,6 +2439,7 @@ type ExportElectionEventOutput {
 type GenerateTemplateOutput {
     document_id: String!
     task_execution: tasks_execution_type
+    signing_request: SigningRequestSummary
 }
 
 type ApplicationChangeStatusOutput {
@@ -3049,6 +3104,9 @@ type Query {
 
 type Query {
     signingEventInfo(election_event_id: uuid!): SigningEventInfoOutput!
+    signingWaitingRequests(
+        election_event_id: uuid!
+    ): SigningWaitingRequestsOutput!
     signingHeldReportRequests(
         election_event_id: uuid!
     ): SigningHeldReportRequestsOutput!
@@ -3099,6 +3157,10 @@ type SigningArchiveOutput {
 type SigningEventInfoOutput {
     time_zone: String
     titles: jsonb!
+}
+
+type SigningWaitingRequestsOutput {
+    requests: jsonb!
 }
 
 type SigningRuleCapacityOutput {

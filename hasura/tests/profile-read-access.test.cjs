@@ -20,6 +20,20 @@ const loadTable = (table) =>
 const selectGrant = (metadata, role) =>
     (metadata.select_permissions ?? []).find((grant) => grant.role === role)
 
+const TASK_POST_IN_LABELS = {
+    _or: [
+        {election_id: {_is_null: true}},
+        {
+            election: {
+                _or: [
+                    {permission_label: {_is_null: true}},
+                    {permission_label: {_in: "X-Hasura-Permission-Labels"}},
+                ],
+            },
+        },
+    ],
+}
+
 const SHELL_READS = [
     ["tenant", "admin-user"],
     ["election_event", "election-event-read"],
@@ -85,6 +99,8 @@ test("publish-read reads the ballot generation tasks of its tenant only", () => 
                     ],
                 },
             },
+            // A task of a Post only within the caller's labels (meta#15628).
+            TASK_POST_IN_LABELS,
         ],
     })
 })
@@ -98,6 +114,8 @@ test("publish-results-read follows only its tenant's results publications", () =
         _and: [
             {tenant_id: {_eq: "X-Hasura-Tenant-Id"}},
             {type: {_eq: "PUBLISH_RESULTS_WEBSITE"}},
+            // A task of a Post only within the caller's labels (meta#15628).
+            TASK_POST_IN_LABELS,
         ],
     })
 })

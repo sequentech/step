@@ -43,6 +43,7 @@ use sequent_core::ballot_receipt::sign_cast_statement;
 use sequent_core::fixtures::ballot_codec::{
     get_test_contest, get_test_decoded_vote_contest, get_writein_ballot_style,
 };
+use sequent_core::types::ceremonies::{KeysCeremonyExecutionStatus, TallyExecutionStatus};
 use serde_json::json;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -395,6 +396,23 @@ async fn unopened_event(pool: &Pool) -> Result<(String, String, String)> {
     Ok((tenant, event, election))
 }
 
+/// The tally dump of an area (`[tenant, event, area, election]`) in `tx`,
+/// as raw bytes.
+async fn dump_area(tx: &deadpool_postgres::Transaction<'_>, ids: [&str; 4]) -> Result<Vec<u8>> {
+    let [tenant, event, area, election] = ids;
+    let file = tempfile::NamedTempFile::new()?;
+    cast_votes::find_area_ballots(
+        tx,
+        tenant,
+        event,
+        area,
+        election,
+        &file.path().to_path_buf(),
+    )
+    .await?;
+    Ok(std::fs::read(file.path())?)
+}
+
 const REQUIRE: &str =
     "SELECT sequent_backend.cast_vote_seal_require($1::text::uuid,$2::text::uuid)";
 const OPEN_VOTING: &str =
@@ -412,7 +430,7 @@ fn assert_lock_timeout(result: Result<impl std::fmt::Debug, tokio_postgres::Erro
 /// Exercise the verified receiver's real Rust status transition and signed
 /// board append. The receipt inputs stand in for an already admitted package;
 /// the public point is synthetic, not from a physical device.
-async fn verified_receiver_needs_the_signed_pin(pool: &Pool) -> Result<()> {
+async fn verified_receiver_needs_the_signed_pin(pool: &Pool, openers: &Openers) -> Result<()> {
     let tenant = Uuid::new_v4();
     let event = Uuid::new_v4();
     let election = Uuid::new_v4();
@@ -507,7 +525,7 @@ async fn verified_receiver_needs_the_signed_pin(pool: &Pool) -> Result<()> {
         .await?
         .is_none());
 
-    let (_, key) = SoftwareOpener::generate(&tenant_str, &event_str);
+    let (device, key) = SoftwareOpener::generate(&tenant_str, &event_str);
     tx.batch_execute(&format!("SET LOCAL SESSION AUTHORIZATION {publisher}"))
         .await?;
     let job = tx
@@ -533,7 +551,27 @@ async fn verified_receiver_needs_the_signed_pin(pool: &Pool) -> Result<()> {
         cast_vote_seal::sealing(&tx, &tenant_str, &event_str).await?,
         cast_vote_seal::Sealing::Required(None)
     );
+    // The publication self-test: the staged key can't be opened by the
+    // installed opener yet (a device that made the key but can't open), so
+    // nothing is published or pinned and voting stays closed.
+    let refused = open().await.unwrap_err();
+    assert!(
+        refused
+            .chain()
+            .any(|cause| cause.is::<cast_vote_seal::SelfTestFailed>()),
+        "{refused:#}"
+    );
+    assert!(cast_vote_seal::read_pin(&store, &board, &system)
+        .await?
+        .is_none());
+    assert_eq!(
+        cast_vote_seal::sealing(&tx, &tenant_str, &event_str).await?,
+        cast_vote_seal::Sealing::Required(None)
+    );
+    let device = Arc::new(device);
+    openers.add(device.clone());
     assert!(open().await?);
+    assert_eq!(device.batches.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(
         cast_vote_seal::sealing(&tx, &tenant_str, &event_str).await?,
         cast_vote_seal::Sealing::Required(Some(key.clone()))
@@ -569,6 +607,451 @@ async fn verified_receiver_needs_the_signed_pin(pool: &Pool) -> Result<()> {
     assert!(!open().await?, "retry must not create a second pin");
     tx.rollback().await?;
     databases.drop_event(&tenant_str, &event_str).await?;
+    Ok(())
+}
+
+/// An authorized event's flow before any vote: Keys ceremony -> Publish ->
+/// Initialization report. The report's tally step finishes the legitimately
+/// staged key (HSM self-test, signed pin, completion) without opening
+/// voting, so the report reads its empty area instead of stopping on an
+/// unpublished key. A pending key, a key the HSM can't open, a conflicting
+/// published key and another receiver tenant are refused or left alone; a
+/// results tally or a finished report never publishes; repeating it is
+/// idempotent and opening voting afterwards still works. One rolled-back
+/// transaction; the public point is synthetic.
+async fn initialization_report_publishes_the_staged_key(
+    pool: &Pool,
+    openers: &Openers,
+) -> Result<()> {
+    use windmill::tasks::execute_tally_session::complete_cast_vote_key_before_initialization as prepare;
+
+    let tenant = Uuid::new_v4();
+    let event = Uuid::new_v4();
+    let election = Uuid::new_v4();
+    let area = Uuid::new_v4();
+    let (tenant_str, event_str, election_str, area_str) = (
+        tenant.to_string(),
+        event.to_string(),
+        election.to_string(),
+        area.to_string(),
+    );
+    let board =
+        electoral_log_board::get_event_board(&tenant_str, &event_str, &std::env::var("ENV_SLUG")?);
+    let databases = electoral_log_board::get_event_databases().await?;
+    let store = databases.create_event(&tenant_str, &event_str).await?;
+    store.create_board(&board).await?;
+    store.create_ballot_box(&event_str).await?;
+    let mut db = pool.get().await?;
+    let tx = db.transaction().await?;
+    windmill::postgres::trusted_write(&tx).await?;
+    tx.execute(
+        "INSERT INTO sequent_backend.tenant(id,slug) VALUES($1,$2)",
+        &[&tenant, &tenant_str],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO sequent_backend.election_event(id,tenant_id,encryption_protocol,bulletin_board_reference,voting_channels)
+         VALUES($1,$2,'RSA256',$3,$4)",
+        &[&event, &tenant, &json!({"id":0,"database_name":board,"is_archived":false}), &json!({"online":true})],
+    ).await?;
+    tx.execute(
+        "INSERT INTO sequent_backend.election(id,tenant_id,election_event_id,voting_channels)
+         VALUES($1,$2,$3,$4)",
+        &[&election, &tenant, &event, &json!({"online":true})],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO sequent_backend.area(id,tenant_id,election_event_id,name) VALUES($1,$2,$3,'Initialization report fixture')",
+        &[&area, &tenant, &event],
+    )
+    .await?;
+    electoral_log_board::create_protocol_manager_keys(&tx, &tenant_str, &event_str, &board).await?;
+
+    let publisher = format!("synthetic_init_{}", event.simple());
+    tx.batch_execute(&format!(
+        "CREATE ROLE {publisher} LOGIN;
+         GRANT sequent_os_verified_cast_key_publisher TO {publisher}"
+    ))
+    .await?;
+    tx.execute(
+        "INSERT INTO sequent_backend.verified_cast_key_site(tenant_id,publisher_login) VALUES($1,$2::text::name)",
+        &[&tenant, &publisher],
+    ).await?;
+    let (manifest, roster) = ("e".repeat(64), "b".repeat(64));
+    tx.execute(
+        "INSERT INTO sequent_backend.managed_webauthn_roster(tenant_id,roster_json,sha256,generation,activated_by)
+         VALUES($1,'{}',$2,1,'synthetic')",
+        &[&tenant, &roster],
+    ).await?;
+    tx.execute(
+        "INSERT INTO sequent_backend.configuration_package
+         (tenant_id,election_event_id,external_id,revision,manifest_sha256,manifest,signer_subject,signer_serial,signer_fingerprint,approvers)
+         VALUES($1,$2,$3,1,$4,'{}','synthetic','1','synthetic','[]')",
+        &[&tenant, &event, &event_str, &manifest],
+    ).await?;
+    assert!(tx
+        .query_one(
+            "SELECT sequent_backend.verified_cast_key_authorize($1,$2,1,$3,1,$4)",
+            &[&tenant, &event, &manifest, &roster],
+        )
+        .await?
+        .get::<_, bool>(0));
+    tx.batch_execute(
+        "SET CONSTRAINTS sequent_backend.verified_cast_key_registered_import_guard IMMEDIATE",
+    )
+    .await?;
+
+    let ceremony = Uuid::new_v4();
+    tx.execute(
+        "INSERT INTO sequent_backend.keys_ceremony
+             (id, tenant_id, election_event_id, trustee_ids, threshold, execution_status)
+         VALUES ($1, $2, $3, '{}', 1, $4)",
+        &[
+            &ceremony,
+            &tenant,
+            &event,
+            &KeysCeremonyExecutionStatus::SUCCESS.to_string(),
+        ],
+    )
+    .await?;
+    let (in_progress, started, cancelled, succeeded) = (
+        TallyExecutionStatus::IN_PROGRESS.to_string(),
+        TallyExecutionStatus::STARTED.to_string(),
+        TallyExecutionStatus::CANCELLED.to_string(),
+        TallyExecutionStatus::SUCCESS.to_string(),
+    );
+    let session_row = |session: Uuid, tally_type: &'static str, status: String, completed: bool| {
+        let tx = &tx;
+        async move {
+            tx.execute(
+                "INSERT INTO sequent_backend.tally_session
+                     (id, tenant_id, election_event_id, keys_ceremony_id, threshold, election_ids,
+                      area_ids, tally_type, execution_status, is_execution_completed)
+                 VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, $9)",
+                &[
+                    &session,
+                    &tenant,
+                    &event,
+                    &ceremony,
+                    &vec![election],
+                    &vec![area],
+                    &tally_type,
+                    &status,
+                    &completed,
+                ],
+            )
+            .await
+        }
+    };
+    // As the server's creation transaction writes them: the session row and
+    // its immutable coverage receipt (this Post's country).
+    let coverage: std::collections::BTreeMap<String, Vec<String>> =
+        [(election_str.clone(), vec![area_str.clone()])].into();
+    let genuine = |session: Uuid, tally_type: &'static str, status: String, completed: bool| {
+        let (tx, coverage, session_row) = (&tx, &coverage, &session_row);
+        async move {
+            session_row(session, tally_type, status, completed).await?;
+            if tally_type == "INITIALIZATION_REPORT" {
+                windmill::postgres::election_initialization::insert_initialization_report_coverage(
+                    tx, tenant, event, session, coverage,
+                )
+                .await?;
+            }
+            anyhow::Ok(())
+        }
+    };
+    // The active report, a results tally, a finished report, a report still
+    // waiting for its trustees, and one an administrator will cancel.
+    let [report, results, finished, waiting, cancelled_report] =
+        std::array::from_fn(|_| Uuid::new_v4());
+    genuine(report, "INITIALIZATION_REPORT", in_progress.clone(), false).await?;
+    genuine(results, "ELECTORAL_RESULTS", in_progress.clone(), false).await?;
+    genuine(finished, "INITIALIZATION_REPORT", succeeded, true).await?;
+    genuine(waiting, "INITIALIZATION_REPORT", started, false).await?;
+    genuine(
+        cancelled_report,
+        "INITIALIZATION_REPORT",
+        in_progress.clone(),
+        false,
+    )
+    .await?;
+
+    // An active row without the independent creation receipt is not enough.
+    let forged = Uuid::new_v4();
+    session_row(forged, "INITIALIZATION_REPORT", in_progress, false).await?;
+    tx.execute(
+        "UPDATE sequent_backend.tally_session SET execution_status = $2 WHERE id = $1",
+        &[&cancelled_report, &cancelled],
+    )
+    .await?;
+    let (report, results, finished, waiting, cancelled_report, forged) = (
+        report.to_string(),
+        results.to_string(),
+        finished.to_string(),
+        waiting.to_string(),
+        cancelled_report.to_string(),
+        forged.to_string(),
+    );
+
+    std::env::set_var("WINDMILL_VERIFIED_CAST_VOTE_TENANT", &tenant_str);
+    std::env::set_var("SUPER_ADMIN_TENANT_ID", &tenant_str);
+    let system = cast_vote_seal::board_public_key(&tx, &tenant_str, &event_str, &board).await?;
+    let unpublished = cast_vote_seal::Sealing::Required(None);
+    let ids = [
+        tenant_str.as_str(),
+        event_str.as_str(),
+        area_str.as_str(),
+        election_str.as_str(),
+    ];
+
+    // The regression: the empty area's read stops on the unpublished key.
+    let stopped = dump_area(&tx, ids).await.unwrap_err();
+    assert!(
+        format!("{stopped:#}").contains("key is not published"),
+        "{stopped:#}"
+    );
+    // Nothing staged yet: the report waits, and publishes nothing.
+    let pending = prepare(&tx, &tenant_str, &event_str, &report)
+        .await
+        .unwrap_err();
+    assert!(
+        pending
+            .to_string()
+            .contains("waiting for its cast vote key"),
+        "{pending:#}"
+    );
+
+    // The receiver's publisher stages the public point.
+    let (device, key) = SoftwareOpener::generate(&tenant_str, &event_str);
+    tx.batch_execute(&format!("SET LOCAL SESSION AUTHORIZATION {publisher}"))
+        .await?;
+    let job = tx
+        .query_one(
+            "SELECT job_id::uuid FROM sequent_backend.verified_cast_key_next()",
+            &[],
+        )
+        .await?
+        .get::<_, Uuid>(0);
+    assert!(tx
+        .query_one(
+            "SELECT sequent_backend.verified_cast_key_stage($1,$2,$3,$4,$5)",
+            &[&job, &tenant, &event, &manifest, &key.public_key],
+        )
+        .await?
+        .get::<_, bool>(0));
+    tx.batch_execute("RESET SESSION AUTHORIZATION").await?;
+
+    // Stale states and a forged active row cannot publish the staged key.
+    for session in [&results, &finished, &waiting, &cancelled_report, &forged] {
+        prepare(&tx, &tenant_str, &event_str, session).await?;
+        assert_eq!(
+            cast_vote_seal::sealing(&tx, &tenant_str, &event_str).await?,
+            unpublished
+        );
+    }
+    // A queued report for an archived event must not publish either.
+    tx.execute(
+        "UPDATE sequent_backend.election_event SET is_archived = true WHERE tenant_id = $1 AND id = $2",
+        &[&tenant, &event],
+    )
+    .await?;
+    prepare(&tx, &tenant_str, &event_str, &report).await?;
+    assert_eq!(
+        cast_vote_seal::sealing(&tx, &tenant_str, &event_str).await?,
+        unpublished
+    );
+    tx.execute(
+        "UPDATE sequent_backend.election_event SET is_archived = false WHERE tenant_id = $1 AND id = $2",
+        &[&tenant, &event],
+    )
+    .await?;
+    // Another receiver tenant is not this event's: nothing is published.
+    let other = Uuid::new_v4().to_string();
+    std::env::set_var("WINDMILL_VERIFIED_CAST_VOTE_TENANT", &other);
+    std::env::set_var("SUPER_ADMIN_TENANT_ID", &other);
+    prepare(&tx, &tenant_str, &event_str, &report).await?;
+    assert_eq!(
+        cast_vote_seal::sealing(&tx, &tenant_str, &event_str).await?,
+        unpublished
+    );
+    std::env::set_var("WINDMILL_VERIFIED_CAST_VOTE_TENANT", &tenant_str);
+    std::env::set_var("SUPER_ADMIN_TENANT_ID", &tenant_str);
+
+    // A conflicting published key is never replaced by the staged one.
+    tx.batch_execute("SAVEPOINT conflicting_key").await?;
+    let (_, conflicting) = SoftwareOpener::generate(&tenant_str, &event_str);
+    assert!(tx
+        .query_one(
+            "SELECT sequent_backend.cast_vote_seal_publish($1,$2,$3,1,$4)",
+            &[
+                &tenant,
+                &event,
+                &conflicting.key_id,
+                &conflicting.public_key
+            ],
+        )
+        .await?
+        .get::<_, bool>(0));
+    let mismatch = prepare(&tx, &tenant_str, &event_str, &report)
+        .await
+        .unwrap_err();
+    assert!(mismatch
+        .to_string()
+        .contains("does not match the staged key"));
+    assert_eq!(
+        cast_vote_seal::sealing(&tx, &tenant_str, &event_str).await?,
+        cast_vote_seal::Sealing::Required(Some(conflicting)),
+    );
+    tx.batch_execute("ROLLBACK TO SAVEPOINT conflicting_key; RELEASE SAVEPOINT conflicting_key")
+        .await?;
+    assert!(cast_vote_seal::read_pin(&store, &board, &system)
+        .await?
+        .is_none());
+
+    // The HSM can't open values sealed to the staged key yet: its self-test
+    // refuses, and nothing is published or pinned.
+    let refused = prepare(&tx, &tenant_str, &event_str, &report)
+        .await
+        .unwrap_err();
+    assert!(
+        refused
+            .chain()
+            .any(|cause| cause.is::<cast_vote_seal::SelfTestFailed>()),
+        "{refused:#}"
+    );
+    assert!(cast_vote_seal::read_pin(&store, &board, &system)
+        .await?
+        .is_none());
+    assert_eq!(
+        cast_vote_seal::sealing(&tx, &tenant_str, &event_str).await?,
+        unpublished
+    );
+
+    // With the HSM ready, the report publishes the staged key.
+    let device = Arc::new(device);
+    openers.add(device.clone());
+    prepare(&tx, &tenant_str, &event_str, &report).await?;
+    assert_eq!(device.batches.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        cast_vote_seal::sealing(&tx, &tenant_str, &event_str).await?,
+        cast_vote_seal::Sealing::Required(Some(key.clone()))
+    );
+    cast_vote_seal::check_pin(
+        &key,
+        cast_vote_seal::read_pin(&store, &board, &system)
+            .await?
+            .as_ref(),
+        &tenant_str,
+        &event_str,
+    )?;
+    // Voting is not opened by the report.
+    let row = windmill::postgres::election::get_election_by_id(
+        &tx,
+        &tenant_str,
+        &event_str,
+        &election_str,
+    )
+    .await?
+    .unwrap();
+    assert!(get_election_status(row.status).map_or(true, |status| {
+        status.status_by_channel(VotingStatusChannel::ONLINE) != VotingStatus::OPEN
+    }));
+    // The empty area now reads as empty.
+    assert!(dump_area(&tx, ids).await?.is_empty());
+
+    // Repeating the report is idempotent: no second self-test or pin.
+    prepare(&tx, &tenant_str, &event_str, &report).await?;
+    assert_eq!(device.batches.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // Opening voting afterwards finds the published, pinned key.
+    assert!(
+        change_election_voting_status(
+            &tenant_str,
+            None,
+            None,
+            &event_str,
+            &election_str,
+            &VotingStatus::OPEN,
+            VotingStatusChannel::ONLINE,
+            &tx,
+        )
+        .await?
+    );
+    assert_eq!(device.batches.load(std::sync::atomic::Ordering::SeqCst), 1);
+    tx.rollback().await?;
+    databases.drop_event(&tenant_str, &event_str).await?;
+    Ok(())
+}
+
+/// meta#15668: a site registered with `roster_optional` records a verified
+/// import's cast-vote key request without a managed roster; a site without
+/// the opt-in still refuses it.
+async fn unrostered_receiver_records_the_request(pool: &Pool) -> Result<()> {
+    for roster_optional in [false, true] {
+        let (tenant, event) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut db = pool.get().await?;
+        let tx = db.transaction().await?;
+        windmill::postgres::trusted_write(&tx).await?;
+        tx.execute(
+            "INSERT INTO sequent_backend.tenant(id,slug) VALUES($1,$2)",
+            &[&tenant, &tenant.to_string()],
+        )
+        .await?;
+        tx.execute(
+            "INSERT INTO sequent_backend.election_event(id,tenant_id,encryption_protocol,voting_channels)
+             VALUES($1,$2,'RSA256',$3)",
+            &[&event, &tenant, &json!({"online":true})],
+        )
+        .await?;
+        let publisher = format!("synthetic_unrostered_{}", event.simple());
+        tx.batch_execute(&format!(
+            "CREATE ROLE {publisher} LOGIN;
+             GRANT sequent_os_verified_cast_key_publisher TO {publisher}"
+        ))
+        .await?;
+        tx.execute(
+            "INSERT INTO sequent_backend.verified_cast_key_site(tenant_id,publisher_login,roster_optional)
+             VALUES($1,$2::text::name,$3)",
+            &[&tenant, &publisher, &roster_optional],
+        )
+        .await?;
+        let manifest = "d".repeat(64);
+        tx.execute(
+            "INSERT INTO sequent_backend.configuration_package
+             (tenant_id,election_event_id,external_id,revision,manifest_sha256,manifest,signer_subject,signer_serial,signer_fingerprint,approvers)
+             VALUES($1,$2,$3,1,$4,'{}','synthetic','1','synthetic','[]')",
+            &[&tenant, &event, &event.to_string(), &manifest],
+        )
+        .await?;
+        let accepted: bool = tx
+            .query_one(
+                "SELECT sequent_backend.verified_cast_key_authorize_unrostered($1,$2,1,$3)",
+                &[&tenant, &event, &manifest],
+            )
+            .await?
+            .get(0);
+        assert_eq!(accepted, roster_optional);
+        if roster_optional {
+            let row = tx
+                .query_one(
+                    "SELECT roster_generation, roster_sha256 FROM sequent_backend.verified_cast_key_job
+                     WHERE tenant_id = $1 AND election_event_id = $2",
+                    &[&tenant, &event],
+                )
+                .await?;
+            assert_eq!(row.get::<_, Option<i64>>(0), None);
+            assert_eq!(row.get::<_, Option<String>>(1), None);
+            assert_eq!(
+                cast_vote_seal::sealing(&tx, &tenant.to_string(), &event.to_string()).await?,
+                cast_vote_seal::Sealing::Required(None)
+            );
+            // The registered-import guard is satisfied by the receipt.
+            tx.batch_execute(
+                "SET CONSTRAINTS sequent_backend.verified_cast_key_registered_import_guard IMMEDIATE",
+            )
+            .await?;
+        }
+        tx.rollback().await?;
+    }
     Ok(())
 }
 
@@ -851,6 +1334,8 @@ async fn sealed_cast_votes_end_to_end() -> Result<()> {
             .drop_event(&fixture.tenant, &fixture.event)
             .await?;
     }
-    verified_receiver_needs_the_signed_pin(&pool).await?;
+    verified_receiver_needs_the_signed_pin(&pool, &openers).await?;
+    initialization_report_publishes_the_staged_key(&pool, &openers).await?;
+    unrostered_receiver_records_the_request(&pool).await?;
     Ok(())
 }

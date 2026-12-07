@@ -14,9 +14,12 @@
 //! 4. Unknown outcomes: asks providers that can tell, with a backoff per
 //!    attempt, a cap and a time budget per pass. After
 //!    [`UNRESOLVED_AFTER_HOURS`] an unknown outcome is shown as Unresolved
-//!    and no longer asked about. It never becomes FAILED, and it is never
-//!    sent again.
-//! 5. Attempts whose electoral log entry was never handed to the log (the
+//!    and no longer asked about. It never becomes FAILED (except a code, in
+//!    step 5), and it is never sent again.
+//! 5. Unknown codes that can't be used any more: expired, or replaced by a
+//!    newer code to the same recipient. They become FAILED, never retried,
+//!    with why after their own reason, and count as reconciled.
+//! 6. Attempts whose electoral log entry was never handed to the log (the
 //!    sender stopped first): returned with the pass's outcomes, to log.
 //!
 //! Every list is read a page at a time by keyset, and only rows the step
@@ -31,8 +34,8 @@ use super::dispatch::{
     WhenNotSendable,
 };
 use crate::postgres::messaging::{
-    cancel_retry, expire_messenger_links, get_messaging_account, list_due_retries,
-    list_reconcilable_unknown, list_stale_queued, list_unlogged, mark_reconciled,
+    cancel_retry, close_unknown_codes, expire_messenger_links, get_messaging_account,
+    list_due_retries, list_reconcilable_unknown, list_stale_queued, list_unlogged, mark_reconciled,
     transition_message, LedgerKey, MessageRecord, StateChange,
 };
 use crate::services::election_event_statistics::update_election_event_statistics;
@@ -102,6 +105,8 @@ pub struct SweepSummary {
     pub maybe_sent: usize,
     pub asked: usize,
     pub resolved: usize,
+    /// Unknown codes closed as FAILED: expired, or replaced by a newer code.
+    pub closed_codes: usize,
     pub retried: usize,
     pub not_retried: usize,
     /// Attempts whose electoral log entry the sweep returns to be written.
@@ -552,7 +557,30 @@ async fn sweep_unknown(
     }
 }
 
-/// Step 5: attempts whose electoral log entry is still missing.
+/// Step 5: unknown codes that can't be used any more.
+async fn sweep_unknown_codes(
+    client: &mut DbClient,
+    limits: &SweepLimits,
+    summary: &mut SweepSummary,
+) -> Result<()> {
+    let now = Utc::now();
+    // A code whose expiry wasn't kept is long expired by then.
+    let expired_before = now - Duration::hours(UNRESOLVED_AFTER_HOURS);
+    loop {
+        let tx = client.transaction().await?;
+        let closed = close_unknown_codes(&tx, now, expired_before, limits.page).await?;
+        tx.commit().await?;
+        for (id, reason) in &closed {
+            info!(message_id = %id, %reason, "unknown code closed");
+        }
+        summary.closed_codes += closed.len();
+        if (closed.len() as i64) < limits.page {
+            return Ok(());
+        }
+    }
+}
+
+/// Step 6: attempts whose electoral log entry is still missing.
 async fn sweep_unlogged(
     client: &mut DbClient,
     limits: &SweepLimits,
@@ -638,6 +666,8 @@ pub async fn sweep_messages_with(
     step("retries", outcome, &mut summary);
     let outcome = sweep_unknown(client, dispatcher, limits, &mut summary).await;
     step("reconciliation", outcome, &mut summary);
+    let outcome = sweep_unknown_codes(client, limits, &mut summary).await;
+    step("unknown codes", outcome, &mut summary);
     let outcome = sweep_unlogged(client, limits, &mut summary, &mut recorded).await;
     step("electoral log", outcome, &mut summary);
     info!(?summary, "messaging sweep");

@@ -29,6 +29,33 @@ export const scanovateEnglish = {
     scanovateFaceStepLead:
         "Your ID is scanned. Follow the instructions on the screen so we can confirm it is you in front of the camera.",
     scanovateFaceFrameTitle: "Face check",
+    scanovateIPadTip:
+        "If the camera keeps zooming or moving, turn off Center Stage in Control Center.",
+    scanovateIPadTipClose: "Close tip",
+    scanovateFaceRetryTitle: "The face check didn’t work",
+    scanovateFaceRetryText:
+        "Turn off Center Stage in Control Center, find good light, and hold the iPad close enough that your face fills the frame. You can try once more.",
+    scanovateCameraDismissedTitle: "Allow the camera",
+    scanovateCameraDismissedText:
+        "The camera was not allowed for this site. Allow it, then start over: in Chrome, tap the icon at the left of the address bar; in Safari, tap aA > Website Settings > Camera. If that doesn’t help, check the iPad’s Settings > Chrome or Safari > Camera.",
+    scanovateDesktopSiteTitle: "Turn off Desktop site",
+    scanovateDesktopSiteText:
+        "This tablet is opening the desktop version of websites, and the face check can’t start that way.",
+    scanovateDesktopSiteMenu: "In Chrome, tap ⋮ at the top right and untick Desktop site.",
+    scanovateDesktopSiteSettings:
+        "Or go to Chrome’s Settings > Site settings > Desktop site and turn it off.",
+    scanovateDesktopSitePortrait: "Hold the tablet upright.",
+    scanovateDesktopSiteCheck: "Check again",
+    scanovateDesktopSiteContinue: "Continue anyway",
+    scanovateIPadChromeTitle: "Use Chrome with Request Desktop Site",
+    scanovateIPadChromeText:
+        "On iPad, the face check works in Chrome with Request Desktop Site on.",
+    scanovateIPadChromeOpen: "In Safari? Open your enrollment link in Chrome and start again.",
+    scanovateIPadChromeMenu: "In Chrome, tap ⋯ at the top right and choose Request Desktop Site.",
+    scanovateIPadChromeTip: "If the face check fails, use Chrome with Request Desktop Site on.",
+    scanovateIPadOtherDevice: "Continue on another device",
+    scanovateIPadLead: "Scan this code with your phone to start your enrollment there.",
+    scanovateIPadQrLabel: "Code to start your enrollment on your phone",
     scanovateHoldingStepTitle: "Take a photo holding your ID",
     scanovateHoldingStepLead:
         "Hold your {0} open next to your face, with both your face and its photo in view, and keep still: the photo is taken by itself.",
@@ -106,12 +133,16 @@ export const scanovateEnglish = {
     scanovateConfirmDocument: "ID",
     scanovateConfirmSubmit: "Confirm and enroll",
     scanovateConfirmRetry: "Scan my ID again",
+    scanovateConfirmNone: "None printed",
+    scanovateConfirmReviewHint: "Check this one carefully",
+    scanovateConfirmReviewed: "I checked the highlighted details and they are correct.",
     scanovateStartOver: "Start over",
     scanovateLivenessError:
         "We could not confirm that it was you in front of the camera. Please try again.",
     scanovateFaceMismatchError: "The face in your photos doesn’t match the photo on your ID.",
     scanovateFaceNotFoundError:
         "We couldn’t find your face on your ID or in the photo of you holding it. Make sure the photo on your ID is clear and not covered.",
+    middleName: "Middle name",
     dateOfBirth: "Date of birth",
     "sequent.read-only.id-card-number": "ID number",
 } as const
@@ -142,6 +173,37 @@ export const scanovateSpanish: Record<keyof typeof scanovateEnglish, string> = {
     scanovateFaceStepLead:
         "Su documento está escaneado. Siga las instrucciones de la pantalla para confirmar que es usted quien está frente a la cámara.",
     scanovateFaceFrameTitle: "Comprobación facial",
+    scanovateIPadTip:
+        "Si la cámara no deja de acercarse o moverse, desactive Encuadre centrado en el Centro de control.",
+    scanovateIPadTipClose: "Cerrar consejo",
+    scanovateFaceRetryTitle: "La comprobación de su cara no funcionó",
+    scanovateFaceRetryText:
+        "Desactive Encuadre centrado en el Centro de control, busque buena luz y sostenga el iPad lo bastante cerca para que su cara llene el recuadro. Puede intentarlo una vez más.",
+    scanovateCameraDismissedTitle: "Permita la cámara",
+    scanovateCameraDismissedText:
+        "No se permitió la cámara para este sitio. Permítala y vuelva a empezar: en Chrome, toque el icono a la izquierda de la barra de direcciones; en Safari, toque aA > Ajustes del sitio web > Cámara. Si no basta, revise Ajustes del iPad > Chrome o Safari > Cámara.",
+    scanovateDesktopSiteTitle: "Desactive «Sitio de escritorio»",
+    scanovateDesktopSiteText:
+        "Esta tableta abre la versión de escritorio de los sitios web, y así no puede empezar la comprobación de su cara.",
+    scanovateDesktopSiteMenu:
+        "En Chrome, toque ⋮ arriba a la derecha y desmarque «Sitio de escritorio».",
+    scanovateDesktopSiteSettings:
+        "O vaya a Configuración de Chrome > Configuración de sitios > Sitio de escritorio y desactívelo.",
+    scanovateDesktopSitePortrait: "Sostenga la tableta en vertical.",
+    scanovateDesktopSiteCheck: "Comprobar de nuevo",
+    scanovateDesktopSiteContinue: "Continuar de todos modos",
+    scanovateIPadChromeTitle: "Use Chrome con «Solicitar sitio de escritorio»",
+    scanovateIPadChromeText:
+        "En iPad, la comprobación de su cara funciona en Chrome con «Solicitar sitio de escritorio» activado.",
+    scanovateIPadChromeOpen:
+        "¿Está en Safari? Abra su enlace de inscripción en Chrome y vuelva a empezar.",
+    scanovateIPadChromeMenu:
+        "En Chrome, toque ⋯ arriba a la derecha y elija «Solicitar sitio de escritorio».",
+    scanovateIPadChromeTip:
+        "Si la comprobación de su cara falla, use Chrome con «Solicitar sitio de escritorio» activado.",
+    scanovateIPadOtherDevice: "Continuar en otro dispositivo",
+    scanovateIPadLead: "Escanee este código con su teléfono para empezar allí su inscripción.",
+    scanovateIPadQrLabel: "Código para empezar su inscripción en su teléfono",
     scanovateHoldingStepTitle: "Hágase una foto con su documento",
     scanovateHoldingStepLead:
         "Sostenga su {0} abierto junto a su cara, con su cara y la foto del documento a la vista, y no se mueva: la foto se hace sola.",
@@ -219,12 +281,16 @@ export const scanovateSpanish: Record<keyof typeof scanovateEnglish, string> = {
     scanovateConfirmDocument: "Documento",
     scanovateConfirmSubmit: "Confirmar e inscribirme",
     scanovateConfirmRetry: "Volver a escanear mi documento",
+    scanovateConfirmNone: "No figura",
+    scanovateConfirmReviewHint: "Revise este dato con atención",
+    scanovateConfirmReviewed: "He revisado los datos resaltados y son correctos.",
     scanovateStartOver: "Volver a empezar",
     scanovateLivenessError:
         "No pudimos confirmar que era usted quien estaba frente a la cámara. Vuelva a intentarlo.",
     scanovateFaceMismatchError: "La cara de sus fotos no coincide con la foto de su documento.",
     scanovateFaceNotFoundError:
         "No encontramos su cara en su documento ni en la foto en la que lo sostiene. Asegúrese de que la foto de su documento se vea bien y no esté tapada.",
+    middleName: "Segundo nombre",
     dateOfBirth: "Fecha de nacimiento",
     "sequent.read-only.id-card-number": "Número de documento",
 }

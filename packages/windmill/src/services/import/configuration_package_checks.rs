@@ -13,11 +13,18 @@
 //!   enrollment finds the applicant's area. A Post (area) with several
 //!   elections, an official one and a TEST one, is valid and not reported.
 //!   A warning: enrollment already refuses an option with no Post.
+//! - A TEST election carries its Post's permission label, the label of the
+//!   official elections of its areas, never a label of its own such as the
+//!   legacy `<LABEL>-TEST` (meta#15602): an administrator of the Post must see
+//!   both, and no separate TEST label is ever granted. A blocker.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{anyhow, Result};
 use sequent_core::election_config::manifest::read_zip;
 use serde_json::Value;
 
+use crate::services::election_event_status::is_test_copy_annotations;
 use crate::services::enrollment_windows::POST_ATTRIBUTE;
 use crate::types::documents::EDocuments;
 
@@ -40,6 +47,9 @@ pub fn event_package_checks(event_zip: &[u8]) -> Result<EventPackageChecks> {
             // An unreadable document is the importer's validation's to report.
             if let Ok(document) = serde_json::from_slice::<Value>(&member.bytes) {
                 checks.warnings.extend(post_option_problems(&document));
+                checks
+                    .blockers
+                    .extend(test_election_label_problems(&document));
             }
         }
     }
@@ -109,6 +119,93 @@ pub fn post_option_problems(document: &Value) -> Vec<String> {
             )
         })
         .collect()
+}
+
+/// An election's permission label, trimmed; `None` when blank or absent.
+fn election_label(election: &Value) -> Option<String> {
+    election["permission_label"]
+        .as_str()
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .map(str::to_string)
+}
+
+/// A blocker for each TEST election (an ERT test twin, by its
+/// `test_copy_of` annotation) whose permission label is not its Post's: the
+/// label of the official elections that share an area with it. A TEST
+/// election labelled `<LABEL>-TEST`, unlabelled, or labelled another Post's
+/// label is refused, since the Post's administrators would not see it, or
+/// others would (meta#15602). A TEST election that shares no area with an
+/// official election names no Post here and is not checked.
+pub fn test_election_label_problems(document: &Value) -> Vec<String> {
+    let elections: Vec<&Value> = document["elections"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .collect();
+    let election_of_contest: BTreeMap<&str, &str> = document["contests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|contest| Some((contest["id"].as_str()?, contest["election_id"].as_str()?)))
+        .collect();
+    let mut areas_of_election: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for link in document["area_contests"].as_array().into_iter().flatten() {
+        let (Some(area), Some(contest)) = (link["area_id"].as_str(), link["contest_id"].as_str())
+        else {
+            continue;
+        };
+        if let Some(election) = election_of_contest.get(contest) {
+            areas_of_election.entry(election).or_default().insert(area);
+        }
+    }
+    let is_test = |election: &Value| is_test_copy_annotations(Some(&election["annotations"]));
+    let mut post_labels_of_area: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for election in elections.iter().filter(|election| !is_test(election)) {
+        let (Some(id), Some(label)) = (election["id"].as_str(), election_label(election)) else {
+            continue;
+        };
+        for area in areas_of_election.get(id).into_iter().flatten() {
+            post_labels_of_area
+                .entry(area)
+                .or_default()
+                .insert(label.clone());
+        }
+    }
+    let mut problems = Vec::new();
+    for election in elections.iter().filter(|election| is_test(election)) {
+        let id = election["id"].as_str().unwrap_or_default();
+        let posts: BTreeSet<&String> = areas_of_election
+            .get(id)
+            .into_iter()
+            .flatten()
+            .filter_map(|area| post_labels_of_area.get(area))
+            .flatten()
+            .collect();
+        if posts.is_empty() {
+            continue;
+        }
+        let label = election_label(election);
+        if label.as_ref().is_some_and(|label| posts.contains(label)) {
+            continue;
+        }
+        let name = election["alias"]
+            .as_str()
+            .or_else(|| election["name"].as_str())
+            .unwrap_or(id);
+        let expected: Vec<&str> = posts.iter().map(|label| label.as_str()).collect();
+        let carried = match &label {
+            Some(label) => format!("permission label '{label}'"),
+            None => "no permission label".to_string(),
+        };
+        problems.push(format!(
+            "the TEST election '{name}' carries {carried}, but its Post's label is '{}': a TEST \
+             election must carry the same permission label as its Post's official election, \
+             not a separate TEST label, so the Post's administrators see both",
+            expected.join("' or '")
+        ));
+    }
+    problems
 }
 
 #[cfg(test)]

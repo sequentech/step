@@ -13,9 +13,15 @@
 use super::actions::voter::{admitted_voter, approval_log_details, voter_approval};
 use super::approve::{log_step_refusal, DocumentSigner, RefusedStep};
 use super::custody_proofs::{custody_proof_labels, CustodyProofLabels};
+use super::eligibility::{
+    completion, signer_eligibility, Completion, MemberKeyState, MemberStanding, RequestTerms,
+    ServerHeldAvailability, SignatureCustody, SignerEligibility,
+};
 use super::executors::SigningExecutorRegistry;
 use super::log::{stage, stage_about, Actor, LogStep, SystemOutcome};
-use super::operational_policy::local_scope::{request_mode_and_latch, DirectProtocol};
+use super::operational_policy::local_scope::{
+    event_requests_modes, request_mode_and_latch, DirectProtocol,
+};
 use super::operational_policy::{
     lock_signing_policy, require_legacy_request, LegacySigningBlocked, OperationalSigningMode,
 };
@@ -50,7 +56,7 @@ use sequent_core::types::permissions::Permissions;
 use sequent_core::util::temp_path::write_into_named_temp_file;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use strum::IntoEnumIterator;
 use tracing::{instrument, warn};
 use uuid::Uuid;
@@ -562,8 +568,15 @@ pub struct SigningPanel {
     /// The rule as it was when the request started.
     pub rule: SigningRule,
     pub count: i64,
+    /// The signatures its rule fixed when it started; never fewer.
     pub required: i32,
+    /// Who signed, and who may still sign: someone [`signer_eligibility`]
+    /// leaves out isn't a pending signer.
     pub signers: Vec<SignerView>,
+    /// Whether the viewer may sign it, or why not.
+    pub viewer_eligibility: SignerEligibility,
+    /// Whether those who may still sign can complete a waiting request.
+    pub completion: Completion,
     /// The request's own document, whose SHA-256 the payload names: a PDF
     /// request's base revision, a transmission's EML. Short-lived.
     pub document_url: Option<String>,
@@ -655,6 +668,28 @@ pub async fn get_panel(
     tenant_id: Uuid,
     request_id: Uuid,
 ) -> SigningResult<SigningPanel> {
+    get_panel_for(
+        hasura_transaction,
+        keycloak_transaction,
+        documents,
+        caller,
+        tenant_id,
+        request_id,
+        ServerHeldAvailability::configured()?,
+    )
+    .await
+}
+
+/// [`get_panel`] on a server whose server-held keys are `server_held`.
+pub async fn get_panel_for(
+    hasura_transaction: &Transaction<'_>,
+    keycloak_transaction: &Transaction<'_>,
+    documents: &dyn DocumentSigner,
+    caller: &SigningCaller,
+    tenant_id: Uuid,
+    request_id: Uuid,
+    server_held: ServerHeldAvailability,
+) -> SigningResult<SigningPanel> {
     let request = read_request(hasura_transaction, tenant_id, request_id).await?;
     let reads = caller.has(Permissions::SIGNING_REQUESTS_READ)
         && caller.reaches(request.permission_label.as_deref());
@@ -664,8 +699,10 @@ pub async fn get_panel(
             "You can't see this signing request.".into(),
         ));
     }
-    let operational_signing_mode = match request_mode_and_latch(hasura_transaction, &request).await
-    {
+    let mode = request_mode_and_latch(hasura_transaction, &request).await;
+    let legacy = matches!(mode, Ok((OperationalSigningMode::LegacyP12, None)))
+        && !super::operational_policy::direct_hsm_approval_build();
+    let operational_signing_mode = match mode {
         Ok((_, Some(latch))) => match latch.protocol {
             DirectProtocol::InitializeV1 => "hsm-demo-raw",
             DirectProtocol::ActionV2 => "hsm-demo-direct-action",
@@ -705,26 +742,59 @@ pub async fn get_panel(
         &GroupChange::default(),
     )
     .await?;
-    let mut views: Vec<SignerView> = signers
+    let custody = if legacy {
+        let certificate_signed = approvals.iter().any(|approval| !approval.is_server_held());
+        SignatureCustody::of_legacy_request(request.action, server_held, certificate_signed)
+    } else {
+        SignatureCustody::SignerHeld
+    };
+    let terms = RequestTerms::of(&request, custody)?;
+    let keys = match custody {
+        SignatureCustody::ServerHeld => {
+            let mut user_ids: Vec<String> = signers.iter().map(|s| s.user_id.clone()).collect();
+            user_ids.push(caller.user_id.clone());
+            list_signing_member_keys(hasura_transaction, tenant_id, &user_ids)
+                .await?
+                .into_iter()
+                .map(|key| (key.user_id.clone(), key))
+                .collect()
+        }
+        SignatureCustody::SignerHeld => HashMap::new(),
+    };
+    let key_of = |user_id: &str| MemberKeyState::of(keys.get(user_id));
+    let caller_is_trustee =
+        request.action.is_trustee() && is_the_trustee(hasura_transaction, caller, &request).await?;
+    let viewer_eligibility = signer_eligibility(
+        &terms,
+        &MemberStanding::of_caller(caller, &request, caller_is_trustee, key_of(&caller.user_id)),
+    );
+    let mut views: Vec<(SignerView, SignerEligibility)> = signers
         .into_iter()
-        .filter(|signer| signer.eligible_for(request.permission_label.as_deref()))
-        .filter(
-            |signer| match (request.action.is_trustee(), &trustee_name) {
-                (true, Some(trustee)) => signer.trustee.as_ref() == Some(trustee),
-                _ => true,
-            },
-        )
-        .map(|signer| SignerView {
-            is_you: signer.user_id == caller.user_id,
-            display_name: signer.name().unwrap_or_else(|| signer.username.clone()),
-            user_id: signer.user_id,
-            username: signer.username,
-            title: signer.title,
-            status: SignerStatus::NotSigned,
-            signed_at: None,
-            certificate_subject: None,
-            certificate_cn: None,
-            member_key_id: None,
+        .map(|signer| {
+            let eligibility = if signer.user_id == caller.user_id {
+                viewer_eligibility
+            } else {
+                let standing = MemberStanding::of_signer(
+                    &signer,
+                    &request,
+                    trustee_name.as_deref(),
+                    key_of(&signer.user_id),
+                );
+                signer_eligibility(&terms, &standing)
+            };
+            let view = SignerView {
+                is_you: signer.user_id == caller.user_id,
+                display_name: signer.name().unwrap_or_else(|| signer.username.clone()),
+                user_id: signer.user_id,
+                username: signer.username,
+                title: signer.title,
+                status: SignerStatus::NotSigned,
+                signed_at: None,
+                certificate_subject: None,
+                certificate_cn: None,
+                member_key_id: None,
+            };
+            (view, eligibility)
         })
         .collect();
     for approval in &approvals {
@@ -735,11 +805,11 @@ pub async fn get_panel(
             .unwrap_or_default();
         let index = match views
             .iter()
-            .position(|view| view.user_id == approval.user_id)
+            .position(|(view, _)| view.user_id == approval.user_id)
         {
             Some(index) => index,
             None => {
-                views.push(SignerView {
+                let view = SignerView {
                     user_id: approval.user_id.clone(),
                     username: approval.username.clone(),
                     display_name: approval
@@ -753,16 +823,34 @@ pub async fn get_panel(
                     certificate_subject: None,
                     certificate_cn: None,
                     member_key_id: None,
-                });
+                };
+                views.push((view, SignerEligibility::Eligible));
                 views.len() - 1
             }
         };
-        views[index].status = SignerStatus::Signed;
-        views[index].signed_at = Some(approval.signed_at);
-        views[index].certificate_subject = subject;
-        views[index].certificate_cn = common_name;
-        views[index].member_key_id = approval.member_key_id;
+        let view = &mut views[index].0;
+        view.status = SignerStatus::Signed;
+        view.signed_at = Some(approval.signed_at);
+        view.certificate_subject = subject;
+        view.certificate_cn = common_name;
+        view.member_key_id = approval.member_key_id;
     }
+    let completion = if request.status == SigningRequestStatus::Waiting {
+        let pending = views
+            .iter()
+            .filter(|(view, _)| view.status == SignerStatus::NotSigned)
+            .map(|(_, eligibility)| *eligibility);
+        completion(request.required, approvals.len(), pending)
+    } else {
+        Completion::CanComplete
+    };
+    let views: Vec<SignerView> = views
+        .into_iter()
+        .filter(|(view, eligibility)| {
+            view.status == SignerStatus::Signed || *eligibility == SignerEligibility::Eligible
+        })
+        .map(|(view, _)| view)
+        .collect();
     let election_name = match request.election_id {
         Some(election_id) => get_signing_post(
             hasura_transaction,
@@ -798,6 +886,8 @@ pub async fn get_panel(
         count: approvals.len() as i64,
         required: request.required,
         signers: views,
+        viewer_eligibility,
+        completion,
         document_url: document.url,
         document_name: document.name,
         document_pages: None,
@@ -813,6 +903,130 @@ pub async fn get_panel(
         seals_ballots,
         ballot_boxes,
     })
+}
+
+// The waiting list
+
+/// A signature on a request of a waiting list.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct WaitingApproval {
+    pub id: Uuid,
+    pub user_id: String,
+    pub signed_at: DateTime<Utc>,
+}
+
+/// A request on someone's waiting list.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct WaitingRequest {
+    pub id: Uuid,
+    pub action: SigningAction,
+    pub election_id: Option<Uuid>,
+    pub area_id: Option<Uuid>,
+    pub code: String,
+    pub required: i32,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub approvals: Vec<WaitingApproval>,
+}
+
+/// The event's waiting requests the caller signs, oldest first: those
+/// [`signer_eligibility`] lets them sign, and those they signed. A
+/// trustee's steps are on their ceremony's page instead. A fixed number of
+/// queries for any number of requests, and nothing is asked of the signing
+/// service.
+pub async fn waiting_requests(
+    hasura_transaction: &Transaction<'_>,
+    caller: &SigningCaller,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    server_held: ServerHeldAvailability,
+) -> SigningResult<Vec<WaitingRequest>> {
+    let actions: Vec<SigningAction> = SigningAction::iter()
+        .filter(|action| !action.is_trustee() && caller.has(action.sign_permission()))
+        .collect();
+    if actions.is_empty() {
+        return Ok(vec![]);
+    }
+    let rows: Vec<SigningRequestRow> = list_waiting_signing_requests_of_actions(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        &actions,
+    )
+    .await?
+    .into_iter()
+    .filter(|row| caller.signs_for(row.permission_label.as_deref()))
+    .collect();
+    if rows.is_empty() {
+        return Ok(vec![]);
+    }
+    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let mut approvals: HashMap<Uuid, Vec<SigningApprovalRow>> = HashMap::new();
+    for approval in
+        list_signing_approvals_of_requests(hasura_transaction, tenant_id, election_event_id, &ids)
+            .await?
+    {
+        approvals
+            .entry(approval.request_id)
+            .or_default()
+            .push(approval);
+    }
+    let key = MemberKeyState::of(
+        get_signing_member_key(hasura_transaction, tenant_id, &caller.user_id)
+            .await?
+            .as_ref(),
+    );
+    // Where the server holds no keys, or the event's mode can't be told,
+    // every request keeps its signers' own certificates or devices.
+    let modes = match server_held {
+        ServerHeldAvailability::Available
+            if !super::operational_policy::direct_hsm_approval_build() =>
+        {
+            event_requests_modes(hasura_transaction, tenant_id, election_event_id, &rows)
+                .await
+                .unwrap_or_else(|_| vec![OperationalSigningMode::HsmRequired; rows.len()])
+        }
+        _ => vec![OperationalSigningMode::HsmRequired; rows.len()],
+    };
+    let mut waiting = Vec::with_capacity(rows.len());
+    for (row, mode) in rows.into_iter().zip(modes) {
+        let approvals = approvals.remove(&row.id).unwrap_or_default();
+        let signed = approvals
+            .iter()
+            .any(|approval| approval.user_id == caller.user_id);
+        let custody = match mode {
+            OperationalSigningMode::LegacyP12 => {
+                let certificate_signed =
+                    approvals.iter().any(|approval| !approval.is_server_held());
+                SignatureCustody::of_legacy_request(row.action, server_held, certificate_signed)
+            }
+            OperationalSigningMode::HsmRequired => SignatureCustody::SignerHeld,
+        };
+        let terms = RequestTerms::of(&row, custody)?;
+        let standing = MemberStanding::of_caller(caller, &row, false, key);
+        if !signed && signer_eligibility(&terms, &standing) != SignerEligibility::Eligible {
+            continue;
+        }
+        waiting.push(WaitingRequest {
+            id: row.id,
+            action: row.action,
+            election_id: row.election_id,
+            area_id: row.area_id,
+            code: row.code,
+            required: row.required,
+            created_at: row.created_at,
+            expires_at: row.expires_at,
+            approvals: approvals
+                .into_iter()
+                .map(|approval| WaitingApproval {
+                    id: approval.id,
+                    user_id: approval.user_id,
+                    signed_at: approval.signed_at,
+                })
+                .collect(),
+        });
+    }
+    Ok(waiting)
 }
 
 /// Whether a Close voting request seals its Post's ballot boxes, and, once
@@ -1139,12 +1353,23 @@ pub fn execution_failure(code: &str) -> Value {
     json!({ "error": { "code": code, "message": "The action could not run." } })
 }
 
+/// [`execution_failure`] with the reasons a refusal shows people
+/// (`error.reasons`), when it has any.
+pub fn execution_refusal(code: &str, reasons: &[String]) -> Value {
+    let mut result = execution_failure(code);
+    if !reasons.is_empty() {
+        result["error"]["reasons"] = json!(reasons);
+    }
+    result
+}
+
 /// Fails a completed request that didn't run and logs it, in the caller's
 /// transaction, which holds its locks.
 async fn fail_execution(
     hasura_transaction: &Transaction<'_>,
     request: &SigningRequestRow,
     code: &str,
+    reasons: &[String],
 ) -> Result<Option<SigningRequestRow>> {
     let Some(failed) = update_signing_request_status(
         hasura_transaction,
@@ -1152,7 +1377,7 @@ async fn fail_execution(
         request.election_event_id,
         request.id,
         &SigningRequestTransition::Fail {
-            result: Some(execution_failure(code)),
+            result: Some(execution_refusal(code, reasons)),
         },
     )
     .await?
@@ -1206,7 +1431,7 @@ pub async fn redispatch_unexecuted_requests(
             continue;
         }
         if locked.execution_attempts >= MAX_EXECUTION_ATTEMPTS {
-            if fail_execution(&transaction, &locked, "execution-attempts-exhausted")
+            if fail_execution(&transaction, &locked, "execution-attempts-exhausted", &[])
                 .await?
                 .is_some()
             {
@@ -1283,9 +1508,11 @@ pub async fn claim_dispatched(
 #[derive(Debug, Clone, PartialEq)]
 pub enum DispatchedResult {
     Executed(Option<Value>),
-    /// A stable code; the error itself goes to the task's log.
+    /// A stable code and the reasons a refusal shows people; the error
+    /// itself goes to the task's log.
     Failed {
         code: String,
+        reasons: Vec<String>,
     },
 }
 
@@ -1373,8 +1600,8 @@ pub async fn finish_dispatched(
             .ok_or_else(|| anyhow!("signing request {request_id} is not completed"))?;
             stage_executed(hasura_transaction, &updated, SystemOutcome::Info).await?;
         }
-        DispatchedResult::Failed { code } => {
-            fail_execution(hasura_transaction, &request, &code).await?;
+        DispatchedResult::Failed { code, reasons } => {
+            fail_execution(hasura_transaction, &request, &code, &reasons).await?;
         }
     }
     Ok(true)
@@ -1426,6 +1653,25 @@ pub async fn stage_executed(
         ),
     };
     let user = last_signer(hasura_transaction, request).await?;
+    let mut extra =
+        json!({ "status": request.status.to_string(), "result": request.execution_result });
+    let released = match system {
+        SystemOutcome::Info => released_document_of(request),
+        SystemOutcome::Error => None,
+    };
+    let description = match released {
+        // A held report's release: what it released, who gave the final
+        // signature and the document it stored.
+        Some(document_id) => {
+            let title = super::actions::reports::request_report_title(hasura_transaction, request)
+                .await?
+                .unwrap_or_else(|| action_title(request.action).to_owned());
+            extra["released_document_id"] = json!(document_id);
+            extra["final_signer"] = json!(user.username);
+            release_log_description(&title, &request.code, &user.username, &document_id)
+        }
+        None => description,
+    };
     stage_request_step(
         hasura_transaction,
         request,
@@ -1433,9 +1679,37 @@ pub async fn stage_executed(
         user,
         system,
         description,
-        json!({ "status": request.status.to_string(), "result": request.execution_result }),
+        extra,
     )
     .await
+}
+
+/// The document an executed report request released, if it is one.
+fn released_document_of(request: &SigningRequestRow) -> Option<String> {
+    if !matches!(
+        request.action,
+        SigningAction::GenerateElectionReturns | SigningAction::GenerateReports
+    ) {
+        return None;
+    }
+    request
+        .execution_result
+        .as_ref()?
+        .get("document_id")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// The log description of a held report's release.
+pub fn release_log_description(
+    title: &str,
+    code: &str,
+    final_signer: &str,
+    document_id: &str,
+) -> String {
+    format!(
+        "Released the signed {title} of signing request {code} (document {document_id}); final signature by {final_signer}"
+    )
 }
 
 // Export

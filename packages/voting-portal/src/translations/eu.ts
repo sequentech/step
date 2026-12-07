@@ -171,6 +171,7 @@ const basqueTranslation: TranslationType = {
             printBlocked: "Ezin da boto-papera inprimatu.",
         },
         a11y: {
+            loading: "Kargatzen…",
             skipToContent: "Joan eduki nagusira",
             helpAbout: "{{topic}} atalari buruzko laguntza",
             previewMaterial: "{{title}} aurrebista",
@@ -566,7 +567,7 @@ const basqueTranslation: TranslationType = {
             },
             alerts: {
                 noElections:
-                    "Ez dago bozkatu dezakezun hauteskunderik. Hau eremua ez duelako galdera asoziaturik ez duelako izan daiteke. Mesedez, saiatu berriro geroago edo jarri harremanetan laguntzarekin.",
+                    "Oraindik ez dago bozkatu dezakezun hauteskunderik. Zure hauteskundeek ez dute oraindik argitaratutako botorik. Mesedez, saiatu berriro geroago edo jarri harremanetan laguntzarekin.",
                 electionEventNotPublished:
                     "Hauteskunde gertaera ez da argitaratu oraindik. Mesedez, saiatu berriro geroago edo jarri harremanetan laguntzarekin.",
             },
@@ -576,6 +577,7 @@ const basqueTranslation: TranslationType = {
             },
             votingClosedAt: "Bozketa itxi zen: {{close}} ({{localClose}}).",
             votingClosedOn: "Bozketa itxi zen: {{close}}.",
+            votingNotOpen: "Boto-txartel honetarako bozketa ez dago irekita une honetan.",
         },
         errors: {
             encoding: {

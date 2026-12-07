@@ -190,6 +190,10 @@ const dutchTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Hash kopiëren",
+            copied: "Hash gekopieerd",
+            copyUnavailable:
+                "Kopiëren is hier niet beschikbaar. De hash is geselecteerd: kopieer deze met het toetsenbord.",
         },
         logout: {
             buttonText: "Afmelden",
@@ -1060,6 +1064,40 @@ const dutchTranslation: TranslationType = {
                         text: "Plan onleesbaar — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Onbekend taaktype",
+                        text: "Onbekend taaktype — het type is task of milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Bestand met projecttaken geweigerd",
+                        text: "Bestand met projecttaken geweigerd — de projecttaken van het pakket doorstonden hun controles niet: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Takenkolom ontbreekt of komt dubbel voor",
+                        text: "Takenkolom ontbreekt of komt dubbel voor — het tabblad ProjectTasks heeft elk van id, kind, title, start, end precies één keer nodig.",
+                    },
+                    "text-required": {
+                        lead: "Taakwaarde is geen tekst",
+                        text: "Taakwaarde is geen tekst — cellen in ProjectTasks moeten tekst zijn. Schrijf datums als ISO 8601-tijdstempels met een offset, zoals 2027-03-01T09:00:00+01:00, zodat het rekenblad ze niet in datums omzet.",
+                    },
+                    "too-many": {
+                        lead: "Te veel projecttaken",
+                        text: "Te veel projecttaken — {{message}}. Verdeel het werk over minder taken.",
+                    },
+                    "unheaded-data": {
+                        lead: "Taakgegevens zonder kop",
+                        text: "Taakgegevens zonder kop — {{message}}. Geef die kolom een kop of maak hem leeg.",
+                    },
+                    "unknown-column": {
+                        lead: "Onbekende ProjectTasks-kolom",
+                        text: "Onbekende ProjectTasks-kolom — het tabblad ProjectTasks heeft alleen de kolommen id, kind, title, start, end. Hernoem of verwijder deze.",
+                    },
+                    "unreadable": {
+                        lead: "Projecttaken onleesbaar",
+                        text: "Projecttaken onleesbaar — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Rapport twee keer ingesteld",
@@ -1069,9 +1107,17 @@ const dutchTranslation: TranslationType = {
                         lead: "Geen exemplaren",
                         text: "Geen exemplaren — het rapport {{report}} is ingesteld om geen exemplaren af te drukken. Stel er minstens één in.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Sjabloon van een ander type",
+                        text: "Sjabloon van een ander type — het rapport {{report}} gebruikt sjabloon '{{template}}', dat een sjabloon van type {{template_type}} is.",
+                    },
                     "unknown-election": {
                         lead: "Onbekende verkiezing",
                         text: "Onbekende verkiezing — het rapport {{report}} gaat over verkiezing '{{election}}', die dit plan niet heeft.",
+                    },
+                    "unknown-template": {
+                        lead: "Onbekend sjabloon",
+                        text: "Onbekend sjabloon — het rapport {{report}} gebruikt sjabloon '{{template}}', dat het tabblad Templates van de werkmap niet heeft.",
                     },
                     "unsupported-format": {
                         lead: "Formaat niet beschikbaar",

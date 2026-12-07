@@ -65,6 +65,7 @@ use windmill::services::signing::archive::{
 };
 use windmill::services::signing::crl::{refresh_chain_crls, HttpCrlFetcher};
 use windmill::services::signing::directory::KeycloakUserDirectory;
+use windmill::services::signing::eligibility::ServerHeldAvailability;
 use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::signing::member_keys::{
     configured_service, MemberLogin, StepUpToken,
@@ -76,8 +77,8 @@ use windmill::services::signing::operational_policy::{
 use windmill::services::signing::pdf::PdfPrepared;
 use windmill::services::signing::requests::{
     cancel, event_info, export_requests, get_panel, handover, reads_event_info,
-    refusal_is_logged, report_open_failure, ExportFilter, SigningEventInfo,
-    SigningPanel,
+    refusal_is_logged, report_open_failure, waiting_requests, ExportFilter,
+    SigningEventInfo, SigningPanel, WaitingRequest,
 };
 use windmill::services::signing::rules::{
     capacity, commit_rule, save_signed_rule, SaveRuleInput, SaveRuleOutcome,
@@ -395,14 +396,6 @@ pub async fn approve_signing_request(
     Ok(Json(outcome))
 }
 
-/// Whether this server signs with signers' server-held keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ServerHeldAvailability {
-    Available,
-    NotConfigured,
-}
-
 #[derive(Debug, Deserialize)]
 pub struct NoInput {}
 
@@ -422,11 +415,43 @@ pub async fn server_held_signing(
     _body: Json<NoInput>,
 ) -> SigningReply<ServerHeldSigningOutput> {
     tenant_of(&claims)?;
-    let availability = match configured_service().map_err(internal)? {
-        Some(_) => ServerHeldAvailability::Available,
-        None => ServerHeldAvailability::NotConfigured,
-    };
+    let availability =
+        ServerHeldAvailability::configured().map_err(internal)?;
     Ok(Json(ServerHeldSigningOutput { availability }))
+}
+
+#[derive(Debug, Serialize)]
+pub struct WaitingRequestsOutput {
+    requests: Vec<WaitingRequest>,
+}
+
+/// The event's waiting requests the caller may sign, and those they signed:
+/// their "Waiting for my signature" list, the Post's too.
+#[instrument(skip(claims, services))]
+#[post("/signing-requests/waiting", format = "json", data = "<body>")]
+pub async fn waiting_signing_requests(
+    claims: JwtClaims,
+    services: &State<HarvestServices>,
+    body: Json<EventInfoBody>,
+) -> SigningReply<WaitingRequestsOutput> {
+    let tenant_id = tenant_of(&claims)?;
+    let election_event_id =
+        uuid_of(&body.election_event_id, "election_event_id")?;
+    let caller = SigningCaller::from_claims(&claims);
+    let server_held = ServerHeldAvailability::configured().map_err(internal)?;
+    let mut hasura_client = hasura(services).await?;
+    let hasura_transaction =
+        hasura_client.transaction().await.map_err(internal)?;
+    let requests = waiting_requests(
+        &hasura_transaction,
+        &caller,
+        tenant_id,
+        election_event_id,
+        server_held,
+    )
+    .await
+    .map_err(signing_failure)?;
+    Ok(Json(WaitingRequestsOutput { requests }))
 }
 
 /// The member's step-up token goes on to the signing service, which

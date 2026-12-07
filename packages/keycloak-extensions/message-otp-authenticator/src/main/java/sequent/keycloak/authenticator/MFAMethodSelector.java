@@ -138,6 +138,16 @@ public class MFAMethodSelector implements RequiredActionFactory, RequiredActionP
     }
   }
 
+  static boolean hasSecondFactor(UserModel user) {
+    return credentialTypes.keySet().stream()
+        .anyMatch(
+            type ->
+                user.credentialManager()
+                    .getStoredCredentialsByTypeStream(type)
+                    .findAny()
+                    .isPresent());
+  }
+
   /**
    * The second-factor set-ups this realm offers: those of a supported credential type whose
    * required action is registered and enabled. The form lists them, and only they complete the
@@ -169,6 +179,17 @@ public class MFAMethodSelector implements RequiredActionFactory, RequiredActionP
 
   @Override
   public void requiredActionChallenge(RequiredActionContext context) {
+    // An account that has set up a second factor has nothing to choose: one whose flow made it
+    // register a passkey before this ran (the EMS, meta#15664), or one given this action at its
+    // creation that set one up since. Asking it again would register a second one.
+    UserModel user = context.getUser();
+    if (user != null && hasSecondFactor(user)) {
+      log.info("requiredActionChallenge(): the user has a second factor already");
+      user.removeRequiredAction(PROVIDER_ID);
+      context.getAuthenticationSession().removeRequiredAction(PROVIDER_ID);
+      context.success();
+      return;
+    }
     context.challenge(selectorForm(context, null));
   }
 

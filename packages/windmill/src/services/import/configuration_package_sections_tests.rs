@@ -1338,6 +1338,101 @@ fn sbei_members_act_only_for_a_registered_trustee_and_keep_their_assignment() {
     );
 }
 
+/// Trustees deselected (the Settings default): the live registry is the only
+/// authority for an administrator's trustee link, and the deselected
+/// member's names never satisfy one. Every other roster check is unchanged.
+#[test]
+fn skipped_trustees_check_admin_links_against_live_registered_trustees_only() {
+    use super::super::import_users::{
+        GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy,
+    };
+    let allowed = ImportUsersPrivileges {
+        group_assignment: GroupAssignmentPolicy::AnyGroup,
+        permission_labels: PermissionLabelPolicy::Allowed,
+    };
+    let restricted = ImportUsersPrivileges::default();
+    // The deselected member proposes the genuine trustee and a new one.
+    let proposed = set(&["trustee3", "trustee9"]);
+    let live = || vec![Some("trustee3".to_owned()), None];
+    let skipped = admin_trustee_authority(live(), &proposed, false);
+    assert_eq!(skipped, set(&["trustee3"]));
+    // Control: imported in the same run, the package's names are planned.
+    assert_eq!(
+        admin_trustee_authority(live(), &proposed, true),
+        set(&["trustee3", "trustee9"])
+    );
+
+    // An existing SBEI member with the same genuine link: an unrelated,
+    // permitted profile update previews without a blocker.
+    let rows = read_admin_rows(
+        b"username,group_name,trustee,email\nsbei-tokyo-3,sbei,trustee3,new@example.invalid\n",
+    )
+    .unwrap();
+    let current = BTreeMap::from([(
+        "sbei-tokyo-3".to_owned(),
+        ExistingAdmin {
+            fields: BTreeMap::from([
+                ("trustee".into(), set(&["trustee3"])),
+                ("email".into(), set(&["old@example.invalid"])),
+            ]),
+            ..Default::default()
+        },
+    )]);
+    assert!(admin_detail_problems(&rows, &current, &skipped, &allowed, true).is_empty());
+    let updates = admin_profile_updates(&rows, &current, true);
+    assert_eq!(
+        updates["sbei-tokyo-3"].email.as_deref(),
+        Some("new@example.invalid")
+    );
+    // The link itself is still immutable: a different live link blocks.
+    let mut relinked = current.clone();
+    relinked
+        .get_mut("sbei-tokyo-3")
+        .unwrap()
+        .fields
+        .insert("trustee".into(), set(&["trustee1"]));
+    let problems = admin_detail_problems(&rows, &relinked, &skipped, &allowed, true);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("will not replace it"));
+    // And the unrelated update still needs its own authorization.
+    assert!(!admin_detail_problems(&rows, &current, &skipped, &allowed, false).is_empty());
+
+    // A new administrator bound to the live trustee goes through the
+    // original safeguards: allowed with the scoped grant, refused without.
+    let new = read_admin_rows(b"username,group_name,trustee\nsbei-lima-3,sbei,trustee3\n").unwrap();
+    assert!(admin_detail_problems(&new, &BTreeMap::new(), &skipped, &allowed, true).is_empty());
+    let problems = admin_detail_problems(&new, &BTreeMap::new(), &skipped, &restricted, true);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("requires user-write and role-write"));
+
+    // A trustee only the deselected member proposes is not registered: the
+    // genuine-key blocker, for a new and for an existing administrator.
+    let ghost =
+        read_admin_rows(b"username,group_name,trustee\nsbei-oslo-9,sbei,trustee9\n").unwrap();
+    let problems = admin_detail_problems(&ghost, &BTreeMap::new(), &skipped, &allowed, true);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("unregistered trustee; register its genuine public keys first"));
+    let linked = BTreeMap::from([(
+        "sbei-oslo-9".to_owned(),
+        ExistingAdmin {
+            fields: BTreeMap::from([("trustee".into(), set(&["trustee9"]))]),
+            ..Default::default()
+        },
+    )]);
+    let problems = admin_detail_problems(&ghost, &linked, &skipped, &allowed, true);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("unregistered trustee"));
+    // Control: the same row is fine only when Trustees is imported too.
+    assert!(admin_detail_problems(
+        &ghost,
+        &BTreeMap::new(),
+        &admin_trustee_authority(live(), &proposed, true),
+        &allowed,
+        true
+    )
+    .is_empty());
+}
+
 #[test]
 fn a_package_declaring_companions_is_never_imported_as_one_event() {
     use sequent_core::election_config::companion::{companion_events, CompanionEventsPolicy};
@@ -1593,7 +1688,7 @@ fn twin_of(original: &str, label: Option<&str>) -> Election {
 }
 
 #[test]
-fn only_the_test_twins_labels_are_checked_against_the_tenant() {
+fn only_the_test_twins_labels_are_read_as_twin_labels() {
     // Named like a twin, but not one: never classified by its name.
     let not_a_twin = json!({"test_copy_of": ""});
     let elections = [
@@ -1612,108 +1707,15 @@ fn only_the_test_twins_labels_are_checked_against_the_tenant() {
 }
 
 #[test]
-fn a_legacy_twin_sharing_its_official_label_is_not_checked_against_the_tenant() {
-    // Packages signed before meta#15555 gave the twin its official label.
+fn a_twin_label_is_held_to_one_atomic_label() {
     let elections = [
         labelled_election("e1", json!({}), Some("BANGKOK")),
         twin_of("e1", Some("BANGKOK")),
-        labelled_election("e2", json!({}), Some("PARIS")),
-        twin_of("e2", Some("PARIS-TEST")),
     ];
-    assert_eq!(
-        test_twin_labels(&elections),
-        vec!["BANGKOK".to_string(), "PARIS-TEST".to_string()]
-    );
-    // Only the reserved TEST label is looked up, so another event's
-    // ordinary BANGKOK Post never blocks the legacy package.
-    assert_eq!(
-        reserved_test_twin_labels(&elections),
-        vec!["PARIS-TEST".to_string()]
-    );
-    // The legacy label is still held to one atomic label.
+    assert_eq!(test_twin_labels(&elections), vec!["BANGKOK".to_string()]);
     assert!(test_twin_label_problems(&elections).is_empty());
-    let legacy_list = [twin_of("e1", Some("BANGKOK|PARIS"))];
-    assert!(reserved_test_twin_labels(&legacy_list).is_empty());
-    assert_eq!(test_twin_label_problems(&legacy_list).len(), 1);
-}
-
-#[test]
-fn a_reserved_test_label_on_an_incoming_non_twin_is_a_blocker() {
-    // Named like a twin, but not one: never classified by its name.
-    let not_a_twin = json!({"test_copy_of": "\t"});
-    let elections = [
-        labelled_election("e1", json!({}), Some("BANGKOK")),
-        twin_of("e1", Some("BANGKOK-TEST")),
-        labelled_election("e2", json!({}), Some("BANGKOK-TEST")),
-        labelled_election("e3", not_a_twin, Some("BANGKOK-TEST")),
-    ];
-    let problems = test_label_scope_problems(&elections);
-    assert_eq!(problems.len(), 2, "{problems:?}");
-    assert!(problems[0].contains("'BANGKOK-TEST'"), "{}", problems[0]);
-    assert!(problems[0].contains("e2"), "{}", problems[0]);
-    assert!(problems[1].contains("e3"), "{}", problems[1]);
-}
-
-#[test]
-fn only_official_test_labels_are_checked_against_existing_twins() {
-    let elections = [
-        labelled_election("e1", json!({}), Some("BANGKOK")),
-        labelled_election("e2", json!({}), Some("PARIS-TEST")),
-        labelled_election("e3", json!({}), Some("PARIS-TEST")),
-        twin_of("e1", Some("BANGKOK-TEST")),
-        labelled_election("e4", json!({}), None),
-    ];
-    // An official-only package is checked too.
-    assert_eq!(
-        official_test_labels(&elections[..3]),
-        vec!["PARIS-TEST".to_string()]
-    );
-    // The twins' own labels are never official ones.
-    assert_eq!(
-        official_test_labels(&elections),
-        vec!["PARIS-TEST".to_string()]
-    );
-    assert!(official_test_labels(&elections[..1]).is_empty());
-}
-
-#[test]
-fn an_official_label_an_existing_twin_carries_is_a_blocker() {
-    assert!(official_label_collision_problems(&[]).is_empty());
-    let collision = ("PARIS-TEST".to_string(), "event-b".to_string());
-    let problems = official_label_collision_problems(&[collision]);
-    assert_eq!(problems.len(), 1);
-    assert!(problems[0].contains("'PARIS-TEST'"), "{}", problems[0]);
-    assert!(problems[0].contains("event-b"), "{}", problems[0]);
-}
-
-#[test]
-fn twins_alone_and_legacy_plain_labels_keep_their_scope() {
-    let paired = [
-        labelled_election("e1", json!({}), Some("BANGKOK")),
-        twin_of("e1", Some("BANGKOK-TEST")),
-        labelled_election("e2", json!({}), Some("PARIS")),
-        twin_of("e2", Some("PARIS-TEST")),
-    ];
-    assert!(test_label_scope_problems(&paired).is_empty());
-    // A legacy twin shares its official's plain label, as before.
-    let legacy = [
-        labelled_election("e1", json!({}), Some("BANGKOK")),
-        twin_of("e1", Some("BANGKOK")),
-    ];
-    assert!(test_label_scope_problems(&legacy).is_empty());
-    // A package without twins reserves nothing, whatever its labels.
-    let official = [labelled_election("e1", json!({}), Some("BANGKOK-TEST"))];
-    assert!(test_label_scope_problems(&official).is_empty());
-}
-
-#[test]
-fn a_test_twin_label_already_used_elsewhere_in_the_tenant_is_a_blocker() {
-    assert!(test_label_collision_problems(&[]).is_empty());
-    let collision = ("BANGKOK-TEST".to_string(), "event-b".to_string());
-    let problems = test_label_collision_problems(&[collision]);
-    assert_eq!(problems.len(), 1);
-    assert!(problems[0].contains("'BANGKOK-TEST'"), "{}", problems[0]);
-    assert!(problems[0].contains("event-b"), "{}", problems[0]);
+    let list = [twin_of("e1", Some("BANGKOK|PARIS"))];
+    assert_eq!(test_twin_label_problems(&list).len(), 1);
 }
 
 #[test]

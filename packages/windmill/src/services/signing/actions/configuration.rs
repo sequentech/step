@@ -20,10 +20,11 @@
 //! The approval also signs the lifecycle policies, Open/Close voting rules,
 //! initialization report policies and target schedules with their fingerprints.
 
-use super::{event_ids, gate, refuse, subject_of, EffectProgress};
+use super::{event_ids, gate, refuse, refuse_with_reasons, subject_of, EffectProgress};
 use crate::adapters::publication_files::PgPublicationRows;
 use crate::ports::publication_files::PublicationRows;
 use crate::postgres::ballot_publication::get_ballot_publication_by_id;
+use crate::postgres::configuration_packages::manifest_of_event;
 use crate::postgres::signing::{
     list_signing_rules, list_waiting_signing_requests, lock_signing_event,
     lock_waiting_signing_request, SigningRequestRow,
@@ -32,6 +33,7 @@ use crate::postgres::signing_actions::{
     count_published_configuration_versions, count_scheduled_events_since, last_published_at,
     signing_rules_before,
 };
+use crate::postgres::template::get_template_by_alias;
 use crate::services::ballot_styles::ballot_publication::{
     get_ballot_publication_diff, update_publish_ballot, BallotPublicationValidationError,
 };
@@ -45,6 +47,7 @@ use anyhow::{Context, Result};
 use deadpool_postgres::Transaction;
 use futures::TryStreamExt;
 use sequent_core::ballot::{EInitializeReportPolicy, LifecyclePolicies};
+use sequent_core::election_config::manifest::approved_template_sha256;
 use sequent_core::signing::{CancelReason, SigningAction, SigningRequirement, SigningRule};
 use sequent_core::types::hasura::core::BallotPublication;
 use sequent_core::types::scheduled_outcome::{
@@ -53,7 +56,7 @@ use sequent_core::types::scheduled_outcome::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 /// Whether the ballots and contests changed since the last publication.
@@ -97,6 +100,15 @@ pub struct ConfigurationSubject {
     pub initialization_report_policies: BTreeMap<String, EInitializeReportPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initialization_countries: Option<BTreeMap<String, Vec<String>>>,
+    /// The report templates the approval covers (meta#15657): for each
+    /// template alias the event's signed configuration package names for a
+    /// report, the digest of the stored template
+    /// ([`approved_template_sha256`]). Once executed, a report drawn with one
+    /// of them passes without a new package. `None` for an event imported
+    /// from no package and for requests from before the field, whose
+    /// canonical payload stays as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_templates: Option<BTreeMap<String, String>>,
 }
 
 impl ConfigurationSubject {
@@ -270,6 +282,43 @@ pub fn rule_change(rule: &SigningRule, before: Option<&SigningRule>) -> String {
     }
 }
 
+/// The digests of the report templates the event's signed configuration
+/// package names (alias to [`approved_template_sha256`] of the stored
+/// template), as an approval created now signs them: `None` for an event
+/// imported from no package. A named template that isn't stored, or has no
+/// text document, is left out, so it passes only as the package names it.
+pub async fn report_template_digests(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+) -> Result<Option<BTreeMap<String, String>>> {
+    let tenant_id = tenant_id.to_string();
+    let Some((manifest, _)) = manifest_of_event(
+        hasura_transaction,
+        &tenant_id,
+        &election_event_id.to_string(),
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let aliases: BTreeSet<&str> = manifest
+        .content
+        .reports
+        .iter()
+        .filter_map(|setting| setting.template.as_deref())
+        .collect();
+    let mut digests = BTreeMap::new();
+    for alias in aliases {
+        if let Some(row) = get_template_by_alias(hasura_transaction, &tenant_id, alias).await? {
+            if let Some(digest) = approved_template_sha256(&row.template) {
+                digests.insert(alias.to_owned(), digest);
+            }
+        }
+    }
+    Ok(Some(digests))
+}
+
 /// The subject of publishing `publication`.
 pub async fn configuration_subject(
     hasura_transaction: &Transaction<'_>,
@@ -340,6 +389,8 @@ pub async fn configuration_subject(
             .await?,
         ),
         post_channels: post_channels_of(hasura_transaction, tenant_id, election_event_id, target)
+            .await?,
+        report_templates: report_template_digests(hasura_transaction, tenant_id, election_event_id)
             .await?,
     })
 }
@@ -586,6 +637,26 @@ pub async fn publish(
             ),
         ));
     }
+    // The report templates it covers are still the ones signed: a template
+    // edited since would pass under an approval that never saw it.
+    if signed.report_templates.is_some() {
+        let current = report_template_digests(
+            hasura_transaction,
+            request.tenant_id,
+            request.election_event_id,
+        )
+        .await?;
+        if current != signed.report_templates {
+            return Err(refuse(
+                "report-templates-changed",
+                format!(
+                    "A report template changed since signing request {} started; \
+                     generate the publication again and sign the new request.",
+                    request.code
+                ),
+            ));
+        }
+    }
     #[cfg(feature = "comelec-demo-direct-hsm")]
     if let Some(files_root) =
         crate::services::signing::direct_multi_event::configuration_files_root(
@@ -631,16 +702,24 @@ pub async fn publish(
         &lifecycle,
     )
     .await
-    .map_err(
-        |error| match error.downcast_ref::<BallotPublicationValidationError>() {
-            Some(invalid) => refuse("publication-invalid", invalid.to_string()),
-            None => error,
-        },
-    )?;
+    .map_err(publication_refusal)?;
     Ok(json!({
         "ballot_publication_id": signed.ballot_publication_id,
         "digest": signed.digest,
     }))
+}
+
+/// A publication its validation refused, as a refusal that shows people the
+/// validation's reasons; any other error as it is.
+pub(super) fn publication_refusal(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast_ref::<BallotPublicationValidationError>() {
+        Some(invalid) => refuse_with_reasons(
+            "publication-invalid",
+            invalid.to_string(),
+            invalid.reasons.clone(),
+        ),
+        None => error,
+    }
 }
 
 #[cfg(test)]

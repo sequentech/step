@@ -122,6 +122,9 @@ export type ScanovateCaptureSettings = {
 // the voter holds still before the page takes it.
 export type ScanovateHolding = ScanovateUpload & {
     seconds: number
+    // Where the page asks whether the face check passed, with the Liveness Plus
+    // token of its page, before the photo. Absent from an older authenticator.
+    livenessResult?: ScanovateUpload
 }
 
 export type ScanovateStoredAttribute = {
@@ -173,6 +176,32 @@ type EnrollmentFinish = {
     supportReference?: string
 }
 
+// What the messaging consent covers, as whoever approved its placement declares it.
+export enum MessagingConsentScope {
+    Transactional = "TRANSACTIONAL",
+}
+
+/**
+ * An explicit opt-in to show the Email channel's messaging consent, with its separate notice,
+ * just before the submit button instead of under the channel choice. deferred-registration-user-
+ * creation sends it (context.ftl bridges its messagingConsentPlacementJson) only when its
+ * messaging-consent-placement is BEFORE_SUBMIT, the form has no terms of service, and the realm's
+ * sequent.message-consent-placement holds approved text for the current consent version. Without
+ * it (or with any part missing or wrong) the consent stays in place.
+ */
+export type MessagingConsentPlacement = {
+    // Only the literal true moves the consent.
+    beforeSubmit: true
+    scope: MessagingConsentScope.Transactional
+    // The consent version the notice was approved for; it must be messagingConsentVersion.
+    consentVersion: string
+    // The approved notice, by language tag, exactly as shown. A language without one keeps the
+    // consent in place.
+    notice: Record<string, string>
+    // Approved, enrollment-only transactional checkbox wording by language tag.
+    consentLabel: Record<string, string>
+}
+
 // The channel choice of the enrollment form, when the flow asks for one.
 export type MessagingChoice = {
     // The channels of the submitted Post (every restricted election's common channels before one
@@ -190,6 +219,7 @@ export type MessagingChoice = {
     // What the voter submitted in these fields, when the form comes back with errors
     // (context.ftl's bridge of register.formData).
     messagingFormData?: Record<string, string | undefined>
+    messagingConsentPlacement?: MessagingConsentPlacement
 }
 
 // context.ftl serializes the authenticator's Java enum as its wire value.
@@ -240,6 +270,8 @@ export type KcContextExtensionPerPage = {
     "scanovate-capture.ftl": {
         scanovate: ScanovateCaptureSettings
         stepBack?: boolean
+        // The client's base URL, for the public enrollment link of the iPad notice.
+        clientBaseUrl?: string
     }
     "scanovate-error.ftl": {
         error: string
@@ -247,10 +279,15 @@ export type KcContextExtensionPerPage = {
         code_id: string
         attemptsLeft?: number
         stepBack?: boolean
+        clientBaseUrl?: string
     }
     "scanovate-confirmation.ftl": {
         storedAttributes: ScanovateStoredAttribute[]
         documentType?: string
+        // Keys of attributes read with less certainty: the voter must check them (viz-ocr tier B).
+        reviewAttributes?: string[]
+        // Keys of attributes the document shows it doesn't have, such as no middle name.
+        noneAttributes?: string[]
     }
     "register.ftl": {
         // Absent on pages rendered without context.ftl's bridge.

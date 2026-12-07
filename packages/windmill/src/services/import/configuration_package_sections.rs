@@ -7,7 +7,7 @@
 //! calls these, so preview and convergence checks are the same code.
 
 use super::configuration_package_apply::SectionPreview;
-use crate::services::post_scope::{is_atomic_label, TEST_LABEL_SUFFIX};
+use crate::services::post_scope::is_atomic_label;
 use anyhow::{anyhow, Context, Result};
 use sequent_core::election_config::tenant_package::{TenantConfiguration, TrusteePublic};
 use sequent_core::types::hasura::core::{Tenant, Trustee};
@@ -801,6 +801,25 @@ pub fn admin_detail_problems(
     blockers
 }
 
+/// The trustee names an administrator row may link to, for
+/// [`admin_detail_problems`]: the tenant's live registered trustees and,
+/// only when the Trustees section is imported in the same run, the names the
+/// package registers. A deselected trustee member is never an authority for a
+/// link: its names are ignored, so a link only it would satisfy still blocks
+/// as unregistered, while a link to a trustee the tenant already has is
+/// checked exactly as it would be without a selection.
+pub fn admin_trustee_authority(
+    live: impl IntoIterator<Item = Option<String>>,
+    package: &BTreeSet<String>,
+    trustees_imported: bool,
+) -> BTreeSet<String> {
+    let mut names: BTreeSet<String> = live.into_iter().flatten().collect();
+    if trustees_imported {
+        names.extend(package.iter().cloned());
+    }
+    names
+}
+
 /// The rows of `admin_users.csv` whose accounts do not exist yet, with its
 /// header, so the account-creation importer never rewrites an existing account.
 pub fn absent_admin_rows(
@@ -1038,19 +1057,6 @@ pub fn test_twin_labels(elections: &[sequent_core::types::hasura::core::Election
         .collect()
 }
 
-/// The labels of the package's test twins that the twins build reserves:
-/// `<LABEL>-TEST` (`post_scope::TEST_LABEL_SUFFIX`). Only these are checked
-/// against the tenant: a legacy twin that shares its official election's
-/// plain label keeps importing as it did before (meta#15555).
-pub fn reserved_test_twin_labels(
-    elections: &[sequent_core::types::hasura::core::Election],
-) -> Vec<String> {
-    test_twin_labels(elections)
-        .into_iter()
-        .filter(|label| label.ends_with(TEST_LABEL_SUFFIX))
-        .collect()
-}
-
 /// A blocker for each label of the package's test twins that is not one
 /// canonical permission label: trimmed and atomic
 /// (`post_scope::is_atomic_label`), so never read back as several.
@@ -1064,87 +1070,6 @@ pub fn test_twin_label_problems(
             format!(
                 "the permission label {label:?} of this package's ERT test elections is not one \
                  label: it may not hold '|', '\"', '\\', a control character or surrounding spaces"
-            )
-        })
-        .collect()
-}
-
-/// A blocker for each reserved TEST label of the package's test twins
-/// (`reserved_test_twin_labels`) that an election of the same package, not
-/// itself a test twin, also carries: the package's own events are replaced
-/// on import rather than read from the tenant, so their incoming rows are
-/// checked here, and a TEST label stays a test twins' scope only.
-pub fn test_label_scope_problems(
-    elections: &[sequent_core::types::hasura::core::Election],
-) -> Vec<String> {
-    let reserved: BTreeSet<String> = reserved_test_twin_labels(elections).into_iter().collect();
-    elections
-        .iter()
-        .filter(|election| !crate::services::election_event_status::is_test_copy(election))
-        .filter_map(|election| {
-            let label = election.permission_label.as_deref()?;
-            let pair = (label.to_string(), election.id.clone());
-            reserved.contains(label).then_some(pair)
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|(label, election)| {
-            format!(
-                "the permission label '{label}' of this package's ERT test elections is also \
-                 carried by its election {election}, which is not an ERT test election; a TEST \
-                 label may be carried only by ERT test elections"
-            )
-        })
-        .collect()
-}
-
-/// A blocker for each label of the package's test twins that an election of
-/// another event, not itself a test twin, already carries in the tenant:
-/// labels are tenant-wide, so the twins would join that election's scope.
-pub fn test_label_collision_problems(collisions: &[(String, String)]) -> Vec<String> {
-    collisions
-        .iter()
-        .map(|(label, event)| {
-            format!(
-                "the permission label '{label}' of this package's ERT test elections is \
-                 already used in event {event} by an election that is not an ERT test \
-                 election; labels are tenant-wide, so relabel that election before applying"
-            )
-        })
-        .collect()
-}
-
-/// The TEST labels the package's elections that are not test twins carry,
-/// each once: a legacy official label that ends in `-TEST`
-/// (`post_scope::TEST_LABEL_SUFFIX`). Only these can meet a test twin's
-/// reserved label in the tenant; every other official label is never
-/// checked, so a legacy official label keeps importing as before.
-pub fn official_test_labels(
-    elections: &[sequent_core::types::hasura::core::Election],
-) -> Vec<String> {
-    elections
-        .iter()
-        .filter(|election| !crate::services::election_event_status::is_test_copy(election))
-        .filter_map(|election| election.permission_label.as_deref())
-        .filter(|label| label.ends_with(TEST_LABEL_SUFFIX))
-        .map(str::to_string)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
-}
-
-/// A blocker for each label of the package's elections that are not test
-/// twins that a test twin of another event already carries in the tenant:
-/// labels are tenant-wide, so the official election would join that twin's
-/// TEST scope, and every administrator assigned it would see the election.
-pub fn official_label_collision_problems(collisions: &[(String, String)]) -> Vec<String> {
-    collisions
-        .iter()
-        .map(|(label, event)| {
-            format!(
-                "the permission label '{label}' of this package's official elections is \
-                 already the TEST label of an ERT test election in event {event}; labels are \
-                 tenant-wide, so relabel one of them before applying"
             )
         })
         .collect()

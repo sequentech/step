@@ -418,7 +418,6 @@ async fn insert_application_writes_the_application_with_its_enum_and_json_column
             "labels": {"label": 1},
             "annotations": {
                 "session_id": "session-1",
-                "credentials": null,
                 "verified_by": null,
                 "rejection_reason": null,
                 "rejection_message": null,
@@ -432,8 +431,222 @@ async fn insert_application_writes_the_application_with_its_enum_and_json_column
             "verification_type": "AUTOMATIC",
             "status": "ACCEPTED",
             "permission_label": "label-a",
+            "credentials": null,
         })
     );
+    tx.rollback().await.unwrap();
+}
+
+// meta#15627: the applicant's credentials (password hash and salt) are kept
+// only in the `credentials` column, which no Hasura role selects, and only
+// while a reviewer may still approve the application.
+
+const CREDENTIALS: &str = r#"[{"type": "password", "secretData": "fixture-hash"}]"#;
+
+fn credentials() -> Value {
+    serde_json::from_str(CREDENTIALS).unwrap()
+}
+
+async fn insert_enrolled(tx: &Transaction<'_>, scope: Scope, status: ApplicationStatus) -> Uuid {
+    application::insert_application(
+        tx,
+        &scope.tenant_id(),
+        &scope.event_id(),
+        &None,
+        "applicant-1",
+        &HashMap::new(),
+        &None,
+        &annotations(json!({"credentials": credentials(), "mismatches": 1})),
+        &ApplicationType::AUTOMATIC,
+        &status,
+        &None,
+    )
+    .await
+    .unwrap();
+    scalar(
+        tx,
+        "SELECT id FROM sequent_backend.applications
+         WHERE tenant_id = $1 AND applicant_id = 'applicant-1'",
+        &[&scope.tenant],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn insert_application_keeps_the_credentials_out_of_the_annotations() {
+    for (status, kept) in [
+        (ApplicationStatus::PENDING, Some(credentials())),
+        (ApplicationStatus::REJECTED, Some(credentials())),
+        (ApplicationStatus::ACCEPTED, None),
+    ] {
+        let mut client = connect().await;
+        let tx = client.transaction().await.unwrap();
+        let f = Fixture::new(&tx, line!());
+        let a = f.scope().await;
+        let id = insert_enrolled(&tx, a, status.clone()).await;
+
+        let row = application_row(&tx, a, id).await;
+        assert!(
+            row["annotations"].get("credentials").is_none(),
+            "{status}: {row}"
+        );
+        assert_eq!(
+            row["credentials"],
+            kept.clone().unwrap_or(Value::Null),
+            "{status}"
+        );
+        assert_eq!(
+            application::get_application_credentials(
+                &tx,
+                &id.to_string(),
+                &a.tenant_id(),
+                &a.event_id()
+            )
+            .await
+            .unwrap(),
+            kept,
+            "{status}"
+        );
+        tx.rollback().await.unwrap();
+    }
+}
+
+/// A pending application as stored before meta#15627: credentials in the
+/// annotations, none in the column.
+async fn legacy_pending(f: &Fixture<'_, '_>, scope: Scope, area: Uuid) -> Uuid {
+    f.application(
+        scope,
+        ApplicationRow {
+            annotations: Some(json!({"session_id": "kept", "credentials": credentials()})),
+            ..pending(area, 1)
+        },
+    )
+    .await
+}
+
+#[tokio::test]
+async fn accepting_an_application_removes_its_credentials() {
+    let mut client = connect().await;
+    let tx = client.transaction().await.unwrap();
+    let f = Fixture::new(&tx, line!());
+    let a = f.scope().await;
+    let area = f.area(a, "Area", "Post").await;
+    let legacy = legacy_pending(&f, a, area).await;
+    let enrolled = insert_enrolled(&tx, a, ApplicationStatus::PENDING).await;
+
+    for id in [legacy, enrolled] {
+        // What confirm_application reads before accepting.
+        assert_eq!(
+            application::get_application_credentials(
+                &tx,
+                &id.to_string(),
+                &a.tenant_id(),
+                &a.event_id()
+            )
+            .await
+            .unwrap(),
+            Some(credentials())
+        );
+        let updated = application::update_application_status(
+            &tx,
+            &id.to_string(),
+            &a.tenant_id(),
+            &a.event_id(),
+            "voter-7",
+            ApplicationStatus::ACCEPTED,
+            ApplicationType::MANUAL,
+            None,
+            None,
+            "Admin Name",
+            &vec![],
+        )
+        .await
+        .unwrap();
+
+        assert!(updated
+            .annotations
+            .as_ref()
+            .unwrap()
+            .get("credentials")
+            .is_none());
+        let row = application_row(&tx, a, id).await;
+        assert!(row["annotations"].get("credentials").is_none(), "{row}");
+        assert_eq!(row["credentials"], Value::Null);
+        assert_eq!(
+            application::get_application_credentials(
+                &tx,
+                &id.to_string(),
+                &a.tenant_id(),
+                &a.event_id()
+            )
+            .await
+            .unwrap(),
+            None
+        );
+    }
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn rejecting_an_application_removes_its_credentials_from_the_annotations() {
+    let mut client = connect().await;
+    let tx = client.transaction().await.unwrap();
+    let f = Fixture::new(&tx, line!());
+    let a = f.scope().await;
+    let area = f.area(a, "Area", "Post").await;
+    let legacy = legacy_pending(&f, a, area).await;
+    let enrolled = insert_enrolled(&tx, a, ApplicationStatus::PENDING).await;
+
+    for id in [legacy, enrolled] {
+        let updated = application::update_application_status(
+            &tx,
+            &id.to_string(),
+            &a.tenant_id(),
+            &a.event_id(),
+            "voter-7",
+            ApplicationStatus::REJECTED,
+            ApplicationType::MANUAL,
+            Some("no-matching-voter".to_string()),
+            None,
+            "Admin Name",
+            &vec![],
+        )
+        .await
+        .unwrap();
+
+        assert!(updated
+            .annotations
+            .as_ref()
+            .unwrap()
+            .get("credentials")
+            .is_none());
+        let row = application_row(&tx, a, id).await;
+        assert!(row["annotations"].get("credentials").is_none(), "{row}");
+        // Kept where no Hasura role reads it, for a later approval.
+        assert_eq!(row["credentials"], credentials());
+    }
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_application_read_back_never_carries_legacy_credentials() {
+    let mut client = connect().await;
+    let tx = client.transaction().await.unwrap();
+    let f = Fixture::new(&tx, line!());
+    let a = f.scope().await;
+    let area = f.area(a, "Area", "Post").await;
+    let id = legacy_pending(&f, a, area).await;
+
+    let read = application::get_application_for_update(
+        &tx,
+        &id.to_string(),
+        &a.tenant_id(),
+        &a.event_id(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(read.annotations, Some(json!({"session_id": "kept"})));
     tx.rollback().await.unwrap();
 }
 
@@ -936,6 +1149,37 @@ async fn get_applications_by_election_fails_for_an_election_outside_the_event() 
     .unwrap_err();
 
     assert_eq!(error.to_string(), "No election found");
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn get_labelled_applications_returns_the_events_applications_with_their_own_labels() {
+    let mut client = connect().await;
+    let tx = client.transaction().await.unwrap();
+    let f = Fixture::new(&tx, line!());
+    let a = f.scope().await;
+    let sibling = f.event_in(a.tenant).await;
+    let area = f.area(a, "Area", "Post").await;
+    let north = f.application(a, labelled(area, "north")).await;
+    let unlabelled = f.application(a, pending(area, 1)).await;
+    f.application(sibling, labelled(area, "north")).await;
+
+    let listed: Vec<(String, Option<String>)> =
+        application::get_labelled_applications(&tx, &a.tenant_id(), &a.event_id())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|labelled| (labelled.application.id, labelled.permission_label))
+            .collect();
+
+    assert_eq!(
+        sorted(listed),
+        sorted(vec![
+            (north.to_string(), Some("north".to_string())),
+            (unlabelled.to_string(), None),
+        ])
+    );
+    assert_invalid_uuid(application::get_labelled_applications(&tx, BAD_UUID, &a.event_id()).await);
     tx.rollback().await.unwrap();
 }
 

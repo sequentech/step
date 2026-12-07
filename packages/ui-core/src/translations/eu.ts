@@ -189,6 +189,9 @@ const basqueTranslation: TranslationType = {
         },
         hash: {
             header: "Hasha:",
+            copy: "Kopiatu hasha",
+            copied: "Hasha kopiatu da",
+            copyUnavailable: "Ezin da hemen kopiatu. Hasha hautatuta dago: kopiatu teklatuarekin.",
         },
         logout: {
             buttonText: "Saioa itxi",
@@ -1059,6 +1062,40 @@ const basqueTranslation: TranslationType = {
                         text: "Plana ezin da irakurri — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Zeregin mota ezezaguna",
+                        text: "Zeregin mota ezezaguna — mota task edo milestone da.",
+                    },
+                    "member-invalid": {
+                        lead: "Proiektuko zereginen fitxategia baztertuta",
+                        text: "Proiektuko zereginen fitxategia baztertuta — paketeko proiektu-zereginek ez dituzte egiaztapenak gainditu: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Zereginen zutabea falta da edo errepikatuta dago",
+                        text: "Zereginen zutabea falta da edo errepikatuta dago — ProjectTasks fitxak id, kind, title, start, end zutabeetako bakoitza behin behar du, ez gehiago.",
+                    },
+                    "text-required": {
+                        lead: "Testua ez den zeregin balioa",
+                        text: "Testua ez den zeregin balioa — ProjectTasks gelaxkek testua izan behar dute. Idatzi datak desplazamendua duten ISO 8601 denbora-zigilu gisa, adibidez 2027-03-01T09:00:00+01:00, kalkulu-orriak data bihur ez ditzan.",
+                    },
+                    "too-many": {
+                        lead: "Proiektuko zeregin gehiegi",
+                        text: "Proiektuko zeregin gehiegi — {{message}}. Banatu lana zeregin gutxiagotan.",
+                    },
+                    "unheaded-data": {
+                        lead: "Goibururik gabeko zeregin datuak",
+                        text: "Goibururik gabeko zeregin datuak — {{message}}. Jarri goiburu bat zutabe horri edo hustu.",
+                    },
+                    "unknown-column": {
+                        lead: "ProjectTasks zutabe ezezaguna",
+                        text: "ProjectTasks zutabe ezezaguna — ProjectTasks fitxak zutabe hauek baino ez ditu: id, kind, title, start, end. Aldatu izena edo ezabatu.",
+                    },
+                    "unreadable": {
+                        lead: "Proiektuko zereginak irakurtezinak",
+                        text: "Proiektuko zereginak irakurtezinak — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Txostena bi aldiz ezarria",
@@ -1068,9 +1105,17 @@ const basqueTranslation: TranslationType = {
                         lead: "Kopiarik ez",
                         text: "Kopiarik ez — {{report}} txostena kopiarik ez inprimatzeko ezarrita dago. Ezarri gutxienez bat.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Beste mota bateko txantiloia",
+                        text: 'Beste mota bateko txantiloia — {{report}} txostenak "{{template}}" txantiloia erabiltzen du, eta {{template_type}} motako txantiloia da.',
+                    },
                     "unknown-election": {
                         lead: "Hauteskunde ezezaguna",
                         text: 'Hauteskunde ezezaguna — {{report}} txostena "{{election}}" hauteskundeari buruzkoa da, eta plan honetan ez dago hauteskunde hori.',
+                    },
+                    "unknown-template": {
+                        lead: "Txantiloi ezezaguna",
+                        text: 'Txantiloi ezezaguna — {{report}} txostenak "{{template}}" txantiloia erabiltzen du, eta liburuaren Templates orrian ez dago.',
                     },
                     "unsupported-format": {
                         lead: "Formatua ez dago erabilgarri",

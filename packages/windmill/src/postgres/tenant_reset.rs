@@ -47,6 +47,9 @@ pub const PRESERVED_TABLES: &[(&str, &str)] = &[
     ("tenant_reset_state", "marks the reset in progress"),
 ];
 
+/// The reset's own rows among `PRESERVED_TABLES`.
+const RESET_OWN_TABLES: &[&str] = &["tenant_reset_baseline", "tenant_reset_state"];
+
 /// Cast-vote sealing rows are removed with their election event (ON DELETE
 /// CASCADE), which is the only way their guard lets them go.
 const DELETED_WITH_THEIR_EVENT: &[&str] = &["cast_vote_sealing_required", "cast_vote_seal_key"];
@@ -91,6 +94,31 @@ pub const NOT_RESTORED_TABLES: &[(&str, &str)] = &[
     ),
 ];
 
+/// Plugin tables: never captured into a baseline nor restored from one (an
+/// older baseline that holds plugin rows is ignored for them), and not
+/// emptied wholesale. A reset returns each plugin a package can configure
+/// (Projects) to its never-used state: its records go and it is turned off,
+/// even when the baseline was captured with it on. Every other plugin's rows
+/// and every plugin's own history are kept. Deleting a whole tenant still
+/// deletes them all.
+pub const PLUGIN_TABLES: &[(&str, &str)] = &[
+    (
+        "plugin_tenant",
+        "plugin on/off state: Projects is turned off; other plugins are kept",
+    ),
+    (
+        "plugin_record",
+        "plugin data: Projects' projects and tasks go; other plugins' are kept",
+    ),
+    (
+        "plugin_record_event",
+        "append-only plugin history, kept with an entry for the reset",
+    ),
+];
+
+/// The actor a reset's plugin changes are recorded under.
+pub const RESET_ACTOR: &str = "tenant-reset";
+
 /// Documents and secrets created by staging a package are not part of the
 /// tenant before its first import, even when the baseline is taken after
 /// the upload.
@@ -102,12 +130,15 @@ pub enum TableRole {
     TenantLog,
     NotRestored,
     Restored,
+    Plugin,
 }
 
 pub fn table_role(name: &str) -> TableRole {
     let listed = |list: &[(&str, &str)]| list.iter().any(|(table, _)| *table == name);
     if listed(PRESERVED_TABLES) {
         TableRole::Preserved
+    } else if listed(PLUGIN_TABLES) {
+        TableRole::Plugin
     } else if listed(TENANT_LOG_TABLES) {
         TableRole::TenantLog
     } else if listed(NOT_RESTORED_TABLES) {
@@ -334,6 +365,96 @@ pub async fn other_tenants_exist(
     Ok(row.get(0))
 }
 
+/// The tenants other than `tenant_id`, with their slugs, by slug. With
+/// `lock`, it also takes the lock that keeps new tenants out until the
+/// transaction ends.
+pub async fn other_tenants(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    lock: bool,
+) -> Result<Vec<(Uuid, String)>> {
+    let tenant = parse_uuid_v4(tenant_id)?;
+    if lock {
+        tx.batch_execute("LOCK TABLE sequent_backend.tenant IN SHARE ROW EXCLUSIVE MODE")
+            .await
+            .context("Error locking the tenant table")?;
+    }
+    let rows = tx
+        .query(
+            "SELECT id, slug FROM sequent_backend.tenant WHERE id <> $1 ORDER BY slug, id",
+            &[&tenant],
+        )
+        .await
+        .context("Error listing tenants")?;
+    Ok(rows.iter().map(|row| (row.get(0), row.get(1))).collect())
+}
+
+/// The operator-provisioned tables (`PRESERVED_TABLES`, except the reset's
+/// own) that have rows of the tenant. Their guards never let those rows go,
+/// so a tenant that has any can't be deleted.
+pub async fn operator_provisioned_tables(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+) -> Result<Vec<String>> {
+    let tenant = parse_uuid_v4(tenant_id)?;
+    let mut tables = vec![];
+    for table in tenant_tables(tx).await? {
+        if table.role != TableRole::Preserved || RESET_OWN_TABLES.contains(&table.name.as_str()) {
+            continue;
+        }
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM sequent_backend.{} WHERE tenant_id = $1)",
+            quote_ident(&table.name)
+        );
+        let found: bool = tx
+            .query_one(sql.as_str(), &[&tenant])
+            .await
+            .with_context(|| format!("Error reading {}", table.name))?
+            .get(0);
+        if found {
+            tables.push(table.name);
+        }
+    }
+    Ok(tables)
+}
+
+/// Deletes every row of a tenant that the super-admin tenant's reset deletes,
+/// its tenant-level log rows and reset tasks included, then the tenant
+/// itself. A tenant with operator-provisioned rows can't be deleted
+/// (`operator_provisioned_tables`). Needs `allow_tenant_reset` for that tenant in the same
+/// transaction. A tenant already gone deletes nothing. Returns rows deleted
+/// per table.
+#[instrument(skip(tx), err)]
+pub async fn delete_tenant_rows(tx: &Transaction<'_>, tenant_id: &str) -> Result<TableCounts> {
+    let tenant = parse_uuid_v4(tenant_id)?;
+    let mut counts = TableCounts::new();
+    let mut tables = tenant_tables(tx).await?;
+    tables.reverse();
+    for table in tables {
+        // Operator-provisioned tables: the deletion is refused while the
+        // tenant has rows in them, and some guards refuse any DELETE
+        // statement on them, even one that matches nothing.
+        let provisioned =
+            table.role == TableRole::Preserved && !RESET_OWN_TABLES.contains(&table.name.as_str());
+        if provisioned || DELETED_WITH_THEIR_EVENT.contains(&table.name.as_str()) {
+            continue;
+        }
+        let sql = format!(
+            "DELETE FROM sequent_backend.{} WHERE tenant_id = $1",
+            quote_ident(&table.name)
+        );
+        let deleted = tx
+            .execute(sql.as_str(), &[&tenant])
+            .await
+            .with_context(|| format!("Error deleting the tenant's rows from {}", table.name))?;
+        if deleted > 0 {
+            counts.insert(table.name, deleted);
+        }
+    }
+    crate::postgres::tenant::delete_tenant(tx, tenant_id).await?;
+    Ok(counts)
+}
+
 /// Takes the configuration package Apply lock of the tenant until the
 /// transaction ends; false when an Apply holds it.
 pub async fn try_application_lock(tx: &Transaction<'_>, tenant_id: &str) -> Result<bool> {
@@ -547,6 +668,66 @@ pub async fn restore_tenant_row(
     Ok(())
 }
 
+/// Puts the tenant row's fields back to a newly created tenant's, for a
+/// tenant with no baseline: labels, annotations, voting channels and settings
+/// take their column defaults, keeping configuration_signing (package signing
+/// trust survives a reset) and is_active.
+pub async fn reset_tenant_row(tx: &Transaction<'_>, tenant_id: &str) -> Result<()> {
+    let tenant = parse_uuid_v4(tenant_id)?;
+    tx.execute(
+        r#"UPDATE sequent_backend.tenant t SET
+               labels = DEFAULT,
+               annotations = DEFAULT,
+               voting_channels = DEFAULT,
+               settings = CASE
+                   WHEN t.settings ? 'configuration_signing' THEN
+                       jsonb_build_object('configuration_signing', t.settings -> 'configuration_signing')
+               END
+           WHERE t.id = $1"#,
+        &[&tenant],
+    )
+    .await
+    .context("Error resetting the tenant row")?;
+    Ok(())
+}
+
+/// The tenant-level rows a newly created tenant has, for a tenant with no
+/// baseline: the key of its log (`boards/<env>tenant<id>/protocol-manager`,
+/// or `/external-signer` for an external key), which the kept log goes on
+/// signing with. Matched for any environment slug: the one the log was made
+/// under names it. Holds the tenant log's lock until the transaction ends,
+/// so a key being created now is either captured or made after the purge.
+pub async fn capture_new_tenant_rows(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+) -> Result<Map<String, Value>> {
+    let tenant = parse_uuid_v4(tenant_id)?;
+    tx.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+        &[&format!("tenant-log:{tenant_id}")],
+    )
+    .await
+    .context("Error taking the tenant log lock")?;
+    let pattern = format!(
+        "^boards/[^/]*tenant{}/(protocol-manager|external-signer)$",
+        tenant.simple()
+    );
+    let rows: Value = tx
+        .query_one(
+            "SELECT coalesce(jsonb_agg(to_jsonb(r)), '[]'::jsonb) FROM sequent_backend.secret r \
+             WHERE r.tenant_id = $1 AND r.election_event_id IS NULL AND r.key ~ $2",
+            &[&tenant, &pattern],
+        )
+        .await
+        .context("Error capturing the tenant log's key")?
+        .get(0);
+    let mut captured = Map::new();
+    if rows.as_array().is_some_and(|r| !r.is_empty()) {
+        captured.insert("secret".into(), rows);
+    }
+    Ok(captured)
+}
+
 fn capture_filter(table: &TenantTable) -> String {
     match table.name.as_str() {
         "document" => " AND r.id NOT IN (SELECT s.document_id \
@@ -609,7 +790,7 @@ pub async fn purge_tenant_rows(
     for table in tables {
         let name = quote_ident(&table.name);
         let deleted = match table.role {
-            TableRole::Preserved => continue,
+            TableRole::Preserved | TableRole::Plugin => continue,
             _ if DELETED_WITH_THEIR_EVENT.contains(&table.name.as_str()) => continue,
             TableRole::TenantLog if !table.has_event => continue,
             TableRole::TenantLog => {
@@ -637,7 +818,29 @@ pub async fn purge_tenant_rows(
             counts.insert(table.name, deleted);
         }
     }
+    let projects = reset_projects(tx, tenant).await?;
+    if projects.records_deleted > 0 {
+        counts.insert("plugin_record".into(), projects.records_deleted);
+    }
     Ok(counts)
+}
+
+/// Returns the tenant's Projects to their never-used state: projects,
+/// tasks and the schedule source each import linked them to are deleted, and
+/// the plugin is turned off. Its history is kept. Needs
+/// `allow_tenant_reset` in the same transaction; changes nothing twice.
+pub async fn reset_projects(
+    tx: &Transaction<'_>,
+    tenant: Uuid,
+) -> Result<sequent_plugin_host::postgres::PluginReset> {
+    sequent_plugin_host::postgres::reset_tenant_plugin(
+        tx,
+        tenant,
+        &sequent_plugin_projects::application::MANIFEST,
+        RESET_ACTOR,
+    )
+    .await
+    .map_err(|error| anyhow!("Error resetting the tenant's Projects: {error}"))
 }
 
 /// Inserts the baseline's rows again, parents first. Rows of tables that
@@ -790,6 +993,11 @@ mod tests {
         assert_eq!(table_role("audit_log_outbox"), TableRole::TenantLog);
         assert_eq!(table_role("tenant_reset_baseline"), TableRole::Preserved);
         assert_eq!(table_role("trustee"), TableRole::Restored);
+        // Never captured into a baseline or restored from one, and not
+        // operator-provisioned: deleting the whole tenant still deletes them.
+        for plugin in ["plugin_tenant", "plugin_record", "plugin_record_event"] {
+            assert_eq!(table_role(plugin), TableRole::Plugin, "{plugin}");
+        }
     }
 
     #[test]
@@ -799,6 +1007,7 @@ mod tests {
             .iter()
             .chain(TENANT_LOG_TABLES)
             .chain(NOT_RESTORED_TABLES)
+            .chain(PLUGIN_TABLES)
         {
             assert!(seen.insert(*name), "{name} is listed twice");
         }

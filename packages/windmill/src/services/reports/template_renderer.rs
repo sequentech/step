@@ -95,6 +95,19 @@ static GLOBAL_RT: Lazy<Runtime> = Lazy::new(|| {
         .expect("Failed to build global Tokio runtime")
 });
 
+/// Runs `op` on the rayon `pool` from a task on the multi-thread runtime
+/// (meta#15652).
+fn install_off_runtime<OP, R>(pool: &rayon::ThreadPool, op: OP) -> R
+where
+    OP: FnOnce() -> R + Send,
+    R: Send,
+{
+    // `install` blocks this thread until every batch is done, and the batches use
+    // connections driven by this runtime: hand this worker's queue to another
+    // thread first, or the runtime stalls.
+    tokio::task::block_in_place(|| pool.install(op))
+}
+
 /// Return the encrypted voter attributes explicitly declared by the template
 /// currently assigned to a report type. Callers use this before enqueueing a
 /// report so permission checks happen in the authenticated request, while the
@@ -136,7 +149,7 @@ pub enum GenerateReportMode {
     REAL,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ReportOrigins {
     pub tenant_id: String,
     pub election_event_id: String,
@@ -194,6 +207,29 @@ pub fn generation_copies(report: Option<&Report>) -> u32 {
     report.map(Report::copy_count).unwrap_or(1)
 }
 
+/// Default page header: the document title, inside the 0.6in side margins.
+pub const DEFAULT_PDF_HEADER_TEMPLATE: &str =
+    r#"<div style="font:8pt Arial;width:100%;padding:0 0.6in"><span class="title"></span></div>"#;
+/// Default page footer: "Page X of Y". Never Chrome's date/url fields.
+pub const DEFAULT_PDF_FOOTER_TEMPLATE: &str = r#"<div style="font:8pt Arial;width:100%;padding:0 0.6in;text-align:right">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#;
+
+/// Turns the page header/footer on when the template leaves it unset and the
+/// renderer opts in, and fills any missing header/footer template whenever
+/// it is on, so Chrome never prints its own date and file URL.
+pub fn apply_page_header_footer(pdf_options: &mut PrintToPdfOptionsLocal, opt_in: bool) {
+    if pdf_options.display_header_footer.is_none() && opt_in {
+        pdf_options.display_header_footer = Some(true);
+    }
+    if pdf_options.display_header_footer == Some(true) {
+        pdf_options
+            .header_template
+            .get_or_insert_with(|| DEFAULT_PDF_HEADER_TEMPLATE.to_string());
+        pdf_options
+            .footer_template
+            .get_or_insert_with(|| DEFAULT_PDF_FOOTER_TEMPLATE.to_string());
+    }
+}
+
 /// Trait that defines the behavior for rendering templates
 #[async_trait]
 pub trait TemplateRenderer: Debug {
@@ -211,6 +247,12 @@ pub trait TemplateRenderer: Debug {
         false
     }
 
+    /// Whether the PDF gets the default page header (title) and footer
+    /// ("Page X of Y") in the margin. Full-page layouts opt out.
+    fn page_header_footer(&self) -> bool {
+        true
+    }
+
     /// The protected action whose signatures this report needs when the
     /// event's rule asks for them; the report then gets a signature page.
     /// Who asked for the report, when its task does not say.
@@ -221,6 +263,14 @@ pub trait TemplateRenderer: Debug {
     /// A quorum-authorized credential is private to its original requester.
     fn is_signed_manual_verification(&self) -> bool {
         false
+    }
+
+    /// The purpose a real or preview document of this report is stored with.
+    fn document_purpose(
+        &self,
+        is_real: bool,
+    ) -> Option<sequent_core::types::hasura::core::DocumentPurpose> {
+        report_document_purpose(&self.get_report_type(), is_real)
     }
 
     fn signing_action(&self) -> Option<SigningAction> {
@@ -819,6 +869,8 @@ pub trait TemplateRenderer: Debug {
             .fill_extra_config_with_default(tpl_pdf_options, tpl_report_options, tpl_email, tpl_sms)
             .await
             .map_err(|e| anyhow!("Error getting the extra config: {e:?}"))?;
+        let mut ext_cfg = ext_cfg;
+        apply_page_header_footer(&mut ext_cfg.pdf_options, self.page_header_footer());
         debug!("Extra config read: {ext_cfg:?}");
 
         // Get the default user template document if needed
@@ -907,6 +959,7 @@ pub trait TemplateRenderer: Debug {
             hasura_transaction,
             tenant_id,
             election_event_id,
+            self.get_election_id().as_deref(),
             &self.get_report_type(),
             &user_tpl_document,
         )
@@ -979,7 +1032,7 @@ pub trait TemplateRenderer: Debug {
                 .with_context(|| "Failed to build thread pool")?;
 
             // Process batches concurrently.
-            let batch_file_paths: Vec<PathBuf> = batch_pool.install(|| {
+            let batch_file_paths: Vec<PathBuf> = install_off_runtime(&batch_pool, || {
                 (0..num_batches)
                     .into_par_iter()
                     .map(|batch_index| -> Result<PathBuf, anyhow::Error> {
@@ -1132,7 +1185,7 @@ pub trait TemplateRenderer: Debug {
         annotations.purpose = if is_real && self.is_signed_manual_verification() {
             Some(sequent_core::types::hasura::core::DocumentPurpose::SignedManualVerification)
         } else {
-            report_document_purpose(&self.get_report_type(), is_real)
+            self.document_purpose(is_real)
         };
 
         // A report whose action needs signatures gets its signature page,
@@ -1856,6 +1909,165 @@ mod copies_and_formats_tests {
         assert_eq!(
             refused.to_string(),
             "the PARTICIPATION_REPORT report cannot be generated in csv: it supports pdf"
+        );
+    }
+}
+
+#[cfg(test)]
+mod batch_pool_runtime_tests {
+    use super::install_off_runtime;
+    use rayon::prelude::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::sync::{mpsc, oneshot};
+
+    /// meta#15652: the batched-PDF branch runs its batches on a rayon pool,
+    /// each on its own runtime, while they use connections driven by the
+    /// worker's runtime. With one runtime worker, the batches can finish only
+    /// if that worker is free to run the tasks they talk to.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn batches_finish_while_they_need_the_outer_runtime() {
+        // `tokio::time::timeout` would stall along with the runtime: watch
+        // from an OS thread instead.
+        let done = Arc::new(AtomicBool::new(false));
+        let watchdog_done = done.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(10));
+            if !watchdog_done.load(Ordering::SeqCst) {
+                eprintln!("batches_finish_while_they_need_the_outer_runtime: runtime stalled");
+                std::process::exit(101);
+            }
+        });
+
+        // Stands in for a connection driven by the outer runtime.
+        let (requests, mut incoming) = mpsc::unbounded_channel::<(usize, oneshot::Sender<usize>)>();
+        tokio::spawn(async move {
+            while let Some((batch, answer)) = incoming.recv().await {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                let _ = answer.send(batch * 10);
+            }
+        });
+
+        // A windmill task runs on a runtime worker (the test body itself
+        // would run on the test thread, outside the worker pool).
+        let results = tokio::spawn(async move {
+            // Like GLOBAL_RT: a separate runtime each rayon thread blocks on.
+            let batch_rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(4)
+                .build()
+                .unwrap();
+
+            let results: Vec<usize> = install_off_runtime(&pool, || {
+                (0..8usize)
+                    .into_par_iter()
+                    .map(|batch| {
+                        batch_rt.block_on(async {
+                            let (answer, answered) = oneshot::channel();
+                            requests.send((batch, answer)).unwrap();
+                            answered.await.unwrap()
+                        })
+                    })
+                    .collect()
+            });
+            tokio::task::spawn_blocking(move || drop(batch_rt))
+                .await
+                .unwrap();
+            results
+        })
+        .await
+        .unwrap();
+
+        // The outer runtime keeps running after the batches.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        done.store(true, Ordering::SeqCst);
+        assert_eq!(results, (0..8).map(|batch| batch * 10).collect::<Vec<_>>());
+    }
+}
+
+#[cfg(test)]
+mod page_header_footer_tests {
+    use super::*;
+    use crate::services::reports::{
+        ballot_images::BallotImagesTemplate, initialization::InitializationTemplate,
+        voter_information_letter::VoterInformationLetterTemplate, vvpat::VvpatTemplate,
+    };
+
+    fn ids() -> ReportOrigins {
+        ReportOrigins {
+            tenant_id: String::new(),
+            election_event_id: String::new(),
+            election_id: None,
+            template_alias: None,
+            voter_id: None,
+            report_origin: ReportOriginatedFrom::ReportsTab,
+            executer_username: None,
+            tally_session_id: None,
+        }
+    }
+
+    fn defaulted(opt_in: bool) -> PrintToPdfOptionsLocal {
+        let mut options = PrintToPdfOptionsLocal::default();
+        apply_page_header_footer(&mut options, opt_in);
+        options
+    }
+
+    #[test]
+    fn reports_get_the_default_header_and_footer() {
+        let options = defaulted(InitializationTemplate::new(ids()).page_header_footer());
+        assert_eq!(options.display_header_footer, Some(true));
+        let header = options.header_template.unwrap();
+        let footer = options.footer_template.unwrap();
+        assert!(header.contains(r#"class="title""#));
+        assert!(footer.contains(r#"class="pageNumber""#));
+        assert!(footer.contains(r#"class="totalPages""#));
+        for template in [&header, &footer] {
+            assert!(!template.contains(r#"class="date""#));
+            assert!(!template.contains(r#"class="url""#));
+        }
+    }
+
+    #[test]
+    fn full_page_layouts_get_no_header_or_footer() {
+        for opt_in in [
+            BallotImagesTemplate::new(ids()).page_header_footer(),
+            VvpatTemplate::new(ids()).page_header_footer(),
+            VoterInformationLetterTemplate::new_preview(ids()).page_header_footer(),
+        ] {
+            assert!(!opt_in);
+            let options = defaulted(opt_in);
+            assert_eq!(options.display_header_footer, None);
+            assert_eq!(options.header_template, None);
+            assert_eq!(options.footer_template, None);
+        }
+    }
+
+    #[test]
+    fn explicit_settings_are_kept() {
+        let mut off = PrintToPdfOptionsLocal {
+            display_header_footer: Some(false),
+            ..Default::default()
+        };
+        apply_page_header_footer(&mut off, true);
+        assert_eq!(off.display_header_footer, Some(false));
+        assert_eq!(off.footer_template, None);
+
+        // On without templates (electoral_results): never Chrome's date/url.
+        let mut on = PrintToPdfOptionsLocal {
+            display_header_footer: Some(true),
+            header_template: Some("<span></span>".to_string()),
+            ..Default::default()
+        };
+        apply_page_header_footer(&mut on, false);
+        assert_eq!(on.header_template.as_deref(), Some("<span></span>"));
+        assert_eq!(
+            on.footer_template.as_deref(),
+            Some(DEFAULT_PDF_FOOTER_TEMPLATE)
         );
     }
 }

@@ -333,7 +333,18 @@
         }
       }
     ],
-    "outcome": "applied"
+    "outcome": "applied",
+    "projects": {
+      "choice": "skip",
+      "status": {
+        "state": "not-selected"
+      },
+      "history": {
+        "applied": false,
+        "projectId": null,
+        "inFlight": false
+      }
+    }
   },
   "previewed": {
     "format": "sequent.package-application/1",
@@ -662,7 +673,18 @@
         }
       }
     ],
-    "outcome": "previewed"
+    "outcome": "previewed",
+    "projects": {
+      "choice": "skip",
+      "status": {
+        "state": "not-selected"
+      },
+      "history": {
+        "applied": false,
+        "projectId": null,
+        "inFlight": false
+      }
+    }
   },
   "refused": {
     "format": "sequent.package-application/1",
@@ -993,7 +1015,18 @@
         }
       }
     ],
-    "outcome": "refused"
+    "outcome": "refused",
+    "projects": {
+      "choice": "skip",
+      "status": {
+        "state": "not-selected"
+      },
+      "history": {
+        "applied": false,
+        "projectId": null,
+        "inFlight": false
+      }
+    }
   },
   "failed": {
     "format": "sequent.package-application/1",
@@ -1323,7 +1356,18 @@
         }
       }
     ],
-    "outcome": "failed"
+    "outcome": "failed",
+    "projects": {
+      "choice": "skip",
+      "status": {
+        "state": "not-selected"
+      },
+      "history": {
+        "applied": false,
+        "projectId": null,
+        "inFlight": false
+      }
+    }
   },
   "unknown": {
     "format": "sequent.package-application/1",
@@ -1656,7 +1700,18 @@
         }
       }
     ],
-    "outcome": "unknown"
+    "outcome": "unknown",
+    "projects": {
+      "choice": "skip",
+      "status": {
+        "state": "not-selected"
+      },
+      "history": {
+        "applied": false,
+        "projectId": null,
+        "inFlight": false
+      }
+    }
   },
   "submitting": {
     "format": "sequent.package-application/1",
@@ -1982,6 +2037,17 @@
         }
       }
     ],
-    "outcome": "running"
+    "outcome": "running",
+    "projects": {
+      "choice": "skip",
+      "status": {
+        "state": "not-selected"
+      },
+      "history": {
+        "applied": false,
+        "projectId": null,
+        "inFlight": false
+      }
+    }
   }
 }

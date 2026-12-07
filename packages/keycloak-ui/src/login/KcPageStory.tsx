@@ -55,7 +55,8 @@ const kcContextExtensionPerPage: KcContextExtensionPerPage = {
     "scanovate-confirmation.ftl": {
         documentType: "driversLicense",
         storedAttributes: [
-            {key: "firstName", value: "JUAN SANTOS", type: "text"},
+            {key: "firstName", value: "JUAN", type: "text"},
+            {key: "middleName", value: "SANTOS", type: "text"},
             {key: "lastName", value: "DELA CRUZ", type: "text"},
             {key: "dateOfBirth", value: "1990-01-01", type: "date"},
             {key: "sequent.read-only.id-card-number", value: "N01-23-456789", type: "text"},

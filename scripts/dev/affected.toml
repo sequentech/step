@@ -125,6 +125,12 @@ summary = "Nightwatch load-test image"
 [units.monitoring-renderer]
 summary = "Monitoring chart renderer service, tested by monitoring-renderer.yml"
 
+[units.template-renderer]
+summary = "Report template renderer crate and its committed WASM package, tested by template-renderer.yml"
+
+[units.viz-ocr-service]
+summary = "Passport middle-name OCR service, tested by viz-ocr-service.yml"
+
 [units.beyond]
 summary = "The beyond submodule, validated in its own repository"
 
@@ -323,6 +329,11 @@ units = ["admin-portal", "harvest", "windmill", "hasura"]
 globs = ["scripts/signing/**"]
 units = ["admin-portal"]
 
+# Reads the built admin portal bundle for a second copy of MUI's FocusTrap.
+[[paths]]
+globs = ["scripts/check-single-mui-focustrap.sh"]
+units = ["admin-portal"]
+
 # The authentication theme bundles the existing portal font assets.
 [[paths]]
 globs = ["packages/admin-portal/public/roboto/**"]
@@ -344,6 +355,14 @@ units = ["loadtesting"]
 [[paths]]
 globs = ["packages/monitoring-renderer/**"]
 units = ["monitoring-renderer"]
+
+[[paths]]
+globs = ["packages/template-renderer/**"]
+units = ["template-renderer"]
+
+[[paths]]
+globs = ["packages/viz-ocr-service/**"]
+units = ["viz-ocr-service"]
 
 [[paths]]
 globs = ["beyond"]

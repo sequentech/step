@@ -1167,6 +1167,21 @@ fn historical_annotations(
     }
     Ok(())
 }
+/// A template editor preview tab (meta#15637): `SampleData`, its compact
+/// ballot alias `SampleDataBallot` (Beyond #1536), or `SampleData-<suffix>`
+/// such as `SampleData-ballot-marked`, matched the way the editor names them
+/// (trimmed, any case). It holds preview values only, so the conversion
+/// neither refuses nor imports it; any other unknown tab, including a near
+/// miss like `SampleDatas` or another `SampleData<word>`, is still refused.
+fn is_template_sample_tab(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    name == "sampledata"
+        || name == "sampledataballot"
+        || name
+            .strip_prefix("sampledata-")
+            .is_some_and(|suffix| !suffix.trim().is_empty())
+}
+
 /// Sheets the dump has nothing to say about, carried to the build as they are:
 /// the same sheets, with the same columns, as any import workbook's.
 const PASSED_THROUGH: &[&str] = &[
@@ -1187,6 +1202,10 @@ const PASSED_THROUGH: &[&str] = &[
     super::signing_sheet::SHEET_SIGNING_CHECKS,
     super::signing_sheet::SHEET_APPROVAL_MATRIX,
     super::signing_sheet::SHEET_SIGNING_NOTICES,
+    // The delivery project plan, carried as the author wrote it; the build
+    // validates it and emits `projects_tasks.json`. Never folded into the
+    // generated `ScheduledEvents`: it schedules nothing in the election.
+    super::project_tasks::SHEET_PROJECT_TASKS,
 ];
 /// What a test twin's external id adds to its original's.
 pub(crate) const TEST_TWIN_ID_SUFFIX: &str = ":test";
@@ -1195,9 +1214,10 @@ pub(crate) const TEST_TWIN_NAME_SUFFIX: &str = " TEST";
 /// The annotation naming the election a test twin copies: the machine-readable
 /// classification of a twin, never its name.
 pub(crate) const TEST_TWIN_OF: &str = "annotations.test_copy_of";
-/// What a test twin's permission label adds to its original's: Step reads
-/// `<LABEL>-TEST` as the same Post as `<LABEL>` (windmill's
-/// `post_scope::TEST_LABEL_SUFFIX`, which this must equal).
+/// The suffix of the legacy TEST label `<LABEL>-TEST` that test twins
+/// carried before meta#15602. Twins now carry their Post's own label; the
+/// suffix is only read, so a package built before still finds its Post
+/// (windmill's `post_scope::TEST_LABEL_SUFFIX`, which this must equal).
 pub(crate) const TEST_TWIN_LABEL_SUFFIX: &str = "-TEST";
 /// An election's permission label: one text, never a list.
 const ELECTION_LABEL: &str = "permission_label";
@@ -1276,12 +1296,12 @@ fn twin_names(election: &mut Row) -> Result<(), Problem> {
     Ok(())
 }
 
-/// A twin election's permission label: its original's `<LABEL>`, trimmed, as
-/// `<LABEL>-TEST`, so the TEST election stays in its official election's Post
-/// but under a label of its own. An unlabelled election's twin stays
-/// unlabelled. An official label that already ends in the suffix is refused:
-/// it would read as a TEST label of another Post; so is one that is not one
-/// atomic label ([`is_atomic_label`]), which its twin's could not be either.
+/// A twin election's permission label: its original's, trimmed, unchanged.
+/// A TEST election carries its Post's own label, never a label of its own,
+/// so whoever administers the Post sees both elections and no separate TEST
+/// label exists to grant (meta#15602). An unlabelled election's twin stays
+/// unlabelled. A label that is not one atomic label ([`is_atomic_label`]) is
+/// refused: it could be read back as several.
 fn twin_label(election: &mut Row) -> Result<(), Problem> {
     const ONE_TEXT: &str = "an election's permission label is one text";
     let origin = election.origin(Some(ELECTION_LABEL));
@@ -1303,13 +1323,7 @@ fn twin_label(election: &mut Row) -> Result<(), Problem> {
             "an election's permission label is one label: it may not hold '|', '\"' or '\\', which separate or quote labels, or a control character",
         ));
     }
-    if label.ends_with(TEST_TWIN_LABEL_SUFFIX) {
-        return Err(invalid(
-            "an official election's permission label may not end in -TEST: its test twin is labelled <LABEL>-TEST",
-        ));
-    }
-    let twin = format!("{label}{TEST_TWIN_LABEL_SUFFIX}");
-    set(election, ELECTION_LABEL, json!(twin));
+    set(election, ELECTION_LABEL, json!(label));
     Ok(())
 }
 
@@ -1320,10 +1334,9 @@ fn twin_label(election: &mut Row) -> Result<(), Problem> {
 /// annotated [`TEST_TWIN_OF`]; each of its contests `C` becomes `C:test`
 /// with the same area links, and each candidate moves with its contest.
 /// Each election's schedule rows are copied to its twin, and a schedule row
-/// of no election is the event's: it stays once. Each twin is labelled
-/// `<LABEL>-TEST` ([`twin_label`]). No administrator is granted that label
-/// here: the build gives it to the administrators who hold `<LABEL>`, the
-/// Post's own, and to nobody else (`build_realm::admin_labels`).
+/// of no election is the event's: it stays once. Each twin carries its
+/// original's label, the Post's ([`twin_label`]), so no administrator needs
+/// another label to see it (meta#15602).
 fn add_test_twins(
     elections: &mut BTreeMap<String, Row>,
     contests: &mut BTreeMap<String, Row>,
@@ -1460,7 +1473,10 @@ fn election_post(id: &str, election: Option<&Row>) -> String {
             .filter(|post| !post.trim().is_empty())
             .map(str::to_string)
             .unwrap_or(label),
-        None => id.strip_suffix(TEST_TWIN_ID_SUFFIX).unwrap_or(id).to_string(),
+        None => id
+            .strip_suffix(TEST_TWIN_ID_SUFFIX)
+            .unwrap_or(id)
+            .to_string(),
     }
 }
 
@@ -1471,7 +1487,7 @@ fn election_post(id: &str, election: Option<&Row>) -> String {
 /// an official voter is dropped, unless the voter's area holds elections of
 /// more than one Post: there the restriction is what picks the Post, so it is
 /// kept as written and counted in [`Summary::multi_post_restricted_voters`].
-/// Synthetic ERT voters, eligible for test twins only, are never passed here.
+/// Synthetic ERT voters are never passed here; their restriction is kept.
 fn area_voter_restrictions(
     voters: &mut [Row],
     elections: &BTreeMap<String, Row>,
@@ -1498,8 +1514,10 @@ fn area_voter_restrictions(
         };
         // A restriction naming an election this build has none of is kept,
         // so the build refuses it rather than this dropping a mistake.
-        let known = super::sheet::voter_election_keys(value)
-            .is_ok_and(|keys| keys.iter().all(|key| elections.contains_key(*key)));
+        let known =
+            super::sheet::voter_election_keys(value).is_ok_and(|keys| {
+                keys.iter().all(|key| elections.contains_key(*key))
+            });
         if !known {
             continue;
         }
@@ -1509,13 +1527,17 @@ fn area_voter_restrictions(
             summary.multi_post_restricted_voters += 1;
             continue;
         }
-        voter.cells.retain(|(column, _)| column != "authorized-election-ids");
+        voter
+            .cells
+            .retain(|(column, _)| column != "authorized-election-ids");
     }
 }
 
-/// Each synthetic ERT voter is eligible only for test twins, explicitly, and
-/// each one it names has a contest in its own area: a test voter never gets
-/// an official election, and never a twin it could not be given a ballot of.
+/// Each election a synthetic ERT voter names exists and has a contest in its
+/// own area, so it is never given an election it could not be given a ballot
+/// of. It may name the real ERT election, its TEST twin or both (meta#15703);
+/// a blank cell is no restriction, so the voter's area decides and gives it
+/// both elections of the area's Post.
 fn check_ert_eligibility(
     voters: &[Row],
     twins_generated: bool,
@@ -1534,23 +1556,25 @@ fn check_ert_eligibility(
     }
     for voter in voters {
         let area = voter.text("area.external_id").unwrap_or_default();
+        // Absent or blank: no restriction, the area decides (both elections).
         let value = voter
             .get("authorized-election-ids")
+            .filter(|value| !value_is_blank(value))
             .cloned()
-            .unwrap_or(Value::Null);
-        let keys =
+            .unwrap_or(Value::Array(vec![]));
+        let keys = if value.as_array().is_some_and(|items| items.is_empty()) {
+            Vec::new()
+        } else {
             super::sheet::voter_election_keys(&value).map_err(|why| {
                 ert_problem(voter, "authorized-election-ids", why)
-            })?;
+            })?
+        };
         for key in keys {
-            let is_twin = elections
-                .get(key)
-                .is_some_and(|election| election.get(TEST_TWIN_OF).is_some());
-            if !is_twin {
+            if !elections.contains_key(key) {
                 return Err(ert_problem(
                     voter,
                     "authorized-election-ids",
-                    &format!("'{key}' is not an ERT test election; a synthetic ERT voter may only be eligible for test elections"),
+                    &format!("'{key}' is not an election of this event"),
                 ));
             }
             let in_area = links.keys().any(|(linked_area, contest)| {
@@ -1564,7 +1588,7 @@ fn check_ert_eligibility(
                 return Err(ert_problem(
                     voter,
                     "authorized-election-ids",
-                    &format!("the test election '{key}' has no contest in the voter's area"),
+                    &format!("the election '{key}' has no contest in the voter's area"),
                 ));
             }
         }
@@ -1578,8 +1602,25 @@ pub(crate) const ERT_FLAG_COLUMN: &str = "ert";
 /// The area of a synthetic ERT row, by its configured area name. An official
 /// voter's area comes from SQL, so no other row may state one.
 pub(crate) const ERT_AREA_COLUMN: &str = "area_name";
-/// Account columns a synthetic ERT row may carry. No identity attribute: an
-/// ERT voter is not a person of the registry.
+/// The enrollment-lookup identity a synthetic ERT row may optionally carry
+/// (meta#15635), under the canonical keys the official census uses and the
+/// approval matrix compares. Each is generated test data, never a registry
+/// person's; an official voter's identity comes from SQL alone, so only an
+/// `ert = TRUE` row may state one. `dateOfBirth` is strictly `YYYY-MM-DD`.
+pub(crate) const ERT_IDENTITY_COLUMNS: &[&str] = &[
+    "first_name",
+    ERT_OPTIONAL_IDENTITY_COLUMN,
+    "last_name",
+    "dateOfBirth",
+];
+/// The one identity column a furnished ERT identity may leave blank. It is
+/// still emitted (blank) for such a row, so the ERT census keeps the column
+/// the enrollment lookup reads.
+pub(crate) const ERT_OPTIONAL_IDENTITY_COLUMN: &str = "middleName";
+/// Account columns a synthetic ERT row may carry, besides the optional
+/// [`ERT_IDENTITY_COLUMNS`]. No ID card and no free location: the embassy and
+/// country are derived from the area and its configured Post. A row may restate
+/// [`ERT_COUNTRY_COLUMN`], but only as exactly the derived value.
 const ERT_ROW_COLUMNS: &[&str] = &[
     "username",
     "email",
@@ -1588,7 +1629,62 @@ const ERT_ROW_COLUMNS: &[&str] = &[
     "authorized-election-ids",
     ERT_FLAG_COLUMN,
     ERT_AREA_COLUMN,
+    ERT_COUNTRY_COLUMN,
 ];
+/// The `country` attribute an ERT voter gets, derived from its area exactly as an
+/// official voter's (`voter_location`), so it matches the realm's country list.
+const ERT_COUNTRY_COLUMN: &str = "country";
+
+/// Whether `text` is a real calendar date written exactly `YYYY-MM-DD`, the
+/// form the Scanovate store and the approval matrix use.
+fn is_iso_date(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() == 10
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            4 | 7 => *b == b'-',
+            _ => b.is_ascii_digit(),
+        })
+        && chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok()
+}
+
+/// A synthetic ERT row's optional identity: each nonblank value, trimmed,
+/// after checking it is text (and `dateOfBirth` a strict ISO date). Blank
+/// values are accepted and carry nothing.
+fn ert_identity(given: &Row) -> Result<Vec<(&'static str, Value)>, Problem> {
+    let mut identity = Vec::new();
+    for column in ERT_IDENTITY_COLUMNS {
+        let Some(value) =
+            given.get(column).filter(|value| !value_is_blank(value))
+        else {
+            continue;
+        };
+        let Some(text) = value.as_str().map(str::trim) else {
+            return Err(ert_problem(
+                given,
+                column,
+                &format!("a synthetic ERT voter's {column} must be text"),
+            ));
+        };
+        if text.chars().any(char::is_control) {
+            return Err(ert_problem(
+                given,
+                column,
+                &format!(
+                    "a synthetic ERT voter's {column} may not hold a control character"
+                ),
+            ));
+        }
+        if *column == "dateOfBirth" && !is_iso_date(text) {
+            return Err(ert_problem(
+                given,
+                column,
+                "a synthetic ERT voter's dateOfBirth must be a real date written YYYY-MM-DD",
+            ));
+        }
+        identity.push((*column, json!(text)));
+    }
+    Ok(identity)
+}
 /// Domains reserved for examples (RFC 2606, RFC 6761): an address there is
 /// nobody's, so a synthetic ERT voter carries no personal data.
 const SYNTHETIC_EMAIL_DOMAINS: &[&str] = &[
@@ -1643,10 +1739,16 @@ fn ert_problem(row: &Row, column: &str, message: &str) -> Problem {
 /// ERT event's census alone, never merged into the official one.
 ///
 /// A flagged row needs a username no SQL voter has and that no other ERT row
-/// repeats, an `area_name` that names exactly one configured area, and its
-/// eligibility stated explicitly in `authorized-election-ids` (blank would
-/// mean every election of its area). It carries no identity attribute, and an
-/// email only at a reserved example domain.
+/// repeats, and an `area_name` that names exactly one configured area. Its
+/// area gives it every election linked there, its Post's election and that
+/// election's TEST twin, so `authorized-election-ids` is left blank; a stated
+/// list narrows that and must name elections of the area. It carries no ID
+/// card, and an email only at a reserved example domain. It may carry a
+/// generated identity ([`ERT_IDENTITY_COLUMNS`]) for the enrollment lookup; a
+/// row that does gets the `embassy` of its area's configured Post
+/// (`description`), formatted as the official census's is, so the lookup
+/// compares like with like. The embassy is never read from the row, nor parsed
+/// from `area_name`, and a row without identity is emitted exactly as before.
 fn ert_voter_rows(
     sheet: Option<&Sheet>,
     official: &[Row],
@@ -1667,15 +1769,17 @@ fn ert_voter_rows(
         }
         for (column, value) in &given.cells {
             if !ERT_ROW_COLUMNS.contains(&column.as_str())
+                && !ERT_IDENTITY_COLUMNS.contains(&column.as_str())
                 && !value_is_blank(value)
             {
                 return Err(ert_problem(
                     given,
                     column,
-                    "a synthetic ERT row carries only username, email, email_verified, enabled, authorized-election-ids, ert and area_name",
+                    "a synthetic ERT row carries only username, email, email_verified, enabled, authorized-election-ids, ert, area_name, country and the optional first_name, middleName, last_name and dateOfBirth",
                 ));
             }
         }
+        let identity = ert_identity(given)?;
         let username = text(given, "username")?.trim().to_string();
         if official.contains(&username) {
             return Err(ert_problem(
@@ -1718,17 +1822,15 @@ fn ert_voter_rows(
                 ))
             }
         };
+        // Blank means the area decides, exactly as for an official voter: the
+        // area's contests put the ballots in front of the voter. A stated list
+        // narrows it further and must still be valid.
         let eligibility = given
             .get("authorized-election-ids")
-            .filter(|value| !value_is_blank(value))
-            .ok_or_else(|| {
-                ert_problem(
-                    given,
-                    "authorized-election-ids",
-                    "a synthetic ERT voter states its test elections in authorized-election-ids",
-                )
-            })?;
-        if super::sheet::voter_election_keys(eligibility).is_err() {
+            .filter(|value| !value_is_blank(value));
+        if eligibility.is_some_and(|eligibility| {
+            super::sheet::voter_election_keys(eligibility).is_err()
+        }) {
             return Err(ert_problem(
                 given,
                 "authorized-election-ids",
@@ -1760,9 +1862,11 @@ fn ert_voter_rows(
             vec![
                 ("username", json!(username)),
                 ("area.external_id", json!(area_id)),
-                ("authorized-election-ids", eligibility.clone()),
             ],
         );
+        if let Some(eligibility) = eligibility {
+            set(&mut voter, "authorized-election-ids", eligibility.clone());
+        }
         voter.sheet = given.sheet.clone();
         voter.number = given.number;
         for column in ["email", "email_verified", "enabled"] {
@@ -1771,6 +1875,61 @@ fn ert_voter_rows(
             {
                 set(&mut voter, column, value.clone());
             }
+        }
+        let post = areas
+            .get(&area_id)
+            .and_then(|area| area.text("description"))
+            .map(format_embassy)
+            .unwrap_or_default();
+        // The country is derived like an official voter's, never chosen by the
+        // row: a stated value must be exactly the derived one.
+        let country = areas
+            .get(&area_id)
+            .filter(|_| !post.is_empty())
+            .map(|area| voter_location(area).0);
+        if let Some(stated) = given
+            .get(ERT_COUNTRY_COLUMN)
+            .filter(|value| !value_is_blank(value))
+        {
+            let stated = stated.as_str().map(str::trim);
+            match &country {
+                None => {
+                    return Err(ert_problem(
+                        given,
+                        ERT_COUNTRY_COLUMN,
+                        "a synthetic ERT voter's country is derived from its area's configured Post (the area description), and this area has none",
+                    ))
+                }
+                Some(derived) if stated != Some(derived.as_str()) => {
+                    return Err(ert_problem(
+                        given,
+                        ERT_COUNTRY_COLUMN,
+                        &format!(
+                            "a synthetic ERT voter's country is derived from its area; leave it blank or state exactly '{derived}'"
+                        ),
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
+        if let Some(country) = country {
+            set(&mut voter, ERT_COUNTRY_COLUMN, json!(country));
+        }
+        if !identity.is_empty() {
+            if post.is_empty() {
+                return Err(ert_problem(
+                    given,
+                    ERT_AREA_COLUMN,
+                    "a synthetic ERT voter with an identity needs its area's configured Post (the area description) for its embassy",
+                ));
+            }
+            // The middle name is optional, but the enrollment lookup reads its
+            // column: a furnished identity states it, blank when not given.
+            set(&mut voter, ERT_OPTIONAL_IDENTITY_COLUMN, json!(""));
+            for (column, value) in identity {
+                set(&mut voter, column, value);
+            }
+            set(&mut voter, "embassy", json!(post));
         }
         out.push(voter);
     }
@@ -1799,11 +1958,14 @@ fn apply_voter_rows(
         ERT_AREA_COLUMN,
     ];
     for column in &sheet.headers {
-        if !column.is_empty() && !ALLOWED.contains(&column.as_str()) {
+        if !column.is_empty()
+            && !ALLOWED.contains(&column.as_str())
+            && !ERT_IDENTITY_COLUMNS.contains(&column.as_str())
+        {
             let origin = Origin::column(&sheet.name, column);
             return Err(Problem::error(
                 Code::ConflictingColumns, origin.to_string(),
-                "historical Voters accepts only username, email, email_verified, enabled, authorized-election-ids, the reviewed id-card-type, id-card-number, id-card-number-validated attributes, and ert with area_name for synthetic ERT rows; identity and area come from SQL",
+                "historical Voters accepts only username, email, email_verified, enabled, authorized-election-ids, the reviewed id-card-type, id-card-number, id-card-number-validated attributes, and ert with area_name and an optional first_name, middleName, last_name and dateOfBirth for synthetic ERT rows; an official voter's identity and area come from SQL",
             ).at(&origin));
         }
     }
@@ -1838,6 +2000,21 @@ fn apply_voter_rows(
             )
             .at(&origin));
         }
+        // The identity columns exist for synthetic ERT rows only: an
+        // official row may leave them blank, never state one.
+        if let Some(column) = ERT_IDENTITY_COLUMNS.iter().find(|column| {
+            given
+                .get(column)
+                .is_some_and(|value| !value_is_blank(value))
+        }) {
+            let origin = given.origin(Some(*column));
+            return Err(Problem::error(
+                Code::ConflictingColumns,
+                origin.to_string(),
+                format!("{column} is only for synthetic ERT rows (ert = TRUE); an official voter's identity comes from SQL"),
+            )
+            .at(&origin));
+        }
         let username = text(given, "username")?;
         let origin = given.origin(Some("username"));
         if !seen.insert(username.clone()) {
@@ -1860,6 +2037,7 @@ fn apply_voter_rows(
             if column == "username"
                 || column == ERT_FLAG_COLUMN
                 || column == ERT_AREA_COLUMN
+                || ERT_IDENTITY_COLUMNS.contains(&column.as_str())
             {
                 continue;
             }
@@ -2297,6 +2475,7 @@ fn map(
         ]
         .contains(&sheet.key.as_str())
             && !PASSED_THROUGH.contains(&sheet.key.as_str())
+            && !is_template_sample_tab(&sheet.name)
         {
             return Err(Problem::error(
                 Code::InvalidValue,
@@ -3250,7 +3429,7 @@ fn map(
         return Err(Problem::error(
             Code::NotApproved,
             "sheet Voters",
-            "the ERT event needs its synthetic test voters: mark them in Voters with ert = TRUE, area_name and authorized-election-ids; real voters are never its roster",
+            "the ERT event needs its synthetic test voters: mark them in Voters with ert = TRUE and area_name; real voters are never its roster",
         )
         .id("ert.roster-missing")
         .into());

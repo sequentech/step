@@ -34,6 +34,7 @@ for these permissions, and how existing tenants get them, are in
 | `sign-close-voting` | Sign: close voting | Sign Close voting. |
 | `sign-generate-election-returns` | Sign: generate election returns | Sign the election returns. |
 | `sign-generate-reports` | Sign: generate other election reports | Sign the other election reports. |
+| `sign-generate-vvpat` | Sign: generate the VVPAT | Sign the VVPAT generation (Results > Actions > Download VVPAT). Inspectors (SBEI) hold it. |
 | `sign-transmit-results` | Sign: transmit results | Sign a results package. |
 | `sign-approve-voter` | Sign: approve an enrollment application | Sign an Approvals-tab enrollment decision. |
 | `sign-authorize-manual-verification` | Sign: authorize manual identity verification | Sign issuance of a Voters-list manual verification document, not an enrollment decision. |

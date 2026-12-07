@@ -39,7 +39,7 @@ use windmill::postgres::document::get_event_or_tenant_document_names;
 use windmill::postgres::reports::ReportType;
 use windmill::services::import::configuration_package::{admit_document, record};
 use windmill::services::import::configuration_package_schedule::{
-    verified_schedule, PackageSchedule, PackageScheduleError,
+    verified_schedule, PackageScheduleError,
 };
 use windmill::services::import::rejection::problems_of;
 use windmill::services::reports::report_variables::{
@@ -951,6 +951,7 @@ async fn a_report_is_stamped_only_with_the_template_its_configuration_approved()
             copies: 1,
             template: Some("results".to_string()),
             template_sha256: Some(sha256_hex(APPROVED_TEMPLATE.as_bytes())),
+            election: None,
         },
         ReportSetting {
             report_type: ReportType::ACTIVITY_LOGS.to_string(),
@@ -958,6 +959,7 @@ async fn a_report_is_stamped_only_with_the_template_its_configuration_approved()
             copies: 1,
             template: None,
             template_sha256: None,
+            election: None,
         },
     ];
     let (_, package) = admit_document(
@@ -974,6 +976,7 @@ async fn a_report_is_stamped_only_with_the_template_its_configuration_approved()
         &tx,
         &tenant,
         &event,
+        None,
         &ReportType::ELECTORAL_RESULTS,
         APPROVED_TEMPLATE,
     )
@@ -994,6 +997,7 @@ async fn a_report_is_stamped_only_with_the_template_its_configuration_approved()
             &tx,
             &tenant,
             &event,
+            None,
             &ReportType::ELECTORAL_RESULTS,
             changed,
         )
@@ -1009,7 +1013,7 @@ async fn a_report_is_stamped_only_with_the_template_its_configuration_approved()
 
     // A report the configuration sets no design for takes any template.
     for report_type in [ReportType::ACTIVITY_LOGS, ReportType::BALLOT_RECEIPT] {
-        let stamp = configuration_stamp(&tx, &tenant, &event, &report_type, "<p>any</p>")
+        let stamp = configuration_stamp(&tx, &tenant, &event, None, &report_type, "<p>any</p>")
             .await
             .unwrap()
             .expect("the event's stamp");
@@ -1027,6 +1031,311 @@ async fn a_report_is_stamped_only_with_the_template_its_configuration_approved()
     tx.rollback().await.unwrap();
 }
 
+/// A Template Studio design: the templates-file cell the configuration
+/// signs, `{document, pdf_options, system_template}` as compact JSON with
+/// sorted keys.
+const STUDIO_CELL: &str = r##"{"document":"<h1>Initialization {{election_name}}</h1>\n<p>\"ok\"</p>","pdf_options":{"landscape":false,"margin_top":0.4,"paper_height":11.69,"paper_width":8.27,"print_background":true,"scale":1},"system_template":"<html><body class=\"wrap\">{{{content}}}</body></html>"}"##;
+
+/// meta#15656: a design signed as a JSON cell is stored with its inner
+/// document only; the tally's report, drawn with that document, is stamped,
+/// and refused once the stored template is edited.
+#[tokio::test]
+async fn an_init_report_drawn_with_a_design_signed_as_a_json_cell_is_stamped() {
+    use sequent_core::election_config::{manifest::template_sha256, package_templates};
+    use windmill::services::import::configuration_package_templates::apply;
+
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let tenant = tenant(&tx, "required").await;
+    let event = Uuid::new_v4().to_string();
+    let reports = vec![ReportSetting {
+        report_type: ReportType::INITIALIZATION_REPORT.to_string(),
+        formats: vec![ReportFormat::Pdf],
+        copies: 1,
+        template: Some("studio-init".to_string()),
+        template_sha256: Some(template_sha256(STUDIO_CELL)),
+        election: None,
+    }];
+    let (_, package) = admit_document(
+        &tx,
+        &tenant,
+        file_of(&signed_package_with_reports(5, reports)),
+    )
+    .await
+    .unwrap();
+    record(&tx, &tenant, &event, &package.expect("a verified package"))
+        .await
+        .unwrap();
+
+    let mut writer = csv::Writer::from_writer(vec![]);
+    writer.write_record(package_templates::COLUMNS).unwrap();
+    writer
+        .write_record([
+            "studio-init",
+            "",
+            "INITIALIZATION_REPORT",
+            "",
+            STUDIO_CELL,
+            "",
+        ])
+        .unwrap();
+    let templates = package_templates::read(&writer.into_inner().unwrap()).unwrap();
+    apply(
+        &tx,
+        &Uuid::parse_str(&tenant).unwrap(),
+        &templates,
+        &[],
+        None,
+    )
+    .await
+    .unwrap();
+    let document: String = tx
+        .query_one(
+            "SELECT template->>'document' FROM sequent_backend.template
+             WHERE tenant_id = $1 AND alias = 'studio-init'",
+            &[&Uuid::parse_str(&tenant).unwrap()],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(
+        !document.starts_with('{'),
+        "the row keeps the inner document"
+    );
+
+    let stamp = configuration_stamp(
+        &tx,
+        &tenant,
+        &event,
+        None,
+        &ReportType::INITIALIZATION_REPORT,
+        &document,
+    )
+    .await
+    .unwrap()
+    .expect("the event's stamp");
+    assert_eq!(stamp.template_sha256, template_sha256(STUDIO_CELL));
+
+    tx.execute(
+        "UPDATE sequent_backend.template
+         SET template = jsonb_set(template, '{document}', '\"<h1>Edited</h1>\"')
+         WHERE tenant_id = $1 AND alias = 'studio-init'",
+        &[&Uuid::parse_str(&tenant).unwrap()],
+    )
+    .await
+    .unwrap();
+    for drawn in [document.as_str(), "<h1>Edited</h1>"] {
+        let refused = configuration_stamp(
+            &tx,
+            &tenant,
+            &event,
+            None,
+            &ReportType::INITIALIZATION_REPORT,
+            drawn,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("not the one the signed configuration approved"),
+            "{refused}"
+        );
+    }
+    tx.rollback().await.unwrap();
+}
+
+/// Inserts an executed configuration approval of `post` (`None`: the
+/// event) whose signed subject covers `templates`.
+async fn executed_approval(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    event: &str,
+    post: Option<&str>,
+    templates: Option<&BTreeMap<String, String>>,
+) {
+    use windmill::services::signing::actions::configuration::target_scope_key;
+    let mut subject = json!({
+        "ballot_publication_id": Uuid::new_v4().to_string(),
+        "digest": "ab".repeat(32),
+        "signing_rules": [],
+        "scheduled_events": 0,
+        "ballots_and_contests": "no-changes",
+    });
+    if let Some(templates) = templates {
+        subject["report_templates"] = json!(templates);
+    }
+    // The event and Post rows aren't what this test is about.
+    tx.batch_execute("SET LOCAL session_replication_role = replica")
+        .await
+        .unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.signing_request
+             (tenant_id, election_event_id, action, election_id, scope_key, subject,
+              canonical_payload, payload_sha256, code, rule_revision, rule_snapshot,
+              required, status, requested_by, requested_by_username, completed_at,
+              executed_at)
+         VALUES ($1, $2, 'approve-configuration', $3, $4, $5, '{}', $6, $7, 1, '{}',
+                 1, 'executed', 'admin', 'admin', clock_timestamp(), clock_timestamp())",
+        &[
+            &Uuid::parse_str(tenant).unwrap(),
+            &Uuid::parse_str(event).unwrap(),
+            &post.map(|post| Uuid::parse_str(post).unwrap()),
+            &target_scope_key(post),
+            &subject,
+            &"cd".repeat(32),
+            &format!("CODE-{}", Uuid::new_v4()),
+        ],
+    )
+    .await
+    .unwrap();
+    tx.batch_execute("SET LOCAL session_replication_role = origin")
+        .await
+        .unwrap();
+}
+
+/// meta#15657: a report template edited after the package passes once the
+/// newest executed configuration approval covering the report signed it.
+#[tokio::test]
+async fn a_template_edited_after_the_package_passes_under_a_signed_approval() {
+    use sequent_core::election_config::manifest::ConfigurationStamp;
+    use sequent_core::election_config::{manifest::template_sha256, package_templates};
+    use windmill::services::import::configuration_package_templates::apply;
+    use windmill::services::signing::actions::configuration::report_template_digests;
+
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let tenant = tenant(&tx, "required").await;
+    let event = Uuid::new_v4().to_string();
+    let reports = vec![ReportSetting {
+        report_type: ReportType::INITIALIZATION_REPORT.to_string(),
+        formats: vec![ReportFormat::Pdf],
+        copies: 1,
+        template: Some("studio-init".to_string()),
+        template_sha256: Some(template_sha256(STUDIO_CELL)),
+        election: None,
+    }];
+    let (_, package) = admit_document(
+        &tx,
+        &tenant,
+        file_of(&signed_package_with_reports(5, reports)),
+    )
+    .await
+    .unwrap();
+    record(&tx, &tenant, &event, &package.expect("a verified package"))
+        .await
+        .unwrap();
+    let mut writer = csv::Writer::from_writer(vec![]);
+    writer.write_record(package_templates::COLUMNS).unwrap();
+    writer
+        .write_record([
+            "studio-init",
+            "",
+            "INITIALIZATION_REPORT",
+            "",
+            STUDIO_CELL,
+            "",
+        ])
+        .unwrap();
+    let templates = package_templates::read(&writer.into_inner().unwrap()).unwrap();
+    let tenant_uuid = Uuid::parse_str(&tenant).unwrap();
+    let event_uuid = Uuid::parse_str(&event).unwrap();
+    apply(&tx, &tenant_uuid, &templates, &[], None)
+        .await
+        .unwrap();
+
+    let edit = |document: &'static str| {
+        let tx = &tx;
+        async move {
+            tx.execute(
+                "UPDATE sequent_backend.template
+                 SET template = jsonb_set(template, '{document}', to_jsonb($2::text))
+                 WHERE tenant_id = $1 AND alias = 'studio-init'",
+                &[&tenant_uuid, &document],
+            )
+            .await
+            .unwrap();
+        }
+    };
+    let stamp = |post: Option<String>, drawn: &'static str| {
+        let (tx, tenant, event) = (&tx, &tenant, &event);
+        async move {
+            configuration_stamp(
+                tx,
+                tenant,
+                event,
+                post.as_deref(),
+                &ReportType::INITIALIZATION_REPORT,
+                drawn,
+            )
+            .await
+        }
+    };
+    let refused = |result: anyhow::Result<Option<ConfigurationStamp>>| {
+        let error = result.expect_err("refused");
+        assert!(
+            error
+                .to_string()
+                .contains("not the one the signed configuration approved"),
+            "{error}"
+        );
+    };
+
+    edit("<h1>Edited</h1>").await;
+    let approved = report_template_digests(&tx, tenant_uuid, event_uuid)
+        .await
+        .unwrap()
+        .expect("an event imported from a package");
+    assert_eq!(approved.keys().collect::<Vec<_>>(), vec!["studio-init"]);
+    let digest = approved["studio-init"].clone();
+    // No approval covers it yet.
+    refused(stamp(None, "<h1>Edited</h1>").await);
+
+    // Post A's approval covers Post A's report only.
+    let post_a = Uuid::new_v4().to_string();
+    let post_b = Uuid::new_v4().to_string();
+    executed_approval(&tx, &tenant, &event, Some(&post_a), Some(&approved)).await;
+    let stamped = stamp(Some(post_a.clone()), "<h1>Edited</h1>")
+        .await
+        .unwrap()
+        .expect("the event's stamp");
+    assert_eq!(stamped.template_sha256, digest);
+    refused(stamp(Some(post_b.clone()), "<h1>Edited</h1>").await);
+    refused(stamp(None, "<h1>Edited</h1>").await);
+
+    // An event approval covers the event's reports and every Post's.
+    executed_approval(&tx, &tenant, &event, None, Some(&approved)).await;
+    for post in [None, Some(post_b.clone())] {
+        assert_eq!(
+            stamp(post, "<h1>Edited</h1>")
+                .await
+                .unwrap()
+                .unwrap()
+                .template_sha256,
+            digest
+        );
+    }
+
+    // Edited again after the approvals: refused until a new one signs it.
+    edit("<h1>Edited again</h1>").await;
+    refused(stamp(None, "<h1>Edited again</h1>").await);
+    refused(stamp(Some(post_a.clone()), "<h1>Edited again</h1>").await);
+    assert_ne!(
+        report_template_digests(&tx, tenant_uuid, event_uuid)
+            .await
+            .unwrap()
+            .unwrap()["studio-init"],
+        digest
+    );
+
+    // The newest event approval naming no templates (one from before the
+    // field) leaves the package alone to decide.
+    edit("<h1>Edited</h1>").await;
+    executed_approval(&tx, &tenant, &event, None, None).await;
+    refused(stamp(None, "<h1>Edited</h1>").await);
+    tx.rollback().await.unwrap();
+}
+
 #[tokio::test]
 async fn an_event_without_a_package_has_no_stamp() {
     let mut client = schema::pool().await.get().await.unwrap();
@@ -1038,6 +1347,7 @@ async fn an_event_without_a_package_has_no_stamp() {
         &tx,
         &tenant,
         &event,
+        None,
         &ReportType::ELECTORAL_RESULTS,
         "<h1>Results</h1>",
     )
@@ -1246,6 +1556,11 @@ async fn managed_section_readmits_its_sealed_package_but_stops_after_replay_or_r
                 demo_login: None,
                 package_messaging: None,
                 verified: Some(Arc::new(*verified)),
+                projects: Default::default(),
+                projects_operator: None,
+                projects_timezone: None,
+                projects_confirmed: None,
+                selection: None,
             },
             event_imported_by_this_run: AtomicBool::new(false),
         };
@@ -1446,6 +1761,14 @@ async fn v2_design_algorithm_survives_verified_import_provenance() {
 /// A signed package whose event archive carries `schedule` as its
 /// scheduled-events member, as Architect writes it.
 fn scheduled_package(revision: u64, schedule: &str) -> Vec<u8> {
+    scheduled_package_with_tasks(revision, schedule, None)
+}
+
+fn scheduled_package_with_tasks(
+    revision: u64,
+    schedule: &str,
+    tasks: Option<serde_json::Value>,
+) -> Vec<u8> {
     let event = zip(&[
         Artifact {
             name: "export_election_event-1.json".to_string(),
@@ -1457,26 +1780,33 @@ fn scheduled_package(revision: u64, schedule: &str) -> Vec<u8> {
         },
     ])
     .unwrap();
+    let mut artifacts = vec![
+        Artifact {
+            name: "official_election_setup.zip".to_string(),
+            bytes: event,
+        },
+        Artifact {
+            name: "blueprint.json".to_string(),
+            bytes: b"{\"version\":4}".to_vec(),
+        },
+    ];
+    if let Some(tasks) = tasks {
+        artifacts.push(Artifact {
+            name: "projects_tasks.json".to_string(),
+            bytes: serde_json::to_vec(&json!({"version": 1, "tasks": tasks})).unwrap(),
+        });
+    }
     package_of_members(
         revision,
         Vec::new(),
         signing_key(),
         Vec::new(),
         Default::default(),
-        &[
-            Artifact {
-                name: "official_election_setup.zip".to_string(),
-                bytes: event,
-            },
-            Artifact {
-                name: "blueprint.json".to_string(),
-                bytes: b"{\"version\":4}".to_vec(),
-            },
-        ],
+        &artifacts,
     )
 }
 
-fn refused(result: Result<PackageSchedule, PackageScheduleError>) -> String {
+fn refused<T: std::fmt::Debug>(result: Result<T, PackageScheduleError>) -> String {
     match result {
         Err(PackageScheduleError::Refused(message)) => message,
         other => panic!("expected a refusal, got {other:?}"),
@@ -1695,7 +2025,13 @@ async fn a_planned_schedule_is_bound_to_verified_bytes_and_the_tenant_chain() {
     let read = verified_schedule(&tx, &tenant, &second).await.unwrap();
     assert_eq!(read.external_id, "ov-2028");
     assert_eq!(read.revision, 2);
-    assert_eq!(read.schedule, schedule);
+    let windmill::services::import::configuration_package_schedule::ScheduleMember::Carried(
+        imported,
+    ) = &read.schedule
+    else {
+        panic!("the verified package must carry its schedule")
+    };
+    assert_eq!(imported.schedule, schedule);
     assert_eq!(read.manifest_sha256.len(), 64);
 
     // The established unlock paths for an encrypted delivery (meta#15513),
@@ -1789,4 +2125,441 @@ async fn a_planned_schedule_is_bound_to_verified_bytes_and_the_tenant_chain() {
         Err(PackageScheduleError::Refused(_))
     ));
     tx.rollback().await.unwrap();
+}
+
+async fn projects_fixture_snapshot(
+    client: &deadpool_postgres::Client,
+    tenant: Uuid,
+) -> serde_json::Value {
+    client
+        .query_one(
+            "SELECT jsonb_build_array(
+                ARRAY(SELECT to_jsonb(t) FROM sequent_backend.plugin_tenant t
+                      WHERE tenant_id=$1 AND plugin_id='projects' ORDER BY plugin_id),
+                ARRAY(SELECT to_jsonb(r) FROM sequent_backend.plugin_record r
+                      WHERE tenant_id=$1 AND plugin_id='projects' ORDER BY id),
+                ARRAY(SELECT to_jsonb(e) FROM sequent_backend.plugin_record_event e
+                      WHERE tenant_id=$1 AND plugin_id='projects' ORDER BY id))",
+            &[&tenant],
+        )
+        .await
+        .unwrap()
+        .get(0)
+}
+
+#[tokio::test]
+async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
+    use windmill::services::import::configuration_package_projects::{
+        apply_in, availability, classify_plan, preview_in, registry, Availability,
+        ConfirmedProjects, ProjectsOperator, ProjectsStatus,
+    };
+    use windmill::services::import::configuration_package_schedule::plan_input;
+
+    // Private migrated database. Commit actual plugin writes; a rolled-back
+    // preview must leave nothing visible to another database transaction.
+    let mut client = schema::isolated_pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let owner = tenant(&tx, "required").await;
+    let other = tenant(&tx, "required").await;
+    let owner_id = Uuid::parse_str(&owner).unwrap();
+    let other_id = Uuid::parse_str(&other).unwrap();
+    let header = "id,tenant_id,election_event_id,created_at,stopped_at,archived_at,labels,annotations,event_processor,cron_config,event_payload,task_id\n";
+    let row = |id, processor, at| {
+        let quoted =
+            |value: serde_json::Value| format!("\"{}\"", value.to_string().replace('"', "\"\""));
+        format!(
+            "{},null,null,null,null,null,null,null,{},{},null,null\n",
+            quoted(json!(id)),
+            quoted(json!(processor)),
+            quoted(json!({"cron": null, "scheduled_date": at, "timezone": "Asia/Manila"})),
+        )
+    };
+    let csv = format!(
+        "{header}{}{}",
+        row("begin", "START_VOTING_PERIOD", "2028-04-10T08:00:00+08:00"),
+        row("end", "END_VOTING_PERIOD", "2028-05-09T18:00:00+08:00")
+    );
+    let tasks = json!([{
+        "id": "print-pack",
+        "kind": "task",
+        "title": "Print training pack",
+        "start": "2028-05-05T09:00:00+08:00",
+        "end": "2028-05-05T14:00:00+08:00"
+    }]);
+    let delivery = scheduled_package_with_tasks(1, &csv, Some(tasks));
+    let (_, verified) = admit_document(&tx, &owner, file_of(&delivery))
+        .await
+        .unwrap();
+    let verified = verified.expect("the test delivery must be signed and admitted");
+    let schedule = verified_schedule(&tx, &owner, &delivery).await.unwrap();
+    // The signed schedule names its zone (Asia/Manila): no operator choice.
+    let Availability::Ready(input) = availability(Some(&verified), true, None) else {
+        panic!("the verified delivery must offer a Projects schedule");
+    };
+    assert_eq!(input["schedule"], json!(csv));
+    let source = json!({"key": "ov-2028", "revision": 1, "sha256": schedule.manifest_sha256});
+    assert_eq!(input["source"], source);
+    tx.commit().await.unwrap();
+
+    let operator = ProjectsOperator {
+        tenant_id: owner.clone(),
+        user_id: "fixture-admin".into(),
+        username: "fixture.admin".into(),
+        roles: [
+            "admin-user",
+            "tenant-write",
+            "projects-read",
+            "projects-write",
+            "projects-manage",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    };
+    let identity = operator.identity(&owner).unwrap();
+    assert!(operator.identity(&other).is_err());
+    let registry = registry().unwrap();
+    let empty = json!([[], [], []]);
+
+    let mut unauthorized = operator.clone();
+    unauthorized.tenant_id = other.clone();
+    unauthorized.roles.retain(|role| role != "projects-manage");
+    let tx = client.transaction().await.unwrap();
+    let (status, _) = preview_in(
+        &tx,
+        &registry,
+        &unauthorized.identity(&other).unwrap(),
+        input.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(status, ProjectsStatus::Blocked { .. }));
+    tx.rollback().await.unwrap();
+    assert_eq!(projects_fixture_snapshot(&client, other_id).await, empty);
+
+    let tx = client.transaction().await.unwrap();
+    let (status, _) = preview_in(&tx, &registry, &identity, input.clone())
+        .await
+        .unwrap();
+    let ProjectsStatus::Previewed { preview } = status else {
+        panic!("expected a Projects preview, got {status:?}");
+    };
+    assert!(preview.enables_plugin());
+    assert_eq!(preview.counts["create"], json!(2));
+    assert_eq!(preview.source, source);
+    tx.rollback().await.unwrap();
+    assert_eq!(projects_fixture_snapshot(&client, owner_id).await, empty);
+    assert_eq!(projects_fixture_snapshot(&client, other_id).await, empty);
+
+    // The Apply is bound to the lifecycle its Preview saw (never enabled,
+    // version 0); the tenant has no row yet, and the import locks it anyway.
+    let confirmed = ConfirmedProjects::Planned(preview.plugin());
+    let tx = client.transaction().await.unwrap();
+    let status = apply_in(&tx, &registry, &identity, input.clone(), &confirmed)
+        .await
+        .unwrap();
+    let ProjectsStatus::Applied { result } = status else {
+        panic!("expected a Projects import, got {status:?}");
+    };
+    assert!(result.enabled_plugin);
+    assert_eq!(result.project_id, preview.project_id);
+    assert_eq!(result.source, source);
+    assert_eq!(result.counts["create"], json!(2));
+    tx.commit().await.unwrap();
+
+    // Make an operator edit through the normal Projects API and compare full
+    // row snapshots (including versions and history) across the retry.
+    let project_id = Uuid::parse_str(&result.project_id).unwrap();
+    let rows = client
+        .query(
+            "SELECT id, version, data FROM sequent_backend.plugin_record
+             WHERE tenant_id=$1 AND plugin_id='projects' AND kind='task' AND parent_id=$2",
+            &[&owner_id, &project_id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    let tx = client.transaction().await.unwrap();
+    for row in rows {
+        let task_id: Uuid = row.get(0);
+        let version: i32 = row.get(1);
+        let mut task: serde_json::Value = row.get(2);
+        task["title"] = json!(format!("Edited: {}", task["title"].as_str().unwrap()));
+        task["end"] = json!("2028-05-10T22:00:00+08:00");
+        task["status"] = json!("in_progress");
+        task["notes"] = json!("Operator booked the venue");
+        task.as_object_mut().unwrap().remove("source");
+        registry
+            .execute(
+                &tx,
+                &identity,
+                "projects",
+                "save-task",
+                json!({"project_id": project_id, "id": task_id, "expected_version": version, "task": task}),
+            )
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let before = projects_fixture_snapshot(&client, owner_id).await;
+    assert!(before[1]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["data"]["notes"] == "Operator booked the venue"));
+
+    // A redelivery bound to the same, now stale, Preview (the import turned
+    // the plugin on since): the plan already matches, so nothing is written
+    // and the plugin's state is not judged or changed.
+    let tx = client.transaction().await.unwrap();
+    let status = apply_in(&tx, &registry, &identity, input.clone(), &confirmed)
+        .await
+        .unwrap();
+    let ProjectsStatus::Unchanged { preview } = status else {
+        panic!("expected the unchanged Projects receipt, got {status:?}");
+    };
+    assert!(preview.identical);
+    assert_eq!(preview.project_id, result.project_id);
+    assert_eq!(preview.source, source);
+    tx.rollback().await.unwrap();
+    assert_eq!(projects_fixture_snapshot(&client, owner_id).await, before);
+    assert_eq!(projects_fixture_snapshot(&client, other_id).await, empty);
+
+    // Replay the same cryptographically verified bytes through the standalone
+    // host operation, which always runs the Projects plugin's commit path.
+    let tx = client.transaction().await.unwrap();
+    let source_plan = verified_schedule(&tx, &owner, &delivery).await.unwrap();
+    let input = plan_input(&source_plan, true, "Overseas voting", None);
+    let preview = registry
+        .execute_host(
+            &tx,
+            &identity,
+            "projects",
+            "preview-schedule-import",
+            input.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview["counts"]["update"], 0);
+    registry
+        .execute_host(&tx, &identity, "projects", "import-schedule", input)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(projects_fixture_snapshot(&client, owner_id).await, before);
+
+    // Both orders give the same semantics for a newer workbook revision
+    // with zero schedule rows: preserve the operator's schedule, update
+    // workbook rows on the first import, and make the second a no-op.
+    for (revision, standalone_first) in [(2, false), (3, true)] {
+        let title = format!("Training pack revision {revision}");
+        let delivery = scheduled_package_with_tasks(
+            revision,
+            header,
+            Some(json!([{
+                "id": "print-pack",
+                "kind": "task",
+                "title": title,
+                "start": "2028-05-05T09:00:00+08:00",
+                "end": "2028-05-05T14:00:00+08:00"
+            }])),
+        );
+        let tx = client.transaction().await.unwrap();
+        let signed = verified_schedule(&tx, &owner, &delivery).await.unwrap();
+        let Availability::Ready(input) = classify_plan(Ok(signed), "Overseas voting", None) else {
+            panic!("verified mixed package must offer workbook tasks")
+        };
+        // The same classifier is used by the standalone mixed-package path.
+        assert!(input.get("schedule").is_none());
+        tx.rollback().await.unwrap();
+        let mut first_snapshot = None;
+        for standalone in [standalone_first, !standalone_first] {
+            let tx = client.transaction().await.unwrap();
+            if standalone {
+                registry
+                    .execute_host(&tx, &identity, "projects", "import-schedule", input.clone())
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+            } else {
+                let (status, _) = preview_in(&tx, &registry, &identity, input.clone())
+                    .await
+                    .unwrap();
+                let ProjectsStatus::Previewed { preview } = status else {
+                    panic!("expected a Projects preview, got {status:?}")
+                };
+                let confirmed = ConfirmedProjects::Planned(preview.plugin());
+                let status = apply_in(&tx, &registry, &identity, input.clone(), &confirmed)
+                    .await
+                    .unwrap();
+                if first_snapshot.is_none() {
+                    assert!(
+                        matches!(status, ProjectsStatus::Applied { .. }),
+                        "{status:?}"
+                    );
+                    tx.commit().await.unwrap();
+                } else {
+                    assert!(
+                        matches!(status, ProjectsStatus::Unchanged { .. }),
+                        "{status:?}"
+                    );
+                    tx.rollback().await.unwrap();
+                }
+            }
+            let snapshot = projects_fixture_snapshot(&client, owner_id).await;
+            if let Some(first) = &first_snapshot {
+                assert_eq!(
+                    &snapshot, first,
+                    "replay must not touch records, versions or history"
+                );
+            } else {
+                let tasks = snapshot[1].as_array().unwrap();
+                assert_eq!(tasks.iter().filter(|row| row["kind"] == "task").count(), 2);
+                assert!(tasks.iter().any(|row| row["data"]["title"] == title));
+                assert!(tasks.iter().any(|row| {
+                    row["data"]["source"] == "voting-period/event"
+                        && row["data"]["end"] == "2028-05-10T22:00:00+08:00"
+                }));
+                first_snapshot = Some(snapshot);
+            }
+        }
+    }
+}
+
+/// The Projects lifecycle is locked even before its row exists, and shared
+/// with the host's explicit enable/disable: an explicit change waits for the
+/// import's transaction, and an Apply whose Preview saw another lifecycle
+/// never re-enables the plugin.
+#[tokio::test]
+async fn the_projects_lifecycle_lock_covers_an_absent_row_and_a_later_disable() {
+    use windmill::services::import::configuration_package_projects::{
+        apply_in, availability, lock_plugin, registry, Availability, ConfirmedProjects,
+        PluginSnapshot, ProjectsOperator, ProjectsStatus,
+    };
+    let data_version = sequent_plugin_projects::application::MANIFEST.data_version;
+    let pool = schema::isolated_pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let owner = tenant(&tx, "required").await;
+    let owner_id = Uuid::parse_str(&owner).unwrap();
+    // A real signed schedule (one zone), so the Apply reaches its lifecycle
+    // check rather than stopping at an unplannable input.
+    let header = "id,tenant_id,election_event_id,created_at,stopped_at,archived_at,labels,annotations,event_processor,cron_config,event_payload,task_id\n";
+    let quoted =
+        |value: serde_json::Value| format!("\"{}\"", value.to_string().replace('"', "\"\""));
+    let csv = format!(
+        "{header}{},null,null,null,null,null,null,null,{},{},null,null\n",
+        quoted(json!("begin")),
+        quoted(json!("START_VOTING_PERIOD")),
+        quoted(
+            json!({"cron": null, "scheduled_date": "2028-04-10T08:00:00+08:00", "timezone": "Asia/Manila"})
+        ),
+    );
+    let delivery = scheduled_package(1, &csv);
+    let (_, verified) = admit_document(&tx, &owner, file_of(&delivery))
+        .await
+        .unwrap();
+    let verified = verified.expect("the test delivery must be signed and admitted");
+    let Availability::Ready(input) = availability(Some(&verified), true, None) else {
+        panic!("the verified delivery must offer a Projects schedule");
+    };
+    tx.commit().await.unwrap();
+    let identity = ProjectsOperator {
+        tenant_id: owner.clone(),
+        user_id: "fixture-admin".into(),
+        username: "fixture.admin".into(),
+        roles: [
+            "admin-user",
+            "tenant-write",
+            "projects-read",
+            "projects-write",
+            "projects-manage",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    }
+    .identity(&owner)
+    .unwrap();
+
+    // No row: the lock still holds a key another transaction must wait on.
+    let tx = client.transaction().await.unwrap();
+    let locked = lock_plugin(&tx, &identity).await.unwrap();
+    assert_eq!(
+        locked,
+        PluginSnapshot {
+            enabled: false,
+            version: 0
+        }
+    );
+    let mut other = pool.get().await.unwrap();
+    let other_tx = other.transaction().await.unwrap();
+    other_tx
+        .execute("SET LOCAL lock_timeout = '200ms'", &[])
+        .await
+        .unwrap();
+    // What the host's set_state does first: it cannot get past the import.
+    assert!(other_tx
+        .execute(
+            "INSERT INTO sequent_backend.plugin_tenant (tenant_id, plugin_id, data_version, updated_by) \
+             VALUES ($1, 'projects', $2, 'someone') ON CONFLICT DO NOTHING",
+            &[&owner_id, &data_version],
+        )
+        .await
+        .is_err());
+    other_tx.rollback().await.ok();
+    // Rolled back with the import's transaction: absence is restored.
+    tx.rollback().await.unwrap();
+    assert!(client
+        .query_opt(
+            "SELECT 1 FROM sequent_backend.plugin_tenant WHERE tenant_id=$1 AND plugin_id='projects'",
+            &[&owner_id],
+        )
+        .await
+        .unwrap()
+        .is_none());
+
+    // Enabled then explicitly disabled after the Preview: the Apply bound to
+    // the never-used lifecycle is refused and nothing is turned back on.
+    client
+        .execute(
+            "INSERT INTO sequent_backend.plugin_tenant (tenant_id, plugin_id, state, data_version, version, updated_by) \
+             VALUES ($1, 'projects', 'disabled', $2, 2, 'someone')",
+            &[&owner_id, &data_version],
+        )
+        .await
+        .unwrap();
+    let tx = client.transaction().await.unwrap();
+    let status = apply_in(
+        &tx,
+        &registry().unwrap(),
+        &identity,
+        input,
+        &ConfirmedProjects::Planned(PluginSnapshot {
+            enabled: false,
+            version: 0,
+        }),
+    )
+    .await
+    .unwrap();
+    tx.rollback().await.unwrap();
+    let ProjectsStatus::Blocked { errors } = &status else {
+        panic!("expected the lifecycle refusal, got {status:?}");
+    };
+    assert!(errors[0].contains("turned on or off"), "{errors:?}");
+    assert!(client
+        .query_opt(
+            "SELECT 1 FROM sequent_backend.plugin_record WHERE tenant_id=$1 AND plugin_id='projects'",
+            &[&owner_id],
+        )
+        .await
+        .unwrap()
+        .is_none());
+    let state: String = client
+        .query_one(
+            "SELECT state FROM sequent_backend.plugin_tenant WHERE tenant_id=$1 AND plugin_id='projects'",
+            &[&owner_id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(state, "disabled");
 }

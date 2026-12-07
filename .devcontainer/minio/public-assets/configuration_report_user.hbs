@@ -1,0 +1,54 @@
+{{!--
+  SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+
+  SPDX-License-Identifier: AGPL-3.0-only
+--}}
+<div class="report">
+  <div class="date_printed">Date printed: {{execution_annotations.date_printed}}</div>
+  <p class="main-title">EMS-OV Configuration Report</p>
+  <table class="stats-table">
+    <tr><td class="key">Configuration</td><td class="value">{{configuration_name}} ({{configuration}})</td></tr>
+    <tr><td class="key">Revision</td><td class="value">Revision {{revision}}</td></tr>
+    <tr><td class="key">Manifest SHA-256</td><td class="value">{{manifest_sha256}}</td></tr>
+    <tr><td class="key">Content SHA-256</td><td class="value">{{content_sha256}}</td></tr>
+    {{#if previous_revision}}
+    <tr><td class="key">Previous revision</td><td class="value">{{previous_revision}} ({{previous_manifest_sha256}})</td></tr>
+    {{/if}}
+    <tr><td class="key">Produced at</td><td class="value">{{produced_at}}</td></tr>
+  </table>
+  {{#if sections}}
+  <table class="stats-table">
+    <tr><td><strong>Section</strong></td><td><strong>Rows</strong></td></tr>
+    {{#each sections}}
+    <tr><td class="key">{{section}}</td><td class="value">{{count}}</td></tr>
+    {{/each}}
+  </table>
+  {{/if}}
+  <table class="table-section">
+    <tr>
+      <td><strong>Section</strong></td>
+      <td><strong>Item</strong></td>
+      <td><strong>Detail</strong></td>
+    </tr>
+    {{#each rows}}
+    <tr>
+      <td>{{section}}</td>
+      <td>{{item}}</td>
+      <td>{{detail}}</td>
+    </tr>
+    {{/each}}
+  </table>
+  <table class="sys-info">
+    <tr><td><div>
+      Report hash: {{execution_annotations.report_hash}}<br />
+      {{#if execution_annotations.configuration_revision}}
+      Configuration revision {{sanitize_html execution_annotations.configuration_revision}}, manifest SHA-256 {{sanitize_html execution_annotations.configuration_manifest_sha256}}<br />
+      {{/if}}
+      {{#if execution_annotations.copy_total}}
+      Copy {{sanitize_html execution_annotations.copy_number}} of {{sanitize_html execution_annotations.copy_total}}<br />
+      {{/if}}
+      Software version: {{execution_annotations.software_version}}<br />
+      App hash: {{execution_annotations.app_hash}}
+    </div></td></tr>
+  </table>
+</div>

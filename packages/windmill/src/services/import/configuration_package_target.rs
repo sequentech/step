@@ -14,18 +14,16 @@ use super::configuration_package_apply::{
 use super::configuration_package_messaging::{explain, preview_note, PackageMessaging};
 use super::configuration_package_sections::{
     absent_admin_rows, admin_changes, admin_column_problems, admin_detail_problems,
-    admin_permission_label_updates, admin_profile_updates, event_changes, merged_tenant,
-    preview_admin_permission_labels, preview_admin_profile, profile_write_stamped, read_admin_rows,
-    read_group_roles, role_changes, tenant_configuration_changes, tenant_settings_changes,
-    trustee_changes, ExistingAdmin,
+    admin_permission_label_updates, admin_profile_updates, admin_trustee_authority, event_changes,
+    merged_tenant, preview_admin_permission_labels, preview_admin_profile, profile_write_stamped,
+    read_admin_rows, read_group_roles, role_changes, tenant_configuration_changes,
+    tenant_settings_changes, trustee_changes, ExistingAdmin,
 };
 use super::configuration_package_sections::{
     admission_problem, carries_messaging, census_usernames, event_document, messaging_problem,
-    official_label_collision_problems, official_test_labels, paired_event_changes,
-    reserved_test_twin_labels, test_label_collision_problems, test_label_scope_problems,
-    test_twin_label_problems, trustee_reference_problems, EventState, PairedEvent,
+    paired_event_changes, test_twin_label_problems, trustee_reference_problems, EventState,
+    PairedEvent,
 };
-use crate::postgres::election::{get_label_holders, LabelHolder};
 use crate::postgres::election_event::get_election_event_by_id_if_exist;
 use crate::postgres::keycloak_realm::{realm_usernames, user_groups};
 use crate::postgres::tasks_execution::get_task_by_id;
@@ -99,6 +97,21 @@ pub struct ApplyContext {
         Option<std::sync::Arc<sequent_core::election_config::package_verify::VerifiedPackage>>,
     /// In-process only and constructed from the verified signed account member.
     pub package_messaging: Option<std::sync::Arc<PackageMessaging>>,
+    /// Whether the operator chose to import the schedule into Projects.
+    pub projects: super::configuration_package_projects::ProjectsChoice,
+    /// Who imports Projects, stamped by Harvest from the verified token when
+    /// it holds the rights to; `None` otherwise.
+    pub projects_operator: Option<super::configuration_package_projects::ProjectsOperator>,
+    /// The operator's explicit timezone for a new project, from the request
+    /// Harvest validated; bound to the Apply through its confirmed Preview.
+    pub projects_timezone: Option<String>,
+    /// What the confirmed Preview of an opt-in Apply saw, read by the task
+    /// from that Preview's record. `None` for a Preview, and for an Apply
+    /// without one (which then imports nothing).
+    pub projects_confirmed: Option<super::configuration_package_projects::ConfirmedProjects>,
+    /// The sections the operator chose to import, from the request; `None`
+    /// imports every section the package carries.
+    pub selection: Option<super::configuration_package_selection::Selection>,
 }
 
 /// The event's id on this tenant: derived from the tenant and the package, so
@@ -178,11 +191,17 @@ impl EventMember {
 
 pub struct PlatformTarget {
     pub context: ApplyContext,
-    /// Set only when THIS invocation's election-event submission succeeded
-    /// (its import ran and its task row is SUCCESS). A format-2 package that
-    /// is already imported is admitted again only for this run's own
-    /// convergence re-preview after that; never because an earlier record or
-    /// the deterministic event id matches.
+    /// Set when THIS invocation's election-event submission succeeded (its
+    /// import ran and its task row is SUCCESS), or when the task, under the
+    /// application claim and import lock, proved that this package's events
+    /// were committed by this same unfinished application (its own record
+    /// names the event submission, no finished receipt exists, and every
+    /// chain ends exactly at this package's derived events: see
+    /// `apply_configuration_package::committed_by_unfinished_application`).
+    /// A format-2 package that is already imported is admitted again only so
+    /// that application's sections converge by re-preview; never because a
+    /// finished receipt or the deterministic event id alone matches, and the
+    /// event itself is never submitted again (its preview has converged).
     pub event_imported_by_this_run: std::sync::atomic::AtomicBool,
 }
 
@@ -439,6 +458,24 @@ impl PlatformTarget {
         Ok(None)
     }
 
+    /// The events this package creates and the configuration it is a
+    /// revision of: neither shares the package's templates with another
+    /// event.
+    fn own_events_and_configuration(&self) -> (Vec<String>, Option<String>) {
+        let verified = self.context.verified.as_deref();
+        let events = event_members(
+            &self.context.tenant_id,
+            &self.context.package_sha256,
+            verified,
+        )
+        .into_iter()
+        .map(|member| member.event_id)
+        .collect();
+        let configuration =
+            verified.map(|package| package.manifest.configuration.external_id.clone());
+        (events, configuration)
+    }
+
     async fn tenant(&self) -> Result<sequent_core::types::hasura::core::Tenant> {
         let mut db: DbClient = get_hasura_pool().await.get().await?;
         let transaction = db.transaction().await?;
@@ -688,13 +725,19 @@ impl PlatformTarget {
                 }
                 let mut db: DbClient = get_hasura_pool().await.get().await?;
                 let transaction = db.transaction().await?;
-                let mut trustees: BTreeSet<String> =
+                // Live registered trustees are the authority; the package's
+                // own names count only when its Trustees section is imported.
+                let trustees = admin_trustee_authority(
                     get_all_trustees(&transaction, &self.context.tenant_id)
                         .await?
                         .into_iter()
-                        .filter_map(|t| t.name)
-                        .collect();
-                trustees.extend(self.context.package_trustees.iter().cloned());
+                        .map(|t| t.name),
+                    &self.context.package_trustees,
+                    self.context
+                        .selection
+                        .as_ref()
+                        .is_none_or(|selection| selection.includes(Section::Trustees)),
+                );
                 preview.blockers.extend(admin_detail_problems(
                     &rows,
                     &current,
@@ -741,7 +784,16 @@ impl PlatformTarget {
                 let mut db: DbClient = get_hasura_pool().await.get().await?;
                 let transaction = db.transaction().await?;
                 let stored = templates::stored(&transaction, &tenant, &wanted).await?;
-                Ok(templates::preview(&wanted, &stored))
+                let (own_events, own_configuration) = self.own_events_and_configuration();
+                let shared = templates::shared(
+                    &transaction,
+                    &tenant,
+                    &wanted,
+                    &own_events,
+                    own_configuration.as_deref(),
+                )
+                .await?;
+                Ok(templates::preview(&wanted, &stored, &shared))
             }
             Section::Trustees => {
                 let wanted: Vec<TrusteePublic> =
@@ -781,7 +833,7 @@ impl PlatformTarget {
                 // is applied rather than when the import runs last.
                 let document = String::from_utf8(event_document(event_zip)?)
                     .context("the event document is not UTF-8")?;
-                // Annex A's enrollment dates and the Post options' areas.
+                // The Post options' areas and the TEST elections' labels.
                 let package_checks =
                     super::configuration_package_checks::event_package_checks(event_zip)?;
                 problems.extend(package_checks.blockers);
@@ -859,38 +911,9 @@ impl PlatformTarget {
                             &registered,
                             &self.context.package_trustees,
                         ));
-                        // The test twins' labels may not reach into another
-                        // scope of the tenant (meta#15555).
-                        let own_events: Vec<String> = event_members(
-                            &self.context.tenant_id,
-                            &self.context.package_sha256,
-                            self.context.verified.as_deref(),
-                        )
-                        .into_iter()
-                        .map(|member| member.event_id)
-                        .collect();
-                        let collisions = get_label_holders(
-                            &transaction,
-                            &self.context.tenant_id,
-                            &reserved_test_twin_labels(&schema.elections),
-                            &own_events,
-                            LabelHolder::NotTestTwin,
-                        )
-                        .await?;
-                        problems.extend(test_label_collision_problems(&collisions));
-                        // Nor may an official election join an existing
-                        // twin's TEST scope, with or without twins here.
-                        let twin_held = get_label_holders(
-                            &transaction,
-                            &self.context.tenant_id,
-                            &official_test_labels(&schema.elections),
-                            &own_events,
-                            LabelHolder::TestTwin,
-                        )
-                        .await?;
-                        problems.extend(official_label_collision_problems(&twin_held));
+                        // A TEST election's label is its Post's: checked by
+                        // `event_package_checks` above (meta#15602).
                         problems.extend(test_twin_label_problems(&schema.elections));
-                        problems.extend(test_label_scope_problems(&schema.elections));
                     }
                     Err(error) => problems.push(format!("the event would be refused: {error:#}")),
                 }
@@ -1020,6 +1043,368 @@ impl PlatformTarget {
     }
 }
 
+const PROJECTS_RIGHTS: &str = "Importing Projects needs a current Admin Portal administrator with tenant-write and projects-manage on this tenant. Ask for them, or clear Import Projects";
+/// A Projects write that failed inside its own transaction, which was rolled
+/// back: Projects is as it was. The cause is logged, not recorded.
+const PROJECTS_FAILED: &str = "The Projects import failed on an internal error and was rolled back: Projects is as it was. Sections already applied stay applied. Preview and apply the same package again with Import Projects to retry only Projects";
+/// The Projects commit returned an error, which is not classified: it may or
+/// may not have landed, so the record states only that uncertainty.
+pub(crate) const PROJECTS_COMMIT_UNKNOWN: &str = "Saving the Projects import did not confirm; whether it was saved is not known. Sections already applied stay applied. Preview and apply the same package again with Import Projects: it finds out and imports only what is missing";
+
+/// The head of one revision chain an applied package's events were recorded
+/// on: the event this application derives for the chain, and the newest
+/// import recorded under its chain key (with the event it went into).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainHead {
+    pub expected_event_id: String,
+    pub head: Option<(
+        sequent_core::election_config::package_verify::LastImport,
+        String,
+    )>,
+}
+
+/// Why the configuration a Projects import would plan, or an application's
+/// recovery would adopt, is no longer exactly the one this run verified and
+/// applied, as read under the tenant's import lock. `None` when it still is.
+///
+/// Every chain counts, official and companion alike (`chains`, one per
+/// verified `event_members` entry): each must end at exactly the verified
+/// revision and manifest digest, recorded into the event this application
+/// derives for it. A newer companion-only import leaves the official chain
+/// as it was, so checking the official head alone would miss it.
+/// `events_found` is how many of those events still exist for the tenant.
+pub fn projects_source_drift(
+    verified_manifest_sha256: &str,
+    verified_revision: u64,
+    readmitted_manifest_sha256: Option<&str>,
+    chains: &[ChainHead],
+    events_found: usize,
+) -> Option<String> {
+    const STALE: &str = "The tenant's configuration changed since this package was applied (a newer import, a changed signing trust or a removed election event). Projects were not imported; apply the current package instead";
+    if readmitted_manifest_sha256 != Some(verified_manifest_sha256)
+        || chains.is_empty()
+        || events_found != chains.len()
+    {
+        return Some(STALE.into());
+    }
+    let exact = chains.iter().all(|chain| {
+        chain.head.as_ref().is_some_and(|(head, event)| {
+            head.revision == verified_revision
+                && head
+                    .manifest_sha256
+                    .eq_ignore_ascii_case(verified_manifest_sha256)
+                && *event == chain.expected_event_id
+        })
+    });
+    (!exact).then(|| STALE.into())
+}
+
+/// Reads, in `tx` (which must hold the tenant's import lock), the head of
+/// every chain the verified package's events were recorded on, and locks the
+/// tenant-owned events themselves against deletion until `tx` ends. Returns
+/// the chains and how many of their events exist, or the problem that keeps
+/// a chain key from being derived from the verified manifest.
+pub async fn locked_event_chains(
+    tx: &deadpool_postgres::Transaction<'_>,
+    tenant_id: &str,
+    package_sha256: &str,
+    verified: &sequent_core::election_config::package_verify::VerifiedPackage,
+) -> Result<std::result::Result<(Vec<ChainHead>, usize), String>> {
+    let members = event_members(tenant_id, package_sha256, Some(verified));
+    let mut chains = Vec::with_capacity(members.len());
+    for member in &members {
+        let chain_key = match member.member.chain_key(&verified.manifest) {
+            Ok(chain_key) => chain_key,
+            Err(problem) => return Ok(Err(format!("{}: {}", problem.path, problem.message))),
+        };
+        let head = crate::postgres::configuration_packages::last_import_with_event(
+            tx, tenant_id, &chain_key,
+        )
+        .await?;
+        chains.push(ChainHead {
+            expected_event_id: member.event_id.clone(),
+            head,
+        });
+    }
+    let ids = members
+        .iter()
+        .map(|member| uuid::Uuid::parse_str(&member.event_id))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let found = tx
+        .query(
+            "SELECT id FROM sequent_backend.election_event \
+             WHERE tenant_id = $1 AND id = ANY($2) FOR KEY SHARE",
+            &[&uuid::Uuid::parse_str(tenant_id)?, &ids],
+        )
+        .await?
+        .len();
+    Ok(Ok((chains, found)))
+}
+
+/// Whether, read under the import lock in `tx`, every chain of the verified
+/// package still ends exactly at it with this application's derived events,
+/// all of which exist (and are locked until `tx` ends). The package was
+/// admitted again by the caller under the same lock.
+pub async fn event_chains_problem(
+    tx: &deadpool_postgres::Transaction<'_>,
+    tenant_id: &str,
+    package_sha256: &str,
+    verified: &sequent_core::election_config::package_verify::VerifiedPackage,
+) -> Result<Option<String>> {
+    Ok(
+        match locked_event_chains(tx, tenant_id, package_sha256, verified).await? {
+            Err(problem) => Some(problem),
+            Ok((chains, found)) => projects_source_drift(
+                &verified.manifest_sha256,
+                verified.manifest.configuration.revision,
+                Some(verified.manifest_sha256.as_str()),
+                &chains,
+                found,
+            ),
+        },
+    )
+}
+
+impl PlatformTarget {
+    /// Rechecks, inside the Projects transaction and under the tenant's
+    /// import lock that transaction holds, that the authenticated package
+    /// bytes still verify under the tenant's current signing trust as the
+    /// same manifest, that it is still the newest import on every chain it
+    /// was recorded on (the configuration's own and each companion's, with
+    /// exactly the revision, digest and event this application derives for
+    /// it), and that every official and companion event it applied still
+    /// exists for this tenant (locked against deletion until the import
+    /// commits). A configuration history row alone is not proof the election
+    /// exists.
+    async fn projects_source_problem(
+        &self,
+        tx: &deadpool_postgres::Transaction<'_>,
+    ) -> Result<Option<String>> {
+        use sequent_core::election_config::package_verify::Admission;
+        let context = &self.context;
+        let (Some(bytes), Some(verified)) = (
+            context.signed_package.as_deref(),
+            context.verified.as_deref(),
+        ) else {
+            return Ok(Some(
+                "Projects are imported only from a signed configuration package".into(),
+            ));
+        };
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        let policy = crate::services::browser_package_policy::BrowserPolicy::load_with_db(
+            tx,
+            &context.tenant_id,
+        )
+        .await;
+        let setting = super::configuration_package::tenant_setting(tx, &context.tenant_id).await?;
+        let lists =
+            crate::postgres::configuration_packages::revocation_lists(tx, &context.tenant_id)
+                .await?;
+        let readmitted = match crate::services::browser_package_policy::admit_with_policy(
+            bytes,
+            setting.as_ref(),
+            &context.tenant_id,
+            lists,
+            chrono::Utc::now(),
+            &policy,
+        ) {
+            Ok(Admission::Verified(current)) if digest == context.package_sha256 => {
+                Some(current.manifest_sha256.clone())
+            }
+            _ => None,
+        };
+        let (chains, found) =
+            match locked_event_chains(tx, &context.tenant_id, &context.package_sha256, verified)
+                .await?
+            {
+                Ok(read) => read,
+                Err(problem) => return Ok(Some(problem)),
+            };
+        Ok(projects_source_drift(
+            &verified.manifest_sha256,
+            verified.manifest.configuration.revision,
+            readmitted.as_deref(),
+            &chains,
+            found,
+        ))
+    }
+
+    /// Previews (`apply` false) or applies the Projects import of the
+    /// verified package for the application's own tenant. A preview's
+    /// transaction is always rolled back; an application's commits only a
+    /// whole successful import, so the plugin's state and records change
+    /// together or not at all.
+    async fn projects_step(
+        &self,
+        carries_event: bool,
+        apply: bool,
+    ) -> Result<super::configuration_package_projects::ProjectsStatus> {
+        use super::configuration_package_projects::{
+            apply_in, preview_in, registry, settings_availability, with_timezone_source,
+            Availability, ProjectsChoice, ProjectsStatus, ProjectsStep,
+        };
+        let context = &self.context;
+        if context.projects != ProjectsChoice::Import {
+            return Ok(ProjectsStatus::NotSelected);
+        }
+        // Preview and Apply resolve the same input (and the same zone) from
+        // the same verified package and the same recorded choice.
+        let (availability, timezone_source) = settings_availability(
+            context.verified.as_deref(),
+            carries_event,
+            context.projects_timezone.as_deref(),
+        );
+        let input = match availability {
+            Availability::Absent(reason) => return Ok(ProjectsStatus::NoSchedule { reason }),
+            Availability::Invalid(reason) => {
+                return Ok(ProjectsStatus::Blocked {
+                    errors: vec![reason],
+                })
+            }
+            Availability::Ready(input) => input,
+        };
+        // Never fabricated: without the operator Harvest stamped from a token
+        // that holds the rights, there is no one to import as.
+        let Some(operator) = context.projects_operator.as_ref() else {
+            return Ok(ProjectsStatus::Blocked {
+                errors: vec![
+                    "Importing Projects needs tenant-write and projects-manage on this tenant. Ask for them, or clear Import Projects".into(),
+                ],
+            });
+        };
+        let identity = operator.identity(&context.tenant_id)?;
+        // The stamped token roles are not enough on their own: the same
+        // operator (the audited actor) must still hold the rights now, in
+        // the tenant realm, as an enabled interactive user. Nothing is
+        // granted; the package's own role changes never count, since they
+        // are not the operator's until Keycloak says so.
+        if !context
+            .audit_actor
+            .as_ref()
+            .and_then(|actor| actor.user_id.as_deref())
+            .is_some_and(|actor| actor == operator.user_id)
+        {
+            return Ok(ProjectsStatus::Blocked {
+                errors: vec![PROJECTS_RIGHTS.into()],
+            });
+        }
+        if self
+            .require_live_permissions(
+                &[
+                    Permissions::ADMIN_USER,
+                    Permissions::TENANT_WRITE,
+                    Permissions::PROJECTS_MANAGE,
+                ],
+                PROJECTS_RIGHTS,
+            )
+            .await
+            .is_err()
+        {
+            return Ok(ProjectsStatus::Blocked {
+                errors: vec![PROJECTS_RIGHTS.into()],
+            });
+        }
+        let registry = registry()?;
+        let mut db: DbClient = get_hasura_pool().await.get().await?;
+        let transaction = db.transaction().await?;
+        if let Some(actor) = &context.audit_actor {
+            audit_log::act_for_tenant(
+                &transaction,
+                actor,
+                AuditOrigin::Windmill,
+                &context.tenant_id,
+            )
+            .await?;
+        }
+        if !apply {
+            let (status, _) = preview_in(&transaction, &registry, &identity, input.clone()).await?;
+            transaction.rollback().await?;
+            return Ok(with_timezone_source(status, timezone_source));
+        }
+        // Every opt-in Apply is bound to its operator's confirmed Preview.
+        let Some(confirmed) = context.projects_confirmed.as_ref() else {
+            transaction.rollback().await?;
+            return Ok(ProjectsStatus::Blocked {
+                errors: vec![
+                    "Importing Projects needs your confirmed Preview of this package with Import Projects. Preview it again".into(),
+                ],
+            });
+        };
+        // The tenant's import lock, taken once by this transaction only (the
+        // run holds no other connection's lock now), so no newer signed
+        // import can commit between this check and the Projects write.
+        crate::postgres::configuration_packages::lock_imports(&transaction, &context.tenant_id)
+            .await?;
+        if let Some(problem) = self.projects_source_problem(&transaction).await? {
+            transaction.rollback().await?;
+            return Ok(ProjectsStatus::Blocked {
+                errors: vec![problem],
+            });
+        }
+        // The tenant's Projects lifecycle, locked (even if it has no row yet)
+        // so no explicit enable or disable commits before this import does.
+        // `apply_in` compares it with what the confirmed Preview saw.
+        if let Err(error) =
+            super::configuration_package_projects::lock_plugin(&transaction, &identity).await
+        {
+            transaction.rollback().await.ok();
+            return Err(error);
+        }
+        // Every blocking lock is held: the operator's rights are read again
+        // now, immediately before the write, so rights withdrawn while this
+        // run waited for the locks are not used.
+        if self
+            .require_live_permissions(
+                &[
+                    Permissions::ADMIN_USER,
+                    Permissions::TENANT_WRITE,
+                    Permissions::PROJECTS_MANAGE,
+                ],
+                PROJECTS_RIGHTS,
+            )
+            .await
+            .is_err()
+        {
+            transaction.rollback().await?;
+            return Ok(ProjectsStatus::Blocked {
+                errors: vec![PROJECTS_RIGHTS.into()],
+            });
+        }
+        let status =
+            match apply_in(&transaction, &registry, &identity, input.clone(), confirmed).await {
+                Ok(status) => with_timezone_source(status, timezone_source),
+                Err(error) => {
+                    // Nothing committed: the transaction is rolled back. The
+                    // cause may name internals: logged, never recorded.
+                    transaction.rollback().await.ok();
+                    tracing::error!("Projects import failed: {error:#}");
+                    return Ok(ProjectsStatus::Failed {
+                        error: PROJECTS_FAILED.into(),
+                    });
+                }
+            };
+        if !matches!(status, ProjectsStatus::Applied { .. }) {
+            transaction.rollback().await?;
+            return Ok(status);
+        }
+        match transaction.commit().await {
+            Ok(()) => {
+                crate::tasks::audit_log_outbox::kick_audit_log_outbox();
+                Ok(status)
+            }
+            // The commit returned an error: it may or may not have landed. The
+            // next run's preview finds out (the same package is `identical`).
+            Err(error) => {
+                tracing::error!("committing the Projects import: {error}");
+                Ok(ProjectsStatus::Unknown {
+                    error: PROJECTS_COMMIT_UNKNOWN.into(),
+                    step: Some(ProjectsStep::Write),
+                })
+            }
+        }
+    }
+}
+
 #[async_trait]
 impl PackageTarget for PlatformTarget {
     fn managed_roster_binding(&self) -> Option<&crate::services::managed_webauthn_roster::Binding> {
@@ -1109,6 +1494,39 @@ impl PackageTarget for PlatformTarget {
             }
         }
         Ok(())
+    }
+
+    fn projects_choice(&self) -> super::configuration_package_projects::ProjectsChoice {
+        self.context.projects
+    }
+
+    fn projects_request(&self) -> super::configuration_package_projects::ProjectsRequest {
+        super::configuration_package_projects::ProjectsRequest {
+            timezone: self.context.projects_timezone.clone(),
+            operator: self
+                .context
+                .projects_operator
+                .as_ref()
+                .map(|operator| operator.user_id.clone()),
+        }
+    }
+
+    fn selection(&self) -> Option<&super::configuration_package_selection::Selection> {
+        self.context.selection.as_ref()
+    }
+
+    async fn preview_projects(
+        &self,
+        carries_event: bool,
+    ) -> Result<super::configuration_package_projects::ProjectsStatus> {
+        self.projects_step(carries_event, false).await
+    }
+
+    async fn apply_projects(
+        &self,
+        carries_event: bool,
+    ) -> Result<super::configuration_package_projects::ProjectsStatus> {
+        self.projects_step(carries_event, true).await
     }
 
     async fn apply(
@@ -1364,8 +1782,15 @@ impl PackageTarget for PlatformTarget {
                 let tenant = uuid::Uuid::parse_str(&self.context.tenant_id)?;
                 let mut db: DbClient = get_hasura_pool().await.get().await?;
                 let tx = db.transaction().await?;
-                let changes =
-                    super::configuration_package_templates::apply(&tx, &tenant, &wanted).await?;
+                let (own_events, own_configuration) = self.own_events_and_configuration();
+                let changes = super::configuration_package_templates::apply(
+                    &tx,
+                    &tenant,
+                    &wanted,
+                    &own_events,
+                    own_configuration.as_deref(),
+                )
+                .await?;
                 let audit = task_audit::tenant_config(
                     self.context.audit_actor.clone(),
                     &self.context.tenant_id,
@@ -1590,7 +2015,7 @@ fn portable_blocker(error: &anyhow::Error) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1603,7 +2028,9 @@ mod tests {
         }
     }
 
-    fn verified(
+    /// A legacy signed V1 package (`configuration-manifest/1`, no portable
+    /// messaging member); reused by the apply task's recovery tests.
+    pub(crate) fn verified(
         companions: serde_json::Value,
     ) -> sequent_core::election_config::package_verify::VerifiedPackage {
         use sequent_core::election_config::package_verify::{

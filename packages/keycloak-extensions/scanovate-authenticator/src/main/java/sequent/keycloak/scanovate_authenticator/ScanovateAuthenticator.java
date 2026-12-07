@@ -4,15 +4,19 @@
 package sequent.keycloak.scanovate_authenticator;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.ws.rs.core.MultivaluedMap;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -102,6 +106,7 @@ public class ScanovateAuthenticator implements Authenticator {
   static final String FTL_PAGE_URL = "url";
   static final String FTL_UPLOAD_TOKEN = "token";
   static final String FTL_HOLDING_SECONDS = "seconds";
+  static final String FTL_LIVENESS_RESULT = "livenessResult";
   static final String EVENT_ERROR = "scanovate_verification_failed";
   static final String EVENT_DETAIL_ERROR = "scanovate_error";
   static final String EVENT_DETAIL_CASE_ID = "scanovate_case_id";
@@ -110,17 +115,44 @@ public class ScanovateAuthenticator implements Authenticator {
   static final String EVENT_DETAIL_DOCUMENT_LIVENESS = "scanovate_document_liveness";
   static final String OCR_TYPE_PARAM = "ocr_type";
 
+  /** Attributes of the confirmation page the voter must check: read with less certainty. */
+  static final String FTL_REVIEW_ATTRIBUTES = "reviewAttributes";
+
+  /** Attributes of the confirmation page the document confirms it doesn't have. */
+  static final String FTL_NONE_ATTRIBUTES = "noneAttributes";
+
+  /** Tier of the viz-ocr reading of the middle name ({@code A}, {@code B} or {@code C}). */
+  static final String MIDDLE_NAME_OCR_TIER_NOTE = "middleNameOcrTier";
+
+  /** Whether viz-ocr read a middle name: {@code true}, {@code false} or {@code unknown}. */
+  static final String MIDDLE_NAME_OCR_PRESENT_NOTE = "middleNameOcrPresent";
+
+  /** Where the middle name comes from: {@code ocr} or {@code voter_typed}. */
+  static final String MIDDLE_NAME_SOURCE_NOTE = "middleNameSource";
+
+  static final String SOURCE_OCR = "ocr";
+  static final String SOURCE_VOTER_TYPED = "voter_typed";
+
+  /** How a voter or a registry writes that there is no middle name. */
+  static final Set<String> NO_MIDDLE_NAME = Set.of("", "_", "-", "N/A", "NA");
+
+  /** The attribute the middle name is stored as when no viz-ocr rule names another. */
+  static final String MIDDLE_NAME_ATTRIBUTE = "middleName";
+
   private final BiFunction<OnPremService, KeycloakSession, OnPremSessions> sessionsFactory;
   private final Function<FaceMatchSettings, FaceMatchClient> faceMatchFactory;
   private final Function<DocumentLivenessSettings, DocumentLivenessClient> documentLivenessFactory;
   private final Function<KeycloakSession, HoldingPhotos> holdingFactory;
+  private final VizOcrClient vizOcr;
+  private final EarlyVizReads earlyReads;
 
   public ScanovateAuthenticator() {
     this(
         ScanovateAuthenticator::defaultSessions,
         ScanovateAuthenticator::defaultFaceMatch,
         ScanovateAuthenticator::defaultDocumentLiveness,
-        ScanovateAuthenticator::defaultHolding);
+        ScanovateAuthenticator::defaultHolding,
+        VizOcrClient.fromEnv(System::getenv));
   }
 
   ScanovateAuthenticator(
@@ -128,10 +160,42 @@ public class ScanovateAuthenticator implements Authenticator {
       Function<FaceMatchSettings, FaceMatchClient> faceMatchFactory,
       Function<DocumentLivenessSettings, DocumentLivenessClient> documentLivenessFactory,
       Function<KeycloakSession, HoldingPhotos> holdingFactory) {
+    this(
+        sessionsFactory,
+        faceMatchFactory,
+        documentLivenessFactory,
+        holdingFactory,
+        VizOcrClient.disabled());
+  }
+
+  ScanovateAuthenticator(
+      BiFunction<OnPremService, KeycloakSession, OnPremSessions> sessionsFactory,
+      Function<FaceMatchSettings, FaceMatchClient> faceMatchFactory,
+      Function<DocumentLivenessSettings, DocumentLivenessClient> documentLivenessFactory,
+      Function<KeycloakSession, HoldingPhotos> holdingFactory,
+      VizOcrClient vizOcr) {
+    this(
+        sessionsFactory,
+        faceMatchFactory,
+        documentLivenessFactory,
+        holdingFactory,
+        vizOcr,
+        EarlyVizReads.SHARED);
+  }
+
+  ScanovateAuthenticator(
+      BiFunction<OnPremService, KeycloakSession, OnPremSessions> sessionsFactory,
+      Function<FaceMatchSettings, FaceMatchClient> faceMatchFactory,
+      Function<DocumentLivenessSettings, DocumentLivenessClient> documentLivenessFactory,
+      Function<KeycloakSession, HoldingPhotos> holdingFactory,
+      VizOcrClient vizOcr,
+      EarlyVizReads earlyReads) {
+    this.earlyReads = earlyReads;
     this.sessionsFactory = sessionsFactory;
     this.faceMatchFactory = faceMatchFactory;
     this.documentLivenessFactory = documentLivenessFactory;
     this.holdingFactory = holdingFactory;
+    this.vizOcr = vizOcr;
   }
 
   static FaceMatchClient defaultFaceMatch(FaceMatchSettings settings) {
@@ -203,7 +267,14 @@ public class ScanovateAuthenticator implements Authenticator {
     }
     switch (formAction.get()) {
       case CONFIRM -> confirm(context);
-      case RETRY -> startVerification(context);
+      case RETRY -> {
+        log.infov(
+            "record: start over of case {0}: {1}",
+            ScanovateDiagnostics.caseId(
+                context.getAuthenticationSession().getAuthNote(CASE_ID_NOTE)),
+            ScanCamera.device(formData));
+        startVerification(context);
+      }
       case CAPTURE -> capture(context);
     }
   }
@@ -304,9 +375,16 @@ public class ScanovateAuthenticator implements Authenticator {
     capture.put(FTL_ATTEMPTS_LEFT, attemptsLeft(context, maxAttempts));
     capture.put(FTL_MAX_ATTEMPTS, maxAttempts);
     capture.put(FTL_DOCUMENT_CAMERA, services.documentCamera().pageValue());
+    earlyReads.discard(authSession.getAuthNote(OCR_TOKEN_NOTE));
     capture.put(
         FTL_OCR,
         page(context, services.onPrem(), OnPremService.OCR, OCR_TOKEN_NOTE, caseId, ocrParameters));
+    // The OCR result callback starts the middle name read, see EarlyVizReads.
+    earlyReads.expect(
+        authSession.getAuthNote(OCR_TOKEN_NOTE),
+        owner(authSession),
+        documentType(config, authSession),
+        vizOcr);
     capture.put(
         FTL_LIVENESS,
         page(
@@ -330,7 +408,13 @@ public class ScanovateAuthenticator implements Authenticator {
               FTL_UPLOAD_TOKEN,
               token,
               FTL_HOLDING_SECONDS,
-              services.holdingSeconds()));
+              services.holdingSeconds(),
+              FTL_LIVENESS_RESULT,
+              Map.of(
+                  FTL_PAGE_URL,
+                  resourceUrl(context, IdentityVerificationResource.LIVENESS_RESULT_PATH),
+                  FTL_UPLOAD_TOKEN,
+                  authSession.getAuthNote(LIVENESS_TOKEN_NOTE))));
     }
 
     // Keycloak only lets its pages embed its own origin: the services' pages may be on another
@@ -354,6 +438,11 @@ public class ScanovateAuthenticator implements Authenticator {
    * whatever reverse proxy serves it.
    */
   private static String holdingUrl(AuthenticationFlowContext context) {
+    return resourceUrl(context, IdentityVerificationResource.HOLDING_PATH);
+  }
+
+  /** Root-relative URL of an endpoint of {@link IdentityVerificationResource}. */
+  private static String resourceUrl(AuthenticationFlowContext context, String path) {
     String base = context.getUriInfo().getBaseUri().getRawPath();
     return (base.endsWith("/") ? base : base + "/")
         + "realms/"
@@ -362,7 +451,7 @@ public class ScanovateAuthenticator implements Authenticator {
         + "/"
         + IdentityVerificationResourceFactory.PROVIDER_ID
         + "/"
-        + IdentityVerificationResource.HOLDING_PATH;
+        + path;
   }
 
   /** The capture page of a service, with a new token for the case. */
@@ -384,12 +473,27 @@ public class ScanovateAuthenticator implements Authenticator {
     AuthenticationSessionModel authSession = context.getAuthenticationSession();
     OnPremSessions sessions = sessionsFactory.apply(service, context.getSession());
     sessions.discard(authSession.getAuthNote(tokenNote));
-    String token = sessions.create(caseId, settings.secret());
+    String token =
+        sessions.create(caseId, settings.secret(), InjectionCheckPolicy.of(context.getRealm()));
     authSession.setAuthNote(tokenNote, token);
     return Map.of(FTL_PAGE_URL, settings.pageUrl(service, caseId, token, parameters));
   }
 
   private void capture(AuthenticationFlowContext context) {
+    String ocrToken = context.getAuthenticationSession().getAuthNote(OCR_TOKEN_NOTE);
+    try {
+      capture(context, ocrToken);
+    } finally {
+      earlyReads.discard(ocrToken);
+    }
+  }
+
+  /** The auth session and tab an early read belongs to. */
+  private static String owner(AuthenticationSessionModel authSession) {
+    return authSession.getParentSession().getId() + "/" + authSession.getTabId();
+  }
+
+  private void capture(AuthenticationFlowContext context, String ocrToken) {
     Map<String, String> config = config(context);
     AuthenticationSessionModel authSession = context.getAuthenticationSession();
     String caseId = authSession.getAuthNote(CASE_ID_NOTE);
@@ -411,6 +515,10 @@ public class ScanovateAuthenticator implements Authenticator {
       return;
     }
     recordOcrStatus(context, document.get());
+    log.infov(
+        "record: ocr camera of case {0}: {1}",
+        ScanovateDiagnostics.caseId(caseId),
+        ScanCamera.describe(context.getHttpRequest().getDecodedFormParameters()));
     if (!document.get().passed()) {
       log.warnv(
           "capture: the document of {0} could not be read, status={1}",
@@ -432,6 +540,11 @@ public class ScanovateAuthenticator implements Authenticator {
     }
     diagnostic(context, "liveness_status", ScanovateDiagnostics.status(liveness.get().status()));
     diagnostic(context, "liveness_passed", Boolean.toString(liveness.get().passed()));
+    if (!liveness.get().injectionPassed()) {
+      diagnostic(context, "liveness_injection", liveness.get().injection());
+      diagnostic(context, "liveness_injection_score", liveness.get().injectionScore());
+      diagnostic(context, "injection_policy", liveness.get().injectionPolicy().value());
+    }
     if (!liveness.get().passed()) {
       log.warnv(
           "capture: liveness of {0} did not pass, status={1}",
@@ -456,7 +569,11 @@ public class ScanovateAuthenticator implements Authenticator {
         && !holdingPhotoMatches(context, client, services.get().faceMatch(), face)) {
       return;
     }
-    readDocument(context, document.get().reading().orElseThrow());
+    readDocument(
+        context,
+        document.get().reading().orElseThrow(),
+        document.get().document().orElseThrow(),
+        ocrToken);
   }
 
   /**
@@ -606,15 +723,19 @@ public class ScanovateAuthenticator implements Authenticator {
    * Validates what OCR read from the document against the rules and stores the attributes for the
    * voter to confirm.
    */
-  private void readDocument(AuthenticationFlowContext context, JsonNode reading) {
+  private void readDocument(
+      AuthenticationFlowContext context, JsonNode reading, byte[] photo, String ocrToken) {
     Map<String, String> config = config(context);
     AuthenticationSessionModel authSession = context.getAuthenticationSession();
     String caseId = authSession.getAuthNote(CASE_ID_NOTE);
     String docType = documentType(config, authSession);
 
     recordReading(context, reading);
+    log.infov("capture: ocr fields of {0}: {1}", caseId, OcrResults.fieldSummary(reading));
     diagnostic(context, "stage", "validation");
     List<StoredAttribute> storedAttributes;
+    MiddleName middleName = MiddleName.NOT_READ;
+    String middleNameAttribute = MIDDLE_NAME_ATTRIBUTE;
     ConfigComponent component = ConfigComponent.VALIDATION_RULES;
     try {
       Optional<JsonNode> validationRules =
@@ -636,6 +757,15 @@ public class ScanovateAuthenticator implements Authenticator {
       Optional<JsonNode> storeRules =
           AttributeRules.rulesFor(
               config.get(ScanovateAuthenticatorFactory.ATTRIBUTES_TO_STORE), docType);
+      if (storeRules.isPresent()) {
+        Optional<String> vizAttribute = AttributeRules.vizAttribute(storeRules.get());
+        if (vizAttribute.isPresent()) {
+          middleNameAttribute = vizAttribute.get();
+          middleName =
+              readMiddleName(context, reading, photo, docType, middleNameAttribute, ocrToken);
+          reading = middleName.merged(reading);
+        }
+      }
       storedAttributes =
           storeRules.isPresent() ? AttributeRules.extract(reading, storeRules.get()) : List.of();
     } catch (ScanovateException e) {
@@ -648,6 +778,7 @@ public class ScanovateAuthenticator implements Authenticator {
     storedAttributes.forEach(
         attribute -> authSession.setAuthNote(attribute.key(), attribute.value()));
     authSession.setAuthNote(userStatusNote(config), USER_STATUS_VERIFIED);
+    middleName.store(authSession);
 
     if (storedAttributes.isEmpty()) {
       succeed(context);
@@ -661,9 +792,180 @@ public class ScanovateAuthenticator implements Authenticator {
                 .form()
                 .setAttribute(
                     FTL_STORED_ATTRIBUTES,
-                    storedAttributes.stream().map(StoredAttribute::toTemplateModel).toList())
+                    withMiddleName(storedAttributes, middleNameAttribute, authSession::getAuthNote)
+                        .stream()
+                        .map(StoredAttribute::toTemplateModel)
+                        .toList())
                 .setAttribute(FTL_DOCUMENT_TYPE, documentTypeName(docType))
+                .setAttribute(FTL_REVIEW_ATTRIBUTES, middleName.reviewAttributes())
+                .setAttribute(FTL_NONE_ATTRIBUTES, middleName.noneAttributes())
                 .createForm(CONFIRMATION_FORM)));
+  }
+
+  /**
+   * What the voter confirms, with the middle name always right after the first name: approvals
+   * compare it on its own, so it is listed even when nothing read it from the document. Then it is
+   * the one the voter typed, empty when they typed none.
+   */
+  static List<StoredAttribute> withMiddleName(
+      List<StoredAttribute> storedAttributes,
+      String attribute,
+      Function<String, String> authNotes) {
+    List<StoredAttribute> rows = new ArrayList<>(storedAttributes);
+    Optional<StoredAttribute> read =
+        rows.stream().filter(row -> row.key().equals(attribute)).findFirst();
+    read.ifPresent(rows::remove);
+    String typed = authNotes.apply(attribute);
+    StoredAttribute middleName =
+        read.orElseGet(
+            () ->
+                new StoredAttribute(
+                    attribute,
+                    foldName(typed).isEmpty() ? "" : typed,
+                    AttributeRules.StoreType.TEXT.value()));
+    List<String> keys = rows.stream().map(StoredAttribute::key).toList();
+    int firstName = keys.indexOf(UserModel.FIRST_NAME);
+    int lastName = keys.indexOf(UserModel.LAST_NAME);
+    rows.add(firstName >= 0 ? firstName + 1 : lastName >= 0 ? lastName : rows.size(), middleName);
+    return rows;
+  }
+
+  /**
+   * The middle name viz-ocr read for the confirmation, if any.
+   *
+   * @param attribute the attribute the middle name is stored as, such as {@code middleName}
+   * @param result what viz-ocr answered
+   * @param value the value to store, the voter's own when it agrees with the document
+   */
+  record MiddleName(String attribute, VizOcrClient.Result result, Optional<String> value) {
+    static final MiddleName NOT_READ = new MiddleName(null, null, Optional.empty());
+
+    /** The results with the middle name under {@value AttributeRules#VIZ_PROCESS}. */
+    JsonNode merged(JsonNode reading) {
+      if (value.isEmpty() || !(reading instanceof ObjectNode object)) {
+        return reading;
+      }
+      ObjectNode copy = object.deepCopy();
+      copy.putObject(AttributeRules.VIZ_PROCESS).put(VizOcrClient.MIDDLE_NAME, value.get());
+      return copy;
+    }
+
+    String tier() {
+      return value.isPresent() ? result.tier().name() : VizOcrClient.Tier.C.name();
+    }
+
+    String source() {
+      return value.isPresent() ? SOURCE_OCR : SOURCE_VOTER_TYPED;
+    }
+
+    String present() {
+      return value.isPresent()
+          ? result.present().map(String::valueOf).orElse("unknown")
+          : "unknown";
+    }
+
+    /** Stores the tier, presence and source for the verification matrix. */
+    void store(AuthenticationSessionModel authSession) {
+      if (attribute == null) {
+        return;
+      }
+      authSession.setAuthNote(MIDDLE_NAME_OCR_TIER_NOTE, tier());
+      authSession.setAuthNote(MIDDLE_NAME_OCR_PRESENT_NOTE, present());
+      authSession.setAuthNote(MIDDLE_NAME_SOURCE_NOTE, source());
+    }
+
+    List<String> reviewAttributes() {
+      return value.isPresent() && result.tier() == VizOcrClient.Tier.B
+          ? List.of(attribute)
+          : List.of();
+    }
+
+    List<String> noneAttributes() {
+      return value.isPresent() && result.present().equals(Optional.of(false))
+          ? List.of(attribute)
+          : List.of();
+    }
+  }
+
+  /**
+   * Reads the printed middle name with viz-ocr, once the document, the voter's liveness and their
+   * face passed. Records what it did without any value read. Never fails the verification: without
+   * a confident reading the voter's own middle name stays, as without the service.
+   */
+  private MiddleName readMiddleName(
+      AuthenticationFlowContext context,
+      JsonNode reading,
+      byte[] photo,
+      String docType,
+      String attribute,
+      String ocrToken) {
+    diagnostic(context, "stage", "viz_ocr");
+    Optional<VizOcrClient.Result> early =
+        vizOcr.enabled()
+            ? earlyReads.take(
+                ocrToken,
+                owner(context.getAuthenticationSession()),
+                photo,
+                reading,
+                docType,
+                vizOcr.timeoutMs())
+            : Optional.empty();
+    diagnostic(context, "viz_early", Boolean.toString(early.isPresent()));
+    VizOcrClient.Result result = early.orElseGet(() -> vizOcr.read(photo, reading, docType));
+    String typed = context.getAuthenticationSession().getAuthNote(attribute);
+    Optional<String> value = Optional.empty();
+    String agreement = "not_compared";
+    if (result.usable()) {
+      boolean agrees =
+          result.present().get()
+              ? foldName(typed).equals(foldName(result.folded().orElse(result.value().get())))
+              : foldName(typed).isEmpty();
+      agreement = typed == null ? "none_typed" : agrees ? "agrees" : "differs";
+      // The voter's own spelling of the same name, or of no middle name, stays.
+      value = Optional.of(agrees && typed != null ? typed : result.value().get());
+    }
+    MiddleName middleName = new MiddleName(attribute, result, value);
+    diagnostic(context, "viz_outcome", result.outcome().value());
+    diagnostic(context, "viz_tier", middleName.tier());
+    diagnostic(context, "viz_source", middleName.source());
+    diagnostic(context, "viz_present", middleName.present());
+    diagnostic(context, "viz_typed", agreement);
+    result.reason().ifPresent(reason -> diagnostic(context, "viz_reason", reason));
+    result
+        .distances()
+        .forEach(
+            (name, distance) -> diagnostic(context, "viz_distance_" + name, distance.toString()));
+    diagnostic(context, "viz_ms", Long.toString(result.elapsedMs()));
+    result.serviceMs().ifPresent(ms -> diagnostic(context, "viz_service_ms", ms.toString()));
+    log.infov(
+        "capture: viz-ocr of {0}: outcome={1}, tier={2}, source={3}, present={4}, typed={5},"
+            + " distances={6}, ms={7}",
+        ScanovateDiagnostics.caseId(context.getAuthenticationSession().getAuthNote(CASE_ID_NOTE)),
+        result.outcome().value(),
+        middleName.tier(),
+        middleName.source(),
+        middleName.present(),
+        agreement,
+        result.distances(),
+        result.elapsedMs());
+    return middleName;
+  }
+
+  /**
+   * A name as the verification matrix compares it: ASCII, uppercase, single spaces, and the ways of
+   * writing that there is no middle name as empty.
+   */
+  static String foldName(String name) {
+    if (name == null) {
+      return "";
+    }
+    String folded =
+        Normalizer.normalize(name, Normalizer.Form.NFKD)
+            .replaceAll("\\p{M}+", "")
+            .toUpperCase(Locale.ROOT)
+            .trim()
+            .replaceAll("\\s+", " ");
+    return NO_MIDDLE_NAME.contains(folded) ? "" : folded;
   }
 
   private void confirm(AuthenticationFlowContext context) {
@@ -737,6 +1039,7 @@ public class ScanovateAuthenticator implements Authenticator {
       authSession.removeAuthNote(LIVENESS_TOKEN_NOTE);
     }
     String ocrToken = authSession.getAuthNote(OCR_TOKEN_NOTE);
+    earlyReads.discard(ocrToken);
     if (ocrToken != null) {
       sessionsFactory.apply(OnPremService.OCR, context.getSession()).discard(ocrToken);
       authSession.removeAuthNote(OCR_TOKEN_NOTE);
@@ -748,6 +1051,9 @@ public class ScanovateAuthenticator implements Authenticator {
     }
     authSession.removeAuthNote(CASE_ID_NOTE);
     authSession.removeAuthNote(CONFIRMATION_CASE_NOTE);
+    authSession.removeAuthNote(MIDDLE_NAME_OCR_TIER_NOTE);
+    authSession.removeAuthNote(MIDDLE_NAME_OCR_PRESENT_NOTE);
+    authSession.removeAuthNote(MIDDLE_NAME_SOURCE_NOTE);
     authSession.removeAuthNote(userStatusNote(config(context)));
     authSession.removeAuthNote(LookupAndUpdateUser.IDENTITY_METHOD);
   }

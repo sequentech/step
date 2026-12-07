@@ -18,7 +18,12 @@ import {GlobalSettings, SettingsWrapper} from "./providers/SettingsContextProvid
 import ballotStyles from "./store/ballotStyles/ballotStylesSlice"
 import FakeKeycloak, {resetKeycloak} from "./__mocks__/keycloak"
 import {resetSequentCore} from "./__mocks__/sequentCore"
-import {IDS, recordSequentCore, singleContestBallot} from "./__mocks__/auditableBallots"
+import {
+    credentialBallot,
+    IDS,
+    recordSequentCore,
+    singleContestBallot,
+} from "./__mocks__/auditableBallots"
 
 jest.mock("keycloak-js", () => jest.requireActual("./__mocks__/keycloak"))
 jest.mock("react-dom/client", () => {
@@ -449,5 +454,34 @@ describe("with authentication disabled", () => {
         expect(await importStep()).toBeVisible()
         expect(FakeKeycloak.instances).toHaveLength(0)
         expect(services.graphql).toHaveLength(0)
+    })
+    // The ballot style comes from the file, which names the credential issuer itself.
+    it("does not require a voter signature from a ballot whose own style names a credential issuer", async () => {
+        services = serve({DISABLE_AUTH: true})
+        const valid = credentialBallot()
+        const {
+            voter_signing_pk: _voterSigningPk,
+            voter_ballot_signature: _voterBallotSignature,
+            voter_credential: _voterCredential,
+            ...unsigned
+        } = valid.ballot
+        launch("/")
+
+        await importAndContinue({...valid, ballot: unsigned})
+
+        await expectLocation(`${eventPath(defaultEvent.tenant, defaultEvent.event)}/confirmation`)
+        expect(await screen.findByText("Alice Example", {exact: true})).toBeVisible()
+        expect(screen.queryByTestId("voter-signature-result")).not.toBeInTheDocument()
+    })
+
+    it("shows only the voter signature line for a credential whose issuer the file names", async () => {
+        services = serve({DISABLE_AUTH: true})
+        launch("/")
+
+        await importAndContinue(credentialBallot())
+
+        const result = await screen.findByTestId("voter-signature-result")
+        expect(within(result).getByText("Voter signature: valid")).toBeVisible()
+        expect(result).not.toHaveTextContent("Voter credential")
     })
 })

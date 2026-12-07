@@ -15,19 +15,19 @@ import React, {
     useCallback,
 } from "react"
 import {useRecordContext, useSidebarState, RecordContextProvider} from "react-admin"
+import {useQuery} from "@apollo/client"
 import {Sequent_Backend_Election_Event} from "@/gql/graphql"
+import {GET_ELECTION_EVENT_DASHBOARD_SCOPE} from "@/queries/GetElectionEventDashboardScope"
 import ElectionHeader from "@/components/ElectionHeader"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {IPermissions} from "@/types/keycloak"
 import {useTranslation} from "react-i18next"
 import {EventTimeZoneProvider} from "@/providers/EventTimeZoneProvider"
-import {FailedSealsBanner} from "@/components/dashboard/FailedSealsBanner"
 import {
     shouldResetTallyView,
     useElectionEventTallyStore,
 } from "@/providers/ElectionEventTallyProvider"
 import {v4 as uuidv4} from "uuid"
-import {EPublishType} from "../Publish/EPublishType"
 import {
     EElectionEventLockedDown,
     EVoterCertificatePolicy,
@@ -41,7 +41,15 @@ import {LOGS_TAB_ID} from "@/components/logs/messagingLogFilters"
 import {VOTERS_TAB_ID, VOTER_LINK_PARAM, voterInLink} from "../User/voterLink"
 import {KEYS_TAB_ID, TALLY_TAB_ID} from "@/services/trusteeKeysStepUp"
 import {showMessagingTab} from "./messagingTabAccess"
+import {
+    EEventDashboardScope,
+    IEventDashboardScopeQuery,
+    needsEventDashboardScope,
+    showEventDashboardTab,
+} from "./dashboardTabAccess"
 import {LockdownBanner} from "./LockdownBanner"
+import {eventPublishTabComponent} from "./EventPublishTab"
+import {EEventPublishTab, eventPublishTab} from "./publishTabAccess"
 import {ElectionEventDataTab} from "./ElectionEventDataTab"
 import {ElectionEventDashboardTab as DashboardTab} from "./ElectionEventDashboardTab"
 import {EEventDataMode, useElectionEventDataMode} from "./useElectionEventDataMode"
@@ -82,9 +90,6 @@ const TallySheetImports = lazy(() =>
     import("../TallySheetImport/TallySheetImports").then((m) => ({
         default: m.TallySheetImports,
     }))
-)
-const Publish = lazy(() =>
-    import("@/resources/Publish/Publish").then((m) => ({default: m.Publish}))
 )
 const ElectoralLog = lazy(() => import("./ElectoralLog").then((m) => ({default: m.ElectoralLog})))
 const EditElectionEventTasks = lazy(() =>
@@ -189,16 +194,6 @@ const TallySheetImportsTab: React.FC<{
     </Suspense>
 )
 
-const PublishTab: React.FC<{showList: string | undefined}> = ({showList}) => {
-    const record = useRecordContext<Sequent_Backend_Election_Event>()
-    return (
-        <Suspense fallback={<div>Loading Publish...</div>}>
-            <FailedSealsBanner electionEventId={record?.id} presentation={record?.presentation} />
-            <Publish electionEventId={record?.id} type={EPublishType.Event} showList={showList} />
-        </Suspense>
-    )
-}
-
 const TasksTab: React.FC<{showList: string | undefined}> = ({showList}) => (
     <Suspense fallback={<div>Loading Tasks...</div>}>
         <EditElectionEventTasks showList={showList} />
@@ -241,7 +236,9 @@ const ApprovalsTab: React.FC<{showList: string | undefined}> = ({showList}) => {
 // ---------------------------------------------------------------------
 // Main Component
 // ---------------------------------------------------------------------
-export const ElectionEventTabs: React.FC = () => {
+const ElectionEventTabsContent: React.FC<{dashboardScope?: EEventDashboardScope}> = ({
+    dashboardScope,
+}) => {
     const record = useRecordContext<Sequent_Backend_Election_Event>()
     const authContext = useContext(AuthContext)
     const {globalSettings: localSettings} = useContext(SettingsContext)
@@ -321,14 +318,16 @@ export const ElectionEventTabs: React.FC = () => {
         }
     }, [location.pathname, navigate, recordId])
 
-    // Permission checks
+    // Permission checks. Lockdown freezes the event's setup only (meta#15671):
+    // approvals, voters, keys, tally, tasks and the schedule stay available.
     const isElectionEventLocked =
         record?.presentation?.locked_down === EElectionEventLockedDown.LOCKED_DOWN
 
-    const showDashboard = authContext.isAuthorized(
-        true,
-        authContext.tenantId,
-        IPermissions.ADMIN_DASHBOARD_VIEW
+    // Post-limited users see the Dashboard of their own election only.
+    const showDashboard = showEventDashboardTab(
+        (permissions) => authContext.isAuthorized(true, authContext.tenantId, permissions),
+        authContext.permissionLabels,
+        dashboardScope
     )
     const showData = dataMode === EEventDataMode.EDIT || dataMode === EEventDataMode.LOCKED_DOWN
     const showTextData =
@@ -348,56 +347,52 @@ export const ElectionEventTabs: React.FC = () => {
         !isElectionEventLocked &&
         authContext.isAuthorized(true, authContext.tenantId, IPermissions.ELECTION_EVENT_AREAS_TAB)
     const showKeys =
-        !isElectionEventLocked &&
         authContext.isAuthorized(true, authContext.tenantId, [
             IPermissions.ADMIN_CEREMONY,
             IPermissions.TRUSTEE_CEREMONY,
         ]) &&
         authContext.isAuthorized(true, authContext.tenantId, IPermissions.ELECTION_EVENT_KEYS_TAB)
     const showTally =
-        !isElectionEventLocked &&
         authContext.isAuthorized(true, authContext.tenantId, [
             IPermissions.TALLY_READ,
             IPermissions.TALLY_START,
         ]) &&
         authContext.isAuthorized(true, authContext.tenantId, IPermissions.ELECTION_EVENT_TALLY_TAB)
-    const showTallySheetImports =
-        !isElectionEventLocked &&
-        authContext.isAuthorized(true, authContext.tenantId, IPermissions.TALLY_SHEET_IMPORT_VIEW)
-    const showPublish =
-        !isElectionEventLocked &&
-        authContext.isAuthorized(
-            true,
-            authContext.tenantId,
-            IPermissions.ELECTION_EVENT_PUBLISH_TAB
-        )
+    const showTallySheetImports = authContext.isAuthorized(
+        true,
+        authContext.tenantId,
+        IPermissions.TALLY_SHEET_IMPORT_VIEW
+    )
+    // Lock down now lives here; schedulers without the Publish tab get it alone (meta#15804).
+    const publishTab = eventPublishTab(
+        (permissions) => authContext.isAuthorized(true, authContext.tenantId, permissions),
+        {locked: isElectionEventLocked, archived: Boolean(record?.is_archived)}
+    )
     const showLogs = authContext.isAuthorized(
         true,
         authContext.tenantId,
         IPermissions.ELECTION_EVENT_LOGS_TAB
     )
-    const showTasksExecution =
-        !isElectionEventLocked &&
-        authContext.isAuthorized(true, authContext.tenantId, IPermissions.ELECTION_EVENT_TASKS_TAB)
-    const showEvents =
-        !isElectionEventLocked &&
-        authContext.isAuthorized(
-            true,
-            authContext.tenantId,
-            IPermissions.ELECTION_EVENT_SCHEDULED_TAB
-        )
+    const showTasksExecution = authContext.isAuthorized(
+        true,
+        authContext.tenantId,
+        IPermissions.ELECTION_EVENT_TASKS_TAB
+    )
+    const showEvents = authContext.isAuthorized(
+        true,
+        authContext.tenantId,
+        IPermissions.ELECTION_EVENT_SCHEDULED_TAB
+    )
     const showReports = authContext.isAuthorized(
         true,
         authContext.tenantId,
         IPermissions.ELECTION_EVENT_REPORTS_TAB
     )
-    const showApprovalsExecution =
-        !isElectionEventLocked &&
-        authContext.isAuthorized(
-            true,
-            authContext.tenantId,
-            IPermissions.ELECTION_EVENT_APPROVALS_TAB
-        )
+    const showApprovalsExecution = authContext.isAuthorized(
+        true,
+        authContext.tenantId,
+        IPermissions.ELECTION_EVENT_APPROVALS_TAB
+    )
     // The tab and at least one of its sub-tabs; each sub-tab checks its own read permission.
     const showSignatures =
         authContext.isAuthorized(
@@ -537,13 +532,17 @@ export const ElectionEventTabs: React.FC = () => {
         }
 
         // Publish
-        if (showPublish) {
+        const publishTabComponent = eventPublishTabComponent(publishTab)
+        if (publishTabComponent) {
             result.push({
                 id: "publish",
                 label: t("electionEventScreen.tabs.publish"),
-                component: PublishTab,
+                component: publishTabComponent,
                 props: {showList: showPublishList},
-                action: () => setShowPublishList(uuidv4()),
+                action:
+                    publishTab === EEventPublishTab.PUBLISH
+                        ? () => setShowPublishList(uuidv4())
+                        : undefined,
             })
         }
 
@@ -597,7 +596,7 @@ export const ElectionEventTabs: React.FC = () => {
         showKeys,
         showTally,
         showTallySheetImports,
-        showPublish,
+        publishTab,
         showLogs,
         showTasksExecution,
         showEvents,
@@ -741,4 +740,36 @@ export const ElectionEventTabs: React.FC = () => {
             </Box>
         </Box>
     )
+}
+
+/**
+ * A user with permission labels sees the event's Dashboard only when harvest
+ * says their labels reach every election of the event. The tabs wait for its
+ * answer, so they don't shift when the Dashboard joins them.
+ */
+export const ElectionEventTabs: React.FC = () => {
+    const record = useRecordContext<Sequent_Backend_Election_Event>()
+    const authContext = useContext(AuthContext)
+    const needsScope = needsEventDashboardScope(
+        (permissions) => authContext.isAuthorized(true, authContext.tenantId, permissions),
+        authContext.permissionLabels
+    )
+    const {data, loading} = useQuery<IEventDashboardScopeQuery>(
+        GET_ELECTION_EVENT_DASHBOARD_SCOPE,
+        {
+            variables: {electionEventId: record?.id},
+            skip: !needsScope || !record?.id,
+            fetchPolicy: "network-only",
+        }
+    )
+
+    if (loading) {
+        return (
+            <Box>
+                <CircularProgress />
+            </Box>
+        )
+    }
+
+    return <ElectionEventTabsContent dashboardScope={data?.dashboardScope?.scope} />
 }

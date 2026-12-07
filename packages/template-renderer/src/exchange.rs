@@ -66,7 +66,7 @@ fn localized_rows(input: &Value) -> Result<(Vec<Value>, Vec<Value>), String> {
     if languages.is_empty() {
         return Err("Select at least one export language".into());
     }
-    let catalog: Value = serde_json::from_str(crate::CATALOG).map_err(|e| e.to_string())?;
+    let catalog = crate::lookup_catalog()?;
     let report = catalog["reports"]
         .as_array()
         .unwrap()

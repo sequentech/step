@@ -9,7 +9,9 @@ import {useNavigate} from "react-router-dom"
 import {useTranslation} from "react-i18next"
 import {styled} from "@mui/material/styles"
 import Skeleton from "@mui/material/Skeleton"
+import Alert from "@mui/material/Alert"
 import {IConfirmationBallot} from "../services/BallotService"
+import {AcceptedVoterSignature, EVoterSignatureCheck} from "../services/voterSignature"
 import {ReviewedBallot} from "../components/ReviewedBallot"
 import {
     faCircleQuestion,
@@ -211,6 +213,44 @@ const BallotIdSection: React.FC<BallotIdSectionProps> = ({confirmationBallot, ba
                 </Box>
             </HorizontalWrap>
         </>
+    )
+}
+
+interface VoterSignatureSectionProps {
+    voterSignature?: AcceptedVoterSignature
+}
+
+const VoterSignatureSection: React.FC<VoterSignatureSectionProps> = ({voterSignature}) => {
+    const {t} = useTranslation()
+    if (
+        EVoterSignatureCheck.SIGNED !== voterSignature &&
+        EVoterSignatureCheck.CREDENTIALED !== voterSignature
+    ) {
+        return null
+    }
+    const isCredentialed = EVoterSignatureCheck.CREDENTIALED === voterSignature
+
+    return (
+        <Alert
+            severity="success"
+            role="status"
+            data-testid="voter-signature-result"
+            sx={{marginTop: "26px"}}
+        >
+            <Typography variant="body2" fontWeight="bold">
+                {t("confirmationScreen.voterSignatureValid")}
+            </Typography>
+            {isCredentialed ? (
+                <>
+                    <Typography variant="body2" fontWeight="bold">
+                        {t("confirmationScreen.voterCredentialValid")}
+                    </Typography>
+                    <Typography variant="body2" marginTop="8px">
+                        {t("confirmationScreen.voterCredentialDescription")}
+                    </Typography>
+                </>
+            ) : null}
+        </Alert>
     )
 }
 
@@ -420,10 +460,13 @@ export const ConfirmationScreen: React.FC<IProps> = ({confirmationBallot, ballot
             </Box>
             <BallotIdSection confirmationBallot={confirmationBallot} ballotId={ballotId} />
             {isMatchingBallotIds(confirmationBallot, ballotId) ? (
-                <VerifySelectionsSection
-                    confirmationBallot={confirmationBallot}
-                    isLoading={isLoading}
-                />
+                <>
+                    <VoterSignatureSection voterSignature={confirmationBallot?.voter_signature} />
+                    <VerifySelectionsSection
+                        confirmationBallot={confirmationBallot}
+                        isLoading={isLoading}
+                    />
+                </>
             ) : null}
             <ActionButtons importPath={importPath} />
         </PageLimit>

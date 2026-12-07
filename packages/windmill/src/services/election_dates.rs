@@ -381,6 +381,21 @@ fn checks_voting_rules(processor: &EventProcessors) -> bool {
     )
 }
 
+/// Lockdown freezes the event's setup only: an admin can still open, stop,
+/// close or extend voting while it is locked down.
+pub(crate) fn is_voting_window_processor(processor: &EventProcessors) -> bool {
+    matches!(
+        processor,
+        EventProcessors::START_VOTING_PERIOD
+            | EventProcessors::END_VOTING_PERIOD
+            | EventProcessors::ALLOW_VOTING_PERIOD_END
+    )
+}
+
+/// How far in the past a lockdown date may be and still count as "now":
+/// the portal's "Lock down now" / "End lockdown now" send the browser's now.
+const LOCKDOWN_NOW_GRACE_SECS: i64 = 120;
+
 fn schedule_presentation(value: Option<Value>) -> Result<Option<ElectionEventPresentation>> {
     value.map(deserialize_value).transpose().map_err(|err| {
         warn!("Unreadable election event presentation: {err}");
@@ -436,7 +451,11 @@ pub async fn save_schedule(
         .as_ref()
         .and_then(|p| p.locked_down.as_ref())
         == Some(&sequent_core::ballot::LockedDown::LOCKED_DOWN);
-    if locked && (event_processor != &EventProcessors::END_LOCKDOWN_PERIOD || event.is_archived) {
+    if locked
+        && (event.is_archived
+            || !(event_processor == &EventProcessors::END_LOCKDOWN_PERIOD
+                || is_voting_window_processor(event_processor)))
+    {
         return Err(invalid(
             "The election event is locked down. Its schedule is read-only.",
         ));
@@ -483,12 +502,35 @@ pub async fn save_schedule(
                         "Cannot change an ambiguous or invalid lockdown schedule.",
                     ));
                 }
+                if let Some(at) = scheduled_date.as_deref().map(parse_instant).transpose()? {
+                    let counterpart = match event_processor {
+                        EventProcessors::START_LOCKDOWN_PERIOD => {
+                            EventProcessors::END_LOCKDOWN_PERIOD
+                        }
+                        _ => EventProcessors::START_LOCKDOWN_PERIOD,
+                    };
+                    let others = find_scheduled_event_by_election_event_id_and_event_processor(
+                        hasura_transaction,
+                        tenant_id,
+                        election_event_id,
+                        &counterpart.to_string(),
+                    )
+                    .await?;
+                    let other_times: Vec<_> =
+                        others.iter().filter_map(pending_lockdown_time).collect();
+                    if let Some(refusal) = lockdown_order_refusal(event_processor, at, &other_times)
+                    {
+                        return Err(invalid(refusal));
+                    }
+                }
                 if (locked || (current.is_none() && !rows.is_empty()))
                     && !scheduled_date
                         .as_deref()
                         .map(parse_instant)
                         .transpose()?
-                        .is_some_and(|at| at > Utc::now())
+                        .is_some_and(|at| {
+                            at > Utc::now() - chrono::Duration::seconds(LOCKDOWN_NOW_GRACE_SECS)
+                        })
                 {
                     return Err(invalid("Choose a future date for the lockdown schedule."));
                 }
@@ -707,6 +749,21 @@ pub fn apply_display_voting_close(
         entry.scheduled_at = close.scheduled_at.clone();
         entry.timezone = close.timezone.clone();
     }
+}
+
+/// The refusal when a lockdown start at `at` is not before every pending end,
+/// or an end at `at` is not after every pending start (`others`).
+pub(crate) fn lockdown_order_refusal(
+    event_processor: &EventProcessors,
+    at: DateTime<Utc>,
+    others: &[DateTime<Utc>],
+) -> Option<&'static str> {
+    let out_of_order = match event_processor {
+        EventProcessors::START_LOCKDOWN_PERIOD => others.iter().any(|end| *end <= at),
+        EventProcessors::END_LOCKDOWN_PERIOD => others.iter().any(|start| at <= *start),
+        _ => false,
+    };
+    out_of_order.then_some("The lockdown must end after it starts.")
 }
 
 #[cfg(test)]

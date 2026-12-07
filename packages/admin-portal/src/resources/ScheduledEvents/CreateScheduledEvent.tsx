@@ -102,6 +102,8 @@ interface CreateEventProps {
     isEditEvent?: boolean
     selectedEventId?: string
     fixedProcessor?: EventProcessors.END_LOCKDOWN_PERIOD
+    /** During lockdown only the voting window can be scheduled (meta#15671). */
+    lockedDown?: boolean
     getElectionName: (scheduledEvent: Sequent_Backend_Scheduled_Event) => string
 }
 
@@ -148,6 +150,20 @@ export const targetsElection = (eventProcessor: EventProcessors): boolean => {
             return false
     }
 }
+
+/** The lockdown period's start or end, which Step schedules for the whole event only. */
+export const isLockdownTransition = (eventProcessor: string | null | undefined): boolean =>
+    eventProcessor === EventProcessors.START_LOCKDOWN_PERIOD ||
+    eventProcessor === EventProcessors.END_LOCKDOWN_PERIOD
+
+/**
+ * Opening, closing and extending voting: what lockdown leaves editable, since
+ * it freezes the event's setup only (meta#15671).
+ */
+export const isVotingWindowProcessor = (eventProcessor: string | null | undefined): boolean =>
+    eventProcessor === EventProcessors.START_VOTING_PERIOD ||
+    eventProcessor === EventProcessors.END_VOTING_PERIOD ||
+    eventProcessor === EventProcessors.ALLOW_VOTING_PERIOD_END
 
 /** Opening and closing voting: the transitions with a predicted outcome (design §5c). */
 export const isVotingTransition = (eventProcessor: string | null | undefined): boolean =>
@@ -201,6 +217,7 @@ const CreateEvent: FC<CreateEventProps> = ({
     isEditEvent,
     selectedEventId,
     fixedProcessor,
+    lockedDown,
     getElectionName,
 }) => {
     const {t} = useTranslation()
@@ -330,7 +347,10 @@ const CreateEvent: FC<CreateEventProps> = ({
             setIsLoading(false)
             const refusal = data?.manage_election_dates?.error_msg
             if (refusal || errors) {
-                notify((fixedProcessor && refusal) || t("eventsScreen.messages.createError"), {
+                // A lockdown refusal (a past date, an ambiguous pending row) says
+                // what to change, so it is shown as the server gives it.
+                const explained = fixedProcessor || isLockdownTransition(eventType)
+                notify((explained && refusal) || t("eventsScreen.messages.createError"), {
                     type: "error",
                 })
             } else {
@@ -410,11 +430,16 @@ const CreateEvent: FC<CreateEventProps> = ({
                         onChange={(e: any) => setEventType(e.target.value)}
                         disabled={!!fixedProcessor || isEditEvent || isLoading}
                     >
-                        {Object.values(EventProcessors).map((processor) => (
-                            <MenuItem key={processor} value={processor}>
-                                {t(`eventsScreen.eventType.${processor}`)}
-                            </MenuItem>
-                        ))}
+                        {Object.values(EventProcessors)
+                            .filter(
+                                (processor) =>
+                                    !lockedDown || isEditEvent || isVotingWindowProcessor(processor)
+                            )
+                            .map((processor) => (
+                                <MenuItem key={processor} value={processor}>
+                                    {t(`eventsScreen.eventType.${processor}`)}
+                                </MenuItem>
+                            ))}
                     </Select>
                 </FormControl>
                 <FormControl fullWidth>

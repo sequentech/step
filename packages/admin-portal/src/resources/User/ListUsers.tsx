@@ -148,6 +148,7 @@ import {
     carryVoterColumnSelection,
     multivaluedSource,
     omittedColumns,
+    realmVoterColumns,
     voterColumnProfile,
     voterGridKey,
 } from "./voterDefaultColumns"
@@ -157,6 +158,19 @@ export const VOTED_CHANNEL = "voted-channel"
 export const DISABLE_COMMENT = "disable-comment"
 export const SUPPORT_MATERIALS_ACKNOWLEDGED = "support-materials-acknowledged"
 export const VOTE_WEIGHT = "vote-weight"
+/** The voter's embassy or Post, which their area is named after. */
+const POST_ATTRIBUTE = "embassy"
+
+/**
+ * "BANGKOK PE (Bangkok PCG)": the voter's area with the embassy or Post enrolling compares,
+ * so the Approvals comparison and this list name the same place the same way.
+ */
+export const areaWithPost = (record: IUser): string => {
+    const area = record?.area?.name ?? ""
+    const value = record?.attributes?.[POST_ATTRIBUTE]
+    const post = String((Array.isArray(value) ? value[0] : value) ?? "").trim()
+    return post && post !== area ? `${area} (${post})` : area
+}
 
 const DataGridContainerStyle = styled(DatagridConfigurable, {
     shouldForwardProp: (prop) => prop !== "isOpenSideBar", // Prevent `isOpenSideBar` from being passed to the DOM
@@ -217,6 +231,12 @@ export interface ListUsersProps {
     aside?: ReactElement
     electionEventId?: string
     electionId?: string
+    /**
+     * The election's `authorized-election-ids` value (external_id or id). When
+     * set, the list shows only voters eligible for that election, and starts
+     * on enabled voters to match the dashboard's Eligible Voters count.
+     */
+    authorizedElectionAlias?: string
     /** The username of the voter a link asked to show. */
     linkedVoter?: string | null
     /** Called once the list shows the linked voter. */
@@ -227,6 +247,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
     aside,
     electionEventId,
     electionId,
+    authorizedElectionAlias,
     linkedVoter,
     onLinkedVoterHandled,
 }) => {
@@ -298,23 +319,6 @@ export const ListUsers: React.FC<ListUsersProps> = ({
     const [isOpenSidebar] = useSidebarState()
     const location = useLocation()
     const preferenceStore = useStoreContext()
-    // Opt-in per deployment; only an election event's Voters tab (sequentech/meta#15530).
-    const voterColumns = voterColumnProfile(
-        globalSettings.VOTER_COLUMNS_PROFILE,
-        Boolean(electionEventId)
-    )
-    const votersPreferenceKey = getPreferenceKey(location.pathname, "voters")
-    // The grid's own key under a profile (see voterDefaultColumns). The
-    // operator's own selection is carried over in a layout effect, and the grid
-    // and its column chooser mount only after that, so they never read the
-    // profile's key before it holds the selection.
-    const votersGridKey = voterGridKey(votersPreferenceKey, voterColumns)
-    const [carriedTo, setCarriedTo] = useState<string | undefined>(undefined)
-    useLayoutEffect(() => {
-        carryVoterColumnSelection(preferenceStore, votersPreferenceKey, voterColumns)
-        setCarriedTo(votersGridKey)
-    }, [preferenceStore, votersPreferenceKey, voterColumns, votersGridKey])
-    const votersGridReady = !voterColumns || carriedTo === votersGridKey
     const navigate = useNavigate()
     const editRoute = useMatch("/user/:id")
     const routeUserId = !electionEventId ? editRoute?.params.id : undefined
@@ -419,6 +423,32 @@ export const ListUsers: React.FC<ListUsersProps> = ({
             ? attributes
             : attributes.filter((attribute) => attribute.name !== VOTE_WEIGHT)
     }, [electionEventId, electionEventRecord?.presentation, userAttributes])
+
+    // Only an election event's Voters tab. The realm's user profile decides
+    // first: attributes annotated `voterListColumn: default` (sequentech/meta#15619).
+    // Without any, the deployment's opt-in setting (sequentech/meta#15530), else
+    // the table's own defaults.
+    const voterColumns = useMemo(
+        () =>
+            realmVoterColumns(visibleUserAttributes, Boolean(electionEventId)) ??
+            voterColumnProfile(globalSettings.VOTER_COLUMNS_PROFILE, Boolean(electionEventId)),
+        [visibleUserAttributes, electionEventId, globalSettings.VOTER_COLUMNS_PROFILE]
+    )
+    const votersPreferenceKey = getPreferenceKey(location.pathname, "voters")
+    // The grid's own key under a profile (see voterDefaultColumns). The
+    // operator's own selection is carried over in a layout effect, and the grid
+    // and its column chooser mount only after that, so they never read the
+    // profile's key before it holds the selection.
+    const votersGridKey = voterGridKey(votersPreferenceKey, voterColumns)
+    const [carriedTo, setCarriedTo] = useState<string | undefined>(undefined)
+    useLayoutEffect(() => {
+        carryVoterColumnSelection(preferenceStore, votersPreferenceKey, voterColumns)
+        setCarriedTo(votersGridKey)
+    }, [preferenceStore, votersPreferenceKey, voterColumns, votersGridKey])
+    // On the Voters tab, wait for the user profile: it decides the grid's key.
+    const votersGridReady =
+        (!electionEventId || visibleUserAttributes !== undefined) &&
+        (!voterColumns || carriedTo === votersGridKey)
 
     const Filters = useMemo(() => {
         let filters: ReactElement[] = []
@@ -1080,6 +1110,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
         tenant_id: tenantId,
         election_event_id: electionEventId,
         election_id: electionId,
+        ...(authorizedElectionAlias ? {authorized_to_election_alias: authorizedElectionAlias} : {}),
     }
 
     useEffect(() => {
@@ -1471,7 +1502,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
                                     label={String(t("usersAndRolesScreen.users.fields.area"))}
                                     render={(record: IUser) =>
                                         record?.area?.name ? (
-                                            <Chip label={record?.area?.name ?? ""} />
+                                            <Chip label={areaWithPost(record)} />
                                         ) : (
                                             "-"
                                         )
@@ -1693,6 +1724,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
                     }}
                     aside={aside}
                     filters={Filters}
+                    filterDefaultValues={authorizedElectionAlias ? {enabled: true} : undefined}
                     disableSyncWithLocation
                 >
                     <LinkedVoterFilter username={linkedVoter} onHandled={onLinkedVoterHandled} />

@@ -58,6 +58,12 @@ signing_enum! {
         /// Publish. Last, so a permission names `approve-configuration`
         /// first.
         PublishDesign,
+        /// VVPAT, the second type of ballot images (meta#15669): generating
+        /// a tally's Voter Verified Paper Audit Trail slips, for one Post,
+        /// a country or All Posts. Signed by the inspectors; the slips are
+        /// generated once the last signature arrives. Last, so earlier
+        /// actions keep their place.
+        GenerateVvpat,
     }
 }
 
@@ -139,6 +145,7 @@ impl SigningAction {
             SigningAction::PublishDesign => {
                 Permissions::SIGN_APPROVE_CONFIGURATION
             }
+            SigningAction::GenerateVvpat => Permissions::SIGN_GENERATE_VVPAT,
         }
     }
 
@@ -166,8 +173,11 @@ impl SigningAction {
             SigningAction::InitializeVoting
             | SigningAction::GenerateElectionReturns
             | SigningAction::TransmitResults => SigningScope::PostAndCountry,
+            // One request covers a Post, a country or All Posts: its
+            // subject says which.
             SigningAction::ApproveConfiguration
-            | SigningAction::PublishDesign => SigningScope::Event,
+            | SigningAction::PublishDesign
+            | SigningAction::GenerateVvpat => SigningScope::Event,
             SigningAction::ConfirmCustodyProof
             | SigningAction::ContributeCustodyProof => SigningScope::Trustee,
         }
@@ -207,6 +217,7 @@ impl SigningAction {
             | SigningAction::CloseVoting => SigningActionGroup::Voting,
             SigningAction::GenerateElectionReturns
             | SigningAction::GenerateReports
+            | SigningAction::GenerateVvpat
             | SigningAction::TransmitResults => {
                 SigningActionGroup::ResultsAndReports
             }

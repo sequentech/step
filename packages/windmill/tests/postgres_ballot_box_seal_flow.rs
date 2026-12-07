@@ -44,6 +44,7 @@ use sequent_core::ballot::{
     VotingPeriodEnd, VotingStatus, VotingStatusChannel, WeightedVotingPolicy, TYPES_VERSION,
 };
 use sequent_core::fixtures::ballot_codec::{get_test_contest, get_writein_ballot_style};
+use sequent_core::signing::{RequesterSigning, SigningAction, SigningRequirement, SigningRule};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -55,6 +56,7 @@ use windmill::postgres::ballot_box_seal::{
     list_for_elections, BallotBoxSeal, BallotBoxSealStatus, ClosedBy, ClosedBySigner,
 };
 use windmill::postgres::election_event::{delete_election_event, SEALED_EVENT_DELETE_REFUSAL};
+use windmill::postgres::signing::upsert_signing_rule;
 use windmill::postgres::trusted_write;
 use windmill::services::ballot_box_seal::database::{
     database_record_document_id, database_seal_delivery_id, seal_database, seal_database_of,
@@ -74,6 +76,7 @@ use windmill::services::ballot_box_seal::{
 use windmill::services::election_event_status::{
     scheduled_change_applies, update_event_voting_status, update_scheduled_event_voting_status,
     update_scheduled_event_voting_status_for, SkippedElection, TransitionRefusal,
+    VotingTransitionError,
 };
 use windmill::services::electoral_log_board::{
     create_protocol_manager_keys, get_board_signing_key, get_event_databases, get_event_store,
@@ -933,6 +936,270 @@ fn an_event_opening_leaves_closed_posts_closed() {
                 .status_by_channel(VotingStatusChannel::ONLINE),
             VotingStatus::OPEN
         );
+        w.finish().await;
+    })
+}
+
+// ---------------------------------------------------------------------------
+// An event-wide Start while closing needs signatures
+// ---------------------------------------------------------------------------
+
+/// Makes closing voting need signatures in the event; opening needs none.
+async fn closing_needs_signatures(w: &World) {
+    let mut client = w.client().await;
+    let tx = client.transaction().await.unwrap();
+    upsert_signing_rule(
+        &tx,
+        w.tenant,
+        w.event,
+        &SigningRule {
+            action: SigningAction::CloseVoting,
+            requirement: SigningRequirement::Required,
+            signatures: 2,
+            requester_signing: RequesterSigning::NotAllowed,
+            expires_minutes: None,
+            revision: 0,
+        },
+        0,
+        "configuration-manager",
+        Some("Configuration Manager"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// An event-wide manual change of ONLINE, committed when it succeeds.
+async fn change_event(w: &World, status: VotingStatus) -> anyhow::Result<Vec<SkippedElection>> {
+    let mut client = w.client().await;
+    let tx = client.transaction().await.unwrap();
+    let (_, skipped) = update_event_voting_status(
+        &tx,
+        &w.tenant.to_string(),
+        Some(&w.user),
+        Some(ADMIN),
+        &w.event.to_string(),
+        &status,
+        &Some(vec![VotingStatusChannel::ONLINE]),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(skipped)
+}
+
+/// A Post's ONLINE status.
+async fn online(w: &World, election: Uuid) -> VotingStatus {
+    w.status(election)
+        .await
+        .status_by_channel(VotingStatusChannel::ONLINE)
+}
+
+/// The event's own ONLINE status.
+async fn event_online(w: &World) -> VotingStatus {
+    let value: Value = w
+        .client()
+        .await
+        .query_one(
+            "SELECT status FROM sequent_backend.election_event WHERE id = $1",
+            &[&w.event],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    serde_json::from_value::<ElectionEventStatus>(value)
+        .unwrap()
+        .status_by_channel(VotingStatusChannel::ONLINE)
+}
+
+/// Do not seal, closing needs signatures: an event-wide Start leaves the
+/// Post whose voting closed closed, as the Post's own Start does, and opens
+/// the others, the one paused on its own too.
+#[test]
+fn while_closing_needs_signatures_an_event_start_leaves_closed_posts_closed() {
+    event_database::run(async {
+        let w = world(Options {
+            policy: "do-not-seal",
+            elections: 3,
+            ..Default::default()
+        })
+        .await;
+        closing_needs_signatures(&w).await;
+        let [closed, paused, open] = [w.elections[0], w.elections[1], w.elections[2]];
+        // The effect of the signed close, then the Post's own Pause.
+        close_election(&w, closed, Some(&w.user)).await;
+        change_election(
+            &w,
+            paused,
+            VotingStatus::PAUSED,
+            VotingStatusChannel::ONLINE,
+        )
+        .await
+        .unwrap();
+        assert!(change_event(&w, VotingStatus::PAUSED)
+            .await
+            .unwrap()
+            .is_empty());
+        let skipped = change_event(&w, VotingStatus::OPEN).await.unwrap();
+        // The caller is told which Post stayed closed, and why.
+        assert_eq!(
+            skipped,
+            vec![SkippedElection {
+                election_id: closed.to_string(),
+                election_name: closed.to_string(),
+                reason: "closed-under-signatures".into(),
+            }]
+        );
+        assert_eq!(online(&w, closed).await, VotingStatus::CLOSED);
+        assert_eq!(online(&w, paused).await, VotingStatus::OPEN);
+        assert_eq!(online(&w, open).await, VotingStatus::OPEN);
+        assert_eq!(event_online(&w).await, VotingStatus::OPEN);
+        w.finish().await;
+    })
+}
+
+/// Do not seal, closing needs signatures, every Post closed: an event-wide
+/// Start would open none, so it is refused and changes nothing. The event
+/// never shows open voting without an open Post.
+#[test]
+fn while_closing_needs_signatures_an_event_start_that_opens_no_post_is_refused() {
+    event_database::run(async {
+        let w = world(Options {
+            policy: "do-not-seal",
+            elections: 2,
+            ..Default::default()
+        })
+        .await;
+        closing_needs_signatures(&w).await;
+        for election in &w.elections {
+            close_election(&w, *election, Some(&w.user)).await;
+        }
+        // The event's status closed with its last open Post.
+        assert_eq!(event_online(&w).await, VotingStatus::CLOSED);
+        let refusal = change_event(&w, VotingStatus::OPEN).await.unwrap_err();
+        assert!(
+            refusal.downcast_ref::<VotingTransitionError>().is_some(),
+            "{refusal:#}"
+        );
+        assert!(
+            refusal.to_string().contains("closed under signatures"),
+            "{refusal}"
+        );
+        for election in &w.elections {
+            assert_eq!(online(&w, *election).await, VotingStatus::CLOSED);
+        }
+        assert_eq!(event_online(&w).await, VotingStatus::CLOSED);
+        // Held by an event-wide pause instead, the event stays paused.
+        let mut paused = ElectionEventStatus::default();
+        paused.set_status_by_channel(VotingStatusChannel::ONLINE, VotingStatus::PAUSED);
+        bypass(
+            &w,
+            "UPDATE sequent_backend.election_event SET status = $2 WHERE id = $1",
+            &[&w.event, &serde_json::to_value(&paused).unwrap()],
+        )
+        .await;
+        assert!(change_event(&w, VotingStatus::OPEN).await.is_err());
+        assert_eq!(event_online(&w).await, VotingStatus::PAUSED);
+        for election in &w.elections {
+            assert_eq!(online(&w, *election).await, VotingStatus::CLOSED);
+        }
+        w.finish().await;
+    })
+}
+
+/// With Seal at close, closing signatures change nothing: an event-wide
+/// Start leaves the closed Post closed for the seal policy, as before.
+#[test]
+fn with_seal_at_close_an_event_start_is_unchanged_by_closing_signatures() {
+    event_database::run(async {
+        let w = world(Options {
+            elections: 2,
+            ..Default::default()
+        })
+        .await;
+        closing_needs_signatures(&w).await;
+        let [closed, paused] = [w.elections[0], w.elections[1]];
+        close_election(&w, closed, Some(&w.user)).await;
+        change_election(
+            &w,
+            paused,
+            VotingStatus::PAUSED,
+            VotingStatusChannel::ONLINE,
+        )
+        .await
+        .unwrap();
+        change_event(&w, VotingStatus::PAUSED).await.unwrap();
+        let skipped = change_event(&w, VotingStatus::OPEN).await.unwrap();
+        assert_eq!(
+            skipped,
+            vec![SkippedElection {
+                election_id: closed.to_string(),
+                election_name: closed.to_string(),
+                reason: "ballot-box-seal-policy".into(),
+            }]
+        );
+        assert_eq!(online(&w, closed).await, VotingStatus::CLOSED);
+        assert_eq!(online(&w, paused).await, VotingStatus::OPEN);
+        assert_eq!(event_online(&w).await, VotingStatus::OPEN);
+        w.finish().await;
+    })
+}
+
+/// Do not seal, and closing needs no signatures: an event-wide Start opens
+/// every Post, a closed one too, as before.
+#[test]
+fn without_closing_signatures_an_event_start_opens_every_post_as_before() {
+    event_database::run(async {
+        let w = world(Options {
+            policy: "do-not-seal",
+            elections: 2,
+            ..Default::default()
+        })
+        .await;
+        let [closed, open] = [w.elections[0], w.elections[1]];
+        close_election(&w, closed, Some(&w.user)).await;
+        change_event(&w, VotingStatus::PAUSED).await.unwrap();
+        assert!(change_event(&w, VotingStatus::OPEN)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(online(&w, closed).await, VotingStatus::OPEN);
+        assert_eq!(online(&w, open).await, VotingStatus::OPEN);
+        assert_eq!(event_online(&w).await, VotingStatus::OPEN);
+        w.finish().await;
+    })
+}
+
+/// Do not seal, closing needs signatures and no Post closed: resuming an
+/// event-wide Pause opens every Post again.
+#[test]
+fn while_closing_needs_signatures_resuming_an_event_pause_resumes_every_post() {
+    event_database::run(async {
+        let w = world(Options {
+            policy: "do-not-seal",
+            elections: 2,
+            ..Default::default()
+        })
+        .await;
+        closing_needs_signatures(&w).await;
+        let [paused, open] = [w.elections[0], w.elections[1]];
+        change_election(
+            &w,
+            paused,
+            VotingStatus::PAUSED,
+            VotingStatusChannel::ONLINE,
+        )
+        .await
+        .unwrap();
+        change_event(&w, VotingStatus::PAUSED).await.unwrap();
+        assert_eq!(event_online(&w).await, VotingStatus::PAUSED);
+        assert!(change_event(&w, VotingStatus::OPEN)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(online(&w, paused).await, VotingStatus::OPEN);
+        assert_eq!(online(&w, open).await, VotingStatus::OPEN);
+        assert_eq!(event_online(&w).await, VotingStatus::OPEN);
         w.finish().await;
     })
 }
@@ -2241,7 +2508,6 @@ fn a_refused_event_delete_touches_no_board() {
             &tx,
             &w.tenant.to_string(),
             &w.event.to_string(),
-            "realm",
         )
         .await
         .unwrap_err();

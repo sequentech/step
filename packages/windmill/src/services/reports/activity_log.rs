@@ -16,8 +16,12 @@ use crate::services::electoral_log::{
     count_electoral_log, ElectoralLogRow, GetElectoralLogBody, MinuteRange, OrderField,
     ELECTORAL_LOG_ROWS_LIMIT,
 };
+use crate::services::electoral_log_audit::{run_electoral_log_audit, AuditResult};
 use crate::services::electoral_log_board::{get_board_client, get_event_board};
 use crate::services::providers::email_sender::{Attachment, EmailSender};
+use crate::services::reports::transmission_report::{
+    country_area_ids, event_annotated_areas, AnnotatedArea,
+};
 use crate::services::time_zones::parse_zone;
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
@@ -26,23 +30,29 @@ use chrono_tz::Tz;
 use csv::WriterBuilder;
 use deadpool_postgres::Transaction;
 use electoral_log::domain::{
-    Filter, LogQuery, NumberColumn, NumberComparison, OrderColumn, SortDirection,
+    Filter, LogQuery, NumberColumn, NumberComparison, OrderColumn, SortDirection, SqlCompOperators,
+    TextColumn,
 };
 use electoral_log::messages::message::Message;
+use electoral_log::messages::statement::StatementBody;
 use electoral_log::ElectoralLogMessage;
 use sequent_core::ballot::{ElectionEventPresentation, ElectionPresentation};
 use sequent_core::election_config::manifest::ConfigurationStamp;
+use sequent_core::services::keycloak::get_tenant_realm;
 use sequent_core::services::reports::{template_time_variables, DateTimeZoneStyle, TimeZoneTexts};
 use sequent_core::services::s3::get_minio_url;
 use sequent_core::time_zones::log_time_zone;
 use sequent_core::types::hasura::core::{DocumentAnnotations, TasksExecution};
-use sequent_core::types::templates::{ReportExtraConfig, SendTemplateBody};
+use sequent_core::types::templates::{
+    ActivityLogView, ReportExtraConfig, ReportOptions, SendTemplateBody,
+};
 use sequent_core::util::temp_path::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Write;
 use std::mem;
 use std::path::Path;
+use std::str::FromStr;
 use strum_macros::EnumString;
 use tempfile::NamedTempFile;
 use tokio::sync::OnceCell;
@@ -67,9 +77,191 @@ pub struct ActivityLogExportOptions {
     pub created_to: Option<String>,
     #[serde(default)]
     pub time_zone: Option<String>,
+    /// Only the entries of this Post (election).
+    #[serde(default)]
+    pub election_id: Option<String>,
+    /// Only the entries of these countries (areas); every country when empty.
+    #[serde(default)]
+    pub area_ids: Vec<String>,
+    /// Only the entries of this kind of account.
+    #[serde(default)]
+    pub account_kind: Option<LogAccountKind>,
+    /// The tally authorization view: each tally and closure of voting with
+    /// the SBEI signatures and certificates that authorized it.
+    #[serde(default)]
+    pub tally_authorization: bool,
+}
+
+/// The kinds of account the logs can be filtered by.
+#[derive(
+    Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, EnumString, strum_macros::Display,
+)]
+#[serde(rename_all = "UPPERCASE")]
+#[strum(serialize_all = "UPPERCASE", ascii_case_insensitive)]
+pub enum LogAccountKind {
+    /// Members of the `sbei` group of the tenant's realm.
+    SBEI,
+    /// Members of the `ofov` group of the tenant's realm.
+    OFOV,
+    /// Voters: their entries name a pseudonym, so they are told by kind.
+    VOTER,
+}
+
+impl LogAccountKind {
+    /// The Keycloak group of the tenant realm whose members are of this
+    /// kind; `None` for voters.
+    pub fn group(self) -> Option<&'static str> {
+        match self {
+            LogAccountKind::SBEI => Some("sbei"),
+            LogAccountKind::OFOV => Some("ofov"),
+            LogAccountKind::VOTER => None,
+        }
+    }
+}
+
+/// A Reports-tab row's own filters, from its template's `report_options`:
+/// the ids of the `areas` (id, name, annotations) of its `country`, and its
+/// `account_kind`. Both unset: no area and no kind, as before they existed.
+/// A country no area is of, or an unknown kind, is refused rather than
+/// widened to every entry.
+pub fn report_options_filters(
+    report_options: &ReportOptions,
+    areas: &[AnnotatedArea],
+) -> Result<(Vec<String>, Option<LogAccountKind>)> {
+    let account_kind = given(&report_options.account_kind)
+        .map(|kind| {
+            LogAccountKind::from_str(kind).map_err(|_| {
+                anyhow!("Unknown account kind {kind} in report_options: use SBEI, OFOV or VOTER")
+            })
+        })
+        .transpose()?;
+    let area_ids = country_area_ids(given(&report_options.country), areas)?.unwrap_or_default();
+    Ok((area_ids, account_kind))
+}
+
+/// The statement kinds a voter's actions write.
+pub const VOTER_STATEMENT_KINDS: &[&str] = &[
+    "CastVote",
+    "CastVoteError",
+    "VoterPublicKey",
+    "KeycloakUserEvent",
+    "CertificateAuthEvent",
+    "BallotReceived",
+    "BallotAudited",
+];
+
+/// The statement kinds of the tally authorization view: the tallies and the
+/// signing steps that authorize a tally or a closure of voting.
+pub const TALLY_AUTHORIZATION_KINDS: &[&str] = &[
+    "TallyOpen",
+    "TallyClose",
+    "SigningRequestSigned",
+    "SigningActionExecuted",
+];
+
+/// The protected actions whose signatures authorize a tally or a closure.
+pub const TALLY_AUTHORIZATION_ACTIONS: &[&str] = &[
+    "close-voting",
+    "generate-election-returns",
+    "transmit-results",
+];
+
+fn given(value: &Option<String>) -> Option<&str> {
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+fn text_in(column: TextColumn, values: &[&str]) -> Filter {
+    Filter::TextIn(
+        column,
+        values.iter().map(|value| value.to_string()).collect(),
+    )
 }
 
 impl ActivityLogExportOptions {
+    /// A Reports-tab row's `log_view`: the tally authorization view, or
+    /// every entry when unset.
+    pub fn set_view(&mut self, view: Option<ActivityLogView>) {
+        self.tally_authorization = match view.unwrap_or_default() {
+            ActivityLogView::ALL_ENTRIES => false,
+            ActivityLogView::TALLY_AUTHORIZATION => true,
+        };
+    }
+
+    /// Whether the export keeps only some entries besides its range.
+    pub fn is_scoped(&self) -> bool {
+        given(&self.election_id).is_some()
+            || self.area_ids.iter().any(|area| !area.trim().is_empty())
+            || self.account_kind.is_some()
+            || self.tally_authorization
+    }
+
+    /// The query's filters: the range, the Post, the countries, the kind of
+    /// account (`accounts`: the ids of the accounts of that kind, needed for
+    /// SBEI and OFOV) and the tally authorization view.
+    pub fn filters(&self, accounts: Option<&[String]>) -> Result<Vec<Filter>> {
+        let mut filters: Vec<Filter> = self.range()?.filters(NumberColumn::Created).collect();
+        if let Some(election_id) = given(&self.election_id) {
+            filters.push(Filter::Text(
+                TextColumn::ElectionId,
+                SqlCompOperators::Equal,
+                election_id.to_string(),
+            ));
+        }
+        let areas: Vec<String> = self
+            .area_ids
+            .iter()
+            .map(|area| area.trim())
+            .filter(|area| !area.is_empty())
+            .map(str::to_string)
+            .collect();
+        if !areas.is_empty() {
+            filters.push(Filter::TextIn(TextColumn::AreaId, areas));
+        }
+        match self.account_kind {
+            Some(LogAccountKind::VOTER) => {
+                filters.push(text_in(TextColumn::StatementKind, VOTER_STATEMENT_KINDS));
+            }
+            Some(kind) => {
+                let accounts = accounts.ok_or_else(|| {
+                    anyhow!("The {kind} accounts were not read before the export")
+                })?;
+                filters.push(Filter::TextIn(TextColumn::UserId, accounts.to_vec()));
+            }
+            None => {}
+        }
+        if self.tally_authorization {
+            filters.push(text_in(
+                TextColumn::StatementKind,
+                TALLY_AUTHORIZATION_KINDS,
+            ));
+        }
+        Ok(filters)
+    }
+
+    /// Whether a row the query returned belongs in the export: in the tally
+    /// authorization view, a signing step only of an action that authorizes
+    /// a tally or a closure.
+    pub fn keeps(&self, entry: &ElectoralLogMessage) -> bool {
+        if !self.tally_authorization {
+            return true;
+        }
+        let Ok(message) = Message::record_deserialize(&entry.message) else {
+            return true;
+        };
+        match &message.statement.body {
+            StatementBody::Signing(entry) => {
+                serde_json::from_str::<serde_json::Value>(&entry.details_json)
+                    .ok()
+                    .and_then(|details| details["action"].as_str().map(str::to_string))
+                    .is_some_and(|action| TALLY_AUTHORIZATION_ACTIONS.contains(&action.as_str()))
+            }
+            _ => true,
+        }
+    }
+
     /// The range of `created` to export.
     pub fn range(&self) -> Result<MinuteRange> {
         MinuteRange::parse(self.created_from.as_deref(), self.created_to.as_deref())
@@ -176,6 +368,156 @@ fn rfc3339_in(ts: i64, zone: Tz, what: &str) -> Result<String> {
         .to_rfc3339_opts(SecondsFormat::Secs, false))
 }
 
+/// One changed field of an administrative change, as the signed entry
+/// records it: a secret shows no value, a long text its SHA-256.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct LogFieldChange {
+    pub field: String,
+    pub old: String,
+    pub new: String,
+}
+
+/// The authorization a signing step records: the protected action, its
+/// request, who signed and the certificate the signature was checked with.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct LogAuthorization {
+    pub action: String,
+    pub code: String,
+    pub signer: String,
+    pub certificate_subject: String,
+    pub certificate_serial: String,
+    pub certificate_fingerprint: String,
+}
+
+/// What an entry's signed details say beyond its head: the object and
+/// fields an administrative change changed, or a signing step's
+/// authorization.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EntryDetails {
+    pub object: String,
+    pub changes: Vec<LogFieldChange>,
+    pub authorization: Option<LogAuthorization>,
+}
+
+fn json_text(value: &serde_json::Value, key: &str) -> String {
+    match &value[key] {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// A changed field's value as printed: absent is empty, a text as is.
+fn change_value(change: &serde_json::Value, side: &str) -> String {
+    if change["secret"].as_bool() == Some(true) {
+        return "(secret)".to_string();
+    }
+    let digest = json_text(change, &format!("{side}_sha256"));
+    if !digest.is_empty() {
+        return format!("sha256:{digest}");
+    }
+    json_text(change, side)
+}
+
+impl EntryDetails {
+    /// The details of `message`, an entry of `username`.
+    pub fn of(message: &Message, username: Option<&str>) -> Self {
+        let read = |details_json: &str| {
+            serde_json::from_str::<serde_json::Value>(details_json).unwrap_or_default()
+        };
+        match &message.statement.body {
+            StatementBody::Audit(entry) => {
+                let details = read(&entry.details_json);
+                let object = &details["object"];
+                let name = Some(json_text(object, "name"))
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| json_text(object, "id"));
+                let kind = json_text(object, "type");
+                let changes = details["changes"]
+                    .as_array()
+                    .map(|changes| {
+                        changes
+                            .iter()
+                            .map(|change| LogFieldChange {
+                                field: json_text(change, "path"),
+                                old: change_value(change, "old"),
+                                new: change_value(change, "new"),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                EntryDetails {
+                    object: format!("{kind} {name}").trim().to_string(),
+                    changes,
+                    authorization: None,
+                }
+            }
+            StatementBody::Signing(entry) => {
+                let details = read(&entry.details_json);
+                let certificate = &details["certificate"];
+                let signer = username
+                    .filter(|username| !username.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| json_text(&details, "final_signer"));
+                EntryDetails {
+                    authorization: Some(LogAuthorization {
+                        action: json_text(&details, "action"),
+                        code: json_text(&details, "code"),
+                        signer,
+                        certificate_subject: json_text(certificate, "subject"),
+                        certificate_serial: json_text(certificate, "serial"),
+                        certificate_fingerprint: json_text(certificate, "fingerprint"),
+                    }),
+                    ..Default::default()
+                }
+            }
+            _ => EntryDetails::default(),
+        }
+    }
+
+    /// The changed fields, their old and their new values as three JSON
+    /// lists in the same order; empty when nothing changed.
+    fn change_columns(&self) -> (String, String, String) {
+        if self.changes.is_empty() {
+            return Default::default();
+        }
+        let list = |pick: fn(&LogFieldChange) -> &String| {
+            serde_json::to_string(&self.changes.iter().map(pick).collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        (
+            list(|change| &change.field),
+            list(|change| &change.old),
+            list(|change| &change.new),
+        )
+    }
+}
+
+/// Who authorized a tally or a closure of voting `message` records: the
+/// signer of a signing step of such an action, or who ran the tally.
+fn authorized_by(message: &Message, details: &EntryDetails, username: &str) -> String {
+    match (&message.statement.body, &details.authorization) {
+        (StatementBody::TallyOpen(_) | StatementBody::TallyClose(_), _) => username.to_string(),
+        (StatementBody::Signing(_), Some(authorization))
+            if TALLY_AUTHORIZATION_ACTIONS.contains(&authorization.action.as_str()) =>
+        {
+            authorization.signer.clone()
+        }
+        _ => String::new(),
+    }
+}
+
+/// SHA-256 of the signed entries a file prints, in order.
+fn entries_sha256<'a>(entries: impl Iterator<Item = &'a [u8]>) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    for entry in entries {
+        hasher.update((entry.len() as u64).to_be_bytes());
+        hasher.update(entry);
+    }
+    hex::encode(hasher.finalize())
+}
+
 /// A row of the PDF. The template prints `created_label` and
 /// `statement_timestamp_label` (the time in the row's zone with the zone's
 /// label), their UTC instants and the IANA name. `created` and
@@ -197,7 +539,27 @@ pub struct ActivityLogRow {
     description: String,
     message: String,
     user_id: String,
+    /// The username the entry names, empty when it names none.
+    #[serde(default)]
+    username: String,
     time_zone: String,
+    /// The Post and the country of the entry, empty when it has none.
+    #[serde(default)]
+    election_id: String,
+    #[serde(default)]
+    area_id: String,
+    /// What an administrative change changed, each field from old to new.
+    #[serde(default)]
+    object: String,
+    #[serde(default)]
+    changes: Vec<LogFieldChange>,
+    /// The signature that authorized a signing step's action.
+    #[serde(default)]
+    authorization: Option<LogAuthorization>,
+    /// Who authorized a tally or a closure of voting: the signer of its
+    /// signing step, or the account that ran the tally. Empty otherwise.
+    #[serde(default)]
+    authorized_by: String,
 }
 
 /// A row of the CSV export: the board row, then the head's event type and
@@ -220,11 +582,46 @@ pub struct ElectoralLogCsvRow {
     pub created_utc: String,
     pub created_local: String,
     pub time_zone: String,
+    #[serde(default)]
+    pub election_id: String,
+    #[serde(default)]
+    pub area_id: String,
+    /// The object an administrative change is about.
+    #[serde(default)]
+    pub object: String,
+    /// The changed fields, their old and their new values: JSON lists in
+    /// the same order.
+    #[serde(default)]
+    pub changed_fields: String,
+    #[serde(default)]
+    pub old_values: String,
+    #[serde(default)]
+    pub new_values: String,
+    /// A signing step's action, request code, signer and certificate.
+    #[serde(default)]
+    pub signing_action: String,
+    #[serde(default)]
+    pub signing_code: String,
+    #[serde(default)]
+    pub signer: String,
+    #[serde(default)]
+    pub certificate_subject: String,
+    #[serde(default)]
+    pub certificate_serial: String,
+    #[serde(default)]
+    pub certificate_fingerprint: String,
 }
 
 impl ElectoralLogCsvRow {
     pub fn new(entry: ElectoralLogMessage, zones: &LogZones) -> Result<Self> {
         let zone = zones.zone_of(entry.election_id.as_deref());
+        let election_id = entry.election_id.clone().unwrap_or_default();
+        let area_id = entry.area_id.clone().unwrap_or_default();
+        let details = Message::record_deserialize(&entry.message)
+            .map(|message| EntryDetails::of(&message, entry.username.as_deref()))
+            .map_err(|e| anyhow!("Error deserializing message: {e:?}"))?;
+        let (changed_fields, old_values, new_values) = details.change_columns();
+        let authorization = details.authorization.clone().unwrap_or_default();
         let row = ElectoralLogRow::try_from(entry)?;
         let head = row
             .statement_head_data()
@@ -244,6 +641,18 @@ impl ElectoralLogCsvRow {
                 .to_rfc3339_opts(SecondsFormat::Secs, true),
             created_local: rfc3339_in(row.created, zone, "created")?,
             time_zone: zone.name().to_string(),
+            election_id,
+            area_id,
+            object: details.object,
+            changed_fields,
+            old_values,
+            new_values,
+            signing_action: authorization.action,
+            signing_code: authorization.code,
+            signer: authorization.signer,
+            certificate_subject: authorization.certificate_subject,
+            certificate_serial: authorization.certificate_serial,
+            certificate_fingerprint: authorization.certificate_fingerprint,
         })
     }
 }
@@ -255,6 +664,70 @@ impl ElectoralLogCsvRow {
 pub struct UserData {
     pub act_log: Vec<ActivityLogRow>,
     pub electoral_log: Vec<ElectoralLogRow>,
+    /// The hash-chain check of the log, printed on the first PDF.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_integrity: Option<LogIntegrity>,
+    /// What the operator chose: the range, the zone and the filters.
+    #[serde(default)]
+    pub export_filters: ActivityLogExportOptions,
+    /// When the report was generated (UTC, RFC 3339) and by whom.
+    #[serde(default)]
+    pub generated_at: String,
+    #[serde(default)]
+    pub generated_by: String,
+    /// SHA-256 of the signed log entries this file prints, in order.
+    #[serde(default)]
+    pub report_hash: String,
+}
+
+/// Findings printed on the report; the count is always printed.
+const PRINTED_FINDINGS: usize = 20;
+
+/// The result of checking the event's electoral log (its hash tree against
+/// the signed checkpoints published of it) when the report was generated.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct LogIntegrity {
+    pub passed: bool,
+    pub board: String,
+    pub entries: i64,
+    pub root: String,
+    pub published_checkpoints: usize,
+    pub findings_count: usize,
+    pub findings: Vec<String>,
+    /// Why the check could not run; it then did not pass.
+    pub error: Option<String>,
+}
+
+impl LogIntegrity {
+    pub fn from_audit(result: &Result<AuditResult>) -> Self {
+        match result {
+            Ok(audit) => LogIntegrity {
+                passed: audit.findings.is_empty(),
+                board: audit.board.clone(),
+                entries: audit.tree_size,
+                root: audit.root.clone(),
+                published_checkpoints: audit.published_checkpoints,
+                findings_count: audit.findings.len(),
+                findings: audit
+                    .findings
+                    .iter()
+                    .take(PRINTED_FINDINGS)
+                    .cloned()
+                    .collect(),
+                error: None,
+            },
+            Err(error) => LogIntegrity {
+                passed: false,
+                board: String::new(),
+                entries: 0,
+                root: String::new(),
+                published_checkpoints: 0,
+                findings_count: 0,
+                findings: vec![],
+                error: Some(format!("{error:#}")),
+            },
+        }
+    }
 }
 
 /// Struct for System Data
@@ -271,6 +744,34 @@ pub struct ActivityLogsTemplate {
     formats: Vec<OutputFormat>,
     options: ActivityLogExportOptions,
     zones: OnceCell<LogZones>,
+    /// The ids of the accounts of the kind the export keeps, read once.
+    accounts: OnceCell<Option<Vec<String>>>,
+    /// The hash-chain check, run once and printed on every PDF.
+    integrity: OnceCell<LogIntegrity>,
+}
+
+/// The ids of the members of `group` (any case) in `realm`.
+#[instrument(err, skip(keycloak_transaction))]
+pub async fn group_member_ids(
+    keycloak_transaction: &Transaction<'_>,
+    realm: &str,
+    group: &str,
+) -> Result<Vec<String>> {
+    let rows = keycloak_transaction
+        .query(
+            "SELECT DISTINCT u.id
+             FROM user_entity u
+             JOIN realm r ON r.id = u.realm_id
+             JOIN user_group_membership m ON m.user_id = u.id
+             JOIN keycloak_group g ON g.id = m.group_id AND g.realm_id = u.realm_id
+             WHERE r.name = $1 AND lower(g.name) = lower($2)",
+            &[&realm, &group],
+        )
+        .await
+        .context("Error reading the members of a group")?;
+    rows.iter()
+        .map(|row| row.try_get::<_, String>(0).map_err(Into::into))
+        .collect()
 }
 
 impl ActivityLogsTemplate {
@@ -285,15 +786,85 @@ impl ActivityLogsTemplate {
             }],
             options: ActivityLogExportOptions::default(),
             zones: OnceCell::new(),
+            accounts: OnceCell::new(),
+            integrity: OnceCell::new(),
         }
     }
 
     /// The report in the formats its definition asks for.
+    /// A report of a Post keeps the Post's entries.
     pub fn in_formats(ids: ReportOrigins, formats: Vec<OutputFormat>) -> Self {
+        let options = ActivityLogExportOptions {
+            election_id: ids.election_id.clone(),
+            ..Default::default()
+        };
         ActivityLogsTemplate {
             formats,
             ..Self::new(ids, ReportFormat::PDF)
         }
+        .with_options(options)
+    }
+
+    /// A Reports-tab row also keeps the country, the kind of account and the
+    /// view its template's `report_options` name; unset, the export is
+    /// unchanged.
+    #[instrument(err, skip_all)]
+    pub async fn with_report_options(
+        mut self,
+        hasura_transaction: &Transaction<'_>,
+    ) -> Result<Self> {
+        let report_options = self
+            .user_tpl_and_extra_cfg_provider(hasura_transaction)
+            .await?
+            .1
+            .report_options;
+        let areas = match given(&report_options.country) {
+            None => vec![],
+            Some(_) => {
+                event_annotated_areas(
+                    hasura_transaction,
+                    &self.ids.tenant_id,
+                    &self.ids.election_event_id,
+                )
+                .await?
+            }
+        };
+        let (area_ids, account_kind) = report_options_filters(&report_options, &areas)?;
+        self.options.area_ids = area_ids;
+        self.options.account_kind = account_kind;
+        self.options.set_view(report_options.log_view);
+        Ok(self)
+    }
+
+    /// The ids of the accounts of the kind the export keeps (SBEI or OFOV),
+    /// read once from the tenant's realm.
+    async fn accounts(&self, keycloak_transaction: &Transaction<'_>) -> Result<Option<&[String]>> {
+        let ids = self
+            .accounts
+            .get_or_try_init(|| async {
+                match self.options.account_kind.and_then(LogAccountKind::group) {
+                    Some(group) => group_member_ids(
+                        keycloak_transaction,
+                        &get_tenant_realm(&self.ids.tenant_id),
+                        group,
+                    )
+                    .await
+                    .map(Some),
+                    None => Ok(None),
+                }
+            })
+            .await?;
+        Ok(ids.as_deref())
+    }
+
+    /// The query of the export's rows, the accounts read before.
+    fn scoped_query(&self) -> Result<LogQuery> {
+        let accounts = self.accounts.get().and_then(|ids| ids.as_deref());
+        Ok(LogQuery {
+            filters: self.options.filters(accounts)?,
+            order: vec![(OrderColumn::Id, SortDirection::Asc)],
+            ..LogQuery::default()
+        })
     }
 
     fn export_name(&self) -> String {
@@ -437,7 +1008,7 @@ impl ActivityLogsTemplate {
         zones: &LogZones,
         mut write: impl FnMut(ElectoralLogCsvRow) -> Result<()>,
     ) -> Result<()> {
-        let range = self.options.range()?;
+        let scoped = self.scoped_query()?;
         let limit = ELECTORAL_LOG_ROWS_LIMIT as i64;
         let mut last_id: i64 = 0;
         let slug = std::env::var("ENV_SLUG").with_context(|| "missing env var ENV_SLUG")?;
@@ -457,7 +1028,7 @@ impl ActivityLogsTemplate {
                     NumberComparison::GreaterThan,
                     last_id,
                 ))
-                .chain(range.filters(NumberColumn::Created))
+                .chain(scoped.filters.iter().cloned())
                 .collect(),
                 order: vec![(OrderColumn::Id, SortDirection::Asc)],
                 limit,
@@ -478,6 +1049,9 @@ impl ActivityLogsTemplate {
 
             for entry in msgs {
                 last_id = entry.id;
+                if !self.options.keeps(&entry) {
+                    continue;
+                }
                 let row = ElectoralLogCsvRow::new(entry, zones)
                     .map_err(|e| anyhow!("Error converting log entry to row: {e:?}"))?;
                 write(row)?;
@@ -538,7 +1112,19 @@ pub fn sql_header(stamp: Option<&ConfigurationStamp>) -> String {
          log_type TEXT NOT NULL,\n  \
          created_utc TIMESTAMPTZ NOT NULL,\n  \
          created_local TEXT NOT NULL,\n  \
-         time_zone TEXT NOT NULL\n\
+         time_zone TEXT NOT NULL,\n  \
+         election_id TEXT NOT NULL,\n  \
+         area_id TEXT NOT NULL,\n  \
+         object TEXT NOT NULL,\n  \
+         changed_fields TEXT NOT NULL,\n  \
+         old_values TEXT NOT NULL,\n  \
+         new_values TEXT NOT NULL,\n  \
+         signing_action TEXT NOT NULL,\n  \
+         signing_code TEXT NOT NULL,\n  \
+         signer TEXT NOT NULL,\n  \
+         certificate_subject TEXT NOT NULL,\n  \
+         certificate_serial TEXT NOT NULL,\n  \
+         certificate_fingerprint TEXT NOT NULL\n\
          );\n"
     )
 }
@@ -546,7 +1132,8 @@ pub fn sql_header(stamp: Option<&ConfigurationStamp>) -> String {
 /// A row of the log as its `INSERT`, on one line.
 pub fn sql_insert(row: &ElectoralLogCsvRow) -> String {
     format!(
-        "INSERT INTO {SQL_TABLE} VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {});\n",
+        "INSERT INTO {SQL_TABLE} VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, \
+         {}, {}, {}, {}, {}, {}, {}, {}, {}, {});\n",
         row.id,
         row.created,
         row.statement_timestamp,
@@ -560,6 +1147,18 @@ pub fn sql_insert(row: &ElectoralLogCsvRow) -> String {
         sql_text(&row.created_utc),
         sql_text(&row.created_local),
         sql_text(&row.time_zone),
+        sql_text(&row.election_id),
+        sql_text(&row.area_id),
+        sql_text(&row.object),
+        sql_text(&row.changed_fields),
+        sql_text(&row.old_values),
+        sql_text(&row.new_values),
+        sql_text(&row.signing_action),
+        sql_text(&row.signing_code),
+        sql_text(&row.signer),
+        sql_text(&row.certificate_subject),
+        sql_text(&row.certificate_serial),
+        sql_text(&row.certificate_fingerprint),
     )
 }
 
@@ -570,6 +1169,7 @@ impl ActivityLogRow {
             Some(user_id) => user_id.to_string(),
             None => "-".to_string(),
         };
+        let username = electoral_log.username.clone().unwrap_or_default();
 
         let statement_timestamp = rfc3339_in(
             electoral_log.statement_timestamp,
@@ -592,6 +1192,8 @@ impl ActivityLogRow {
         let deserialized_message = Message::record_deserialize(&electoral_log.message)
             .map_err(|e| anyhow!("Error deserializing message: {e:?}"))?;
 
+        let details = EntryDetails::of(&deserialized_message, electoral_log.username.as_deref());
+        let authorized_by = authorized_by(&deserialized_message, &details, &username);
         let head_data = deserialized_message.statement.head.clone();
         let event_type = head_data.event_type.to_string();
         let log_type = head_data.log_type.to_string();
@@ -600,6 +1202,7 @@ impl ActivityLogRow {
         Ok(ActivityLogRow {
             id: electoral_log.id,
             user_id,
+            username,
             created,
             created_label,
             created_utc,
@@ -612,6 +1215,12 @@ impl ActivityLogRow {
             description,
             message: deserialized_message.to_string(),
             time_zone: zone.name().to_string(),
+            election_id: electoral_log.election_id.unwrap_or_default(),
+            area_id: electoral_log.area_id.unwrap_or_default(),
+            object: details.object,
+            changes: details.changes,
+            authorization: details.authorization,
+            authorized_by,
         })
     }
 }
@@ -656,8 +1265,24 @@ impl TemplateRenderer for ActivityLogsTemplate {
     async fn count_items(
         &self,
         _hasura_transaction: &Transaction<'_>,
-        _keycloak_transaction: &Transaction<'_>,
+        keycloak_transaction: &Transaction<'_>,
     ) -> Result<Option<i64>> {
+        // A scoped export counts the rows its filters keep.
+        if self.options.is_scoped() {
+            self.accounts(keycloak_transaction).await?;
+            let slug = std::env::var("ENV_SLUG").with_context(|| "missing env var ENV_SLUG")?;
+            let board_name = get_event_board(
+                self.ids.tenant_id.as_str(),
+                self.ids.election_event_id.as_str(),
+                &slug,
+            );
+            let total = get_board_client()
+                .await?
+                .count(&board_name, &self.scoped_query()?)
+                .await
+                .map_err(|e| anyhow!("Error counting the export's log entries: {e:?}"))?;
+            return Ok(Some(total));
+        }
         // A ranged export counts the rows in its range, so each batch has rows.
         if let Some(filter) = self.range_filter() {
             let total = count_electoral_log(GetElectoralLogBody {
@@ -706,7 +1331,16 @@ impl TemplateRenderer for ActivityLogsTemplate {
         // Uses offset-based pagination because the caller framework pre-computes
         // `offset = batch_index * limit` and processes batches in parallel (rayon),
         // which is incompatible with cursor-based pagination.
-        let msgs = if range.is_unbounded() {
+        let msgs = if self.options.is_scoped() {
+            // The batch's rows that the export's filters keep (the count
+            // was of those too).
+            let query = LogQuery {
+                limit,
+                offset: *offset,
+                ..self.scoped_query()?
+            };
+            client.query(&board_name, &query).await
+        } else if range.is_unbounded() {
             client
                 .get_electoral_log_messages_at_offset(&board_name, limit, *offset)
                 .await
@@ -726,10 +1360,12 @@ impl TemplateRenderer for ActivityLogsTemplate {
         }
         .map_err(|e| anyhow!("Failed to get electoral log messages batch: {e:?}"))?;
         info!("Format: {:#?}", self.report_format);
+        let mut printed: Vec<Vec<u8>> = vec![];
         for entry in msgs {
-            if !range.contains(entry.created) {
+            if !range.contains(entry.created) || !self.options.keeps(&entry) {
                 continue;
             }
+            printed.push(entry.message.clone());
             match self.report_format {
                 ReportFormat::PDF => {
                     act_log.push(ActivityLogRow::new(entry, zones)?);
@@ -740,9 +1376,37 @@ impl TemplateRenderer for ActivityLogsTemplate {
             }
         }
 
+        // Every PDF says whether the log's hash chain verifies; the check
+        // runs once per report.
+        let log_integrity = if self.report_format == ReportFormat::PDF {
+            Some(
+                self.integrity
+                    .get_or_init(|| async {
+                        let audit = run_electoral_log_audit(
+                            &self.ids.tenant_id,
+                            &self.ids.election_event_id,
+                        )
+                        .await;
+                        if let Err(error) = &audit {
+                            warn!("The activity log report could not check the log: {error:?}");
+                        }
+                        LogIntegrity::from_audit(&audit)
+                    })
+                    .await
+                    .clone(),
+            )
+        } else {
+            None
+        };
+
         Ok(UserData {
             act_log,
             electoral_log,
+            log_integrity,
+            export_filters: self.options.clone(),
+            generated_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+            generated_by: self.ids.executer_username.clone().unwrap_or_default(),
+            report_hash: entries_sha256(printed.iter().map(Vec::as_slice)),
         })
     }
 
@@ -786,12 +1450,13 @@ impl TemplateRenderer for ActivityLogsTemplate {
         &self,
         format: OutputFormat,
         hasura_transaction: &Transaction<'_>,
-        _keycloak_transaction: &Transaction<'_>,
+        keycloak_transaction: &Transaction<'_>,
         stamp: Option<&ConfigurationStamp>,
         directory: &Path,
     ) -> Result<Option<GeneratedFile>> {
         let name = self.export_name();
         let zones = self.log_zones(hasura_transaction).await?;
+        self.accounts(keycloak_transaction).await?;
         let temp_file = match format {
             OutputFormat::Csv => self.generate_export_csv_data_in(&name, zones, stamp).await,
             OutputFormat::Sql => self.generate_export_sql_data_in(&name, zones, stamp).await,
@@ -828,6 +1493,7 @@ impl TemplateRenderer for ActivityLogsTemplate {
             // Read the zones now: the batches render on a worker pool that
             // must not wait on this transaction.
             self.log_zones(hasura_transaction).await?;
+            self.accounts(keycloak_transaction).await?;
             // Call the default implementation for PDF
             self.execute_report_inner(
                 document_id,
@@ -848,6 +1514,7 @@ impl TemplateRenderer for ActivityLogsTemplate {
             let name = format!("export-election-event-logs-{}", election_event_id);
             let full_name = format!("{}.csv", name);
             let zones = self.log_zones(hasura_transaction).await?;
+            self.accounts(keycloak_transaction).await?;
             let stamp = configuration_stamp_without_template(
                 hasura_transaction,
                 tenant_id,
@@ -991,6 +1658,107 @@ pub async fn generate_export_data(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::consolidation::eml_generator::MiruAreaAnnotations;
+
+    fn area(id: &str, name: &str, country: &str) -> (String, Option<String>, MiruAreaAnnotations) {
+        (
+            id.to_string(),
+            Some(name.to_string()),
+            MiruAreaAnnotations {
+                ccs_servers: vec![],
+                station_id: String::new(),
+                station_name: String::new(),
+                threshold: 0,
+                sbei_ids: vec![],
+                country: country.to_string(),
+                registered_voters: 0,
+            },
+        )
+    }
+
+    #[test]
+    fn report_options_unset_leave_the_export_unscoped() {
+        let areas = vec![area("jp-tokyo", "Tokyo", "Japan")];
+        let (area_ids, kind) = report_options_filters(&ReportOptions::default(), &areas).unwrap();
+        assert!(area_ids.is_empty());
+        assert_eq!(kind, None);
+        let blank = ReportOptions {
+            country: Some("  ".into()),
+            account_kind: Some("".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            report_options_filters(&blank, &areas).unwrap(),
+            (vec![], None)
+        );
+    }
+
+    #[test]
+    fn report_options_keep_a_country_s_areas_and_an_account_kind() {
+        let areas = vec![
+            area("jp-tokyo", "Tokyo", "Japan"),
+            area("jp-osaka", "Osaka", "japan"),
+            area("ae", "Dubai", "UAE"),
+        ];
+        let options = ReportOptions {
+            country: Some(" Japan ".into()),
+            account_kind: Some("sbei".into()),
+            ..Default::default()
+        };
+        let (area_ids, kind) = report_options_filters(&options, &areas).unwrap();
+        assert_eq!(
+            area_ids,
+            vec!["jp-tokyo".to_string(), "jp-osaka".to_string()]
+        );
+        assert_eq!(kind, Some(LogAccountKind::SBEI));
+        let scoped = ActivityLogExportOptions {
+            area_ids,
+            account_kind: Some(LogAccountKind::VOTER),
+            ..Default::default()
+        };
+        assert!(scoped.is_scoped());
+
+        let nowhere = ReportOptions {
+            country: Some("Peru".into()),
+            ..Default::default()
+        };
+        assert!(report_options_filters(&nowhere, &areas).is_err());
+        let unknown = ReportOptions {
+            account_kind: Some("admin".into()),
+            ..Default::default()
+        };
+        assert!(report_options_filters(&unknown, &areas).is_err());
+    }
+
+    /// D.5 2.2: a Reports-tab row prints the tally authorization view when
+    /// its template's `log_view` asks for it.
+    #[test]
+    fn a_report_row_s_log_view_prints_the_tally_authorization_view() {
+        let row = |log_view: serde_json::Value| -> serde_json::Result<ReportOptions> {
+            serde_json::from_value(serde_json::json!({
+                "max_items_per_report": null,
+                "max_threads": null,
+                "log_view": log_view,
+            }))
+        };
+        let mut options = ActivityLogExportOptions::default();
+        options.set_view(row(serde_json::Value::Null).unwrap().log_view);
+        assert!(!options.tally_authorization);
+        assert!(!options.is_scoped());
+
+        options.set_view(row("TALLY_AUTHORIZATION".into()).unwrap().log_view);
+        assert!(options.tally_authorization);
+        assert!(options.is_scoped());
+
+        options.set_view(row("ALL_ENTRIES".into()).unwrap().log_view);
+        assert!(!options.tally_authorization);
+
+        // An unknown view is refused, not read as every entry.
+        assert!(row("EVERYTHING".into()).is_err());
+        // A template without one keeps its stored bytes.
+        let stored = serde_json::to_value(ReportOptions::default()).unwrap();
+        assert!(stored.get("log_view").is_none());
+    }
     use crate::services::electoral_log::exported_log_reader;
     use crate::services::electoral_log_board::get_event_board;
     use crate::services::reports::template_renderer::ReportOriginatedFrom;
@@ -1094,6 +1862,410 @@ mod tests {
         ]
     }
 
+    mod filters {
+        use super::*;
+        use electoral_log::adapters::postgres::PostgresStore;
+        use electoral_log::domain::LogEntry;
+        use electoral_log::messages::message::SigningData;
+        use electoral_log::messages::newtypes::{
+            AuditLogEntry, AuditStatementKind, ElectionIdString, EventIdString, SigningLogEntry,
+            SigningStatementKind,
+        };
+        use electoral_log::messages::statement::{StatementEventType, StatementLogType};
+        use electoral_log::service::BoardClient;
+        use std::sync::Arc;
+        use voting_crypto::signing::SigningKey;
+
+        fn signing_data() -> SigningData {
+            let sk = SigningKey::generate().unwrap();
+            SigningData::new(sk.clone(), "", sk)
+        }
+
+        fn row(message: &Message) -> ElectoralLogMessage {
+            ElectoralLogMessage::try_from(message).unwrap()
+        }
+
+        /// A signing step of `action` in a Post and country, by `user`.
+        fn signed(
+            action: &str,
+            election: &str,
+            area: &str,
+            user: Option<(&str, &str)>,
+        ) -> ElectoralLogMessage {
+            let details = serde_json::json!({
+                "action": action,
+                "code": "7F3A-91C2",
+                "election_id": election,
+                "area_id": area,
+                "certificate": {
+                    "subject": "CN=SBEI Tokyo 1",
+                    "serial": "0A1B2C",
+                    "fingerprint": "ab".repeat(32),
+                },
+            });
+            let message = Message::signing_message(
+                EventIdString("event".to_string()),
+                SigningLogEntry {
+                    kind: SigningStatementKind::SigningRequestSigned,
+                    event_type: StatementEventType::USER,
+                    log_type: StatementLogType::INFO,
+                    description: "Signature verified".to_string(),
+                    details_json: details.to_string(),
+                    step_id: uuid::Uuid::new_v4().to_string(),
+                },
+                1_841_397_365,
+                &signing_data(),
+                user.map(|(id, _)| id.to_string()),
+                user.map(|(_, name)| name.to_string()),
+                Some(election.to_string()),
+                Some(area.to_string()),
+            )
+            .unwrap();
+            row(&message)
+        }
+
+        /// An administrative change of a field from `old` to `new`.
+        fn changed(old: &str, new: &str) -> ElectoralLogMessage {
+            let details = serde_json::json!({
+                "object": {"type": "election", "id": "post-tokyo", "name": "Tokyo"},
+                "action": "update",
+                "changes": [
+                    {"path": "presentation.title", "old": old, "new": new},
+                    {"path": "secret_key", "secret": true},
+                    {"path": "description", "old_sha256": "aa", "new_sha256": "bb"},
+                    {"path": "copies", "new": 2},
+                ],
+            });
+            let message = Message::audit_message(
+                EventIdString("event".to_string()),
+                AuditLogEntry {
+                    kind: AuditStatementKind::AdminChange,
+                    event_type: StatementEventType::USER,
+                    log_type: StatementLogType::INFO,
+                    description: "Updated election \"Tokyo\"".to_string(),
+                    details_json: details.to_string(),
+                    entry_id: uuid::Uuid::new_v4().to_string(),
+                },
+                1_841_397_365,
+                &signing_data(),
+                Some("admin-id".to_string()),
+                Some("admin".to_string()),
+                Some("post-tokyo".to_string()),
+                None,
+            )
+            .unwrap();
+            row(&message)
+        }
+
+        fn tally(election: &str) -> ElectoralLogMessage {
+            row(&Message::tally_open_message(
+                EventIdString("event".to_string()),
+                ElectionIdString(Some(election.to_string())),
+                &signing_data(),
+                Some("sbei-1".to_string()),
+                Some("sbei-tokyo-1".to_string()),
+            )
+            .unwrap())
+        }
+
+        fn voter(election: &str, area: &str) -> ElectoralLogMessage {
+            let mut entry = signed("approve-voter", election, area, None);
+            entry.statement_kind = "CastVote".to_string();
+            entry
+        }
+
+        #[test]
+        fn old_and_new_values_are_read_from_the_signed_change() {
+            let entry = changed("Tokyo", "Tokyo Embassy");
+            let message = Message::record_deserialize(&entry.message).unwrap();
+            let details = EntryDetails::of(&message, Some("admin"));
+            assert_eq!(details.object, "election Tokyo");
+            assert_eq!(
+                details.changes,
+                [
+                    LogFieldChange {
+                        field: "presentation.title".into(),
+                        old: "Tokyo".into(),
+                        new: "Tokyo Embassy".into(),
+                    },
+                    LogFieldChange {
+                        field: "secret_key".into(),
+                        old: "(secret)".into(),
+                        new: "(secret)".into(),
+                    },
+                    LogFieldChange {
+                        field: "description".into(),
+                        old: "sha256:aa".into(),
+                        new: "sha256:bb".into(),
+                    },
+                    LogFieldChange {
+                        field: "copies".into(),
+                        old: "".into(),
+                        new: "2".into(),
+                    },
+                ]
+            );
+            let zones = LogZones::new(Some(Tz::UTC), None, &[]);
+            let csv = ElectoralLogCsvRow::new(entry.clone(), &zones).unwrap();
+            assert_eq!(csv.object, "election Tokyo");
+            assert_eq!(
+                csv.changed_fields,
+                r#"["presentation.title","secret_key","description","copies"]"#
+            );
+            assert_eq!(csv.old_values, r#"["Tokyo","(secret)","sha256:aa",""]"#);
+            assert_eq!(
+                csv.new_values,
+                r#"["Tokyo Embassy","(secret)","sha256:bb","2"]"#
+            );
+            assert_eq!(csv.election_id, "post-tokyo");
+            assert!(sql_insert(&csv).contains(r#"'["Tokyo","(secret)","sha256:aa",""]'"#));
+            let pdf = serde_json::to_value(ActivityLogRow::new(entry, &zones).unwrap()).unwrap();
+            assert_eq!(pdf["changes"][0]["old"], "Tokyo");
+            assert_eq!(pdf["changes"][0]["new"], "Tokyo Embassy");
+            // An entry without changes has empty change columns.
+            let csv = ElectoralLogCsvRow::new(tally("post-tokyo"), &zones).unwrap();
+            assert_eq!(
+                (csv.changed_fields, csv.old_values, csv.new_values),
+                Default::default()
+            );
+        }
+
+        #[test]
+        fn the_tally_authorization_names_the_signer_and_the_certificate() {
+            let zones = LogZones::new(Some(Tz::UTC), None, &[]);
+            let entry = signed(
+                "close-voting",
+                "post-tokyo",
+                "jp",
+                Some(("sbei-1", "sbei-tokyo-1")),
+            );
+            let csv = ElectoralLogCsvRow::new(entry.clone(), &zones).unwrap();
+            assert_eq!(csv.signing_action, "close-voting");
+            assert_eq!(csv.signing_code, "7F3A-91C2");
+            assert_eq!(csv.signer, "sbei-tokyo-1");
+            assert_eq!(csv.certificate_subject, "CN=SBEI Tokyo 1");
+            assert_eq!(csv.certificate_serial, "0A1B2C");
+            assert_eq!(csv.certificate_fingerprint, "ab".repeat(32));
+            let pdf =
+                serde_json::to_value(ActivityLogRow::new(entry.clone(), &zones).unwrap()).unwrap();
+            assert_eq!(pdf["authorization"]["signer"], "sbei-tokyo-1");
+            assert_eq!(pdf["authorization"]["certificate_serial"], "0A1B2C");
+            let view = ActivityLogExportOptions {
+                tally_authorization: true,
+                ..Default::default()
+            };
+            assert!(view.keeps(&entry));
+            assert!(view.keeps(&tally("post-tokyo")));
+            assert!(!view.keeps(&signed("approve-voter", "post-tokyo", "jp", None)));
+            assert!(ActivityLogExportOptions::default().keeps(&signed(
+                "approve-voter",
+                "post-tokyo",
+                "jp",
+                None
+            )));
+        }
+
+        #[test]
+        fn the_filters_name_the_post_the_countries_and_the_accounts() {
+            let options = ActivityLogExportOptions {
+                election_id: Some(" post-tokyo ".into()),
+                area_ids: vec!["jp".into(), " ".into()],
+                account_kind: Some(LogAccountKind::SBEI),
+                ..Default::default()
+            };
+            assert!(options.is_scoped());
+            assert!(options.filters(None).is_err());
+            let filters: Vec<String> = options
+                .filters(Some(&["sbei-1".to_string()]))
+                .unwrap()
+                .iter()
+                .map(|filter| format!("{filter:?}"))
+                .collect();
+            assert_eq!(
+                filters,
+                [
+                    r#"Text(ElectionId, Equal, "post-tokyo")"#,
+                    r#"TextIn(AreaId, ["jp"])"#,
+                    r#"TextIn(UserId, ["sbei-1"])"#,
+                ]
+            );
+            assert!(!ActivityLogExportOptions::default().is_scoped());
+            use std::str::FromStr;
+            assert_eq!(
+                LogAccountKind::from_str("ofov").unwrap(),
+                LogAccountKind::OFOV
+            );
+            assert_eq!(LogAccountKind::VOTER.group(), None);
+        }
+
+        async fn board() -> Result<(PostgresStore, BoardClient, String)> {
+            let config = std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?;
+            let store = PostgresStore::new(config)?;
+            store.initialize().await?;
+            let client = BoardClient::new(Arc::new(PostgresStore::new(
+                std::env::var("ELECTORAL_LOG_TEST_DATABASE_URL")?.parse()?,
+            )?));
+            let board = format!("test-{}", uuid::Uuid::new_v4());
+            client.create_board(&board).await?;
+            Ok((store, client, board))
+        }
+
+        /// The rows each export keeps from a fixture log, read back from
+        /// PostgreSQL with the export's own query.
+        #[tokio::test]
+        #[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+        async fn the_filters_keep_the_expected_rows_of_a_fixture_log() -> Result<()> {
+            let (store, client, board) = board().await?;
+            let fixtures = vec![
+                (
+                    "tokyo-close",
+                    signed(
+                        "close-voting",
+                        "post-tokyo",
+                        "jp",
+                        Some(("sbei-1", "sbei-tokyo-1")),
+                    ),
+                ),
+                (
+                    "tokyo-voter-approval",
+                    signed(
+                        "approve-voter",
+                        "post-tokyo",
+                        "jp",
+                        Some(("ofov-1", "ofov-1")),
+                    ),
+                ),
+                ("tokyo-tally", tally("post-tokyo")),
+                ("tokyo-vote", voter("post-tokyo", "jp")),
+                ("osaka-vote", voter("post-tokyo", "jp-osaka")),
+                (
+                    "dubai-close",
+                    signed(
+                        "close-voting",
+                        "post-dubai",
+                        "ae",
+                        Some(("sbei-2", "sbei-dubai-1")),
+                    ),
+                ),
+                ("change", changed("Tokyo", "Tokyo Embassy")),
+            ];
+            let entries: Vec<LogEntry> = fixtures
+                .iter()
+                .map(|(delivery, message)| LogEntry {
+                    delivery_id: delivery.to_string(),
+                    message: message.clone(),
+                })
+                .collect();
+            client.append(&board, &entries).await?;
+            let kept = |options: ActivityLogExportOptions, accounts: Option<Vec<String>>| {
+                let client = client.clone();
+                let board = board.clone();
+                async move {
+                    let query = LogQuery {
+                        filters: options.filters(accounts.as_deref())?,
+                        order: vec![(OrderColumn::Id, SortDirection::Asc)],
+                        ..LogQuery::default()
+                    };
+                    let count = client.count(&board, &query).await?;
+                    let rows = client.query(&board, &query).await?;
+                    assert_eq!(count as usize, rows.len());
+                    let kinds: Vec<String> = rows
+                        .iter()
+                        .filter(|row| options.keeps(row))
+                        .map(|row| {
+                            let details = EntryDetails::of(
+                                &Message::record_deserialize(&row.message).unwrap(),
+                                row.username.as_deref(),
+                            );
+                            format!(
+                                "{} {} {} {}",
+                                row.statement_kind,
+                                row.election_id.clone().unwrap_or_default(),
+                                row.area_id.clone().unwrap_or_default(),
+                                details
+                                    .authorization
+                                    .map(|a| format!(
+                                        "{}:{}:{}",
+                                        a.action, a.signer, a.certificate_serial
+                                    ))
+                                    .unwrap_or_default(),
+                            )
+                            .trim()
+                            .to_string()
+                        })
+                        .collect();
+                    anyhow::Ok(kinds)
+                }
+            };
+            let post = |id: &str| ActivityLogExportOptions {
+                election_id: Some(id.into()),
+                ..Default::default()
+            };
+            assert_eq!(
+                kept(post("post-dubai"), None).await?,
+                ["SigningRequestSigned post-dubai ae close-voting:sbei-dubai-1:0A1B2C"]
+            );
+            assert_eq!(kept(post("post-tokyo"), None).await?.len(), 6);
+            let countries = ActivityLogExportOptions {
+                area_ids: vec!["jp-osaka".into(), "ae".into()],
+                ..Default::default()
+            };
+            assert_eq!(
+                kept(countries, None).await?,
+                [
+                    "CastVote post-tokyo jp-osaka approve-voter::0A1B2C",
+                    "SigningRequestSigned post-dubai ae close-voting:sbei-dubai-1:0A1B2C",
+                ]
+            );
+            let sbei = ActivityLogExportOptions {
+                account_kind: Some(LogAccountKind::SBEI),
+                election_id: Some("post-tokyo".into()),
+                ..Default::default()
+            };
+            assert_eq!(
+                kept(sbei, Some(vec!["sbei-1".into(), "sbei-2".into()])).await?,
+                [
+                    "SigningRequestSigned post-tokyo jp close-voting:sbei-tokyo-1:0A1B2C",
+                    "TallyOpen post-tokyo",
+                ]
+            );
+            let ofov = ActivityLogExportOptions {
+                account_kind: Some(LogAccountKind::OFOV),
+                ..Default::default()
+            };
+            assert_eq!(
+                kept(ofov, Some(vec!["ofov-1".into()])).await?,
+                ["SigningRequestSigned post-tokyo jp approve-voter:ofov-1:0A1B2C"]
+            );
+            let voters = ActivityLogExportOptions {
+                account_kind: Some(LogAccountKind::VOTER),
+                area_ids: vec!["jp".into()],
+                ..Default::default()
+            };
+            assert_eq!(
+                kept(voters, None).await?,
+                ["CastVote post-tokyo jp approve-voter::0A1B2C"]
+            );
+            let view = ActivityLogExportOptions {
+                tally_authorization: true,
+                election_id: Some("post-tokyo".into()),
+                ..Default::default()
+            };
+            assert_eq!(
+                kept(view, None).await?,
+                [
+                    "SigningRequestSigned post-tokyo jp close-voting:sbei-tokyo-1:0A1B2C",
+                    "TallyOpen post-tokyo",
+                ]
+            );
+            // Filtering reads the log; its hash chain still verifies.
+            let audit = store.audit(&board, &[]).await?;
+            assert!(audit.is_clean(), "{:?}", audit.findings());
+            client.delete_board(&board).await?;
+            Ok(())
+        }
+    }
+
     #[test]
     fn each_row_is_shown_in_its_log_zone() {
         for (event, elections) in configurations() {
@@ -1167,6 +2339,68 @@ mod tests {
         assert!(rendered.contains("Asia/Manila"));
     }
 
+    /// The audit report names who authorised each entry and says whether the
+    /// log's hash chain verifies (D.5 2.2, meta#15616).
+    #[test]
+    fn the_pdf_names_the_user_and_prints_the_hash_chain_check() {
+        let (event, elections) = configurations().remove(0);
+        let defaults = serde_json::json!({"en": {"timezones": {"abbr": {"Asia/Manila": "PhST"}}}});
+        let zones = LogZones::with_defaults(None, Some(&event), &elections, &defaults);
+        let mut closure = entry(None, "2028-04-08T22:00:03Z");
+        closure.user_id = Some("sbei-chair-id".to_string());
+        closure.username = Some("sbei.chair".to_string());
+        let row = ActivityLogRow::new(closure, &zones).unwrap();
+        assert_eq!(row.username, "sbei.chair");
+        let unnamed = ActivityLogRow::new(entry(None, "2028-04-08T22:00:03Z"), &zones).unwrap();
+        assert_eq!(unnamed.username, "");
+
+        let passed = LogIntegrity::from_audit(&Ok(AuditResult {
+            board: "board".to_string(),
+            tree_size: 42,
+            root: "abcd".to_string(),
+            published_checkpoints: 2,
+            findings: vec![],
+        }));
+        assert!(passed.passed);
+        let failed = LogIntegrity::from_audit(&Ok(AuditResult {
+            board: "board".to_string(),
+            tree_size: 42,
+            root: "abcd".to_string(),
+            published_checkpoints: 2,
+            findings: (0..30).map(|n| format!("finding {n}")).collect(),
+        }));
+        assert!(!failed.passed);
+        assert_eq!(failed.findings_count, 30);
+        assert_eq!(failed.findings.len(), PRINTED_FINDINGS);
+        let unreadable = LogIntegrity::from_audit(&Err(anyhow!("no board")));
+        assert!(!unreadable.passed);
+        assert_eq!(unreadable.error.as_deref(), Some("no board"));
+
+        let template =
+            include_str!("../../../../../.devcontainer/minio/public-assets/activity_logs_user.hbs");
+        let render = |integrity: &LogIntegrity| {
+            let variables = serde_json::json!({
+                "act_log": [row.clone(), unnamed.clone()],
+                "log_integrity": integrity,
+            })
+            .as_object()
+            .unwrap()
+            .clone();
+            sequent_core::services::reports::render_template_text(template, variables).unwrap()
+        };
+        let rendered = render(&passed);
+        assert!(rendered.contains("Log integrity check (hash chain)"));
+        assert!(rendered.contains("PASSED"));
+        assert!(rendered.contains("Entries checked: 42"));
+        assert!(rendered.contains("sbei-chair-id"));
+        assert!(rendered.contains("sbei.chair"));
+        let rendered = render(&failed);
+        assert!(rendered.contains("FAILED"));
+        assert!(rendered.contains("finding 19"));
+        assert!(!rendered.contains("finding 20"));
+        assert!(render(&unreadable).contains("The check could not run: no board"));
+    }
+
     /// The label follows the timezone texts: the event's override (templates:
     /// > unprefixed > global:), else the default, else the tz abbreviation,
     /// else the offset.
@@ -1237,6 +2471,7 @@ mod tests {
                 created_from: Some("2028-04-01T00:00:00+08:00".to_string()),
                 created_to: Some(" ".to_string()),
                 time_zone: None,
+                ..Default::default()
             },
         );
         assert_eq!(
@@ -1308,7 +2543,7 @@ mod tests {
 
         let plain = sql_header(None);
         assert!(plain.starts_with("BEGIN;\nCREATE TABLE electoral_log (\n  id BIGINT PRIMARY KEY,"));
-        assert!(plain.ends_with("time_zone TEXT NOT NULL\n);\n"));
+        assert!(plain.ends_with("certificate_fingerprint TEXT NOT NULL\n);\n"));
         assert_eq!(
             stamped.lines().skip(1).collect::<Vec<_>>(),
             plain.lines().collect::<Vec<_>>()
@@ -1327,7 +2562,7 @@ mod tests {
                 "INSERT INTO electoral_log VALUES ({}, {}, {}, '{}', \
                  'the voter''s ballot; DROP TABLE electoral_log; --', 'line one line two', \
                  NULL, 'o''brien', '{}', '{}', '2028-04-08T22:00:03Z', \
-                 '2028-04-08T22:00:03+00:00', 'UTC');\n",
+                 '2028-04-08T22:00:03+00:00', 'UTC', '', '', '', '', '', '', '', '', '', '', '', '');\n",
                 row.id,
                 row.created,
                 row.statement_timestamp,
@@ -1345,6 +2580,7 @@ mod tests {
             created_from: Some("2028-04-01T00:00:00+08:00".to_string()),
             created_to: Some("2028-04-09T23:59:00+08:00".to_string()),
             time_zone: Some("Asia/Manila".to_string()),
+            ..Default::default()
         };
         let range = options.range().unwrap();
         let at = |rfc3339: &str| DateTime::parse_from_rfc3339(rfc3339).unwrap().timestamp();
@@ -1406,7 +2642,9 @@ mod tests {
         assert_eq!(
             header,
             "id,created,statement_timestamp,statement_kind,message,data,user_id,username,\
-             event_type,log_type,created_utc,created_local,time_zone"
+             event_type,log_type,created_utc,created_local,time_zone,election_id,area_id,\
+             object,changed_fields,old_values,new_values,signing_action,signing_code,signer,\
+             certificate_subject,certificate_serial,certificate_fingerprint"
         );
         assert_eq!(row.time_zone, "UTC");
 

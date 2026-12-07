@@ -12,6 +12,7 @@ use sequent_core::types::permissions::Permissions;
 use serde_json::Value;
 use std::sync::Arc;
 use uuid::Uuid;
+use windmill::postgres::election::{get_election_area_links, ElectionAreaLink};
 use windmill::services::audit_log::AuditActor;
 use windmill::services::celery_app::try_get_celery_app;
 use windmill::services::electoral_log::{
@@ -89,6 +90,31 @@ impl UserTaskAuthorization for ClaimsUserTaskAuthorization {
             &tx, claims, event_id,
         )
         .await
+    }
+
+    async fn election_area_links(
+        &self,
+        claims: &JwtClaims,
+        event_id: &str,
+    ) -> UserTaskResult<Vec<ElectionAreaLink>> {
+        let mut client = windmill::services::database::get_hasura_pool()
+            .await
+            .get()
+            .await
+            .map_err(|error| {
+                (Status::InternalServerError, error.to_string())
+            })?;
+        let tx = client.transaction().await.map_err(|error| {
+            (Status::InternalServerError, error.to_string())
+        })?;
+        get_election_area_links(&tx, &claims.hasura_claims.tenant_id, event_id)
+            .await
+            .map_err(|error| {
+                (
+                    Status::InternalServerError,
+                    format!("Cannot read the elections' areas: {error:?}"),
+                )
+            })
     }
 
     fn authorize(

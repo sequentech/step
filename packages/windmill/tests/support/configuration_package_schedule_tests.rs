@@ -56,10 +56,17 @@ fn from_event(members: &[Artifact]) -> Result<PackageSchedule, PackageScheduleEr
     schedule_from_event_zip("CFG-PH-2028", 4, &"a".repeat(64), &zip(members).unwrap())
 }
 
-fn refusal(result: Result<PackageSchedule, PackageScheduleError>) -> String {
+fn refusal<T: std::fmt::Debug>(result: Result<T, PackageScheduleError>) -> String {
     match result {
         Err(PackageScheduleError::Refused(message)) => message,
         other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+fn carried(plan: PackagePlan) -> PackageSchedule {
+    match plan.schedule {
+        ScheduleMember::Carried(schedule) => schedule,
+        other => panic!("expected a schedule, got {other:?}"),
     }
 }
 
@@ -86,10 +93,12 @@ fn the_schedule_and_election_names_are_read_as_the_importer_finds_them() {
 
 #[test]
 fn a_missing_ambiguous_or_unreadable_schedule_is_refused() {
-    let missing = refusal(from_event(&[member(
-        "export_election_event-e1.json",
-        event_document(),
-    )]));
+    // Absence (an older signed package) is reported apart from a present
+    // member that cannot be read: the caller decides skip or refusal.
+    let missing = match from_event(&[member("export_election_event-e1.json", event_document())]) {
+        Err(PackageScheduleError::Absent(message)) => message,
+        other => panic!("expected an absence, got {other:?}"),
+    };
     assert!(missing.contains("no scheduled-events file"), "{missing}");
 
     let mut two = event(HEADER);
@@ -215,6 +224,10 @@ fn a_signed_package_binds_its_schedule_revision_and_digest() {
     assert_eq!(read.external_id, "synthetic-browser-coverage");
     assert_eq!(read.revision, 1);
     assert_eq!(read.manifest_sha256, manifest_sha256(&fixture.package));
+    // The fixture carries no workbook task list: absent, not empty.
+    assert_eq!(read.tasks, None);
+    let read = carried(read);
+    assert_eq!(read.manifest_sha256, manifest_sha256(&fixture.package));
     assert_eq!(read.schedule, schedule_csv());
     assert_eq!(
         read.elections.get(POST_A).map(String::as_str),
@@ -255,7 +268,7 @@ fn a_signed_package_binds_its_schedule_revision_and_digest() {
         None,
     )
     .unwrap();
-    assert_eq!(read.schedule, HEADER);
+    assert_eq!(carried(read).schedule, HEADER);
 }
 
 #[test]

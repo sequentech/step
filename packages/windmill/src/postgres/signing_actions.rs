@@ -19,6 +19,9 @@ use uuid::Uuid;
 
 /// Inserts the `tasks_execution` row of a signed action's task, in the
 /// caller's transaction, so it goes away with a rolled-back execution.
+/// `election_id` is the request's Post: Hasura then shows the task (and the
+/// signed results it may offer) only to admins whose permission labels reach
+/// that Post (meta#15628). `None` is a task of no Post, shown to every admin.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn insert_signed_action_task(
     hasura_transaction: &Transaction<'_>,
@@ -26,30 +29,55 @@ pub async fn insert_signed_action_task(
     election_event_id: Uuid,
     executed_by_user: &str,
     annotations: &Value,
+    name: Option<&str>,
+    election_id: Option<Uuid>,
 ) -> Result<Uuid> {
     let task_type = ETasksExecution::RUN_SIGNED_ACTION;
     let logs = serde_json::to_value(general_start_log())?;
+    let name = name.unwrap_or_else(|| task_type.to_name());
     Ok(hasura_transaction
         .query_one(
             "INSERT INTO sequent_backend.tasks_execution
                  (tenant_id, election_event_id, name, type, execution_status, annotations, logs,
-                  executed_by_user)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                  executed_by_user, election_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
              RETURNING id",
             &[
                 &tenant_id,
                 &election_event_id,
-                &task_type.to_name(),
+                &name,
                 &task_type.to_string(),
                 &TasksExecutionStatus::IN_PROGRESS.to_string(),
                 annotations,
                 &logs,
                 &executed_by_user,
+                &election_id,
             ],
         )
         .await
         .context("Error recording the signed action's task")?
         .try_get(0)?)
+}
+
+/// Merges `annotations` into a signed action's task row: a released
+/// report's `document_id`, which the task offers to download.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn annotate_signed_action_task(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    task_execution_id: Uuid,
+    annotations: &Value,
+) -> Result<()> {
+    hasura_transaction
+        .execute(
+            "UPDATE sequent_backend.tasks_execution
+             SET annotations = COALESCE(annotations, '{}'::jsonb) || $3::jsonb
+             WHERE tenant_id = $1 AND id = $2",
+            &[&tenant_id, &task_execution_id, annotations],
+        )
+        .await
+        .context("Error annotating the signed action's task")?;
+    Ok(())
 }
 
 /// Marks a signed action's task row.

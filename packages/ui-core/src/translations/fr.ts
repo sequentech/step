@@ -193,6 +193,10 @@ const frenchTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copier le hash",
+            copied: "Hash copié",
+            copyUnavailable:
+                "La copie n’est pas disponible ici. Le hash est sélectionné : copiez-le avec le clavier.",
         },
         logout: {
             buttonText: "Fermer la session",
@@ -1065,6 +1069,40 @@ const frenchTranslation: TranslationType = {
                         text: "Plan illisible — {{error}}",
                     },
                 },
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Type de tâche inconnu",
+                        text: "Type de tâche inconnu — le type est task ou milestone.",
+                    },
+                    "member-invalid": {
+                        lead: "Fichier des tâches de projet refusé",
+                        text: "Fichier des tâches de projet refusé — les tâches de projet du paquet n'ont pas passé leurs vérifications : {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Colonne de tâches absente ou répétée",
+                        text: "Colonne de tâches absente ou répétée — l'onglet ProjectTasks exige chacune des colonnes id, kind, title, start, end exactement une fois.",
+                    },
+                    "text-required": {
+                        lead: "Valeur de tâche non textuelle",
+                        text: "Valeur de tâche non textuelle — les cellules de ProjectTasks doivent être du texte. Écrivez les dates sous forme d'horodatages ISO 8601 avec décalage, par exemple 2027-03-01T09:00:00+01:00, pour que le tableur ne les convertisse pas en dates.",
+                    },
+                    "too-many": {
+                        lead: "Trop de tâches de projet",
+                        text: "Trop de tâches de projet — {{message}}. Répartissez le travail en moins de tâches.",
+                    },
+                    "unheaded-data": {
+                        lead: "Données de tâche sans en-tête",
+                        text: "Données de tâche sans en-tête — {{message}}. Donnez un en-tête à cette colonne ou videz-la.",
+                    },
+                    "unknown-column": {
+                        lead: "Colonne ProjectTasks inconnue",
+                        text: "Colonne ProjectTasks inconnue — l'onglet ProjectTasks n'a que les colonnes id, kind, title, start, end. Renommez-la ou supprimez-la.",
+                    },
+                    "unreadable": {
+                        lead: "Tâches de projet illisibles",
+                        text: "Tâches de projet illisibles — {{message}}",
+                    },
+                },
                 "reports": {
                     "duplicate": {
                         lead: "Rapport configuré deux fois",
@@ -1074,9 +1112,17 @@ const frenchTranslation: TranslationType = {
                         lead: "Aucun exemplaire",
                         text: "Aucun exemplaire — le rapport {{report}} est configuré pour n'imprimer aucun exemplaire. Indiquez-en au moins un.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Modèle d'un autre type",
+                        text: "Modèle d'un autre type — le rapport {{report}} utilise le modèle '{{template}}', qui est un modèle de type {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Élection inconnue",
                         text: "Élection inconnue — le rapport {{report}} porte sur l'élection '{{election}}', que ce plan ne contient pas.",
+                    },
+                    "unknown-template": {
+                        lead: "Modèle inconnu",
+                        text: "Modèle inconnu — le rapport {{report}} utilise le modèle '{{template}}', que la feuille Templates du classeur ne contient pas.",
                     },
                     "unsupported-format": {
                         lead: "Format non disponible",

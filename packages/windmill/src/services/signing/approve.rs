@@ -24,9 +24,12 @@ use super::certificates::{
 use super::direct_actions::{self, VerifiedActionProof};
 #[cfg(feature = "comelec-demo-direct-hsm")]
 use super::direct_initialize::{self, VerifiedDirectProof};
+use super::eligibility::{
+    caller_eligibility, MemberKeyState, SignatureCustody, SignerEligibility, KEY_DISABLED_REFUSAL,
+};
 use super::executors::{ExecutionOutcome, PostCommit, SigningExecutorRegistry};
 use super::log::{Actor, SystemOutcome};
-use super::member_certificates::{certify_member_key, Certification, NO_TRUSTEE_REFUSAL};
+use super::member_certificates::{certify_member_key, Certification};
 use super::member_keys::{
     member_key, sign_checked, LoginRefusal, MemberKeyPurpose, MemberKeyService, MemberLogin,
     StepUpToken,
@@ -36,8 +39,8 @@ use super::operational_policy::local_scope::request_mode_and_latch;
 use super::operational_policy::{signing_mode, OperationalSigningMode};
 use super::pdf::{PanelDocument, PdfPrepared, ServerHeldPdfApproval, ServerHeldPdfSignature};
 use super::requests::{
-    cancel_request, execution_failure, expire_request, is_overdue, is_the_trustee, read_request,
-    relock, stage_executed, stage_request_step, throttled, SigningExportStore,
+    cancel_request, execution_failure, expire_request, is_overdue, read_request, relock,
+    stage_executed, stage_request_step, throttled, SigningExportStore,
 };
 use super::{InvalidReason, SigningCaller, SigningError, SigningResult};
 use crate::postgres::signing::*;
@@ -53,8 +56,7 @@ use deadpool_postgres::{Client, Transaction};
 use electoral_log::messages::newtypes::SigningStatementKind;
 use sequent_core::signing::{
     sha256_hex, CancelReason, CertificateCheckId, DocumentKind, ExecutionMode, MemberKeyStatus,
-    RequesterSigning, SignatureAlgorithm, SigningRequestStatus, SigningRule,
-    StaffCertificateStatus,
+    SignatureAlgorithm, SigningRequestStatus, StaffCertificateStatus,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -652,35 +654,39 @@ pub(crate) async fn sign_refusal(
     caller: &SigningCaller,
     request: &SigningRequestRow,
 ) -> SigningResult<Option<(SignRefusal, &'static str)>> {
-    if !caller.has(request.action.sign_permission()) {
-        return Ok(Some((
-            SignRefusal::Forbidden,
-            "You don't have the permission to sign this action.",
-        )));
+    let eligibility = caller_eligibility(
+        transaction,
+        caller,
+        request,
+        SignatureCustody::SignerHeld,
+        MemberKeyState::Missing,
+    )
+    .await?;
+    Ok(authorization_refusal(eligibility).zip(eligibility.refusal_message()))
+}
+
+/// How a refusal of the authorization part of [`signer_eligibility`] is
+/// logged; the parts about a server-held key are certificate checks.
+fn authorization_refusal(eligibility: SignerEligibility) -> Option<SignRefusal> {
+    match eligibility {
+        SignerEligibility::NoPermission => Some(SignRefusal::Forbidden),
+        SignerEligibility::OutsidePost => Some(SignRefusal::OutsidePost),
+        SignerEligibility::Requester => Some(SignRefusal::RequesterNotAllowed),
+        SignerEligibility::NotTheTrustee => Some(SignRefusal::NotTheTrustee),
+        SignerEligibility::Eligible
+        | SignerEligibility::NoTrusteeLink
+        | SignerEligibility::KeyDisabled => None,
     }
-    if !caller.signs_for(request.permission_label.as_deref()) {
-        return Ok(Some((
-            SignRefusal::OutsidePost,
-            "This request is for a Post you don't sign for.",
-        )));
+}
+
+/// The certificate check that refuses a server-held key [`signer_eligibility`]
+/// leaves out.
+fn key_check(eligibility: SignerEligibility) -> Option<CertificateCheckId> {
+    match eligibility {
+        SignerEligibility::NoTrusteeLink => Some(CertificateCheckId::TrustedIssuer),
+        SignerEligibility::KeyDisabled => Some(CertificateCheckId::NotRevoked),
+        _ => None,
     }
-    let rule: SigningRule = serde_json::from_value(request.rule_snapshot.clone())
-        .context("Error reading the request's rule")?;
-    if caller.user_id == request.requested_by
-        && rule.requester_signing_effective() == RequesterSigning::NotAllowed
-    {
-        return Ok(Some((
-            SignRefusal::RequesterNotAllowed,
-            "The person who started this request can't sign it.",
-        )));
-    }
-    if request.action.is_trustee() && !is_the_trustee(transaction, caller, request).await? {
-        return Ok(Some((
-            SignRefusal::NotTheTrustee,
-            "Only the request's trustee can sign it.",
-        )));
-    }
-    Ok(None)
 }
 
 /// Refuses a document signature the action doesn't take, and an action
@@ -1495,20 +1501,30 @@ async fn approve_server_held_in(
         )
         .await;
     }
-    // The issuer key certifies a key only with the step-up token of a
-    // member linked to one of the tenant's trustees.
-    let uncertified = match &stored {
-        None => true,
-        Some(key) => key.status == MemberKeyStatus::Active && key.certificate.is_none(),
-    };
-    if kind != DocumentKind::NoDocument && uncertified && caller.trustee.is_none() {
-        return refuse(
+    // The rule the waiting list and the request view apply: the issuer key
+    // certifies a key only with the step-up token of a member linked to
+    // one of the tenant's trustees, and a disabled key signs nothing.
+    let eligibility = caller_eligibility(
+        transaction,
+        caller,
+        &request,
+        SignatureCustody::ServerHeld,
+        MemberKeyState::of(stored.as_ref()),
+    )
+    .await?;
+    if let Some(message) = eligibility.refusal_message() {
+        if let Some(check) = key_check(eligibility) {
+            return refuse(transaction, &request, caller, check, message.into(), None).await;
+        }
+        let refused = authorization_refusal(eligibility).unwrap_or(SignRefusal::Forbidden);
+        return refusal(
             transaction,
             &request,
             caller,
-            CertificateCheckId::TrustedIssuer,
-            NO_TRUSTEE_REFUSAL.into(),
+            &refused.to_string(),
+            message,
             None,
+            SigningError::Forbidden(message.into()),
         )
         .await;
     }
@@ -1546,7 +1562,7 @@ async fn approve_server_held_in(
             &request,
             caller,
             CertificateCheckId::NotRevoked,
-            "Your server-held key is disabled.".into(),
+            KEY_DISABLED_REFUSAL.into(),
             None,
         )
         .await;

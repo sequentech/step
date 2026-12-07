@@ -52,10 +52,14 @@ voters. A report without a Post needs every Post's permission label.
 
 What the list contains:
 
-- **Who voted, not when or how.** For each Post and each of its areas: number,
-  name (last name, first name, suffix, middle name) and username. It never
-  shows a ballot time, channel, ballot ID or choice. The 2025 report's *Date
-  voted* column is not printed.
+- **Who voted and on which date, not how.** For each Post and each of its
+  areas: number, name (last name, first name, suffix, middle name), username
+  and *Date voted*: the date the voter's first accepted ballot in the Post was
+  accepted, in the Post's timezone. It never shows a channel, ballot ID or
+  choice. In events whose ballots carry pseudonyms the date is shown as `-`:
+  the system records that a voter voted, but not when.
+- **TEST elections are left out.** A list of all Posts leaves out each Post's
+  TEST election, and a vote in a TEST election never dates a voter.
 - **Accepted ballots only.** A voter who revoted is listed once. Ballots
   waiting for an external confirmation (pending) and rejected ballots are not
   accepted votes.
@@ -63,6 +67,11 @@ What the list contains:
   total. Voters whose account is in no area of the Post close the Post's list,
   and a voter whose account no longer exists is shown as *(voter record not
   found)*.
+- **No. of EBs with Voting Privilege who voted** (proposed reading, pending
+  confirmation): the voters who voted at the Post although their account is in
+  none of its areas, as electoral board members may vote where they serve.
+  Each area shows 0; the closing list of voters in no area of the Post shows
+  how many of them have an account.
 - **Large lists** print the PDF in parts (by default 1,000 voters per part,
   the template's *Max items per report*), delivered in a ZIP. The CSV holds
   every voter.
@@ -94,6 +103,51 @@ The CSV is UTF-8 with a header row, quoted as RFC 4180. Its columns are
 `number`, `last_name`, `first_name`, `middle_name`, `suffix`, `username` and
 `record` (`found` or `missing`). A cell that starts with `=`, `+`, `-` or `@`
 is written after a `'`, so a spreadsheet does not run it as a formula.
+
+### All Posts, one Post or one country
+
+Leave **Election** blank for **All Posts**, or choose one Post. To keep one
+country's areas in each Post, set `country` in the **Report Options** of the
+report's template (Templates tab), for example `{"country": "Japan"}`. The
+country is matched against each area's country annotation, its name or its
+id, ignoring case. A country that none of the report's Posts has an area of is
+refused rather than widened to every area.
+
+- **Statistical Report:** with a `country`, each Post's turnout and contest
+  totals, and the totals at the top, count that country's areas only, and the
+  report names the country. `{"by_country": true}` instead adds each Post's
+  figures per country.
+- **Ballot Receipt:** generated from its row after the tally, it prints the
+  receipt of every counted ballot of its Post, or of every Post. Each receipt
+  names its Post and the country of its area; with a `country`, only the
+  ballots of that country's areas are printed.
+- **List of Voters who Actually Voted:** with a `country`, each Post lists
+  only that country's areas, and the PDF names the country.
+- **Ballot images and VVPAT:** generated from the tally's results. The event's
+  **Actions** menu generates them for All Posts, a Post's menu for that Post.
+  A run follows the Post's report row (encryption included), else the row
+  without an election; All Posts follows the row without an election. If a
+  Post's row encrypts its file and that row does not, All Posts is refused:
+  generate it per Post, or encrypt the row without an election too.
+- **Activity Logs:** with a `country`, the entries of that country's areas.
+  `{"log_view": "TALLY_AUTHORIZATION"}` prints each tally and closure of
+  voting with the SBEI signatures that authorized it.
+
+### Enrollment Status List and EMS-OV Configuration Report
+
+Besides each application's status, portal, mode of approval, reason and
+officer, a template for these reports can print:
+
+- **Enrollment Status List:** `election_event_name`, the election event's
+  name. Each area (`areas`) has its `sbei_members`, each with a `name` and a
+  `role`, from the SBEI users the area's annotations name. Each application
+  (`rows`) has `decided_at`, the time of its decision as shown in the
+  Approvals tab, as an RFC 3339 instant: `{{datetime_zone decided_at}}` prints
+  it in the election event's time zone. An application awaiting a manual
+  verification has none. The CSV ends with a `decided_at` column, `-` for an
+  application not decided yet.
+- **EMS-OV Configuration Report:** `sections`, each with its `section` name
+  and its `count` of rows, in the order the rows list the sections.
 
 ### Repeatable Reports
 

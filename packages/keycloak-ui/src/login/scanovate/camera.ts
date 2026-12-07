@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {CaptureStage} from "./types"
+
 // Which camera Scanovate's document page opens.
 //
 // On a phone or tablet that page opens the rear camera and offers no other:
@@ -132,13 +134,40 @@ export function canChooseCamera(frameUrl: string, pageUrl: string): boolean {
 }
 
 /**
+ * Whether this page may touch the camera of the Scanovate page a step embeds:
+ * choose its side, mirror it, zoom it. Only the document scan's, and only on
+ * a page of this origin.
+ *
+ * Never the face check's. Liveness Plus runs injection attack detection
+ * (IAD), which checks that its frames come from the camera untouched: any
+ * change from outside, even a zoom asked of its open camera, can make it fail
+ * genuine voters (sequentech/meta#15653: an iPad's ultra wide front camera,
+ * zoomed 2x, failed IAD every time).
+ */
+export function touchesFrameCamera(
+    stage: CaptureStage,
+    frameUrl: string,
+    pageUrl: string
+): boolean {
+    return stage === CaptureStage.Document && canChooseCamera(frameUrl, pageUrl)
+}
+
+/**
+ * The size the document scan asks a front camera for, as a preference: the
+ * shape of Scanovate's 1280x720, so its guide is where it was, with more of
+ * the passport's detail. Tablets' fixed-focus front cameras gave too soft a
+ * passport at 1280x720 (sequentech/meta#15680).
+ */
+const FRONT_SIZE = {width: {ideal: 1920}, height: {ideal: 1080}}
+
+/**
  * What the embedded page asks the browser for, with the chosen camera.
  *
  * Only a request that names a side changes, and only for the front camera:
- * the side becomes the front, as a preference, and the one camera the page
- * picked (a rear one) is no longer required. The size asked for stays. The
- * page's earlier looks at each camera, which name a device and no side, pass
- * as they are.
+ * the side becomes the front, as a preference, the one camera the page
+ * picked (a rear one) is no longer required, and the size is 1920x1080 where
+ * the camera has it. The page's earlier looks at each camera, which name a
+ * device and no side, pass as they are.
  */
 export function withFacing(
     constraints: MediaStreamConstraints | undefined,
@@ -149,7 +178,7 @@ export function withFacing(
         return constraints
     }
     const {deviceId: _picked, ...asked} = video
-    return {...constraints, video: {...asked, facingMode: {ideal: "user"}}}
+    return {...constraints, video: {...asked, ...FRONT_SIZE, facingMode: {ideal: "user"}}}
 }
 
 /** The facing of a `facingMode` value; null for side cameras and anything else. */
@@ -209,11 +238,17 @@ export const NORMAL_FIELD_ZOOM = 2
 
 /**
  * The zoom that gives an open camera a normal field of view; null to leave
- * it as it is. Only a front camera the browser names an ultra wide one
- * (Safari: "Front Ultra Wide Camera"), and only where it can zoom.
+ * it as it is. Only a front camera, and only where it can zoom: for the
+ * document scan (`anyFront`) any such camera, as a passport held up to a
+ * tablet's front camera is small whatever the camera's name (Samsung's says
+ * "camera2 1, facing front"); otherwise only one the browser names an ultra
+ * wide one (Safari: "Front Ultra Wide Camera").
  */
-export function normalFieldZoom(track: TrackLike): number | null {
-    if (trackFacing(track) !== CameraFacing.Front || !/ultra[\s-]?wide/i.test(track.label)) {
+export function normalFieldZoom(track: TrackLike, anyFront = false): number | null {
+    if (
+        trackFacing(track) !== CameraFacing.Front ||
+        (!anyFront && !/ultra[\s-]?wide/i.test(track.label))
+    ) {
         return null
     }
     const range = (capabilitiesOf(track) as {zoom?: {min?: number; max?: number}}).zoom
@@ -229,29 +264,127 @@ export function normalFieldZoom(track: TrackLike): number | null {
  * and so is one the browser won't zoom.
  */
 export async function keepNormalField(
-    track: TrackLike & Partial<Pick<MediaStreamTrack, "applyConstraints" | "getConstraints">>
-): Promise<void> {
-    const zoom = normalFieldZoom(track)
-    if (zoom === null || track.applyConstraints === undefined) return
+    track: TrackLike & Partial<Pick<MediaStreamTrack, "applyConstraints" | "getConstraints">>,
+    anyFront = false
+): Promise<boolean> {
+    const zoom = normalFieldZoom(track, anyFront)
+    if (zoom === null || track.applyConstraints === undefined) return false
     try {
         const asked = track.getConstraints?.() ?? {}
         await track.applyConstraints({
             ...asked,
             advanced: [...(asked.advanced ?? []), {zoom} as MediaTrackConstraintSet],
         })
+        return true
     } catch {
         // The whole field, as before.
+        return false
+    }
+}
+
+/** The longest camera name sent to Keycloak; the server caps it again. */
+export const CAMERA_LABEL_MAX = 100
+
+/** The longest account of the camera's size, zoom and focus sent; the server caps it again. */
+export const CAMERA_DETAIL_MAX = 160
+
+/**
+ * Which camera the document scan opened, for Keycloak's log: the side, the
+ * browser's name for the camera (such as "Front Ultra Wide Camera"), whether
+ * it was zoomed to a normal field, and the size, zoom and focus it opened
+ * with and could have. Technical data, nothing of the voter.
+ */
+export type CameraUsed = {
+    facing: "front" | "back" | "unknown"
+    label: string
+    zoomed: boolean
+    detail: string
+}
+
+type Range = {min?: number; max?: number}
+
+function settingsOf(track: TrackLike): MediaTrackSettings {
+    try {
+        return track.getSettings?.() ?? {}
+    } catch {
+        return {}
+    }
+}
+
+const numberText = (value: unknown): string | null =>
+    typeof value === "number" && Number.isFinite(value)
+        ? String(Math.round(value * 100) / 100)
+        : null
+
+const rangeText = (value: unknown): string | null => {
+    const {min, max} = (value ?? {}) as Range
+    const low = numberText(min)
+    const high = numberText(max)
+    return low === null && high === null ? null : `${low ?? ""}-${high ?? ""}`
+}
+
+/**
+ * The size and zoom an open camera has, and the zoom and focus it could
+ * have, such as "1280x720 zoom=1 zooms=1-10 focus=continuous,manual
+ * focusDistance=0-1": what tells a fixed-focus or too wide camera apart.
+ */
+export function cameraDetail(track: TrackLike): string {
+    const settings = settingsOf(track) as MediaTrackSettings & {zoom?: number}
+    const capabilities = capabilitiesOf(track) as MediaTrackCapabilities & {
+        zoom?: Range
+        focusMode?: unknown
+        focusDistance?: Range
+    }
+    const width = numberText(settings.width)
+    const height = numberText(settings.height)
+    const focus = Array.isArray(capabilities.focusMode)
+        ? capabilities.focusMode.filter((mode) => typeof mode === "string").join(",")
+        : ""
+    const parts = [
+        width !== null || height !== null ? `${width ?? "?"}x${height ?? "?"}` : null,
+        numberText(settings.zoom) === null ? null : `zoom=${numberText(settings.zoom)}`,
+        rangeText(capabilities.zoom) === null ? null : `zooms=${rangeText(capabilities.zoom)}`,
+        focus === "" ? null : `focus=${focus}`,
+        rangeText(capabilities.focusDistance) === null
+            ? null
+            : `focusDistance=${rangeText(capabilities.focusDistance)}`,
+    ]
+    return parts
+        .filter((part) => part !== null)
+        .join(" ")
+        .replace(/[^\w .,=:-]/g, "?")
+        .slice(0, CAMERA_DETAIL_MAX)
+}
+
+/** What the log is told of an open camera. */
+export function cameraUsed(track: TrackLike, zoomed: boolean): CameraUsed {
+    const side = trackFacing(track)
+    return {
+        facing:
+            side === CameraFacing.Front ? "front" : side === CameraFacing.Rear ? "back" : "unknown",
+        label: (track.label ?? "").slice(0, CAMERA_LABEL_MAX),
+        zoomed,
+        detail: cameraDetail(track),
     }
 }
 
 const CHOICE = "__sequentDocumentCamera"
-type ChoosingDevices = MediaDevices & {[CHOICE]?: CameraFacing}
+const REPORT = "__sequentDocumentCameraReport"
+type ChoosingDevices = MediaDevices & {
+    [CHOICE]?: CameraFacing
+    [REPORT]?: (used: CameraUsed) => void
+}
 
 /**
  * Has the page in `target` open the chosen camera from now on. False when the
- * window is out of reach (another origin) or has no camera access.
+ * window is out of reach (another origin) or has no camera access. `report`
+ * hears which camera each opening got.
  */
-export function chooseCamera(target: Window | null | undefined, facing: CameraFacing): boolean {
+export function chooseCamera(
+    target: Window | null | undefined,
+    facing: CameraFacing,
+    report?: (used: CameraUsed) => void
+): boolean {
     let devices: ChoosingDevices | undefined
     try {
         devices = target?.navigator.mediaDevices
@@ -268,13 +401,22 @@ export function chooseCamera(target: Window | null | undefined, facing: CameraFa
             const choice = chosen[CHOICE] ?? CameraFacing.Rear
             const stream = await open(withFacing(constraints, choice))
             const track = stream.getVideoTracks()[0]
+            let zoomed = false
             if (choice === CameraFacing.Front && track !== undefined) {
-                await keepNormalField(track)
+                zoomed = await keepNormalField(track, true)
+            }
+            if (track !== undefined) {
+                try {
+                    chosen[REPORT]?.(cameraUsed(track, zoomed))
+                } catch {
+                    // The log is not worth the camera.
+                }
             }
             return stream
         }
     }
     devices[CHOICE] = facing
+    devices[REPORT] = report
     return true
 }
 
@@ -282,6 +424,47 @@ export function chooseCamera(target: Window | null | undefined, facing: CameraFa
 function shownTrack(video: HTMLVideoElement): MediaStreamTrack | undefined {
     const stream = video.srcObject as Partial<MediaStream> | null
     return typeof stream?.getVideoTracks === "function" ? stream.getVideoTracks()[0] : undefined
+}
+
+/** The camera a page shows, for Keycloak's log: its name, size and zoom. */
+export type CameraSeen = {label: string; detail: string}
+
+// How deep into the page's components the videos are looked for.
+const SHADOW_DEPTH = 4
+
+function videosIn(root: Document | ShadowRoot, depth = 0): HTMLVideoElement[] {
+    const videos = Array.from(root.querySelectorAll("video"))
+    if (depth >= SHADOW_DEPTH) return videos
+    for (const element of root.querySelectorAll("*")) {
+        if (element.shadowRoot !== null) videos.push(...videosIn(element.shadowRoot, depth + 1))
+    }
+    return videos
+}
+
+/**
+ * The camera the page in a frame shows, read as it is: nothing of it is
+ * asked for or changed. Null when no camera shows, or for a page of another
+ * origin.
+ */
+export function shownCamera(
+    frame: Pick<HTMLIFrameElement, "contentDocument"> | null | undefined
+): CameraSeen | null {
+    try {
+        const page = frame?.contentDocument
+        if (page === null || page === undefined) return null
+        for (const video of videosIn(page)) {
+            const track = shownTrack(video)
+            if (track !== undefined) {
+                return {
+                    label: (track.label ?? "").slice(0, CAMERA_LABEL_MAX),
+                    detail: cameraDetail(track),
+                }
+            }
+        }
+        return null
+    } catch {
+        return null
+    }
 }
 
 // The mirror is put on the box the video is in, and the box's other parts
@@ -294,13 +477,51 @@ const MIRROR_BOX = "data-sequent-mirror-box"
 const MIRROR_VIDEO = "data-sequent-mirror-video"
 const MIRROR_BACK = "data-sequent-mirror-back"
 const MIRROR_SELF = "data-sequent-mirrored"
+const UNMIRRORED = "data-sequent-unmirrored"
 const MIRROR_SHIFT = "--sequent-mirror-shift"
-const MIRROR_STYLE = "sequent-front-camera-mirror"
-const MIRROR_RULES = [
-    `[${MIRROR_BOX}] { scale: -1 1 !important; }`,
+
+// The document scan's camera fills the frame. Scanovate's page fits the
+// camera into its window whole, so a camera held upright (9:16) in a window
+// nearly as wide as it is high leaves wide bands at its sides. The box the
+// video is in is scaled up about the middle of the window until the camera
+// covers the window, and the frame the document goes in grows with it, as far
+// as that frame keeps clear of the page's title above and its tips below.
+// Only what is shown changes: the photo is taken from the camera as it
+// delivers.
+const FILL_BOX = "data-sequent-fill-box"
+const FILLED = "data-sequent-filled"
+const FILL_SCALE = "--sequent-fill-scale"
+const FILL_X = "--sequent-fill-x"
+const FILL_Y = "--sequent-fill-y"
+
+/**
+ * How far the frame the document goes in keeps from the top and the bottom of
+ * the window as the camera grows: clear of Scanovate's title, 60 px down on a
+ * phone or tablet, 25 px high and padded 10 px, and of its tips at the bottom.
+ */
+export const FILL_CLEAR_Y = 120
+/**
+ * How far it keeps from the sides of the window: on a phone held upright the
+ * frame is nearly as wide as the camera, and the camera covers the window's
+ * height only if the frame may come close to its sides.
+ */
+export const FILL_CLEAR_X = 4
+/** Less growth than this is not worth a change. */
+const FILL_LEAST = 1.001
+/** How far past each edge of the window the camera reaches, so that no hairline is left at it. */
+const FILL_BLEED = 1
+/** A part of the box this much of its size, a shade over the camera, grows with it whatever it reaches. */
+const FILL_SHADE = 0.95
+
+const CAMERA_STYLE = "sequent-camera-view"
+const CAMERA_RULES = [
+    `[${FILL_BOX}] { scale: var(${FILL_SCALE}, 1) !important; translate: var(${FILL_X}, 0px) var(${FILL_Y}, 0px) !important; }`,
+    `[${MIRROR_BOX}] { scale: calc(-1 * var(${FILL_SCALE}, 1)) var(${FILL_SCALE}, 1) !important; }`,
     `[${MIRROR_VIDEO}] { transform: none !important; translate: var(${MIRROR_SHIFT}, 0px) 0 !important; }`,
     `[${MIRROR_BACK}] { scale: -1 1 !important; translate: var(${MIRROR_SHIFT}, 0px) 0 !important; }`,
     `[${MIRROR_SELF}] { transform: scaleX(-1) !important; }`,
+    `[${UNMIRRORED}] { transform: none !important; }`,
+    `html[${FILLED}], html[${FILLED}] body { overflow: hidden !important; }`,
 ].join("\n")
 
 function mark(element: Element, name: string, on: boolean): void {
@@ -395,38 +616,27 @@ export function mirrorFrontCamera(target: Window | null | undefined): void {
             shiftBack(part, line, !video)
         }
     }
-    const any = boxes.size > 0 || shown.querySelector(`[${MIRROR_SELF}]`) !== null
-    if (!any || shown.getElementById(MIRROR_STYLE) !== null || shown.head === null) return
+    if (boxes.size > 0 || shown.querySelector(`[${MIRROR_SELF}]`) !== null) addCameraStyle(shown)
+}
+
+/** Gives the page the style of the mirror and of the fill, once. */
+function addCameraStyle(shown: Document): void {
+    if (shown.getElementById(CAMERA_STYLE) !== null || shown.head === null) return
     const style = shown.createElement("style")
-    style.id = MIRROR_STYLE
-    style.textContent = MIRROR_RULES
+    style.id = CAMERA_STYLE
+    style.textContent = CAMERA_RULES
     shown.head.append(style)
 }
 
-/** Every video in a document, the open insides of its elements included. */
-function allVideos(
-    root: Document | ShadowRoot,
-    found: HTMLVideoElement[] = []
-): HTMLVideoElement[] {
-    for (const element of root.querySelectorAll("*")) {
-        if (element.localName === "video") found.push(element as HTMLVideoElement)
-        if (element.shadowRoot !== null) allVideos(element.shadowRoot, found)
-    }
-    return found
-}
-
-// The cameras already asked for the zoom: each is asked once.
-const fieldKept = new WeakSet<MediaStreamTrack>()
-
 /**
- * Zooms an ultra wide front camera the page in `target` shows in to a normal
- * field, as the document scan does. For the face check, which opens the
- * front camera by itself and looks for changes to how it is opened: that is
- * left as it is, and its camera only gets the zoom any page may ask of a
- * camera it shows. A video the page keeps out of reach is left at the whole
- * field, as before.
+ * Shows a rear camera as it sees, over Scanovate's own laptop mirror
+ * (sequent_video.json desktop.mirror_view, chosen by user agent; Chrome on a
+ * large Android tablet asks for desktop sites). Only a camera that says it is
+ * a rear one is set straight; a webcam of no side keeps the page's mirror.
+ * Only what is shown changes. `transform: none` also drops the page's
+ * `rotate_view`, which stays 0 (step#4548).
  */
-export function keepFrameField(target: Window | null | undefined): void {
+export function unmirrorRearCamera(target: Window | null | undefined): void {
     let shown: Document | undefined
     try {
         shown = target?.document
@@ -434,14 +644,125 @@ export function keepFrameField(target: Window | null | undefined): void {
         return
     }
     if (shown === undefined) return
-    for (const video of allVideos(shown)) {
-        const track = shownTrack(video)
-        if (track === undefined || fieldKept.has(track) || normalFieldZoom(track) === null) {
+    let any = false
+    for (const video of shown.querySelectorAll("video")) {
+        const rear = trackFacing(shownTrack(video)) === CameraFacing.Rear
+        mark(video, UNMIRRORED, rear)
+        any = any || rear
+    }
+    if (any) addCameraStyle(shown)
+}
+
+/** A number the page's style holds for an element, set by this page; 0 if none. */
+function ownNumber(element: HTMLElement, name: string): number {
+    const value = Number.parseFloat(element.style.getPropertyValue(name))
+    return Number.isFinite(value) ? value : 0
+}
+
+function setOwn(element: HTMLElement, name: string, value: string): void {
+    if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value)
+}
+
+/**
+ * How much a part from `low` to `high`, about the middle of a window `size`
+ * long, can be scaled and keep `clear` of both ends.
+ */
+function room(size: number, low: number, high: number, clear: number): number {
+    const half = size / 2 - clear
+    return Math.min(low < 0 ? half / -low : Infinity, high > 0 ? half / high : Infinity)
+}
+
+/**
+ * Scales `box` so that the camera in it covers a window `width` by `height`,
+ * moved to its middle, as far as the frame the document goes in allows.
+ * False if the box is better left as the page laid it out.
+ *
+ * Measured as drawn, less what this page drew: what the page itself turns or
+ * moves is measured in place, and a page that moves the box again is
+ * followed on the next look.
+ */
+function fill(box: HTMLElement, width: number, height: number): boolean {
+    const filled = box.hasAttribute(FILL_BOX)
+    const scaled = (filled && ownNumber(box, FILL_SCALE)) || 1
+    const area = box.getBoundingClientRect()
+    const boxWidth = area.width / scaled
+    const boxHeight = area.height / scaled
+    if (!(boxWidth > 0 && boxHeight > 0 && width > 0 && height > 0)) return false
+    const middleX = area.left + area.width / 2
+    const middleY = area.top + area.height / 2
+    if (Math.max(width / boxWidth, height / boxHeight) < FILL_LEAST) return false
+    let scale = Math.max((width + 2 * FILL_BLEED) / boxWidth, (height + 2 * FILL_BLEED) / boxHeight)
+    for (const part of box.children) {
+        if (part.localName === "video" || part.localName === "canvas") continue
+        const shape = part.getBoundingClientRect()
+        if (shape.width === 0 || shape.height === 0) continue
+        if (shape.width >= area.width * FILL_SHADE && shape.height >= area.height * FILL_SHADE) {
             continue
         }
-        fieldKept.add(track)
-        void keepNormalField(track)
+        scale = Math.min(
+            scale,
+            room(
+                width,
+                (shape.left - middleX) / scaled,
+                (shape.right - middleX) / scaled,
+                FILL_CLEAR_X
+            ),
+            room(
+                height,
+                (shape.top - middleY) / scaled,
+                (shape.bottom - middleY) / scaled,
+                FILL_CLEAR_Y
+            )
+        )
     }
+    if (scale < FILL_LEAST) return false
+    const laidX = middleX - (filled ? ownNumber(box, FILL_X) : 0)
+    const laidY = middleY - (filled ? ownNumber(box, FILL_Y) : 0)
+    setOwn(box, FILL_SCALE, `${Math.round(scale * 10000) / 10000}`)
+    setOwn(box, FILL_X, `${Math.round((width / 2 - laidX) * 100) / 100}px`)
+    setOwn(box, FILL_Y, `${Math.round((height / 2 - laidY) * 100) / 100}px`)
+    mark(box, FILL_BOX, true)
+    return true
+}
+
+function unfill(box: Element): void {
+    box.removeAttribute(FILL_BOX)
+    if (!laidOut(box)) return
+    for (const name of [FILL_SCALE, FILL_X, FILL_Y]) box.style.removeProperty(name)
+}
+
+/**
+ * Fills the window of the page in `target` with the camera it shows (see
+ * above), and puts back a box that no longer shows one.
+ */
+export function fillFrame(target: Window | null | undefined): void {
+    let shown: Document | undefined
+    try {
+        shown = target?.document
+    } catch {
+        return
+    }
+    const root = shown?.documentElement
+    if (shown === undefined || root === undefined || root === null) return
+    const filled = new Set<Element>()
+    for (const video of shown.querySelectorAll("video")) {
+        const box = video.parentElement
+        if (
+            box === null ||
+            box === shown.body ||
+            box === root ||
+            !laidOut(box) ||
+            shownTrack(video) === undefined
+        ) {
+            continue
+        }
+        if (fill(box, root.clientWidth, root.clientHeight)) filled.add(box)
+    }
+    for (const box of shown.querySelectorAll(`[${FILL_BOX}]`)) {
+        if (!filled.has(box)) unfill(box)
+    }
+    mark(root, FILLED, filled.size > 0)
+    if (filled.size > 0) addCameraStyle(shown)
 }
 
 /** Calls back again and again; returns how to stop. */
@@ -453,7 +774,8 @@ const everyFrame: Repeat = (callback) => {
 }
 
 /**
- * Keeps the chosen camera in whatever document the frame shows.
+ * Keeps the chosen camera, mirrored if it is the front one and filling the
+ * frame, in whatever document the frame shows.
  *
  * A frame gets a new window with each page it loads, and the page opens its
  * camera some time after it starts (it first reaches its service and shows
@@ -465,31 +787,31 @@ const everyFrame: Repeat = (callback) => {
 export function watchFrame(
     frame: Pick<HTMLIFrameElement, "contentWindow">,
     facing: CameraFacing,
-    repeat: Repeat = everyFrame
+    repeat: Repeat = everyFrame,
+    report?: (used: CameraUsed) => void
 ): () => void {
     const apply = () => {
-        chooseCamera(frame.contentWindow, facing)
+        chooseCamera(frame.contentWindow, facing, report)
         mirrorFrontCamera(frame.contentWindow)
+        fillFrame(frame.contentWindow)
     }
     apply()
     return repeat(apply)
 }
 
-const everyTenth: Repeat = (callback) => {
-    const timer = window.setInterval(callback, 100)
-    return () => window.clearInterval(timer)
-}
-
 /**
- * Keeps an ultra wide front camera at a normal field in whatever document
- * the frame shows; the page opens its camera when it is ready, so the frame
- * is looked at again and again. Returns how to stop.
+ * Keeps a rear camera unmirrored and filling the frame in whatever document
+ * the frame shows; its camera access is left as the page has it. Returns how
+ * to stop.
  */
-export function watchFrameField(
+export function watchRearCamera(
     frame: Pick<HTMLIFrameElement, "contentWindow">,
-    repeat: Repeat = everyTenth
+    repeat: Repeat = everyFrame
 ): () => void {
-    const apply = () => keepFrameField(frame.contentWindow)
+    const apply = () => {
+        unmirrorRearCamera(frame.contentWindow)
+        fillFrame(frame.contentWindow)
+    }
     apply()
     return repeat(apply)
 }

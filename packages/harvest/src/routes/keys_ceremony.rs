@@ -31,7 +31,8 @@ use uuid::Uuid;
 use windmill::postgres;
 use windmill::postgres::election::get_elections;
 use windmill::services::ceremonies::keys_ceremony::{
-    self, validate_permission_labels, CustodyRequestDownloadUnavailable,
+    self, may_create_all_elections_ceremony, validate_permission_labels,
+    CustodyRequestDownloadUnavailable,
 };
 use windmill::services::database::get_hasura_pool;
 use windmill::services::signing::custody_proofs::{
@@ -470,6 +471,8 @@ pub struct CreateKeysCeremonyInput {
 pub enum CreateKeysError {
     #[strum(serialize = "permission-labels")]
     PermissionLabels,
+    #[strum(serialize = "all-elections-permission-labels")]
+    AllElectionsWithPermissionLabels,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -495,6 +498,20 @@ pub async fn create_keys_ceremony(
     let tenant_id = claims.hasura_claims.tenant_id.clone();
     let user_id = claims.hasura_claims.user_id.clone();
     let user_permission_labels = claims.hasura_claims.permission_labels.clone();
+
+    // Users restricted by permission labels must choose one election: a
+    // ceremony for all the elections is reserved to unrestricted admins.
+    if input.election_id.is_none()
+        && !may_create_all_elections_ceremony(user_permission_labels.as_deref())
+    {
+        error!("A user with permission labels can't create an all-elections keys ceremony");
+        return Ok(Json(CreateKeysCeremonyOutput {
+            keys_ceremony_id: "".to_string(),
+            error_message: Some(
+                CreateKeysError::AllElectionsWithPermissionLabels.to_string(),
+            ),
+        }));
+    }
 
     let username = claims.preferred_username.clone().unwrap_or("-".to_string());
 

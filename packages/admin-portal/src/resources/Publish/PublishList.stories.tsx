@@ -252,7 +252,7 @@ export const WithoutRowActions: Story = {
 
 export const GenerateTheFirstPublication: Story = {
     args: {publications: false},
-    parameters: {expectedFailure: null},
+    parameters: {expectedFailure: null, widgets: ["EmptyWithStatus"]},
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
         await expect(await canvas.findByText("No Publication Yet.")).toBeVisible()

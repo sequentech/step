@@ -156,6 +156,11 @@ export const TallyCeremony: React.FC = () => {
     const authContext = useContext(AuthContext)
     const isTrustee = authContext.isAuthorized(true, tenantId, IPermissions.TRUSTEE_CEREMONY)
     const canReadResults = authContext.isAuthorized(true, tenantId, IPermissions.TALLY_RESULTS_READ)
+    // meta#15629: deployments that do not grant the results-website keys
+    // (OVCS) should not see the "Publish to results website" section at all.
+    const canSeeResultsWebsitePublication =
+        authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_RESULTS_READ) ||
+        authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_RESULTS_WRITE)
     const [selectedElections, setSelectedElections] = useState<string[] | undefined>(undefined)
     const [selectedTrustees, setSelectedTrustees] = useState<boolean>(false)
     const [keysCeremonyId, setKeysCeremonyId] = useState<string | undefined>(undefined)
@@ -1208,6 +1213,7 @@ export const TallyCeremony: React.FC = () => {
                                                 itemName={electionEventName}
                                                 tenantId={tenantId}
                                                 resultsEventId={resultsEventId}
+                                                allPostsTallyType={tally.tally_type}
                                             />
                                         ) : null}
                                     </TallyStyles.StyledSpacing>
@@ -1246,35 +1252,39 @@ export const TallyCeremony: React.FC = () => {
                                 </Accordion>
                             ) : null}
 
-                            <Accordion sx={{width: "100%"}}>
-                                <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-                                    <WizardStyles.AccordionTitle>
-                                        {t("tally.resultsPublication.sectionTitle")}
-                                    </WizardStyles.AccordionTitle>
-                                </AccordionSummary>
-                                <WizardStyles.AccordionDetails>
-                                    {tenantId && record?.id ? (
-                                        <ResultsWebsitePublication
-                                            tenantId={tenantId}
-                                            electionEventId={record.id}
-                                            tallySession={tally}
-                                            tallySessionExecution={tallySessionExecutions?.[0]}
-                                            resultsEventId={resultsEventId}
-                                            contests={contests ?? []}
-                                            elections={elections ?? []}
-                                            resultsWebsitePolicy={
-                                                parseResultsWebsitePolicy(
-                                                    record.presentation?.results_website
-                                                ) ?? null
-                                            }
-                                        />
-                                    ) : (
-                                        <Alert severity="info">
-                                            {t("tally.resultsPublication.loadingElectionContext")}
-                                        </Alert>
-                                    )}
-                                </WizardStyles.AccordionDetails>
-                            </Accordion>
+                            {canSeeResultsWebsitePublication ? (
+                                <Accordion sx={{width: "100%"}}>
+                                    <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                                        <WizardStyles.AccordionTitle>
+                                            {t("tally.resultsPublication.sectionTitle")}
+                                        </WizardStyles.AccordionTitle>
+                                    </AccordionSummary>
+                                    <WizardStyles.AccordionDetails>
+                                        {tenantId && record?.id ? (
+                                            <ResultsWebsitePublication
+                                                tenantId={tenantId}
+                                                electionEventId={record.id}
+                                                tallySession={tally}
+                                                tallySessionExecution={tallySessionExecutions?.[0]}
+                                                resultsEventId={resultsEventId}
+                                                contests={contests ?? []}
+                                                elections={elections ?? []}
+                                                resultsWebsitePolicy={
+                                                    parseResultsWebsitePolicy(
+                                                        record.presentation?.results_website
+                                                    ) ?? null
+                                                }
+                                            />
+                                        ) : (
+                                            <Alert severity="info">
+                                                {t(
+                                                    "tally.resultsPublication.loadingElectionContext"
+                                                )}
+                                            </Alert>
+                                        )}
+                                    </WizardStyles.AccordionDetails>
+                                </Accordion>
+                            ) : null}
 
                             {tally?.election_event_id && contests && (
                                 <TallyResolutionPanel

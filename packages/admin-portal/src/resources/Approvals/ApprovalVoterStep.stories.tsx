@@ -16,8 +16,8 @@ import {ApprovalsScreen, setUpApprovals} from "./__stories__/ApprovalsScreenFixt
 interface Scenario {
     /** The registry voters on offer: those named Example, or nobody. */
     found: "voters" | "nobody"
-    /** The enrollment's identity document prints first and middle name together. */
-    jointNames: boolean
+    /** Alice enrolled with a driver's license that gives her middle name. */
+    withMiddleName: boolean
     chosen: string | null
     search: string
     loading: boolean
@@ -28,12 +28,12 @@ interface Scenario {
 }
 
 const FIELDS = ["firstName", "lastName", "dateOfBirth", "embassy"]
-const JOINT_FIELDS = ["firstName", "middleName", ...FIELDS.slice(1)]
+const WITH_MIDDLE_NAME = ["firstName", "middleName", ...FIELDS.slice(1)]
 
 /** Alice's enrollment compared with the registry voters whose last name is hers. */
-const candidatesOf = ({found, jointNames}: Pick<Scenario, "found" | "jointNames">) => {
+const candidatesOf = ({found, withMiddleName}: Pick<Scenario, "found" | "withMiddleName">) => {
     const alice = applicationRecord()
-    const application = jointNames
+    const application = withMiddleName
         ? {
               ...alice,
               applicant_data: {
@@ -46,7 +46,7 @@ const candidatesOf = ({found, jointNames}: Pick<Scenario, "found" | "jointNames"
     return rankCandidates(
         application,
         found === "voters" ? REGISTRY_VOTERS.filter((voter) => voter.last_name === "Example") : [],
-        jointNames ? JOINT_FIELDS : FIELDS,
+        withMiddleName ? WITH_MIDDLE_NAME : FIELDS,
         ["email"]
     )
 }
@@ -56,7 +56,7 @@ const meta = {
     component: ApprovalVoterStep,
     args: {
         found: "voters",
-        jointNames: false,
+        withMiddleName: false,
         chosen: null,
         search: "",
         loading: false,
@@ -67,13 +67,12 @@ const meta = {
     },
     argTypes: {found: {control: "inline-radio", options: ["voters", "nobody"]}},
     beforeEach: () => setUpApprovals({reads: "records", empty: false}),
-    render: ({found, jointNames, ...props}) => (
+    render: ({found, withMiddleName, ...props}) => (
         <ApprovalsScreen>
             <ApprovalVoterStep
-                candidates={candidatesOf({found, jointNames})}
-                comparedFields={jointNames ? JOINT_FIELDS : FIELDS}
+                candidates={candidatesOf({found, withMiddleName})}
+                comparedFields={withMiddleName ? WITH_MIDDLE_NAME : FIELDS}
                 fieldLabel={humanizeField}
-                jointNames={jointNames}
                 {...props}
             />
         </ApprovalsScreen>
@@ -192,25 +191,18 @@ export const SearchResults: Story = {
     },
 }
 
-export const NamesComparedTogether: Story = {
-    args: {jointNames: true},
+export const MiddleNameOnItsOwnRow: Story = {
+    args: {withMiddleName: true},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
+        // The first and the middle name are compared each on its own, whatever the ID.
+        await expect(canvas.getByRole("row", {name: "First Name Alice Alice Same"})).toBeVisible()
+        await expect(canvas.getByRole("row", {name: "Middle Name Marie — Different"})).toBeVisible()
         await expect(
-            canvas.getByRole("row", {
-                name: "First Name and Middle Name Alice Marie Alice Different",
-            })
+            canvas.getByText("Names ignore capital letters, accents and hyphens.")
         ).toBeVisible()
-        expect(canvas.queryByRole("row", {name: /^Middle Name/})).toBeNull()
-        await expect(
-            canvas.getByText(
-                "Names ignore capital letters, accents and hyphens. For driver's licenses, " +
-                    "seafarer's books and passports read by the scanner, first and middle name " +
-                    "are compared together. A passport that doesn't give the middle name is " +
-                    "matched by the first name alone."
-            )
-        ).toBeVisible()
-        expect(choices(canvasElement)[0]).toMatch(/Best match · 2 of 4 details match$/)
+        expect(canvas.queryByText(/compared together|first name alone/)).toBeNull()
+        expect(choices(canvasElement)[0]).toMatch(/Best match · 3 of 5 details match$/)
     },
 }
 

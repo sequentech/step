@@ -33,12 +33,26 @@ window.kcContext.messagingFormData = {
 </#list>
 };
 </#if>
+<#-- The approved opt-in to show Email's consent before the submit button. deferred-registration-
+     user-creation sends it only when every server-side condition holds; anything unreadable leaves
+     it out, so the consent stays with the channel choice. -->
+<#if messagingConsentPlacementJson?? && messagingConsentPlacementJson?is_string>
+try {
+    window.kcContext.messagingConsentPlacement = JSON.parse(decodeHtmlEntities("${messagingConsentPlacementJson?js_string}"));
+} catch (error) {
+    delete window.kcContext.messagingConsentPlacement;
+}
+</#if>
 <#-- Fields without a value are listed too. -->
 <#if (rejectReason?? && rejectReason?is_string) || mismatchedFields??>
 window.kcContext.enrollmentOutcome = {
     <#if rejectReason?? && rejectReason?is_string>reason: decodeHtmlEntities("${rejectReason?js_string}"),</#if>
     mismatchedFields: [<#if mismatchedFields??><#list mismatchedFields?keys as name>{name: decodeHtmlEntities("${name?js_string}"), value: <#if mismatchedFields[name]??>decodeHtmlEntities("${mismatchedFields[name]?js_string}")<#else>null</#if>}<#sep>, </#list></#if>]
 };
+</#if>
+<#-- Where the client starts, for the public enrollment link of the iPad notice. -->
+<#if (scanovate?? || code_id??) && client?? && client.baseUrl?? && client.baseUrl?is_string>
+window.kcContext.clientBaseUrl = decodeHtmlEntities("${client.baseUrl?js_string}");
 </#if>
 <#-- Keys only known at run time: the voter's document type and the attributes read from it. -->
 <#assign scanovateKeys = []>
@@ -148,6 +162,13 @@ window.kcContext.enrollmentOutcome = {
     "scanovateDocumentStepTitle", "scanovateDocumentStepLead", "scanovateDocumentFrameTitle",
     "scanovateUseFrontCamera", "scanovateUseRearCamera",
     "scanovateFaceStepTitle", "scanovateFaceStepLead", "scanovateFaceFrameTitle",
+    "scanovateIPadTip", "scanovateIPadTipClose", "scanovateIPadOtherDevice", "scanovateIPadLead", "scanovateIPadQrLabel",
+    "scanovateDesktopSiteTitle", "scanovateDesktopSiteText", "scanovateDesktopSiteMenu",
+    "scanovateDesktopSiteSettings", "scanovateDesktopSitePortrait", "scanovateDesktopSiteCheck",
+    "scanovateDesktopSiteContinue", "scanovateIPadChromeTitle", "scanovateIPadChromeText",
+    "scanovateIPadChromeOpen", "scanovateIPadChromeMenu", "scanovateIPadChromeTip",
+    "scanovateFaceRetryTitle", "scanovateFaceRetryText",
+    "scanovateCameraDismissedTitle", "scanovateCameraDismissedText",
     "scanovateHoldingStepTitle", "scanovateHoldingStepLead", "scanovateHoldingCameraLabel",
     "scanovateHoldingPhotoLabel", "scanovateHoldingKeepStill", "scanovateHoldingCountdown",
     "scanovateHoldingProgress", "scanovateHoldingRetake", "scanovateHoldingUse",
@@ -177,7 +198,8 @@ window.kcContext.enrollmentOutcome = {
     "scanovateCheckingReceivedLiveness", "scanovateLivenessChecking",
     "scanovateFaceMismatchError", "scanovateFaceNotFoundError",
     "scanovateConfirmTitle", "scanovateConfirmLead", "scanovateConfirmDocument",
-    "scanovateConfirmSubmit", "scanovateConfirmRetry", "dateOfBirth",
+    "scanovateConfirmSubmit", "scanovateConfirmRetry", "scanovateConfirmNone",
+    "scanovateConfirmReviewHint", "scanovateConfirmReviewed", "dateOfBirth",
     "sequent.read-only.id-card-number",
     "registerTitle", "backToLogin", "passwordConfirm", "showPassword", "hidePassword",
     "requiredFields", "enrollmentStepDetails", "enrollmentPasswordStrength",

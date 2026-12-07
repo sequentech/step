@@ -749,10 +749,10 @@ How it is done, and its limits:
   opens the camera (`keycloak-ui`, `login/scanovate/camera.ts`): a request
   that names a side gets the front one, as a preference, and no longer
   requires the rear camera the page picked. For the front camera it also
-  shows that camera as a mirror, and zooms an ultra wide one in (see below).
-  Nothing else of Scanovate's page is copied or changed. **With Scanovate's
-  pages on another origin the browser allows none of it, and the choice isn't
-  offered.**
+  shows that camera as a mirror, and zooms an ultra wide one in (see below),
+  and it shows either camera filling the window (see below). Nothing else of
+  Scanovate's page is copied or changed. **With Scanovate's pages on another
+  origin the browser allows none of it, and the choice isn't offered.**
 - It follows what `version_3.9.0_bec7df8_295` asks the browser for, and how
   it shows the camera: the video in a box of its own (`div.video-container`,
   which has no transform), with the canvas of the photo and the frame of the
@@ -772,6 +772,16 @@ How it is done, and its limits:
   they were. Scanovate's page only gets attributes and a style of the login
   page's: nothing is added to it or moved in it. A video with no box of its
   own is mirrored itself.
+- Scanovate's page fits its camera into its window whole, so a camera held
+  upright, as on a tablet in portrait, leaves wide bands at its sides. The
+  login page scales the box the video is in up, about the middle of the
+  window, until the camera covers the window, and the frame the document goes
+  in grows with it, as far as that frame stays 120 px clear of the top and
+  bottom of the window, where Scanovate draws its title and its tips
+  (`fillFrame` in `login/scanovate/camera.ts`). In landscape that frame
+  usually stops the growth early. Only what is shown changes: the frames sent
+  to the service stay as the camera gives them. The face check is left as
+  Scanovate draws it.
 - A front camera usually has a lower resolution and a fixed focus. Scanovate
   advises a rear camera for documents: expect more failed scans, and don't
   relax the document checks to make up for it.
@@ -849,10 +859,12 @@ Each step's camera is opened by whichever page owns the step:
 | Check your face | Liveness Plus's own page (in the iframe) | Scanovate's choice | None: see below |
 | Photo holding the ID | Our capture page (`scanovate/HoldingCamera.tsx`) | The front camera first (`HOLDING_CAMERA` in `scanovate/cameraSession.ts`) | Yes, whenever the browser gives more than one camera |
 
-The document scan and the holding photo show the same switch button, in the
-same place: top left, across from the close button, and under the Sequent mark
-where that corner shows it (windows wider than 720 px). It is placed in the
-window, over the camera, and keeps its place when the device is turned.
+The document scan and the holding photo show the same switch button, at the
+top left, across from the close button. On the document scan it sits beside
+the Sequent mark, in a slim bar across the top of the window, above
+Scanovate's page and its camera; on the holding photo it sits under the mark,
+over the camera. It is placed in the window and keeps its place when the
+device is turned.
 
 On the holding photo, the switch appears only when the browser lists more than one camera the page can
 open, whatever the device or browser, without looking at the user agent: a
@@ -889,12 +901,12 @@ is zoomed in to 2× (`NORMAL_FIELD_ZOOM`), about the field of a phone's front
 camera, for the photo holding the document and for the document scan alike:
 the preview and the photo show the same. Any other camera keeps its field.
 
-The face check's camera is zoomed in the same way. Liveness Plus opens it by
-itself, and how it does is left as it is (see below): the login page finds
-the camera in the video the page shows, inside the page's own elements too
-where they are open (open shadow roots), and asks it for the zoom once
-(`keepFrameField`). Where it can't find the video, the face check keeps the
-whole field, as before.
+The face check's camera is not zoomed, nor touched in any other way: the
+login page leaves the camera Liveness Plus opens exactly as it opens it. Even
+a zoom asked of that open camera from outside makes injection attack detection
+fail genuine voters: on an iPad mini's ultra wide front camera, zoomed 2×,
+IAD scored 0.0 in every session (sequentech/meta#15653). On such a tablet the
+voter looks smaller in the face check than in the document scan.
 
 The OCR and Liveness Plus pages are Scanovate's, served from their images, and
 open the camera themselves inside the iframe. Their configuration
@@ -912,8 +924,8 @@ genuine voters fail or weaken the check. A camera choice for the face check
 has to come from Scanovate, as a supported setting (a `video_config` key or a
 page URL parameter for the side or the device) or a switch in their page,
 that keeps IAD's checks as they are. Until then, a tablet that opens its rear
-camera for the face check can't be corrected from our page. Only the zoom of
-the camera it opened is set, as any page may set it for a camera it shows.
+camera for the face check can't be corrected from our page, and neither can
+the field of an ultra wide front camera.
 
 #### The document page after the device is turned
 
@@ -1021,14 +1033,57 @@ the given names (`JUAN<CARLOS` gives `JUAN CARLOS`). There is no middle name
 field, and the service can't extract one: a Philippine passport prints the
 middle name (the mother's maiden surname) only in the visual zone, while other
 issuers write every given name in the MRZ (`JUAN<CARLOS<SANTOS`). Store
-`first_name_english` in `firstName` and no `middleName`: the registry lookup
-then compares the passport's given names with the voter's first name, alone or
-joined with the middle name (see
-[Approvals](../02-election_managers/02-reference/02-election-event/14-election_management_election-event_approvals.md#what-we-compare)).
-A voter with a middle name in the registry is matched by either form, and given
-names with another middle name aren't. The middle name itself isn't checked
-when the passport leaves it out: registry voters who differ only in it both
-match, and the enrollment goes to manual review.
+`first_name_english` in `firstName` and no `middleName`. Approvals compare the
+middle name on its own for every ID (see
+[Approvals](../02-election_managers/02-reference/02-election-event/14-election_management_election-event_approvals.md#what-we-compare)):
+without a viz-ocr reading it is the one the voter typed, and a registry middle
+name the enrollment lacks or spells another way is one difference, which goes
+to manual review. Given names that carry the middle name, as other issuers'
+MRZ does, differ from the registry's first name the same way. Approving the enrollment,
+automatically or by hand, never writes a passport's given names over the
+voter's first and middle names, nor a blank name over the registry's: the voter
+keeps the registry's middle name.
+
+The `passport` type returns only these MRZ fields: `document_type`,
+`document_number`, `issuing_country_code`, `nationality_code`,
+`last_name_english`, `first_name_english`, `date_of_birth`, `date_of_expiry`,
+`gender`, `personal_number`, `mrz_type` and `mrz_text`, the field names of its
+`passport` type in OCR's `locales` file. None of them is read from the visual
+zone. To check what a given passport returns without showing anyone's data,
+compare the field names, not the values, of a result: see
+[Checking a passport's fields](#checking-a-passports-fields).
+
+#### Checking a passport's fields
+
+Keycloak logs what each reading holds without any value: the sorted names of
+the fields and the number of words of each name, e.g. `capture: ocr fields of
+<case id>: [date_of_birth, ..., first_name_english=2w, last_name_english=2w,
+...]`. To check a passport, such as whether a Philippine passport gives a
+middle name:
+
+1. Enroll with it in the voting portal, choosing the passport as the document,
+   up to Keycloak's **Confirm your details** page (`scanovate-confirmation`)
+   after the capture. That page shows the first name Keycloak stored: the
+   given names of the MRZ.
+2. On the server, print only the summary lines of the last 30 minutes. They
+   hold no name, number or date:
+
+   ```bash
+   k3s kubectl -n step-infra logs -l app=keycloak --since=30m --tail=-1 \
+     | grep -oE 'capture: ocr fields of [^ ]+: \[[^]]*\]'
+   ```
+
+   In the dev container: `docker compose logs keycloak | grep -oE 'capture:
+   ocr fields of [^ ]+: \[[^]]*\]'`.
+3. A middle name field, or a visual zone field, would appear as a name
+   besides the twelve above. If `first_name_english` has more words than the
+   holder's given names on the passport's photo page, the MRZ also carries the
+   middle name.
+4. Finish or abandon the enrollment, then check in the admin portal, in the
+   election event's **Voters**, that the voter still has the registry's
+   middle name, and in **Approvals**, that the enrollment was approved or sent
+   to review as [Approvals](../02-election_managers/02-reference/02-election-event/14-election_management_election-event_approvals.md#what-we-compare)
+   says.
 
 The service reads the MRZ in the OCR-B typeface. With the `passport` type,
 `template_matching_valid` and `document_in_frame_valid` are always `true`: they
@@ -1081,7 +1136,15 @@ Keycloak accepts the liveness check only if the result is `completed` and
 `liveness_check_passed`, `presentation_attack_check_passed` and
 `injection_attack_check_passed` are all `true`, with the frame (or, without
 it, the cropped face), which is what Face Match compares. Otherwise the attempt
-fails with `scanovateLivenessError`.
+fails with `scanovateLivenessError`. An election event can make the injection
+attack check advisory instead (see [Injection attacks](#injection-attacks)).
+
+Keycloak logs each result with its verdict, the injection check's verdict
+(`true`, `false`, `missing` when it didn't run, or `invalid`), the numbers
+under the result's injection fields, and the injection check policy, e.g.
+`record: liveness session of case ... ended with completed, passed=true,
+injection=false, injection scores=[injection_attack_probability=0.0000],
+injection policy=ADVISORY`.
 
 If either result doesn't arrive within `liveness-result-wait-seconds` (15) of
 the capture, the voter gets a retryable `scanovateInternalError`.
@@ -1130,7 +1193,27 @@ real camera, and not from a virtual camera, an emulator or a tampered browser.
 It needs the frames encrypted by Scanovate's own capture client, which is part
 of its Liveness Plus page: that is why we embed the page instead of sending
 frames from ours. Liveness Plus runs in `full` mode, with the IAD server, and
-Keycloak requires `injection_attack_check_passed` to be `true`.
+by default Keycloak requires `injection_attack_check_passed` to be `true`.
+
+Each election event chooses how the injection check counts with the realm
+attribute `scanovate-injection-check-policy`, set in the election Excel with a
+row of the Parameters sheet:
+
+| type | key | value |
+| --- | --- | --- |
+| `event` | `keycloak_event_realm.attributes.scanovate-injection-check-policy` | `ADVISORY` |
+
+| Value | Effect |
+| --- | --- |
+| `REQUIRED` (default) | The injection check must pass, as described above. |
+| `ADVISORY` | An injection check that failed or didn't run doesn't fail the attempt on its own. The session must still be `completed`, pass the presentation attack check (PAD and the deepfake pipeline) and have the frame, and the face must still match the document and the holding photo. When the injection check did pass, `liveness_check_passed` must be `true` too. |
+
+The value is read in any case. A missing or empty value is `REQUIRED`, and so
+is an unknown one, with a warning in Keycloak's log. Keycloak reads the policy
+when it opens the voter's Liveness Plus page, so a change applies to the
+captures started after it. An attempt whose injection check didn't pass
+records the check's verdict, score and policy in its event (see
+[Scanovate diagnostics](../07-developers/06-keycloak/scanovate_diagnostics.md)).
 
 On top of IAD:
 

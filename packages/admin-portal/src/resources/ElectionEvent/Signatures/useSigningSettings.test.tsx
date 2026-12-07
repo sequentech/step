@@ -115,8 +115,25 @@ describe.each(USERS)("the Signatures tab's role for %s", (_label, isAdminUser) =
     })
 })
 
-/** A client answering each role's rows, as Hasura filters them by action for `sign-<action>`. */
-const roleClient = (rowsByRole: Record<string, Array<{id: string; created_at: string}>>) => {
+type WaitingRow = {id: string; created_at: string}
+
+const waitingRow = (row: WaitingRow) => ({
+    action: "generate-reports",
+    election_id: "canberra",
+    area_id: null,
+    code: "7F3A-91C2",
+    required: 2,
+    expires_at: null,
+    approvals: [],
+    ...row,
+})
+
+/**
+ * A client answering the server's waiting list, and Hasura's rows by role as
+ * well: those hold every request of the signer's actions and Posts, including
+ * one the signer may not sign.
+ */
+const waitingClient = (server: {rows: WaitingRow[]}, hasuraRows: WaitingRow[] = []) => {
     const sent: Array<{operation: string; role: string | undefined}> = []
     const client = new ApolloClient({
         cache: new InMemoryCache({addTypename: false}),
@@ -125,18 +142,10 @@ const roleClient = (rowsByRole: Record<string, Array<{id: string; created_at: st
             sent.push({operation: operation.operationName, role})
             return new Observable((observer) => {
                 observer.next({
-                    data: {
-                        sequent_backend_signing_request: (rowsByRole[role] ?? []).map((row) => ({
-                            action: "close-voting",
-                            election_id: null,
-                            area_id: null,
-                            code: "7F3A-91C2",
-                            required: 2,
-                            expires_at: null,
-                            approvals: [],
-                            ...row,
-                        })),
-                    },
+                    data:
+                        operation.operationName === "SigningWaitingRequests"
+                            ? {signingWaitingRequests: {requests: server.rows.map(waitingRow)}}
+                            : {sequent_backend_signing_request: hasuraRows.map(waitingRow)},
                 })
                 observer.complete()
             })
@@ -157,12 +166,33 @@ const holding = (client: ApolloClient<unknown>, held: IPermissions[]) => {
 }
 
 describe("the requests waiting for a signer", () => {
-    it("are read once per sign permission held, each as its own Hasura role", async () => {
-        const {client, sent} = roleClient({})
+    it("are the server's, which leaves out a request the signer may not sign", async () => {
+        // The demo admin carries CANBERRA's label but no trustee: Hasura's rows
+        // hold CANBERRA's report, which the server doesn't list for them.
+        const {client, sent} = waitingClient(
+            {rows: [{id: "open-voting", created_at: "2028-05-08T10:00:00Z"}]},
+            [
+                {id: "open-voting", created_at: "2028-05-08T10:00:00Z"},
+                {id: "canberra-report", created_at: "2028-05-08T11:00:00Z"},
+            ]
+        )
+        const wrapper = holding(client, [
+            IPermissions.SIGN_OPEN_VOTING,
+            IPermissions.SIGN_GENERATE_REPORTS,
+        ])
+        const {result} = renderHook(() => useWaitingSigningRequests("event"), {wrapper})
+        await waitFor(() =>
+            expect(result.current.requests?.map(({id}) => id)).toEqual(["open-voting"])
+        )
+        expect(sent.map(({operation}) => operation)).toEqual(["SigningWaitingRequests"])
+    })
+
+    it("are read once, as one of the signer's sign roles", async () => {
+        const {client, sent} = waitingClient({rows: []})
         const wrapper = holding(client, [
             IPermissions.SIGN_CLOSE_VOTING,
             IPermissions.SIGN_APPROVE_VOTER,
-            // A trustee's requests aren't in Hasura; reading and admin roles don't sign.
+            // A trustee's requests are on their ceremony's page; reading and admin roles don't sign.
             IPermissions.SIGN_KEY_CEREMONY,
             IPermissions.SIGN_TALLY_KEY,
             IPermissions.SIGNING_REQUESTS_READ,
@@ -170,21 +200,19 @@ describe("the requests waiting for a signer", () => {
         ])
         const {result} = renderHook(() => useWaitingSigningRequests("event"), {wrapper})
         await waitFor(() => expect(result.current.requests).toEqual([]))
-        expect(sent.map(({role}) => role).sort()).toEqual(
-            [IPermissions.SIGN_APPROVE_VOTER, IPermissions.SIGN_CLOSE_VOTING].sort()
-        )
-        expect(new Set(sent.map(({operation}) => operation))).toEqual(
-            new Set(["GetWaitingSigningRequests"])
+        expect(sent).toHaveLength(1)
+        expect([IPermissions.SIGN_APPROVE_VOTER, IPermissions.SIGN_CLOSE_VOTING]).toContain(
+            sent[0].role
         )
     })
 
-    it("lists each role's requests once, oldest first", async () => {
-        const {client} = roleClient({
-            [IPermissions.SIGN_CLOSE_VOTING]: [
+    it("lists them oldest first", async () => {
+        const {client} = waitingClient({
+            rows: [
                 {id: "b", created_at: "2028-05-08T11:00:00Z"},
                 {id: "a", created_at: "2028-05-08T10:00:00Z"},
+                {id: "c", created_at: "2028-05-08T10:30:00Z"},
             ],
-            [IPermissions.SIGN_OPEN_VOTING]: [{id: "c", created_at: "2028-05-08T10:30:00Z"}],
         })
         const wrapper = holding(client, [
             IPermissions.SIGN_CLOSE_VOTING,
@@ -199,8 +227,8 @@ describe("the requests waiting for a signer", () => {
     it("reads again while the page is open, so a request started later shows up", async () => {
         jest.useFakeTimers()
         try {
-            const rows: Record<string, Array<{id: string; created_at: string}>> = {}
-            const {client, sent} = roleClient(rows)
+            const server = {rows: [] as WaitingRow[]}
+            const {client, sent} = waitingClient(server)
             const wrapper = holding(client, [IPermissions.SIGN_OPEN_VOTING])
             const {result} = renderHook(
                 () => useWaitingSigningRequests("event", {refreshMs: 1000}),
@@ -209,9 +237,7 @@ describe("the requests waiting for a signer", () => {
             await waitFor(() => expect(result.current.requests).toEqual([]))
             const before = sent.length
             // Another official starts a request after the page was opened.
-            rows[IPermissions.SIGN_OPEN_VOTING] = [
-                {id: "later", created_at: "2028-05-08T10:00:00Z"},
-            ]
+            server.rows = [{id: "later", created_at: "2028-05-08T10:00:00Z"}]
             await act(async () => {
                 jest.advanceTimersByTime(1000)
             })
@@ -225,7 +251,7 @@ describe("the requests waiting for a signer", () => {
     })
 
     it("reads again when the window gets the focus back", async () => {
-        const {client, sent} = roleClient({})
+        const {client, sent} = waitingClient({rows: []})
         const wrapper = holding(client, [IPermissions.SIGN_OPEN_VOTING])
         const {result} = renderHook(() => useWaitingSigningRequests("event", {refreshMs: 0}), {
             wrapper,
@@ -239,7 +265,7 @@ describe("the requests waiting for a signer", () => {
     })
 
     it("reads nothing without a sign permission", async () => {
-        const {client, sent} = roleClient({})
+        const {client, sent} = waitingClient({rows: []})
         const wrapper = holding(client, [IPermissions.SIGNING_REQUESTS_READ])
         const {result} = renderHook(() => useWaitingSigningRequests("event"), {wrapper})
         await waitFor(() => expect(result.current.requests).toEqual([]))
@@ -263,13 +289,13 @@ describe("the event's time zone and the signers' titles", () => {
         ["a rules reader", [IPermissions.SIGNING_RULES_READ], IPermissions.SIGNING_RULES_READ],
         ["a signer", [IPermissions.SIGN_APPROVE_VOTER], IPermissions.SIGN_APPROVE_VOTER],
     ])("are read by %s with a role it holds", async (_label, held, role) => {
-        const {client, sent} = roleClient({})
+        const {client, sent} = waitingClient({rows: []})
         renderHook(() => useSigningEventInfo("event"), {wrapper: holding(client, held)})
         await waitFor(() => expect(sent).toEqual([{operation: "SigningEventInfo", role}]))
     })
 
     it("are not read by someone holding none of those", async () => {
-        const {client, sent} = roleClient({})
+        const {client, sent} = waitingClient({rows: []})
         const {result} = renderHook(() => useSigningEventInfo("event"), {
             wrapper: holding(client, [IPermissions.ADMIN_USER]),
         })

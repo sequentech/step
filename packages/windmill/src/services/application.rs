@@ -9,7 +9,7 @@ use super::approval_matrix::{FieldMatch, IdentityMethod};
 use super::users::{
     check_is_user_verified, get_realm_attribute, get_realm_email_uniqueness,
     get_user_ids_by_attribute, get_user_ids_by_email, get_username_by_id, lookup_users,
-    EmailUniqueness, FilterOption, ListUsersFilter,
+    EmailUniqueness, FilterOption, ListUsersFilter, VALIDATE_ID_ATTR_NAME,
 };
 use crate::postgres::application::get_permission_label_from_post;
 use crate::postgres::area::get_elections_by_area;
@@ -36,8 +36,9 @@ use crate::types::application::ApplicationRejectReason;
 use crate::types::application::NoMatchingVoterPolicy;
 use crate::{
     postgres::application::{
-        get_application_for_update, insert_application, reject_accepted_automatic_application,
-        update_application_status,
+        get_application_credentials, get_application_for_update,
+        get_voters_with_accepted_application, insert_application,
+        reject_accepted_automatic_application, update_application_status,
     },
     types::application::ApplicationStatus,
     types::application::ApplicationType,
@@ -67,7 +68,7 @@ use sequent_core::types::templates::{EmailConfig, SendTemplateBody, SmsConfig, T
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use strum_macros::{Display, EnumString};
 use tracing::{debug, event, info, instrument, warn, Level};
 use uuid::Uuid;
@@ -81,7 +82,9 @@ const EMAIL_FIELD: &str = "email";
 const ID_CARD_NUMBER_FIELD: &str = "sequent.read-only.id-card-number";
 const FIRST_NAME_FIELD: &str = "firstName";
 const MIDDLE_NAME_FIELD: &str = "middleName";
-const FIRST_AND_MIDDLE_NAME_FIELD: &str = "firstName.middleName";
+/// Registry values that mean "no middle name" (the registry's
+/// `MATERNALNAME` may be empty or hold a placeholder).
+const NO_MIDDLE_NAME_VALUES: [&str; 5] = ["", "N/A", "NA", "-", "_"];
 const SEVERAL_VOTERS_MATCH_REASON: &str = "Several registry voters match";
 
 #[allow(non_camel_case_types)]
@@ -174,9 +177,25 @@ pub async fn verify_application(
     let users = lookup_users(hasura_transaction, keycloak_transaction, filter).await?;
     debug!("Found {} users before verification", users.len());
 
+    // The found voters who already enrolled: an accepted application of
+    // theirs is one sign of it.
+    let voter_ids: Vec<String> = users.iter().filter_map(|user| user.id.clone()).collect();
+    let enrolled_voters = get_voters_with_accepted_application(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        &voter_ids,
+    )
+    .await?;
+
     // Decides the enrollment from the list of found possible users
-    let (result, decision) =
-        automatic_verification(users.clone(), &matrix, &annotations, applicant_data)?;
+    let (result, decision) = decide_enrollment(
+        users.clone(),
+        &enrolled_voters,
+        &matrix,
+        &annotations,
+        applicant_data,
+    )?;
     let result = match applicant_data.get(EMAIL_FIELD) {
         Some(email)
             if result.application_status == ApplicationStatus::ACCEPTED
@@ -385,15 +404,9 @@ fn get_filter_from_applicant_data(
             "embassy" => {
                 // Ignore embassy to speed up user lookup
             }
-            MIDDLE_NAME_FIELD
-                if GivenNames::of(applicant_data) != GivenNames::SEPARATE
-                    && applicant_data
-                        .get(MIDDLE_NAME_FIELD)
-                        .is_none_or(|middle_name| middle_name.trim().is_empty()) =>
-            {
-                // The middle name is among the given names, in the first
-                // name, or the document doesn't give it: an empty one would
-                // only find voters without it.
+            MIDDLE_NAME_FIELD => {
+                // Compared once the voter is found: a missing or different
+                // middle name is a difference, not a reason to miss the voter.
             }
             _ => {
                 let value = applicant_data
@@ -434,6 +447,7 @@ fn get_filter_from_applicant_data(
         has_voted: None,
         permitted_election_ids: None,
         authorized_to_election_alias: None,
+        election_areas: None,
     })
 }
 
@@ -448,7 +462,6 @@ fn build_manual_verify_reason(fields_match: HashMap<String, bool>) -> String {
             "lastName" => "Last Name",
             "embassy" => "Post",
             "dateOfBirth" => "Date Of Birth",
-            "firstName.middleName" => "First Name + Middle Name",
             _ => key,
         })
         .collect::<Vec<&str>>()
@@ -469,13 +482,31 @@ impl std::fmt::Debug for EnrollmentSession {
     }
 }
 
+/// The password and OTP credentials the enrollment flow sends with an
+/// application, which carry the applicant's password hash and salt. They are
+/// never stored in the annotations, which admin-portal roles read, only in
+/// the `credentials` column no Hasura role selects (meta#15627). Its `Debug`
+/// hides them.
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(transparent)]
+pub struct ApplicantCredentials(pub Value);
+
+impl std::fmt::Debug for ApplicantCredentials {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ApplicantCredentials(..)")
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct ApplicationAnnotations {
     /// The enrollment's Keycloak session, which Keycloak sends as
     /// `sessionId`. Stored only as its [`session_digest`].
     #[serde(alias = "sessionId")]
     session_id: Option<EnrollmentSession>,
-    credentials: Option<Value>,
+    /// Read from the enrollment flow, never written into the stored
+    /// annotations: see [`ApplicantCredentials`].
+    #[serde(default, skip_serializing)]
+    credentials: Option<ApplicantCredentials>,
     verified_by: Option<String>,
     rejection_reason: Option<ApplicationRejectReason>,
     rejection_message: Option<String>,
@@ -508,6 +539,20 @@ pub struct ApplicationAnnotations {
     no_matching_voter_policy: Option<NoMatchingVoterPolicy>,
 }
 
+impl ApplicationAnnotations {
+    /// The credentials to keep for a later manual approval of an application
+    /// stored as `status`: none once it is accepted, since the enrollment
+    /// flow already set them on the voter (or an approval just did). A
+    /// pending or rejected application keeps them, as a reviewer may still
+    /// approve it and the approval sets the applicant's chosen password.
+    pub fn credentials_to_keep(&self, status: &ApplicationStatus) -> Option<&Value> {
+        match status {
+            ApplicationStatus::ACCEPTED => None,
+            _ => self.credentials.as_ref().map(|credentials| &credentials.0),
+        }
+    }
+}
+
 /// The fields the enrollment flow asks to compare with the registry.
 fn search_attributes_list(annotations: &ApplicationAnnotations) -> Result<Vec<String>> {
     let search_attributes = annotations.search_attributes.as_ref().ok_or(anyhow!(
@@ -538,9 +583,7 @@ pub struct ApplicationVerificationResult {
     pub manual_verify_reason: Option<String>,
 }
 
-/// The compared fields the matrix's rules see for one registry voter. First
-/// and middle name compared together count as the first name; the middle
-/// name then has no result of its own.
+/// The compared fields the matrix's rules see for one registry voter.
 fn rule_fields(
     compared_fields: &[String],
     fields_match: &HashMap<String, bool>,
@@ -551,22 +594,56 @@ fn rule_fields(
     };
     compared_fields
         .iter()
-        .filter_map(|field| {
-            let is_match = fields_match.get(field).or_else(|| {
-                (field == FIRST_NAME_FIELD)
-                    .then(|| fields_match.get(FIRST_AND_MIDDLE_NAME_FIELD))
-                    .flatten()
-            })?;
-            Some((field.clone(), result(is_match)))
-        })
+        .filter_map(|field| Some((field.clone(), result(fields_match.get(field)?))))
         .collect()
 }
 
-/// Decides the enrollment with the approval matrix from the registry voters
-/// the lookup returned.
-#[instrument(err, skip_all)]
+/// The values of the enrollment marker that don't say the voter enrolled.
+const NOT_ENROLLED_MARKER_VALUES: [&str; 3] = ["false", "no", "0"];
+
+/// Whether the registry voter already enrolled: an accepted application of
+/// theirs (`enrolled_voters`), or the marker enrollment sets once it has
+/// verified their identity (`sequent.read-only.id-card-number-validated`).
+///
+/// Other attributes enrollment fills in, such as the email or the mobile
+/// number, don't say so: an election manager can type them on a voter who
+/// never enrolled.
+fn already_enrolled(user: &User, enrolled_voters: &HashSet<String>) -> bool {
+    let has_accepted_application = user
+        .id
+        .as_ref()
+        .is_some_and(|id| enrolled_voters.contains(id));
+    let marked_enrolled = user
+        .attributes
+        .as_ref()
+        .and_then(|attributes| attributes.get(VALIDATE_ID_ATTR_NAME))
+        .and_then(|values| values.first())
+        .map(|value| value.trim().to_lowercase())
+        .is_some_and(|value| {
+            !value.is_empty() && !NOT_ENROLLED_MARKER_VALUES.contains(&value.as_str())
+        });
+    has_accepted_application || marked_enrolled
+}
+
+/// [`decide_enrollment`] for voters none of whom has an accepted
+/// application.
+#[cfg(test)]
 fn automatic_verification(
     users: Vec<User>,
+    matrix: &MatrixVersion,
+    annotations: &ApplicationAnnotations,
+    applicant_data: &HashMap<String, String>,
+) -> Result<(ApplicationVerificationResult, DecisionRecord)> {
+    decide_enrollment(users, &HashSet::new(), matrix, annotations, applicant_data)
+}
+
+/// Decides the enrollment with the approval matrix from the registry voters
+/// the lookup returned; `enrolled_voters` are the ids of those with an
+/// accepted application.
+#[instrument(err, skip_all)]
+fn decide_enrollment(
+    users: Vec<User>,
+    enrolled_voters: &HashSet<String>,
     matrix: &MatrixVersion,
     annotations: &ApplicationAnnotations,
     applicant_data: &HashMap<String, String>,
@@ -581,7 +658,7 @@ fn automatic_verification(
 
     let mut comparisons = vec![];
     for user in users {
-        let (mismatches, mismatches_unset, fields_match, attributes_unset) = check_mismatches(
+        let (mismatches, _, fields_match, attributes_unset) = check_mismatches(
             &user,
             applicant_data,
             compared_fields.join(","),
@@ -593,7 +670,7 @@ fn automatic_verification(
             inputs: RuleInputs {
                 identity,
                 voter_found: true,
-                already_enrolled: mismatches_unset > 0,
+                already_enrolled: already_enrolled(&user, enrolled_voters),
                 valid_id: valid_id.clone(),
                 fields: rule_fields(compared_fields, &fields_match),
                 differing: mismatches,
@@ -868,41 +945,30 @@ async fn reject_duplicate_identities(
     Ok(result)
 }
 
-/// How the applicant's identity document gives the first and middle names.
-#[allow(non_camel_case_types)]
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-enum GivenNames {
-    /// In two fields, compared with the voter's first and middle names.
-    SEPARATE,
-    /// In one field, compared with the voter's first and middle names
-    /// joined.
-    TOGETHER,
-    /// In one field that may leave the middle name out, compared with the
-    /// voter's first name, alone or joined with the middle name.
-    MACHINE_READABLE,
+/// The form a middle name is compared in, like the other names: a hyphen is
+/// a space, dots and accents (Ñ is N) are left out, uppercase, trimmed and
+/// with single spaces. The registry's placeholders for "no middle name" fold
+/// to the empty string.
+pub(crate) fn fold_middle_name(value: Option<&str>) -> String {
+    let spelled = value.unwrap_or_default().replace('-', " ").replace('.', "");
+    // NFKD, then drop the combining marks: the same folding Keycloak's
+    // viz-ocr comparison uses.
+    let unaccented = unicode_normalization::UnicodeNormalization::nfkd(spelled.as_str())
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .collect::<String>()
+        .to_uppercase();
+    let folded = unaccented.split_whitespace().collect::<Vec<_>>().join(" ");
+    if NO_MIDDLE_NAME_VALUES.contains(&folded.as_str()) {
+        String::new()
+    } else {
+        folded
+    }
 }
 
-impl GivenNames {
-    fn of(applicant_data: &HashMap<String, String>) -> Self {
-        let card_type = applicant_data.get(ID_CARD_TYPE_FIELD).map(String::as_str);
-        let has_middle_name = applicant_data
-            .get(MIDDLE_NAME_FIELD)
-            .is_some_and(|middle_name| !middle_name.trim().is_empty());
-        let is = |card: ECardType| card_type == Some(card.to_string().as_str());
-        if is(ECardType::SEAMANS_BOOK) || is(ECardType::DRIVER_LICENSE) {
-            GivenNames::TOGETHER
-        } else if is(ECardType::PHILIPPINE_PASSPORT) && !has_middle_name {
-            // The passport reader returns the given names of the
-            // machine-readable zone, a single field. A Philippine passport
-            // prints the middle name (the mother's maiden surname) only in
-            // the visual zone, so it isn't among them; other issuers write
-            // every given name there. A middle name typed apart is compared
-            // apart, as before.
-            GivenNames::MACHINE_READABLE
-        } else {
-            GivenNames::SEPARATE
-        }
-    }
+/// Whether two middle names are the same once folded; two empty ones
+/// (or a placeholder such as "N/A") are the same.
+pub(crate) fn middle_names_match(applicant: Option<&str>, registry: Option<&str>) -> bool {
+    fold_middle_name(applicant) == fold_middle_name(registry)
 }
 
 #[instrument(err)]
@@ -921,70 +987,8 @@ fn check_mismatches(
         user.id, fields_to_check, fields_to_check_unset
     );
 
-    let given_names = GivenNames::of(applicant_data);
-
     for field_to_check in fields_to_check.split(",") {
         let field_to_check = field_to_check.trim();
-
-        // The first and middle names are compared together when the
-        // document gives them together.
-        if given_names != GivenNames::SEPARATE {
-            if field_to_check == "middleName" {
-                continue;
-            } else if field_to_check == "firstName" {
-                // Extract first and middle names from applicant_data
-                let applicant_first_name = applicant_data
-                    .get("firstName")
-                    .map(|value| value.to_string().to_lowercase());
-                let applicant_middle_name = applicant_data
-                    .get("middleName")
-                    .map(|value| value.to_string().to_lowercase());
-                let applicant_combined = match (applicant_first_name, applicant_middle_name) {
-                    (Some(first), Some(middle)) => {
-                        Some(format!("{} {}", first, middle).trim().to_string())
-                    }
-                    (Some(first), None) => Some(first),
-                    _ => None,
-                };
-
-                // Combine firstName and middleName for the user
-                let user_combined = match (&user.first_name, &user.attributes) {
-                    (Some(first_name), Some(attributes)) => {
-                        let middle_name = attributes
-                            .get("middleName")
-                            .and_then(|values| values.first())
-                            .map(|value| value.to_lowercase());
-                        Some(
-                            format!(
-                                "{} {}",
-                                first_name.to_lowercase(),
-                                middle_name.unwrap_or_default()
-                            )
-                            .trim()
-                            .to_string(),
-                        )
-                    }
-                    (Some(first_name), None) => Some(first_name.to_lowercase()),
-                    _ => None,
-                };
-
-                // A document that may leave the middle name out also
-                // matches the voter's first name alone.
-                let is_match = is_fuzzy_match(applicant_combined.clone(), user_combined)
-                    || (given_names == GivenNames::MACHINE_READABLE
-                        && user.first_name.is_some()
-                        && is_fuzzy_match(
-                            applicant_combined,
-                            user.first_name.as_ref().map(|name| name.to_lowercase()),
-                        ));
-                match_result.insert("firstName.middleName".to_string(), is_match);
-
-                if !is_match {
-                    mismatches += 1;
-                }
-                continue;
-            }
-        }
 
         // Extract field from applicant_data
         let applicant_field_value = applicant_data
@@ -1005,8 +1009,17 @@ fn check_mismatches(
                 .map(|value| value.to_string()),
         };
 
-        let user_field_value = user_field_value.clone().map(|value| value.to_lowercase());
-        let is_match = is_fuzzy_match(applicant_field_value, user_field_value);
+        let is_match = if field_to_check == MIDDLE_NAME_FIELD {
+            // The middle name has a result of its own, whatever the identity
+            // document (PQRI Annex A).
+            middle_names_match(
+                applicant_data.get(MIDDLE_NAME_FIELD).map(String::as_str),
+                user_field_value.as_deref(),
+            )
+        } else {
+            let user_field_value = user_field_value.clone().map(|value| value.to_lowercase());
+            is_fuzzy_match(applicant_field_value, user_field_value)
+        };
 
         // Check match
         match_result.insert(field_to_check.to_string(), is_match);
@@ -1200,6 +1213,51 @@ pub async fn get_application_response_communication(
     }
 }
 
+/// The names a registry voter is matched on.
+const NAME_FIELDS: [&str; 3] = [FIRST_NAME_FIELD, MIDDLE_NAME_FIELD, "lastName"];
+
+/// The attributes approving an enrollment writes on the registry voter: the
+/// applicant data `update-attributes` lists, but the verified channel.
+///
+/// The registry's names are kept when the enrollment can't give them: a
+/// blank name never replaces the voter's, and a passport's given names never
+/// replace the voter's first and middle names. The passport reader returns
+/// the given names of the machine-readable zone in the first name, and a
+/// Philippine passport prints the middle name only in the visual zone, so
+/// the voter keeps the registry's middle name and the first name it goes
+/// with.
+fn voter_updates(
+    applicant_data: &serde_json::Map<String, Value>,
+    attributes_to_store: &[String],
+) -> HashMap<String, Vec<String>> {
+    let passport = applicant_data
+        .get(ID_CARD_TYPE_FIELD)
+        .and_then(Value::as_str)
+        .is_some_and(|card_type| card_type == ECardType::PHILIPPINE_PASSPORT.to_string());
+    applicant_data
+        .iter()
+        .filter(|(key, _value)| attributes_to_store.contains(key))
+        .filter(|(key, _value)| !VERIFIED_CHANNEL_ATTRIBUTES.contains(&key.as_str()))
+        .filter(|(key, _value)| {
+            !(passport && [FIRST_NAME_FIELD, MIDDLE_NAME_FIELD].contains(&key.as_str()))
+        })
+        .map(|(key, value)| {
+            (
+                key.to_owned(),
+                value
+                    .to_string()
+                    .split(";")
+                    .map(|value| value.trim_matches('"').to_string())
+                    .collect::<Vec<String>>(),
+            )
+        })
+        .filter(|(key, values)| {
+            !NAME_FIELDS.contains(&key.as_str())
+                || values.iter().any(|value| !value.trim().is_empty())
+        })
+        .collect()
+}
+
 #[instrument(skip_all, err)]
 pub async fn confirm_application(
     hasura_transaction: &Transaction<'_>,
@@ -1211,6 +1269,17 @@ pub async fn confirm_application(
     admin_name: &str,
     group_names: &Vec<String>,
 ) -> Result<(Application, User)> {
+    // The credentials to set on the voter, read before the acceptance
+    // clears them (meta#15627).
+    let credentials =
+        get_application_credentials(hasura_transaction, id, tenant_id, election_event_id)
+            .await?
+            .map(|value| {
+                deserialize_value::<Vec<CredentialRepresentation>>(value)
+                    .map_err(|err| anyhow!("Error parsing application credentials: {}", err))
+            })
+            .transpose()?;
+
     // Update the application to ACCEPTED
     let application = update_application_status(
         hasura_transaction,
@@ -1240,15 +1309,6 @@ pub async fn confirm_application(
         .ok_or(anyhow!("Error parsing application annotations"))?
         .clone();
 
-    // Obtain application credentials
-    let credentials = annotations
-        .get("credentials")
-        .map(|value| {
-            deserialize_value::<Vec<CredentialRepresentation>>(value.clone())
-                .map_err(|err| anyhow!("Error parsing application credentials: {}", err))
-        })
-        .transpose()?;
-
     // Obtain voter attributes to update
     let attributes_to_store: Vec<String> = annotations
         .get("update-attributes")
@@ -1272,21 +1332,7 @@ pub async fn confirm_application(
         .clone();
 
     // Parse applicant data to update user
-    let mut attributes: HashMap<String, Vec<String>> = applicant_data
-        .iter()
-        .filter(|(key, _value)| attributes_to_store.contains(key))
-        .filter(|(key, _value)| !VERIFIED_CHANNEL_ATTRIBUTES.contains(&key.as_str()))
-        .map(|(key, value)| {
-            (
-                key.to_owned(),
-                value
-                    .to_string()
-                    .split(";")
-                    .map(|value| value.trim_matches('"').to_string())
-                    .collect(),
-            )
-        })
-        .collect();
+    let mut attributes = voter_updates(&applicant_data, &attributes_to_store);
     // The verified channel, whatever the form's update list says.
     attributes.extend(verified_channel_attributes(&applicant_data));
 
@@ -2497,6 +2543,35 @@ mod tests {
         assert!(!updates_email(None));
     }
 
+    /// The enrollment flow's credentials are read, kept for a pending or
+    /// rejected application only, and never written into the annotations
+    /// or the logs (meta#15627).
+    #[test]
+    fn credentials_never_reach_the_stored_annotations() {
+        let annotations: ApplicationAnnotations = serde_json::from_value(serde_json::json!({
+            "credentials": [{"type": "password", "secretData": "fixture-hash"}],
+            "search-attributes": "firstName",
+        }))
+        .unwrap();
+        let stored = serde_json::to_value(&annotations).unwrap();
+        assert!(stored.get("credentials").is_none(), "{stored}");
+        assert_eq!(stored["search-attributes"], "firstName");
+        assert!(!format!("{annotations:?}").contains("fixture-hash"));
+        let kept = serde_json::json!([{"type": "password", "secretData": "fixture-hash"}]);
+        assert_eq!(
+            annotations.credentials_to_keep(&ApplicationStatus::PENDING),
+            Some(&kept)
+        );
+        assert_eq!(
+            annotations.credentials_to_keep(&ApplicationStatus::REJECTED),
+            Some(&kept)
+        );
+        assert_eq!(
+            annotations.credentials_to_keep(&ApplicationStatus::ACCEPTED),
+            None
+        );
+    }
+
     /// Keycloak sends the session as `sessionId`; it is kept only as a
     /// digest.
     #[test]
@@ -3089,3 +3164,7 @@ mod tests {
 #[cfg(test)]
 #[path = "application_matrix_tests.rs"]
 mod matrix_tests;
+
+#[cfg(test)]
+#[path = "ovcs_realm_sources_tests.rs"]
+mod ovcs_realm_sources_tests;

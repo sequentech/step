@@ -47,7 +47,7 @@ import {useScheduledEventPermissions} from "../ElectionEvent/useScheduledEventPe
 import {getGraphQLActionErrorReason} from "@/services/graphqlActionError"
 import {ThreeStateDatagridHeader} from "@/components/ThreeStateDatagridHeader"
 import {useQuery} from "@apollo/client"
-import {Chip, Stack} from "@mui/material"
+import {Alert, Chip, Stack} from "@mui/material"
 import {ZonedDateTime, hasOffset} from "@/components/timezones/ZonedDateTime"
 import {useTimeZoneContext} from "@/components/timezones/useTimeZoneContext"
 import {
@@ -59,7 +59,8 @@ import {
     type GetScheduledOutcomesData,
 } from "@/queries/Lifecycle"
 import {DownloadDocument} from "@/resources/User/DownloadDocument"
-import {isVotingTransition} from "./CreateScheduledEvent"
+import {isVotingWindowProcessor} from "./CreateScheduledEvent"
+import {hasPredictedOutcome, scheduleStatus} from "./scheduleStatus"
 import {ACTIVE_SCHEDULED_EVENTS} from "@/services/ScheduledEvent"
 import {
     ScheduleBanners,
@@ -134,9 +135,12 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
     )
     const locked = event?.presentation?.locked_down === EElectionEventLockedDown.LOCKED_DOWN
     const permissions = useScheduledEventPermissions()
+    // Lockdown freezes the event's setup only: the voting window rows stay
+    // editable (meta#15671); imports and the other rows stay read-only.
     const canWriteScheduledEvent = !locked && permissions.canWriteScheduledEvent
-    const canCreateScheduledEvent = !locked && permissions.canCreateScheduledEvent
-    const canDeleteScheduledEvent = !locked && permissions.canDeleteScheduledEvent
+    const canCreateScheduledEvent = permissions.canCreateScheduledEvent
+    const canEditVotingWindow = permissions.canWriteScheduledEvent
+    const canDeleteScheduledEvent = permissions.canDeleteScheduledEvent
 
     const [manageElectionDates] = useMutation<ManageElectionDatesMutation>(MANAGE_ELECTION_DATES, {
         context: {
@@ -342,7 +346,7 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
         {
             icon: <EditIcon className="edit-voter-icon" />,
             action: (id) => editAction(id),
-            showAction: () => canWriteScheduledEvent,
+            showAction: () => (locked ? canEditVotingWindow : canWriteScheduledEvent),
         },
         {
             icon: <DeleteIcon className="delete-voter-icon" />,
@@ -453,6 +457,11 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
                 zoneOf={zones.zoneOf}
                 scheduledEvents={allScheduledEvents ?? []}
             />
+            {locked ? (
+                <Alert severity="info" sx={{mx: 2, mb: 1}}>
+                    {t("eventsScreen.lockedNote")}
+                </Alert>
+            ) : null}
             <List
                 resource="sequent_backend_scheduled_event"
                 filter={{
@@ -482,7 +491,7 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
                         withExport={permissions.canWriteScheduledEvent}
                         doExport={doExport}
                         isExportDisabled={exporting}
-                        open={!locked && openCreateEvent}
+                        open={openCreateEvent}
                         setOpen={onOpenDrawer}
                         withAction={canCreateScheduledEvent}
                         doAction={onOpenDrawer}
@@ -550,30 +559,43 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
                         }}
                     />
                     <FunctionField
-                        label={String(t("eventsScreen.fields.stoppedAt"))}
+                        label={String(t("eventsScreen.fields.status"))}
                         source="stopped_at"
-                        render={(record: Sequent_Backend_Scheduled_Event) => (
-                            <ZonedDateTime instant={record.stopped_at} zone={zoneOfRow(record)} />
-                        )}
+                        render={(record: Sequent_Backend_Scheduled_Event) => {
+                            const status = scheduleStatus(record)
+                            if (!status) return null
+                            return (
+                                <span>
+                                    {t(`eventsScreen.fields.statusKind.${status.kind}`)}
+                                    {status.instant ? (
+                                        <>
+                                            {" · "}
+                                            <ZonedDateTime
+                                                instant={status.instant}
+                                                zone={zoneOfRow(record)}
+                                            />
+                                        </>
+                                    ) : null}
+                                </span>
+                            )
+                        }}
                     />
                     <FunctionField
-                        label={String(t("lifecycle.schedule.outcome"))}
+                        label={String(t("eventsScreen.fields.predictedOutcome"))}
                         sortable={false}
                         render={(record: Sequent_Backend_Scheduled_Event) => {
                             const rowOutcomes = outcomes.get(String(record.id))
-                            return isVotingTransition(record.event_processor) &&
-                                !record.stopped_at &&
-                                rowOutcomes?.length ? (
+                            return hasPredictedOutcome(record) && rowOutcomes?.length ? (
                                 <RowOutcome outcomes={rowOutcomes} zone={zoneOfRow(record)} />
-                            ) : (
-                                "-"
-                            )
+                            ) : null
                         }}
                     />
                     <FunctionField
                         label={String(t("common.label.actions"))}
                         render={(row: Sequent_Backend_Scheduled_Event) =>
-                            locked ||
+                            (locked &&
+                                (row.stopped_at ||
+                                    !isVotingWindowProcessor(row.event_processor))) ||
                             (row.stopped_at &&
                                 (row.event_processor === EventProcessors.START_LOCKDOWN_PERIOD ||
                                     row.event_processor ===
@@ -586,7 +608,7 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
             </List>
             <ResourceListStyles.Drawer
                 anchor="right"
-                open={!locked && openCreateEvent}
+                open={openCreateEvent}
                 onClose={handleClose}
                 sx={{"& .MuiDrawer-paper": {width: {xs: "100%", md: "50%"}}}}
             >
@@ -595,6 +617,7 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
                     setIsOpenDrawer={setOpenCreateEvent}
                     isEditEvent={isEditEvent}
                     selectedEventId={selectedEventId}
+                    lockedDown={locked}
                     getElectionName={getElectionName}
                 />
             </ResourceListStyles.Drawer>
@@ -619,7 +642,7 @@ const ListScheduledEvents: React.FC<EditEventsProps> = ({electionEventId}) => {
             ) : null}
             <Dialog
                 variant="warning"
-                open={!locked && isDeleteModalOpen}
+                open={isDeleteModalOpen}
                 ok={String(t("common.label.delete"))}
                 cancel={String(t("common.label.cancel"))}
                 title={String(t("common.label.warning"))}

@@ -41,6 +41,7 @@ fn content() -> Content {
             copies: 7,
             template: Some("comelec-er".to_string()),
             template_sha256: Some("cd".repeat(32)),
+            election: None,
         }],
         companion_events: Vec::new(),
     }
@@ -481,8 +482,181 @@ fn a_report_set_twice_is_drawn_with_either_design() {
         Some("package.report-template-changed")
     );
 
+    // A row that leaves the design to the platform doesn't excuse a
+    // template the other rows name (meta#15660): every named one is checked.
     signed.content.reports[1].template_sha256 = None;
-    assert!(report_stamp(&signed, "m", "ELECTORAL_RESULTS", "edited").is_ok());
+    assert!(report_stamp(&signed, "m", "ELECTORAL_RESULTS", "edited").is_err());
+    assert!(report_stamp(&signed, "m", "ELECTORAL_RESULTS", "event").is_ok());
+}
+
+/// A manifest setting ELECTORAL_RESULTS per election: `post-a` drawn with
+/// "a", `post-b` with "b", and the event-wide row with "event".
+fn per_election_signed() -> Manifest {
+    let mut signed = manifest();
+    let base = signed.content.reports[0].clone();
+    let row = |election: Option<&str>, design: &str| ReportSetting {
+        election: election.map(str::to_string),
+        template: Some(format!("er-{design}")),
+        template_sha256: Some(sha256_hex(design.as_bytes())),
+        ..base.clone()
+    };
+    signed.content.reports = vec![
+        row(Some("post-a"), "a"),
+        row(Some("post-b"), "b"),
+        row(None, "event"),
+    ];
+    signed
+}
+
+fn stamp_for(
+    signed: &Manifest,
+    election: Option<&str>,
+    template: &str,
+) -> Result<ConfigurationStamp, Problem> {
+    report_stamp_for_election(
+        signed,
+        "m",
+        "ELECTORAL_RESULTS",
+        election,
+        template,
+        &[],
+        &[],
+    )
+}
+
+#[test]
+fn one_elections_design_never_passes_for_anothers() {
+    let signed = per_election_signed();
+    assert!(stamp_for(&signed, Some("post-a"), "a").is_ok());
+    assert!(stamp_for(&signed, Some("post-b"), "b").is_ok());
+    for (election, other) in [("post-a", "b"), ("post-b", "a")] {
+        let problem = stamp_for(&signed, Some(election), other).unwrap_err();
+        assert_eq!(
+            problem.id.as_deref(),
+            Some("package.report-template-changed")
+        );
+        assert!(problem.message.contains(election), "{}", problem.message);
+    }
+    // Nor does the event-wide design pass for an election set on its own.
+    assert!(stamp_for(&signed, Some("post-a"), "event").is_err());
+}
+
+#[test]
+fn an_election_without_its_own_row_takes_the_event_wide_design() {
+    let signed = per_election_signed();
+    assert!(stamp_for(&signed, Some("post-c"), "event").is_ok());
+    assert!(stamp_for(&signed, Some("post-c"), "a").is_err());
+    // A report of the whole event takes the event-wide row too.
+    assert!(stamp_for(&signed, None, "event").is_ok());
+    assert!(stamp_for(&signed, None, "b").is_err());
+
+    // Set only per election, a report of no set election is still drawn
+    // with one of the designs set, never with one nobody approved.
+    let mut per_post_only = per_election_signed();
+    per_post_only.content.reports.pop();
+    assert!(stamp_for(&per_post_only, Some("post-c"), "a").is_ok());
+    assert!(stamp_for(&per_post_only, Some("post-c"), "edited").is_err());
+    assert!(stamp_for(&per_post_only, None, "b").is_ok());
+    assert!(stamp_for(&per_post_only, None, "edited").is_err());
+}
+
+#[test]
+fn an_elections_row_without_a_design_leaves_it_to_the_platform() {
+    let mut signed = per_election_signed();
+    signed.content.reports[0].template = None;
+    signed.content.reports[0].template_sha256 = None;
+    assert!(stamp_for(&signed, Some("post-a"), "platform default").is_ok());
+    // The other election's row still names its design and is checked.
+    assert!(stamp_for(&signed, Some("post-b"), "platform default").is_err());
+}
+
+#[test]
+fn an_elections_design_signed_as_a_json_cell_or_approved_later_passes() {
+    let mut signed = per_election_signed();
+    signed.content.reports[0].template_sha256 =
+        Some(template_sha256(STUDIO_CELL));
+    let stored = stored_from_cell(STUDIO_CELL);
+    let document = stored["document"].as_str().unwrap().to_string();
+    // The signed-cell form (meta#15656) resolves per election.
+    let stamp = report_stamp_for_election(
+        &signed,
+        "m",
+        "ELECTORAL_RESULTS",
+        Some("post-a"),
+        &document,
+        std::slice::from_ref(&stored),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(stamp.template_sha256, template_sha256(STUDIO_CELL));
+    assert!(report_stamp_for_election(
+        &signed,
+        "m",
+        "ELECTORAL_RESULTS",
+        Some("post-b"),
+        &document,
+        std::slice::from_ref(&stored),
+        &[],
+    )
+    .is_err());
+
+    // An executed approval's alias -> digest (meta#15657) still passes.
+    let approved = vec![sha256_hex(b"edited")];
+    assert!(report_stamp_for_election(
+        &signed,
+        "m",
+        "ELECTORAL_RESULTS",
+        Some("post-b"),
+        "edited",
+        &[],
+        &approved,
+    )
+    .is_ok());
+}
+
+#[test]
+fn a_manifest_written_before_rows_named_their_election_reads_and_hashes_as_before(
+) {
+    let setting = &manifest().content.reports[0];
+    let json = serde_json::to_value(setting).unwrap();
+    assert!(json.get("election").is_none(), "None is omitted: {json}");
+    let read: ReportSetting = serde_json::from_value(json).unwrap();
+    assert_eq!(read.election, None);
+    assert_eq!(&read, setting);
+
+    let mut scoped = setting.clone();
+    scoped.election = Some("post-a".into());
+    assert_eq!(serde_json::to_value(&scoped).unwrap()["election"], "post-a");
+    // Its rows all read as event-wide: any of the type's designs applies to
+    // any election, as before.
+    let mut legacy = manifest();
+    let mut second = legacy.content.reports[0].clone();
+    second.template_sha256 = Some(sha256_hex(b"other"));
+    legacy.content.reports[0].template_sha256 = Some(sha256_hex(b"one"));
+    legacy.content.reports.push(second);
+    for template in ["one", "other"] {
+        assert!(stamp_for(&legacy, Some("post-a"), template).is_ok());
+    }
+    assert!(stamp_for(&legacy, Some("post-a"), "edited").is_err());
+}
+
+#[test]
+fn per_election_rows_of_one_type_are_compared_apart() {
+    let before = Content {
+        reports: per_election_signed().content.reports,
+        ..content()
+    };
+    let mut after = before.clone();
+    after.reports[1].template_sha256 = Some(sha256_hex(b"b2"));
+    assert_eq!(
+        changes(&before, &after),
+        vec![Change {
+            subject: ChangeSubject::Report,
+            kind: ChangeKind::Changed,
+            name: "ELECTORAL_RESULTS / post-b".to_string(),
+            versions: None,
+        }]
+    );
 }
 
 #[test]
@@ -542,6 +716,7 @@ fn designs_and_reports_say_what_changed() {
         copies: 1,
         template: None,
         template_sha256: None,
+        election: None,
     });
 
     let summary: Vec<(ChangeSubject, ChangeKind, String, Option<(u32, u32)>)> =
@@ -1260,4 +1435,235 @@ fn an_ert_companion_is_bound_to_the_revisions_own_ert_census_member() {
             |p| p.id.as_deref() == Some("package.companion-census-missing")
         ));
     }
+}
+
+/// A Template Studio design as the Election Architect writes its
+/// `template.document` cell: compact JSON with sorted keys (`canonicalJson`
+/// in `reports/design.ts`), its strings escaped as `JSON.stringify` does.
+const STUDIO_CELL: &str = r##"{"document":"<h1>Initialization — {{election.name}}</h1>\n<p>\"ok\"</p>","pdf_options":{"landscape":false,"margin_top":0.4,"paper_height":11.69,"paper_width":8.27,"print_background":true,"scale":1},"system_template":"<html>\n<body class=\"x\">{{{content}}}</body>\u0001 ñ € 😀 / \\ \t</html>"}"##;
+
+/// The stored template a templates-file row is applied as, with its keys in
+/// the order Postgres `jsonb` gives them back (shortest first).
+fn stored_from_cell(cell: &str) -> serde_json::Value {
+    let mut writer = csv::Writer::from_writer(vec![]);
+    writer
+        .write_record(super::super::package_templates::COLUMNS)
+        .unwrap();
+    writer
+        .write_record(["init", "", "INITIALIZATION_REPORT", "", cell, ""])
+        .unwrap();
+    let read =
+        super::super::package_templates::read(&writer.into_inner().unwrap())
+            .unwrap();
+    let serde_json::Value::Object(stored) = read[0].template.clone() else {
+        panic!("a stored template is an object");
+    };
+    let mut keys: Vec<_> = stored.keys().cloned().collect();
+    keys.sort_by(|a, b| a.len().cmp(&b.len()).then(a.cmp(b)));
+    serde_json::Value::Object(
+        keys.into_iter()
+            .map(|key| (key.clone(), stored[&key].clone()))
+            .collect(),
+    )
+}
+
+fn init_report_signed(cell: &str) -> Manifest {
+    let mut signed = manifest();
+    signed.content.reports[0].report_type = "INITIALIZATION_REPORT".into();
+    signed.content.reports[0].template = Some("init".into());
+    signed.content.reports[0].template_sha256 = Some(template_sha256(cell));
+    signed
+}
+
+#[test]
+fn a_design_signed_as_a_json_cell_is_drawn_with_its_inner_document() {
+    let signed = init_report_signed(STUDIO_CELL);
+    let stored = stored_from_cell(STUDIO_CELL);
+    let document = stored["document"].as_str().unwrap().to_string();
+    // The inner document alone isn't what was signed (meta#15656) ...
+    assert!(
+        report_stamp(&signed, "m", "INITIALIZATION_REPORT", &document).is_err()
+    );
+    // ... the cell rebuilt from the stored template is, byte for byte.
+    assert!(super::super::package_templates::signed_cells(&stored)
+        .contains(&STUDIO_CELL.to_string()));
+    let stamp = report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        &document,
+        &[stored],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(stamp.template_sha256, template_sha256(STUDIO_CELL));
+}
+
+#[test]
+fn a_json_cell_design_edited_after_it_was_applied_is_refused() {
+    let signed = init_report_signed(STUDIO_CELL);
+    let stored = stored_from_cell(STUDIO_CELL);
+
+    let mut edited = stored.clone();
+    edited["document"] = "<h1>Edited</h1>".into();
+    let problem = report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        "<h1>Edited</h1>",
+        &[edited],
+        &[],
+    )
+    .unwrap_err();
+    assert_eq!(
+        problem.id.as_deref(),
+        Some("package.report-template-changed")
+    );
+
+    let mut repaged = stored.clone();
+    repaged["pdf_options"]["landscape"] = true.into();
+    let document = stored["document"].as_str().unwrap().to_string();
+    assert!(report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        &document,
+        &[repaged],
+        &[],
+    )
+    .is_err());
+
+    // A stored template other than the one drawn proves nothing.
+    assert!(report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        "<h1>Edited</h1>",
+        &[stored],
+        &[],
+    )
+    .is_err());
+}
+
+#[test]
+fn a_design_signed_as_plain_html_is_still_drawn_as_it_is() {
+    let cell = "<h1>Initialization {{election.name}}</h1>";
+    let signed = init_report_signed(cell);
+    let stored = stored_from_cell(cell);
+    assert_eq!(stored["document"], cell);
+    assert!(report_stamp(&signed, "m", "INITIALIZATION_REPORT", cell).is_ok());
+    let stamp = report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        cell,
+        &[stored],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(stamp.template_sha256, template_sha256(cell));
+}
+
+/// meta#15657: a configuration approval covering the report's template.
+#[test]
+fn a_template_the_newest_approval_signed_passes_without_a_new_package() {
+    let signed = init_report_signed(STUDIO_CELL);
+    let mut edited = stored_from_cell(STUDIO_CELL);
+    edited["document"] = "<h1>Edited</h1>".into();
+    let approval =
+        super::approved_template_sha256(&edited).expect("a document template");
+    // The approval's digest is one of the forms the runtime rebuilds.
+    assert!(super::super::package_templates::signed_cells(&edited)
+        .iter()
+        .any(|cell| template_sha256(cell) == approval));
+
+    // Without the approval the package alone decides: refused.
+    let refused = report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        "<h1>Edited</h1>",
+        &[edited.clone()],
+        &[],
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused.id.as_deref(),
+        Some("package.report-template-changed")
+    );
+
+    // With it, accepted, and the stamp names the approved digest.
+    let stamp = report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        "<h1>Edited</h1>",
+        &[edited.clone()],
+        &[approval.clone()],
+    )
+    .unwrap();
+    assert_eq!(stamp.template_sha256, approval);
+
+    // The package's own template still passes beside the approval.
+    let original = stored_from_cell(STUDIO_CELL);
+    let document = original["document"].as_str().unwrap().to_string();
+    assert!(report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        &document,
+        &[original],
+        &[approval],
+    )
+    .is_ok());
+}
+
+#[test]
+fn a_template_edited_after_the_approval_is_refused() {
+    let signed = init_report_signed(STUDIO_CELL);
+    let mut approved = stored_from_cell(STUDIO_CELL);
+    approved["document"] = "<h1>Approved</h1>".into();
+    let approval = super::approved_template_sha256(&approved).unwrap();
+
+    let mut edited = approved.clone();
+    edited["document"] = "<h1>Edited again</h1>".into();
+    let problem = report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        "<h1>Edited again</h1>",
+        &[edited],
+        &[approval.clone()],
+    )
+    .unwrap_err();
+    assert_eq!(
+        problem.id.as_deref(),
+        Some("package.report-template-changed")
+    );
+    assert!(problem.message.contains(&approval));
+
+    // A page setup edited after the approval is refused too.
+    let mut repaged = approved.clone();
+    repaged["pdf_options"]["landscape"] = true.into();
+    assert!(report_stamp_of_stored(
+        &signed,
+        "m",
+        "INITIALIZATION_REPORT",
+        "<h1>Approved</h1>",
+        &[repaged],
+        &[approval],
+    )
+    .is_err());
+}
+
+#[test]
+fn a_template_without_a_document_has_no_approval_digest() {
+    assert_eq!(
+        super::approved_template_sha256(&serde_json::json!({"x": 1})),
+        None
+    );
+    assert_eq!(
+        super::approved_template_sha256(&serde_json::json!("<p>x</p>")),
+        None
+    );
 }

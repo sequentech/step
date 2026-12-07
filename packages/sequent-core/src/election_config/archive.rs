@@ -218,6 +218,20 @@ fn auxiliary(bundle: &Bundle) -> Vec<Artifact> {
         ));
     }
 
+    // The delivery project plan, loose at the delivery root: not in the
+    // event zip (the importer must never see it) and not in the Admin Portal
+    // zip (nothing there loads it). Written whenever the source stated one,
+    // an empty list included, so the signed manifest authenticates "no
+    // tasks" as distinctly as it authenticates a list; never written when it
+    // did not. The manifest digests every root member, so this is signed
+    // with no change to the manifest format.
+    if let Some(tasks) = &bundle.project_tasks {
+        written.push(Artifact {
+            name: super::project_tasks::MEMBER.to_string(),
+            bytes: super::project_tasks::member_bytes(tasks),
+        });
+    }
+
     written
 }
 
@@ -963,6 +977,49 @@ mod tests {
         );
         // Applied by hand against a realm, not imported into anything.
         assert_eq!(loose, ["keycloak_event_realm_patch.json"]);
+    }
+
+    /// A `ProjectTasks` tab becomes `projects_tasks.json`, loose at the
+    /// delivery root: not imported, not an Admin Portal setting. A
+    /// header-only tab is still the member (an explicit empty list); no tab
+    /// is no member.
+    #[test]
+    fn a_project_tasks_tab_is_a_loose_member_and_no_tab_is_none() {
+        use crate::election_config::project_tasks::{member_bytes, MEMBER};
+        let header: Vec<Cell> = ["id", "kind", "title", "start", "end"]
+            .into_iter()
+            .map(text)
+            .collect();
+        let without = layout(&bundle(vec![]));
+        assert!(!names(&without.auxiliary).contains(&MEMBER));
+
+        let empty =
+            layout(&bundle(vec![("ProjectTasks", vec![header.clone()])]));
+        let member = empty.auxiliary.iter().find(|a| a.name == MEMBER).unwrap();
+        assert_eq!(member.bytes, member_bytes(&[]));
+        assert!(!admin_portal_member(MEMBER));
+        assert!(!names(&empty.importable).contains(&MEMBER));
+
+        let filled = layout(&bundle(vec![(
+            "ProjectTasks",
+            vec![
+                header,
+                vec![
+                    text("go-live"),
+                    text("milestone"),
+                    text("Go live"),
+                    text("2027-03-01T00:00:00Z"),
+                    Cell::Blank,
+                ],
+            ],
+        )]));
+        let member =
+            filled.auxiliary.iter().find(|a| a.name == MEMBER).unwrap();
+        let document =
+            crate::election_config::project_tasks::parse_member(&member.bytes)
+                .unwrap();
+        assert_eq!(document.tasks.len(), 1);
+        assert_eq!(document.tasks[0].id, "go-live");
     }
 
     #[test]

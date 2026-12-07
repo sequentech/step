@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use crate::services::election_event_status::is_test_copy_annotations;
 use crate::services::import::import_election_event::ImportElectionEventSchema;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
@@ -949,6 +948,87 @@ pub async fn get_elections_permission_labels(
         .collect()
 }
 
+/// An election of an event with one of the areas its contests are in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ElectionAreaLink {
+    pub election_id: String,
+    pub external_id: Option<String>,
+    pub permission_label: Option<String>,
+    /// `None` for an election with no contest in any area.
+    pub area_id: Option<String>,
+}
+
+impl ElectionAreaLink {
+    /// The value naming the election in a voter's `authorized-election-ids`:
+    /// its external id, or its id when it has none.
+    pub fn authorization_alias(&self) -> &str {
+        self.external_id
+            .as_deref()
+            .filter(|external_id| !external_id.is_empty())
+            .unwrap_or(&self.election_id)
+    }
+
+    /// Whether `alias` names the election, by its external id or its id.
+    pub fn is_named_by(&self, alias: &str) -> bool {
+        self.external_id.as_deref() == Some(alias) || self.election_id == alias
+    }
+}
+
+/// Every election of an event, once per area its contests are in, and once
+/// with no area when it has no contest in any area.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_election_area_links(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<Vec<ElectionAreaLink>> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                SELECT DISTINCT
+                    election.id,
+                    election.external_id,
+                    election.permission_label,
+                    area_contest.area_id
+                FROM sequent_backend.election AS election
+                LEFT JOIN sequent_backend.contest AS contest
+                    ON contest.election_id = election.id
+                    AND contest.tenant_id = election.tenant_id
+                    AND contest.election_event_id = election.election_event_id
+                LEFT JOIN sequent_backend.area_contest AS area_contest
+                    ON area_contest.contest_id = contest.id
+                    AND area_contest.tenant_id = election.tenant_id
+                    AND area_contest.election_event_id = election.election_event_id
+                WHERE
+                    election.tenant_id = $1 AND
+                    election.election_event_id = $2
+            "#,
+        )
+        .await?;
+    let rows: Vec<Row> = hasura_transaction
+        .query(
+            &statement,
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+            ],
+        )
+        .await
+        .map_err(|err| anyhow!("Error reading the areas of the elections: {err}"))?;
+    rows.into_iter()
+        .map(|row| -> Result<ElectionAreaLink> {
+            let election_id: Uuid = row.try_get("id")?;
+            let area_id: Option<Uuid> = row.try_get("area_id")?;
+            Ok(ElectionAreaLink {
+                election_id: election_id.to_string(),
+                external_id: row.try_get("external_id")?,
+                permission_label: row.try_get("permission_label")?,
+                area_id: area_id.map(|area_id| area_id.to_string()),
+            })
+        })
+        .collect()
+}
+
 pub struct CastVoteConfiguration {
     pub presentation: Option<Value>,
     pub status: Option<Value>,
@@ -1036,60 +1116,4 @@ pub async fn get_display_voting_closes(
             ))
         })
         .collect()
-}
-
-/// Which elections that carry a label are read: the ERT test twins, or the
-/// elections that are not twins. Which stored row is a twin is read by
-/// `election_event_status::is_test_copy_annotations`, the same reading the
-/// package's elections get, never by a second one in SQL.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LabelHolder {
-    TestTwin,
-    NotTestTwin,
-}
-
-/// The `(permission label, event id)` pairs of the elections of `tenant_id`,
-/// outside `own_event_ids`, that already carry one of `labels` and are
-/// `holder`s. Permission labels are tenant-wide: an administrator holding a
-/// label sees every election that carries it, so a TEST label is shared
-/// only among test twins, and an official election never takes one a twin
-/// already carries (meta#15555).
-#[instrument(skip(hasura_transaction), err)]
-pub async fn get_label_holders(
-    hasura_transaction: &Transaction<'_>,
-    tenant_id: &str,
-    labels: &[String],
-    own_event_ids: &[String],
-    holder: LabelHolder,
-) -> Result<Vec<(String, String)>> {
-    if labels.is_empty() {
-        return Ok(Vec::new());
-    }
-    let tenant = Uuid::parse_str(tenant_id).context("tenant id")?;
-    let rows = hasura_transaction
-        .query(
-            "SELECT permission_label, election_event_id::text, annotations
-             FROM sequent_backend.election
-             WHERE tenant_id = $1
-               AND permission_label = ANY($2)
-               AND NOT (election_event_id::text = ANY($3))",
-            &[&tenant, &labels, &own_event_ids],
-        )
-        .await
-        .context("reading the tenant's elections that carry the package's labels")?;
-    let mut holders = std::collections::BTreeSet::new();
-    for row in rows {
-        let annotations: Option<Value> = row.try_get(2)?;
-        let twin = is_test_copy_annotations(annotations.as_ref());
-        let wanted = match holder {
-            LabelHolder::TestTwin => twin,
-            LabelHolder::NotTestTwin => !twin,
-        };
-        if wanted {
-            let label: String = row.try_get(0)?;
-            let event: String = row.try_get(1)?;
-            holders.insert((label, event));
-        }
-    }
-    Ok(holders.into_iter().collect())
 }

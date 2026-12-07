@@ -39,6 +39,7 @@ pub mod reports;
 pub mod transmission;
 pub mod voter;
 pub mod voting;
+pub mod vvpat;
 
 use super::executors::{ExecutionOutcome, PostCommit, PostCommitTask, SigningExecutor};
 use super::guard::{effective_rule, effective_rule_in_mode, guard, GuardOutcome, GuardRequest};
@@ -52,7 +53,8 @@ use crate::postgres::signing::{
     lock_signing_request, SigningApprovalRow, SigningRequestRow,
 };
 use crate::postgres::signing_actions::{
-    insert_signed_action_task, set_signed_action_task_status, set_signing_effect_result,
+    annotate_signed_action_task, insert_signed_action_task, set_signed_action_task_status,
+    set_signing_effect_result,
 };
 use crate::services::consolidation::signed_transmission_package::StoredPackages;
 use crate::services::signing::pdf::S3RevisionStore;
@@ -73,7 +75,7 @@ use tracing::{error, instrument, warn};
 use uuid::Uuid;
 
 /// The actions this module runs.
-pub const ACTIONS: [SigningAction; 10] = [
+pub const ACTIONS: [SigningAction; 11] = [
     SigningAction::InitializeVoting,
     SigningAction::OpenVoting,
     SigningAction::CloseVoting,
@@ -84,6 +86,7 @@ pub const ACTIONS: [SigningAction; 10] = [
     SigningAction::GenerateElectionReturns,
     SigningAction::GenerateReports,
     SigningAction::PublishDesign,
+    SigningAction::GenerateVvpat,
 ];
 
 /// The code of a failure after a call outside the database.
@@ -251,6 +254,29 @@ impl SignedActionDispatcher for CeleryDispatcher {
     }
 }
 
+/// The task name of a held report's release.
+pub fn release_task_name(title: &str) -> String {
+    format!("Release signed {title}")
+}
+
+/// What the task of an executed report request adds to its annotations:
+/// the released document, which the task offers to download.
+pub fn released_task_annotations(action: SigningAction, result: &Value) -> Option<Value> {
+    if !matches!(
+        action,
+        SigningAction::GenerateElectionReturns
+            | SigningAction::GenerateReports
+            | SigningAction::GenerateVvpat
+    ) {
+        return None;
+    }
+    let document_id = result.get("document_id").filter(|id| id.is_string())?;
+    Some(json!({
+        "document_id": document_id,
+        "protected": result.get("protected").cloned().unwrap_or(Value::Bool(false)),
+    }))
+}
+
 /// The executor of an action that reaches outside the database: it records
 /// the task in the approve transaction and leaves the effect to it.
 pub struct DispatchedExecutor {
@@ -276,6 +302,11 @@ impl SigningExecutor for DispatchedExecutor {
         request: &SigningRequestRow,
         _approvals: &[SigningApprovalRow],
     ) -> Result<ExecutionOutcome> {
+        // A held report's release is named for what it releases, so it is
+        // never released silently.
+        let name = reports::request_report_title(hasura_transaction, request)
+            .await?
+            .map(|title| release_task_name(&title));
         let task_execution_id = insert_signed_action_task(
             hasura_transaction,
             request.tenant_id,
@@ -286,6 +317,8 @@ impl SigningExecutor for DispatchedExecutor {
                 "action": request.action,
                 "code": request.code,
             }),
+            name.as_deref(),
+            request.election_id,
         )
         .await?;
         Ok(ExecutionOutcome::Dispatched {
@@ -330,6 +363,9 @@ pub struct EffectRefused {
     /// A stable code, kept as the request's result.
     pub code: String,
     pub message: String,
+    /// What people are shown of why, kept with the code in the request's
+    /// result: configuration checks they can act on, never an internal error.
+    pub reasons: Vec<String>,
 }
 
 impl fmt::Display for EffectRefused {
@@ -342,9 +378,19 @@ impl std::error::Error for EffectRefused {}
 
 /// A refusal before acting; see [`EffectRefused`].
 pub fn refuse(code: &str, message: impl Into<String>) -> anyhow::Error {
+    refuse_with_reasons(code, message, Vec::new())
+}
+
+/// A refusal that shows people `reasons`; see [`EffectRefused::reasons`].
+pub fn refuse_with_reasons(
+    code: &str,
+    message: impl Into<String>,
+    reasons: Vec<String>,
+) -> anyhow::Error {
     anyhow::Error::new(EffectRefused {
         code: code.to_owned(),
         message: message.into(),
+        reasons,
     })
 }
 
@@ -468,6 +514,7 @@ impl SignedActionEffects for ProductionEffects {
                     result => result,
                 }
             }
+            SigningAction::GenerateVvpat => vvpat::generate(hasura_transaction, request).await,
             other => Err(refuse(
                 "no-effect",
                 format!("{other} is not run by a signed action task"),
@@ -746,6 +793,11 @@ pub async fn run_claimed(
         )
         .await?;
     }
+    // The task of a released report downloads what it released.
+    if let Some(annotations) = released_task_annotations(request.action, &result) {
+        annotate_signed_action_task(&transaction, tenant_id, task_execution_id, &annotations)
+            .await?;
+    }
     set_signed_action_task_status(
         &transaction,
         tenant_id,
@@ -766,10 +818,10 @@ async fn settle_failure(
     error: anyhow::Error,
     progress: &EffectProgress,
 ) -> Result<RunOutcome> {
-    let code = match error.downcast_ref::<EffectRefused>() {
-        Some(refused) => Some(refused.code.clone()),
-        None if progress.reached_outside() => Some(EFFECT_PARTIAL.to_owned()),
-        None => None,
+    let (code, reasons) = match error.downcast_ref::<EffectRefused>() {
+        Some(refused) => (Some(refused.code.clone()), refused.reasons.clone()),
+        None if progress.reached_outside() => (Some(EFFECT_PARTIAL.to_owned()), Vec::new()),
+        None => (None, Vec::new()),
     };
     let transaction = client.transaction().await?;
     let Some(code) = code else {
@@ -796,7 +848,10 @@ async fn settle_failure(
         task.election_event_id,
         task.request_id,
         task.task_execution_id,
-        DispatchedResult::Failed { code: code.clone() },
+        DispatchedResult::Failed {
+            code: code.clone(),
+            reasons,
+        },
     )
     .await?;
     set_signed_action_task_status(
@@ -828,3 +883,36 @@ pub async fn run_dispatched(
 #[cfg(test)]
 #[path = "actions_tests.rs"]
 mod actions_tests;
+
+#[cfg(test)]
+mod release_task_tests {
+    use super::{release_task_name, released_task_annotations};
+    use sequent_core::signing::SigningAction;
+    use serde_json::json;
+
+    #[test]
+    fn a_released_report_s_task_downloads_it() {
+        assert_eq!(
+            release_task_name("Election Results (Election Return) – BANGKOK PCG"),
+            "Release signed Election Results (Election Return) – BANGKOK PCG"
+        );
+        let result = json!({"document_id": "4f1c", "protected": true, "sha256": "ab"});
+        assert_eq!(
+            released_task_annotations(SigningAction::GenerateElectionReturns, &result),
+            Some(json!({"document_id": "4f1c", "protected": true}))
+        );
+        assert_eq!(
+            released_task_annotations(SigningAction::GenerateReports, &json!({"document_id": "d"})),
+            Some(json!({"document_id": "d", "protected": false}))
+        );
+        // Another action's result, or none released: nothing to download.
+        assert_eq!(
+            released_task_annotations(SigningAction::OpenVoting, &result),
+            None
+        );
+        assert_eq!(
+            released_task_annotations(SigningAction::GenerateReports, &json!({})),
+            None
+        );
+    }
+}

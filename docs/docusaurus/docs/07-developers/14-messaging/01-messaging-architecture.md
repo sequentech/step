@@ -282,8 +282,15 @@ never handed to the provider (`dispatched_at` stays empty), unless it is a
 due retry (see [Retries and the sweep](#retries-and-the-sweep)). The
 retry rules then decide whether it is tried again.
 
-Timeouts, lost responses and 5xx answers are `UNKNOWN`. SDK retries are
-disabled so that only the ledger decides. States only move along
+A request that provably never left Step (`SendOutcome::NotSent`: name
+resolution, connection, proxy, credentials or signing failed before the
+request was written) is sent once more at once, unless it is a code that
+expired or that a newer code to the same recipient replaced; still not
+sent, it is a transient `FAILED`. Timeouts, lost responses, unreadable
+answers and 5xx answers are `UNKNOWN`. An AWS failure records the HTTP
+status, AWS's error code and request id, never AWS's message text, which
+can quote the destination. SDK retries are disabled so that only the
+ledger decides. States only move along
 `MessageAttemptState::can_transition_to`, enforced in SQL, so late or
 repeated reports can't regress a delivered message. `QUEUED` can move
 straight to `DELIVERED`.
@@ -422,7 +429,11 @@ as long as needed.
   per row with `last_reconciled_at`. Each pass has a cap and a time budget;
   one bad account or row is logged and skipped, never aborting the pass.
   `UNKNOWN` older than 24 hours is flagged **Unresolved**: never turned into
-  `FAILED`.
+  `FAILED`, except a code. An `UNKNOWN` code that expired, or that a newer
+  code to the same recipient (same tenant, destination digest and event)
+  replaced, becomes a permanent `FAILED` with why after its own reason,
+  and counts as reconciled: delivered or not, it can't be used, and it is
+  never resent.
 - Rows still `QUEUED` when the upgrade ran are treated as maybe-sent
   (`UNKNOWN`), never resent.
 - Notices sent through harvest carry `election_ids`, so Post restrictions

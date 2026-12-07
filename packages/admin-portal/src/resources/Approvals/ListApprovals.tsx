@@ -18,6 +18,7 @@ import {
     useReference,
     useSidebarState,
     useGetOne,
+    useGetList,
     useStoreContext,
 } from "react-admin"
 import {AdminDateField} from "@/components/AdminDateTime"
@@ -63,8 +64,12 @@ import {IQueueFilter, restorableListParams} from "./rememberedFilters"
 import {profileFieldLabel} from "./approvalMatrix"
 import {
     applicantData,
+    IRegistryVoter,
     applicantName,
+    applicantNameWithMiddle,
     decisionDetails,
+    foldMiddleName,
+    matchedVoterId,
     enrollmentSummary,
     waitingTime,
 } from "./approvalReview"
@@ -140,6 +145,45 @@ const ReferenceLine: React.FC<{applicationId: Identifier}> = ({applicationId}) =
             {t("approvalsScreen.list.reference", {reference})}
         </Muted>
     ) : null
+}
+
+/**
+ * The applicant's name in the Voter column. Without a middle name of its own, the enrollment
+ * shows the matched registry voter's, marked as coming from the voter list.
+ */
+const VoterNameCell: React.FC<{record: Sequent_Backend_Applications}> = ({record}) => {
+    const {t} = useTranslation()
+    const [tenantId] = useTenantStore()
+    const authContext = useContext(AuthContext)
+    // The voter lookup has no election alias: refused for Post-limited users (meta#15728).
+    const isPostLimited = authContext.permissionLabels.length > 0
+    const voterId = matchedVoterId(record)
+    const needsRegistry =
+        !isPostLimited && !!voterId && !foldMiddleName(applicantData(record).middleName ?? "")
+    const {data} = useGetList<IRegistryVoter & {id: string}>(
+        "user",
+        {
+            filter: {
+                tenant_id: tenantId,
+                election_event_id: record.election_event_id,
+                user_ids: [voterId],
+            },
+            pagination: {page: 1, perPage: 1},
+            sort: {field: "id", order: "ASC"},
+        },
+        // Cached, so paging or re-rendering the list doesn't fetch the voter again.
+        {enabled: needsRegistry, staleTime: 5 * 60 * 1000}
+    )
+    const voter = needsRegistry ? data?.find((candidate) => candidate.id === voterId) : undefined
+    const {name, middleFromRegistry} = applicantNameWithMiddle(record, voter)
+    return (
+        <>
+            <CellTitle>
+                {name || applicantName(record) || t("approvalsScreen.list.unnamed")}
+            </CellTitle>
+            {middleFromRegistry && <Muted>{t("approvalsScreen.list.middleFromRegistry")}</Muted>}
+        </>
+    )
 }
 
 const ApprovalsList = ({
@@ -291,9 +335,7 @@ const ApprovalsList = ({
                 sortable={false}
                 render={(record: Sequent_Backend_Applications) => (
                     <>
-                        <CellTitle>
-                            {applicantName(record) || t("approvalsScreen.list.unnamed")}
-                        </CellTitle>
+                        <VoterNameCell record={record} />
                         <Muted>{applicantData(record).email}</Muted>
                         <ReferenceLine applicationId={record.id} />
                     </>

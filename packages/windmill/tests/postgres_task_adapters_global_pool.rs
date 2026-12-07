@@ -312,6 +312,9 @@ fn insert_tasks_execution_commits_the_task_with_its_columns() {
                 "id": task.id,
                 "tenant_id": ids.id(1),
                 "election_event_id": ids.id(2),
+                // The Post a task acts on (sequentech/meta#15628): an export
+                // of the whole event has none.
+                "election_id": null,
                 "name": "Export event",
                 "type": "EXPORT_ELECTION_EVENT",
                 "execution_status": "IN_PROGRESS",

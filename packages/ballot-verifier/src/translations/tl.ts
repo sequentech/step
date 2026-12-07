@@ -41,6 +41,8 @@ const tagalogTranslation = {
                 "Hindi ma-load ang mga balotang inilathala para sa election event na ito, kaya hindi pa maberipika ang sinisiyasat na balotang ito. Pakisubukang muli.",
             styleErrorDescription:
                 "Ang ballot style ng sinisiyasat na balotang ito ay hindi ang inilathala para sa halalan: iba ang public key o ang mga contest at kandidato nito, o hindi ito nailathala. Hindi mapagkakatiwalaan ang balota.",
+            voterSignatureErrorDescription:
+                "Hinihingi ng election event na ito na dala ng bawat balota ang lagda at kredensyal ng botante nito, at kulang ang sinisiyasat na balotang ito sa isa sa mga iyon. Hindi mapagkakatiwalaan ang balota.",
             legacyBallotWarning:
                 "Gumagamit ang sinisiyasat na balotang ito ng lumang format na ang Ballot ID ay hindi sumasaklaw sa ballot style. Hindi makukumpirma ng Ballot ID nito na na-encrypt ang balota gamit ang inilathalang susi ng halalan.",
             useSampleLink: "Gamitin ang sample na balota",
@@ -89,6 +91,11 @@ const tagalogTranslation = {
             blankBallot: "Blangkong balota",
             acclamationDescription:
                 "Ang paligsahang ito ay napagpasyahan sa pamamagitan ng aklamasyon. Ang mga kandidato nito ay nahalal nang walang botohan, kaya walang opsyong mapipili at walang botong naitatala.",
+            voterSignatureValid: "Lagda ng botante: wasto",
+            voterCredentialValid:
+                "Kredensyal ng botante: wasto, inisyu ng credential issuer na inilathala para sa event",
+            voterCredentialDescription:
+                "Sa election event na ito, nilalagdaan ng Voting Portal ang bawat balota gamit ang isang browser key na hindi maaaring i-export, at itinatali ng kredensyal ang key na iyon sa isang botante ng event. Kinikilala lamang ng kredensyal ang botante sa pamamagitan ng isang hash na para lamang sa event, kaya hindi nito ipinapakita kung sino ang botante.",
         },
         footer: {
             poweredBy: "Pinapagana ng <1></1>",

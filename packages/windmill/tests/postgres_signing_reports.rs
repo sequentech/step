@@ -55,7 +55,7 @@ use windmill::postgres::signing_report_release::{
 use windmill::services::signing::actions::reports::{
     held_report_requests, hold_tally_report, mail_held_report, release_report,
     start_held_tally_reports, start_report_signing, sweep_held_mails, tally_subject_key, HeldMail,
-    ReportPublisher, ReportRenderer, ReportToSign, TallyReport, TallyRequester,
+    HeldReportRequest, ReportPublisher, ReportRenderer, ReportToSign, TallyReport, TallyRequester,
 };
 use windmill::services::signing::actions::transmission::sha256_hex;
 use windmill::services::signing::actions::{
@@ -2461,6 +2461,148 @@ async fn a_released_initialization_report_initializes_its_post() {
         .unwrap()
         .get(0);
     assert_eq!(initialized, Some(true));
+}
+
+/// The held report request of `s`, as `reader` reads it.
+async fn held_entry(
+    client: &mut deadpool_postgres::Client,
+    reader: &SigningCaller,
+    s: &Signed,
+) -> HeldReportRequest {
+    let tx = client.transaction().await.unwrap();
+    let found = held_report_requests(&tx, reader, s.w.tenant, s.w.event)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.request_id == s.summary.id)
+        .expect("the held report's request");
+    tx.rollback().await.unwrap();
+    found
+}
+
+/// meta#15617: a held election return, once its last signature is in, is
+/// released where the Results menu reads it live (the results row, not the
+/// tally's snapshot), its request keeps the download after it ran, the task
+/// names and downloads what it released, and the log says who gave the final
+/// signature and which document was stored. No tally runs again.
+#[tokio::test]
+async fn a_released_election_return_downloads_from_its_request_task_and_log() {
+    let preset = &PRESETS[0];
+    let w = world(preset.label).await;
+    let (_session, results_event_id) = held_initialization_report(&w).await;
+    let target = ReleaseTarget::TallyResult {
+        results_event_id,
+        election_id: w.post,
+        area_id: None,
+        report_type: ReportType::ELECTORAL_RESULTS.to_string(),
+    };
+    let s = signed_to(w, preset, None, Some(target)).await;
+    let reader = s.w.signer("return-reader", ACTION);
+    let mut client = s.w.pool.get().await.unwrap();
+
+    // All signatures in: the request shows its progress, nothing released.
+    let before = held_entry(&mut client, &reader, &s).await;
+    assert_eq!(before.status, SigningRequestStatus::Completed);
+    assert_eq!(before.signatures, i64::from(preset.required));
+    assert_eq!(before.required, i32::from(preset.required));
+    assert_eq!(before.released_document_id, None);
+    assert_eq!(
+        before.results_document_id.as_deref(),
+        Some("post-results.json")
+    );
+    // Its task says what it releases.
+    let task_name: String = client
+        .query_one(
+            "SELECT name FROM sequent_backend.tasks_execution WHERE id = $1",
+            &[&s.task.task_execution_id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(
+        task_name.starts_with("Release signed Election Results (Election Return)"),
+        "{task_name}"
+    );
+
+    let effects = ReleaseEffects {
+        documents: s.documents.clone(),
+        publications: Arc::new(ToResultRows(Arc::new(Publications::new(
+            s.documents.clone(),
+            false,
+        )))),
+    };
+    let run = run_dispatched(&mut client, &effects, &NoSeal, &s.task)
+        .await
+        .unwrap();
+    let RunOutcome::Executed(result) = run else {
+        panic!("{run:?}");
+    };
+    let released: Uuid = result["document_id"].as_str().unwrap().parse().unwrap();
+
+    // The live results row offers the signed PDF beside the same results.
+    let documents: Value = client
+        .query_one(
+            "SELECT documents FROM sequent_backend.results_election
+             WHERE results_event_id = $1 AND election_id = $2",
+            &[&results_event_id, &s.w.post],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(documents["pdf"], json!(released.to_string()));
+    assert_eq!(documents["json"], json!("post-results.json"));
+
+    // The executed request keeps its download, for the same results.
+    let after = held_entry(&mut client, &reader, &s).await;
+    assert_eq!(after.status, SigningRequestStatus::Executed);
+    assert_eq!(after.released_document_id, Some(released));
+    assert!(after.released_at.is_some());
+    assert_eq!(
+        after.results_document_id.as_deref(),
+        Some("post-results.json")
+    );
+
+    // The task succeeded and downloads the released document.
+    let task = client
+        .query_one(
+            "SELECT execution_status, annotations, election_id
+             FROM sequent_backend.tasks_execution WHERE id = $1",
+            &[&s.task.task_execution_id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(task.get::<_, String>(0), "SUCCESS");
+    let annotations: Value = task.get(1);
+    assert_eq!(annotations["document_id"], json!(released.to_string()));
+    // The task is of the request's Post, which Hasura's task list filters by
+    // the caller's permission labels (meta#15628).
+    assert_eq!(task.get::<_, Option<Uuid>>(2), Some(s.w.post));
+
+    // The log names the release, its final signer and the document.
+    let logged = client
+        .query_one(
+            "SELECT username, body FROM sequent_backend.signing_log_outbox
+             WHERE tenant_id = $1 AND election_event_id = $2
+                 AND statement_kind = 'SigningActionExecuted' AND entry = 0
+                 AND body->'details'->>'released_document_id' = $3",
+            &[&s.w.tenant, &s.w.event, &released.to_string()],
+        )
+        .await
+        .unwrap();
+    let final_signer = format!("sbei-{}-name", preset.required - 1);
+    assert_eq!(
+        logged.get::<_, Option<String>>(0),
+        Some(final_signer.clone())
+    );
+    let body: Value = logged.get(1);
+    assert_eq!(body["details"]["final_signer"], json!(final_signer));
+    let description = body["description"].as_str().unwrap();
+    assert!(
+        description.starts_with("Released the signed Election Results (Election Return)")
+            && description.contains(&released.to_string())
+            && description.contains(&final_signer),
+        "{description}"
+    );
 }
 
 /// Signed by server-held keys, the initialization report initializes its

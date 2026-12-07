@@ -84,6 +84,18 @@ type Story = StoryObj<Scenario>
 
 const SEARCH = "Not in the list? Search the registry by name or email"
 
+/**
+ * What the rules decided shows in the decision row, and again in the
+ * enrollment's record (a table cell, folded away until opened).
+ */
+const expectDecided = async (canvas: ReturnType<typeof within>, decided: string) => {
+    const [row, record, ...more] = canvas.getAllByText(decided)
+    expect(more).toHaveLength(0)
+    expect(row.closest("td")).toBeNull()
+    await expect(row).toBeVisible()
+    expect(record.tagName).toBe("TD")
+}
+
 /** The enrollment once it has loaded. */
 const opened = (canvasElement: HTMLElement, name: string) =>
     within(canvasElement).findByRole("heading", {name, level: 2})
@@ -138,7 +150,7 @@ export const OneDetailDiffers: Story = {
                     "to check this enrollment."
             )
         ).toBeVisible()
-        await expect(canvas.getByText("Rule 5 of matrix version 1")).toBeVisible()
+        await expectDecided(canvas, "Rule 5 of matrix version 1 · Send to a person")
         await expect(canvas.getByText("Exactly 1 detail differs")).toBeVisible()
         await expect(canvas.getByText("Embassy matches")).toBeVisible()
 
@@ -177,7 +189,7 @@ export const OneDetailDiffers: Story = {
         expect(listFilters("user")[0]).toEqual({
             tenant_id: TENANT_ID,
             election_event_id: EVENT_ID,
-            election_id: undefined,
+            enabled: true,
             first_name: {IsLike: "Alice"},
             last_name: {IsLike: "Example"},
             attributes: {dateOfBirth: "1990-05-17", embassy: "Madrid"},
@@ -456,7 +468,7 @@ export const TypedByHand: Story = {
         await expect(
             canvas.getByText(/^The voter typed their details by hand instead of scanning an ID\./)
         ).toBeVisible()
-        await expect(canvas.getByText("Rule 2 of matrix version 1")).toBeVisible()
+        await expectDecided(canvas, "Rule 2 of matrix version 1 · Send to a person")
         await expect(canvas.getByText("Identity typed by hand")).toBeVisible()
         await expect(canvas.getByText("Check them face to face before approving")).toBeVisible()
         const checked = canvas.getByRole("checkbox", {
@@ -539,7 +551,7 @@ export const SearchTheRegistry: Story = {
         ).toEqual([
             expect.stringMatching(/^AEAlice Example.*3 of 4 details match$/),
             expect.stringMatching(/^AEAlicia Example/),
-            expect.stringMatching(/^RERobert Example.*Already enrolled$/),
+            expect.stringMatching(/^RERobert Example.*Already enrolled · .+$/),
             expect.stringMatching(/^None of these is the voter/),
         ])
         // A voter who is already enrolled can't be chosen.
@@ -548,7 +560,7 @@ export const SearchTheRegistry: Story = {
             ["first_name", "last_name", "email"].map((column) => ({
                 tenant_id: TENANT_ID,
                 election_event_id: EVENT_ID,
-                election_id: undefined,
+                enabled: true,
                 [column]: {IsLike: "example"},
             }))
         )
@@ -684,7 +696,15 @@ export const ApprovedEnrollment: Story = {
         await expect(
             canvas.getByText("admin approved this enrollment on Jan 13, 2026.")
         ).toBeVisible()
-        await expect(canvas.getByText("Rule 5 of matrix version 1")).toBeVisible()
+        // The decision row and the record at enrollment both show what the rules decided.
+        const decided = canvas.getAllByText("Rule 5 of matrix version 1 · Send to a person")
+        expect(decided).toHaveLength(2)
+        for (const line of decided) await expect(line).toBeVisible()
+        await expect(
+            within(canvas.getByRole("region", {name: /^At enrollment/})).getByRole("row", {
+                name: "Rules decided Rule 5 of matrix version 1 · Send to a person",
+            })
+        ).toBeVisible()
         // A decided enrollment shows what the applicant wrote, without the steps.
         await expect(canvas.getByRole("row", {name: /Embassy Lisbon/})).toBeVisible()
         expect(canvas.queryByRole("list", {name: "Review steps"})).toBeNull()
@@ -724,7 +744,7 @@ export const RejectedEnrollment: Story = {
                 "The approval rules rejected this enrollment automatically: no matching voter."
             )
         ).toBeVisible()
-        await expect(canvas.getByText("Last rule of matrix version 1")).toBeVisible()
+        await expectDecided(canvas, "Last rule of matrix version 1 · Reject")
         await userEvent.click(canvas.getByRole("button", {name: "See the rule"}))
         expect(args.onViewRule).toHaveBeenCalledWith(
             expect.objectContaining({
