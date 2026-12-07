@@ -16,7 +16,7 @@ use crate::postgres::tally_session::{
     set_tally_session_completed as set_tally_session_completed_in_db, update_tally_session_status,
 };
 use crate::postgres::tally_session_contest::{
-    get_tally_session_contests, get_tally_session_highest_batch, insert_tally_session_contest,
+    get_tally_session_contests, get_tally_session_highest_batch, insert_many_tally_session_contests,
 };
 use crate::postgres::tally_session_execution::{
     get_last_tally_session_execution, insert_tally_session_execution,
@@ -35,13 +35,13 @@ use crate::services::electoral_log::ElectoralLog;
 use crate::services::protocol_manager::get_event_board;
 use anyhow::{anyhow, Context, Result};
 use b3::messages::newtypes::BatchNumber;
+use chrono::Local;
 use deadpool_postgres::{Client as DbClient, Transaction};
 use futures::try_join;
 use sequent_core::ballot::{
-    BallotStyle as SequentBallotStyle, ContestEncryptionPolicy, DecodedBallotsInclusionPolicy,
-    DelegatedVotingPolicy, Weight, WeightedVotingPolicy,
+    AreaAnnotations, ContestEncryptionPolicy, DecodedBallotsInclusionPolicy, DelegatedVotingPolicy,
+    Weight, WeightedVotingPolicy,
 };
-use sequent_core::ballot_codec::multi_ballot::votable_contests;
 use sequent_core::serialization::deserialize_with_path::*;
 use sequent_core::services::area_tree::ContestsData;
 use sequent_core::services::area_tree::TreeNode;
@@ -54,6 +54,7 @@ use sequent_core::types::hasura::core::{
 };
 use sequent_core::types::hasura::core::{Contest, ElectionEvent};
 use sequent_core::types::keycloak::VOTE_WEIGHT_BATCHES;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -212,6 +213,9 @@ fn generate_initial_tally_status(
     }
 }
 
+/// How many tally session contests are inserted in one statement.
+const TALLY_SESSION_CONTESTS_INSERT_CHUNK: usize = 5000;
+
 /// How many published ballot styles are read and parsed at a time.
 const PUBLISHED_STYLES_PAGE_SIZE: i64 = 64;
 
@@ -231,29 +235,62 @@ struct PublishedStyleSummary {
     non_plurality_contest_ids: Vec<String>,
 }
 
-impl From<&SequentBallotStyle> for PublishedStyleSummary {
-    fn from(ballot_style: &SequentBallotStyle) -> Self {
+/// The fields of a stored ballot style that starting a tally reads. Parsing
+/// into this instead of the whole `BallotStyle` skips every candidate and
+/// presentation, which is most of a style and most of the time spent reading
+/// it. The field names are the ones `BallotStyle` and its `Contest` serialize.
+#[derive(Deserialize)]
+struct PublishedStyleFields {
+    election_id: String,
+    area_id: String,
+    area_annotations: Option<AreaAnnotations>,
+    contests: Vec<PublishedContestFields>,
+}
+
+#[derive(Deserialize)]
+struct PublishedContestFields {
+    id: String,
+    is_acclaimed: Option<bool>,
+    counting_algorithm: Option<CountingAlgType>,
+}
+
+impl From<PublishedStyleFields> for PublishedStyleSummary {
+    fn from(ballot_style: PublishedStyleFields) -> Self {
         // An absent weight and an explicit 1 are the same value.
         let has_area_weight = ballot_style
             .area_annotations
             .as_ref()
             .map(|annotations| annotations.get_weight())
             .is_some_and(|weight| weight != Weight::default());
+        // An acclaimed contest is shown to the voter but never encoded, as in
+        // `sequent_core::ballot::Contest::is_acclaimed`.
+        let votable: Vec<&PublishedContestFields> = ballot_style
+            .contests
+            .iter()
+            .filter(|contest| !contest.is_acclaimed.unwrap_or(false))
+            .collect();
         PublishedStyleSummary {
-            election_id: ballot_style.election_id.clone(),
-            area_id: ballot_style.area_id.clone(),
             has_area_weight,
-            votable_contest_ids: votable_contests(&ballot_style.contests)
-                .map(|contest| contest.id.clone())
-                .collect(),
-            non_plurality_contest_ids: votable_contests(&ballot_style.contests)
+            votable_contest_ids: votable.iter().map(|contest| contest.id.clone()).collect(),
+            non_plurality_contest_ids: votable
+                .iter()
                 .filter(|contest| {
-                    contest.get_counting_algorithm() != CountingAlgType::PluralityAtLarge
+                    contest.counting_algorithm.unwrap_or_default()
+                        != CountingAlgType::PluralityAtLarge
                 })
                 .map(|contest| contest.id.clone())
                 .collect(),
+            election_id: ballot_style.election_id,
+            area_id: ballot_style.area_id,
         }
     }
+}
+
+/// The summary of one stored ballot style, read from its `ballot_eml`.
+fn summarize_published_style(ballot_eml: &str) -> Result<PublishedStyleSummary> {
+    let fields: PublishedStyleFields =
+        deserialize_str(ballot_eml).map_err(|error| anyhow!("{error:?}"))?;
+    Ok(fields.into())
 }
 
 /// Reads the published ballot styles of the elections a page at a time and
@@ -285,11 +322,11 @@ async fn get_published_style_summaries(
         for (id, ballot_eml) in page {
             let ballot_eml = ballot_eml
                 .ok_or_else(|| anyhow!("Published ballot style {id} has no ballot EML"))?;
-            let ballot_style: SequentBallotStyle =
-                deserialize_str(&ballot_eml).map_err(|error| {
-                    anyhow!("Could not read published ballot style {id}: {error:?}")
-                })?;
-            summaries.push(PublishedStyleSummary::from(&ballot_style));
+            summaries.push(
+                summarize_published_style(&ballot_eml).map_err(|error| {
+                    anyhow!("Could not read published ballot style {id}: {error}")
+                })?,
+            );
         }
     }
 }
@@ -316,22 +353,34 @@ pub async fn insert_tally_session_contests(
     let mut batch: BatchNumber =
         get_tally_session_highest_batch(hasura_transaction, tenant_id, election_event_id).await?;
 
+    // The ids and timestamps the table would default to are set here, because
+    // the batched insert writes every column.
+    let now = Local::now();
+    let mut contests: Vec<TallySessionContest> = Vec::new();
     for (election_id, area_id, contest_id) in required_decryption_sets(
         published_ballot_styles,
         configuration.get_contest_encryption_policy(),
     ) {
-        insert_tally_session_contest(
-            hasura_transaction,
-            tenant_id,
-            election_event_id,
-            &area_id,
+        contests.push(TallySessionContest {
+            id: Uuid::new_v4().to_string(),
+            tenant_id: tenant_id.to_string(),
+            election_event_id: election_event_id.to_string(),
+            area_id,
             contest_id,
-            batch,
-            tally_session_id,
-            &election_id,
-        )
-        .await?;
+            session_id: batch as i32,
+            created_at: Some(now),
+            last_updated_at: Some(now),
+            labels: None,
+            annotations: None,
+            tally_session_id: tally_session_id.to_string(),
+            election_id,
+        });
         batch += VOTE_WEIGHT_BATCHES as BatchNumber;
+    }
+    // One statement per chunk instead of one per row: an event with thousands
+    // of areas has tens of thousands of rows.
+    for chunk in contests.chunks(TALLY_SESSION_CONTESTS_INSERT_CHUNK) {
+        insert_many_tally_session_contests(hasura_transaction, chunk.to_vec()).await?;
     }
     Ok(())
 }
@@ -1293,7 +1342,7 @@ pub async fn begin_tally_session_recount(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sequent_core::ballot::{AreaAnnotations, Contest as SequentContest};
+    use sequent_core::ballot::{BallotStyle as SequentBallotStyle, Contest as SequentContest};
 
     fn contest(id: &str, is_acclaimed: bool) -> SequentContest {
         SequentContest {
@@ -1327,7 +1376,12 @@ mod tests {
     }
 
     fn summaries(styles: &[SequentBallotStyle]) -> Vec<PublishedStyleSummary> {
-        styles.iter().map(PublishedStyleSummary::from).collect()
+        styles.iter().map(summary).collect()
+    }
+
+    /// The summary read back from the style as it is stored.
+    fn summary(style: &SequentBallotStyle) -> PublishedStyleSummary {
+        summarize_published_style(&serde_json::to_string(style).unwrap()).unwrap()
     }
 
     #[test]
@@ -1348,14 +1402,22 @@ mod tests {
                 votable_contest_ids: vec!["plurality".to_string(), "ranked".to_string()],
                 non_plurality_contest_ids: vec!["ranked".to_string()],
             },
-            PublishedStyleSummary::from(&style)
+            summary(&style)
         );
 
         style.area_annotations = Some(AreaAnnotations {
             weight: Some(Weight::default()),
             ..Default::default()
         });
-        assert!(!PublishedStyleSummary::from(&style).has_area_weight);
+        assert!(!summary(&style).has_area_weight);
+    }
+
+    #[test]
+    fn style_summary_refuses_a_style_missing_what_it_reads() {
+        assert!(
+            summarize_published_style(r#"{"election_id": "election", "contests": []}"#).is_err()
+        );
+        assert!(summarize_published_style("not json").is_err());
     }
 
     #[test]
