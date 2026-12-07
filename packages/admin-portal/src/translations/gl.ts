@@ -4159,8 +4159,14 @@ const galegoTranslation: TranslationType = {
             skippedElections: {
                 dismiss: "Descartar",
                 title: "Algunhas eleccións seguen pechadas",
+                publicationTitle_one: "{{count}} elección non está nesta publicación",
+                publicationTitle_other: "{{count}} eleccións non están nesta publicación",
                 ballotBoxSealPolicy:
                     "{{name}} segue pechada: a súa votación pechouse e Selar ao pechar fai que o peche sexa definitivo.",
+                keysCeremonyMissing:
+                    "{{name}} aínda non ten cerimonia de chaves. Realice a súa cerimonia de chaves e despois volva xerar a publicación do evento ou publíquea desde a súa propia lapela Publicar.",
+                keysCeremonyUnfinished:
+                    "A cerimonia de chaves de {{name}} non rematou. Cando remate, volva xerar a publicación do evento ou publíquea desde a súa propia lapela Publicar.",
                 other: "{{name}} quedou como estaba ({{reason}}).",
             },
             dialog: {

@@ -4742,8 +4742,14 @@ const englishTranslation = {
             skippedElections: {
                 dismiss: "Dismiss",
                 title: "Some elections stay closed",
+                publicationTitle_one: "{{count}} election is not in this publication",
+                publicationTitle_other: "{{count}} elections are not in this publication",
                 ballotBoxSealPolicy:
                     "{{name}} stays closed: its voting has closed and Seal at close makes closing final.",
+                keysCeremonyMissing:
+                    "{{name}} has no keys ceremony yet. Run its keys ceremony, then generate the event publication again or publish it from its own Publish tab.",
+                keysCeremonyUnfinished:
+                    "{{name}}'s keys ceremony hasn't finished. When it has, generate the event publication again or publish it from its own Publish tab.",
                 other: "{{name}} was left as it was ({{reason}}).",
             },
             dialog: {

@@ -4195,8 +4195,15 @@ const frenchTranslation: TranslationType = {
             skippedElections: {
                 dismiss: "Fermer",
                 title: "Certaines élections restent closes",
+                publicationTitle_one: "{{count}} élection ne figure pas dans cette publication",
+                publicationTitle_other:
+                    "{{count}} élections ne figurent pas dans cette publication",
                 ballotBoxSealPolicy:
                     "{{name}} reste close : son vote est clôturé et Sceller à la clôture rend la clôture définitive.",
+                keysCeremonyMissing:
+                    "{{name}} n'a pas encore de cérémonie des clés. Effectuez sa cérémonie des clés, puis générez à nouveau la publication de l'événement ou publiez-la depuis son propre onglet Publier.",
+                keysCeremonyUnfinished:
+                    "La cérémonie des clés de {{name}} n'est pas terminée. Une fois terminée, générez à nouveau la publication de l'événement ou publiez-la depuis son propre onglet Publier.",
                 other: "{{name}} a été laissée en l'état ({{reason}}).",
             },
             dialog: {

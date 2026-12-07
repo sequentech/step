@@ -4628,8 +4628,14 @@ const spanishTranslation: TranslationType = {
             skippedElections: {
                 dismiss: "Descartar",
                 title: "Algunas elecciones siguen cerradas",
+                publicationTitle_one: "{{count}} elección no está en esta publicación",
+                publicationTitle_other: "{{count}} elecciones no están en esta publicación",
                 ballotBoxSealPolicy:
                     "{{name}} sigue cerrada: su votación se ha cerrado y Sellar al cierre hace que el cierre sea definitivo.",
+                keysCeremonyMissing:
+                    "{{name}} aún no tiene ceremonia de claves. Realice su ceremonia de claves y después vuelva a generar la publicación del evento o publíquela desde su propia pestaña Publicar.",
+                keysCeremonyUnfinished:
+                    "La ceremonia de claves de {{name}} no ha terminado. Cuando termine, vuelva a generar la publicación del evento o publíquela desde su propia pestaña Publicar.",
                 other: "{{name}} se ha dejado como estaba ({{reason}}).",
             },
             dialog: {

@@ -4174,8 +4174,14 @@ const catalanTranslation: TranslationType = {
             skippedElections: {
                 dismiss: "Descartar",
                 title: "Algunes eleccions continuen tancades",
+                publicationTitle_one: "{{count}} elecció no forma part d'aquesta publicació",
+                publicationTitle_other: "{{count}} eleccions no formen part d'aquesta publicació",
                 ballotBoxSealPolicy:
                     "{{name}} continua tancada: la seva votació s'ha tancat i «Segellar en tancar» fa que el tancament sigui definitiu.",
+                keysCeremonyMissing:
+                    "{{name}} encara no té cerimònia de claus. Feu la seva cerimònia de claus i després torneu a generar la publicació de l'esdeveniment o publiqueu-la des de la seva pròpia pestanya Publicar.",
+                keysCeremonyUnfinished:
+                    "La cerimònia de claus de {{name}} no ha acabat. Quan acabi, torneu a generar la publicació de l'esdeveniment o publiqueu-la des de la seva pròpia pestanya Publicar.",
                 other: "{{name}} s'ha deixat com estava ({{reason}}).",
             },
             dialog: {
