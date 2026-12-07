@@ -4,9 +4,18 @@
 import React from "react"
 import type {StoryObj} from "@storybook/react-vite"
 import {expect, userEvent, waitFor, within} from "storybook/test"
+import {EVotingStatus} from "@sequentech/ui-core"
 import {TENANT_ID} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
-import {STORY_IDS} from "@/__stories__/fixtures"
+import {
+    STORY_IDS,
+    electionPresentation,
+    electionRecord,
+    electionStatus,
+    eventRecord,
+    eventStatus,
+} from "@/__stories__/fixtures"
+import {EStoryWorkflow} from "../../../../ui-essentials/.storybook/globals"
 import {ListElection} from "./ListElection"
 import {
     ElectionLayout,
@@ -66,6 +75,48 @@ export const Populated: Story = {
         expect(reads("getList", "sequent_backend_election")[0].args[1]).toMatchObject({
             filter: {tenant_id: TENANT_ID},
         })
+    },
+}
+
+/**
+ * VOTE-FREEZE: the Status column says which Posts are paused. The council Post
+ * is paused itself; the mayoral Post is open, but its event is paused.
+ */
+export const PausedPosts: Story = {
+    parameters: {widgets: ["PausedStatus"]},
+    beforeEach: ({args}) =>
+        setUpElections(args, undefined, {
+            elections: [
+                electionRecord(EStoryWorkflow.STARTED, {
+                    status: {
+                        ...electionStatus(EStoryWorkflow.STARTED),
+                        voting_status: EVotingStatus.PAUSED,
+                    },
+                }),
+                electionRecord(EStoryWorkflow.STARTED, {
+                    id: STORY_IDS.secondElection,
+                    description: "Choose the mayor",
+                    presentation: electionPresentation("Mayoral election"),
+                }),
+            ],
+            event: eventRecord(EStoryWorkflow.STARTED, {
+                status: {
+                    ...eventStatus(EStoryWorkflow.STARTED),
+                    voting_status: EVotingStatus.PAUSED,
+                },
+            }),
+        }),
+    play: async ({canvasElement}) => {
+        await expect(
+            await within(canvasElement).findByRole("columnheader", {name: "Status"})
+        ).toBeVisible()
+        const council = await row(canvasElement, "Choose the council members")
+        await expect(await within(council).findByText("Paused")).toBeVisible()
+        // A paused Post is paused, whatever its event is.
+        expect(within(council).queryByText("Paused at event level")).toBeNull()
+        const mayor = await row(canvasElement, "Choose the mayor")
+        await expect(await within(mayor).findByText("Paused at event level")).toBeVisible()
+        expect(within(mayor).queryByText("Paused")).toBeNull()
     },
 }
 
