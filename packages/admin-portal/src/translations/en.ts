@@ -7143,18 +7143,20 @@ const englishTranslation = {
         },
         lifecycle: {
             signedClose: {
-                title: "Signed close deadline",
-                deadline: "{{election}}: {{time}} · authorized by configuration {{code}}.",
-                explanation:
-                    "This signed deadline remains authoritative after the editable schedule is changed or removed. The scheduler closes its authorized channels that are still open.",
+                title: "Automatic close at {{election}}",
+                notice: "Voting closes automatically on {{time}} (signed in configuration {{code}} by {{signers}}). Changing the schedule won't move this; it needs a new signed configuration.",
+                noticeNoSigners:
+                    "Voting closes automatically on {{time}} (configuration {{code}}). Changing the schedule won't move this; it needs a new configuration.",
+                channels: "Channels: {{channels}}.",
                 reached:
-                    "This signed deadline has passed. Check the current voting state and audit log; processing has not been recorded yet.",
-                processed: "Signed close deadline processed at {{time}}.",
-                signedAt: "Signed deadline: {{time}}.",
-                channels: "Channels still covered by this deadline: {{channels}}.",
-                result: "Consult the voting state and audit log for the actual changes and complete result.",
+                    "This time has passed, but the close hasn't been recorded yet. Check the voting status and the audit log.",
+                processed: "Signed close ran on {{time}}",
+                result: "It was set for {{time}} (signed in configuration {{code}} by {{signers}}). The voting status and audit log show what it changed.",
+                resultNoSigners:
+                    "It was set for {{time}} (configuration {{code}}). The voting status and audit log show what it changed.",
+                signedAt: "Signed closing time: {{time}}.",
                 unavailable:
-                    "Unable to load signed close deadlines. Check the published schedule and audit log.",
+                    "Couldn't load the signed closing times. Check the published schedule and the audit log.",
             },
             picker: {
                 noMatch: "No timezone matches. Type a city, country, zone, abbreviation or offset.",
