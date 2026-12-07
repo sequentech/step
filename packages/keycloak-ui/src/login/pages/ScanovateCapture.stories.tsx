@@ -695,7 +695,7 @@ export const IPadSafariStraightToTheFaceCheck: Story = {
 /**
  * Chrome on an iPad without Request Desktop Site is asked to turn it on before
  * any camera opens. Check again starts over with what the browser now sends,
- * using no attempt; Continue anyway goes on to the scan.
+ * using no attempt.
  */
 export const IPadChromeAskedForDesktopSite: Story = {
     beforeEach: () => {
@@ -727,15 +727,12 @@ export const IPadChromeAskedForDesktopSite: Story = {
         await expect(sent.action).toBe("retry")
         await expect(sent.device_ipad).toBe("true")
         await expect(sent.device_ipad_browser).toBe("found")
-
-        await userEvent.click(canvas.getByRole("button", {name: "Continue anyway"}))
-        await expect(await heading(canvasElement, "Scan your ID")).toBeInTheDocument()
     },
 }
 
 /**
- * Chrome without Request Desktop Site gone on anyway: the face check's tip
- * also says how to turn it on.
+ * Chrome without Request Desktop Site can go on anyway, to the scan and the
+ * face check, whose tip then also says how to turn it on.
  */
 export const IPadChromeContinuedFaceStepTip: Story = {
     beforeEach: () => seenAs(IPAD_CHROME),
