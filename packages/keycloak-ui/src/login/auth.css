@@ -937,12 +937,12 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
 /*
  * The document scan: Scanovate's page takes the whole window, and its camera
  * as much of it as the frame the document goes in allows (fillFrame).
- * Scanovate's title and close button are across the top of the window, with
- * the camera switch beside the close button, above the title. The mark is over
- * the bottom of the camera, under the frame. A note, when there is one, takes
- * a strip of its own under the camera, above the mark. The camera fades to
- * black under the mark and Scanovate's title; where it doesn't reach, the
- * window is black too.
+ * Scanovate's title and close button are across the top of the window. The
+ * mark is only its symbol there, at the top left, and the camera switch is at
+ * the top right, beside the close button; on phones both are above Scanovate's
+ * title. A note, when there is one, takes a strip of its own under the camera.
+ * The camera fades to black under Scanovate's title; where it doesn't reach,
+ * the window is black too.
  */
 .sequent-auth .scanovate-window-document {
     display: flex;
@@ -954,9 +954,42 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     min-height: 0;
     height: auto;
 }
+/*
+ * The mark's symbol alone, none of its text: a realm's seal, which its CSS
+ * draws before the text, or the theme's logo. The seal is as big as the camera
+ * switch across from it, so that it stays above Scanovate's title on a phone,
+ * and bigger on a tablet.
+ */
 .sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand {
-    top: auto;
-    bottom: max(16px, env(safe-area-inset-bottom));
+    top: max(8px, env(safe-area-inset-top));
+    display: flex;
+    gap: 0;
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+}
+.sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand::before {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    background-size: 92% 92%;
+}
+.sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand::after,
+.sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand .auth-fullscreen-brand-context {
+    display: none;
+}
+.sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand img {
+    box-sizing: content-box;
+    padding: 14px 12px;
+    border-radius: 10px;
+    background: rgba(23, 52, 73, 0.88);
+}
+@media (min-width: 600px) and (min-height: 600px) {
+    .sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand::before {
+        width: 80px;
+        height: 80px;
+    }
 }
 .sequent-auth .scanovate-window-document .scanovate-camera-switch {
     top: max(8px, env(safe-area-inset-top));
@@ -973,28 +1006,16 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     position: static;
     flex: none;
     align-self: center;
-    margin: 12px 16px
-        max(
-            12px,
-            calc(var(--auth-fullscreen-brand-bottom, 0px) + 12px),
-            env(safe-area-inset-bottom)
-        );
+    margin: 12px 16px max(12px, env(safe-area-inset-bottom));
     transform: none;
 }
-@media (max-width: 359px) {
-    .sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand {
-        max-width: calc(100% - 32px);
-    }
-}
-/* A phone held sideways has little height: the note stays over the camera, across from the mark. */
+/* A phone held sideways has little height: the note stays over the bottom of the camera. */
 @media (max-height: 500px) {
     .sequent-auth .scanovate-window-document .scanovate-window-note {
         position: absolute;
-        right: max(16px, env(safe-area-inset-right));
         bottom: max(16px, env(safe-area-inset-bottom));
-        left: auto;
-        max-width: calc(50% - 32px);
         margin: 0;
+        transform: translateX(-50%);
     }
 }
 /*
