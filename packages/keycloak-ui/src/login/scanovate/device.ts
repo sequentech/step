@@ -100,16 +100,16 @@ export function desktopSiteFor(device?: DeviceSignals): DesktopSite {
 }
 
 /**
- * Whether this is an iPad in a browser the face check works poorly in:
- * Chrome without Request Desktop Site, which sends an iPad's user agent, or
- * any other browser. Chrome with it on sends Desktop Safari's user agent with
- * CriOS added (Chromium's docs/ios/user_agent.md).
+ * Whether this is Chrome on an iPad without Request Desktop Site, which sends
+ * an iPad's user agent with CriOS. With it on, Chrome sends Desktop Safari's
+ * user agent with CriOS added (Chromium's docs/ios/user_agent.md), with no
+ * "iPad" in it. Safari, in either of its modes, and every other browser are
+ * never asked anything: the face check is taken to work in them.
  */
 export function needsChromeDesktopSite(device: NavigatorLike = navigator): boolean {
     try {
-        if (!isIPad(device)) return false
         const agent = device.userAgent
-        return /\biPad\b/.test(agent) || !/\bCriOS\//.test(agent)
+        return /\biPad\b/.test(agent) && /\bCriOS\//.test(agent)
     } catch {
         return false
     }
@@ -117,9 +117,9 @@ export function needsChromeDesktopSite(device: NavigatorLike = navigator): boole
 
 /** The iPad browser check, as the capture page went through it. */
 export enum IPadBrowser {
-    /** Nothing to ask: not an iPad, or Chrome with Request Desktop Site on. */
+    /** Nothing to ask: anything but Chrome on an iPad without Request Desktop Site. */
     No = "no",
-    /** Safari, or Chrome without Request Desktop Site: the voter is asked to switch. */
+    /** Chrome on an iPad without Request Desktop Site: the voter is asked to turn it on. */
     Found = "found",
     /** Found, and the voter chose to go on as it is. */
     Continued = "continued",

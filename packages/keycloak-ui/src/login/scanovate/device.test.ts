@@ -29,6 +29,14 @@ const IPAD_CHROME_DESKTOP_UA =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131 Version/18.2 Safari/605.1.15"
 const IPAD_CHROME_UA =
     "Mozilla/5.0 (iPad; CPU OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1"
+// Edge on an iPad, which asks for the desktop site, and Firefox on an iPad
+// asking for the mobile site.
+const IPAD_EDGE_UA =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 EdgiOS/131.0.2903.68 Safari/605.1.15"
+const IPAD_FIREFOX_UA =
+    "Mozilla/5.0 (iPad; CPU OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15"
+const IPHONE_CHROME_UA =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1"
 const ANDROID_UA =
     "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 const IPHONE_UA =
@@ -396,22 +404,32 @@ describe("needsChromeDesktopSite", () => {
     // Every browser on an iPad is WebKit, which has `standalone` in all of them.
     const devices: [string, DeviceSignals & {standalone?: boolean}, boolean][] = [
         [
-            "an iPad in Safari, which shows itself as a Mac",
-            {userAgent: MAC_UA, platform: "MacIntel", maxTouchPoints: 5, standalone: false},
-            true,
-        ],
-        [
-            "an iPad in Safari asking for the mobile site",
-            {userAgent: IPAD_UA, platform: "iPad", maxTouchPoints: 5, standalone: false},
-            true,
-        ],
-        [
-            "an iPad in Chrome with Request Desktop Site off",
+            "Chrome on an iPad with Request Desktop Site off",
             {userAgent: IPAD_CHROME_UA, platform: "iPad", maxTouchPoints: 5, standalone: false},
             true,
         ],
         [
-            "an iPad in Chrome with Request Desktop Site on",
+            "Safari on an iPad, which shows itself as a Mac",
+            {userAgent: MAC_UA, platform: "MacIntel", maxTouchPoints: 5, standalone: false},
+            false,
+        ],
+        [
+            "Safari on an iPad asking for the mobile site",
+            {userAgent: IPAD_UA, platform: "iPad", maxTouchPoints: 5, standalone: false},
+            false,
+        ],
+        [
+            "Edge on an iPad, which asks for the desktop site",
+            {userAgent: IPAD_EDGE_UA, platform: "MacIntel", maxTouchPoints: 5, standalone: false},
+            false,
+        ],
+        [
+            "Firefox on an iPad asking for the mobile site",
+            {userAgent: IPAD_FIREFOX_UA, platform: "iPad", maxTouchPoints: 5, standalone: false},
+            false,
+        ],
+        [
+            "Chrome on an iPad with Request Desktop Site on",
             {
                 userAgent: IPAD_CHROME_DESKTOP_UA,
                 platform: "MacIntel",
@@ -421,7 +439,7 @@ describe("needsChromeDesktopSite", () => {
             false,
         ],
         [
-            "an iPad in Chrome with Request Desktop Site on, with Chrome's full version",
+            "Chrome on an iPad with Request Desktop Site on, with Chrome's full version",
             {
                 userAgent: IPAD_CHROME_DESKTOP_UA.replace("CriOS/131", "CriOS/131.0.6778.73"),
                 platform: "MacIntel",
@@ -431,21 +449,26 @@ describe("needsChromeDesktopSite", () => {
             false,
         ],
         [
-            "an iPad in another browser asking for the desktop site",
+            "Chrome on an iPhone",
             {
-                userAgent: IPAD_CHROME_DESKTOP_UA.replace("CriOS/131", "EdgiOS/131"),
-                platform: "MacIntel",
+                userAgent: IPHONE_CHROME_UA,
+                platform: "iPhone",
                 maxTouchPoints: 5,
                 standalone: false,
             },
-            true,
+            false,
         ],
-        ["a Mac", {userAgent: MAC_UA, platform: "MacIntel", maxTouchPoints: 0}, false],
         [
-            "an iPhone",
+            "Safari on an iPhone",
             {userAgent: IPHONE_UA, platform: "iPhone", maxTouchPoints: 5, standalone: false},
             false,
         ],
+        [
+            "Chrome on a desktop",
+            {userAgent: WINDOWS_UA, platform: "Win32", maxTouchPoints: 0},
+            false,
+        ],
+        ["a Mac", {userAgent: MAC_UA, platform: "MacIntel", maxTouchPoints: 0}, false],
         [
             "an Android tablet",
             {userAgent: ANDROID_UA, platform: "Linux armv81", maxTouchPoints: 5},
