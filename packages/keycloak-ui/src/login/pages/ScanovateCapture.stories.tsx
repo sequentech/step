@@ -29,7 +29,11 @@ const FAKE_ERRORS = [
 // Liveness Plus: the title at 10% of the height and the instruction at
 // calc(77.5% + 20px).
 const FAKE_LAYOUT = {
-    OCR: {title: "top: 20px", instruction: "bottom: 24px", instructionText: "Place Card Here"},
+    OCR: {
+        title: "top: 60px; padding: 10px; border-radius: 5px; background: rgba(23, 52, 73, 0.88)",
+        instruction: "",
+        instructionText: "Place Card Here",
+    },
     "Liveness Plus": {
         title: "top: 10%",
         instruction: "top: calc(77.5% + 20px)",
@@ -38,14 +42,29 @@ const FAKE_LAYOUT = {
 }
 const FAKE_TITLES = {OCR: "Scan Your Passport", "Liveness Plus": "Center Your Face"}
 
+/** What the fake camera of the document scan sees: a light picture or a dark one. */
+enum Picture {
+    Dark = "dark",
+    Bright = "bright",
+}
+const PICTURE_SHADES = {
+    [Picture.Dark]: ["#4a5d6e", "#1f2b36", "rgba(255, 255, 255, 0.18)"],
+    [Picture.Bright]: ["#ffffff", "#d7dee3", "rgba(23, 52, 73, 0.12)"],
+}
+
 // OCR's page shows its camera as Scanovate's does: the video in a box of its
 // own, fitted whole into the window (upright on a window higher than wide),
-// with the frame the document goes in over it, fitted again 50 ms after each
-// resize. The picture is a plain pattern.
-const FAKE_CAMERA = `<div class="video-container" style="position: absolute; overflow: hidden; background: #000000">
+// with the frame the document goes in over it, in the shape of a passport's
+// page and with the tip in it, fitted again 50 ms after each resize. The
+// picture is a plain pattern.
+const fakeCamera = (picture: Picture) => {
+    const [from, to, lines] = PICTURE_SHADES[picture]
+    return `<div class="video-container" style="position: absolute; overflow: hidden; background: #000000">
 <video class="video-element" autoplay muted playsinline style="display: block; width: 100%; height: 100%"></video>
 <canvas class="capture-canvas" style="display: none"></canvas>
-<div class="frame-overlay" style="position: absolute; box-sizing: border-box; border: 3px solid #ffffff; border-radius: 12px"></div>
+<div class="frame-overlay" style="position: absolute; box-sizing: border-box; border: 3px solid #ffffff; border-radius: 20px">
+<div class="instruction" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: max-content; max-width: 90%; padding: 10px; border-radius: 5px; background: rgba(13, 121, 106, 0.95); color: #ffffff; font: 400 18px/1.3 sans-serif; text-align: center">${FAKE_LAYOUT.OCR.instructionText}</div>
+</div>
 </div>
 <script>
     const cameraBox = document.querySelector(".video-container")
@@ -62,8 +81,8 @@ const FAKE_CAMERA = `<div class="video-container" style="position: absolute; ove
             width: width + "px",
             height: height + "px",
         })
-        const cardWidth = Math.min(width * 0.85, height * 0.6 * 1.586)
-        const cardHeight = cardWidth / 1.586
+        const cardWidth = Math.min(width * 0.85, height * 0.75 * ${PASSPORT})
+        const cardHeight = cardWidth / ${PASSPORT}
         Object.assign(cameraCard.style, {
             left: (width - cardWidth) / 2 + "px",
             top: (height - cardHeight) / 2 + "px",
@@ -74,11 +93,11 @@ const FAKE_CAMERA = `<div class="video-container" style="position: absolute; ove
         picture.height = down * 40
         const paint = picture.getContext("2d")
         const shade = paint.createLinearGradient(0, 0, picture.width, picture.height)
-        shade.addColorStop(0, "#4a5d6e")
-        shade.addColorStop(1, "#1f2b36")
+        shade.addColorStop(0, "${from}")
+        shade.addColorStop(1, "${to}")
         paint.fillStyle = shade
         paint.fillRect(0, 0, picture.width, picture.height)
-        paint.strokeStyle = "rgba(255, 255, 255, 0.18)"
+        paint.strokeStyle = "${lines}"
         for (let at = 0; at <= Math.max(picture.width, picture.height); at += 40) {
             paint.strokeRect(at, -1, 0, picture.height + 2)
             paint.strokeRect(-1, at, picture.width + 2, 0)
@@ -87,10 +106,15 @@ const FAKE_CAMERA = `<div class="video-container" style="position: absolute; ove
     fitCamera()
     addEventListener("resize", () => setTimeout(fitCamera, 50))
 </script>`
+}
+
+// A passport's page (ID-3), across by down.
+const PASSPORT = 1.42
 
 function fakeScanovatePage(
     service: keyof typeof FAKE_LAYOUT,
-    title: string = FAKE_TITLES[service]
+    title: string = FAKE_TITLES[service],
+    picture: Picture = Picture.Dark
 ): string {
     const layout = FAKE_LAYOUT[service]
     const html = `<!doctype html>
@@ -102,11 +126,11 @@ function fakeScanovatePage(
 <style>body > h1, body > button, .title, .instruction { position: relative; z-index: 1 } .title, .instruction { color: #ffffff; text-shadow: 0 1px 2px #000000 }</style>
 </head>
 <body style="font-family: sans-serif; margin: 16px">
-${service === "OCR" ? FAKE_CAMERA : ""}
+${service === "OCR" ? fakeCamera(picture) : ""}
 <h1>Fake Scanovate ${service}</h1>
 <div class="title" style="position: absolute; ${layout.title}; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 120px); font: 700 22px/1.3 sans-serif; text-align: center">${title}</div>
 <button type="button" class="close" aria-label="Close" style="position: absolute; top: 20px; right: 20px; width: 32px; height: 32px">X</button>
-<div class="instruction" style="position: absolute; ${layout.instruction}; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); font: 400 16px/1.3 sans-serif; text-align: center">${layout.instructionText}</div>
+${service === "OCR" ? "" : `<div class="instruction" style="position: absolute; ${layout.instruction}; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); font: 400 16px/1.3 sans-serif; text-align: center">${layout.instructionText}</div>`}
 <button type="button" data-message="done">Finish</button>
 <button type="button" data-message="hide-iframe">Hide</button>
 ${FAKE_ERRORS.map((code) => `<button type="button" data-code="${code}">Fail ${code}</button>`).join("\n")}
@@ -155,6 +179,7 @@ const FAKE_OCR = fakeScanovatePage("OCR")
 const FAKE_LIVENESS = fakeScanovatePage("Liveness Plus")
 // Tagalog's title is longer than English's.
 const FAKE_OCR_TAGALOG = fakeScanovatePage("OCR", "I-scan ang Pasaporte")
+const FAKE_OCR_BRIGHT = fakeScanovatePage("OCR", FAKE_TITLES.OCR, Picture.Bright)
 
 type Args = {
     locale?: "en" | "es"
@@ -291,54 +316,95 @@ async function heading(canvasElement: HTMLElement, name: string) {
     return within(canvasElement).findByRole("heading", {level: 1, name}, {timeout: 5000})
 }
 
+/** Where a part of the page in `frame` is drawn in the window. */
+function inWindow(frame: HTMLIFrameElement, selector: string): DOMRect {
+    const offset = frame.getBoundingClientRect()
+    const box = frame.contentDocument!.querySelector(selector)!.getBoundingClientRect()
+    return new DOMRect(box.left + offset.left, box.top + offset.top, box.width, box.height)
+}
+
 /**
- * The document scan's frame spans the window's width, from just under a slim
- * bar at the top that holds the mark and the switch (when there is one) down
- * to the window's bottom, or to the note when there is one: Scanovate's page
- * draws its text at the frame's top and bottom, and nothing of ours is over it.
+ * The document scan's frame covers the window. Scanovate's title and close
+ * button are across its top; the mark, the switch (when there is one) and the
+ * note (when there is one) are over the bottom of the camera, under the frame
+ * the document goes in and clear of Scanovate's text.
  */
 async function expectFrameClearOfOverlays(canvasElement: HTMLElement) {
     await waitFor(() => {
         const document = canvasElement.ownerDocument
-        const frame = document.querySelector(".scanovate-window iframe")!.getBoundingClientRect()
-        expect([frame.left, frame.width]).toEqual([0, window.innerWidth])
-        const mark = document.querySelector(".auth-fullscreen-brand")!.getBoundingClientRect()
-        expect(mark.bottom).toBeLessThan(window.innerHeight / 2)
-        const switchButton = document.querySelector(".scanovate-camera-switch")
-        const bar = Math.max(mark.bottom, switchButton?.getBoundingClientRect().bottom ?? 0)
-        expect(frame.top).toBeGreaterThanOrEqual(bar)
-        expect(frame.top).toBeLessThanOrEqual(bar + 16)
-        const note = document.querySelector(".scanovate-window-note")
-        if (note === null) {
-            expect(frame.bottom).toBeCloseTo(window.innerHeight, 0)
-        } else {
-            const noteBox = note.getBoundingClientRect()
-            expect(frame.bottom).toBeLessThanOrEqual(noteBox.top)
-            expect(noteBox.bottom).toBeLessThanOrEqual(window.innerHeight)
+        const frame = document.querySelector<HTMLIFrameElement>(".scanovate-window iframe")!
+        const view = frame.getBoundingClientRect()
+        expect([view.left, view.top, view.width, view.height]).toEqual([
+            0,
+            0,
+            window.innerWidth,
+            window.innerHeight,
+        ])
+        const card = inWindow(frame, ".frame-overlay")
+        const theirs = [".title", ".close"].map((selector) => inWindow(frame, selector))
+        for (const selector of [
+            ".auth-fullscreen-brand",
+            ".scanovate-camera-switch",
+            ".scanovate-window-note",
+        ]) {
+            const element = document.querySelector(selector)
+            if (element === null) continue
+            const ours = element.getBoundingClientRect()
+            expect(ours.top, `${selector} under the frame`).toBeGreaterThanOrEqual(card.bottom)
+            expect(ours.bottom, `${selector} in the window`).toBeLessThanOrEqual(window.innerHeight)
+            expect(ours.left, `${selector} in the window`).toBeGreaterThanOrEqual(0)
+            expect(ours.right, `${selector} in the window`).toBeLessThanOrEqual(window.innerWidth)
+            for (const text of theirs) {
+                expect(overlaps(ours, text), `${selector} clear of Scanovate's text`).toBe(false)
+            }
         }
     })
 }
 
 /**
- * On a window higher than wide the camera of Scanovate's page covers its
- * frame, however Scanovate fitted it, and the frame the document goes in,
- * grown with it, stays clear of Scanovate's text.
+ * The camera of Scanovate's page grows as far as the frame the document goes
+ * in keeps clear of Scanovate's title and of what is laid over the camera,
+ * the frame with it: it marks the same part of the camera's picture as
+ * Scanovate drew it, so the document is taken as many pixels big. The frame
+ * is whole in the window, with the tip in it.
  */
-async function expectCameraFillsFrame(frame: HTMLIFrameElement) {
+async function expectCameraAsFarAsTheFrameAllows(frame: HTMLIFrameElement) {
     await waitFor(() => {
         const shown = frame.contentDocument!
-        const view = shown.documentElement
+        const box = shown.querySelector<HTMLElement>(".video-container")!
+        const card = shown.querySelector<HTMLElement>(".frame-overlay")!
         const video = shown.querySelector("video")!.getBoundingClientRect()
-        expect(video.left).toBeLessThanOrEqual(0)
-        expect(video.top).toBeLessThanOrEqual(0)
-        expect(video.right).toBeGreaterThanOrEqual(view.clientWidth)
-        expect(video.bottom).toBeGreaterThanOrEqual(view.clientHeight)
-        const card = shown.querySelector(".frame-overlay")!.getBoundingClientRect()
-        for (const selector of [".title", ".instruction", ".close"]) {
+        const drawn = card.getBoundingClientRect()
+        const laid = (element: HTMLElement, side: "width" | "height") =>
+            Number.parseFloat(element.style[side])
+        expect(drawn.width / video.width).toBeCloseTo(laid(card, "width") / laid(box, "width"), 4)
+        expect(drawn.height / video.height).toBeCloseTo(
+            laid(card, "height") / laid(box, "height"),
+            4
+        )
+        expect(drawn.width / drawn.height).toBeCloseTo(PASSPORT, 2)
+        const view = shown.documentElement
+        expect(drawn.left).toBeGreaterThanOrEqual(0)
+        expect(drawn.top).toBeGreaterThanOrEqual(0)
+        expect(drawn.right).toBeLessThanOrEqual(view.clientWidth)
+        expect(drawn.bottom).toBeLessThanOrEqual(view.clientHeight)
+        expect(contains(drawn, shown.querySelector(".instruction")!.getBoundingClientRect())).toBe(
+            true
+        )
+        for (const selector of [".title", ".close"]) {
             const text = shown.querySelector(selector)!.getBoundingClientRect()
-            expect(overlaps(card, text), `the document's frame clear of ${selector}`).toBe(false)
+            expect(overlaps(drawn, text), `the document's frame clear of ${selector}`).toBe(false)
         }
     })
+}
+
+function contains(outer: DOMRect, inner: DOMRect) {
+    return (
+        inner.left >= outer.left &&
+        inner.top >= outer.top &&
+        inner.right <= outer.right &&
+        inner.bottom <= outer.bottom
+    )
 }
 
 /**
@@ -1785,7 +1851,7 @@ function documentRealmMarkHeld(
             await expect([window.innerWidth, window.innerHeight]).toEqual([width, height])
             const frame = await scanovateFrame(canvasElement, url)
             await expectFrameClearOfOverlays(canvasElement)
-            if (height > width) await expectCameraFillsFrame(frame)
+            await expectCameraAsFarAsTheFrameAllows(frame)
             const document = canvasElement.ownerDocument
             const ours = Object.fromEntries(
                 [".auth-fullscreen-brand", ".scanovate-camera-switch", ".scanovate-window-note"]
@@ -2027,3 +2093,44 @@ export const HoldingWebcamPluggedIn: Story = {
         await expect(liveCameras()).toBe(1)
     },
 }
+
+/**
+ * The document scan on phones and tablets held both ways, over a light camera
+ * picture and a dark one, with the realm's mark, the switch and the note of a
+ * try that failed: the camera takes as much of the window as the frame the
+ * document goes in allows, and what is laid over it reads and is in reach.
+ */
+function documentFullBleed(width: number, height: number, picture: Picture): Story {
+    const url = picture === Picture.Bright ? FAKE_OCR_BRIGHT : FAKE_OCR
+    return {
+        ...held(width, height),
+        args: {
+            kcContext: {
+                ...withRealmMark,
+                message: {
+                    type: "error" as const,
+                    summary: "We couldn’t use the photos or the video. Please take them again.",
+                },
+                scanovate: {ocr: {url}, attemptsLeft: 2},
+            },
+        },
+        beforeEach: DocumentStepOtherCamera.beforeEach,
+        play: async ({canvasElement}) => {
+            await expect([window.innerWidth, window.innerHeight]).toEqual([width, height])
+            const frame = await scanovateFrame(canvasElement, url)
+            await expectFillsWindow(canvasElement, ".scanovate-window")
+            await expectSwitchInReach(
+                await within(canvasElement).findByRole("button", {name: "Use the front camera"})
+            )
+            await expectFrameClearOfOverlays(canvasElement)
+            await expectCameraAsFarAsTheFrameAllows(frame)
+            await expectMarkHoldsItsContent(canvasElement)
+        },
+    }
+}
+export const DocumentFullBleed390x844Bright = documentFullBleed(390, 844, Picture.Bright)
+export const DocumentFullBleed390x844Dark = documentFullBleed(390, 844, Picture.Dark)
+export const DocumentFullBleed412x915Bright = documentFullBleed(412, 915, Picture.Bright)
+export const DocumentFullBleed412x915Dark = documentFullBleed(412, 915, Picture.Dark)
+export const DocumentFullBleed768x1024Bright = documentFullBleed(768, 1024, Picture.Bright)
+export const DocumentFullBleed768x1024Dark = documentFullBleed(768, 1024, Picture.Dark)

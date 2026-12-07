@@ -1244,12 +1244,17 @@ Each is the image's own `default_ui.json` with the palette of the voter login
 theme, from `packages/keycloak-ui/src/login/auth.css`, so that the pages look
 like the card around them: primary teal `#0d796a` (hover `#086b5e`) for
 buttons, the spinner, the shield icon of the loading screen and the
-instruction banner (`rgba(13,121,106,0.85)` over the camera), accent green
+instruction banner (`rgba(13,121,106,0.85)` over the camera; `0.95` in the
+document scan, where its white text has to read over any document), accent green
 `#43e3a1` for progress segments and checkmarks, `#173449`, `#5b6e7b` and
 `#7c8d98` for text, `#e3eaee` for borders and `#f4f7f8` for light backgrounds,
 and Roboto, the font behind the login theme's *Sequent Sans*, through the
 `Roboto-Regular`, `Roboto-Medium` and `Roboto-Bold` families that the services'
-own CSS declares. To change a theme, start from the image's `default_ui.json`
+own CSS declares. The document scan (`video_ocr`) is black around the camera,
+which Keycloak's page grows over most of the window and fades into black under
+its own mark, camera switch and note, and its title is on the dark blue of that
+mark (`rgba(23,52,73,0.88)`), so that it reads over the camera. To change a
+theme, start from the image's `default_ui.json`
 (e.g. `docker run --rm --entrypoint cat <image> /app/config/default_ui.json`)
 so that no key is missing, and recreate the service: it reads the file when it
 creates a session.

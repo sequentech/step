@@ -480,48 +480,103 @@ const MIRROR_SELF = "data-sequent-mirrored"
 const UNMIRRORED = "data-sequent-unmirrored"
 const MIRROR_SHIFT = "--sequent-mirror-shift"
 
-// The document scan's camera fills the frame. Scanovate's page fits the
-// camera into its window whole, so a camera held upright (9:16) in a window
-// nearly as wide as it is high leaves wide bands at its sides. The box the
-// video is in is scaled up about the middle of the window until the camera
-// covers the window, and the frame the document goes in grows with it, as far
-// as that frame keeps clear of the page's title above and its tips below.
-// Only what is shown changes: the photo is taken from the camera as it
-// delivers.
+// The document scan's camera fills as much of the window as the frame the
+// document goes in allows. Scanovate's page fits the camera into its window
+// whole, so a camera held upright (9:16) in a window nearly as wide as it is
+// high leaves wide bands at its sides. The box the video is in is scaled about
+// its middle, the frame with it, until the camera covers the window or the
+// frame reaches its clearances: the page's title and close button above it,
+// this page's mark, switch and note over the camera, and the window's sides.
+// The frame is never scaled apart from the camera, so it marks the same part
+// of the camera's picture as Scanovate's page drew it, and the document fills
+// as many of the camera's pixels as Scanovate asks for: the reading of the
+// passport's letters needs them big. Where the camera doesn't reach, the page
+// is black, and the camera fades into it under the overlays. Only what is
+// shown changes: the photo is taken from the camera as it delivers.
 const FILL_BOX = "data-sequent-fill-box"
+const FILL_PART = "data-sequent-fill-part"
+const FILL_VIDEO = "data-sequent-fill-video"
 const FILLED = "data-sequent-filled"
 const FILL_SCALE = "--sequent-fill-scale"
 const FILL_X = "--sequent-fill-x"
 const FILL_Y = "--sequent-fill-y"
+const SHADES = [
+    "--sequent-shade-top",
+    "--sequent-shade-clear",
+    "--sequent-shade-under",
+    "--sequent-shade-bottom",
+]
+
+/** How far the frame the document goes in keeps from the window's edges, in pixels. */
+export type Clearance = {top: number; bottom: number; side: number}
 
 /**
- * How far the frame the document goes in keeps from the top and the bottom of
- * the window as the camera grows: clear of Scanovate's title, 60 px down on a
- * phone or tablet, 25 px high and padded 10 px, and of its tips at the bottom.
+ * How far the frame keeps from the top of the window: clear of Scanovate's
+ * title, 60 px down on a phone or tablet, 25 px high and padded 10 px, and of
+ * its close button beside it.
  */
-export const FILL_CLEAR_Y = 120
+export const FILL_CLEAR_TOP = 120
+/** How far it keeps from the bottom: Scanovate's tip is inside the frame. */
+export const FILL_CLEAR_BOTTOM = 16
 /**
  * How far it keeps from the sides of the window: on a phone held upright the
  * frame is nearly as wide as the camera, and the camera covers the window's
  * height only if the frame may come close to its sides.
  */
 export const FILL_CLEAR_X = 4
-/** Less growth than this is not worth a change. */
+export const FILL_CLEARANCE: Clearance = {
+    top: FILL_CLEAR_TOP,
+    bottom: FILL_CLEAR_BOTTOM,
+    side: FILL_CLEAR_X,
+}
+/** How far the frame keeps from what this page lays over the camera. */
+const FILL_OVERLAY_GAP = 8
+/** Less change than this is not worth one. */
 const FILL_LEAST = 1.001
 /** How far past each edge of the window the camera reaches, so that no hairline is left at it. */
 const FILL_BLEED = 1
 /** A part of the box this much of its size, a shade over the camera, grows with it whatever it reaches. */
 const FILL_SHADE = 0.95
 
+type Edges = Pick<DOMRectReadOnly, "top" | "bottom" | "width" | "height">
+
+/**
+ * The clearances of the frame in a window `view` covers, with what is laid
+ * over it: what is in the window's upper half pushes the frame down, the rest
+ * up. Something not shown, or out of the window, changes nothing.
+ */
+export function clearanceAround(
+    view: Edges,
+    overlays: Edges[],
+    least: Clearance = FILL_CLEARANCE
+): Clearance {
+    let {top, bottom} = least
+    const middle = view.top + view.height / 2
+    for (const overlay of overlays) {
+        if (overlay.width <= 0 || overlay.height <= 0) continue
+        if (overlay.bottom <= view.top || overlay.top >= view.bottom) continue
+        if (overlay.top + overlay.height / 2 < middle) {
+            top = Math.max(top, overlay.bottom - view.top + FILL_OVERLAY_GAP)
+        } else {
+            bottom = Math.max(bottom, view.bottom - overlay.top + FILL_OVERLAY_GAP)
+        }
+    }
+    return {top, bottom, side: least.side}
+}
+
 const CAMERA_STYLE = "sequent-camera-view"
+const SHADE = "rgba(0, 0, 0, 0.45)"
+const FADE = `linear-gradient(${SHADE} var(${SHADES[0]}, 0px), #000 var(${SHADES[1]}, 0px), #000 var(${SHADES[2]}, 100%), ${SHADE} var(${SHADES[3]}, 100%))`
 const CAMERA_RULES = [
-    `[${FILL_BOX}] { scale: var(${FILL_SCALE}, 1) !important; translate: var(${FILL_X}, 0px) var(${FILL_Y}, 0px) !important; }`,
+    `[${FILL_BOX}] { scale: var(${FILL_SCALE}, 1) !important; translate: var(${FILL_X}, 0px) var(${FILL_Y}, 0px) !important; background-color: #000 !important; }`,
     `[${MIRROR_BOX}] { scale: calc(-1 * var(${FILL_SCALE}, 1)) var(${FILL_SCALE}, 1) !important; }`,
     `[${MIRROR_VIDEO}] { transform: none !important; translate: var(${MIRROR_SHIFT}, 0px) 0 !important; }`,
     `[${MIRROR_BACK}] { scale: -1 1 !important; translate: var(${MIRROR_SHIFT}, 0px) 0 !important; }`,
     `[${MIRROR_SELF}] { transform: scaleX(-1) !important; }`,
     `[${UNMIRRORED}] { transform: none !important; }`,
-    `html[${FILLED}], html[${FILLED}] body { overflow: hidden !important; }`,
+    `[${FILL_VIDEO}] { -webkit-mask-image: ${FADE} !important; mask-image: ${FADE} !important; }`,
+    `[${FILL_PART}] { outline: 2px solid rgba(0, 0, 0, 0.55) !important; outline-offset: 0 !important; }`,
+    `html[${FILLED}], html[${FILLED}] body { overflow: hidden !important; background-color: #000 !important; }`,
 ].join("\n")
 
 function mark(element: Element, name: string, on: boolean): void {
@@ -663,25 +718,37 @@ function setOwn(element: HTMLElement, name: string, value: string): void {
     if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value)
 }
 
-/**
- * How much a part from `low` to `high`, about the middle of a window `size`
- * long, can be scaled and keep `clear` of both ends.
- */
-function room(size: number, low: number, high: number, clear: number): number {
-    const half = size / 2 - clear
-    return Math.min(low < 0 ? half / -low : Infinity, high > 0 ? half / high : Infinity)
+/** `want`, or the nearest to it from `low` to `high`; their middle if there is no room between them. */
+function place(want: number, low: number, high: number): number {
+    return low > high ? (low + high) / 2 : Math.min(Math.max(want, low), high)
+}
+
+const pixels = (value: number) => `${Math.round(value * 100) / 100}px`
+
+/** A part of the box that is neither the camera nor a shade over all of it: the frame and what is in it. */
+function framePart(part: Element, area: DOMRect): DOMRect | null {
+    if (part.localName === "video" || part.localName === "canvas") return null
+    const shape = part.getBoundingClientRect()
+    if (shape.width === 0 || shape.height === 0) return null
+    if (shape.width >= area.width * FILL_SHADE && shape.height >= area.height * FILL_SHADE) {
+        return null
+    }
+    return shape
 }
 
 /**
- * Scales `box` so that the camera in it covers a window `width` by `height`,
- * moved to its middle, as far as the frame the document goes in allows.
- * False if the box is better left as the page laid it out.
+ * Scales `box` about its middle so that the camera in it covers a window
+ * `width` by `height` as far as the frame the document goes in keeps its
+ * clearances, and moves it to the window's middle, or as near as the frame
+ * allows. Fades the camera under the overlays. False if the box is better
+ * left as the page laid it out: it covers the window already, with the frame
+ * clear.
  *
  * Measured as drawn, less what this page drew: what the page itself turns or
  * moves is measured in place, and a page that moves the box again is
  * followed on the next look.
  */
-function fill(box: HTMLElement, width: number, height: number): boolean {
+function fill(box: HTMLElement, width: number, height: number, clear: Clearance): boolean {
     const filled = box.hasAttribute(FILL_BOX)
     const scaled = (filled && ownNumber(box, FILL_SCALE)) || 1
     const area = box.getBoundingClientRect()
@@ -690,52 +757,77 @@ function fill(box: HTMLElement, width: number, height: number): boolean {
     if (!(boxWidth > 0 && boxHeight > 0 && width > 0 && height > 0)) return false
     const middleX = area.left + area.width / 2
     const middleY = area.top + area.height / 2
-    if (Math.max(width / boxWidth, height / boxHeight) < FILL_LEAST) return false
-    let scale = Math.max((width + 2 * FILL_BLEED) / boxWidth, (height + 2 * FILL_BLEED) / boxHeight)
-    for (const part of box.children) {
-        if (part.localName === "video" || part.localName === "canvas") continue
-        const shape = part.getBoundingClientRect()
-        if (shape.width === 0 || shape.height === 0) continue
-        if (shape.width >= area.width * FILL_SHADE && shape.height >= area.height * FILL_SHADE) {
-            continue
-        }
-        scale = Math.min(
-            scale,
-            room(
-                width,
-                (shape.left - middleX) / scaled,
-                (shape.right - middleX) / scaled,
-                FILL_CLEAR_X
-            ),
-            room(
-                height,
-                (shape.top - middleY) / scaled,
-                (shape.bottom - middleY) / scaled,
-                FILL_CLEAR_Y
-            )
-        )
-    }
-    if (scale < FILL_LEAST) return false
     const laidX = middleX - (filled ? ownNumber(box, FILL_X) : 0)
     const laidY = middleY - (filled ? ownNumber(box, FILL_Y) : 0)
+    let [left, right, top, bottom] = [Infinity, -Infinity, Infinity, -Infinity]
+    for (const part of box.children) {
+        const shape = framePart(part, area)
+        mark(part, FILL_PART, shape !== null)
+        if (shape === null) continue
+        left = Math.min(left, (shape.left - middleX) / scaled)
+        right = Math.max(right, (shape.right - middleX) / scaled)
+        top = Math.min(top, (shape.top - middleY) / scaled)
+        bottom = Math.max(bottom, (shape.bottom - middleY) / scaled)
+    }
+    const framed = right > left && bottom > top
+    const clearAsLaid =
+        !framed ||
+        (laidX + left >= clear.side &&
+            laidX + right <= width - clear.side &&
+            laidY + top >= clear.top &&
+            laidY + bottom <= height - clear.bottom)
+    if (Math.max(width / boxWidth, height / boxHeight) < FILL_LEAST && clearAsLaid) return false
+    const scale = Math.min(
+        Math.max((width + 2 * FILL_BLEED) / boxWidth, (height + 2 * FILL_BLEED) / boxHeight),
+        framed ? (width - 2 * clear.side) / (right - left) : Infinity,
+        framed ? (height - clear.top - clear.bottom) / (bottom - top) : Infinity
+    )
+    if (!(scale > 0)) return false
+    const x = framed
+        ? place(width / 2, clear.side - scale * left, width - clear.side - scale * right)
+        : width / 2
+    const y = framed
+        ? place(height / 2, clear.top - scale * top, height - clear.bottom - scale * bottom)
+        : height / 2
     setOwn(box, FILL_SCALE, `${Math.round(scale * 10000) / 10000}`)
-    setOwn(box, FILL_X, `${Math.round((width / 2 - laidX) * 100) / 100}px`)
-    setOwn(box, FILL_Y, `${Math.round((height / 2 - laidY) * 100) / 100}px`)
+    setOwn(box, FILL_X, pixels(x - laidX))
+    setOwn(box, FILL_Y, pixels(y - laidY))
     mark(box, FILL_BOX, true)
+    // Where the window's top, the frame's clearances and the window's bottom
+    // come on each video, as the box now draws it.
+    const boxTop = y - (scale * boxHeight) / 2
+    for (const video of box.children) {
+        const shown = video.localName === "video" && laidOut(video)
+        mark(video, FILL_VIDEO, shown)
+        if (!shown) continue
+        const at = (video.getBoundingClientRect().top - area.top) / scaled
+        const along = (line: number) => (line - boxTop) / scale - at
+        const lines = [0, clear.top, height - clear.bottom, height]
+        lines.forEach((line, index) => setOwn(video, SHADES[index], pixels(along(line))))
+    }
     return true
 }
 
 function unfill(box: Element): void {
     box.removeAttribute(FILL_BOX)
+    for (const part of box.children) {
+        part.removeAttribute(FILL_PART)
+        part.removeAttribute(FILL_VIDEO)
+        if (laidOut(part)) for (const name of SHADES) part.style.removeProperty(name)
+    }
     if (!laidOut(box)) return
     for (const name of [FILL_SCALE, FILL_X, FILL_Y]) box.style.removeProperty(name)
 }
 
 /**
  * Fills the window of the page in `target` with the camera it shows (see
- * above), and puts back a box that no longer shows one.
+ * above), the frame the document goes in kept `clearance` from the window's
+ * edges, and puts back a box that no longer shows one.
  */
-export function fillFrame(target: Window | null | undefined): void {
+export function fillFrame(
+    target: Window | null | undefined,
+    clearance: Clearance = FILL_CLEARANCE
+): void {
     let shown: Document | undefined
     try {
         shown = target?.document
@@ -756,7 +848,7 @@ export function fillFrame(target: Window | null | undefined): void {
         ) {
             continue
         }
-        if (fill(box, root.clientWidth, root.clientHeight)) filled.add(box)
+        if (fill(box, root.clientWidth, root.clientHeight, clearance)) filled.add(box)
     }
     for (const box of shown.querySelectorAll(`[${FILL_BOX}]`)) {
         if (!filled.has(box)) unfill(box)
@@ -775,7 +867,8 @@ const everyFrame: Repeat = (callback) => {
 
 /**
  * Keeps the chosen camera, mirrored if it is the front one and filling the
- * frame, in whatever document the frame shows.
+ * frame as far as `clearance` (looked up on every tick) allows, in whatever
+ * document the frame shows.
  *
  * A frame gets a new window with each page it loads, and the page opens its
  * camera some time after it starts (it first reaches its service and shows
@@ -788,29 +881,31 @@ export function watchFrame(
     frame: Pick<HTMLIFrameElement, "contentWindow">,
     facing: CameraFacing,
     repeat: Repeat = everyFrame,
-    report?: (used: CameraUsed) => void
+    report?: (used: CameraUsed) => void,
+    clearance: () => Clearance = () => FILL_CLEARANCE
 ): () => void {
     const apply = () => {
         chooseCamera(frame.contentWindow, facing, report)
         mirrorFrontCamera(frame.contentWindow)
-        fillFrame(frame.contentWindow)
+        fillFrame(frame.contentWindow, clearance())
     }
     apply()
     return repeat(apply)
 }
 
 /**
- * Keeps a rear camera unmirrored and filling the frame in whatever document
- * the frame shows; its camera access is left as the page has it. Returns how
- * to stop.
+ * Keeps a rear camera unmirrored and filling the frame as far as `clearance`
+ * allows in whatever document the frame shows; its camera access is left as
+ * the page has it. Returns how to stop.
  */
 export function watchRearCamera(
     frame: Pick<HTMLIFrameElement, "contentWindow">,
-    repeat: Repeat = everyFrame
+    repeat: Repeat = everyFrame,
+    clearance: () => Clearance = () => FILL_CLEARANCE
 ): () => void {
     const apply = () => {
         unmirrorRearCamera(frame.contentWindow)
-        fillFrame(frame.contentWindow)
+        fillFrame(frame.contentWindow, clearance())
     }
     apply()
     return repeat(apply)

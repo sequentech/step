@@ -93,6 +93,28 @@ describe("watchBrandReach", () => {
         stop()
     })
 
+    it("follows the mark when the page moves it from one step to the next", async () => {
+        const {root, brand} = page("position: fixed; top: 16px; left: 16px; height: 40px")
+        const style = document.createElement("style")
+        style.textContent = ".at-bottom ~ .moved { top: auto !important; bottom: 12px }"
+        document.head.append(style)
+        const step = document.createElement("div")
+        root.prepend(step)
+        root.append(brand)
+        brand.classList.add("moved")
+        const stop = watchBrandReach(brand, root)
+        expect(root.style.getPropertyValue(BRAND_TOP)).toBe("56px")
+        step.className = "at-bottom"
+        await frames()
+        expect(root.style.getPropertyValue(BRAND_TOP)).toBe("0px")
+        expect(root.style.getPropertyValue(BRAND_BOTTOM)).toBe("52px")
+        step.className = ""
+        await frames()
+        expect(root.style.getPropertyValue(BRAND_TOP)).toBe("56px")
+        stop()
+        style.remove()
+    })
+
     it("counts what spills out of the mark", () => {
         const {root, brand} = page(
             "position: fixed; top: 16px; left: 16px; width: 100px; height: 40px"
