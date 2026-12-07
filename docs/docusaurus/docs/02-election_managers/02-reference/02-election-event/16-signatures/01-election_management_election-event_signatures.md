@@ -57,6 +57,9 @@ published ballots, leaving out any Post whose voting was closed while **Close vo
 needs signatures. Once the last signature is in, the election event and the listed Posts
 open together. If the Posts that would open, or the event's voting status, changed in the
 meantime, the request fails and nothing opens; start voting again for a new request.
+The request belongs to the election event, not to a Post, so anyone who can sign
+**Open voting** can sign it, whichever Post they sign for, with the action's usual
+signature count and rules.
 Stopping voting stays a change of each Post.
 
 Every action starts **Off**. An action that is off runs exactly as it does without this
