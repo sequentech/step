@@ -1876,6 +1876,7 @@ type DesignPublishBallotOutput {
 type GenerateBallotPublicationOutput {
     ballot_publication_id: uuid!
     task_execution: tasks_execution_type!
+    skipped_elections: [SkippedElection!]
 }
 
 type UpdateEventVotingStatusOutput {

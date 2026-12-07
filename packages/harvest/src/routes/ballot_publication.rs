@@ -15,7 +15,7 @@ use rocket::http::Status;
 use rocket::serde::json::Json;
 use rocket::State;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
-use sequent_core::types::hasura::core::TasksExecution;
+use sequent_core::types::hasura::core::{BallotPublication, TasksExecution};
 use sequent_core::types::permissions::Permissions;
 use sequent_core::{
     ballot::{ElectionEventPresentation, LockedDown},
@@ -31,12 +31,13 @@ use windmill::{
     },
     services::ballot_styles::ballot_publication::{
         get_ballot_publication_diff, prepare_ballot_publication,
-        update_publish_ballot, BallotPublicationValidationError,
-        PublicationDiff,
+        publication_skipped_elections, update_publish_ballot,
+        BallotPublicationValidationError, PublicationDiff,
     },
     services::ballot_styles::design_check::{
         review_publication_designs, DesignReview,
     },
+    services::election_event_status::SkippedElection,
     services::signing::actions::configuration::{
         cancel_for_new_publication, gate_publication,
     },
@@ -81,6 +82,8 @@ pub struct GenerateBallotPublicationInput {
 pub struct GenerateBallotPublicationOutput {
     ballot_publication_id: String,
     task_execution: TasksExecution,
+    /// The elections an event-level publication leaves out, with the reason.
+    skipped_elections: Vec<SkippedElection>,
 }
 
 #[instrument(skip(claims, services))]
@@ -208,6 +211,8 @@ async fn generate_ballot_publication_response(
     )
     .await
     .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    let skipped_elections = publication_skipped_elections(&ballot_publication)
+        .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
 
     let task_execution = services
         .ledger
@@ -255,7 +260,22 @@ async fn generate_ballot_publication_response(
     Ok(Json(GenerateBallotPublicationOutput {
         ballot_publication_id: ballot_publication.id,
         task_execution,
+        skipped_elections,
     }))
+}
+
+/// The elections whose permission labels a caller needs for `publication`:
+/// its own election's, or every election of the event for an event-level
+/// publication, which retires the event's other publications when published,
+/// also those of the elections it leaves out.
+fn publication_label_scope(
+    publication: &BallotPublication,
+) -> Option<&[String]> {
+    publication
+        .election_id
+        .is_some()
+        .then(|| publication.election_ids.as_deref())
+        .flatten()
 }
 
 async fn authorize_publication_permission_labels(
@@ -278,7 +298,7 @@ async fn authorize_publication_permission_labels(
                 hasura_transaction,
                 claims,
                 election_event_id,
-                publication.election_ids.as_deref(),
+                publication_label_scope(&publication),
             )
             .await
         }
@@ -343,7 +363,7 @@ async fn authorize_publication_target(
         hasura_transaction,
         claims,
         election_event_id,
-        publication.election_ids.as_deref(),
+        publication_label_scope(&publication),
     )
     .await
 }
@@ -969,6 +989,33 @@ mod publication_write_tests {
         assert_eq!(
             authorize_publication_write(&claims, false).unwrap_err().0,
             Status::Unauthorized
+        );
+    }
+
+    fn publication(
+        election_id: Option<&str>,
+        election_ids: &[&str],
+    ) -> BallotPublication {
+        serde_json::from_value(serde_json::json!({
+            "id": "publication", "tenant_id": "tenant",
+            "election_event_id": "event", "labels": null,
+            "annotations": null, "created_at": null, "deleted_at": null,
+            "created_by_user_id": null, "is_generated": true,
+            "election_ids": election_ids, "published_at": null,
+            "election_id": election_id
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_event_publication_needs_every_elections_labels() {
+        // It may leave out elections whose keys aren't ready, but
+        // publishing it retires their publications too.
+        assert_eq!(publication_label_scope(&publication(None, &["a"])), None);
+        assert_eq!(publication_label_scope(&publication(None, &[])), None);
+        assert_eq!(
+            publication_label_scope(&publication(Some("b"), &["b"])),
+            Some(&["b".to_string()][..])
         );
     }
 

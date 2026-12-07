@@ -8,6 +8,7 @@ use deadpool_postgres::Transaction;
 use sequent_core::services::date::ISO8601;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::hasura::core::BallotPublication;
+use serde_json::Value;
 use tokio::try_join;
 use tokio_postgres::row::Row;
 use tracing::instrument;
@@ -314,6 +315,7 @@ pub async fn insert_ballot_publication(
     election_ids: Vec<String>,
     user_id: String,
     election_id: Option<String>,
+    annotations: Option<Value>,
 ) -> Result<Option<BallotPublication>> {
     let election_id_uuid = election_id
         .map(|id_str| parse_uuid_v4(&id_str))
@@ -328,9 +330,10 @@ pub async fn insert_ballot_publication(
         .prepare(
             r#"
             INSERT INTO sequent_backend.ballot_publication
-                (election_ids, election_event_id, tenant_id, created_by_user_id, election_id)
+                (election_ids, election_event_id, tenant_id, created_by_user_id, election_id,
+                 annotations)
             VALUES
-                ($1, $2, $3, $4, $5)
+                ($1, $2, $3, $4, $5, $6)
             RETURNING
                 *;
             "#,
@@ -346,6 +349,7 @@ pub async fn insert_ballot_publication(
                 &parse_uuid_v4(tenant_id)?,
                 &user_id,
                 &election_id_uuid,
+                &annotations,
             ],
         )
         .await?;
