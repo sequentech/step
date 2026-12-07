@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import lombok.extern.jbosslog.JBossLog;
@@ -145,6 +146,9 @@ public class ScanovateAuthenticator implements Authenticator {
   private final Function<KeycloakSession, HoldingPhotos> holdingFactory;
   private final VizOcrClient vizOcr;
   private final EarlyVizReads earlyReads;
+
+  /** The realms and document types already warned about a missing viz-ocr store rule. */
+  private final Set<String> missingVizRuleWarnings = ConcurrentHashMap.newKeySet();
 
   public ScanovateAuthenticator() {
     this(
@@ -764,6 +768,8 @@ public class ScanovateAuthenticator implements Authenticator {
           middleName =
               readMiddleName(context, reading, photo, docType, middleNameAttribute, ocrToken);
           reading = middleName.merged(reading);
+        } else if (vizOcr.enabled()) {
+          warnMissingVizRule(context.getRealm().getName(), documentTypeName(docType));
         }
       }
       storedAttributes =
@@ -874,16 +880,30 @@ public class ScanovateAuthenticator implements Authenticator {
       authSession.setAuthNote(MIDDLE_NAME_SOURCE_NOTE, source());
     }
 
+    /**
+     * viz-ocr reads are no longer flagged for review: tier B shows like A (tier C is discarded).
+     */
     List<String> reviewAttributes() {
-      return value.isPresent() && result.tier() == VizOcrClient.Tier.B
-          ? List.of(attribute)
-          : List.of();
+      return List.of();
     }
 
     List<String> noneAttributes() {
       return value.isPresent() && result.present().equals(Optional.of(false))
           ? List.of(attribute)
           : List.of();
+    }
+  }
+
+  /**
+   * Warns, once per realm and document type, that viz-ocr is enabled but no store rule takes the
+   * middle name it reads, so the service is never called and the voter's own value stays.
+   */
+  void warnMissingVizRule(String realm, String docType) {
+    if (missingVizRuleWarnings.add(realm + "/" + docType)) {
+      log.warnv(
+          "capture: viz-ocr is enabled but the {0} store rules of realm {1} have no {2} rule for"
+              + " /{3}: the middle name is not read",
+          docType, realm, AttributeRules.VIZ_PROCESS, VizOcrClient.MIDDLE_NAME);
     }
   }
 

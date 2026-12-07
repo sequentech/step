@@ -1660,7 +1660,7 @@ class ScanovateAuthenticatorTest {
   }
 
   @Test
-  void vizTierBAsksTheVoterToCheck() throws IOException {
+  void vizTierBPrefillsWithoutReview() throws IOException {
     try (VizOcrStub stub = useVizOcr(2000)) {
       stub.answer(200, VizOcrStub.middleName("B", "SAMPLEMID", "SAMPLEMID"));
       passedCapture();
@@ -1669,8 +1669,29 @@ class ScanovateAuthenticatorTest {
 
       assertEquals("SAMPLEMID", authNotes.get("middleName"));
       assertEquals("B", authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_OCR_TIER_NOTE));
-      verify(form)
-          .setAttribute(ScanovateAuthenticator.FTL_REVIEW_ATTRIBUTES, List.of("middleName"));
+      verify(form).setAttribute(ScanovateAuthenticator.FTL_REVIEW_ATTRIBUTES, List.of());
+    }
+  }
+
+  @Test
+  void vizTierCKeepsTheVotersValue() throws IOException {
+    try (VizOcrStub stub = useVizOcr(2000)) {
+      stub.answer(200, VizOcrStub.middleName("C", "SAMPLEMID", "SAMPLEMID"));
+      authNotes.put("middleName", "TYPEDMID");
+      passedCapture();
+
+      authenticator.action(context);
+
+      assertEquals(1, stub.requests().size());
+      assertEquals("TYPEDMID", authNotes.get("middleName"));
+      assertEquals("C", authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_OCR_TIER_NOTE));
+      assertEquals("voter_typed", authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_SOURCE_NOTE));
+      assertEquals(
+          List.of(
+              Map.of("key", "firstName", "value", "JUAN", "type", "text"),
+              Map.of("key", "middleName", "value", "TYPEDMID", "type", "text")),
+          confirmedAttributes());
+      verify(form).setAttribute(ScanovateAuthenticator.FTL_REVIEW_ATTRIBUTES, List.of());
     }
   }
 
@@ -1724,6 +1745,81 @@ class ScanovateAuthenticatorTest {
       assertTrue(stub.requests().isEmpty());
       assertNull(authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_OCR_TIER_NOTE));
     }
+  }
+
+  /** The messages {@link ScanovateAuthenticator} logs at WARN while {@code action} runs. */
+  private List<String> warningsDuring(Runnable action) {
+    java.util.logging.Logger logger =
+        java.util.logging.Logger.getLogger(ScanovateAuthenticator.class.getName());
+    List<String> warnings = new ArrayList<>();
+    java.util.logging.Handler handler =
+        new java.util.logging.Handler() {
+          private final java.util.logging.SimpleFormatter formatter =
+              new java.util.logging.SimpleFormatter();
+
+          @Override
+          public void publish(java.util.logging.LogRecord record) {
+            if (record.getLevel().intValue() == java.util.logging.Level.WARNING.intValue()) {
+              warnings.add(formatter.formatMessage(record));
+            }
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    logger.addHandler(handler);
+    try {
+      action.run();
+    } finally {
+      logger.removeHandler(handler);
+    }
+    return warnings;
+  }
+
+  @Test
+  void vizWithoutTheMiddleNameRuleWarns() throws IOException {
+    try (VizOcrStub stub = useVizOcr(2000)) {
+      config.put(ScanovateAuthenticatorFactory.ATTRIBUTES_TO_STORE, NAME_STORE_RULES);
+      passedCapture();
+
+      List<String> warnings = warningsDuring(() -> authenticator.action(context));
+
+      assertTrue(stub.requests().isEmpty());
+      assertEquals(
+          List.of(
+              "capture: viz-ocr is enabled but the default store rules of realm r have no viz"
+                  + " rule for /middle_name: the middle name is not read"),
+          warnings.stream().filter(warning -> warning.contains("viz-ocr")).toList());
+      assertNull(authNotes.get(ScanovateAuthenticator.MIDDLE_NAME_OCR_TIER_NOTE));
+    }
+  }
+
+  @Test
+  void theMissingVizRuleWarningIsLoggedOncePerRealmAndDocumentType() {
+    List<String> warnings =
+        warningsDuring(
+            () -> {
+              authenticator.warnMissingVizRule("r", "philippinePassport");
+              authenticator.warnMissingVizRule("r", "philippinePassport");
+              authenticator.warnMissingVizRule("r", "driversLicense");
+              authenticator.warnMissingVizRule("other", "philippinePassport");
+            });
+
+    assertEquals(3, warnings.size());
+  }
+
+  @Test
+  void noMissingVizRuleWarningWhenVizOcrIsDisabled() {
+    config.put(ScanovateAuthenticatorFactory.ATTRIBUTES_TO_STORE, NAME_STORE_RULES);
+    passedCapture();
+
+    List<String> warnings = warningsDuring(() -> authenticator.action(context));
+
+    assertTrue(
+        warnings.stream().noneMatch(warning -> warning.contains("viz-ocr")), warnings::toString);
   }
 
   @Test
