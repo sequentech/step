@@ -83,6 +83,7 @@ const rowOf = async (view: Awaited<ReturnType<typeof dialog>>, category: string)
 }
 
 export const WithIssues: Story = {
+    parameters: {widgets: ["HelpdeskIssues"]},
     play: async () => {
         const view = await dialog()
         await expect(view.getByRole("heading", {level: 2, name: "Helpdesk issues"})).toBeVisible()
