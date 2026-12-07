@@ -423,8 +423,9 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
         <CaptureWindow
             {...page}
             // Both take the whole window. Over the document scan's camera the
-            // mark, the switch and the note keep clear of the frame the document
-            // goes in; nothing of ours is over the face check's page (auth.css).
+            // mark and the switch keep clear of the frame the document goes in,
+            // and a note has a strip under the camera; nothing of ours is over
+            // the face check's page (auth.css).
             className={
                 state.stage === CaptureStage.Document
                     ? "scanovate-window-document"
@@ -465,8 +466,8 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                     onClose={() => setTipDismissed(true)}
                 />
             )}
-            {/* At the bottom of the document scan, under the frame the document
-                goes in. Nothing of ours is over the face check's page. */}
+            {/* In a strip under the document scan's camera. Nothing of ours is
+                over the face check's page. */}
             {state.stage === CaptureStage.Document && (message !== undefined || attemptsUsed) && (
                 <div className="scanovate-window-note">
                     {message !== undefined && (
