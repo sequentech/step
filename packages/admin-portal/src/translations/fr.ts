@@ -4317,6 +4317,12 @@ const frenchTranslation: TranslationType = {
                 election:
                     "Pour commencer le vote, il faut une publication de cette élection : publiez-la d'abord.",
             },
+            initializeNeedsKeysCeremony: "Lancez d'abord la cérémonie des clés de cette élection.",
+            postPaused: {
+                column: "Statut",
+                post: "En pause",
+                event: "En pause au niveau de l'événement",
+            },
             sealRefusals: {
                 startAgain:
                     "Le vote ne peut pas reprendre : avec Sceller à la clôture, un vote clôturé reste clos et ses urnes sont scellées.",

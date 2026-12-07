@@ -4287,6 +4287,12 @@ const dutchTranslation: TranslationType = {
                 election:
                     "Voor het starten van de stemming is een publicatie van deze Post nodig: publiceer die eerst.",
             },
+            initializeNeedsKeysCeremony: "Voer eerst de sleutelceremonie voor deze Post uit.",
+            postPaused: {
+                column: "Status",
+                post: "Gepauzeerd",
+                event: "Gepauzeerd op evenementniveau",
+            },
             sealRefusals: {
                 startAgain:
                     "De stemming kan niet opnieuw starten: met Verzegelen bij sluiting blijft een gesloten stemming gesloten en zijn de stembussen verzegeld.",

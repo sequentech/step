@@ -223,6 +223,7 @@ const frenchTranslation: TranslationType = {
                 "L’élection commence dans {{years}} ans, {{months}} mois, {{weeks}} semaines, {{days}} jours, {{hours}} heures, {{minutes}} minutes, {{seconds}} secondes",
             openElection: "Ouverte",
             closedElection: "Fermée",
+            pausedElection: "En pause",
             voted: "Voté",
             notVoted: "Non voté",
             resultsButton: "Résultats de l'élection",

@@ -4263,6 +4263,12 @@ const basqueTranslation: TranslationType = {
                 election:
                     "Bozketa hasteko hauteskunde honen argitalpen bat behar da: argitaratu lehenik.",
             },
+            initializeNeedsKeysCeremony: "Exekutatu lehenik hauteskunde honen gakoen zeremonia.",
+            postPaused: {
+                column: "Egoera",
+                post: "Etenda",
+                event: "Gertaeraren mailan etenda",
+            },
             sealRefusals: {
                 startAgain:
                     "Bozketa ezin da berriro hasi: Zigilatu ixtean aukerarekin, itxi den bozketa itxita geratzen da eta bere hautestontziak zigilatuta daude.",

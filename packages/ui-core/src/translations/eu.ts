@@ -217,6 +217,7 @@ const basqueTranslation: TranslationType = {
                 "Hauteskundeak {{years}} urte, {{months}} hilabete, {{weeks}} aste, {{days}} egun, {{hours}} ordu, {{minutes}} minutu, {{seconds}} segundu barru hasiko dira",
             openElection: "Ireki",
             closedElection: "Itxita",
+            pausedElection: "Etenda",
             voted: "Bozkatua",
             notVoted: "Bozkatu gabe",
             resultsButton: "Txartelaren Emaitzak",

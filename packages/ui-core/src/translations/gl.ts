@@ -221,6 +221,7 @@ const galegoTranslation: TranslationType = {
                 "A elección comeza en {{years}} anos, {{months}} meses, {{weeks}} semanas, {{days}} días, {{hours}} horas, {{minutes}} minutos, {{seconds}} segundos",
             openElection: "Aberta",
             closedElection: "Pechada",
+            pausedElection: "En pausa",
             voted: "Votado",
             notVoted: "Non votado",
             resultsButton: "Resultados da Papeleta",

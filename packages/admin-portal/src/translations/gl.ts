@@ -4274,6 +4274,12 @@ const galegoTranslation: TranslationType = {
                 election:
                     "Para iniciar a votación cómpre unha publicación desta elección: publíquea primeiro.",
             },
+            initializeNeedsKeysCeremony: "Execute primeiro a cerimonia de chaves desta elección.",
+            postPaused: {
+                column: "Estado",
+                post: "En pausa",
+                event: "En pausa a nivel do evento",
+            },
             sealRefusals: {
                 startAgain:
                     "A votación non pode volver comezar: con Selar ao pechar, a votación que xa se pechou segue pechada e as súas urnas están seladas.",
