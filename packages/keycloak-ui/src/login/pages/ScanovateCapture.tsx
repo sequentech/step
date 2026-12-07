@@ -30,6 +30,7 @@ import {
 import {
     CameraFacing,
     canChooseCamera,
+    clearanceAround,
     frameDevices,
     mostCameras,
     otherFacing,
@@ -43,6 +44,7 @@ import {
     watchRearCamera,
     type CameraSeen,
     type CameraUsed,
+    type Clearance,
 } from "../scanovate/camera"
 import {
     ACTION_PARAM,
@@ -420,8 +422,9 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
     return (
         <CaptureWindow
             {...page}
-            // The document scan leaves room for the page's own controls around
-            // Scanovate's page; the face check keeps the whole window (auth.css).
+            // Both take the whole window. Over the document scan's camera the
+            // mark, the switch and the note keep clear of the frame the document
+            // goes in; nothing of ours is over the face check's page (auth.css).
             className={
                 state.stage === CaptureStage.Document
                     ? "scanovate-window-document"
@@ -462,8 +465,8 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                     onClose={() => setTipDismissed(true)}
                 />
             )}
-            {/* Under the document scan, clear of its text. The face check's page
-                takes the whole window, with nothing of ours over its text. */}
+            {/* At the bottom of the document scan, under the frame the document
+                goes in. Nothing of ours is over the face check's page. */}
             {state.stage === CaptureStage.Document && (message !== undefined || attemptsUsed) && (
                 <div className="scanovate-window-note">
                     {message !== undefined && (
@@ -642,6 +645,18 @@ function CaptureWindow(
     )
 }
 
+// What this page lays over the document scan's camera.
+const OVERLAYS = ".auth-fullscreen-brand, .scanovate-camera-switch, .scanovate-window-note"
+
+/** How far the frame the document goes in keeps from the edges of `frame`'s page. */
+function overlayClearance(frame: HTMLIFrameElement): Clearance {
+    const overlays = frame.ownerDocument.querySelectorAll(OVERLAYS)
+    return clearanceAround(
+        frame.getBoundingClientRect(),
+        Array.from(overlays, (overlay) => overlay.getBoundingClientRect())
+    )
+}
+
 /** The document a frame shows; null for a page of another origin. */
 function frameDocument(frame: HTMLIFrameElement | null): Document | null {
     try {
@@ -689,10 +704,12 @@ function ScanovateFrame(props: {
     // The rear camera is what the page opens by itself: nothing to tell it,
     // only its laptop mirror to undo where a tablet asks for desktop sites.
     useEffect(() => {
-        if (facing === undefined || ref.current === null) return
+        const frame = ref.current
+        if (facing === undefined || frame === null) return
+        const clearance = () => overlayClearance(frame)
         return facing === CameraFacing.Front
-            ? watchFrame(ref.current, facing, undefined, onCamera)
-            : watchRearCamera(ref.current)
+            ? watchFrame(frame, facing, undefined, onCamera, clearance)
+            : watchRearCamera(frame, undefined, clearance)
     }, [facing, ref, onCamera])
 
     useEffect(() => {

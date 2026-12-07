@@ -30,7 +30,8 @@ export function brandReach(
 /**
  * Keeps how far the mark reaches on `root`, as the BRAND_TOP, BRAND_BOTTOM
  * and BRAND_RIGHT variables, while the mark changes size (fonts and images
- * load late) and place (a turn of the device). Returns how to stop.
+ * load late) and place (a turn of the device, or a step of the page that puts
+ * it elsewhere: the document scan has it at the bottom). Returns how to stop.
  */
 export function watchBrandReach(
     brand: HTMLElement,
@@ -49,10 +50,13 @@ export function watchBrandReach(
     update()
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update)
     observer?.observe(brand)
+    const steps = typeof MutationObserver === "undefined" ? null : new MutationObserver(update)
+    steps?.observe(root, {subtree: true, attributes: true, attributeFilter: ["class"]})
     host.addEventListener("resize", update)
     host.addEventListener("orientationchange", update)
     return () => {
         observer?.disconnect()
+        steps?.disconnect()
         host.removeEventListener("resize", update)
         host.removeEventListener("orientationchange", update)
         root.style.removeProperty(BRAND_TOP)

@@ -930,56 +930,56 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     border: 0;
 }
 /*
- * The document scan: Scanovate's page draws its title and close button at the
- * top of its frame and its instructions at the bottom, so the frame starts
- * under a bar that holds the mark and the camera switch, and takes the rest of
- * the window, down to its bottom, or to the note when there is one. Nothing of
- * ours is drawn over its text. The camera fills the frame (fillFrame).
+ * The document scan: Scanovate's page takes the whole window, and its camera
+ * as much of it as the frame the document goes in allows (fillFrame).
+ * Scanovate's title and close button are across the top of the window, so the
+ * mark, the camera switch and the note are over the bottom of the camera,
+ * under the frame. The camera fades to black under them and under
+ * Scanovate's title; where it doesn't reach, the window is black too.
  */
 .sequent-auth .scanovate-window-document {
-    --scanovate-mark-top: max(16px, env(safe-area-inset-top));
-    --scanovate-mark-reach: var(
-        --auth-fullscreen-brand-top,
-        calc(var(--scanovate-mark-top) + var(--auth-fullscreen-brand-height, 40px))
-    );
-    /* Level with the middle of the mark. */
-    --scanovate-switch-top: max(
-        4px,
-        env(safe-area-inset-top),
-        calc((var(--scanovate-mark-top) + var(--scanovate-mark-reach)) / 2 - 28px)
-    );
-    display: flex;
-    flex-direction: column;
-    box-sizing: border-box;
-    padding-top: max(
-        calc(var(--scanovate-mark-reach) + 8px),
-        calc(var(--scanovate-switch-top) + 56px + 4px)
-    );
-    /* Above a mark that a realm moved to the bottom. */
-    padding-bottom: calc(
-        var(--auth-fullscreen-brand-bottom, 0px) +
-            min(8px, var(--auth-fullscreen-brand-bottom, 0px))
-    );
+    --scanovate-bottom: max(16px, env(safe-area-inset-bottom));
+    background: #000000;
 }
-.sequent-auth .scanovate-window-document .scanovate-frame {
-    flex: 1 1 0;
-    min-height: 0;
-    height: auto;
+.sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand {
+    top: auto;
+    bottom: max(16px, env(safe-area-inset-bottom));
 }
-/* Beside the mark, at the top of the window. */
+/* Across from the mark: a mark is never so wide that it reaches the switch. */
 .sequent-auth .scanovate-window-document .scanovate-camera-switch {
-    top: var(--scanovate-switch-top);
-    left: max(
-        16px,
-        env(safe-area-inset-left),
-        calc(var(--auth-fullscreen-brand-right, 0px) + 12px)
+    top: auto;
+    right: max(16px, env(safe-area-inset-right));
+    bottom: var(--scanovate-bottom);
+    left: auto;
+}
+/* Above the mark and the switch. */
+.sequent-auth .scanovate-window-document .scanovate-window-note {
+    bottom: max(
+        calc(var(--scanovate-bottom) + 56px + 12px),
+        calc(var(--auth-fullscreen-brand-bottom, 0px) + 12px)
     );
 }
-.sequent-auth .scanovate-window-document .scanovate-window-note {
-    position: static;
-    flex: none;
-    margin: 8px auto max(8px, env(safe-area-inset-bottom));
-    transform: none;
+/* A window too narrow for a realm's mark beside the switch: the switch goes up over the mark. */
+@media (max-width: 359px) {
+    .sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand {
+        max-width: calc(100% - 32px);
+    }
+    .sequent-auth .scanovate-window-document .scanovate-camera-switch {
+        bottom: calc(var(--auth-fullscreen-brand-bottom, 72px) + 12px);
+    }
+    .sequent-auth .scanovate-window-document .scanovate-window-note {
+        bottom: calc(var(--auth-fullscreen-brand-bottom, 72px) + 12px + 56px + 12px);
+    }
+}
+/* A phone held sideways has little height: the note goes beside the switch, clear of the mark. */
+@media (max-height: 500px) {
+    .sequent-auth .scanovate-window-document .scanovate-window-note {
+        right: calc(max(16px, env(safe-area-inset-right)) + 56px + 12px);
+        bottom: var(--scanovate-bottom);
+        left: auto;
+        max-width: calc(50% - 84px);
+        transform: none;
+    }
 }
 /*
  * The face check keeps the whole window (ID R&D needs it): nothing of ours over
@@ -1027,7 +1027,7 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     padding-inline-start: 10px;
     border-inline-start: 1px solid rgba(255, 255, 255, 0.35);
 }
-/* What Keycloak has to say before the scan, out of the way of Scanovate's page. */
+/* What Keycloak has to say before the scan, under the frame the document goes in. */
 .sequent-auth .scanovate-window-note {
     position: absolute;
     bottom: max(16px, calc(var(--auth-fullscreen-brand-bottom, 0px) + 12px));
@@ -1117,13 +1117,30 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     position: absolute;
     inset: 0;
 }
-/* The whole image, as it is sent: nothing of the photo is cropped away. */
+/*
+ * The camera covers the window, as Scanovate's do; the photo is taken from the
+ * camera whole. The photo taken shows whole, as it is sent: nothing of it is
+ * cropped away.
+ */
 .sequent-auth .scanovate-holding video,
 .sequent-auth .scanovate-holding img {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: contain;
+}
+.sequent-auth .scanovate-holding video {
+    object-fit: cover;
+}
+/* Darker at the top and the bottom, under the title, the close button and the status. */
+.sequent-auth .scanovate-holding-view::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+        linear-gradient(rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0) 180px),
+        linear-gradient(to top, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0) 180px);
+    pointer-events: none;
 }
 /*
  * A mirror, as voters expect of a front camera (and of a computer's webcam,
@@ -1249,7 +1266,7 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
 .sequent-auth .scanovate-holding-status {
     overflow: hidden;
     border-radius: 5px;
-    background: rgba(13, 121, 106, 0.85);
+    background: rgba(13, 121, 106, 0.95);
     text-align: center;
 }
 .sequent-auth .scanovate-holding-status p {

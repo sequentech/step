@@ -10,8 +10,11 @@ import {
     cameraUsed,
     canChooseCamera,
     chooseCamera,
+    clearanceAround,
+    FILL_CLEAR_BOTTOM,
+    FILL_CLEAR_TOP,
     FILL_CLEAR_X,
-    FILL_CLEAR_Y,
+    FILL_CLEARANCE,
     fillFrame,
     frameDevices,
     mirrorFrontCamera,
@@ -402,6 +405,29 @@ function scrolls(page: ReturnType<typeof framePage>): boolean {
     return page.target.getComputedStyle(page.target.document.documentElement).overflow !== "hidden"
 }
 
+/**
+ * Where a part of the box is on the camera's picture, as fractions of the
+ * picture shown: its left, top, width and height.
+ */
+function onPicture(part: Element, video: Element): number[] {
+    const box = part.getBoundingClientRect()
+    const picture = video.getBoundingClientRect()
+    return [
+        (box.left - picture.left) / picture.width,
+        (box.top - picture.top) / picture.height,
+        box.width / picture.width,
+        box.height / picture.height,
+    ]
+}
+
+/** How much of a window `size` big a box covers, from 0 to 1. */
+function coverage(element: Element, [width, height]: Size): number {
+    const box = element.getBoundingClientRect()
+    const across = Math.max(0, Math.min(box.right, width) - Math.max(box.left, 0))
+    const down = Math.max(0, Math.min(box.bottom, height) - Math.max(box.top, 0))
+    return (across * down) / (width * height)
+}
+
 describe("chooseCamera", () => {
     it("has the frame's page open the front camera when it opens the rear one", async () => {
         const {target, getUserMedia, mediaDevices} = frameWindow()
@@ -734,6 +760,24 @@ describe("watchRearCamera", () => {
         expect(covers(video, [720, 936])).toBe(true)
         stop()
     })
+
+    it("keeps the frame the document goes in clear of what it is told is over the camera", async () => {
+        const {page, card} = await fittedCamera(
+            {facingMode: "environment"},
+            [412, 915],
+            [720, 1280],
+            [350, 246]
+        )
+        const stop = watchRearCamera(
+            {contentWindow: page.target},
+            () => () => {},
+            () => ({top: 400, bottom: 300, side: 4})
+        )
+        const after = card.getBoundingClientRect()
+        expect(after.top).toBeGreaterThanOrEqual(400 - 0.01)
+        expect(after.bottom).toBeLessThanOrEqual(915 - 300 + 0.01)
+        stop()
+    })
 })
 
 describe("fillFrame", () => {
@@ -752,28 +796,39 @@ describe("fillFrame", () => {
         const after = card.getBoundingClientRect()
         expect(after.width / before.width).toBeCloseTo(grown, 2)
         expect(centredOn(card, [360, 468])).toBe(true)
-        expect(after.top).toBeGreaterThanOrEqual(FILL_CLEAR_Y)
-        expect(after.bottom).toBeLessThanOrEqual(936 - FILL_CLEAR_Y)
+        expect(after.top).toBeGreaterThanOrEqual(FILL_CLEAR_TOP)
+        expect(after.bottom).toBeLessThanOrEqual(936 - FILL_CLEAR_BOTTOM)
         // What spills out of the window does not make it scroll.
         expect(scrolls(page)).toBe(false)
         expect(page.target.document.querySelectorAll("style")).toHaveLength(1)
     })
 
-    it("grows the camera only as far as the frame the document goes in keeps clear of the page's title and tips", async () => {
+    it("grows the camera only as far as the frame the document goes in keeps clear of the page's title above it and the window's bottom", async () => {
         const {page, video, card, shown} = await fittedCamera(
             rear,
             [1152, 512],
             sideways,
-            [400, 240]
+            [400, 300]
         )
         fillFrame(page.target)
         const after = card.getBoundingClientRect()
-        expect(after.top).toBeCloseTo(FILL_CLEAR_Y, 0)
-        expect(after.bottom).toBeCloseTo(512 - FILL_CLEAR_Y, 0)
+        expect(after.top).toBeCloseTo(FILL_CLEAR_TOP, 0)
+        expect(after.bottom).toBeCloseTo(512 - FILL_CLEAR_BOTTOM, 0)
         const width = video.getBoundingClientRect().width
         expect(width).toBeGreaterThan(shown[0] + 50)
         expect(width).toBeLessThan(1152)
-        expect(centredOn(card, [576, 256])).toBe(true)
+        expect(centredOn(card, [576, (FILL_CLEAR_TOP + 512 - FILL_CLEAR_BOTTOM) / 2])).toBe(true)
+    })
+
+    it("keeps the frame the document goes in clear of what is laid over the camera", async () => {
+        const {page, card} = await fittedCamera(rear, [412, 915], upright, [350, 246])
+        const clearance = {top: 300, bottom: 200, side: 10}
+        fillFrame(page.target, clearance)
+        const after = card.getBoundingClientRect()
+        expect(after.top).toBeGreaterThanOrEqual(300 - 0.01)
+        expect(after.bottom).toBeLessThanOrEqual(915 - 200 + 0.01)
+        expect(after.left).toBeGreaterThanOrEqual(10 - 0.01)
+        expect(after.right).toBeLessThanOrEqual(412 - 10 + 0.01)
     })
 
     it("grows the camera only as far as the frame the document goes in keeps clear of the window's sides", async () => {
@@ -788,13 +843,34 @@ describe("fillFrame", () => {
         expect(centredOn(card, [180, 360])).toBe(true)
     })
 
-    it("leaves the camera as the page fits it when the frame the document goes in has no room to grow", async () => {
-        const {page, box, video, card} = await fittedCamera(rear, [1152, 512], sideways, [400, 300])
-        const before = [video, card].map(where)
+    it("shows the camera smaller, the frame the document goes in with it, when the frame doesn't fit its clearances as the page fits it", async () => {
+        const {page, video, card, shown} = await fittedCamera(
+            rear,
+            [1152, 512],
+            sideways,
+            [400, 380]
+        )
+        const before = onPicture(card, video)
         fillFrame(page.target)
-        expect([video, card].map(where)).toEqual(before)
-        expect(page.target.getComputedStyle(box).scale).toBe("none")
-        expect(scrolls(page)).toBe(true)
+        const after = card.getBoundingClientRect()
+        expect(after.top).toBeCloseTo(FILL_CLEAR_TOP, 0)
+        expect(after.bottom).toBeCloseTo(512 - FILL_CLEAR_BOTTOM, 0)
+        expect(video.getBoundingClientRect().width).toBeLessThan(shown[0])
+        onPicture(card, video).forEach((share, index) =>
+            expect(share).toBeCloseTo(before[index], 6)
+        )
+    })
+
+    it("moves a camera that already fills the window when the frame the document goes in is not clear as the page laid it out", async () => {
+        const {page, video, card} = await fittedCamera(rear, [667, 375], sideways, [399, 281])
+        const before = onPicture(card, video)
+        fillFrame(page.target)
+        const after = card.getBoundingClientRect()
+        expect(after.top).toBeGreaterThanOrEqual(FILL_CLEAR_TOP - 0.01)
+        expect(after.bottom).toBeLessThanOrEqual(375 - FILL_CLEAR_BOTTOM + 0.01)
+        onPicture(card, video).forEach((share, index) =>
+            expect(share).toBeCloseTo(before[index], 6)
+        )
     })
 
     it("leaves a camera that already fills the window", async () => {
@@ -837,7 +913,7 @@ describe("fillFrame", () => {
         fillFrame(page.target)
         fillFrame(page.target)
         expect([video, card].map(where)).toEqual(filled)
-        // A note under the frame takes some of its height, and the page fits the camera again.
+        // The window gets lower, as when a phone's toolbar shows, and the page fits the camera again.
         page.frame.style.height = "856px"
         const fit = 856 / 1280
         box.style.left = `${(720 - 720 * fit) / 2}px`
@@ -854,6 +930,67 @@ describe("fillFrame", () => {
         expect(centredOn(card, [360, 428])).toBe(true)
     })
 
+    // Phones and tablets held both ways: the frame the document goes in is
+    // sized as Scanovate's page draws it, most of the camera's width and in
+    // the shape of a passport's page (ID-3).
+    const windows: Size[] = [
+        [320, 568],
+        [360, 740],
+        [390, 844],
+        [412, 915],
+        [768, 1024],
+        [820, 1180],
+        [568, 320],
+        [844, 390],
+        [915, 412],
+        [1024, 768],
+        [1180, 820],
+    ]
+    const passport = 1.42
+
+    it("keeps the frame the document goes in on the same part of the camera's picture in every window", async () => {
+        for (const size of windows) {
+            const camera = size[0] < size[1] ? upright : sideways
+            const fit = Math.min(size[0] / camera[0], size[1] / camera[1])
+            const across = Math.min(camera[0] * fit * 0.85, camera[1] * fit * 0.75 * passport)
+            const {page, video, card} = await fittedCamera(rear, size, camera, [
+                across,
+                across / passport,
+            ])
+            const before = onPicture(card, video)
+            fillFrame(page.target)
+            const after = onPicture(card, video)
+            // The frame's scale on the camera's picture is 1: Scanovate takes the
+            // document as many pixels big as before, however big it is shown.
+            expect(after[2] / before[2], `${size}`).toBeCloseTo(1, 6)
+            expect(after[3] / before[3], `${size}`).toBeCloseTo(1, 6)
+            expect(after[0], `${size}`).toBeCloseTo(before[0], 6)
+            expect(after[1], `${size}`).toBeCloseTo(before[1], 6)
+            const drawn = card.getBoundingClientRect()
+            expect(drawn.left, `${size}`).toBeGreaterThanOrEqual(FILL_CLEAR_X - 0.01)
+            expect(drawn.right, `${size}`).toBeLessThanOrEqual(size[0] - FILL_CLEAR_X + 0.01)
+            expect(drawn.top, `${size}`).toBeGreaterThanOrEqual(FILL_CLEAR_TOP - 0.01)
+            expect(drawn.bottom, `${size}`).toBeLessThanOrEqual(size[1] - FILL_CLEAR_BOTTOM + 0.01)
+            expect(coverage(video, size), `${size}`).toBeGreaterThan(0.5)
+        }
+    })
+
+    it("fades the camera into black under the overlays, and leaves the page black where it doesn't reach", async () => {
+        const {page, box, video, card} = await fittedCamera(rear, [412, 915], upright, [350, 246])
+        fillFrame(page.target)
+        const style = page.target.getComputedStyle(video)
+        expect(style.maskImage || style.getPropertyValue("-webkit-mask-image")).toContain(
+            "linear-gradient"
+        )
+        const shown = page.target.document
+        for (const black of [box, shown.documentElement, shown.body]) {
+            expect(page.target.getComputedStyle(black).backgroundColor).toBe("rgb(0, 0, 0)")
+        }
+        // The frame has a dark edge, so that its line shows over a bright picture.
+        expect(page.target.getComputedStyle(card).outlineStyle).toBe("solid")
+        expect(page.target.getComputedStyle(video).outlineStyle).toBe("none")
+    })
+
     it("puts the box back as it was when the camera goes", async () => {
         const {page, box, video, card} = await fittedCamera(rear, [720, 936], upright, [452, 318])
         const before = where(card)
@@ -864,6 +1001,8 @@ describe("fillFrame", () => {
         expect(page.target.getComputedStyle(box).translate).toBe("none")
         expect(where(card)).toEqual(before)
         expect(scrolls(page)).toBe(true)
+        expect(page.target.getComputedStyle(card).outlineStyle).toBe("none")
+        expect(page.target.getComputedStyle(video).maskImage ?? "none").toBe("none")
     })
 
     it("leaves a box with no camera in it, and a camera with no box of its own", async () => {
@@ -886,6 +1025,35 @@ describe("fillFrame", () => {
     it("does nothing in a frame out of reach or with none", () => {
         expect(() => fillFrame(outOfReach)).not.toThrow()
         expect(() => fillFrame(null)).not.toThrow()
+    })
+})
+
+describe("clearanceAround", () => {
+    const view = {top: 0, bottom: 915, width: 412, height: 915}
+    const at = (top: number, height: number, width = 100) => ({
+        top,
+        bottom: top + height,
+        width,
+        height,
+    })
+
+    it("keeps the frame under what is laid over the window's top and over what is over its bottom", () => {
+        expect(clearanceAround(view, [at(16, 160), at(820, 79)])).toEqual({
+            top: 184,
+            bottom: 103,
+            side: FILL_CLEAR_X,
+        })
+    })
+
+    it("keeps at least the page's own clearances", () => {
+        expect(clearanceAround(view, [at(16, 76)])).toEqual(FILL_CLEARANCE)
+        expect(clearanceAround(view, [])).toEqual(FILL_CLEARANCE)
+    })
+
+    it("leaves out what is not shown, or out of the window", () => {
+        expect(clearanceAround(view, [at(16, 400, 0), at(-300, 200), at(915, 40)])).toEqual(
+            FILL_CLEARANCE
+        )
     })
 })
 
