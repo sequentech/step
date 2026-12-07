@@ -89,7 +89,10 @@ export const WithoutAMiddleName: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await canvas.findByRole("heading", {level: 1})
-        const labels = Array.from(canvasElement.querySelectorAll("dt"), (term) => term.textContent)
+        // The details read from the ID, not the header's version and hash.
+        const details = canvasElement.querySelector(".auth-summary")
+        await expect(details).toBeInTheDocument()
+        const labels = Array.from(details?.querySelectorAll("dt") ?? [], (term) => term.textContent)
         await expect(labels).toEqual(["First name", "Middle name", "Last name", "ID"])
         const empty = canvas.getByText("Empty", {selector: "dd"})
         await expect(empty).toBeVisible()

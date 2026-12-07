@@ -324,39 +324,70 @@ function inWindow(frame: HTMLIFrameElement, selector: string): DOMRect {
 }
 
 /**
- * The document scan's frame covers the window. Scanovate's title and close
- * button are across its top; the mark, the switch (when there is one) and the
- * note (when there is one) are over the bottom of the camera, under the frame
- * the document goes in and clear of Scanovate's text.
+ * The document scan's frame covers the window, but for a note's strip under
+ * it. Scanovate's title and close button are across its top, with the switch
+ * (when there is one) beside the close button, above the title and the frame
+ * the document goes in. The mark is over the bottom of the camera, under the
+ * frame; a note (when there is one) is under the camera, which reaches down to
+ * it, above the mark, or over the camera under the frame, across from the
+ * mark, when the window is low. All in the window and clear of Scanovate's text
+ * and of each other.
  */
 async function expectFrameClearOfOverlays(canvasElement: HTMLElement) {
     await waitFor(() => {
         const document = canvasElement.ownerDocument
         const frame = document.querySelector<HTMLIFrameElement>(".scanovate-window iframe")!
         const view = frame.getBoundingClientRect()
-        expect([view.left, view.top, view.width, view.height]).toEqual([
-            0,
-            0,
-            window.innerWidth,
-            window.innerHeight,
-        ])
+        expect([view.left, view.top, view.width]).toEqual([0, 0, window.innerWidth])
         const card = inWindow(frame, ".frame-overlay")
         const theirs = [".title", ".close"].map((selector) => inWindow(frame, selector))
-        for (const selector of [
-            ".auth-fullscreen-brand",
-            ".scanovate-camera-switch",
-            ".scanovate-window-note",
-        ]) {
-            const element = document.querySelector(selector)
-            if (element === null) continue
+        const mark = document.querySelector(".auth-fullscreen-brand")
+        const cameraSwitch = document.querySelector(".scanovate-camera-switch")
+        const note = document.querySelector(".scanovate-window-note")
+        const laidOver = [mark, cameraSwitch, note].filter(
+            (element): element is Element => element !== null
+        )
+        for (const element of laidOver) {
             const ours = element.getBoundingClientRect()
-            expect(ours.top, `${selector} under the frame`).toBeGreaterThanOrEqual(card.bottom)
-            expect(ours.bottom, `${selector} in the window`).toBeLessThanOrEqual(window.innerHeight)
-            expect(ours.left, `${selector} in the window`).toBeGreaterThanOrEqual(0)
-            expect(ours.right, `${selector} in the window`).toBeLessThanOrEqual(window.innerWidth)
+            const name = element.className
+            expect(ours.bottom, `${name} in the window`).toBeLessThanOrEqual(window.innerHeight)
+            expect(ours.left, `${name} in the window`).toBeGreaterThanOrEqual(0)
+            expect(ours.right, `${name} in the window`).toBeLessThanOrEqual(window.innerWidth)
+            expect(overlaps(ours, card), `${name} clear of the frame`).toBe(false)
             for (const text of theirs) {
-                expect(overlaps(ours, text), `${selector} clear of Scanovate's text`).toBe(false)
+                expect(overlaps(ours, text), `${name} clear of Scanovate's text`).toBe(false)
             }
+            for (const other of laidOver) {
+                if (other === element) continue
+                expect(overlaps(ours, other.getBoundingClientRect()), `${name} clear`).toBe(false)
+            }
+        }
+        if (mark !== null) {
+            expect(
+                mark.getBoundingClientRect().top,
+                "the mark under the frame"
+            ).toBeGreaterThanOrEqual(card.bottom)
+        }
+        if (cameraSwitch !== null) {
+            const shown = cameraSwitch.getBoundingClientRect()
+            expect(shown.bottom, "the switch above the frame").toBeLessThanOrEqual(card.top)
+            expect(shown.top, "the switch in the window").toBeGreaterThanOrEqual(0)
+        }
+        if (note === null) {
+            expect(view.height).toBe(window.innerHeight)
+        } else if (window.innerHeight > 500) {
+            const strip = note.getBoundingClientRect()
+            expect(strip.top, "the note under the camera").toBeGreaterThanOrEqual(view.bottom)
+            expect(strip.top - view.bottom, "the camera down to the note").toBeCloseTo(
+                parseFloat(window.getComputedStyle(note).marginTop),
+                0
+            )
+        } else {
+            expect(view.height).toBe(window.innerHeight)
+            expect(
+                note.getBoundingClientRect().top,
+                "the note under the frame"
+            ).toBeGreaterThanOrEqual(card.bottom)
         }
     })
 }
