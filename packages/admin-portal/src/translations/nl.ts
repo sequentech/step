@@ -4809,6 +4809,8 @@ const dutchTranslation: TranslationType = {
                 registrySearch: "Niet in de lijst? Zoek in het register op naam of e-mailadres",
                 registryLoading: "Bezig met zoeken in het register",
                 registryError: "Er kon niet in het register worden gezocht.",
+                registryOutOfReach:
+                    "Uw machtigingslabels reiken niet tot de Post van deze inschrijving, dus de kiezers ervan kunnen niet in het register worden opgezocht.",
                 noCandidates:
                     "Geen kiezer in het register komt overeen. Probeer te zoeken op naam of e-mailadres.",
                 candidates: "Kiezers in het register",
@@ -6572,16 +6574,18 @@ const dutchTranslation: TranslationType = {
         },
         lifecycle: {
             signedClose: {
-                title: "Ondertekende sluitingstijd",
-                deadline: "{{election}}: {{time}} · geautoriseerd door configuratie {{code}}.",
-                explanation:
-                    "Deze ondertekende sluitingstijd blijft bindend als het bewerkbare schema wordt gewijzigd of verwijderd. De planner sluit de geautoriseerde kanalen die nog open zijn.",
+                title: "Automatische sluiting voor {{election}}",
+                notice: "De stemming sluit automatisch op {{time}} (sluiting ondertekend in configuratie {{code}} door {{signers}}). Het schema wijzigen verandert dit niet; daarvoor is een nieuwe ondertekende configuratie nodig.",
+                noticeNoSigners:
+                    "De stemming sluit automatisch op {{time}} (configuratie {{code}}). Het schema wijzigen verandert dit niet; daarvoor is een nieuwe configuratie nodig.",
+                channels: "Kanalen: {{channels}}.",
                 reached:
-                    "Deze ondertekende sluitingstijd is verstreken. Controleer de huidige stemstatus en het auditlog; de verwerking is nog niet geregistreerd.",
-                processed: "Ondertekende sluitingstijd verwerkt om {{time}}.",
+                    "Dit tijdstip is verstreken, maar de sluiting is nog niet geregistreerd. Controleer de stemstatus en het auditlog.",
+                processed: "Ondertekende sluiting uitgevoerd op {{time}}",
+                result: "Gepland voor {{time}} (ondertekend in configuratie {{code}} door {{signers}}). De stemstatus en het auditlog tonen wat er is gewijzigd.",
+                resultNoSigners:
+                    "Gepland voor {{time}} (configuratie {{code}}). De stemstatus en het auditlog tonen wat er is gewijzigd.",
                 signedAt: "Ondertekende sluitingstijd: {{time}}.",
-                channels: "Kanalen die nog onder deze sluitingstijd vallen: {{channels}}.",
-                result: "Raadpleeg de stemstatus en het auditlog voor de daadwerkelijke wijzigingen en het volledige resultaat.",
                 unavailable:
                     "Ondertekende sluitingstijden konden niet worden geladen. Controleer het gepubliceerde schema en het auditlog.",
             },

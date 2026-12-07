@@ -4784,6 +4784,8 @@ const basqueTranslation: TranslationType = {
                     "Ez dago zerrendan? Bilatu erregistroan izenaren edo helbide elektronikoaren arabera",
                 registryLoading: "Erregistroan bilatzen",
                 registryError: "Ezin izan da erregistroan bilatu.",
+                registryOutOfReach:
+                    "Zure baimen etiketak ez dira izen-emate honen Postura iristen; beraz, ezin dira haren bozkatzaileak erregistroan bilatu.",
                 noCandidates:
                     "Erregistroko bozkatzaile bat ere ez dator bat. Saiatu izenaren edo helbide elektronikoaren arabera bilatzen.",
                 candidates: "Erregistroko bozkatzaileak",
@@ -6527,18 +6529,20 @@ const basqueTranslation: TranslationType = {
         },
         lifecycle: {
             signedClose: {
-                title: "Sinatutako itxiera-epea",
-                deadline: "{{election}}: {{time}} · {{code}} konfigurazioak baimenduta.",
-                explanation:
-                    "Sinatutako epe honek agintzen jarraitzen du egutegi editagarria aldatu edo kendu arren. Planifikatzaileak oraindik irekita dauden baimendutako kanalak ixten ditu.",
+                title: "Itxiera automatikoa: {{election}}",
+                notice: "Bozketa automatikoki itxiko da {{time}} unean ({{code}} konfigurazioan sinatua; sinatzaileak: {{signers}}). Egutegia aldatzeak ez du hau mugitzen; sinatutako konfigurazio berri bat behar da.",
+                noticeNoSigners:
+                    "Bozketa automatikoki itxiko da {{time}} unean ({{code}} konfigurazioa). Egutegia aldatzeak ez du hau mugitzen; konfigurazio berri bat behar da.",
+                channels: "Kanalak: {{channels}}.",
                 reached:
-                    "Sinatutako epe hau igaro da. Egiaztatu bozketaren uneko egoera eta auditoretza-erregistroa; prozesatzea ez da oraindik erregistratu.",
-                processed: "Sinatutako itxiera-epea {{time}} unean prozesatu da.",
-                signedAt: "Sinatutako epea: {{time}}.",
-                channels: "Epe honek oraindik hartzen dituen kanalak: {{channels}}.",
-                result: "Kontsultatu bozketaren egoera eta auditoretza-erregistroa benetako aldaketak eta emaitza osoa ezagutzeko.",
+                    "Ordu hau igaro da, baina itxiera ez da oraindik erregistratu. Egiaztatu bozketaren egoera eta auditoretza-erregistroa.",
+                processed: "Sinatutako itxiera {{time}} unean exekutatu da",
+                result: "{{time}} unerako zegoen ezarrita ({{code}} konfigurazioan sinatua; sinatzaileak: {{signers}}). Bozketaren egoerak eta auditoretza-erregistroak erakusten dute zer aldatu zuen.",
+                resultNoSigners:
+                    "{{time}} unerako zegoen ezarrita ({{code}} konfigurazioa). Bozketaren egoerak eta auditoretza-erregistroak erakusten dute zer aldatu zuen.",
+                signedAt: "Sinatutako itxiera-ordua: {{time}}.",
                 unavailable:
-                    "Ezin izan dira sinatutako itxiera-epeak kargatu. Egiaztatu argitaratutako egutegia eta auditoretza-erregistroa.",
+                    "Ezin izan dira sinatutako itxiera-orduak kargatu. Egiaztatu argitaratutako egutegia eta auditoretza-erregistroa.",
             },
             picker: {
                 noMatch:

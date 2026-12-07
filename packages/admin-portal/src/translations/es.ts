@@ -5269,6 +5269,8 @@ const spanishTranslation: TranslationType = {
                     "¿No está en la lista? Busque en el registro por nombre o correo electrónico",
                 registryLoading: "Buscando en el registro",
                 registryError: "No se pudo buscar en el registro.",
+                registryOutOfReach:
+                    "Sus etiquetas de permisos no alcanzan el Puesto de esta inscripción, así que no se pueden buscar sus votantes en el registro.",
                 noCandidates:
                     "Ningún votante del registro coincide. Pruebe a buscar por nombre o correo electrónico.",
                 candidates: "Votantes del registro",
@@ -7065,18 +7067,20 @@ const spanishTranslation: TranslationType = {
         },
         lifecycle: {
             signedClose: {
-                title: "Plazo de cierre firmado",
-                deadline: "{{election}}: {{time}} · autorizado por la configuración {{code}}.",
-                explanation:
-                    "Este plazo firmado sigue siendo vinculante aunque se cambie o elimine el calendario editable. El planificador cierra los canales autorizados que aún estén abiertos.",
+                title: "Cierre automático en {{election}}",
+                notice: "La votación se cierra automáticamente el {{time}} (cierre firmado en la configuración {{code}} por {{signers}}). Modificar el calendario no lo cambia: hace falta una nueva configuración firmada.",
+                noticeNoSigners:
+                    "La votación se cierra automáticamente el {{time}} (configuración {{code}}). Modificar el calendario no lo cambia: hace falta una nueva configuración.",
+                channels: "Canales: {{channels}}.",
                 reached:
-                    "Este plazo firmado ya ha vencido. Compruebe el estado actual de la votación y el registro de auditoría; todavía no se ha registrado su procesamiento.",
-                processed: "Plazo de cierre firmado procesado a las {{time}}.",
-                signedAt: "Plazo firmado: {{time}}.",
-                channels: "Canales que siguen cubiertos por este plazo: {{channels}}.",
-                result: "Consulte el estado de la votación y el registro de auditoría para conocer los cambios reales y el resultado completo.",
+                    "Esta hora ya ha pasado, pero todavía no se ha registrado el cierre. Compruebe el estado de la votación y el registro de auditoría.",
+                processed: "El cierre firmado se ejecutó el {{time}}",
+                result: "Estaba previsto para el {{time}} (firmado en la configuración {{code}} por {{signers}}). El estado de la votación y el registro de auditoría muestran qué cambió.",
+                resultNoSigners:
+                    "Estaba previsto para el {{time}} (configuración {{code}}). El estado de la votación y el registro de auditoría muestran qué cambió.",
+                signedAt: "Hora de cierre firmada: {{time}}.",
                 unavailable:
-                    "No se pudieron cargar los plazos de cierre firmados. Compruebe el calendario publicado y el registro de auditoría.",
+                    "No se pudieron cargar las horas de cierre firmadas. Compruebe el calendario publicado y el registro de auditoría.",
             },
             picker: {
                 noMatch:

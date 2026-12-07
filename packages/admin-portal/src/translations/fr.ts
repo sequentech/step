@@ -4838,6 +4838,8 @@ const frenchTranslation: TranslationType = {
                 registrySearch: "Absent de la liste ? Cherchez dans le registre par nom ou e-mail",
                 registryLoading: "Recherche dans le registre",
                 registryError: "La recherche dans le registre a échoué.",
+                registryOutOfReach:
+                    "Vos étiquettes d’autorisation n’atteignent pas le Poste de cette inscription : ses électeurs ne peuvent pas être recherchés dans le registre.",
                 noCandidates:
                     "Aucun électeur du registre ne correspond. Essayez de chercher par nom ou e-mail.",
                 candidates: "Électeurs du registre",
@@ -6595,18 +6597,20 @@ const frenchTranslation: TranslationType = {
         },
         lifecycle: {
             signedClose: {
-                title: "Échéance de clôture signée",
-                deadline: "{{election}} : {{time}} · autorisée par la configuration {{code}}.",
-                explanation:
-                    "Cette échéance signée reste contraignante même si le calendrier modifiable est changé ou supprimé. Le planificateur ferme les canaux autorisés encore ouverts.",
+                title: "Clôture automatique pour {{election}}",
+                notice: "Le vote sera clos automatiquement le {{time}} (clôture signée dans la configuration {{code}} par {{signers}}). Modifier le calendrier ne la déplace pas : il faut une nouvelle configuration signée.",
+                noticeNoSigners:
+                    "Le vote sera clos automatiquement le {{time}} (configuration {{code}}). Modifier le calendrier ne la déplace pas : il faut une nouvelle configuration.",
+                channels: "Canaux : {{channels}}.",
                 reached:
-                    "Cette échéance signée est passée. Vérifiez l’état actuel du vote et le journal d’audit ; son traitement n’a pas encore été enregistré.",
-                processed: "Échéance de clôture signée traitée à {{time}}.",
-                signedAt: "Échéance signée : {{time}}.",
-                channels: "Canaux encore couverts par cette échéance : {{channels}}.",
-                result: "Consultez l’état du vote et le journal d’audit pour connaître les changements réels et le résultat complet.",
+                    "Cette heure est passée, mais la clôture n’a pas encore été enregistrée. Vérifiez l’état du vote et le journal d’audit.",
+                processed: "Clôture signée exécutée le {{time}}",
+                result: "Elle était prévue le {{time}} (signée dans la configuration {{code}} par {{signers}}). L’état du vote et le journal d’audit indiquent ce qu’elle a changé.",
+                resultNoSigners:
+                    "Elle était prévue le {{time}} (configuration {{code}}). L’état du vote et le journal d’audit indiquent ce qu’elle a changé.",
+                signedAt: "Heure de clôture signée : {{time}}.",
                 unavailable:
-                    "Impossible de charger les échéances de clôture signées. Vérifiez le calendrier publié et le journal d’audit.",
+                    "Impossible de charger les heures de clôture signées. Vérifiez le calendrier publié et le journal d’audit.",
             },
             picker: {
                 noMatch:

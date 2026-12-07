@@ -4791,6 +4791,8 @@ const galegoTranslation: TranslationType = {
                     "Non está na lista? Busque no rexistro por nome ou correo electrónico",
                 registryLoading: "Buscando no rexistro",
                 registryError: "Non se puido buscar no rexistro.",
+                registryOutOfReach:
+                    "As súas etiquetas de permisos non alcanzan o Posto desta inscrición, así que non se poden buscar os seus votantes no rexistro.",
                 noCandidates:
                     "Ningún votante do rexistro coincide. Probe a buscar por nome ou correo electrónico.",
                 candidates: "Votantes do rexistro",
@@ -6520,18 +6522,20 @@ const galegoTranslation: TranslationType = {
         },
         lifecycle: {
             signedClose: {
-                title: "Prazo de peche asinado",
-                deadline: "{{election}}: {{time}} · autorizado pola configuración {{code}}.",
-                explanation:
-                    "Este prazo asinado segue sendo vinculante aínda que se cambie ou elimine o calendario editable. O planificador pecha as canles autorizadas que aínda estean abertas.",
+                title: "Peche automático en {{election}}",
+                notice: "A votación péchase automaticamente o {{time}} (peche asinado na configuración {{code}} por {{signers}}). Cambiar o calendario non o move: cómpre unha nova configuración asinada.",
+                noticeNoSigners:
+                    "A votación péchase automaticamente o {{time}} (configuración {{code}}). Cambiar o calendario non o move: cómpre unha nova configuración.",
+                channels: "Canles: {{channels}}.",
                 reached:
-                    "Este prazo asinado xa venceu. Comprobe o estado actual da votación e o rexistro de auditoría; aínda non se rexistrou o seu procesamento.",
-                processed: "Prazo de peche asinado procesado ás {{time}}.",
-                signedAt: "Prazo asinado: {{time}}.",
-                channels: "Canles que seguen cubertas por este prazo: {{channels}}.",
-                result: "Consulte o estado da votación e o rexistro de auditoría para coñecer os cambios reais e o resultado completo.",
+                    "Esta hora xa pasou, pero aínda non se rexistrou o peche. Comprobe o estado da votación e o rexistro de auditoría.",
+                processed: "O peche asinado executouse o {{time}}",
+                result: "Estaba previsto para o {{time}} (asinado na configuración {{code}} por {{signers}}). O estado da votación e o rexistro de auditoría mostran que cambiou.",
+                resultNoSigners:
+                    "Estaba previsto para o {{time}} (configuración {{code}}). O estado da votación e o rexistro de auditoría mostran que cambiou.",
+                signedAt: "Hora de peche asinada: {{time}}.",
                 unavailable:
-                    "Non se puideron cargar os prazos de peche asinados. Comprobe o calendario publicado e o rexistro de auditoría.",
+                    "Non se puideron cargar as horas de peche asinadas. Comprobe o calendario publicado e o rexistro de auditoría.",
             },
             picker: {
                 noMatch:

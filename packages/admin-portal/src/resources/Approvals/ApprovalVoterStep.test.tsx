@@ -12,6 +12,7 @@ import en from "@/translations/en"
 import {humanizeField} from "./approvalMatrix"
 import {ApprovalVoterStep} from "./ApprovalVoterStep"
 import {IApplication, IRegistryVoter, rankCandidates} from "./approvalReview"
+import {ERegistryLookup} from "./registryLookup"
 
 // PQRI Annex A (Bid Bulletin No. 1, p. 87): First name, Middle name, Last name, Birthday and
 // Post are five rows. Synthetic values only.
@@ -49,8 +50,7 @@ const renderStep = (applicant_data: Record<string, string>, registered = voter) 
                 onChoose={() => undefined}
                 search=""
                 onSearch={() => undefined}
-                loading={false}
-                failed={false}
+                lookup={ERegistryLookup.DONE}
                 readOnly
                 application={application}
             />
@@ -117,4 +117,50 @@ it.each([
     expect(rows[0]).toHaveTextContent("First NameJuanJuanSame")
     expect(rows[1]).toHaveTextContent("Middle NameSantosSantosSame")
     expect(screen.queryByRole("rowheader", {name: /and Middle Name/})).toBeNull()
+})
+
+describe("when the registry finds nobody", () => {
+    const NO_MATCH = "No voter in the registry matches. Try searching by name or email."
+    const renderEmpty = (lookup: ERegistryLookup) =>
+        render(
+            <I18nextProvider i18n={i18n}>
+                <ApprovalVoterStep
+                    candidates={[]}
+                    comparedFields={COMPARED}
+                    fieldLabel={(field) => humanizeField(field)}
+                    chosen={null}
+                    onChoose={() => undefined}
+                    search=""
+                    onSearch={() => undefined}
+                    lookup={lookup}
+                />
+            </I18nextProvider>
+        )
+
+    it("says no voter matches once the lookup is done", () => {
+        renderEmpty(ERegistryLookup.DONE)
+        expect(screen.getByText(NO_MATCH)).toBeInTheDocument()
+    })
+
+    it("says the enrollment's Post is out of the reviewer's reach", () => {
+        renderEmpty(ERegistryLookup.OUT_OF_REACH)
+        expect(screen.getByRole("status")).toHaveTextContent(
+            "Your permission labels don't reach this enrollment's Post, so its voters can't be looked up in the registry."
+        )
+        expect(screen.queryByText(NO_MATCH)).toBeNull()
+    })
+
+    it("says the lookup failed", () => {
+        renderEmpty(ERegistryLookup.FAILED)
+        expect(screen.getByRole("alert")).toHaveTextContent("The registry could not be searched.")
+        expect(screen.queryByText(NO_MATCH)).toBeNull()
+    })
+
+    it("shows the lookup going on", () => {
+        renderEmpty(ERegistryLookup.LOADING)
+        expect(
+            screen.getByRole("progressbar", {name: "Looking in the registry"})
+        ).toBeInTheDocument()
+        expect(screen.queryByText(NO_MATCH)).toBeNull()
+    })
 })

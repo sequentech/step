@@ -4814,6 +4814,8 @@ const catalanTranslation: TranslationType = {
                     "No és a la llista? Cerqueu al registre per nom o correu electrònic",
                 registryLoading: "S'està cercant al registre",
                 registryError: "No s'ha pogut cercar al registre.",
+                registryOutOfReach:
+                    "Les vostres etiquetes de permís no arriben al Lloc d'aquesta inscripció, així que no se'n poden cercar els votants al registre.",
                 noCandidates:
                     "Cap votant del registre coincideix. Proveu de cercar per nom o correu electrònic.",
                 candidates: "Votants del registre",
@@ -6554,18 +6556,20 @@ const catalanTranslation: TranslationType = {
         },
         lifecycle: {
             signedClose: {
-                title: "Termini de tancament signat",
-                deadline: "{{election}}: {{time}} · autoritzat per la configuració {{code}}.",
-                explanation:
-                    "Aquest termini signat continua sent vinculant encara que es canviï o s’elimini el calendari editable. El planificador tanca els canals autoritzats que encara estiguin oberts.",
+                title: "Tancament automàtic a {{election}}",
+                notice: "La votació es tanca automàticament el {{time}} (tancament signat a la configuració {{code}} per {{signers}}). Canviar el calendari no el mou: cal una nova configuració signada.",
+                noticeNoSigners:
+                    "La votació es tanca automàticament el {{time}} (configuració {{code}}). Canviar el calendari no el mou: cal una nova configuració.",
+                channels: "Canals: {{channels}}.",
                 reached:
-                    "Aquest termini signat ja ha vençut. Comproveu l’estat actual de la votació i el registre d’auditoria; encara no se n’ha registrat el processament.",
-                processed: "Termini de tancament signat processat a les {{time}}.",
-                signedAt: "Termini signat: {{time}}.",
-                channels: "Canals que continuen coberts per aquest termini: {{channels}}.",
-                result: "Consulteu l’estat de la votació i el registre d’auditoria per conèixer els canvis reals i el resultat complet.",
+                    "Aquesta hora ja ha passat, però encara no s’ha registrat el tancament. Comproveu l’estat de la votació i el registre d’auditoria.",
+                processed: "El tancament signat es va executar el {{time}}",
+                result: "Estava previst per al {{time}} (signat a la configuració {{code}} per {{signers}}). L’estat de la votació i el registre d’auditoria mostren què va canviar.",
+                resultNoSigners:
+                    "Estava previst per al {{time}} (configuració {{code}}). L’estat de la votació i el registre d’auditoria mostren què va canviar.",
+                signedAt: "Hora de tancament signada: {{time}}.",
                 unavailable:
-                    "No s’han pogut carregar els terminis de tancament signats. Comproveu el calendari publicat i el registre d’auditoria.",
+                    "No s’han pogut carregar les hores de tancament signades. Comproveu el calendari publicat i el registre d’auditoria.",
             },
             picker: {
                 noMatch:
