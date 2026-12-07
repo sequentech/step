@@ -1282,6 +1282,26 @@ mod tests {
     }
 
     #[test]
+    fn the_passport_middle_name_is_read_with_viz_ocr() {
+        let patch = biometric(&[]);
+        let stored: Value = serde_json::from_str(
+            config(&patch, SCANOVATE_CONFIG_ALIAS)["attributes-to-store"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+
+        assert!(stored["philippinePassport"].as_array().unwrap().contains(
+            &json!({
+                "UserAttribute": "middleName",
+                "process": "viz",
+                "attributePath": "/middle_name",
+                "type": "text",
+            })
+        ));
+    }
+
+    #[test]
     fn biometric_registration_runs_its_steps_in_order() {
         let patch = biometric(&[]);
         assert_eq!(
