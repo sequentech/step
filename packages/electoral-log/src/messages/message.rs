@@ -712,19 +712,19 @@ pub fn hash_voter_id(voter_id: &str) -> Result<Hash, StrandError> {
 impl Message {
     /// Makes the unsigned metadata of a verified queued message agree with its
     /// signed statement. `Message::verify` only covers the statement, so the
-    /// columns taken from the statement are overwritten with it, the ones that
-    /// can be checked against it are rejected when they disagree, and the ones
-    /// with no source in it (`username` and `area_id`, except the username of
-    /// an external API request's subject) are cleared: the consumer reads them
-    /// from the voter's account. Only the statements internal producers queue
-    /// are accepted; any other statement is rejected, since its unsigned
-    /// `user_id` and `username` could not be checked. A voter's statement must
-    /// name its voter, and the unsigned sender name is set to the one the
-    /// producers give the statement.
+    /// columns taken from the statement are overwritten with it, and the ones
+    /// that can be checked against it are rejected when they disagree. Only the
+    /// statements internal producers queue are accepted; any other statement
+    /// is rejected, since its unsigned `user_id` and `username` could not be
+    /// checked. A voter's statement must name its voter, and the unsigned
+    /// sender name is set to the one the producers give the statement.
+    ///
+    /// The `username` and `area_id` of a voter's statement have no source in
+    /// it and are kept as queued, unverified. The `user_id` next to them is
+    /// bound to the signed pseudonym, so a forged username or area shows up
+    /// against the voter's account.
     fn bind_metadata_to_statement(&mut self) -> Result<()> {
         self.ballot_id = None;
-        self.username = None;
-        self.area_id = None;
         match &self.statement.body {
             StatementBody::CastVote(election, pseudonym, vote_h, _, _)
             | StatementBody::CastVoteWithChannel(election, pseudonym, vote_h, _, _, _) => {
@@ -747,6 +747,7 @@ impl Message {
             }
             StatementBody::VoterPublicKey(_, _, pseudonym, _) => {
                 self.election_id = None;
+                self.username = None;
                 self.ensure_user_has_pseudonym(pseudonym)?;
             }
             StatementBody::ExternalApiRequest(_, subject, _, _, _) => {
@@ -797,18 +798,6 @@ impl ElectoralLogMessage {
         system_pk: &StrandSignaturePk,
         election_event_id: &str,
     ) -> Result<ElectoralLogMessage> {
-        ElectoralLogMessage::try_from(&self.verified_message(system_pk, election_event_id)?)
-    }
-
-    /// The signed message this row carries, checked as `rebuild_verified`
-    /// checks it and with its unsigned metadata bound to the statement, for a
-    /// consumer that adds the voter's `username` and `area_id` before storing
-    /// it.
-    pub fn verified_message(
-        &self,
-        system_pk: &StrandSignaturePk,
-        election_event_id: &str,
-    ) -> Result<Message> {
         let mut message = Message::strand_deserialize(&self.message)?;
         message.verify(system_pk)?;
         ensure!(
@@ -822,7 +811,7 @@ impl ElectoralLogMessage {
             election_event_id
         );
         message.bind_metadata_to_statement()?;
-        Ok(message)
+        ElectoralLogMessage::try_from(&message)
     }
 }
 
@@ -1106,16 +1095,6 @@ mod tests {
         Ok(row)
     }
 
-    /// The row `rebuild_verified` returns for a queued `message`: its own
-    /// columns, without the unsigned username and area, which the consumer
-    /// reads from the voter's account.
-    fn bound_row(message: &Message) -> Result<ElectoralLogMessage> {
-        let mut bound = Message::strand_deserialize(&message.strand_serialize()?)?;
-        bound.username = None;
-        bound.area_id = None;
-        (&bound).try_into()
-    }
-
     fn same_columns_except_created(left: &ElectoralLogMessage, right: &ElectoralLogMessage) {
         assert_eq!(
             &ElectoralLogMessage {
@@ -1135,7 +1114,7 @@ mod tests {
 
         let rebuilt = row.rebuild_verified(&system_pk, EVENT_ID)?;
 
-        same_columns_except_created(&rebuilt, &bound_row(&message)?);
+        same_columns_except_created(&rebuilt, &ElectoralLogMessage::try_from(&message)?);
         Ok(())
     }
 
@@ -1192,12 +1171,12 @@ mod tests {
 
         let rebuilt = edited.rebuild_verified(&system_pk, EVENT_ID)?;
 
-        same_columns_except_created(&rebuilt, &bound_row(&message)?);
+        same_columns_except_created(&rebuilt, &ElectoralLogMessage::try_from(&message)?);
         Ok(())
     }
 
     #[test]
-    fn rebuild_verified_clears_the_unsigned_username_and_area_of_a_cast_vote() -> Result<()> {
+    fn rebuild_verified_keeps_the_queued_username_and_area_of_a_cast_vote() -> Result<()> {
         let system_sk = StrandSignatureSk::r#gen()?;
         let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
         let edited = row_with_edited_message(signed_cast_vote(EVENT_ID, &system_sk)?, |m| {
@@ -1207,11 +1186,12 @@ mod tests {
 
         let rebuilt = edited.rebuild_verified(&system_pk, EVENT_ID)?;
 
-        assert_eq!(rebuilt.username, None);
-        assert_eq!(rebuilt.area_id, None);
+        assert_eq!(rebuilt.user_id.as_deref(), Some("voter-id"));
+        assert_eq!(rebuilt.username.as_deref(), Some("other-voter"));
+        assert_eq!(rebuilt.area_id.as_deref(), Some("other-area-id"));
         let message = Message::strand_deserialize(&rebuilt.message)?;
-        assert_eq!(message.username, None);
-        assert_eq!(message.area_id, None);
+        assert_eq!(message.username.as_deref(), Some("other-voter"));
+        assert_eq!(message.area_id.as_deref(), Some("other-area-id"));
         Ok(())
     }
 
@@ -1368,7 +1348,7 @@ mod tests {
         assert_eq!(rebuilt.user_id.as_deref(), Some("voter-id"));
         assert_eq!(rebuilt.username.as_deref(), Some("voter"));
         assert_eq!(rebuilt.election_id, None);
-        assert_eq!(rebuilt.area_id, None);
+        assert_eq!(rebuilt.area_id.as_deref(), Some("other-area-id"));
         Ok(())
     }
 
