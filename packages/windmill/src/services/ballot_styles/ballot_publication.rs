@@ -190,9 +190,17 @@ fn election_has_started(status: &ElectionStatus) -> bool {
 fn election_status_has_started(status: Option<&Value>) -> bool {
     match status {
         None | Some(Value::Null) => false,
-        Some(value) => deserialize_value::<ElectionStatus>(value.clone())
-            .map(|status| election_has_started(&status))
-            .unwrap_or(true),
+        Some(value) => match deserialize_value::<ElectionStatus>(value.clone()) {
+            Ok(status) => election_has_started(&status),
+            Err(error) => {
+                event!(
+                    Level::WARN,
+                    %error,
+                    "An election status can't be read, so it counts as started"
+                );
+                true
+            }
+        },
     }
 }
 
