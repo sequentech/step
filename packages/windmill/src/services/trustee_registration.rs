@@ -12,8 +12,8 @@
 //! registration records the runner's binding: the exact tenant, trustee and
 //! public keys it registered, which new keys ceremonies check.
 
-use crate::postgres::trustee::{trustee_custody, TrusteeRunnerBinding};
-use crate::postgres::{keys_ceremony, trustee};
+use crate::postgres::trustee::{trustee_custody, TrusteeRunnerBinding, TrusteeRunnerIdentity};
+use crate::postgres::{keys_ceremony, tenant_reset, trustee};
 use anyhow::{anyhow, bail, Context, Result};
 use deadpool_postgres::Transaction;
 use protocol_board::sealed_keys::is_sealable_name;
@@ -59,6 +59,10 @@ pub enum TrusteeKeysError {
     /// registered (after a tenant reset, until the runner registers again).
     #[error("TRUSTEE_RUNNER_NOT_REGISTERED: the HSM runner of a trustee whose keys are sealed has not registered the public keys the platform holds for it; it registers them again on its own within a few minutes (after a tenant reset, for instance): retry creating the keys ceremony then")]
     RunnerNotRegistered,
+    /// The tenant is being reset: nothing about its trustees is written
+    /// until the reset finishes.
+    #[error("TENANT_RESETTING: the tenant is being reset; retry once the reset finishes")]
+    TenantResetting,
 }
 
 /// What a registration that took the runner's keys answers.
@@ -70,6 +74,7 @@ impl TrusteeKeysError {
         match self {
             Self::KeysInUse => Some("TRUSTEE_KEYS_IN_USE"),
             Self::CustodyConflict => Some("TRUSTEE_CUSTODY_CONFLICT"),
+            Self::TenantResetting => Some("TENANT_RESETTING"),
             Self::StepUp
             | Self::WrongFile
             | Self::CustodyMismatch
@@ -236,6 +241,12 @@ pub async fn register_trustee_keys(
     }])
     .context("the registered public keys can't be read")?;
 
+    // The reset fence comes first, before the trustee registration lock and
+    // any row: a reset's claim waits for this transaction, and once the
+    // tenant is RESETTING nothing of its trustees is written.
+    if tenant_reset::hold_against_reset(transaction, tenant_id).await? {
+        return Err(TrusteeKeysError::TenantResetting.into());
+    }
     trustee::lock_trustee_registration(transaction, tenant_id).await?;
     let row =
         trustee::get_trustees_by_name(transaction, tenant_id, &vec![trustee_name.to_string()])
@@ -250,7 +261,10 @@ pub async fn register_trustee_keys(
     };
     let decision = registration_decision(trustee_name, &input, row.as_ref(), &ceremonies)?;
     let trustee_id = match &decision {
-        RegistrationDecision::Reconcile { trustee_id } => trustee_id.clone(),
+        RegistrationDecision::Reconcile { trustee_id }
+        | RegistrationDecision::Replace { trustee_id }
+        | RegistrationDecision::Convert { trustee_id } => trustee_id.clone(),
+        // The new row comes first: the binding references it.
         RegistrationDecision::Insert => {
             let annotations = Value::Object(Map::from_iter([(
                 TRUSTEE_KEYS_CUSTODY_ANNOTATION.to_string(),
@@ -266,19 +280,6 @@ pub async fn register_trustee_keys(
             )
             .await?
         }
-        RegistrationDecision::Replace { trustee_id }
-        | RegistrationDecision::Convert { trustee_id } => {
-            trustee::replace_trustee_public_keys(
-                transaction,
-                tenant_id,
-                trustee_id,
-                &input.signing_public_key,
-                &input.share_encryption_public_key,
-                TrusteeKeysCustody::HSM_SEALED,
-            )
-            .await?;
-            trustee_id.clone()
-        }
         RegistrationDecision::Refuse(refusal) => {
             return Err(match refusal {
                 RegistrationRefusal::KeysInUse => TrusteeKeysError::KeysInUse.into(),
@@ -289,8 +290,20 @@ pub async fn register_trustee_keys(
             });
         }
     };
-    // The binding is what the authenticated runner registered, never read
-    // from the row: new keys ceremonies check the row against it.
+    // What the authenticated runner registered, never read from the row: the
+    // ownership marker (kept across a reset) and the binding of its current
+    // keys (emptied by a reset), which new keys ceremonies check the row
+    // against. Written before the trustee row is updated, in the order a
+    // reset deletes them (children, then the trustee).
+    trustee::upsert_runner_identity(
+        transaction,
+        &TrusteeRunnerIdentity {
+            tenant_id: tenant_id.to_string(),
+            trustee_name: trustee_name.to_string(),
+            trustee_id: trustee_id.clone(),
+        },
+    )
+    .await?;
     trustee::upsert_runner_binding(
         transaction,
         &TrusteeRunnerBinding {
@@ -302,6 +315,19 @@ pub async fn register_trustee_keys(
         },
     )
     .await?;
+    if let RegistrationDecision::Replace { trustee_id }
+    | RegistrationDecision::Convert { trustee_id } = &decision
+    {
+        trustee::replace_trustee_public_keys(
+            transaction,
+            tenant_id,
+            trustee_id,
+            &input.signing_public_key,
+            &input.share_encryption_public_key,
+            TrusteeKeysCustody::HSM_SEALED,
+        )
+        .await?;
+    }
     info!(
         tenant_id = %tenant_id,
         trustee = %trustee_name,

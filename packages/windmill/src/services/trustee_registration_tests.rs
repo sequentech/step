@@ -391,7 +391,14 @@ fn refusals_carry_their_codes() {
             TrusteeKeysError::RunnerNotRegistered,
             "TRUSTEE_RUNNER_NOT_REGISTERED",
         ),
+        (TrusteeKeysError::TenantResetting, "TENANT_RESETTING"),
     ] {
         assert!(error.to_string().starts_with(code), "{error}");
     }
+    // A runner reads a registration refused during a reset as a status, and
+    // registers again on a later cycle.
+    assert_eq!(
+        TrusteeKeysError::TenantResetting.registration_status(),
+        Some("TENANT_RESETTING")
+    );
 }

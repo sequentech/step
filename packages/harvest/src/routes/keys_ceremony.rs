@@ -475,11 +475,17 @@ pub enum CreateKeysError {
     AllElectionsWithPermissionLabels,
 }
 
-/// Whether the ceremony was refused because an HSM runner has not registered
-/// the keys its trustee's row holds: retryable, not a server failure.
-fn runner_not_registered(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<TrusteeKeysError>()
-        == Some(&TrusteeKeysError::RunnerNotRegistered)
+/// Whether the ceremony was refused, before anything was stored, because an
+/// HSM runner has not registered the keys its trustee's row holds or the
+/// tenant is being reset: retryable, not a server failure.
+fn retryable_refusal(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<TrusteeKeysError>(),
+        Some(
+            TrusteeKeysError::RunnerNotRegistered
+                | TrusteeKeysError::TenantResetting
+        )
+    )
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -580,8 +586,9 @@ pub async fn create_keys_ceremony(
     .await;
     let keys_ceremony_id = match created {
         Ok(keys_ceremony_id) => keys_ceremony_id,
-        // Nothing was stored: the admin retries once the runners register.
-        Err(error) if runner_not_registered(&error) => {
+        // Nothing was stored: the admin retries once the runners register
+        // or the reset finishes.
+        Err(error) if retryable_refusal(&error) => {
             return Ok(Json(CreateKeysCeremonyOutput {
                 keys_ceremony_id: "".to_string(),
                 error_message: Some(format!("{error:#}")),

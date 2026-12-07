@@ -296,6 +296,87 @@ pub async fn upsert_runner_binding(
     Ok(())
 }
 
+/// A trustee an HSM runner manages, as its authenticated registration
+/// recorded it: the name its token names and the row it last registered.
+/// Kept across a tenant reset; never written from editable fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrusteeRunnerIdentity {
+    pub tenant_id: String,
+    pub trustee_name: String,
+    pub trustee_id: String,
+}
+
+impl TrusteeRunnerIdentity {
+    /// Whether `row` is the trustee the runner manages: the same row, or a
+    /// row of the same name (a reset or an import may have put another row
+    /// back under it).
+    pub fn manages(&self, row: &Trustee) -> bool {
+        self.tenant_id == row.tenant_id
+            && (self.trustee_id == row.id
+                || row.name.as_deref() == Some(self.trustee_name.as_str()))
+    }
+}
+
+/// Record that a runner manages the trustee of this name, now as the row
+/// `trustee_id`.
+#[instrument(err, skip_all)]
+pub async fn upsert_runner_identity(
+    hasura_transaction: &Transaction<'_>,
+    identity: &TrusteeRunnerIdentity,
+) -> Result<()> {
+    hasura_transaction
+        .execute(
+            r#"
+                INSERT INTO sequent_backend.trustee_runner_identity
+                    (tenant_id, trustee_name, trustee_id)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (tenant_id, trustee_name) DO UPDATE SET
+                    trustee_id = EXCLUDED.trustee_id;
+            "#,
+            &[
+                &parse_uuid_v4(&identity.tenant_id)?,
+                &identity.trustee_name,
+                &parse_uuid_v4(&identity.trustee_id)?,
+            ],
+        )
+        .await
+        .with_context(|| {
+            format!(
+                "Error recording that a runner manages trustee {}",
+                identity.trustee_name
+            )
+        })?;
+    Ok(())
+}
+
+/// The trustees of the tenant that HSM runners manage.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_runner_identities(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+) -> Result<Vec<TrusteeRunnerIdentity>> {
+    let rows = hasura_transaction
+        .query(
+            r#"
+                SELECT tenant_id, trustee_name, trustee_id
+                FROM sequent_backend.trustee_runner_identity
+                WHERE tenant_id = $1;
+            "#,
+            &[&parse_uuid_v4(tenant_id)?],
+        )
+        .await
+        .context("Error reading the trustees runners manage")?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(TrusteeRunnerIdentity {
+                tenant_id: row.try_get::<_, Uuid>("tenant_id")?.to_string(),
+                trustee_name: row.try_get("trustee_name")?,
+                trustee_id: row.try_get::<_, Uuid>("trustee_id")?.to_string(),
+            })
+        })
+        .collect()
+}
+
 /// The runner bindings of the tenant's trustees of these ids.
 #[instrument(err, skip(hasura_transaction))]
 pub async fn get_runner_bindings(

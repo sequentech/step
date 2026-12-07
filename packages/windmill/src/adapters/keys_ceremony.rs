@@ -137,6 +137,17 @@ impl KeysCeremonies for PgKeysCeremonyStore<'_> {
 }
 
 impl KeysCeremonyTrustees for PgKeysCeremonyStore<'_> {
+    async fn hold_against_reset(&self, tenant_id: &str) -> Result<bool> {
+        crate::postgres::tenant_reset::hold_against_reset(self.transaction, tenant_id).await
+    }
+
+    async fn runner_identities(
+        &self,
+        tenant_id: &str,
+    ) -> Result<Vec<trustee::TrusteeRunnerIdentity>> {
+        trustee::get_runner_identities(self.transaction, tenant_id).await
+    }
+
     async fn lock_trustee_registration_shared(&self, tenant_id: &str) -> Result<()> {
         trustee::lock_trustee_registration_shared(self.transaction, tenant_id).await
     }

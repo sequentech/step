@@ -10,6 +10,9 @@
 mod schema;
 
 use deadpool_postgres::Transaction;
+use protocol_board::TrusteeSecrets;
+use sequent_core::services::jwt::JwtClaims;
+use sequent_core::types::ceremonies::TrusteeKeysCustody;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -28,6 +31,9 @@ use windmill::services::tenant_reset::{
     forget_deleted_tenants, pending_deleted_tenants, preview_in, record_baseline,
     record_deleted_tenants, settle_unfinished_tenants, DeletedTenant, Manifest, Refusal,
     DELETED_TENANTS_ANNOTATION, ERASE_BALLOTS_PHRASE,
+};
+use windmill::services::trustee_registration::{
+    register_trustee_keys, TrusteeKeysError, TrusteeKeysRegistration,
 };
 
 const TRUST: &str =
@@ -877,6 +883,126 @@ async fn a_reset_claim_waits_for_a_ballot_being_accepted() {
     accepting.rollback().await.unwrap();
 
     finish_reset(&pool, target).await;
+}
+
+/// The claims of the HSM runner of trustee `carol` of `tenant`.
+fn runner_claims(tenant: Uuid) -> JwtClaims {
+    serde_json::from_value(json!({
+        "exp": 0, "iat": 0, "jti": "fixture", "iss": "fixture", "sub": "runner",
+        "typ": "Bearer", "azp": "trustee-runner-carol", "acr": "1",
+        "allowed-origins": [], "scope": "", "email_verified": false, "trustee": "carol",
+        "https://hasura.io/jwt/claims": {
+            "x-hasura-default-role": "trustee-ceremony",
+            "x-hasura-allowed-roles": ["trustee-ceremony"],
+            "x-hasura-tenant-id": tenant.to_string(),
+            "x-hasura-user-id": "runner"
+        }
+    }))
+    .unwrap()
+}
+
+fn fresh_keys() -> TrusteeKeysRegistration {
+    let public = TrusteeSecrets::generate().public_keys().unwrap();
+    TrusteeKeysRegistration {
+        signing_public_key: public.signing_public_key,
+        share_encryption_public_key: public.share_encryption_public_key,
+        keys_custody: TrusteeKeysCustody::HSM_SEALED,
+    }
+}
+
+/// A runner's registration and a tenant reset. The registration takes the
+/// reset fence before the trustee lock and rows: a reset's claim waits for a
+/// registration in progress, and a registration while the tenant is
+/// RESETTING is refused and writes nothing. The reset restores the older
+/// row, empties the runner's key binding and keeps its ownership marker;
+/// deleting the tenant deletes both.
+#[tokio::test]
+async fn a_trustee_registration_is_fenced_by_a_reset() {
+    let pool = schema::pool().await;
+    let target = committed_tenant(&pool, "registering").await;
+    let id = target.to_string();
+    let claims = runner_claims(target);
+    let mut runner = pool.get().await.unwrap();
+    let mut resetter = pool.get().await.unwrap();
+
+    // The runner registers, then the baseline is taken.
+    let older = fresh_keys();
+    let registering = runner.transaction().await.unwrap();
+    let carol = register_trustee_keys(&registering, &claims, older.clone())
+        .await
+        .unwrap()
+        .trustee_id;
+    registering.commit().await.unwrap();
+    let baseline = resetter.transaction().await.unwrap();
+    take_baseline(&baseline, target).await;
+    baseline.commit().await.unwrap();
+
+    // A registration of newer keys is in progress: the claim waits for it.
+    let newer = fresh_keys();
+    let registering = runner.transaction().await.unwrap();
+    register_trustee_keys(&registering, &claims, newer.clone())
+        .await
+        .unwrap();
+    let claiming = resetter.transaction().await.unwrap();
+    claiming
+        .batch_execute("SET LOCAL lock_timeout = '300ms'")
+        .await
+        .unwrap();
+    assert!(
+        claim_reset(&claiming, &id, false).await.is_err(),
+        "the reset claimed the tenant while a registration was in progress"
+    );
+    claiming.rollback().await.unwrap();
+    registering.commit().await.unwrap();
+
+    // Claimed: a registration is refused before it writes anything.
+    let claiming = resetter.transaction().await.unwrap();
+    claim_reset(&claiming, &id, false).await.unwrap();
+    claiming.commit().await.unwrap();
+    let registering = runner.transaction().await.unwrap();
+    let error = register_trustee_keys(&registering, &claims, fresh_keys())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<TrusteeKeysError>(),
+        Some(&TrusteeKeysError::TenantResetting)
+    );
+    registering.rollback().await.unwrap();
+
+    // The reset: the older row is back, the binding is gone, the marker
+    // stays.
+    let resetting = resetter.transaction().await.unwrap();
+    reset(&resetting, target, None).await;
+    resetting.commit().await.unwrap();
+    let tx = resetter.transaction().await.unwrap();
+    let row = tx
+        .query_one(
+            "SELECT id::text, public_key FROM sequent_backend.trustee \
+             WHERE tenant_id = $1 AND name = 'carol'",
+            &[&target],
+        )
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, String>(0), carol);
+    assert_eq!(row.get::<_, String>(1), older.signing_public_key);
+    let bindings = "SELECT count(*) FROM sequent_backend.trustee_runner_binding \
+                    WHERE tenant_id = $1";
+    let identities = "SELECT count(*) FROM sequent_backend.trustee_runner_identity \
+                      WHERE tenant_id = $1 AND trustee_name = 'carol'";
+    assert_eq!(count(&tx, bindings, target).await, 0);
+    assert_eq!(count(&tx, identities, target).await, 1);
+    tx.rollback().await.unwrap();
+
+    // Deleting the tenant deletes the marker too.
+    let deleting = resetter.transaction().await.unwrap();
+    allow_tenant_reset(&deleting, &id).await.unwrap();
+    assert!(operator_provisioned_tables(&deleting, &id)
+        .await
+        .unwrap()
+        .is_empty());
+    delete_tenant_rows(&deleting, &id).await.unwrap();
+    assert_eq!(count(&deleting, identities, target).await, 0);
+    deleting.rollback().await.unwrap();
 }
 
 #[tokio::test]
