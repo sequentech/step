@@ -1076,6 +1076,9 @@ pub async fn log_retired_left_out_ballots(
     publishing: &BallotPublication,
     actor: &AuditActor,
 ) -> Result<()> {
+    if publishing.election_id.is_some() {
+        return Ok(());
+    }
     let publications =
         get_ballot_publication(hasura_transaction, tenant_id, election_event_id).await?;
     let retired = retired_left_out_ballots(publishing, &publications);
