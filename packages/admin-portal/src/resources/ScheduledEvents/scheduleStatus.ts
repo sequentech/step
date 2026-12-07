@@ -67,7 +67,14 @@ export function scheduleStatus(row: Row, now: Date = new Date()): ScheduleStatus
         const scheduledAt = Date.parse(date ?? "")
         const earliest = Number.isFinite(scheduledAt) ? scheduledAt - 60_000 : -Infinity
         const recordedAt = Date.parse(fired.at)
-        if (!Number.isFinite(recordedAt) || recordedAt < earliest) {
+        const stoppedAt = Date.parse(row.stopped_at)
+        // A prior result can be inside the early window of a newly armed row.
+        // Only accept an early result if this attempt also stopped that early.
+        if (
+            !Number.isFinite(recordedAt) ||
+            recordedAt < earliest ||
+            (recordedAt < scheduledAt && (!Number.isFinite(stoppedAt) || recordedAt < stoppedAt))
+        ) {
             return {kind: "unknownOutcome", instant: row.stopped_at}
         }
         const kinds = fired.posts

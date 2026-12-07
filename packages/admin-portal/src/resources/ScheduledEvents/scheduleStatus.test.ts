@@ -136,3 +136,13 @@ it("does not fall back to an older success when the newest record is empty", () 
         instant: stoppedAt,
     })
 })
+
+it("rejects an old early-window result when a newer attempt stops without evidence", () => {
+    const scheduled = "2028-05-07T01:01:00Z"
+    const annotations = {fired_outcome: {at: attemptedAt, posts: [{outcome: "runs"}]}}
+    expect(
+        scheduleStatus(
+            row({stopped_at: scheduled, cron_config: {scheduled_date: scheduled}, annotations})
+        )
+    ).toEqual({kind: "unknownOutcome", instant: scheduled})
+})
