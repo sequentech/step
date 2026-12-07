@@ -651,7 +651,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         localStorage.removeItem("token")
         sessionStorage.removeItem("selected-election-event-tally-id")
 
-        let redirect = redirectUri ? redirectUri : window.location.origin
+        let redirect = redirectUri ? getCleanHref(redirectUri) : window.location.origin
 
         // Redirect to the main route after logout
         keycloak.logout({
