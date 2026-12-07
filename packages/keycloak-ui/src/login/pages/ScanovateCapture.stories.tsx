@@ -328,9 +328,10 @@ function inWindow(frame: HTMLIFrameElement, selector: string): DOMRect {
  * it. Scanovate's title and close button are across its top, with the switch
  * (when there is one) beside the close button, above the title and the frame
  * the document goes in. The mark is over the bottom of the camera, under the
- * frame; a note (when there is one) is under the camera, above the mark, or
- * over the camera across from the mark when the window is low. All in the
- * window and clear of Scanovate's text and of each other.
+ * frame; a note (when there is one) is under the camera, which reaches down to
+ * it, above the mark, or over the camera under the frame, across from the
+ * mark, when the window is low. All in the window and clear of Scanovate's text
+ * and of each other.
  */
 async function expectFrameClearOfOverlays(canvasElement: HTMLElement) {
     await waitFor(() => {
@@ -375,12 +376,18 @@ async function expectFrameClearOfOverlays(canvasElement: HTMLElement) {
         if (note === null) {
             expect(view.height).toBe(window.innerHeight)
         } else if (window.innerHeight > 500) {
-            expect(
-                note.getBoundingClientRect().top,
-                "the note under the camera"
-            ).toBeGreaterThanOrEqual(view.bottom)
+            const strip = note.getBoundingClientRect()
+            expect(strip.top, "the note under the camera").toBeGreaterThanOrEqual(view.bottom)
+            expect(strip.top - view.bottom, "the camera down to the note").toBeCloseTo(
+                parseFloat(window.getComputedStyle(note).marginTop),
+                0
+            )
         } else {
             expect(view.height).toBe(window.innerHeight)
+            expect(
+                note.getBoundingClientRect().top,
+                "the note under the frame"
+            ).toBeGreaterThanOrEqual(card.bottom)
         }
     })
 }
