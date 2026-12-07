@@ -11,15 +11,13 @@ use crate::services::database::PgConfig;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::electoral_log::ElectoralLog;
 use crate::services::protocol_manager::{get_board_client, get_protocol_manager};
-use crate::services::users::{get_user_area_id, get_username_by_id};
+use crate::services::users::get_user_area_id;
 use crate::types::error::{Error, Result};
 use anyhow::{anyhow, Context};
 use b3::messages::message::Signer;
 use celery::error::TaskError;
 use deadpool_postgres::{Client as DbClient, Transaction};
 use electoral_log::client::board_client::ElectoralLogMessage;
-use electoral_log::messages::message::Message;
-use electoral_log::messages::statement::StatementBody;
 use immudb_rs::TxMode;
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use sequent_core::services::keycloak::get_event_realm;
@@ -158,62 +156,15 @@ fn is_waiting(input: &LogEventInput, now: i64) -> bool {
     input.retry_at.is_some_and(|retry_at| retry_at > now)
 }
 
-/// Parses the row an internal producer queued and returns its signed message,
-/// checked with the election event's system key and with its unsigned metadata
-/// bound to the statement (`ElectoralLogMessage::verified_message`).
+/// Parses the row an internal producer queued and returns it rebuilt from its
+/// signed message, checked with the election event's system key.
 fn verified_internal_message(
     input: &LogEventInput,
     system_pk: &StrandSignaturePk,
-) -> anyhow::Result<Message> {
+) -> anyhow::Result<ElectoralLogMessage> {
     let row: ElectoralLogMessage = deserialize_str(&input.body.as_raw())
         .with_context(|| "Error parsing input.body into a ElectoralLogMessage")?;
-    row.verified_message(system_pk, &input.election_event_id)
-}
-
-/// The columns of a voter's log entries that the signed statement does not
-/// carry, as the voter's Keycloak account holds them.
-#[derive(Debug, Default, PartialEq)]
-struct VoterAccount {
-    username: Option<String>,
-    area_id: Option<String>,
-}
-
-/// Reads the account of the user a verified internal message is bound to, if
-/// it has one.
-async fn read_voter_account(
-    keycloak_transaction: &Transaction<'_>,
-    realm: &str,
-    message: &Message,
-) -> anyhow::Result<Option<VoterAccount>> {
-    let Some(user_id) = &message.user_id else {
-        return Ok(None);
-    };
-    Ok(Some(VoterAccount {
-        username: get_username_by_id(keycloak_transaction, realm, user_id)
-            .await
-            .with_context(|| "Error getting the voter's username")?,
-        area_id: get_user_area_id(keycloak_transaction, realm, user_id)
-            .await
-            .with_context(|| "Error getting the voter's area")?,
-    }))
-}
-
-/// Sets the `area_id` of a verified internal message, and the `username` of a
-/// cast vote or cast vote error, from the account of its user, whose
-/// `user_id` the statement binds. The queued values are unsigned and were
-/// cleared when the message was verified; the producers read them from the
-/// same account (the voter's token).
-fn add_voter_columns(message: &mut Message, account: Option<VoterAccount>) {
-    let Some(account) = account else {
-        return;
-    };
-    message.area_id = account.area_id;
-    if matches!(
-        message.statement.body,
-        StatementBody::CastVote(..) | StatementBody::CastVoteError(..)
-    ) {
-        message.username = account.username;
-    }
+    row.rebuild_verified(system_pk, &input.election_event_id)
 }
 
 /// The public key of the system signature on a board's internal rows.
@@ -456,39 +407,7 @@ pub async fn process_electoral_log_events_batch(events: Vec<LogEventInput>) -> R
                         system_pk
                     }
                 };
-                let mut message = match verified_internal_message(input, &system_pk) {
-                    Ok(message) => message,
-                    Err(err) => {
-                        error!(
-                            tenant_id = %input.tenant_id,
-                            election_event_id = %input.election_event_id,
-                            "Dead-lettering internal electoral log message: {err:?}"
-                        );
-                        dead_letters.push((input.clone(), format!("{err:#}")));
-                        continue;
-                    }
-                };
-                let realm = get_event_realm(&input.tenant_id, &input.election_event_id);
-                let account =
-                    match read_voter_account(&keycloak_transaction, &realm, &message).await {
-                        Ok(account) => account,
-                        Err(err) => {
-                            error!(
-                                tenant_id = %input.tenant_id,
-                                election_event_id = %input.election_event_id,
-                                "Requeueing electoral log event: {err:?}"
-                            );
-                            requeue_or_dead_letter(
-                                input,
-                                &err,
-                                &mut requeued_events,
-                                &mut dead_letters,
-                            );
-                            continue;
-                        }
-                    };
-                add_voter_columns(&mut message, account);
-                match ElectoralLogMessage::try_from(&message) {
+                match verified_internal_message(input, &system_pk) {
                     Ok(message) => message,
                     Err(err) => {
                         error!(
@@ -775,10 +694,10 @@ async fn dispatch_batches(
 mod tests {
     use super::*;
     use crate::services::insert_cast_vote::hash_voter_id;
-    use electoral_log::messages::message::SigningData;
+    use electoral_log::messages::message::{Message, SigningData};
     use electoral_log::messages::newtypes::{
-        CastVoteHash, ElectionIdString, EventIdString, PseudonymHash, PublicKeyDerB64,
-        TenantIdString, VoterCountryString, VoterIpString,
+        CastVoteHash, ElectionIdString, EventIdString, PseudonymHash, VoterCountryString,
+        VoterIpString,
     };
     use strand::hash::HashWrapper;
     use strand::serialization::{StrandDeserialize, StrandSerialize};
@@ -821,68 +740,8 @@ mod tests {
 
         let message = verified_internal_message(&input, &system_pk)?;
 
-        assert_eq!(message.statement.head.kind.to_string(), "CastVote");
+        assert_eq!(message.statement_kind, "CastVote");
         assert_eq!(message.user_id.as_deref(), Some("voter-id"));
-        Ok(())
-    }
-
-    #[test]
-    fn a_queued_cast_vote_takes_the_username_and_area_of_the_voter_account() -> anyhow::Result<()> {
-        let system_sk = StrandSignatureSk::r#gen()?;
-        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
-        let mut input = queued_cast_vote(&system_sk)?;
-        let mut row: ElectoralLogMessage = deserialize_str(&input.body.as_raw())?;
-        let mut queued = Message::strand_deserialize(&row.message)?;
-        queued.username = Some("other-voter".to_string());
-        queued.area_id = Some("other-area-id".to_string());
-        row.message = queued.strand_serialize()?;
-        input.body = LogEventBody::Plain(serde_json::to_string(&row)?);
-        let mut message = verified_internal_message(&input, &system_pk)?;
-        assert_eq!(message.username, None);
-        assert_eq!(message.area_id, None);
-
-        add_voter_columns(
-            &mut message,
-            Some(VoterAccount {
-                username: Some("voter".to_string()),
-                area_id: Some("area-id".to_string()),
-            }),
-        );
-        let row = ElectoralLogMessage::try_from(&message)?;
-
-        assert_eq!(row.username.as_deref(), Some("voter"));
-        assert_eq!(row.area_id.as_deref(), Some("area-id"));
-        let stored = Message::strand_deserialize(&row.message)?;
-        assert_eq!(stored.username.as_deref(), Some("voter"));
-        assert_eq!(stored.area_id.as_deref(), Some("area-id"));
-        Ok(())
-    }
-
-    #[test]
-    fn a_voter_public_key_takes_only_the_area_of_the_voter_account() -> anyhow::Result<()> {
-        let system_sk = StrandSignatureSk::r#gen()?;
-        let signing_data = SigningData::new(system_sk.clone(), "", system_sk.clone());
-        let mut message = Message::voter_public_key_message(
-            TenantIdString("tenant-id".to_string()),
-            EventIdString(EVENT_ID.to_string()),
-            PseudonymHash(HashWrapper::new(hash_voter_id("voter-id")?)),
-            PublicKeyDerB64("pk".to_string()),
-            &signing_data,
-            Some("voter-id".to_string()),
-            None,
-            None,
-        )?;
-
-        add_voter_columns(
-            &mut message,
-            Some(VoterAccount {
-                username: Some("voter".to_string()),
-                area_id: Some("area-id".to_string()),
-            }),
-        );
-
-        assert_eq!(message.username, None);
-        assert_eq!(message.area_id.as_deref(), Some("area-id"));
         Ok(())
     }
 
