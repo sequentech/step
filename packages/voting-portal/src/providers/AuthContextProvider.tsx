@@ -18,7 +18,7 @@ import {IPermissions} from "../types/keycloak"
 import {appendLoginHints, enrollmentRedirectUrl, LoginHints} from "../utils/loginHints"
 import {getLogoutRedirectUrl, isKioskClientId} from "../utils/logoutRedirect"
 import {getKioskAwareUrl, getKioskPortalRedirectUrl} from "../utils/kioskUrls"
-import {getCleanHref} from "../utils/cleanHref"
+import {cleanAddressBarBeforeInit, getCleanHref} from "../utils/cleanHref"
 
 /**
  * AuthContextValues defines the structure for the default values of the {@link AuthContext}.
@@ -412,10 +412,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
                     locale: rawLocale ? toBCP47(rawLocale) : undefined,
                 }
                 // Leftover OIDC response parameters would make Keycloak refuse the redirect URI.
-                const initialHref = getCleanHref()
-                if (initialHref !== window.location.href) {
-                    window.history.replaceState(window.history.state, "", initialHref)
-                }
+                cleanAddressBarBeforeInit()
                 const isAuthenticatedResponse = await keycloak.init(keycloakInitOptions)
 
                 // If the authentication was not successfull the user is send back to the Keycloak login form

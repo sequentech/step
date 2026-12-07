@@ -28,6 +28,7 @@ import SelectTenant from "@/screens/SelectTenant"
 import {Dialog, IconButton, adminTheme} from "@sequentech/ui-essentials"
 import {useTranslation} from "react-i18next"
 import {useNavigate, useLocation} from "react-router-dom"
+import {cleanAddressBarBeforeInit, getCleanHref} from "@/utils/cleanHref"
 
 /**
  * AuthContextValues defines the structure for the default values of the {@link AuthContext}.
@@ -321,6 +322,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
             }
 
             try {
+                cleanAddressBarBeforeInit()
                 // Initialize and get authentication status
                 const isAuthenticatedResponse = await newKeycloak.init(keycloakInitOptions)
 
@@ -400,14 +402,14 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
             }
             await keycloak.login({
                 acr: {essential: true, values: [IPermissions.GOLD_PERMISSION]},
-                redirectUri,
+                redirectUri: getCleanHref(redirectUri),
             })
             return
         }
         try {
             await keycloak?.login({
                 acr: {essential: true, values: [IPermissions.GOLD_PERMISSION]},
-                redirectUri: redirectUri || window.location.href, // Use the passed URL or fallback to current URL
+                redirectUri: getCleanHref(redirectUri || window.location.href),
             })
         } catch (error) {
             console.error("Re-authentication failed:", error)
@@ -433,7 +435,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         await keycloak.login({
             acr: {essential: true, values: [IPermissions.GOLD_MFA_PERMISSION]},
             scope: TRUSTEE_KEYS_CLIENT_SCOPE,
-            redirectUri,
+            redirectUri: getCleanHref(redirectUri),
         })
     }
 
@@ -459,7 +461,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         await keycloak.login({
             acr: {essential: true, values: [IPermissions.GOLD_MFA_PERMISSION]},
             scope: TRUSTEE_KEYS_CLIENT_SCOPE,
-            redirectUri,
+            redirectUri: getCleanHref(redirectUri),
         })
     }
 
@@ -513,6 +515,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
                 flow: "standard", // Use standard flow instead of implicit
                 responseMode: "fragment", // Use fragment response mode
             }
+            cleanAddressBarBeforeInit()
             const isAuthenticatedResponse = await keycloak.init(keycloakInitOptions)
 
             // If the authentication was not successful, we'll let the App component handle it
@@ -690,7 +693,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         if (!keycloak) {
             return
         }
-        await keycloak.accountManagement()
+        window.location.assign(keycloak.createAccountUrl({redirectUri: getCleanHref()}))
     }
 
     const tokenUpdate = useRef<Promise<void> | null>(null)

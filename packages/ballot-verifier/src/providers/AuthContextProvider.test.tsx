@@ -146,6 +146,18 @@ describe("signing in", () => {
         expect(client().loadUserProfile).not.toHaveBeenCalled()
     })
 
+    it("sends the login form a return address without leftover OIDC parameters", async () => {
+        keycloakSession.authenticated = false
+        window.history.replaceState(null, "", "/?lang=en&error=leftover&error_description=x")
+        const {openEvent} = renderProvider()
+
+        await openEvent()
+
+        expect(client().login).toHaveBeenCalledWith(
+            expect.objectContaining({redirectUri: "http://localhost/?lang=en"})
+        )
+    })
+
     it("stays signed out when Keycloak cannot be initialised", async () => {
         keycloakSession.authenticated = new Error("Keycloak is unreachable")
         const {openEvent} = renderProvider()
@@ -289,7 +301,25 @@ describe("account actions", () => {
 
         await act(() => auth.openProfileLink())
 
-        expect(client().accountManagement).toHaveBeenCalledTimes(1)
+        expect(client().createAccountUrl).toHaveBeenCalledWith({
+            redirectUri: "http://localhost/?lang=en",
+        })
+        expect(window.location.hash).toBe("#account")
+    })
+
+    it("sends Keycloak a return address without leftover OIDC parameters", async () => {
+        window.history.replaceState(null, "", "/?lang=en&code=leftover&state=leftover")
+        const {openEvent} = renderProvider()
+        await openEvent()
+        await screen.findByText(signedIn)
+        expect(window.location.href).toBe("http://localhost/?lang=en")
+
+        window.history.replaceState(null, "", "/?lang=en&error=leftover#iss=leftover")
+        await act(() => auth.openProfileLink())
+
+        expect(client().createAccountUrl).toHaveBeenCalledWith({
+            redirectUri: "http://localhost/?lang=en",
+        })
     })
 
     it("does nothing before a Keycloak client exists", async () => {

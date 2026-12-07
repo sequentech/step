@@ -1,7 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 import {jest} from "@jest/globals"
-import type {KeycloakConfig, KeycloakInitOptions, KeycloakProfile} from "keycloak-js"
+import type {
+    KeycloakAccountOptions,
+    KeycloakConfig,
+    KeycloakInitOptions,
+    KeycloakProfile,
+} from "keycloak-js"
 
 const signedInVoter = () => ({
     /** Keycloak.init resolves with this, or rejects when it is an Error. */
@@ -42,7 +47,10 @@ export default class FakeKeycloak {
     })
     readonly logout = jest.fn(async () => undefined)
     readonly hasRealmRole = jest.fn((role: string) => role === "voter")
-    readonly accountManagement = jest.fn(async () => undefined)
+    /** A hash on the current page, the one navigation jsdom performs. */
+    readonly createAccountUrl = jest.fn(
+        (_options?: KeycloakAccountOptions) => new URL("#account", window.location.href).href
+    )
 
     constructor(readonly config: KeycloakConfig) {
         FakeKeycloak.instances.push(this)
