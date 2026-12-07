@@ -962,6 +962,7 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
  */
 .sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand {
     top: max(8px, env(safe-area-inset-top));
+    bottom: auto;
     display: flex;
     gap: 0;
     padding: 0;

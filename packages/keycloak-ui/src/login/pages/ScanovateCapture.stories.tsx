@@ -475,6 +475,14 @@ export const DocumentStep: Story = {
         const frame = await scanovateFrame(canvasElement, FAKE_OCR)
         await expectFillsWindow(canvasElement, ".scanovate-window")
         await expectFrameClearOfOverlays(canvasElement)
+        // The theme's logo alone, in its chip at the top left.
+        const mark = canvasElement.ownerDocument.querySelector(".auth-fullscreen-brand")!
+        await waitFor(() => {
+            const chip = mark.querySelector("img")!.getBoundingClientRect()
+            expect([chip.left, chip.top, chip.height]).toEqual([16, 8, 48])
+            const text = mark.querySelector(".auth-fullscreen-brand-context")!
+            expect(getComputedStyle(text).display).toBe("none")
+        })
         // Nothing of the card is left around the camera.
         await expect(canvasElement.querySelector(".auth-card")).toBeNull()
         await expect(frame).toHaveAttribute("allow", "camera *; microphone *")
@@ -2205,14 +2213,20 @@ export const DocumentFullBleed768x1024Dark = documentFullBleed(768, 1024, Pictur
  * and in Tagalog, whose title is longer: it is above Scanovate's title and
  * clear of the frame, the switch, the close button and the note. How far the
  * camera grows is left to the stories above: the fake title wraps on these
- * windows, and whether Scanovate's own does is unverified.
+ * windows, and whether Scanovate's own does is unverified. A realm that puts
+ * its mark at the bottom gets the seal at the top all the same.
  */
-function documentSealOnNarrowPhone(width: number, height: number, url: string): Story {
+function documentSealOnNarrowPhone(
+    width: number,
+    height: number,
+    url: string,
+    loginCustomCss = REALM_MARK_CSS
+): Story {
     return {
         ...held(width, height),
         args: {
             kcContext: {
-                ...withRealmMark,
+                sequent: {loginCustomCss},
                 message: {
                     type: "error" as const,
                     summary: "We couldn’t use the photos or the video. Please take them again.",
@@ -2235,3 +2249,9 @@ export const DocumentSeal320x568 = documentSealOnNarrowPhone(320, 568, FAKE_OCR)
 export const DocumentSeal320x568Tagalog = documentSealOnNarrowPhone(320, 568, FAKE_OCR_TAGALOG)
 export const DocumentSeal360x740 = documentSealOnNarrowPhone(360, 740, FAKE_OCR)
 export const DocumentSeal360x740Tagalog = documentSealOnNarrowPhone(360, 740, FAKE_OCR_TAGALOG)
+export const DocumentSeal360x740RealmMarkAtTheBottom = documentSealOnNarrowPhone(
+    360,
+    740,
+    FAKE_OCR,
+    `${REALM_MARK_CSS} .sequent-auth .auth-fullscreen-brand { top: auto; bottom: 16px; }`
+)
