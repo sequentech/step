@@ -12,6 +12,29 @@ SPDX-License-Identifier: AGPL-3.0-only
              drawn, re-wrapping the line; a masked address is no use as a link anyway. -->
         <meta name="format-detection" content="telephone=no, date=no, email=no, address=no" />
         <meta name="chrome" content="nointentdetection" />
+        <!-- The brand font is font-display: optional; fetched early, it nearly always makes the first
+             paint, even on a first visit. -->
+        <link
+            rel="preload"
+            href="../admin-portal/public/roboto/Roboto_latin_400.woff2"
+            as="font"
+            type="font/woff2"
+            crossorigin
+        />
+        <link
+            rel="preload"
+            href="../admin-portal/public/roboto/Roboto_latin_700.woff2"
+            as="font"
+            type="font/woff2"
+            crossorigin
+        />
+        <link
+            rel="preload"
+            href="../admin-portal/public/roboto/Roboto_latin_900.woff2"
+            as="font"
+            type="font/woff2"
+            crossorigin
+        />
     </head>
     <body>
         <div id="root"></div>
