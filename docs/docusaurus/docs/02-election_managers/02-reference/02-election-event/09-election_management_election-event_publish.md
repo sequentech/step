@@ -38,6 +38,30 @@ with only `publish-election-write` publishes each Election on its own, from the
 Election's Publish tab, and this tab doesn't offer **Generate Publication** or
 **Publish Changes** to it.
 
+### Elections whose keys aren't ready
+
+An Election's ballots are only published with the public key of its keys
+ceremony. When some Elections of the Election Event have finished their keys
+ceremony and others haven't, **Generate Publication** on this tab leaves out
+the Elections whose keys aren't ready and lists them, each with the reason:
+
+- **No keys ceremony**: the Election Event runs its keys ceremonies manually,
+  and the Election has none yet.
+- **Keys ceremony not finished**: the Election's keys ceremony hasn't completed
+  with a verified public key.
+
+Publishing that publication publishes the other Elections. Once a left-out
+Election's keys ceremony has finished, generate the Election Event's
+publication again, or publish the Election from its own Publish tab. An
+Election whose voting has started on published ballots is never left out. If a
+left-out Election starts voting on published ballots before you publish,
+**Publish Changes** refuses the publication and names that Election, so those
+ballots stay published: generate the publication again.
+
+When no Election's keys are ready, the publication includes every Election. It
+serves the design review, but **Publish Changes** refuses it until the keys
+ceremonies have finished.
+
 ### Steps to Publish Changes
 
 1. Select **Publish Changes**.

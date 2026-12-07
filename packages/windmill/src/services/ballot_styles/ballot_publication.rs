@@ -38,7 +38,9 @@ use sequent_core::services::date::ISO8601;
 use sequent_core::types::ceremonies::CeremoniesPolicy;
 use sequent_core::types::ceremonies::CountingAlgType;
 use sequent_core::types::ceremonies::KeysCeremonyExecutionStatus;
-use sequent_core::types::hasura::core::{BallotPublication, KeysCeremony, TasksExecution};
+use sequent_core::types::hasura::core::{
+    BallotPublication, Election, KeysCeremony, TasksExecution,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -736,48 +738,135 @@ struct PublicationCandidate {
     election_id: String,
     election_name: String,
     readiness: ElectionKeysReadiness,
-    voting_started: bool,
+    /// Its voting has started on ballots that are published now, which an
+    /// event-level publish would withdraw if it left the election out.
+    voting_on_live_ballots: bool,
 }
 
+/// The readiness of an election bound to the keys ceremony `ceremony_id`, or
+/// to none, on an event with the ceremonies `policy`. A ceremony whose status
+/// can't be read counts as unfinished, so it never holds back the others.
 fn election_keys_readiness(
-    _policy: Option<&CeremoniesPolicy>,
-    _ceremony_id: Option<&str>,
-    _ceremonies: &[KeysCeremony],
+    policy: Option<&CeremoniesPolicy>,
+    ceremony_id: Option<&str>,
+    ceremonies: &[KeysCeremony],
 ) -> ElectionKeysReadiness {
-    ElectionKeysReadiness::Ready
+    let Some(ceremony_id) = ceremony_id else {
+        return if policy == Some(&CeremoniesPolicy::MANUAL_CEREMONIES) {
+            ElectionKeysReadiness::KeysCeremonyMissing
+        } else {
+            ElectionKeysReadiness::Ready
+        };
+    };
+    let completed = ceremonies
+        .iter()
+        .find(|ceremony| ceremony.id == ceremony_id)
+        .map(|ceremony| {
+            ceremony_completed(ceremony).unwrap_or_else(|error| {
+                event!(
+                    Level::WARN,
+                    ceremony_id,
+                    "Keys ceremony status can't be read, so it counts as unfinished: {error:?}"
+                );
+                false
+            })
+        })
+        .unwrap_or(false);
+    if completed {
+        ElectionKeysReadiness::Ready
+    } else {
+        ElectionKeysReadiness::KeysCeremonyUnfinished
+    }
 }
 
+/// The elections an event-level publication carries, in order, and those it
+/// leaves out with the reason. When at least one election's keys are ready,
+/// it carries the ready ones and every election whose voting has started on
+/// ballots published now (the publish checks still apply to those). Otherwise it carries every
+/// election, as a draft for the design review before keys, which Publish
+/// refuses with its reasons.
 fn event_publication_elections(
     candidates: Vec<PublicationCandidate>,
 ) -> (Vec<String>, Vec<SkippedElection>) {
-    (
-        candidates
-            .into_iter()
-            .map(|candidate| candidate.election_id)
-            .collect(),
-        vec![],
-    )
+    let any_ready = candidates
+        .iter()
+        .any(|candidate| candidate.readiness == ElectionKeysReadiness::Ready);
+    let mut carried = Vec::new();
+    let mut skipped = Vec::new();
+    for candidate in candidates {
+        if !any_ready
+            || candidate.voting_on_live_ballots
+            || candidate.readiness == ElectionKeysReadiness::Ready
+        {
+            carried.push(candidate.election_id);
+        } else {
+            skipped.push(SkippedElection {
+                election_id: candidate.election_id,
+                election_name: candidate.election_name,
+                reason: candidate.readiness.to_string(),
+            });
+        }
+    }
+    (carried, skipped)
 }
 
-fn skipped_elections_annotation(_skipped: &[SkippedElection]) -> Result<Option<Value>> {
-    Ok(None)
+/// The annotations of a new publication that leaves out `skipped`; none when
+/// it leaves out no election.
+fn skipped_elections_annotation(skipped: &[SkippedElection]) -> Result<Option<Value>> {
+    if skipped.is_empty() {
+        return Ok(None);
+    }
+    let mut annotations = serde_json::Map::new();
+    annotations.insert(
+        SKIPPED_ELECTIONS_ANNOTATION.to_string(),
+        serde_json::to_value(skipped)?,
+    );
+    Ok(Some(Value::Object(annotations)))
 }
 
+/// The elections `publication` leaves out, with the reason; empty when it
+/// carries every election it was generated for.
 pub fn publication_skipped_elections(
-    _publication: &BallotPublication,
+    publication: &BallotPublication,
 ) -> Result<Vec<SkippedElection>> {
-    Ok(vec![])
+    let Some(skipped) = publication
+        .annotations
+        .as_ref()
+        .and_then(|annotations| annotations.get(SKIPPED_ELECTIONS_ANNOTATION))
+        .filter(|skipped| !skipped.is_null())
+    else {
+        return Ok(vec![]);
+    };
+    serde_json::from_value(skipped.clone()).with_context(|| {
+        format!(
+            "Publication {} has unreadable {SKIPPED_ELECTIONS_ANNOTATION}",
+            publication.id
+        )
+    })
 }
 
 /// An event-level publish retires every other publication of the event, so
-/// it must carry each election whose voting has started, also one that
-/// started after the publication was generated. `started` holds each such
-/// election's id and name.
+/// it must carry each election whose voting has started on ballots published
+/// now, also one that started after the publication was generated. `started`
+/// holds each such election's id and name.
 fn validate_event_publication_keeps_started_elections(
-    _carried: &[String],
-    _started: &[(String, String)],
+    carried: &[String],
+    started: &[(String, String)],
 ) -> Result<()> {
-    Ok(())
+    let reasons = started
+        .iter()
+        .filter(|(election_id, _)| !carried.contains(election_id))
+        .map(|(_, name)| {
+            format!(
+                "Election {name} started voting after this publication was generated; generate a new publication so its ballots stay published."
+            )
+        })
+        .collect::<Vec<_>>();
+    if reasons.is_empty() {
+        Ok(())
+    } else {
+        Err(BallotPublicationValidationError::new(reasons).into())
+    }
 }
 
 async fn validate_published_ballot_styles(
@@ -809,23 +898,23 @@ async fn validate_published_ballot_styles(
     let election_event =
         get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
     if ballot_publication.election_id.is_none() {
+        let carried = ballot_publication
+            .election_ids
+            .as_deref()
+            .unwrap_or_default();
         let language = election_event.get_default_language();
-        let started = elections
+        let mut started = Vec::new();
+        for election in elections
             .iter()
-            .filter(|election| {
-                election_has_started(
-                    &get_election_status(election.status.clone()).unwrap_or_default(),
-                )
-            })
-            .map(|election| (election.id.clone(), post_display_name(election, &language)))
-            .collect::<Vec<_>>();
-        validate_event_publication_keeps_started_elections(
-            ballot_publication
-                .election_ids
-                .as_deref()
-                .unwrap_or_default(),
-            &started,
-        )?;
+            .filter(|election| !carried.contains(&election.id))
+        {
+            if voting_on_live_ballots(hasura_transaction, tenant_id, election_event_id, election)
+                .await?
+            {
+                started.push((election.id.clone(), post_display_name(election, &language)));
+            }
+        }
+        validate_event_publication_keeps_started_elections(carried, &started)?;
     }
     let ceremonies_policy = event_ceremonies_policy(election_event.presentation.as_ref());
     let styles = parse_ballot_styles(&current)?;
@@ -884,9 +973,9 @@ async fn event_publication_election_ids(
     .await?;
     let policy = event_ceremonies_policy(election_event.presentation.as_ref());
     let language = election_event.get_default_language();
-    let candidates = elections
-        .iter()
-        .map(|election| PublicationCandidate {
+    let mut candidates = Vec::with_capacity(elections.len());
+    for election in &elections {
+        candidates.push(PublicationCandidate {
             election_id: election.id.clone(),
             election_name: post_display_name(election, &language),
             readiness: election_keys_readiness(
@@ -894,12 +983,38 @@ async fn event_publication_election_ids(
                 election.keys_ceremony_id.as_deref(),
                 &ceremonies,
             ),
-            voting_started: election_has_started(
-                &get_election_status(election.status.clone()).unwrap_or_default(),
-            ),
-        })
-        .collect();
+            voting_on_live_ballots: voting_on_live_ballots(
+                hasura_transaction,
+                tenant_id,
+                election_event_id,
+                election,
+            )
+            .await?,
+        });
+    }
     Ok(event_publication_elections(candidates))
+}
+
+/// Whether `election`'s voting has started on ballots that are published now:
+/// the latest publication that published them hasn't been retired.
+async fn voting_on_live_ballots(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    election: &Election,
+) -> Result<bool> {
+    if !election_has_started(&get_election_status(election.status.clone()).unwrap_or_default()) {
+        return Ok(false);
+    }
+    Ok(get_previous_publication_election(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        Some(Utc::now().with_timezone(&Local)),
+        &election.id,
+    )
+    .await?
+    .is_some_and(|publication| publication.deleted_at.is_none()))
 }
 
 #[instrument(err)]
@@ -1668,13 +1783,13 @@ mod tests {
     fn publication_candidate(
         id: &str,
         readiness: ElectionKeysReadiness,
-        voting_started: bool,
+        voting_on_live_ballots: bool,
     ) -> PublicationCandidate {
         PublicationCandidate {
             election_id: id.into(),
             election_name: format!("Post {id}"),
             readiness,
-            voting_started,
+            voting_on_live_ballots,
         }
     }
 
