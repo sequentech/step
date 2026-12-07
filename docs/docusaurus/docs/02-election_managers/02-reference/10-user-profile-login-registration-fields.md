@@ -349,6 +349,7 @@ behaviour and rollout steps are covered in
 | Feature | Configured with | Effect |
 |---|---|---|
 | [Attribute-based login](../01-tutorials/101-admin_portal_tutorials_multi-attribute-password-login.md) | **Multi-Attribute + Password Form** authenticator | Replaces the username field with User Profile attribute fields |
+| [Attribute-based identification](../01-tutorials/103-admin_portal_tutorials_multi-attribute-identify-login.md) | **Multi-Attribute User Identification Form** authenticator | Shows only User Profile attribute fields: no username, no password box and no forgot-password link |
 | [Structured PIN](../../07-developers/06-keycloak/structured_pin_login.md) | `credential-input-*` realm attributes | Password box becomes fixed-length digit groups |
 | Locked username | Realm attribute `loginHintUsernamePolicy` = `READ_ONLY` | Username is prefilled and read-only |
 | [Digital certificate login](../../07-developers/06-keycloak/x509_client_cert_architecture.md) | Realm attribute `voter-certificate-policy` = `enabled` | Shows the **digital-certificates** provider button; hidden while `disabled` |
