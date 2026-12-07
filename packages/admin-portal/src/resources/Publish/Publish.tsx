@@ -40,6 +40,7 @@ import {PublishGenerate} from "./PublishGenerate"
 import {canWritePublication} from "./publicationWrite"
 import {UPDATE_EVENT_VOTING_STATUS} from "@/queries/UpdateEventVotingStatus"
 import {type ISkippedElection, SkippedElectionsAlert} from "./SkippedElectionsAlert"
+import {parseSkippedElections, skippedElectionsFromAnnotations} from "./publicationSkippedElections"
 import {sealErrorText} from "@/services/ballotBoxSealErrors"
 import {UPDATE_ELECTION_VOTING_STATUS} from "@/queries/UpdateElectionVotingStatus"
 import {IPermissions} from "@/types/keycloak"
@@ -96,6 +97,11 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         const [changingStatus, setChangingStatus] = useState<boolean>(false)
         // Elections the last event-wide change left as they were, with why.
         const [skippedElections, setSkippedElections] = useState<ISkippedElection[]>([])
+        // Elections the last event-level Generate left out of its publication.
+        const [generatedSkippedElections, setGeneratedSkippedElections] = useState<{
+            ballotPublicationId: Identifier
+            skipped: ISkippedElection[]
+        } | null>(null)
         const [publishStatus, setPublishStatus] = useState<PublishStatus>(PublishStatus.Void)
         const [publicationStatus, setPublicationStatus] = useState<PublishStatus>(
             PublishStatus.Void
@@ -310,6 +316,19 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
             } as IChannelButtonInfo
         }
 
+        /** The elections the event publication on screen leaves out, with why. */
+        const publicationSkippedElections = (): ISkippedElection[] => {
+            if (type !== EPublishType.Event || !ballotPublicationId) return []
+            const generated =
+                generatedSkippedElections?.ballotPublicationId === ballotPublicationId
+                    ? generatedSkippedElections.skipped
+                    : []
+            if (generated.length) return generated
+            return ballotPublication?.id === ballotPublicationId
+                ? skippedElectionsFromAnnotations(ballotPublication.annotations)
+                : []
+        }
+
         const onGenerate = async () => {
             const epoch = ++requestEpoch.current
             try {
@@ -331,6 +350,12 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
 
                 if (data?.generate_ballot_publication?.ballot_publication_id) {
                     setBallotPublicationId(data?.generate_ballot_publication?.ballot_publication_id)
+                    setGeneratedSkippedElections({
+                        ballotPublicationId: data.generate_ballot_publication.ballot_publication_id,
+                        skipped: parseSkippedElections(
+                            data.generate_ballot_publication.skipped_elections
+                        ),
+                    })
                     setTaskId(data?.generate_ballot_publication?.task_execution?.id ?? null)
                 } else {
                     throw "Publication Generation Error"
@@ -800,6 +825,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                         onlineModeEnabled={onlineModeEnabled()}
                         earlyVotingEnabled={earlyVotingEnabled()}
                         telephoneVotingEnabled={telephoneVotingEnabled()}
+                        skippedElections={publicationSkippedElections()}
                     />
                 )}
                 <FormDialog

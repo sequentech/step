@@ -189,3 +189,50 @@ describe("PublishGenerate: Design Publish (never for voting)", () => {
         expect(mockDesignPublish).not.toHaveBeenCalled()
     })
 })
+
+describe("PublishGenerate: elections the event publication leaves out", () => {
+    const madrid = {
+        election_id: "33333333-3333-4333-8333-333333333331",
+        election_name: "Madrid Post",
+        reason: "keys-ceremony-missing",
+    }
+    const showSkipped = (ballotPublicationId: string) => (
+        <PublishGenerate
+            ballotPublicationId={ballotPublicationId}
+            data={{current: {}, previous: {}}}
+            publishType={EPublishType.Event}
+            readOnly
+            status={PublishStatus.Generated}
+            changingStatus={false}
+            onBack={jest.fn()}
+            onPublish={jest.fn()}
+            onGenerate={jest.fn()}
+            electionEventId="event"
+            fetchAllPublishChanges={jest.fn()}
+            onPreview={jest.fn()}
+            kioskModeEnabled={channel}
+            onlineModeEnabled={channel}
+            earlyVotingEnabled={channel}
+            telephoneVotingEnabled={channel}
+            skippedElections={[madrid]}
+        />
+    )
+
+    it("lists them under the publication's own title until dismissed", () => {
+        const view = render(showSkipped("publication"))
+        expect(screen.getByText("publish.skippedElections.publicationTitle")).toBeInTheDocument()
+        expect(screen.getByText("publish.skippedElections.keysCeremonyMissing")).toBeInTheDocument()
+        expect(screen.queryByText("publish.skippedElections.title")).toBeNull()
+
+        fireEvent.click(screen.getByRole("button", {name: "publish.skippedElections.dismiss"}))
+        expect(screen.queryByText("publish.skippedElections.publicationTitle")).toBeNull()
+
+        view.rerender(showSkipped("next-publication"))
+        expect(screen.getByText("publish.skippedElections.publicationTitle")).toBeInTheDocument()
+    })
+
+    it("shows nothing when the publication leaves nothing out", () => {
+        show()
+        expect(screen.queryByText("publish.skippedElections.publicationTitle")).toBeNull()
+    })
+})

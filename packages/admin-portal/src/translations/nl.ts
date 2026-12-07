@@ -4172,8 +4172,14 @@ const dutchTranslation: TranslationType = {
             skippedElections: {
                 dismiss: "Sluiten",
                 title: "Sommige verkiezingen blijven gesloten",
+                publicationTitle_one: "{{count}} verkiezing staat niet in deze publicatie",
+                publicationTitle_other: "{{count}} verkiezingen staan niet in deze publicatie",
                 ballotBoxSealPolicy:
                     "{{name}} blijft gesloten: de stemming is gesloten en met Verzegelen bij sluiting is sluiten definitief.",
+                keysCeremonyMissing:
+                    "{{name}} heeft nog geen sleutelceremonie. Voer eerst de sleutelceremonie uit en genereer daarna de publicatie van het evenement opnieuw, of publiceer de verkiezing vanaf het eigen tabblad Publiceren.",
+                keysCeremonyUnfinished:
+                    "De sleutelceremonie van {{name}} is nog niet voltooid. Wanneer die klaar is, genereer dan de publicatie van het evenement opnieuw of publiceer de verkiezing vanaf het eigen tabblad Publiceren.",
                 other: "{{name}} is ongewijzigd gelaten ({{reason}}).",
             },
             dialog: {
