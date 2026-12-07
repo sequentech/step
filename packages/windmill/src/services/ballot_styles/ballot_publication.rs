@@ -782,9 +782,9 @@ fn election_keys_readiness(
 /// The elections an event-level publication carries, in order, and those it
 /// leaves out with the reason. When at least one election's keys are ready,
 /// it carries the ready ones and every election whose voting has started on
-/// ballots published now (the publish checks still apply to those). Otherwise it carries every
-/// election, as a draft for the design review before keys, which Publish
-/// refuses with its reasons.
+/// ballots published now (the publish checks still apply to those).
+/// Otherwise it carries every election, as a draft for the design review
+/// before keys, which Publish refuses with its reasons.
 fn event_publication_elections(
     candidates: Vec<PublicationCandidate>,
 ) -> (Vec<String>, Vec<SkippedElection>) {
