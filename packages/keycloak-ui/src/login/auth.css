@@ -1398,3 +1398,43 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
         animation-duration: 3s;
     }
 }
+/* The authenticator app's set-up: numbered steps, the apps, the QR code and the key. */
+.sequent-auth .auth-app-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    margin: 0;
+    padding-inline-start: 22px;
+    line-height: 1.6;
+}
+.sequent-auth .auth-app-steps > li::marker {
+    color: #0d796a;
+    font-weight: 700;
+}
+.sequent-auth .auth-app-steps > li > * + * {
+    margin-top: 10px;
+}
+.sequent-auth .auth-app-names {
+    margin: 0;
+    padding-inline-start: 20px;
+    font-weight: 700;
+}
+.sequent-auth .auth-app-qr {
+    width: fit-content;
+}
+.sequent-auth .auth-app-key {
+    margin-top: 0;
+}
+.sequent-auth .auth-app-key .auth-summary {
+    margin: 0;
+    background: #ffffff;
+}
+.sequent-auth .auth-credential-choice {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+}

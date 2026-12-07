@@ -18,6 +18,8 @@ const ScanovateError = lazy(() => import("./pages/ScanovateError"))
 const ScanovateConfirmation = lazy(() => import("./pages/ScanovateConfirmation"))
 const Register = lazy(() => import("./pages/Register"))
 const EnrollmentFinish = lazy(() => import("./pages/EnrollmentFinish"))
+const EnrollmentAuthenticatorApp = lazy(() => import("./pages/EnrollmentAuthenticatorApp"))
+const LoginOtp = lazy(() => import("./pages/LoginOtp"))
 const UserProfileFormFields = lazy(() => import("keycloakify/login/UserProfileFormFields"))
 
 const classes = {} satisfies {[key in ClassKey]?: string}
@@ -93,6 +95,26 @@ export default function KcPage(props: {kcContext: KcContext}) {
                     case "register.ftl":
                         return (
                             <Register
+                                kcContext={kcContext}
+                                i18n={i18n}
+                                Template={Template}
+                                doUseDefaultCss={false}
+                                classes={classes}
+                            />
+                        )
+                    case "enrollment-authenticator-app.ftl":
+                        return (
+                            <EnrollmentAuthenticatorApp
+                                kcContext={kcContext}
+                                i18n={i18n}
+                                Template={Template}
+                                doUseDefaultCss={false}
+                                classes={classes}
+                            />
+                        )
+                    case "login-otp.ftl":
+                        return (
+                            <LoginOtp
                                 kcContext={kcContext}
                                 i18n={i18n}
                                 Template={Template}

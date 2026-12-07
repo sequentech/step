@@ -202,6 +202,14 @@ export type MessagingConsentPlacement = {
     consentLabel: Record<string, string>
 }
 
+// How a voter proves who they are at each sign-in, as voter-enrollment reads the choice.
+export enum SecondFactor {
+    // A code sent to the chosen channel.
+    MessageCode = "MESSAGE_CODE",
+    // A code from an authenticator app; the code that confirms the address goes to Email.
+    AuthenticatorApp = "AUTHENTICATOR_APP",
+}
+
 // The channel choice of the enrollment form, when the flow asks for one.
 export type MessagingChoice = {
     // The channels of the submitted Post (every restricted election's common channels before one
@@ -220,6 +228,25 @@ export type MessagingChoice = {
     // (context.ftl's bridge of register.formData).
     messagingFormData?: Record<string, string | undefined>
     messagingConsentPlacement?: MessagingConsentPlacement
+    // The second factors the flow offers, sent with the channels.
+    messagingSecondFactors?: SecondFactor[]
+}
+
+// What an authenticator app needs to add the voter's account: time-based codes from a shared key.
+export type AuthenticatorAppSetup = {
+    // The key in Base32, in groups for reading: "ABCD EFGH ...".
+    secret: string
+    // The QR code as a base64 PNG, without the data: prefix.
+    qrCode: string
+    // The account name the app shows: the voter's email.
+    account: string
+    issuer: string
+    digits: number
+    // Seconds each code lasts.
+    period: number
+    algorithm: string
+    // Message keys of the apps to suggest, such as totpAppGoogleName.
+    applications: string[]
 }
 
 // context.ftl serializes the authenticator's Java enum as its wire value.
@@ -293,6 +320,9 @@ export type KcContextExtensionPerPage = {
         // Absent on pages rendered without context.ftl's bridge.
         sequentRegistration?: SequentRegistration
     } & MessagingChoice
+    "enrollment-authenticator-app.ftl": {
+        enrollmentAuthenticatorApp: AuthenticatorAppSetup
+    }
     "registration-finish.ftl": EnrollmentFinish
     "registration-manual-finish.ftl": EnrollmentFinish
     "registration-rejected-finish.ftl": EnrollmentFinish

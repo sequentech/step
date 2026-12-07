@@ -70,6 +70,19 @@ const kcContextExtensionPerPage: KcContextExtensionPerPage = {
             lockedAttributes: [],
         },
     },
+    "enrollment-authenticator-app.ftl": {
+        enrollmentAuthenticatorApp: {
+            // A synthetic key, and an image that looks like a QR code but encodes nothing.
+            secret: "JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP",
+            qrCode: "iVBORw0KGgoAAAANSUhEUgAAAB0AAAAdAQAAAAB+6FqiAAAAjElEQVR42mP4DwQMYOJA/QR5hvv+1+8zXPQxiWe4GPYFSPhfiWe47xp+n+FA9QV5hv/H5f8zvBDltWf4lPBanuHJvO//GZ4vTfvP8KPeUp7hjrFyPMPVT/fnM3zJ327PcPYlH1DHvzp7hgMhb/cz3K8xr2e4WJpvDzRZD2hHogHQ5NpuoKxfSD0D3BkA/qlJEjrFK10AAAAASUVORK5CYII=",
+            account: "voter@example.org",
+            issuer: "Synthetic Commission",
+            digits: 6,
+            period: 30,
+            algorithm: "SHA1",
+            applications: ["totpAppGoogleName", "totpAppMicrosoftAuthenticatorName"],
+        },
+    },
     "registration-finish.ftl": {},
     "registration-manual-finish.ftl": {
         enrollmentOutcome: {

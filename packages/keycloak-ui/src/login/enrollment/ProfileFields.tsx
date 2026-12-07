@@ -107,6 +107,15 @@ export function useProfileForm(params: {
     return {kcContext, i18n, attributes, locked, values, toggles, filters, setValues, setFilter}
 }
 
+/** The form with a field, and its confirmation, required by the voter's other choices. */
+export function withRequired(form: ProfileForm, name: string): ProfileForm {
+    const toggles = {...form.toggles}
+    for (const id of [name, `${name}-confirm`]) {
+        toggles[id] = {...toggles[id], required: true}
+    }
+    return {...form, toggles}
+}
+
 export function optionLabel(attribute: Attribute, option: string, i18n: I18n): string {
     const labels = attribute.annotations.inputOptionLabels
     if (labels !== undefined) return i18n.advancedMsgStr(labels[option] ?? option)
