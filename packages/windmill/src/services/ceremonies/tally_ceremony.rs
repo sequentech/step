@@ -136,7 +136,7 @@ pub fn get_tally_ceremony_status(input: Option<Value>) -> Result<TallyCeremonySt
         .flatten()
 }
 
-#[instrument(skip(transaction), err)]
+#[instrument(skip(transaction, elections), fields(elections = elections.len()), err)]
 pub async fn find_keys_ceremony(
     transaction: &Transaction<'_>,
     tenant_id: &str,
@@ -183,7 +183,7 @@ pub async fn find_keys_ceremony(
     Ok(keys_ceremony)
 }
 
-#[instrument]
+#[instrument(skip(keys_ceremony_status))]
 fn generate_initial_tally_status(
     election_ids: &Vec<String>,
     keys_ceremony_status: &KeysCeremonyStatus,
@@ -210,7 +210,13 @@ fn generate_initial_tally_status(
     }
 }
 
-#[instrument(err, skip(hasura_transaction))]
+// The published ballot styles carry every contest and candidate of every area,
+// so they are counted in the span rather than formatted into it.
+#[instrument(
+    err,
+    skip(hasura_transaction, published_ballot_styles),
+    fields(published_ballot_styles = published_ballot_styles.len())
+)]
 pub async fn insert_tally_session_contests(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
@@ -329,8 +335,10 @@ pub async fn create_tally_ceremony(
         None,
     )
     .await?;
+    // Each row is consumed as it is parsed, so the serialized ballot styles
+    // are freed one by one instead of staying in memory beside the parsed ones.
     let published_ballot_styles = published_ballot_style_rows
-        .iter()
+        .into_iter()
         .map(|published| {
             let ballot_eml = published.ballot_eml.as_deref().ok_or_else(|| {
                 anyhow!("Published ballot style {} has no ballot EML", published.id)
@@ -524,13 +532,11 @@ pub async fn create_tally_ceremony(
     let tally_permission_labels: Vec<String> =
         selected_elections_permission_labels.into_iter().collect();
 
-    event!(Level::INFO, "contests {:?}", contests);
     let contest_ids: Vec<String> = contests.clone().into_iter().map(|c| c.id.clone()).collect();
     let area_contests: Vec<AreaContest> = all_area_contests
         .into_iter()
         .filter(|area_contest| contest_ids.contains(&area_contest.contest_id))
         .collect();
-    event!(Level::INFO, "area_contests {:?}", area_contests);
 
     let contests_map: HashMap<String, Contest> = contests
         .into_iter()
@@ -540,16 +546,20 @@ pub async fn create_tally_ceremony(
     let basic_areas = areas.iter().map(|area| area.into()).collect();
     let areas_tree = TreeNode::<()>::from_areas(basic_areas)?;
 
-    event!(Level::INFO, "areas_tree {:?}", area_contests);
     let area_contests_tree = areas_tree.get_contests_data_tree(&area_contests);
 
-    event!(Level::INFO, "area_contests_tree {:?}", area_contests_tree);
     let relevant_area_contests =
         get_area_contests_for_election_ids(&contests_map, &area_contests_tree, &election_ids);
+    // Counts only: on an event with thousands of areas each of these is
+    // megabytes when formatted.
     event!(
         Level::INFO,
-        "relevant_area_contests {:?}",
-        relevant_area_contests
+        contests = contests_map.len(),
+        areas = areas.len(),
+        area_contests = area_contests.len(),
+        relevant_area_contests = relevant_area_contests.len(),
+        published_ballot_styles = published_ballot_styles.len(),
+        "Tally scope"
     );
     let area_ids: Vec<String> = relevant_area_contests
         .iter()
