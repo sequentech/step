@@ -32,9 +32,11 @@ type Row = Pick<
 function firedOutcome(annotations: unknown): IFiredOutcome | undefined {
     const entries = Array.isArray(annotations) ? annotations : [annotations]
     for (let index = entries.length - 1; index >= 0; index--) {
-        const fired = (entries[index] as {fired_outcome?: IFiredOutcome} | null | undefined)
-            ?.fired_outcome
-        if (fired && Array.isArray(fired.posts) && fired.posts.length) return fired
+        const entry = entries[index] as {fired_outcome?: IFiredOutcome} | null | undefined
+        if (!entry || typeof entry !== "object" || !("fired_outcome" in entry)) continue
+        const fired = entry.fired_outcome
+        // A newer empty or malformed result must not revive an older success.
+        return fired && Array.isArray(fired.posts) && fired.posts.length ? fired : undefined
     }
 }
 
@@ -53,17 +55,31 @@ function firedPostKind(post: IFiredPost | null): ScheduleStatusKind {
  */
 export function scheduleStatus(row: Row, now: Date = new Date()): ScheduleStatus | null {
     if (row.archived_at) return {kind: "cancelled", instant: row.archived_at}
+    const date = (row.cron_config as ICronConfig | null | undefined)?.scheduled_date
     if (row.stopped_at) {
         if (!isVotingTransition(row.event_processor)) {
             return {kind: "ran", instant: row.stopped_at}
         }
         const fired = firedOutcome(row.annotations)
         if (!fired) return {kind: "unknownOutcome", instant: row.stopped_at}
-        const kinds = fired.posts.map(firedPostKind)
-        const kind = kinds.every((entry) => entry === kinds[0]) ? kinds[0] : "mixed"
-        return {kind, instant: fired.at || row.stopped_at}
+        // Re-arming keeps historical results. Match this occurrence, allowing
+        // the scheduler's documented one-minute early dispatch tolerance.
+        const scheduledAt = Date.parse(date ?? "")
+        const earliest = Number.isFinite(scheduledAt) ? scheduledAt - 60_000 : -Infinity
+        const recordedAt = Date.parse(fired.at)
+        if (!Number.isFinite(recordedAt) || recordedAt < earliest) {
+            return {kind: "unknownOutcome", instant: row.stopped_at}
+        }
+        const kinds = fired.posts
+            .filter((post) => Date.parse(post?.fired_at ?? fired.at) >= earliest)
+            .map(firedPostKind)
+        const kind = !kinds.length
+            ? "unknownOutcome"
+            : kinds.every((entry) => entry === kinds[0])
+              ? kinds[0]
+              : "mixed"
+        return {kind, instant: fired.at}
     }
-    const date = (row.cron_config as ICronConfig | null | undefined)?.scheduled_date
     if (!date) return null
     const at = new Date(date)
     if (!Number.isNaN(at.getTime()) && at.getTime() < now.getTime()) {

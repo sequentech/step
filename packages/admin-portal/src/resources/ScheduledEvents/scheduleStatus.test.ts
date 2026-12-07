@@ -62,17 +62,27 @@ it.each([
     ["unknownOutcome", [null, {outcome: "unrecognized"}]],
 ])("shows %s using the recorded outcome", (kind, posts) => {
     const annotations = [null, {fired_outcome: {at: attemptedAt, posts}}]
-    expect(scheduleStatus(row({stopped_at: stoppedAt, annotations}), now)).toEqual({
+    expect(
+        scheduleStatus(
+            row({stopped_at: stoppedAt, cron_config: {scheduled_date: stoppedAt}, annotations}),
+            now
+        )
+    ).toEqual({
         kind,
         instant: attemptedAt,
     })
 })
 
 it("reads object annotations and preserves a non-voting run", () => {
-    const annotations = {fired_outcome: {posts: [{outcome: "refused"}]}}
-    expect(scheduleStatus(row({stopped_at: stoppedAt, annotations}), now)).toEqual({
+    const annotations = {fired_outcome: {at: attemptedAt, posts: [{outcome: "refused"}]}}
+    expect(
+        scheduleStatus(
+            row({stopped_at: stoppedAt, cron_config: {scheduled_date: stoppedAt}, annotations}),
+            now
+        )
+    ).toEqual({
         kind: "refused",
-        instant: stoppedAt,
+        instant: attemptedAt,
     })
     expect(
         scheduleStatus(
@@ -87,7 +97,41 @@ it("does not treat an empty outcome or a prediction as execution evidence", () =
         fired_outcome: {posts: []},
         predicted_outcome: {outcomes: [{outcome: "runs"}]},
     }
-    expect(scheduleStatus(row({stopped_at: stoppedAt, annotations}), now)).toEqual({
+    expect(
+        scheduleStatus(
+            row({stopped_at: stoppedAt, cron_config: {scheduled_date: stoppedAt}, annotations}),
+            now
+        )
+    ).toEqual({
+        kind: "unknownOutcome",
+        instant: stoppedAt,
+    })
+})
+
+it("does not confuse a re-armed attempt with the previous occurrence", () => {
+    const later = "2028-05-09T00:00:00Z"
+    const annotations = {fired_outcome: {at: attemptedAt, posts: [{outcome: "runs"}]}}
+    expect(
+        scheduleStatus(row({stopped_at: later, cron_config: {scheduled_date: later}, annotations}))
+    ).toEqual({kind: "unknownOutcome", instant: later})
+})
+
+it("accepts an on-time dispatch within the scheduler's early tolerance", () => {
+    const scheduled = "2028-05-07T01:01:00Z"
+    const annotations = {fired_outcome: {at: attemptedAt, posts: [{outcome: "runs"}]}}
+    expect(
+        scheduleStatus(
+            row({stopped_at: stoppedAt, cron_config: {scheduled_date: scheduled}, annotations})
+        )
+    ).toEqual({kind: "ran", instant: attemptedAt})
+})
+
+it("does not fall back to an older success when the newest record is empty", () => {
+    const annotations = [
+        {fired_outcome: {at: attemptedAt, posts: [{outcome: "runs"}]}},
+        {fired_outcome: {at: attemptedAt, posts: []}},
+    ]
+    expect(scheduleStatus(row({stopped_at: stoppedAt, annotations}))).toEqual({
         kind: "unknownOutcome",
         instant: stoppedAt,
     })
