@@ -1,24 +1,26 @@
 /* SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
  * SPDX-License-Identifier: AGPL-3.0-only */
+/* optional: a font that is not there for the first paint never swaps in later and re-wraps the
+ * text. The next page has it from the cache. */
 @font-face {
     font-family: "Sequent Sans";
     font-style: normal;
     font-weight: 400;
-    font-display: swap;
+    font-display: optional;
     src: url("../../../admin-portal/public/roboto/Roboto_latin_400.woff2") format("woff2");
 }
 @font-face {
     font-family: "Sequent Sans";
     font-style: normal;
     font-weight: 700;
-    font-display: swap;
+    font-display: optional;
     src: url("../../../admin-portal/public/roboto/Roboto_latin_700.woff2") format("woff2");
 }
 @font-face {
     font-family: "Sequent Sans";
     font-style: normal;
     font-weight: 900;
-    font-display: swap;
+    font-display: optional;
     src: url("../../../admin-portal/public/roboto/Roboto_latin_900.woff2") format("woff2");
 }
 
@@ -238,6 +240,9 @@
 }
 .sequent-auth .auth-code-inputs .MuiInputBase-root {
     min-height: 60px;
+}
+.sequent-auth .auth-resend {
+    font-variant-numeric: tabular-nums;
 }
 .sequent-auth .auth-resend.Mui-disabled {
     color: #5b6e7b;

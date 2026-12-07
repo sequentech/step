@@ -18,6 +18,7 @@ import {getAuthCopy} from "./authCopy"
 import {buildDetail} from "./buildDetail"
 import {watchBrandReach} from "./fullscreenBrand"
 import {messageLanguage, type I18n} from "./i18n"
+import {HtmlText} from "./stableMessages"
 import {EVoterAccessibilitySettingsPolicy, type KcContext} from "./KcContext"
 import {AccessibilitySettings} from "./accessibility/AccessibilitySettings"
 import {AudioInstructions} from "./accessibility/AudioInstructions"
@@ -135,11 +136,7 @@ export default function Template(props: SequentTemplateProps) {
             severity={MESSAGE_SEVERITY[message.type]}
             role={message.type === "error" ? "alert" : "status"}
         >
-            <span
-                dangerouslySetInnerHTML={{
-                    __html: kcSanitize(message.summary),
-                }}
-            />
+            <HtmlText html={kcSanitize(message.summary)} />
         </Alert>
     )
 
