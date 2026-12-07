@@ -35,10 +35,6 @@ const meta = {
             initialEntries: ["/sequent_backend_election"],
             layout: ElectionLayout,
         },
-        expectedFailure: {
-            reason: "React-admin row selection labels a MUI 7 span instead of its checkbox.",
-            a11y: ["aria-prohibited-attr", "label"],
-        },
     },
     beforeEach: ({args}) => setUpElections(args),
     render: () => <ListElection />,
@@ -56,6 +52,9 @@ export const Populated: Story = {
         await expect(council).toBeVisible()
         await expect(await row(canvasElement, "Choose the mayor")).toBeVisible()
         // Names live in the presentation since elections and events lost their name column.
+        await expect(
+            within(council).getByRole("checkbox", {name: "Select this row"})
+        ).toHaveAttribute("type", "checkbox")
         await expect(within(council).getByText("Council election")).toBeVisible()
         await expect(await within(council).findByText("Council event")).toBeVisible()
         // The contest chips link to the council election's contests.
