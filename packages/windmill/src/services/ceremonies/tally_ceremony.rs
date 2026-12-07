@@ -4,6 +4,7 @@
 use super::tally_validation::{validate_tally_elections, TallyValidationError};
 use crate::postgres::area::get_event_areas;
 use crate::postgres::area_contest::export_area_contests;
+use crate::postgres::ballot_publication::lock_publication_event;
 use crate::postgres::ballot_style::{
     get_ballot_styles_by_elections, get_published_ballot_eml_page,
 };
@@ -39,9 +40,10 @@ use chrono::Local;
 use deadpool_postgres::{Client as DbClient, Transaction};
 use futures::try_join;
 use sequent_core::ballot::{
-    AreaAnnotations, ContestEncryptionPolicy, DecodedBallotsInclusionPolicy, DelegatedVotingPolicy,
-    Weight, WeightedVotingPolicy,
+    BallotStyle as SequentBallotStyle, ContestEncryptionPolicy, DecodedBallotsInclusionPolicy,
+    DelegatedVotingPolicy, Weight, WeightedVotingPolicy,
 };
+use sequent_core::ballot_codec::multi_ballot::votable_contests;
 use sequent_core::serialization::deserialize_with_path::*;
 use sequent_core::services::area_tree::ContestsData;
 use sequent_core::services::area_tree::TreeNode;
@@ -54,7 +56,6 @@ use sequent_core::types::hasura::core::{
 };
 use sequent_core::types::hasura::core::{Contest, ElectionEvent};
 use sequent_core::types::keycloak::VOTE_WEIGHT_BATCHES;
-use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -235,62 +236,38 @@ struct PublishedStyleSummary {
     non_plurality_contest_ids: Vec<String>,
 }
 
-/// The fields of a stored ballot style that starting a tally reads. Parsing
-/// into this instead of the whole `BallotStyle` skips every candidate and
-/// presentation, which is most of a style and most of the time spent reading
-/// it. The field names are the ones `BallotStyle` and its `Contest` serialize.
-#[derive(Deserialize)]
-struct PublishedStyleFields {
-    election_id: String,
-    area_id: String,
-    area_annotations: Option<AreaAnnotations>,
-    contests: Vec<PublishedContestFields>,
-}
-
-#[derive(Deserialize)]
-struct PublishedContestFields {
-    id: String,
-    is_acclaimed: Option<bool>,
-    counting_algorithm: Option<CountingAlgType>,
-}
-
-impl From<PublishedStyleFields> for PublishedStyleSummary {
-    fn from(ballot_style: PublishedStyleFields) -> Self {
+impl From<&SequentBallotStyle> for PublishedStyleSummary {
+    fn from(ballot_style: &SequentBallotStyle) -> Self {
         // An absent weight and an explicit 1 are the same value.
         let has_area_weight = ballot_style
             .area_annotations
             .as_ref()
             .map(|annotations| annotations.get_weight())
             .is_some_and(|weight| weight != Weight::default());
-        // An acclaimed contest is shown to the voter but never encoded, as in
-        // `sequent_core::ballot::Contest::is_acclaimed`.
-        let votable: Vec<&PublishedContestFields> = ballot_style
-            .contests
-            .iter()
-            .filter(|contest| !contest.is_acclaimed.unwrap_or(false))
-            .collect();
         PublishedStyleSummary {
+            election_id: ballot_style.election_id.clone(),
+            area_id: ballot_style.area_id.clone(),
             has_area_weight,
-            votable_contest_ids: votable.iter().map(|contest| contest.id.clone()).collect(),
-            non_plurality_contest_ids: votable
-                .iter()
+            votable_contest_ids: votable_contests(&ballot_style.contests)
+                .map(|contest| contest.id.clone())
+                .collect(),
+            non_plurality_contest_ids: votable_contests(&ballot_style.contests)
                 .filter(|contest| {
-                    contest.counting_algorithm.unwrap_or_default()
-                        != CountingAlgType::PluralityAtLarge
+                    contest.get_counting_algorithm() != CountingAlgType::PluralityAtLarge
                 })
                 .map(|contest| contest.id.clone())
                 .collect(),
-            election_id: ballot_style.election_id,
-            area_id: ballot_style.area_id,
         }
     }
 }
 
-/// The summary of one stored ballot style, read from its `ballot_eml`.
+/// The summary of one stored ballot style, read from its `ballot_eml`. The
+/// style is parsed in full, as the tally execution does when it loads it, so
+/// that a style the execution cannot read stops the tally from starting.
 fn summarize_published_style(ballot_eml: &str) -> Result<PublishedStyleSummary> {
-    let fields: PublishedStyleFields =
+    let ballot_style: SequentBallotStyle =
         deserialize_str(ballot_eml).map_err(|error| anyhow!("{error:?}"))?;
-    Ok(fields.into())
+    Ok(PublishedStyleSummary::from(&ballot_style))
 }
 
 /// Reads the published ballot styles of the elections a page at a time and
@@ -458,6 +435,9 @@ pub async fn create_tally_ceremony(
     let decoded_ballots_inclusion_policy = election_event.get_decoded_ballots_inclusion_policy();
     let delegated_voting_policy = election_event.get_delegated_voting_policy();
     let weighted_voting_policy = election_event.get_weighted_voting_policy();
+    // Publishing takes the same lock, so the published styles cannot change
+    // between two pages of the read below.
+    lock_publication_event(transaction, &tenant_id, &election_event_id).await?;
     let published_ballot_styles =
         get_published_style_summaries(transaction, &tenant_id, &election_event_id, &election_ids)
             .await?;
@@ -1342,7 +1322,7 @@ pub async fn begin_tally_session_recount(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sequent_core::ballot::{BallotStyle as SequentBallotStyle, Contest as SequentContest};
+    use sequent_core::ballot::{AreaAnnotations, Contest as SequentContest};
 
     fn contest(id: &str, is_acclaimed: bool) -> SequentContest {
         SequentContest {
@@ -1413,11 +1393,18 @@ mod tests {
     }
 
     #[test]
-    fn style_summary_refuses_a_style_missing_what_it_reads() {
+    fn style_summary_refuses_a_style_the_tally_execution_cannot_read() {
         assert!(
             summarize_published_style(r#"{"election_id": "election", "contests": []}"#).is_err()
         );
         assert!(summarize_published_style("not json").is_err());
+
+        // A part the summary does not keep still has to parse.
+        let style = ballot_style("area", vec![contest("votable", false)]);
+        let mut stored = serde_json::to_value(&style).unwrap();
+        assert!(summarize_published_style(&stored.to_string()).is_ok());
+        stored["contests"][0]["candidates"] = json!("not a list");
+        assert!(summarize_published_style(&stored.to_string()).is_err());
     }
 
     #[test]
