@@ -509,13 +509,15 @@ button#resend-otp-btn:hover {
     font-family: 'Manrope', sans-serif;
     font-style: normal;
     font-weight: 400;
-    font-size: 48px;
-    line-height: 66px;
+    font-size: clamp(24px, 8vw, 48px);
+    line-height: 1.375;
     text-align: center;
     letter-spacing: 0.14em;
     text-transform: uppercase;
     color: #000000;
     margin: 0 0 30px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
 }
 
 .kc-error-alert {
