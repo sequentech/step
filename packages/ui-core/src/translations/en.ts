@@ -220,6 +220,7 @@ const englishTranslation = {
                 "Election Begins in {{years}} years, {{months}} months, {{weeks}} weeks, {{days}} days, {{hours}} hours, {{minutes}} minutes, {{seconds}} seconds",
             openElection: "Open",
             closedElection: "Closed",
+            pausedElection: "Paused",
             voted: "Voted",
             notVoted: "Not voted",
             resultsButton: "Ballot Results",

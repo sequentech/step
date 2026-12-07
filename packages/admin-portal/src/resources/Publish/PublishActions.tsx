@@ -667,7 +667,12 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
         setCurrentCallback(() => async () => onInitialize?.())
     }
 
+    // The service refuses a Post without a keys ceremony after the signatures; say so first.
+    const missingKeysCeremony =
+        publishType === EPublishType.Election && !!record && !record.keys_ceremony_id
+
     const isInitializeDisabled = (): boolean =>
+        missingKeysCeremony ||
         changingStatus ||
         initializing ||
         (!!record?.initialization_report_generated && !perCountryInitialization) ||
@@ -905,6 +910,16 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                             ? "publish.startNeedsPublication.event"
                             : "publish.startNeedsPublication.election"
                     )}
+                </Typography>
+            ) : null}
+            {type === EPublishActionsType.List && canInitialize && missingKeysCeremony ? (
+                <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    sx={{textAlign: "right", mb: 1}}
+                    className="publish-initialize-needs-keys-ceremony"
+                >
+                    {t("publish.initializeNeedsKeysCeremony")}
                 </Typography>
             ) : null}
             {electionHasSeals ? (

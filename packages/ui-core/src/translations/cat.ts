@@ -218,6 +218,7 @@ const catalanTranslation: TranslationType = {
                 "L’elecció comença en {{years}} anys, {{months}} mesos, {{weeks}} setmanes, {{days}} dies, {{hours}} hores, {{minutes}} minuts, {{seconds}} segons",
             openElection: "Oberta",
             closedElection: "Tancada",
+            pausedElection: "En pausa",
             voted: "Votat",
             notVoted: "No votat",
             resultsButton: "Resultats de la Votació",

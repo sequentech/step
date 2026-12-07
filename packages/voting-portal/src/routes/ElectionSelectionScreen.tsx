@@ -42,7 +42,7 @@ import {Link as RouterLink, useLocation, useNavigate, useParams} from "react-rou
 import {useQuery} from "@apollo/client/react"
 import {isApolloTransportError} from "../services/ApolloErrors"
 import {useVoterContext} from "../hooks/useVoterContext"
-import {isElectionOpenForVoting} from "../services/VotingAvailability"
+import {isElectionOpenForVoting, isElectionPaused} from "../services/VotingAvailability"
 import {
     GetCastVotesQuery,
     GetSupportMaterialsQuery,
@@ -176,10 +176,11 @@ const ElectionWrapper: React.FC<ElectionWrapperProps> = ({
     const electionStatus = election?.status as IElectionStatus | null
     const areaPresentation = (summary?.area_presentation ??
         ballotStyle?.ballot_eml?.area_presentation) as IAreaPresentation | undefined
+    const eventStatus = electionEvent?.status as IElectionEventStatus | null
     const isVotingOpen = () =>
         isElectionOpenForVoting({
             electionStatus,
-            eventStatus: electionEvent?.status as IElectionEventStatus | null,
+            eventStatus,
             channels: election.voting_channels,
             areaPresentation,
             isKiosk,
@@ -271,6 +272,12 @@ const ElectionWrapper: React.FC<ElectionWrapperProps> = ({
             <SelectElection
                 isActive={canVote()}
                 isOpen={isVotingOpen()}
+                isPaused={isElectionPaused({
+                    electionStatus,
+                    eventStatus,
+                    channels: election.voting_channels,
+                    isKiosk,
+                })}
                 title={
                     translateFromPresentation(election, "name", i18n.language, {
                         defaultLanguageCode,
@@ -608,21 +615,26 @@ const ElectionSelectionScreen: React.FC = () => {
     }
 
     // Another channel being open must not hide this voter's closing message.
+    // A paused ballot is not closed.
     const allBallotsClosed =
         electionIds.length > 0 &&
-        electionIds.every(
-            (id) =>
+        electionIds.every((id) => {
+            const statuses = {
+                electionStatus: electionsById[id]?.status as IElectionStatus | null,
+                eventStatus: electionEvent?.status as IElectionEventStatus | null,
+                channels: electionsById[id]?.voting_channels,
+                isKiosk: isKioskVoter,
+            }
+            return (
                 !isElectionOpenForVoting({
-                    electionStatus: electionsById[id]?.status as IElectionStatus | null,
-                    eventStatus: electionEvent?.status as IElectionEventStatus | null,
-                    channels: electionsById[id]?.voting_channels,
+                    ...statuses,
                     areaPresentation: (summaries?.[id]?.area_presentation ??
                         ballotStylesById[id]?.ballot_eml?.area_presentation) as
                         | IAreaPresentation
                         | undefined,
-                    isKiosk: isKioskVoter,
-                })
-        )
+                }) && !isElectionPaused(statuses)
+            )
+        })
     const closedMsg = allBallotsClosed
         ? votingClosedMessage({
               ballots: electionIds.map((electionId) => {

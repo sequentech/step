@@ -7,6 +7,9 @@ import {PublishActions, PublishActionsProps} from "./PublishActions"
 import {ElectionEventStatus, PublishStatus} from "./EPublishStatus"
 import {EPublishActions} from "@/types/publishActions"
 import {EPublishActionsType, EPublishType} from "./EPublishType"
+import {EInitializeReportPolicy} from "../../../../ui-core/src/types/ElectionPresentation"
+
+let mockRecord: Record<string, unknown> = {}
 
 jest.mock("react-admin", () => ({
     Button: ({
@@ -15,7 +18,7 @@ jest.mock("react-admin", () => ({
         ...props
     }: React.ButtonHTMLAttributes<HTMLButtonElement> & {label: string}) =>
         require("react").createElement("button", props, label, children),
-    useRecordContext: () => ({}),
+    useRecordContext: () => mockRecord,
     useGetList: () => ({data: undefined}),
 }))
 jest.mock("@apollo/client", () => ({
@@ -398,5 +401,52 @@ describe("The voting status row of a Publish tab with no publication (meta#15766
         renderStatusRow({onlineModeEnabled: info(true, "NOT_STARTED")})
         expect(button("publish.action.pauseVotingPeriod").disabled).toBe(true)
         expect(button("publish.action.stopVotingPeriod").disabled).toBe(true)
+    })
+})
+
+describe("Initialize voting on a Post", () => {
+    const off = {
+        is_channel_enabled: false,
+        status: "NOT_STARTED",
+    } as PublishActionsProps["onlineModeEnabled"]
+    const renderInitialize = (record: Record<string, unknown>) => {
+        mockRecord = record
+        return render(
+            React.createElement(PublishActions, {
+                status: PublishStatus.Void,
+                publishType: EPublishType.Election,
+                type: EPublishActionsType.List,
+                electionStatus: null,
+                electionPresentation: null,
+                changingStatus: false,
+                onlineModeEnabled: off,
+                kioskModeEnabled: off,
+                earlyVotingEnabled: off,
+                telephoneVotingEnabled: off,
+                onGenerate: jest.fn(),
+                onInitialize: jest.fn(),
+                initializationReportPolicy: EInitializeReportPolicy.REQUIRED,
+            })
+        )
+    }
+    const initialize = () =>
+        screen.getByRole("button", {
+            name: "publish.action.generateInitializationReport",
+        }) as HTMLButtonElement
+
+    afterEach(() => {
+        mockRecord = {}
+    })
+
+    it("is disabled, and says why, before the Post's keys ceremony", () => {
+        renderInitialize({id: "post", keys_ceremony_id: null})
+        expect(initialize().disabled).toBe(true)
+        expect(screen.getByText("publish.initializeNeedsKeysCeremony")).toBeTruthy()
+    })
+
+    it("is enabled once the Post has a keys ceremony", () => {
+        renderInitialize({id: "post", keys_ceremony_id: "ceremony"})
+        expect(initialize().disabled).toBe(false)
+        expect(screen.queryByText("publish.initializeNeedsKeysCeremony")).toBeNull()
     })
 })

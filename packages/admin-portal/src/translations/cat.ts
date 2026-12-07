@@ -4294,6 +4294,12 @@ const catalanTranslation: TranslationType = {
                 election:
                     "Per començar la votació cal una publicació d'aquesta elecció: publiqueu-la primer.",
             },
+            initializeNeedsKeysCeremony: "Executeu primer la cerimònia de claus d'aquesta elecció.",
+            postPaused: {
+                column: "Estat",
+                post: "En pausa",
+                event: "En pausa a nivell de l'esdeveniment",
+            },
             sealRefusals: {
                 startAgain:
                     "La votació no pot tornar a començar: amb «Segellar en tancar», la votació que s'ha tancat continua tancada i les seves urnes estan segellades.",

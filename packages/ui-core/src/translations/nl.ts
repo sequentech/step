@@ -220,6 +220,7 @@ const dutchTranslation: TranslationType = {
                 "De verkiezing begint over {{years}} jaar, {{months}} maanden, {{weeks}} weken, {{days}} dagen, {{hours}} uur, {{minutes}} minuten, {{seconds}} seconden",
             openElection: "Geopend",
             closedElection: "Gesloten",
+            pausedElection: "Gepauzeerd",
             voted: "Gestemd",
             notVoted: "Niet gestemd",
             resultsButton: "Verkiezingsuitslag",
