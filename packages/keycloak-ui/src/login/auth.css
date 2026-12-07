@@ -937,53 +937,64 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
 /*
  * The document scan: Scanovate's page takes the whole window, and its camera
  * as much of it as the frame the document goes in allows (fillFrame).
- * Scanovate's title and close button are across the top of the window, so the
- * mark, the camera switch and the note are over the bottom of the camera,
- * under the frame. The camera fades to black under them and under
- * Scanovate's title; where it doesn't reach, the window is black too.
+ * Scanovate's title and close button are across the top of the window, with
+ * the camera switch beside the close button, above the title. The mark is over
+ * the bottom of the camera, under the frame. A note, when there is one, takes
+ * a strip of its own under the camera, above the mark. The camera fades to
+ * black under the mark and Scanovate's title; where it doesn't reach, the
+ * window is black too.
  */
 .sequent-auth .scanovate-window-document {
-    --scanovate-bottom: max(16px, env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
     background: #000000;
+}
+.sequent-auth .scanovate-window-document .scanovate-frame {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
 }
 .sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand {
     top: auto;
     bottom: max(16px, env(safe-area-inset-bottom));
 }
-/* Across from the mark: a mark is never so wide that it reaches the switch. */
 .sequent-auth .scanovate-window-document .scanovate-camera-switch {
-    top: auto;
-    right: max(16px, env(safe-area-inset-right));
-    bottom: var(--scanovate-bottom);
+    top: max(8px, env(safe-area-inset-top));
+    right: calc(max(16px, env(safe-area-inset-right)) + 48px);
     left: auto;
+    width: 48px;
+    height: 48px;
 }
-/* Above the mark and the switch. */
+.sequent-auth .scanovate-window-document .scanovate-camera-switch svg {
+    width: 26px;
+    height: 26px;
+}
 .sequent-auth .scanovate-window-document .scanovate-window-note {
-    bottom: max(
-        calc(var(--scanovate-bottom) + 56px + 12px),
-        calc(var(--auth-fullscreen-brand-bottom, 0px) + 12px)
-    );
+    position: static;
+    flex: none;
+    align-self: center;
+    margin: 12px 16px
+        max(
+            12px,
+            calc(var(--auth-fullscreen-brand-bottom, 0px) + 12px),
+            env(safe-area-inset-bottom)
+        );
+    transform: none;
 }
-/* A window too narrow for a realm's mark beside the switch: the switch goes up over the mark. */
 @media (max-width: 359px) {
     .sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand {
         max-width: calc(100% - 32px);
     }
-    .sequent-auth .scanovate-window-document .scanovate-camera-switch {
-        bottom: calc(var(--auth-fullscreen-brand-bottom, 72px) + 12px);
-    }
-    .sequent-auth .scanovate-window-document .scanovate-window-note {
-        bottom: calc(var(--auth-fullscreen-brand-bottom, 72px) + 12px + 56px + 12px);
-    }
 }
-/* A phone held sideways has little height: the note goes beside the switch, clear of the mark. */
+/* A phone held sideways has little height: the note stays over the camera, across from the mark. */
 @media (max-height: 500px) {
     .sequent-auth .scanovate-window-document .scanovate-window-note {
-        right: calc(max(16px, env(safe-area-inset-right)) + 56px + 12px);
-        bottom: var(--scanovate-bottom);
+        position: absolute;
+        right: max(16px, env(safe-area-inset-right));
+        bottom: max(16px, env(safe-area-inset-bottom));
         left: auto;
-        max-width: calc(50% - 84px);
-        transform: none;
+        max-width: calc(50% - 32px);
+        margin: 0;
     }
 }
 /*
