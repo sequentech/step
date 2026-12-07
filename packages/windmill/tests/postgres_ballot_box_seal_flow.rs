@@ -55,9 +55,13 @@ use voting_crypto::RistrettoCtx;
 use windmill::postgres::ballot_box_seal::{
     list_for_elections, BallotBoxSeal, BallotBoxSealStatus, ClosedBy, ClosedBySigner,
 };
+use windmill::postgres::ballot_publication::{
+    get_ballot_publication_by_id, lock_publication_event,
+};
 use windmill::postgres::election_event::{delete_election_event, SEALED_EVENT_DELETE_REFUSAL};
 use windmill::postgres::signing::upsert_signing_rule;
 use windmill::postgres::trusted_write;
+use windmill::services::audit_log::AuditActor;
 use windmill::services::ballot_box_seal::database::{
     database_record_document_id, database_seal_delivery_id, seal_database, seal_database_of,
     DatabaseSealOutcome, DATABASE_RECORD_NAME,
@@ -73,6 +77,7 @@ use windmill::services::ballot_box_seal::{
     error_category, is_ballot_box_sealed, multiplicity_column, on_close, published_ballot_styles,
     Census, CloseProvenance, ProductionSealEnvironment, SealEnvironment, SealErrorCategory,
 };
+use windmill::services::ballot_styles::ballot_publication::log_retired_left_out_ballots;
 use windmill::services::election_event_status::{
     scheduled_change_applies, update_event_voting_status, update_scheduled_event_voting_status,
     update_scheduled_event_voting_status_for, SkippedElection, TransitionRefusal,
@@ -945,6 +950,146 @@ fn an_event_opening_leaves_closed_posts_closed() {
                 .status_by_channel(VotingStatusChannel::ONLINE),
             VotingStatus::OPEN
         );
+        w.finish().await;
+    })
+}
+
+// ---------------------------------------------------------------------------
+// An event-level publish and the Posts it leaves out
+// ---------------------------------------------------------------------------
+
+/// Inserts a generated, unpublished event-level publication of `posts`.
+async fn event_publication_draft(w: &World, posts: &[Uuid]) -> Uuid {
+    let publication = Uuid::new_v4();
+    bypass(
+        w,
+        "INSERT INTO sequent_backend.ballot_publication
+             (id, tenant_id, election_event_id, is_generated, election_ids)
+         VALUES ($1, $2, $3, true, $4)",
+        &[&publication, &w.tenant, &w.event, &posts.to_vec()],
+    )
+    .await;
+    publication
+}
+
+/// The Posts whose retired ballots publishing `publication` logs, from the
+/// entries it queues; the transaction is rolled back.
+async fn logged_retirements(w: &World, publication: Uuid) -> Vec<Uuid> {
+    let mut client = w.client().await;
+    let tx = client.transaction().await.unwrap();
+    let publishing = get_ballot_publication_by_id(
+        &tx,
+        &w.tenant.to_string(),
+        &w.event.to_string(),
+        &publication.to_string(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    log_retired_left_out_ballots(
+        &tx,
+        &w.tenant.to_string(),
+        &w.event.to_string(),
+        &publishing,
+        &AuditActor {
+            user_id: Some(w.user.clone()),
+            username: Some(ADMIN.into()),
+            role: None,
+        },
+    )
+    .await
+    .unwrap();
+    let rows = tx
+        .query(
+            "SELECT election_id FROM sequent_backend.audit_log_outbox
+             WHERE election_event_id = $1 AND description LIKE $2
+             ORDER BY election_id",
+            &[
+                &w.event,
+                &format!("%event publication {publication} leaves it out"),
+            ],
+        )
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    rows.iter().map(|row| row.get::<_, Uuid>(0)).collect()
+}
+
+/// An event-level publish that leaves out a Post with published ballots
+/// logs their retirement on the event's log, under that Post. A Post with
+/// no published ballots, or one the publication carries, logs nothing.
+#[test]
+fn an_event_publish_logs_the_published_ballots_it_retires() {
+    event_database::run(async {
+        let w = world(Options {
+            elections: 3,
+            ..Default::default()
+        })
+        .await;
+        // The third Post has no published ballots.
+        let [carried, left_out] = [w.elections[0], w.elections[1]];
+        publish_only(&w, &[carried, left_out]).await;
+        let leaving_out = event_publication_draft(&w, &[carried]).await;
+        assert_eq!(logged_retirements(&w, leaving_out).await, vec![left_out]);
+        let carrying = event_publication_draft(&w, &[carried, left_out]).await;
+        assert!(logged_retirements(&w, carrying).await.is_empty());
+        w.finish().await;
+    })
+}
+
+/// A publish takes the event row's lock before it reads whether a left-out
+/// Post has started. A Post's Start takes that lock too, so the publish
+/// waits for a concurrent Start and then reads it.
+#[test]
+fn a_publish_reads_a_concurrent_start_once_it_commits() {
+    event_database::run(async {
+        let w = world(Options {
+            elections: 2,
+            online_open: false,
+            ..Default::default()
+        })
+        .await;
+        let post = w.elections[1];
+        // A: a Post's Start, not committed yet.
+        let mut client = w.client().await;
+        let starting = client.transaction().await.unwrap();
+        update_election_status(
+            w.tenant.to_string(),
+            Some(&w.user),
+            Some(ADMIN),
+            &starting,
+            &w.event.to_string(),
+            &post.to_string(),
+            &VotingStatus::OPEN,
+            &Some(vec![VotingStatusChannel::ONLINE]),
+        )
+        .await
+        .unwrap();
+        // B: the publish's lock, then its read of the Post's status.
+        let pool = w.pool.clone();
+        let (tenant, event) = (w.tenant, w.event);
+        let publishing = tokio::spawn(async move {
+            let mut client = pool.get().await.unwrap();
+            let tx = client.transaction().await.unwrap();
+            lock_publication_event(&tx, &tenant.to_string(), &event.to_string())
+                .await
+                .unwrap();
+            let status: Value = tx
+                .query_one(
+                    "SELECT status FROM sequent_backend.election WHERE id = $1",
+                    &[&post],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            tx.rollback().await.unwrap();
+            serde_json::from_value::<ElectionStatus>(status).unwrap()
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert!(!publishing.is_finished(), "the publish waits for the Start");
+        starting.commit().await.unwrap();
+        let status = publishing.await.unwrap();
+        assert!(status.voting_period_dates.first_started_at.is_some());
         w.finish().await;
     })
 }
