@@ -17,7 +17,10 @@ import type {
 import type {IManageElectionDatePayload} from "@/types/scheduledEvents"
 import {IPermissions} from "@/types/keycloak"
 import {getGraphQLActionErrorReason} from "@/services/graphqlActionError"
-import {RetainedSignedCloses} from "@/components/timezones/RetainedSignedCloses"
+import {
+    type IRetainedCloseElection,
+    RetainedSignedCloses,
+} from "@/components/timezones/RetainedSignedCloses"
 import {useTimeZoneService} from "@/components/timezones/timeZoneService"
 
 /** A banner narrows the list to the transitions of one outcome. */
@@ -172,6 +175,8 @@ export const ScheduleBanners: React.FC<{
     retainedCloses?: ReadonlyArray<IRetainedSignedClose>
     retainedUnavailable?: boolean
     electionNameOf?: (electionId: string) => string
+    /** The Post of each retained close; a close whose Post isn't known shows no notice. */
+    electionOf?: (electionId: string) => IRetainedCloseElection | undefined
     filter: EOutcomeFilter | null
     onFilter: (filter: EOutcomeFilter | null) => void
     unpublishedCount: number
@@ -186,6 +191,7 @@ export const ScheduleBanners: React.FC<{
     retainedCloses = [],
     retainedUnavailable = false,
     electionNameOf,
+    electionOf = () => undefined,
     filter,
     onFilter,
     unpublishedCount,
@@ -206,6 +212,7 @@ export const ScheduleBanners: React.FC<{
         <Stack spacing={1} sx={{mx: 2, mb: 1}} data-testid="schedule-banners">
             <RetainedSignedCloses
                 closes={retainedCloses.filter((close) => !close.fired_at)}
+                electionOf={electionOf}
                 zoneOf={zoneOf}
                 nameOf={electionNameOf ?? (() => t("eventsScreen.fields.electionId"))}
                 unavailable={retainedUnavailable}

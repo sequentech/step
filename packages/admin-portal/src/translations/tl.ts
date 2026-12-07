@@ -6666,18 +6666,20 @@ const tagalogTranslation: TranslationType = {
         },
         lifecycle: {
             signedClose: {
-                title: "Nilagdaang takdang pagsasara",
-                deadline: "{{election}}: {{time}} · pinahintulutan ng configuration {{code}}.",
-                explanation:
-                    "Mananatiling masusunod ang nilagdaang takdang oras na ito kahit baguhin o alisin ang nae-edit na iskedyul. Isinasara ng tagaiskedyul ang mga pinahintulutang channel na bukas pa.",
+                title: "Awtomatikong pagsasara sa {{election}}",
+                notice: "Awtomatikong magsasara ang pagboto sa {{time}} (nilagdaang configuration {{code}}; mga lumagda: {{signers}}). Hindi ito magbabago kahit baguhin ang iskedyul; kailangan ng bagong nilagdaang configuration.",
+                noticeNoSigners:
+                    "Awtomatikong magsasara ang pagboto sa {{time}} (configuration {{code}}). Hindi ito magbabago kahit baguhin ang iskedyul; kailangan ng bagong configuration.",
+                channels: "Mga channel: {{channels}}.",
                 reached:
-                    "Lumipas na ang nilagdaang takdang oras na ito. Suriin ang kasalukuyang kalagayan ng pagboto at ang audit log; hindi pa naitala ang pagproseso.",
-                processed: "Naproseso ang nilagdaang takdang pagsasara noong {{time}}.",
-                signedAt: "Nilagdaang takdang oras: {{time}}.",
-                channels: "Mga channel na saklaw pa rin ng takdang oras na ito: {{channels}}.",
-                result: "Tingnan ang kalagayan ng pagboto at ang audit log para sa aktuwal na mga pagbabago at kumpletong resulta.",
+                    "Lumipas na ang oras na ito, pero hindi pa naitatala ang pagsasara. Suriin ang kalagayan ng pagboto at ang audit log.",
+                processed: "Naisagawa ang nilagdaang pagsasara noong {{time}}",
+                result: "Nakatakda ito sa {{time}} (nilagdaang configuration {{code}}; mga lumagda: {{signers}}). Makikita sa kalagayan ng pagboto at sa audit log kung ano ang binago nito.",
+                resultNoSigners:
+                    "Nakatakda ito sa {{time}} (configuration {{code}}). Makikita sa kalagayan ng pagboto at sa audit log kung ano ang binago nito.",
+                signedAt: "Nilagdaang oras ng pagsasara: {{time}}.",
                 unavailable:
-                    "Hindi ma-load ang mga nilagdaang takdang pagsasara. Suriin ang nailathalang iskedyul at ang audit log.",
+                    "Hindi ma-load ang mga nilagdaang oras ng pagsasara. Suriin ang nailathalang iskedyul at ang audit log.",
             },
             picker: {
                 noMatch:
