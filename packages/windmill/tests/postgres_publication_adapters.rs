@@ -1027,6 +1027,7 @@ async fn insert_ballot_publication_writes_an_unpublished_publication() {
         strings(&[first, second]),
         "admin-user".to_string(),
         Some(second.to_string()),
+        None,
     )
     .await
     .unwrap()
@@ -1081,6 +1082,7 @@ async fn insert_ballot_publication_rejects_invalid_election_ids_before_writing()
             vec![election.clone(), BAD_UUID.to_string()],
             "admin-user".to_string(),
             None,
+            None,
         )
         .await,
     );
@@ -1092,6 +1094,7 @@ async fn insert_ballot_publication_rejects_invalid_election_ids_before_writing()
             vec![election],
             "admin-user".to_string(),
             Some(BAD_UUID.to_string()),
+            None,
         )
         .await,
     );

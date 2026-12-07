@@ -31,12 +31,13 @@ use windmill::{
     },
     services::ballot_styles::ballot_publication::{
         get_ballot_publication_diff, prepare_ballot_publication,
-        update_publish_ballot, BallotPublicationValidationError,
-        PublicationDiff,
+        publication_skipped_elections, update_publish_ballot,
+        BallotPublicationValidationError, PublicationDiff,
     },
     services::ballot_styles::design_check::{
         review_publication_designs, DesignReview,
     },
+    services::election_event_status::SkippedElection,
     services::signing::actions::configuration::{
         cancel_for_new_publication, gate_publication,
     },
@@ -81,6 +82,8 @@ pub struct GenerateBallotPublicationInput {
 pub struct GenerateBallotPublicationOutput {
     ballot_publication_id: String,
     task_execution: TasksExecution,
+    /// The elections an event-level publication leaves out, with the reason.
+    skipped_elections: Vec<SkippedElection>,
 }
 
 #[instrument(skip(claims, services))]
@@ -208,6 +211,8 @@ async fn generate_ballot_publication_response(
     )
     .await
     .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    let skipped_elections = publication_skipped_elections(&ballot_publication)
+        .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
 
     let task_execution = services
         .ledger
@@ -255,6 +260,7 @@ async fn generate_ballot_publication_response(
     Ok(Json(GenerateBallotPublicationOutput {
         ballot_publication_id: ballot_publication.id,
         task_execution,
+        skipped_elections,
     }))
 }
 
