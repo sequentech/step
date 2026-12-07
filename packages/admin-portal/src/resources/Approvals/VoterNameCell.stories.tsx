@@ -32,8 +32,8 @@ const VOTERS = REGISTRY_VOTERS.map((voter) =>
 )
 
 const meta = {
-    title: "Admin/Approvals/VoterNameCell",
-    component: VoterNameCell,
+    title: "Admin/Approvals/MatchedVotersProvider",
+    component: MatchedVotersProvider,
     args: {reads: "records", empty: false, voters: VOTERS, post: null},
     beforeEach: async ({args}) => {
         await setUpApprovals(args)
@@ -62,7 +62,7 @@ const MIDDLE_FROM_REGISTRY = "Middle name from voter list"
 
 /** The page's matched voters, looked up in one call rather than one per row. */
 export const MiddleNameFromTheRegistry: Story = {
-    parameters: {widgets: ["MatchedVotersProvider"]},
+    parameters: {widgets: ["VoterNameCell"]},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(await canvas.findByText("Bob Santos Example")).toBeVisible()
@@ -79,7 +79,7 @@ export const MiddleNameFromTheRegistry: Story = {
  */
 export const PostLimited: Story = {
     args: {userLabels: ["post-1"]},
-    parameters: {widgets: ["MatchedVotersProvider"]},
+    parameters: {widgets: ["VoterNameCell"]},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(await canvas.findByText("Bob Santos Example")).toBeVisible()
@@ -97,7 +97,7 @@ export const PostLimited: Story = {
 /** Without an election of the enrollments' Post in reach, the rows keep the enrolled names. */
 export const PostOutOfReach: Story = {
     args: {userLabels: ["post-1"], post: "post-2"},
-    parameters: {widgets: ["MatchedVotersProvider"]},
+    parameters: {widgets: ["VoterNameCell"]},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await waitFor(() => expect(reads("getList", "sequent_backend_election")).toHaveLength(1))

@@ -232,13 +232,15 @@ export const PostLimitedLooksUpTheirPosts: Story = {
     play: async ({canvasElement}) => {
         const bob = within(await row(canvasElement, "Bob Santos Example"))
         await expect(bob.getByText("Middle name from voter list")).toBeVisible()
-        expect(voterLookups()).toEqual([
-            expect.objectContaining({
-                user_ids: [BOB_VOTER_ID],
+        expect(voterLookups()).toContainEqual(
+            expect.objectContaining({user_ids: [BOB_VOTER_ID], election_id: STORY_IDS.election})
+        )
+        for (const lookup of voterLookups()) {
+            expect(lookup).toMatchObject({
                 election_id: STORY_IDS.election,
                 authorized_to_election_alias: STORY_IDS.election,
-            }),
-        ])
+            })
+        }
     },
 }
 

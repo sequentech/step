@@ -251,9 +251,11 @@ export const PostOutOfReach: Story = {
     args: {found: "nobody", lookup: ERegistryLookup.OUT_OF_REACH},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(canvas.getByRole("status")).toHaveTextContent(
+        const notice = canvas.getByText(
             "Your permission labels don't reach this enrollment's Post, so its voters can't be looked up in the registry."
         )
+        await expect(notice).toBeVisible()
+        expect(notice).toHaveAttribute("role", "status")
         expect(
             canvas.queryByText("No voter in the registry matches. Try searching by name or email.")
         ).toBeNull()
