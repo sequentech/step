@@ -455,8 +455,18 @@ impl ElectoralLogMessage {
     ) -> Result<ElectoralLogMessage> {
         let mut message = Message::strand_deserialize(&self.message)?;
         message.verify(system_pk)?;
+        // With the "with signature" voter signing policy, a cast vote or cast
+        // vote error is sent by a key made for the voter
+        // (`ElectoralLog::for_voter`). Its system signature, which only the
+        // system key makes, still shows the system wrote the statement; the
+        // sender key is not checked further. Any other statement must be sent
+        // by the system key.
         ensure!(
-            message.sender.pk.to_der_b64_string()? == system_pk.to_der_b64_string()?,
+            message.sender.pk.to_der_b64_string()? == system_pk.to_der_b64_string()?
+                || matches!(
+                    message.statement.body,
+                    StatementBody::CastVote(..) | StatementBody::CastVoteError(..)
+                ),
             "Message was not sent by the system key"
         );
         ensure!(
@@ -748,15 +758,53 @@ mod tests {
     }
 
     #[test]
-    fn rebuild_verified_rejects_a_replaced_sender() -> Result<()> {
+    fn rebuild_verified_accepts_a_cast_vote_sent_by_the_voter_key() -> Result<()> {
         let system_sk = StrandSignatureSk::r#gen()?;
         let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
-        let mut message = signed_cast_vote(EVENT_ID, &system_sk)?;
-        let sender_sk = StrandSignatureSk::r#gen()?;
-        message.sender = Sender::new(
-            "voter-id".to_string(),
-            StrandSignaturePk::from_sk(&sender_sk)?,
+        let voter_sk = StrandSignatureSk::r#gen()?;
+        let signing_data = SigningData::new(voter_sk.clone(), "voter-id", system_sk.clone());
+        let message = Message::cast_vote_message(
+            EventIdString(EVENT_ID.to_string()),
+            ElectionIdString(Some("election-id".to_string())),
+            pseudonym("voter-id")?,
+            CastVoteHash::new([2; 64]),
+            &signing_data,
+            VoterIpString("ip".to_string()),
+            VoterCountryString("country".to_string()),
+            Some("voter-id".to_string()),
+            Some("voter".to_string()),
+            "area-id".to_string(),
+        )?;
+        let row: ElectoralLogMessage = (&message).try_into()?;
+
+        let rebuilt = row.rebuild_verified(&system_pk, EVENT_ID)?;
+
+        assert_eq!(
+            rebuilt.sender_pk,
+            StrandSignaturePk::from_sk(&voter_sk)?.to_der_b64_string()?
         );
+        let other_system_pk = StrandSignaturePk::from_sk(&StrandSignatureSk::r#gen()?)?;
+        assert!(row.rebuild_verified(&other_system_pk, EVENT_ID).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_verified_rejects_a_voter_public_key_with_a_replaced_sender() -> Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let signing_data = SigningData::new(system_sk.clone(), "", system_sk.clone());
+        let mut message = Message::voter_public_key_message(
+            TenantIdString("tenant-id".to_string()),
+            EventIdString(EVENT_ID.to_string()),
+            pseudonym("voter-id")?,
+            PublicKeyDerB64("pk".to_string()),
+            &signing_data,
+            Some("voter-id".to_string()),
+            None,
+            Some("area-id".to_string()),
+        )?;
+        let sender_sk = StrandSignatureSk::r#gen()?;
+        message.sender = Sender::new(String::new(), StrandSignaturePk::from_sk(&sender_sk)?);
         message.sender_signature = sender_sk.sign(&message.statement.strand_serialize()?)?;
         let row: ElectoralLogMessage = (&message).try_into()?;
 
