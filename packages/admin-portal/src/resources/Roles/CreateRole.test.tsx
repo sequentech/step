@@ -113,12 +113,14 @@ describe("CreateRole permission grid", () => {
             {
                 id: "permission-1",
                 name: "sign-change-signing-rules",
+                attributes: {},
                 displayName: "Sign: change the protected actions settings",
                 active: false,
             },
             {
                 id: "permission-2",
                 name: "sign-open-voting",
+                attributes: {},
                 displayName: "Sign: open voting",
                 active: false,
             },
