@@ -95,6 +95,29 @@ describe("findRegistryVoters", () => {
         })
     })
 
+    it("keeps each filter to the first perPage voters of all the scopes, as one call would", async () => {
+        const getList = jest.fn(async (_resource: string, {filter}) => ({
+            data:
+                filter.election_id === "election-a"
+                    ? [{id: "v1"}, {id: "v3"}]
+                    : filter.election_id === "election-b"
+                      ? [{id: "v2"}, {id: "v4"}]
+                      : [],
+            total: 2,
+        }))
+        const voters = await findRegistryVoters(provider(getList), {
+            tenantId: "tenant",
+            electionEventId: "event",
+            scopes: [
+                {election_id: "election-a", authorized_to_election_alias: "POST-A"},
+                {election_id: "election-b", authorized_to_election_alias: "POST-B"},
+            ],
+            filters: [{last_name: {IsLike: "Cruz"}}],
+            perPage: 2,
+        })
+        expect(voters.map((voter) => voter.id)).toEqual(["v1", "v2"])
+    })
+
     it("sends the event-wide filter unchanged for the event scope", async () => {
         const getList = jest.fn(async () => ({data: [], total: 0}))
         await findRegistryVoters(provider(getList), {

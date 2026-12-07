@@ -84,28 +84,38 @@ export interface IRegistryQuery {
     perPage: number
 }
 
-/** The voters any of the filters finds in any of the scopes: one get_users call for each pair. */
+const byId = (left: RegistryVoter, right: RegistryVoter) =>
+    left.id < right.id ? -1 : left.id > right.id ? 1 : 0
+
+/**
+ * The voters any of the filters finds in any of the scopes: one get_users call for each pair.
+ * Each filter keeps the first `perPage` voters by id of all its scopes, as one call would.
+ */
 export const findRegistryVoters = async (
     dataProvider: DataProvider,
     {tenantId, electionEventId, scopes, filters, perPage}: IRegistryQuery
 ): Promise<RegistryVoter[]> => {
-    const pages = await Promise.all(
-        scopes.flatMap((scope) =>
-            filters.map((filter) =>
-                dataProvider.getList<RegistryVoter>("user", {
-                    filter: {
-                        tenant_id: tenantId,
-                        election_event_id: electionEventId,
-                        ...filter,
-                        ...scope,
-                    },
-                    pagination: {page: 1, perPage},
-                    sort: {field: "id", order: "ASC"},
-                })
+    const found = await Promise.all(
+        filters.map(async (filter) => {
+            const pages = await Promise.all(
+                scopes.map((scope) =>
+                    dataProvider.getList<RegistryVoter>("user", {
+                        filter: {
+                            tenant_id: tenantId,
+                            election_event_id: electionEventId,
+                            ...filter,
+                            ...scope,
+                        },
+                        pagination: {page: 1, perPage},
+                        sort: {field: "id", order: "ASC"},
+                    })
+                )
             )
-        )
+            const voters = uniqueVoters(pages.flatMap((page) => page.data))
+            return scopes.length > 1 ? voters.sort(byId).slice(0, perPage) : voters
+        })
     )
-    return uniqueVoters(pages.flatMap((page) => page.data))
+    return uniqueVoters(found.flat())
 }
 
 /** One get_users call of `matchedVoterLookups`: the voters with `ids` in `scope`. */
