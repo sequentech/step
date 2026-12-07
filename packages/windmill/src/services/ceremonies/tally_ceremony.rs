@@ -4,7 +4,9 @@
 use super::tally_validation::{validate_tally_elections, TallyValidationError};
 use crate::postgres::area::get_event_areas;
 use crate::postgres::area_contest::export_area_contests;
-use crate::postgres::ballot_style::get_ballot_styles_by_elections;
+use crate::postgres::ballot_style::{
+    get_ballot_styles_by_elections, get_published_ballot_eml_page,
+};
 use crate::postgres::contest::export_contests;
 use crate::postgres::election::{export_elections, get_election_by_id};
 use crate::postgres::election_event::get_election_event_by_id;
@@ -210,8 +212,88 @@ fn generate_initial_tally_status(
     }
 }
 
-// The published ballot styles carry every contest and candidate of every area,
-// so they are counted in the span rather than formatted into it.
+/// How many published ballot styles are read and parsed at a time.
+const PUBLISHED_STYLES_PAGE_SIZE: i64 = 64;
+
+/// What starting a tally needs from one published ballot style. A ballot style
+/// carries every contest, candidate and presentation of its area, and a large
+/// event has thousands of them, so only this much of each is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PublishedStyleSummary {
+    election_id: String,
+    area_id: String,
+    /// The area carries a weight other than the default one.
+    has_area_weight: bool,
+    /// The contests that are not acclaimed, and so are encrypted and tallied.
+    votable_contest_ids: Vec<String>,
+    /// The votable contests whose counting algorithm is not
+    /// plurality-at-large.
+    non_plurality_contest_ids: Vec<String>,
+}
+
+impl From<&SequentBallotStyle> for PublishedStyleSummary {
+    fn from(ballot_style: &SequentBallotStyle) -> Self {
+        // An absent weight and an explicit 1 are the same value.
+        let has_area_weight = ballot_style
+            .area_annotations
+            .as_ref()
+            .map(|annotations| annotations.get_weight())
+            .is_some_and(|weight| weight != Weight::default());
+        PublishedStyleSummary {
+            election_id: ballot_style.election_id.clone(),
+            area_id: ballot_style.area_id.clone(),
+            has_area_weight,
+            votable_contest_ids: votable_contests(&ballot_style.contests)
+                .map(|contest| contest.id.clone())
+                .collect(),
+            non_plurality_contest_ids: votable_contests(&ballot_style.contests)
+                .filter(|contest| {
+                    contest.get_counting_algorithm() != CountingAlgType::PluralityAtLarge
+                })
+                .map(|contest| contest.id.clone())
+                .collect(),
+        }
+    }
+}
+
+/// Reads the published ballot styles of the elections a page at a time and
+/// keeps a summary of each, so that memory grows with the number of styles and
+/// not with their serialized size.
+#[instrument(skip(hasura_transaction), err)]
+async fn get_published_style_summaries(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    election_ids: &[String],
+) -> Result<Vec<PublishedStyleSummary>> {
+    let mut summaries = Vec::new();
+    let mut after_id = None;
+    loop {
+        let page = get_published_ballot_eml_page(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            election_ids,
+            after_id,
+            PUBLISHED_STYLES_PAGE_SIZE,
+        )
+        .await?;
+        let Some(last_id) = page.last().map(|(id, _)| *id) else {
+            return Ok(summaries);
+        };
+        after_id = Some(last_id);
+        for (id, ballot_eml) in page {
+            let ballot_eml = ballot_eml
+                .ok_or_else(|| anyhow!("Published ballot style {id} has no ballot EML"))?;
+            let ballot_style: SequentBallotStyle =
+                deserialize_str(&ballot_eml).map_err(|error| {
+                    anyhow!("Could not read published ballot style {id}: {error:?}")
+                })?;
+            summaries.push(PublishedStyleSummary::from(&ballot_style));
+        }
+    }
+}
+
 #[instrument(
     err,
     skip(hasura_transaction, published_ballot_styles),
@@ -222,7 +304,7 @@ pub async fn insert_tally_session_contests(
     tenant_id: &str,
     election_event_id: &str,
     tally_session_id: &str,
-    published_ballot_styles: &[SequentBallotStyle],
+    published_ballot_styles: &[PublishedStyleSummary],
     configuration: &TallySessionConfiguration,
 ) -> Result<()> {
     // Each contest area owns `VOTE_WEIGHT_BATCHES` consecutive batches starting
@@ -258,25 +340,25 @@ pub async fn insert_tally_session_contests(
 /// ceremony. Acclaimed contests are present in the published ballot style but
 /// deliberately absent from its ciphertext.
 fn required_decryption_sets(
-    ballot_styles: &[SequentBallotStyle],
+    ballot_styles: &[PublishedStyleSummary],
     policy: ContestEncryptionPolicy,
 ) -> HashSet<(String, String, Option<String>)> {
     match policy {
         ContestEncryptionPolicy::SINGLE_CONTEST => ballot_styles
             .iter()
             .flat_map(|ballot_style| {
-                votable_contests(&ballot_style.contests).map(|contest| {
+                ballot_style.votable_contest_ids.iter().map(|contest_id| {
                     (
                         ballot_style.election_id.clone(),
                         ballot_style.area_id.clone(),
-                        Some(contest.id.clone()),
+                        Some(contest_id.clone()),
                     )
                 })
             })
             .collect(),
         ContestEncryptionPolicy::MULTIPLE_CONTESTS => ballot_styles
             .iter()
-            .filter(|ballot_style| votable_contests(&ballot_style.contests).next().is_some())
+            .filter(|ballot_style| !ballot_style.votable_contest_ids.is_empty())
             .map(|ballot_style| {
                 (
                     ballot_style.election_id.clone(),
@@ -327,30 +409,9 @@ pub async fn create_tally_ceremony(
     let decoded_ballots_inclusion_policy = election_event.get_decoded_ballots_inclusion_policy();
     let delegated_voting_policy = election_event.get_delegated_voting_policy();
     let weighted_voting_policy = election_event.get_weighted_voting_policy();
-    let published_ballot_style_rows = get_ballot_styles_by_elections(
-        transaction,
-        &tenant_id,
-        &election_event_id,
-        &election_ids,
-        None,
-    )
-    .await?;
-    // Each row is consumed as it is parsed, so the serialized ballot styles
-    // are freed one by one instead of staying in memory beside the parsed ones.
-    let published_ballot_styles = published_ballot_style_rows
-        .into_iter()
-        .map(|published| {
-            let ballot_eml = published.ballot_eml.as_deref().ok_or_else(|| {
-                anyhow!("Published ballot style {} has no ballot EML", published.id)
-            })?;
-            deserialize_str(ballot_eml).map_err(|error| {
-                anyhow!(
-                    "Could not read published ballot style {}: {error:?}",
-                    published.id
-                )
-            })
-        })
-        .collect::<Result<Vec<SequentBallotStyle>>>()?;
+    let published_ballot_styles =
+        get_published_style_summaries(transaction, &tenant_id, &election_event_id, &election_ids)
+            .await?;
     if weighted_voting_policy == WeightedVotingPolicy::VOTERS_WEIGHTED_VOTING {
         // A delegate's ballot has no defined weighted semantics, and applying
         // both would silently compute weight * (1 + delegate_count).
@@ -419,14 +480,8 @@ pub async fn create_tally_ceremony(
         let mut weighted_areas: Vec<String> = Vec::new();
         let mut unsupported_contests: Vec<String> = Vec::new();
         for ballot_style in &published_ballot_styles {
-            // An absent weight and an explicit 1 are the same value, so only a
-            // weight that would actually multiply is a conflict.
-            let is_weighted = ballot_style
-                .area_annotations
-                .as_ref()
-                .map(|annotations| annotations.get_weight())
-                .is_some_and(|weight| weight != Weight::default());
-            if is_weighted && !weighted_areas.contains(&ballot_style.area_id) {
+            // Only a weight that would actually multiply is a conflict.
+            if ballot_style.has_area_weight && !weighted_areas.contains(&ballot_style.area_id) {
                 weighted_areas.push(ballot_style.area_id.clone());
             }
 
@@ -437,11 +492,9 @@ pub async fn create_tally_ceremony(
             // could not have been published otherwise.
             // An acclaimed contest is never tallied, so its counting
             // algorithm cannot make a ballot style unsupported.
-            for contest in votable_contests(&ballot_style.contests) {
-                if contest.get_counting_algorithm() != CountingAlgType::PluralityAtLarge
-                    && !unsupported_contests.contains(&contest.id)
-                {
-                    unsupported_contests.push(contest.id.clone());
+            for contest_id in &ballot_style.non_plurality_contest_ids {
+                if !unsupported_contests.contains(contest_id) {
+                    unsupported_contests.push(contest_id.clone());
                 }
             }
         }
@@ -1240,7 +1293,7 @@ pub async fn begin_tally_session_recount(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sequent_core::ballot::Contest as SequentContest;
+    use sequent_core::ballot::{AreaAnnotations, Contest as SequentContest};
 
     fn contest(id: &str, is_acclaimed: bool) -> SequentContest {
         SequentContest {
@@ -1273,6 +1326,38 @@ mod tests {
         }
     }
 
+    fn summaries(styles: &[SequentBallotStyle]) -> Vec<PublishedStyleSummary> {
+        styles.iter().map(PublishedStyleSummary::from).collect()
+    }
+
+    #[test]
+    fn style_summary_keeps_only_what_the_tally_start_reads() {
+        let mut ranked = contest("ranked", false);
+        ranked.counting_algorithm = Some(CountingAlgType::InstantRunoff);
+        let mut acclaimed_ranked = contest("acclaimed-ranked", true);
+        acclaimed_ranked.counting_algorithm = Some(CountingAlgType::InstantRunoff);
+        let mut style = ballot_style(
+            "area",
+            vec![contest("plurality", false), ranked, acclaimed_ranked],
+        );
+        assert_eq!(
+            PublishedStyleSummary {
+                election_id: "election".to_string(),
+                area_id: "area".to_string(),
+                has_area_weight: false,
+                votable_contest_ids: vec!["plurality".to_string(), "ranked".to_string()],
+                non_plurality_contest_ids: vec!["ranked".to_string()],
+            },
+            PublishedStyleSummary::from(&style)
+        );
+
+        style.area_annotations = Some(AreaAnnotations {
+            weight: Some(Weight::default()),
+            ..Default::default()
+        });
+        assert!(!PublishedStyleSummary::from(&style).has_area_weight);
+    }
+
     #[test]
     fn single_contest_decryption_sets_exclude_acclaimed_contests() {
         let styles = vec![
@@ -1289,7 +1374,7 @@ mod tests {
                 "mixed-area".to_string(),
                 Some("votable".to_string()),
             )]),
-            required_decryption_sets(&styles, ContestEncryptionPolicy::SINGLE_CONTEST)
+            required_decryption_sets(&summaries(&styles), ContestEncryptionPolicy::SINGLE_CONTEST)
         );
     }
 
@@ -1305,7 +1390,10 @@ mod tests {
 
         assert_eq!(
             HashSet::from([("election".to_string(), "mixed-area".to_string(), None,)]),
-            required_decryption_sets(&styles, ContestEncryptionPolicy::MULTIPLE_CONTESTS)
+            required_decryption_sets(
+                &summaries(&styles),
+                ContestEncryptionPolicy::MULTIPLE_CONTESTS
+            )
         );
     }
 
