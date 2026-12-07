@@ -1120,7 +1120,9 @@ fn a_scheduled_event_opening_skips_the_posts_without_published_ballots() {
         .unwrap();
         tx.commit().await.unwrap();
         assert_eq!(
-            skipped.get(&unpublished.to_string()).map(|(_, refusal)| refusal),
+            skipped
+                .get(&unpublished.to_string())
+                .map(|(_, refusal)| refusal),
             Some(&TransitionRefusal::NoPublishedBallots)
         );
         assert!(!skipped.contains_key(&published.to_string()));
