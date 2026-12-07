@@ -21,9 +21,9 @@ const row = (fields: Record<string, unknown>) =>
 it.each([
     ["pending", row({}), {kind: "pending", instant: "2028-05-09T08:00:00+08:00"}],
     [
-        "ran",
+        "unknown outcome",
         row({stopped_at: "2028-05-07T01:00:00Z"}),
-        {kind: "ran", instant: "2028-05-07T01:00:00Z"},
+        {kind: "unknownOutcome", instant: "2028-05-07T01:00:00Z"},
     ],
     [
         "cancelled",
@@ -49,4 +49,46 @@ it("predicts outcomes only for pending voting rows", () => {
     expect(hasPredictedOutcome(row({event_processor: "SEND_TEMPLATE"}))).toBe(false)
     expect(hasPredictedOutcome(row({stopped_at: "2028-05-07T01:00:00Z"}))).toBe(false)
     expect(hasPredictedOutcome(row({archived_at: "2028-05-07T01:00:00Z"}))).toBe(false)
+})
+
+const stoppedAt = "2028-05-07T01:00:00Z"
+const attemptedAt = "2028-05-07T01:00:03Z"
+
+it.each([
+    ["refused", [{outcome: "refused"}]],
+    ["ran", [{outcome: "runs"}, {outcome: "runs-unsigned"}]],
+    ["skipped", [{outcome: "runs", nothing_to_change: true}]],
+    ["mixed", [{outcome: "runs"}, {outcome: "refused"}]],
+    ["unknownOutcome", [null, {outcome: "unrecognized"}]],
+])("shows %s using the recorded outcome", (kind, posts) => {
+    const annotations = [null, {fired_outcome: {at: attemptedAt, posts}}]
+    expect(scheduleStatus(row({stopped_at: stoppedAt, annotations}), now)).toEqual({
+        kind,
+        instant: attemptedAt,
+    })
+})
+
+it("reads object annotations and preserves a non-voting run", () => {
+    const annotations = {fired_outcome: {posts: [{outcome: "refused"}]}}
+    expect(scheduleStatus(row({stopped_at: stoppedAt, annotations}), now)).toEqual({
+        kind: "refused",
+        instant: stoppedAt,
+    })
+    expect(
+        scheduleStatus(
+            row({stopped_at: stoppedAt, event_processor: "START_ENROLLMENT_PERIOD"}),
+            now
+        )
+    ).toEqual({kind: "ran", instant: stoppedAt})
+})
+
+it("does not treat an empty outcome or a prediction as execution evidence", () => {
+    const annotations = {
+        fired_outcome: {posts: []},
+        predicted_outcome: {outcomes: [{outcome: "runs"}]},
+    }
+    expect(scheduleStatus(row({stopped_at: stoppedAt, annotations}), now)).toEqual({
+        kind: "unknownOutcome",
+        instant: stoppedAt,
+    })
 })

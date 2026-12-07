@@ -3,10 +3,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type {Sequent_Backend_Scheduled_Event} from "@/gql/graphql"
+import type {IFiredOutcome, IFiredPost} from "@/types/lifecycle"
 import type {ICronConfig} from "@/types/scheduledEvents"
 import {isVotingTransition} from "./CreateScheduledEvent"
 
-export type ScheduleStatusKind = "pending" | "ran" | "cancelled" | "overdue"
+export type ScheduleStatusKind =
+    | "pending"
+    | "ran"
+    | "refused"
+    | "skipped"
+    | "mixed"
+    | "unknownOutcome"
+    | "cancelled"
+    | "overdue"
 
 export interface ScheduleStatus {
     kind: ScheduleStatusKind
@@ -16,16 +25,44 @@ export interface ScheduleStatus {
 
 type Row = Pick<
     Sequent_Backend_Scheduled_Event,
-    "stopped_at" | "archived_at" | "cron_config" | "event_processor"
+    "stopped_at" | "archived_at" | "cron_config" | "event_processor" | "annotations"
 >
 
+/** Legacy imports store annotations as arrays, sometimes starting with null. */
+function firedOutcome(annotations: unknown): IFiredOutcome | undefined {
+    const entries = Array.isArray(annotations) ? annotations : [annotations]
+    for (let index = entries.length - 1; index >= 0; index--) {
+        const fired = (entries[index] as {fired_outcome?: IFiredOutcome} | null | undefined)
+            ?.fired_outcome
+        if (fired && Array.isArray(fired.posts) && fired.posts.length) return fired
+    }
+}
+
+function firedPostKind(post: IFiredPost | null): ScheduleStatusKind {
+    if (post?.outcome === "refused") return "refused"
+    if (post?.outcome === "runs" || post?.outcome === "runs-unsigned") {
+        return post.nothing_to_change ? "skipped" : "ran"
+    }
+    return "unknownOutcome"
+}
+
 /**
- * The scheduler sets `stopped_at` when it runs a one-shot row (it is the run
- * time, not a "stop"), and `archived_at` when the row is cancelled.
+ * A stopped voting row is a finished scheduler attempt, not proof voting changed.
+ * Use its terminal evidence. Missing evidence and mixed Post outcomes must not
+ * be promoted to a successful run.
  */
 export function scheduleStatus(row: Row, now: Date = new Date()): ScheduleStatus | null {
     if (row.archived_at) return {kind: "cancelled", instant: row.archived_at}
-    if (row.stopped_at) return {kind: "ran", instant: row.stopped_at}
+    if (row.stopped_at) {
+        if (!isVotingTransition(row.event_processor)) {
+            return {kind: "ran", instant: row.stopped_at}
+        }
+        const fired = firedOutcome(row.annotations)
+        if (!fired) return {kind: "unknownOutcome", instant: row.stopped_at}
+        const kinds = fired.posts.map(firedPostKind)
+        const kind = kinds.every((entry) => entry === kinds[0]) ? kinds[0] : "mixed"
+        return {kind, instant: fired.at || row.stopped_at}
+    }
     const date = (row.cron_config as ICronConfig | null | undefined)?.scheduled_date
     if (!date) return null
     const at = new Date(date)

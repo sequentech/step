@@ -3073,6 +3073,10 @@ const frenchTranslation: TranslationType = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Refusé",
+                    skipped: "Aucun changement",
+                    mixed: "Résultats mixtes",
+                    unknownOutcome: "Tentative (résultat inconnu)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },

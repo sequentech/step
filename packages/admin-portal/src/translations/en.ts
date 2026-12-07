@@ -3603,6 +3603,10 @@ const englishTranslation = {
                 statusKind: {
                     pending: "Pending",
                     ran: "Ran",
+                    refused: "Refused",
+                    skipped: "No change",
+                    mixed: "Mixed outcomes",
+                    unknownOutcome: "Attempted (outcome unknown)",
                     cancelled: "Cancelled",
                     overdue: "Overdue",
                 },
