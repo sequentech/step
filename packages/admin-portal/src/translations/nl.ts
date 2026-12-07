@@ -3596,6 +3596,10 @@ const dutchTranslation: TranslationType = {
                     "Sleutelceremonie kan niet worden aangemaakt: een of meer toestemmingslabels ontbreken.",
                 errorAllElectionsPermissionLabels:
                     "Kies een verkiezing: gebruikers met toestemmingslabels kunnen geen sleutelceremonie voor alle verkiezingen aanmaken.",
+                errorTrusteeRunnerNotRegistered:
+                    "Er is geen sleutelceremonie aangemaakt: de HSM-runner van een of meer geselecteerde trustees heeft zijn huidige sleutels nog niet geregistreerd (bijvoorbeeld na een tenant-reset). Runners registreren zich binnen enkele minuten vanzelf opnieuw: wacht en maak de sleutelceremonie dan opnieuw aan.",
+                errorTenantResetting:
+                    "Er is geen sleutelceremonie aangemaakt: deze tenant wordt gereset. Wacht tot de reset klaar is en maak de sleutelceremonie dan opnieuw aan.",
                 automaticCeremonyToggle: "Automatische ceremonie",
                 trusteeSelection:
                     englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,

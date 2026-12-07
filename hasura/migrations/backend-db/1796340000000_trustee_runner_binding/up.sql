@@ -47,3 +47,8 @@ CREATE TABLE sequent_backend.trustee_runner_binding (
 
 CREATE INDEX trustee_runner_binding_trustee_id
     ON sequent_backend.trustee_runner_binding (trustee_id);
+
+-- Only their owner (the backend services) reads or writes them, as for the
+-- reset's own tables.
+REVOKE ALL ON sequent_backend.trustee_runner_identity FROM PUBLIC;
+REVOKE ALL ON sequent_backend.trustee_runner_binding FROM PUBLIC;

@@ -3582,6 +3582,10 @@ const galegoTranslation: TranslationType = {
                     "Non se pode crear a cerimonia de chaves: falta unha ou máis etiquetas de permisos.",
                 errorAllElectionsPermissionLabels:
                     "Escolle unha elección: os usuarios con etiquetas de permisos non poden crear unha cerimonia de chaves para todas as eleccións.",
+                errorTrusteeRunnerNotRegistered:
+                    "Non se creou a cerimonia de chaves: o executor HSM dun ou máis dos custodios seleccionados aínda non rexistrou as súas chaves actuais (por exemplo, tras un reinicio do tenant). Os executores rexístranse de novo sós en poucos minutos: agarda e volve crear a cerimonia de chaves.",
+                errorTenantResetting:
+                    "Non se creou a cerimonia de chaves: este tenant estase a reiniciar. Agarda a que remate o reinicio e volve crear a cerimonia de chaves.",
                 automaticCeremonyToggle: "Ceremonia automática",
                 trusteeSelection:
                     englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,

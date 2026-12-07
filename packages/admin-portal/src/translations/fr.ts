@@ -3619,6 +3619,10 @@ const frenchTranslation: TranslationType = {
                     "Impossible de créer la cérémonie de clés : une ou plusieurs étiquettes d’autorisations sont manquantes.",
                 errorAllElectionsPermissionLabels:
                     "Choisissez une élection : les utilisateurs avec des étiquettes d’autorisations ne peuvent pas créer de cérémonie de clés pour toutes les élections.",
+                errorTrusteeRunnerNotRegistered:
+                    "Aucune cérémonie de clés n’a été créée : l’exécuteur HSM d’un ou de plusieurs dépositaires sélectionnés n’a pas encore enregistré ses clés actuelles (par exemple, après une réinitialisation du tenant). Les exécuteurs se réenregistrent d’eux-mêmes en quelques minutes : patientez, puis créez à nouveau la cérémonie de clés.",
+                errorTenantResetting:
+                    "Aucune cérémonie de clés n’a été créée : ce tenant est en cours de réinitialisation. Attendez la fin de la réinitialisation, puis créez à nouveau la cérémonie de clés.",
                 automaticCeremonyToggle: "Cérémonie automatique",
                 trusteeSelection:
                     englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,

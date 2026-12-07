@@ -3602,6 +3602,10 @@ const catalanTranslation: TranslationType = {
                     "No es pot crear la cerimònia de claus: falta almenys una etiqueta de permís.",
                 errorAllElectionsPermissionLabels:
                     "Tria una elecció: els usuaris amb etiquetes de permís no poden crear una cerimònia de claus per a totes les eleccions.",
+                errorTrusteeRunnerNotRegistered:
+                    "No s'ha creat la cerimònia de claus: l'executor HSM d'un o més dels custodis seleccionats encara no ha registrat les seves claus actuals (per exemple, després d'un reinici del tenant). Els executors es tornen a registrar sols en pocs minuts: espera i torna a crear la cerimònia de claus.",
+                errorTenantResetting:
+                    "No s'ha creat la cerimònia de claus: aquest tenant s'està reiniciant. Espera que acabi el reinici i torna a crear la cerimònia de claus.",
                 automaticCeremonyToggle: "Cerimònia automàtica",
                 trusteeSelection:
                     englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,

@@ -4039,6 +4039,10 @@ const spanishTranslation: TranslationType = {
                     "No se puede crear la ceremonia de claves: falta una o más etiquetas de permisos.",
                 errorAllElectionsPermissionLabels:
                     "Elige una elección: los usuarios con etiquetas de permisos no pueden crear una ceremonia de claves para todas las elecciones.",
+                errorTrusteeRunnerNotRegistered:
+                    "No se creó la ceremonia de claves: el ejecutor HSM de uno o más de los custodios seleccionados aún no ha registrado sus claves actuales (por ejemplo, tras un reinicio del tenant). Los ejecutores se registran de nuevo por sí solos en pocos minutos: espera y vuelve a crear la ceremonia de claves.",
+                errorTenantResetting:
+                    "No se creó la ceremonia de claves: este tenant se está reiniciando. Espera a que termine el reinicio y vuelve a crear la ceremonia de claves.",
                 automaticCeremonyToggle: "Ceremonia automática",
                 trusteeSelection: {
                     selectedCount: "Autoridades seleccionadas: {{selected}} de {{total}}",
