@@ -5269,6 +5269,8 @@ const spanishTranslation: TranslationType = {
                     "¿No está en la lista? Busque en el registro por nombre o correo electrónico",
                 registryLoading: "Buscando en el registro",
                 registryError: "No se pudo buscar en el registro.",
+                registryOutOfReach:
+                    "Sus etiquetas de permisos no alcanzan el Puesto de esta inscripción, así que no se pueden buscar sus votantes en el registro.",
                 noCandidates:
                     "Ningún votante del registro coincide. Pruebe a buscar por nombre o correo electrónico.",
                 candidates: "Votantes del registro",

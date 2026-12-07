@@ -33,6 +33,8 @@ interface Scenario extends ApprovalServices {
     decides: "done" | "already-enrolled" | "error"
     goBack: Mock<() => void>
     onViewRule: Mock<(application: Sequent_Backend_Applications) => void>
+    /** The signed-in administrator's Post labels; none for an unrestricted one. */
+    userLabels?: string[]
 }
 
 const meta = {
@@ -67,8 +69,8 @@ const meta = {
                           },
                       },
         }),
-    render: ({applicationId, goBack, onViewRule}) => (
-        <ApprovalsScreen>
+    render: ({applicationId, goBack, onViewRule, userLabels}) => (
+        <ApprovalsScreen permissionLabels={userLabels}>
             <ViewApproval
                 electionEventId={EVENT_ID}
                 currApprovalId={applicationId}
@@ -588,6 +590,34 @@ export const SearchTheRegistry: Story = {
     },
 }
 
+/**
+ * A Post-limited reviewer finds the voter in the elections of the enrollment's
+ * Post their labels reach, the only lookup harvest answers them
+ * (sequentech/meta#15728).
+ */
+export const PostLimitedFindsTheVoter: Story = {
+    args: {userLabels: ["post-1"]},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await opened(canvasElement, "Alice Example")
+        await continueOn(canvasElement)
+        const registry = await voters(canvasElement)
+        await registry.findByRole("radio", {name: /^Alice Example.*Best match/})
+        await userEvent.type(canvas.getByRole("textbox", {name: SEARCH}), "alicia")
+        await registry.findByRole("radio", {name: /^Alicia Example/})
+        expect(listFilters("user")).toContainEqual(
+            expect.objectContaining({first_name: {IsLike: "alicia"}})
+        )
+        for (const filter of listFilters("user")) {
+            expect(filter).toMatchObject({
+                enabled: true,
+                election_id: STORY_IDS.election,
+                authorized_to_election_alias: STORY_IDS.election,
+            })
+        }
+    },
+}
+
 export const NobodyInTheRegistry: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
@@ -680,7 +710,6 @@ export const ApprovingFails: Story = {
 export const ApprovedEnrollment: Story = {
     args: {applicationId: SECOND_APPLICATION_ID},
     parameters: {
-        widgets: ["AdmittedVoterLink"],
         expectedFailure: {
             reason:
                 "Without the steps, whose titles are level 3 headings, the level 4 heading " +
