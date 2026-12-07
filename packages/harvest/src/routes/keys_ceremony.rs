@@ -473,6 +473,29 @@ pub enum CreateKeysError {
     PermissionLabels,
     #[strum(serialize = "all-elections-permission-labels")]
     AllElectionsWithPermissionLabels,
+    /// Retryable: an HSM runner has not registered the keys its trustee's
+    /// row holds yet.
+    #[strum(serialize = "trustee-runner-not-registered")]
+    TrusteeRunnerNotRegistered,
+    /// Retryable: the tenant is being reset.
+    #[strum(serialize = "tenant-resetting")]
+    TenantResetting,
+}
+
+/// The typed refusal of a ceremony refused before anything was stored, for
+/// a reason the admin retries after (HSM runners not registered yet, tenant
+/// being reset), or `None` for a server failure. The detail (which trustees)
+/// stays in the server log.
+fn retryable_refusal(error: &anyhow::Error) -> Option<CreateKeysError> {
+    match error.downcast_ref::<TrusteeKeysError>() {
+        Some(TrusteeKeysError::RunnerNotRegistered) => {
+            Some(CreateKeysError::TrusteeRunnerNotRegistered)
+        }
+        Some(TrusteeKeysError::TenantResetting) => {
+            Some(CreateKeysError::TenantResetting)
+        }
+        _ => None,
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -558,7 +581,7 @@ pub async fn create_keys_ceremony(
         }));
     }
 
-    let keys_ceremony_id = keys_ceremony::create_keys_ceremony(
+    let created = keys_ceremony::create_keys_ceremony(
         &hasura_transaction,
         tenant_id,
         &user_id,
@@ -570,8 +593,30 @@ pub async fn create_keys_ceremony(
         input.name,
         input.is_automatic_ceremony,
     )
-    .await
-    .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    .await;
+    let keys_ceremony_id = match created {
+        Ok(keys_ceremony_id) => keys_ceremony_id,
+        // Nothing was stored (the transaction is dropped): the admin retries
+        // once the runners register or the reset finishes.
+        Err(error) => match retryable_refusal(&error) {
+            Some(refusal) => {
+                event!(
+                    Level::INFO,
+                    "Keys Ceremony refused, retryable: {error:#}"
+                );
+                return Ok(Json(CreateKeysCeremonyOutput {
+                    keys_ceremony_id: "".to_string(),
+                    error_message: Some(refusal.to_string()),
+                }));
+            }
+            None => {
+                return Err((
+                    Status::InternalServerError,
+                    format!("{:?}", error),
+                ));
+            }
+        },
+    };
 
     hasura_transaction
         .commit()

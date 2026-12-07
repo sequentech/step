@@ -3575,6 +3575,10 @@ const basqueTranslation: TranslationType = {
                     "Errorea Giltzen Zeremonia sortzerakoan: Gutxienez baimen-etiketa bat falta da.",
                 errorAllElectionsPermissionLabels:
                     "Aukeratu hauteskunde bat: baimen-etiketak dituzten erabiltzaileek ezin dute Giltzen Zeremonia sortu hauteskunde guztietarako.",
+                errorTrusteeRunnerNotRegistered:
+                    "Ez da Giltzen Zeremoniarik sortu: hautatutako zaindari baten edo gehiagoren HSM exekutatzaileak ez ditu oraindik bere uneko giltzak erregistratu (adibidez, tenant-a berrezarri ondoren). Exekutatzaileak minutu gutxitan erregistratzen dira berriro beren kabuz: itxaron eta sortu berriro Giltzen Zeremonia.",
+                errorTenantResetting:
+                    "Ez da Giltzen Zeremoniarik sortu: tenant hau berrezartzen ari da. Itxaron berrezarpena amaitu arte eta sortu berriro Giltzen Zeremonia.",
                 automaticCeremonyToggle: "Zeremonia automatikoa",
                 trusteeSelection:
                     englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,

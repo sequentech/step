@@ -4103,6 +4103,10 @@ const englishTranslation = {
                     "Cannot create Key Ceremony: one or more permission labels are missing.",
                 errorAllElectionsPermissionLabels:
                     "Choose an election: users with permission labels can't create a Key Ceremony for all elections.",
+                errorTrusteeRunnerNotRegistered:
+                    "No Key Ceremony was created: the HSM runner of one or more selected trustees has not registered its current keys yet (for example, after a tenant reset). Runners register again on their own within a few minutes: wait, then create the Key Ceremony again.",
+                errorTenantResetting:
+                    "No Key Ceremony was created: this tenant is being reset. Wait until the reset finishes, then create the Key Ceremony again.",
                 automaticCeremonyToggle: "Automatic Ceremony",
                 trusteeSelection: {
                     selectedCount: "Trustees selected: {{selected}} of {{total}}",

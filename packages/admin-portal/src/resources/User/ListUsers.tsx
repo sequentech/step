@@ -45,7 +45,6 @@ import {
     Box,
     Button,
     Checkbox,
-    CheckboxProps,
     Chip,
     FormControlLabel,
     Menu,
@@ -121,7 +120,8 @@ import {ListActionsMenu} from "@/components/ListActionsMenu"
 import SyncAltIcon from "@mui/icons-material/SyncAlt"
 import {ReconciliationWizard} from "@/resources/VoterListSync/ReconciliationWizard"
 import EditPassword from "./EditPassword"
-import {styled, ThemeProvider, useTheme} from "@mui/material/styles"
+import {useDatagridSelectionTheme} from "@/hooks/useDatagridSelectionTheme"
+import {styled, ThemeProvider} from "@mui/material/styles"
 import {DELETE_USERS} from "@/queries/DeleteUsers"
 import {buildUserFilterPayload} from "@/queries/GetUsers"
 import {ETasksExecution} from "@/types/tasksExecution"
@@ -253,31 +253,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
 }) => {
     const privacyPresentation = useEventPresentation(electionEventId)
     const {t, i18n} = useTranslation()
-    const parentTheme = useTheme()
-    // React-admin still labels the checkbox root; MUI 7 needs the input slot.
-    const selectionTheme = useMemo(
-        () => ({
-            ...parentTheme,
-            components: {
-                ...parentTheme.components,
-                MuiCheckbox: {
-                    ...parentTheme.components?.MuiCheckbox,
-                    defaultProps: {
-                        ...parentTheme.components?.MuiCheckbox?.defaultProps,
-                        slotProps: {
-                            root: {"aria-label": undefined},
-                            input: (props: CheckboxProps) => ({
-                                ...props.inputProps,
-                                "aria-label":
-                                    props["aria-label"] ?? props.inputProps?.["aria-label"],
-                            }),
-                        },
-                    },
-                },
-            },
-        }),
-        [parentTheme]
-    )
+    const selectionTheme = useDatagridSelectionTheme()
     const [tenantId] = useTenantStore()
     // The Voted Channel attribute can only ever be written by the Datafix
     // integration, so the column and filter are gated on the event being

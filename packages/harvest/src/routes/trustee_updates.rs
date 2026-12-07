@@ -665,11 +665,48 @@ mod tests {
         assert_eq!(row.get::<_, String>(1), public.signing_public_key);
         assert_eq!(row.get::<_, String>(2), public.share_encryption_public_key);
         let carol: Uuid = row.get(0);
+        let binding = "SELECT trustee_name,signing_public_key,share_encryption_public_key FROM sequent_backend.trustee_runner_binding WHERE tenant_id=$1 AND trustee_id=$2";
+        let bound = services
+            .hasura
+            .get()
+            .await
+            .unwrap()
+            .query_one(binding, &[&tenant, &carol])
+            .await
+            .unwrap();
+        assert_eq!(bound.get::<_, String>(0), "carol");
+        assert_eq!(bound.get::<_, String>(1), public.signing_public_key);
+        assert_eq!(
+            bound.get::<_, String>(2),
+            public.share_encryption_public_key
+        );
         rows::execute(&services.hasura, "INSERT INTO sequent_backend.keys_ceremony(id,tenant_id,election_event_id,trustee_ids,threshold,status,execution_status) VALUES ($1,$2,$3,$4,2,$5,'IN_PROGRESS')", &[&Uuid::new_v4(),&tenant,&event_id,&vec![carol, Uuid::new_v4()],&json!({"logs": [], "trustees": []})]).await;
+        // The same current pair, registered again while a ceremony runs,
+        // changes nothing and is taken.
         assert_eq!(
             post_with(&client, runner_header(&event), path, &body).await,
+            (Status::Ok, json!({"status": "REGISTERED"}))
+        );
+        // A different pair is refused while the ceremony uses the row's.
+        let other = TrusteeSecrets::generate().public_keys().unwrap();
+        let mut different = body.clone();
+        different["signing_public_key"] = json!(other.signing_public_key);
+        assert_eq!(
+            post_with(&client, runner_header(&event), path, &different).await,
             (Status::Ok, json!({"status": "TRUSTEE_KEYS_IN_USE"}))
         );
+        let kept = services.hasura.get().await.unwrap().query_one("SELECT id,public_key,share_encryption_public_key FROM sequent_backend.trustee WHERE tenant_id=$1 AND name='carol'", &[&tenant]).await.unwrap();
+        assert_eq!(kept.get::<_, Uuid>(0), carol);
+        assert_eq!(kept.get::<_, String>(1), public.signing_public_key);
+        let bound = services
+            .hasura
+            .get()
+            .await
+            .unwrap()
+            .query_one(binding, &[&tenant, &carol])
+            .await
+            .unwrap();
+        assert_eq!(bound.get::<_, String>(1), public.signing_public_key);
         body["keys_custody"] = json!("SELF_HELD");
         let (status, error) =
             post_with(&client, runner_header(&event), path, &body).await;

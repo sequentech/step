@@ -3612,6 +3612,10 @@ const tagalogTranslation: TranslationType = {
                     "Hindi maipagawa ang Key Ceremony: may nawawala sa isa o higit pang permission label.",
                 errorAllElectionsPermissionLabels:
                     "Pumili ng halalan: hindi makakagawa ng Key Ceremony para sa lahat ng halalan ang mga user na may permission label.",
+                errorTrusteeRunnerNotRegistered:
+                    "Walang nagawang Key Ceremony: hindi pa nairerehistro ng HSM runner ng isa o higit pang napiling trustee ang kasalukuyang mga key nito (halimbawa, pagkatapos ng tenant reset). Kusang nagrerehistro muli ang mga runner sa loob ng ilang minuto: maghintay, saka gumawa muli ng Key Ceremony.",
+                errorTenantResetting:
+                    "Walang nagawang Key Ceremony: nire-reset ang tenant na ito. Maghintay hanggang matapos ang reset, saka gumawa muli ng Key Ceremony.",
                 automaticCeremonyToggle: "Awtomatikong Seremonya",
                 trusteeSelection: {
                     selectedCount: "Mga trustee na napili: {{selected}} sa {{total}}",
