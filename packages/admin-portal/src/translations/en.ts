@@ -6450,7 +6450,7 @@ const englishTranslation = {
                     object: "opening of voting",
                     appliesTo: "Each $t(signing.terms.post)",
                     description:
-                        "Started in Publish with Start voting. Opens voting at the $t(signing.terms.post).",
+                        "Started in Publish with Start voting. Opens voting at the $t(signing.terms.post); started for the whole election event, it opens the event and the $t(signing.terms.posts) its request lists.",
                 },
                 "close-voting": {
                     label: "Close voting",
@@ -7006,6 +7006,7 @@ const englishTranslation = {
                 voter_id: "Voter account",
                 initiation_id: "Verification request",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Voter area",
                 requester_id: "Requesting staff account",
                 secret_attributes: "Protected attribute names",

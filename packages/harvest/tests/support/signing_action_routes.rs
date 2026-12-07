@@ -451,6 +451,119 @@ async fn the_whole_event_does_not_open_or_close_while_a_post_needs_signatures()
     assert_ne!(response.status(), Status::Conflict);
 }
 
+/// The event's own voting status.
+async fn event_status(pool: &Pool, event: &Event) -> Option<Value> {
+    let (_, election_event) = ids(event);
+    rows::query(
+        pool,
+        "SELECT status FROM sequent_backend.election_event WHERE id = $1",
+        &[&election_event],
+    )
+    .await
+    .remove(0)
+    .get(0)
+}
+
+/// While opening needs signatures, opening the whole event answers one
+/// request of the event, which lists the Posts it would open (only those
+/// with published ballots), and changes nothing yet.
+#[rocket::async_test]
+async fn opening_the_whole_event_answers_one_signing_request_for_its_posts() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let published = post_of(&services.hasura, &event, "event-wide").await;
+    let unpublished = post_of(&services.hasura, &event, "event-wide").await;
+    published_for(&services.hasura, &event, &published).await;
+    rule(&services.hasura, &event, SigningAction::OpenVoting, 2).await;
+    let before = (
+        event_status(&services.hasura, &event).await,
+        election_status(&services.hasura, &published).await,
+        election_status(&services.hasura, &unpublished).await,
+    );
+
+    let (status, body) = json(
+        post(
+            &client,
+            "/update-event-voting-status",
+            &gold(&event, &[Permissions::ELECTION_STATE_WRITE], "event-wide"),
+            &json!({
+                "election_event_id": event.election_event_id,
+                "voting_status": "OPEN",
+                "voting_channels": ["ONLINE"],
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{body}");
+    let summary = &body["signing_request"];
+    assert_eq!(summary["required"], json!(2));
+    let (action, state, subject, _) =
+        request(&services.hasura, &summary["id"]).await;
+    assert_eq!(action, "open-voting");
+    assert_eq!(state, "waiting");
+    assert_eq!(subject["channels"], json!(["ONLINE"]));
+    assert_eq!(subject["from"], json!(["ONLINE=NOT_STARTED"]));
+    assert_eq!(subject["election_ids"], json!([published]));
+    assert_eq!(subject["posts"].as_array().map(Vec::len), Some(1));
+    let id = Uuid::parse_str(summary["id"].as_str().unwrap()).unwrap();
+    let post: Option<Uuid> = rows::query(
+        &services.hasura,
+        "SELECT election_id FROM sequent_backend.signing_request WHERE id = $1",
+        &[&id],
+    )
+    .await
+    .remove(0)
+    .get(0);
+    assert_eq!(post, None);
+    assert_eq!(
+        (
+            event_status(&services.hasura, &event).await,
+            election_status(&services.hasura, &published).await,
+            election_status(&services.hasura, &unpublished).await,
+        ),
+        before
+    );
+}
+
+/// While opening needs signatures, an opening that would open no Post is
+/// refused before anyone signs, and starts no request.
+#[rocket::async_test]
+async fn opening_the_whole_event_with_no_published_post_starts_no_request() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    post_of(&services.hasura, &event, "event-wide").await;
+    rule(&services.hasura, &event, SigningAction::OpenVoting, 2).await;
+
+    let response = post(
+        &client,
+        "/update-event-voting-status",
+        &gold(&event, &[Permissions::ELECTION_STATE_WRITE], "event-wide"),
+        &json!({
+            "election_event_id": event.election_event_id,
+            "voting_status": "OPEN",
+            "voting_channels": ["ONLINE"],
+        }),
+    )
+    .await;
+    let (status, body) = json(response).await;
+    assert_ne!(status, Status::Ok, "{body}");
+    assert!(body.get("signing_request").is_none(), "{body}");
+    let (_, election_event) = ids(&event);
+    let requests: i64 = rows::query(
+        &services.hasura,
+        "SELECT count(*) FROM sequent_backend.signing_request
+         WHERE election_event_id = $1",
+        &[&election_event],
+    )
+    .await
+    .remove(0)
+    .get(0);
+    assert_eq!(requests, 0);
+}
+
 /// An application of a Post's area, and its registry record in Keycloak.
 async fn application_of(
     pool: &Pool,

@@ -5953,7 +5953,7 @@ const tagalogTranslation: TranslationType = {
                     object: "pagbubukas ng pagboto",
                     appliesTo: "Bawat $t(signing.terms.post)",
                     description:
-                        "Sinisimulan sa I-publish gamit ang Simulan ang Pagboto. Binubuksan ang pagboto sa $t(signing.terms.post).",
+                        "Sinisimulan sa I-publish gamit ang Simulan ang Pagboto. Binubuksan ang pagboto sa $t(signing.terms.post); kapag sinimulan para sa buong election event, binubuksan nito ang event at ang $t(signing.terms.posts) na nakalista sa request.",
                 },
                 "close-voting": {
                     label: "Isara ang pagboto",
@@ -6525,6 +6525,7 @@ const tagalogTranslation: TranslationType = {
                 voter_id: "Account ng botante",
                 initiation_id: "Kahilingan sa pagpapatunay",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Lugar ng botante",
                 requester_id: "Account ng kawani na humiling",
                 secret_attributes: "Mga pangalan ng protektadong katangian",

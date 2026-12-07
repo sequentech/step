@@ -5820,7 +5820,7 @@ const galegoTranslation: TranslationType = {
                     object: "apertura da votación",
                     appliesTo: "Cada $t(signing.terms.post)",
                     description:
-                        "Iníciase en Publicar con Iniciar Votación. Abre a votación no $t(signing.terms.post).",
+                        "Iníciase en Publicar con Iniciar Votación. Abre a votación no $t(signing.terms.post); iniciada para todo o evento electoral, abre o evento e os $t(signing.terms.posts) que lista a súa solicitude.",
                 },
                 "close-voting": {
                     label: "Pechar a votación",
@@ -6383,6 +6383,7 @@ const galegoTranslation: TranslationType = {
                 voter_id: "Conta do votante",
                 initiation_id: "Solicitude de verificación",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Área do votante",
                 requester_id: "Conta do persoal solicitante",
                 secret_attributes: "Nomes dos atributos protexidos",

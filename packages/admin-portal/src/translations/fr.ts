@@ -5887,7 +5887,7 @@ const frenchTranslation: TranslationType = {
                     object: "ouverture du vote",
                     appliesTo: "Chaque $t(signing.terms.post)",
                     description:
-                        "Lancée dans Publier avec Commencer la période de vote. Ouvre le vote au $t(signing.terms.post).",
+                        "Lancée dans Publier avec Commencer la période de vote. Ouvre le vote au $t(signing.terms.post) ; lancée pour tout l'événement électoral, elle ouvre l'événement et les $t(signing.terms.posts) que liste sa demande.",
                 },
                 "close-voting": {
                     label: "Clôturer le vote",
@@ -6456,6 +6456,7 @@ const frenchTranslation: TranslationType = {
                 voter_id: "Compte électeur",
                 initiation_id: "Demande de vérification",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Zone de l’électeur",
                 requester_id: "Compte de l’agent demandeur",
                 secret_attributes: "Noms des attributs protégés",

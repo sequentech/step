@@ -5859,7 +5859,7 @@ const dutchTranslation: TranslationType = {
                     object: "opening van de stemming",
                     appliesTo: "Elke $t(signing.terms.post)",
                     description:
-                        "Gestart in Publiceren met Stemperiode Starten. Opent de stemming op de $t(signing.terms.post).",
+                        "Gestart in Publiceren met Stemperiode Starten. Opent de stemming op de $t(signing.terms.post); gestart voor het hele verkiezingsevenement, opent het dat evenement en de $t(signing.terms.posts) in het verzoek.",
                 },
                 "close-voting": {
                     label: "Stemming sluiten",
@@ -6431,6 +6431,7 @@ const dutchTranslation: TranslationType = {
                 voter_id: "Kiezersaccount",
                 initiation_id: "Verificatieverzoek",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Kiesgebied van de kiezer",
                 requester_id: "Account van de aanvrager",
                 secret_attributes: "Namen van beschermde kenmerken",

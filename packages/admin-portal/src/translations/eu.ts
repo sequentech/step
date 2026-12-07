@@ -5821,7 +5821,7 @@ const basqueTranslation: TranslationType = {
                     object: "bozketaren irekiera",
                     appliesTo: "$t(signing.terms.post) bakoitza",
                     description:
-                        "Argitaratu atalean hasten da, Hasi Bozketa botoiarekin. Bozketa irekitzen du $t(signing.terms.post)an.",
+                        "Argitaratu atalean hasten da, Hasi Bozketa botoiarekin. Bozketa irekitzen du $t(signing.terms.post)an; hauteskunde-gertaera osorako hasita, gertaera eta eskaerak zerrendatzen dituen $t(signing.terms.posts) irekitzen ditu.",
                 },
                 "close-voting": {
                     label: "Bozketa itxi",
@@ -6390,6 +6390,7 @@ const basqueTranslation: TranslationType = {
                 voter_id: "Hauteslearen kontua",
                 initiation_id: "Egiaztapen-eskaera",
                 post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
                 area_id: "Hauteslearen eremua",
                 requester_id: "Eskaera egin duen langilearen kontua",
                 secret_attributes: "Babestutako atributuen izenak",
