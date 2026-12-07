@@ -4180,6 +4180,8 @@ const dutchTranslation: TranslationType = {
                     "{{name}} heeft nog geen sleutelceremonie. Voer eerst de sleutelceremonie uit en genereer daarna de publicatie van het evenement opnieuw, of publiceer de verkiezing vanaf het eigen tabblad Publiceren.",
                 keysCeremonyUnfinished:
                     "De sleutelceremonie van {{name}} is nog niet voltooid. Wanneer die klaar is, genereer dan de publicatie van het evenement opnieuw of publiceer de verkiezing vanaf het eigen tabblad Publiceren.",
+                noPublishedBallots:
+                    "{{name}} is niet geopend: er zijn geen gepubliceerde stembiljetten. Start de verkiezing vanaf het eigen tabblad Publiceren zodra de stembiljetten zijn gepubliceerd.",
                 other: "{{name}} is ongewijzigd gelaten ({{reason}}).",
             },
             dialog: {

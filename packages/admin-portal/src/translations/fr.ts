@@ -4204,6 +4204,8 @@ const frenchTranslation: TranslationType = {
                     "{{name}} n'a pas encore de cérémonie des clés. Effectuez sa cérémonie des clés, puis générez à nouveau la publication de l'événement ou publiez-la depuis son propre onglet Publier.",
                 keysCeremonyUnfinished:
                     "La cérémonie des clés de {{name}} n'est pas terminée. Une fois terminée, générez à nouveau la publication de l'événement ou publiez-la depuis son propre onglet Publier.",
+                noPublishedBallots:
+                    "{{name}} n'a pas été ouverte : elle n'a pas de bulletins publiés. Une fois ses bulletins publiés, ouvrez-la depuis son propre onglet Publier.",
                 other: "{{name}} a été laissée en l'état ({{reason}}).",
             },
             dialog: {

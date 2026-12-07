@@ -4750,6 +4750,8 @@ const englishTranslation = {
                     "{{name}} has no keys ceremony yet. Run its keys ceremony, then generate the event publication again or publish it from its own Publish tab.",
                 keysCeremonyUnfinished:
                     "{{name}}'s keys ceremony hasn't finished. When it has, generate the event publication again or publish it from its own Publish tab.",
+                noPublishedBallots:
+                    "{{name}} was not opened: it has no published ballots. Once its ballots are published, start it from its own Publish tab.",
                 other: "{{name}} was left as it was ({{reason}}).",
             },
             dialog: {

@@ -4216,6 +4216,8 @@ const tagalogTranslation: TranslationType = {
                     "Wala pang seremonya ng mga susi ang {{name}}. Isagawa ang seremonya ng mga susi nito, saka bumuo muli ng publication ng event o i-publish ito mula sa sarili nitong Publish tab.",
                 keysCeremonyUnfinished:
                     "Hindi pa tapos ang seremonya ng mga susi ng {{name}}. Kapag tapos na ito, bumuo muli ng publication ng event o i-publish ito mula sa sarili nitong Publish tab.",
+                noPublishedBallots:
+                    "Hindi binuksan ang {{name}}: wala itong na-publish na balota. Kapag na-publish na ang mga balota nito, simulan ito mula sa sarili nitong Publish tab.",
                 other: "Hindi binago ang {{name}} ({{reason}}).",
             },
             dialog: {

@@ -1457,7 +1457,17 @@ pub fn posts_without_published_ballots(
     publications: &[BallotPublication],
     twins_open: bool,
 ) -> HashSet<String> {
-    HashSet::new()
+    let published: HashSet<&String> = publications
+        .iter()
+        .filter(|publication| {
+            publication.published_at.is_some() && publication.deleted_at.is_none()
+        })
+        .flat_map(|publication| publication.election_ids.iter().flatten())
+        .collect();
+    openable_posts(elections, twins_open)
+        .filter(|election| !published.contains(&election.id))
+        .map(|election| election.id.clone())
+        .collect()
 }
 
 /// The message a manual event-wide Start or Resume fails with when none of
@@ -1469,7 +1479,9 @@ pub fn no_published_ballots_refusal(
     unpublished: &HashSet<String>,
     twins_open: bool,
 ) -> Option<String> {
-    None
+    let mut openable = openable_posts(elections, twins_open).peekable();
+    (openable.peek().is_some() && openable.all(|election| unpublished.contains(&election.id)))
+        .then(|| NO_PUBLISHED_BALLOTS_REFUSAL.to_string())
 }
 
 /// What an event-wide change does at a Post with or without published
@@ -1484,7 +1496,15 @@ pub fn unpublished_post_change(
     channel: VotingStatusChannel,
     new_status: &VotingStatus,
 ) -> ManualPostChange {
-    change
+    if change == ManualPostChange::Apply
+        && !published
+        && *new_status == VotingStatus::OPEN
+        && status.status_by_channel(channel) != VotingStatus::OPEN
+    {
+        ManualPostChange::NoPublishedBallots
+    } else {
+        change
+    }
 }
 
 /// What an event-wide manual change of `channel` to `new_status` does at the
