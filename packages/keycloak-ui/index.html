@@ -8,6 +8,10 @@ SPDX-License-Identifier: AGPL-3.0-only
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <!-- Phone browsers underline addresses and numbers they detect some time after the page is
+             drawn, re-wrapping the line; a masked address is no use as a link anyway. -->
+        <meta name="format-detection" content="telephone=no, date=no, email=no, address=no" />
+        <meta name="chrome" content="nointentdetection" />
     </head>
     <body>
         <div id="root"></div>

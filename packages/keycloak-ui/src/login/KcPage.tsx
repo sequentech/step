@@ -7,6 +7,7 @@ import DefaultPage from "keycloakify/login/DefaultPage"
 import DefaultTemplate from "keycloakify/login/Template"
 import type {KcContext} from "./KcContext"
 import {useI18n} from "./i18n"
+import {useStableMessages} from "./stableMessages"
 import Template from "./Template"
 
 const Login = lazy(() => import("./pages/Login"))
@@ -23,7 +24,7 @@ const classes = {} satisfies {[key in ClassKey]?: string}
 
 export default function KcPage(props: {kcContext: KcContext}) {
     const {kcContext} = props
-    const {i18n} = useI18n({kcContext})
+    const i18n = useStableMessages(useI18n({kcContext}).i18n)
 
     return (
         <Suspense>
