@@ -5251,9 +5251,7 @@ const galegoTranslation: TranslationType = {
                 helpdesk: "Soporte",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION: "aínda non se poden marcar as eleccións de proba",
                 CREDENTIAL_ISSUED_EVENT: "aínda non se rexistra a emisión de credenciais",
-                FINAL_TESTING_LOCKDOWN_STATE: "aínda non se rexistran as probas finais e o bloqueo",
                 ATTACK_DETECTION_FEED: "non hai ningunha fonte de detección de ataques conectada",
                 HELPDESK_INTEGRATION: "non hai ningún sistema de soporte conectado",
             },

@@ -219,15 +219,21 @@ A widget that cannot show a chart says why:
 | **This widget cannot be shown** | Its configuration has a problem. |
 | **This widget could not be loaded** | The request failed. It is tried again when the dashboard updates. |
 
-Four data sources are declared but not connected yet, so their widgets show
+Two data sources are declared but not connected yet, so their widgets show
 **Not connected** with one of these reasons:
 
 | Data source | Reason |
 |---|---|
-| Test voting | Test elections cannot be marked yet. |
-| Final testing and lockdown | Final testing and lockdown are not recorded yet. |
 | Attack detections | No attack detection feed is connected. |
 | Helpdesk | No helpdesk system is connected. |
+
+**Test voting** counts the pre-enrolled voters who cast a ballot in an ERT
+test election, under the Post the test election copies. Those test ballots
+never count as votes in **Voter turnout** or the activity widgets.
+
+**Final testing and lockdown** shows each Post as **Not tested**, **Tested**
+once its final testing window has closed, or **Locked down** once tested
+while the event is locked down.
 
 ### View data
 

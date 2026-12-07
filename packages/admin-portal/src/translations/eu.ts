@@ -5250,10 +5250,7 @@ const basqueTranslation: TranslationType = {
                 helpdesk: "Laguntza",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION: "oraindik ezin dira proba-hauteskundeak markatu",
                 CREDENTIAL_ISSUED_EVENT: "kredentzialen igorpena ez da oraindik erregistratzen",
-                FINAL_TESTING_LOCKDOWN_STATE:
-                    "azken probak eta blokeoa ez dira oraindik erregistratzen",
                 ATTACK_DETECTION_FEED: "ez dago erasoak detektatzeko iturririk konektatuta",
                 HELPDESK_INTEGRATION: "ez dago laguntza-sistemarik konektatuta",
             },

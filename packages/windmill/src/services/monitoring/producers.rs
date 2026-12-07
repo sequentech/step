@@ -24,6 +24,7 @@
 
 use chrono::{DateTime, Duration, Offset, Timelike, Utc};
 use chrono_tz::Tz;
+use sequent_core::ballot::{LifecycleWindowState, LockedDown};
 use sequent_core::monitoring::config::Settings;
 use sequent_core::monitoring::payload::{
     Bucket, Counts, Cube, CubeCell, GroupRow, Notice, PostRow, ScopePayload, UNKNOWN_KEY,
@@ -77,8 +78,14 @@ pub struct Post {
     pub regions: BTreeSet<String>,
     /// Where it stands in the poll.
     pub poll: PostState,
+    /// Where it stands in final testing and lockdown.
+    pub final_testing: PostState,
     /// Where it stands in counting and transmission.
     pub counting: PostState,
+    /// For an ERT test twin, the Post whose test votes its ballots are: the
+    /// official election its `test_copy_of` names, or the twin itself when
+    /// that election is not in the event. `None` for an official election.
+    pub test_copy_of: Option<Uuid>,
 }
 
 /// Sign-in attempts of one kind in one 15-minute bucket.
@@ -221,6 +228,7 @@ pub fn produce(facts: &EventFacts, sets: &[ElectionSet]) -> Vec<SourceFigures> {
                     SourceStatus::Connected,
                     match source {
                         DataSourceId::PollStatus => posts.poll.clone(),
+                        DataSourceId::FinalTestingLockdown => posts.final_testing.clone(),
                         DataSourceId::CountingTransmission => posts.counting.clone(),
                         DataSourceId::AccessSecurity => logins.clone(),
                         _ => voters.remove(&source).unwrap_or_default(),
@@ -247,11 +255,29 @@ fn canonical(region: Option<&str>, post: Option<Uuid>, country: Option<&str>) ->
     .canonical()
 }
 
+/// Whether a row's ballots are votes or test votes: those cast in an ERT
+/// test twin are test votes, never votes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ballots {
+    Votes,
+    TestVotes,
+}
+
+/// A voter's row at the Post it counts for: its own election's, or for a
+/// row of a test twin, the Post the twin copies.
+#[derive(Debug, Clone, Copy)]
+struct Placed<'r> {
+    row: &'r VoterRow,
+    post: Uuid,
+    ballots: Ballots,
+}
+
 /// The scopes a row lies in.
-fn row_scopes(row: &VoterRow) -> Vec<String> {
+fn row_scopes(placed: &Placed<'_>) -> Vec<String> {
+    let row = placed.row;
     let region = row.region.as_deref();
     let country = row.country.as_deref();
-    let post = Some(row.election_id);
+    let post = Some(placed.post);
     let mut scopes = vec![canonical(None, None, None), canonical(None, post, None)];
     if region.is_some() {
         scopes.push(canonical(region, None, None));
@@ -271,6 +297,9 @@ struct Facts<'r> {
     has_voted: bool,
     pre_enrolled_at: Option<DateTime<Utc>>,
     first_voted_at: Option<DateTime<Utc>>,
+    has_test_voted: bool,
+    /// The voter's first ballot in a test twin.
+    test_voted_at: Option<DateTime<Utc>>,
     dims: &'r BTreeMap<String, String>,
     enrollment: Option<Enrollment>,
     reason: Option<&'r str>,
@@ -278,28 +307,53 @@ struct Facts<'r> {
     credentials_at: Option<DateTime<Utc>>,
 }
 
-fn facts_of<'r>(rows: &[&'r VoterRow]) -> Facts<'r> {
-    let first = rows[0];
+fn has_voted(row: &VoterRow) -> bool {
+    row.has_voted || row.first_voted_at.is_some()
+}
+
+fn facts_of<'r>(rows: &[Placed<'r>]) -> Facts<'r> {
+    let first = rows[0].row;
+    let cast = |ballots: Ballots| {
+        rows.iter()
+            .filter(move |placed| placed.ballots == ballots)
+            .map(|placed| placed.row)
+    };
     Facts {
-        has_voted: rows
+        has_voted: cast(Ballots::Votes).any(has_voted),
+        pre_enrolled_at: rows
             .iter()
-            .any(|row| row.has_voted || row.first_voted_at.is_some()),
-        pre_enrolled_at: rows.iter().filter_map(|row| row.pre_enrolled_at).min(),
-        first_voted_at: rows.iter().filter_map(|row| row.first_voted_at).min(),
+            .filter_map(|placed| placed.row.pre_enrolled_at)
+            .min(),
+        first_voted_at: cast(Ballots::Votes)
+            .filter_map(|row| row.first_voted_at)
+            .min(),
+        has_test_voted: cast(Ballots::TestVotes).any(has_voted),
+        test_voted_at: cast(Ballots::TestVotes)
+            .filter_map(|row| row.first_voted_at)
+            .min(),
         dims: &first.dims,
         enrollment: first.enrollment,
         reason: first.enrollment_reason.as_deref(),
         decided_at: first.enrollment_decided_at,
-        credentials_at: rows.iter().filter_map(|row| row.credentials_at).min(),
+        credentials_at: rows
+            .iter()
+            .filter_map(|placed| placed.row.credentials_at)
+            .min(),
     }
 }
 
+/// The sources counted from a voter's votes: their rows in official
+/// elections only, so a test ballot is never a vote.
 const VOTER_SOURCES: [DataSourceId; 4] = [
     DataSourceId::VoterTurnout,
     DataSourceId::EnrollmentDecisions,
     DataSourceId::VotingCredentials,
     DataSourceId::VotingEnrollmentActivity,
 ];
+
+/// The sources counted from a voter's test votes: every row, each test
+/// twin's at the Post it copies.
+const TEST_SOURCES: [DataSourceId; 1] = [DataSourceId::TestVoting];
 
 /// A source's counts of one voter, and when each happened, for the series.
 fn voter_counts(
@@ -362,6 +416,18 @@ fn voter_counts(
             [
                 (Measure::Approved, one(accepted)),
                 (Measure::Voted, one(facts.has_voted)),
+            ]
+            .into()
+        }
+        DataSourceId::TestVoting => {
+            let pre_enrolled = facts.pre_enrolled_at.is_some();
+            let test_voted = pre_enrolled && facts.has_test_voted;
+            if test_voted {
+                events.extend(facts.test_voted_at.map(|at| (Measure::TestVoted, at)));
+            }
+            [
+                (Measure::PreEnrolled, one(pre_enrolled)),
+                (Measure::TestVoted, one(test_voted)),
             ]
             .into()
         }
@@ -514,89 +580,48 @@ fn post_labels(facts: &EventFacts) -> HashMap<String, String> {
         .collect()
 }
 
-/// Turnout, enrollment decisions and voting and enrollment activity.
+/// Turnout, test voting, enrollment decisions, credentials and voting and
+/// enrollment activity. A test twin's rows count only for test voting, at
+/// the Post the twin copies.
 fn voter_sources(
     facts: &EventFacts,
     set: &ElectionSet,
 ) -> BTreeMap<DataSourceId, BTreeMap<String, ScopePayload>> {
     let dimensions: Vec<String> = facts.settings.dimensions.keys().cloned().collect();
     let mut tallies: BTreeMap<DataSourceId, BTreeMap<String, Tally>> = BTreeMap::new();
+    let twins: HashMap<Uuid, Uuid> = facts
+        .posts
+        .iter()
+        .filter_map(|post| Some((post.id, post.test_copy_of?)))
+        .collect();
     let rows: Vec<&VoterRow> = facts
         .voters
         .iter()
         .filter(|row| set.elections.contains(&row.election_id))
         .collect();
     for voter in rows.chunk_by(|a, b| a.voter_id == b.voter_id) {
-        let mut scopes: BTreeMap<String, Vec<&VoterRow>> = BTreeMap::new();
-        for row in voter {
-            for scope in row_scopes(row) {
-                scopes.entry(scope).or_default().push(*row);
-            }
-        }
-        for (scope, rows) in scopes {
-            let whole = facts_of(&rows);
-            let groups: [(BuiltinDimension, Vec<(String, Vec<&VoterRow>)>); 3] = [
-                (
-                    BuiltinDimension::Region,
-                    partition(&rows, |row| row.region.clone()),
-                ),
-                (
-                    BuiltinDimension::Post,
-                    partition(&rows, |row| Some(row.election_id.to_string())),
-                ),
-                (
-                    BuiltinDimension::Country,
-                    partition(&rows, |row| row.country.clone()),
-                ),
-            ];
-            for source in VOTER_SOURCES {
-                let tally = tallies
-                    .entry(source)
-                    .or_default()
-                    .entry(scope.clone())
-                    .or_default();
-                let (counts, events) = voter_counts(source, &whole);
-                add(&mut tally.totals, &counts);
-                for (measure, at) in events {
-                    tally.event(facts.zone, measure, at, 1);
-                }
-                if source.spec().voter_dimensions == VoterDimensions::Configured
-                    && !dimensions.is_empty()
-                {
-                    let values = dimensions
-                        .iter()
-                        .map(|name| {
-                            whole
-                                .dims
-                                .get(name)
-                                .cloned()
-                                .unwrap_or_else(|| UNKNOWN_KEY.to_string())
-                        })
-                        .collect();
-                    add(tally.cube.entry(values).or_default(), &counts);
-                }
-                if source == DataSourceId::EnrollmentDecisions
-                    && whole.enrollment == Some(Enrollment::Rejected)
-                {
-                    // The voters disapproved for the reason: each one
-                    // application, disapproved.
-                    tally.group(
-                        BuiltinDimension::Reason,
-                        whole.reason.unwrap_or(UNKNOWN_KEY),
-                        &counts,
-                    );
-                }
-                if source == DataSourceId::VotingEnrollmentActivity {
-                    continue;
-                }
-                for (dimension, parts) in &groups {
-                    for (key, part) in parts {
-                        let (counts, _) = voter_counts(source, &facts_of(part));
-                        tally.group(*dimension, key, &counts);
-                    }
-                }
-            }
-        }
+        let placed: Vec<Placed> = voter
+            .iter()
+            .map(|row| match twins.get(&row.election_id) {
+                Some(post) => Placed {
+                    row,
+                    post: *post,
+                    ballots: Ballots::TestVotes,
+                },
+                None => Placed {
+                    row,
+                    post: row.election_id,
+                    ballots: Ballots::Votes,
+                },
+            })
+            .collect();
+        let votes: Vec<Placed> = placed
+            .iter()
+            .copied()
+            .filter(|placed| placed.ballots == Ballots::Votes)
+            .collect();
+        count_voter(facts, &dimensions, &mut tallies, &votes, &VOTER_SOURCES);
+        count_voter(facts, &dimensions, &mut tallies, &placed, &TEST_SOURCES);
     }
     let labels = post_labels(facts);
     tallies
@@ -616,12 +641,93 @@ fn voter_sources(
         .collect()
 }
 
+/// Counts one voter's `rows` towards `sources`, at every scope a row lies
+/// in.
+fn count_voter(
+    facts: &EventFacts,
+    dimensions: &[String],
+    tallies: &mut BTreeMap<DataSourceId, BTreeMap<String, Tally>>,
+    rows: &[Placed<'_>],
+    sources: &[DataSourceId],
+) {
+    let mut scopes: BTreeMap<String, Vec<Placed>> = BTreeMap::new();
+    for row in rows {
+        for scope in row_scopes(row) {
+            scopes.entry(scope).or_default().push(*row);
+        }
+    }
+    for (scope, rows) in scopes {
+        let whole = facts_of(&rows);
+        let groups: [(BuiltinDimension, Vec<(String, Vec<Placed>)>); 3] = [
+            (
+                BuiltinDimension::Region,
+                partition(&rows, |placed| placed.row.region.clone()),
+            ),
+            (
+                BuiltinDimension::Post,
+                partition(&rows, |placed| Some(placed.post.to_string())),
+            ),
+            (
+                BuiltinDimension::Country,
+                partition(&rows, |placed| placed.row.country.clone()),
+            ),
+        ];
+        for source in sources.iter().copied() {
+            let tally = tallies
+                .entry(source)
+                .or_default()
+                .entry(scope.clone())
+                .or_default();
+            let (counts, events) = voter_counts(source, &whole);
+            add(&mut tally.totals, &counts);
+            for (measure, at) in events {
+                tally.event(facts.zone, measure, at, 1);
+            }
+            if source.spec().voter_dimensions == VoterDimensions::Configured
+                && !dimensions.is_empty()
+            {
+                let values = dimensions
+                    .iter()
+                    .map(|name| {
+                        whole
+                            .dims
+                            .get(name)
+                            .cloned()
+                            .unwrap_or_else(|| UNKNOWN_KEY.to_string())
+                    })
+                    .collect();
+                add(tally.cube.entry(values).or_default(), &counts);
+            }
+            if source == DataSourceId::EnrollmentDecisions
+                && whole.enrollment == Some(Enrollment::Rejected)
+            {
+                // The voters disapproved for the reason: each one
+                // application, disapproved.
+                tally.group(
+                    BuiltinDimension::Reason,
+                    whole.reason.unwrap_or(UNKNOWN_KEY),
+                    &counts,
+                );
+            }
+            if source == DataSourceId::VotingEnrollmentActivity {
+                continue;
+            }
+            for (dimension, parts) in &groups {
+                for (key, part) in parts {
+                    let (counts, _) = voter_counts(source, &facts_of(part));
+                    tally.group(*dimension, key, &counts);
+                }
+            }
+        }
+    }
+}
+
 /// Rows by the value `key` reads, a missing one under [`UNKNOWN_KEY`].
 fn partition<'r>(
-    rows: &[&'r VoterRow],
-    key: impl Fn(&VoterRow) -> Option<String>,
-) -> Vec<(String, Vec<&'r VoterRow>)> {
-    let mut parts: BTreeMap<String, Vec<&'r VoterRow>> = BTreeMap::new();
+    rows: &[Placed<'r>],
+    key: impl Fn(&Placed<'r>) -> Option<String>,
+) -> Vec<(String, Vec<Placed<'r>>)> {
+    let mut parts: BTreeMap<String, Vec<Placed<'r>>> = BTreeMap::new();
     for row in rows {
         parts
             .entry(key(row).unwrap_or_else(|| UNKNOWN_KEY.to_string()))
@@ -633,6 +739,7 @@ fn partition<'r>(
 
 struct PostSources {
     poll: BTreeMap<String, ScopePayload>,
+    final_testing: BTreeMap<String, ScopePayload>,
     counting: BTreeMap<String, ScopePayload>,
 }
 
@@ -646,7 +753,8 @@ fn shown_region(post: &Post, region_scope: Option<&str>) -> Option<String> {
     }
 }
 
-/// Poll status and counting and transmission. A Post is counted in every
+/// Poll status, final testing and lockdown, and counting and transmission.
+/// A Post is counted in every
 /// region it is in, so at a scope with Posts of several regions the region
 /// groups may add up to more than the Posts: each group is counted on its
 /// own, as every group is.
@@ -730,6 +838,9 @@ fn post_sources(facts: &EventFacts, set: &ElectionSet) -> PostSources {
     };
     PostSources {
         poll: for_source(DataSourceId::PollStatus, |post| post.poll),
+        final_testing: for_source(DataSourceId::FinalTestingLockdown, |post| {
+            post.final_testing
+        }),
         counting: for_source(DataSourceId::CountingTransmission, |post| post.counting),
     }
 }
@@ -884,6 +995,18 @@ pub fn voting_status(status: Option<&Value>) -> &'static str {
         .into_iter()
         .find(|wanted| channels.contains(wanted))
         .unwrap_or("NOT_STARTED")
+}
+
+/// Where a Post stands in final testing and lockdown: tested once its final
+/// testing window has closed, and locked down once tested while the event
+/// is locked down. A window that is open, or was never scheduled, is not
+/// tested yet.
+pub fn final_testing_state(window: Option<LifecycleWindowState>, event: &LockedDown) -> PostState {
+    match (window, event) {
+        (Some(LifecycleWindowState::CLOSED), LockedDown::LOCKED_DOWN) => PostState::LockedDown,
+        (Some(LifecycleWindowState::CLOSED), LockedDown::NOT_LOCKED_DOWN) => PostState::Tested,
+        (Some(LifecycleWindowState::OPEN) | None, _) => PostState::NotTested,
+    }
 }
 
 /// Where a Post stands in the poll, from its status and whether its

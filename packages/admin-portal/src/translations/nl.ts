@@ -5284,10 +5284,7 @@ const dutchTranslation: TranslationType = {
                 helpdesk: "Helpdesk",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION: "proefverkiezingen kunnen nog niet worden gemarkeerd",
                 CREDENTIAL_ISSUED_EVENT: "het uitgeven van inloggegevens wordt nog niet vastgelegd",
-                FINAL_TESTING_LOCKDOWN_STATE:
-                    "eindtest en vergrendeling worden nog niet vastgelegd",
                 ATTACK_DETECTION_FEED: "er is geen bron voor aanvalsdetectie gekoppeld",
                 HELPDESK_INTEGRATION: "er is geen helpdesksysteem gekoppeld",
             },

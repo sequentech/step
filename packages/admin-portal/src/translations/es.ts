@@ -5733,10 +5733,7 @@ const spanishTranslation: TranslationType = {
                 helpdesk: "Soporte",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION: "aún no se pueden marcar las elecciones de prueba",
                 CREDENTIAL_ISSUED_EVENT: "aún no se registra la emisión de credenciales",
-                FINAL_TESTING_LOCKDOWN_STATE:
-                    "aún no se registran las pruebas finales y el bloqueo",
                 ATTACK_DETECTION_FEED: "no hay ninguna fuente de detección de ataques conectada",
                 HELPDESK_INTEGRATION: "no hay ningún sistema de soporte conectado",
             },

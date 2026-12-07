@@ -258,13 +258,13 @@ async fn a_pass_shows_what_it_counted_and_an_unchanged_one_writes_nothing() {
             &mut client,
             &event,
             revision,
-            DataSourceId::TestVoting,
+            DataSourceId::AttackDetections,
             &set,
             "event"
         )
         .await,
         ScopeRead::NotConnected {
-            reason: PendingProducer::TestElectionDesignation
+            reason: PendingProducer::AttackDetectionFeed
         }
     );
     assert_eq!(

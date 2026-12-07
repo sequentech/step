@@ -347,11 +347,11 @@ a source is a code change.
 | Source | Counting unit | Measures | Templates | Dimensions | Producer |
 |---|---|---|---|---|---|
 | `voter_turnout` | Distinct voters at the selected scope | `registered`, `pre_enrolled`, `voted`, `voted_pre_enrolled` | `summary`, `by_group`, `timeseries`, `by_measure` | `region`, `post`, `country`, voter dimensions | Connected |
-| `test_voting` | Distinct pre-enrolled voters | `pre_enrolled`, `test_voted` | `summary`, `by_group`, `timeseries`, `by_measure` | `region`, `post`, `country`, voter dimensions | Not connected: test elections cannot be marked yet |
+| `test_voting` | Distinct pre-enrolled voters | `pre_enrolled`, `test_voted` | `summary`, `by_group`, `timeseries`, `by_measure` | `region`, `post`, `country`, voter dimensions | Connected |
 | `enrollment_decisions` | Latest decision per voter | `applications`, `pending`, `approved`, `disapproved` | `summary`, `by_group`, `timeseries`, `by_measure` | `region`, `post`, `country`, `reason` | Connected |
 | `voting_credentials` | Approved voters | `approved`, `credentials_issued` | `summary`, `by_group`, `timeseries`, `by_measure` | `region`, `post`, `country`, voter dimensions | Connected, by an interim rule: issued when the password is set |
 | `poll_status` | Posts in scope | `posts`, `initialized`, `opened`, `paused`, `closed` | `summary`, `by_group`, `by_post`, `by_measure` | `region`, `post`, `state` | Connected |
-| `final_testing_lockdown` | Posts in scope | `posts`, `tested`, `locked_down` | `summary`, `by_group`, `by_post`, `by_measure` | `region`, `post`, `state` | Not connected: final testing and lockdown are not recorded yet |
+| `final_testing_lockdown` | Posts in scope | `posts`, `tested`, `locked_down` | `summary`, `by_group`, `by_post`, `by_measure` | `region`, `post`, `state` | Connected |
 | `counting_transmission` | Posts in scope | `posts`, `tallied`, `transmitted`, `transmission_failed` | `summary`, `by_group`, `by_post`, `by_measure` | `region`, `post`, `state` | Connected |
 | `voting_enrollment_activity` | Each voter's first valid vote or approval, in the bucket it happened | `approved`, `voted` | `summary`, `timeseries`, `by_measure` | `region`, `post`, `country` | Connected |
 | `access_security` | Attempts, not people | `logins`, `login_failures`, `login_failures_valid_user`, `login_failures_unregistered`, `password_resets`, `password_reset_requests` | `summary`, `by_group`, `timeseries`, `by_measure` | `region`, `post` | Connected |
@@ -368,8 +368,8 @@ Notes:
   `[voted, pre_enrolled]`: `voted` also counts voters who voted without
   pre-enrolling, so that ratio can pass 100%. The platform does not refuse
   such a ratio; choose a numerator the denominator contains.
-- Time series are counted for: `voter_turnout` (`voted`),
-  `enrollment_decisions` (`approved`, `disapproved`),
+- Time series are counted for: `voter_turnout` (`voted`), `test_voting`
+  (`test_voted`), `enrollment_decisions` (`approved`, `disapproved`),
   `voting_enrollment_activity` (`approved`, `voted`), `voting_credentials`
   (`credentials_issued`) and `access_security` (every measure). A series of any other measure is refused when the
   widget is drawn, rather than shown as zero.
@@ -381,8 +381,18 @@ Notes:
   session of it succeeded), `transmitted` (every package received by as many
   servers as its threshold asks) or `transmission_failed` (a package was
   refused and not yet received enough).
-- **Final testing and lockdown.** A Post is `not_tested`, `tested` or
-  `locked_down`.
+- **Test voting.** A ballot cast in an ERT test election (an election whose
+  `test_copy_of` annotation names the election it copies) is a test vote,
+  never a vote. `test_voted` counts the pre-enrolled voters with a test vote,
+  each once, at the hour of their first one. A test election counts under
+  the Post it copies, so the Region, Post and Country selectors narrow test
+  voting as they narrow turnout. `voter_turnout`,
+  `voting_enrollment_activity` and the other voter sources leave test
+  ballots out.
+- **Final testing and lockdown.** A Post is `not_tested`, `tested` (its final
+  testing window, `FINAL_TESTING` in the election's lifecycle windows, has
+  closed) or `locked_down` (tested, and the event is locked down). A window
+  that is still open, or was never scheduled, leaves the Post `not_tested`.
 - **Enrollment decisions.** Each voter's latest application counts once, by
   when it was last updated; the `reason` dimension is the recorded disapproval
   reason. An application counts for the voter it is stored under: the voter
