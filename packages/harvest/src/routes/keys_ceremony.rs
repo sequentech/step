@@ -475,6 +475,12 @@ pub enum CreateKeysError {
     AllElectionsWithPermissionLabels,
 }
 
+/// Whether the ceremony was refused because an HSM runner has not registered
+/// the keys its trustee's row holds: retryable, not a server failure.
+fn runner_not_registered(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<TrusteeKeysError>() == Some(&TrusteeKeysError::RunnerNotRegistered)
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct CreateKeysCeremonyOutput {
     keys_ceremony_id: String,
@@ -558,7 +564,7 @@ pub async fn create_keys_ceremony(
         }));
     }
 
-    let keys_ceremony_id = keys_ceremony::create_keys_ceremony(
+    let created = keys_ceremony::create_keys_ceremony(
         &hasura_transaction,
         tenant_id,
         &user_id,
@@ -570,8 +576,20 @@ pub async fn create_keys_ceremony(
         input.name,
         input.is_automatic_ceremony,
     )
-    .await
-    .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    .await;
+    let keys_ceremony_id = match created {
+        Ok(keys_ceremony_id) => keys_ceremony_id,
+        // Nothing was stored: the admin retries once the runners register.
+        Err(error) if runner_not_registered(&error) => {
+            return Ok(Json(CreateKeysCeremonyOutput {
+                keys_ceremony_id: "".to_string(),
+                error_message: Some(format!("{error:#}")),
+            }));
+        }
+        Err(error) => {
+            return Err((Status::InternalServerError, format!("{:?}", error)))
+        }
+    };
 
     hasura_transaction
         .commit()

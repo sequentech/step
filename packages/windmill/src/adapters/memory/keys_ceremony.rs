@@ -7,6 +7,7 @@ use crate::ports::keys_ceremony::{
     KeysCeremonies, KeysCeremonyAudit, KeysCeremonyElectionEvents, KeysCeremonyElections,
     KeysCeremonyTasks, KeysCeremonyTrustees,
 };
+use crate::postgres::trustee::TrusteeRunnerBinding;
 use anyhow::{anyhow, Result};
 use sequent_core::types::ceremonies::Log;
 use sequent_core::types::hasura::core::{Election, ElectionEvent, KeysCeremony, Trustee};
@@ -38,6 +39,8 @@ pub struct StatusUpdate {
 pub struct KeysCeremonyTables {
     pub keys_ceremonies: Vec<KeysCeremony>,
     pub trustees: Vec<Trustee>,
+    /// What the trustees' runners registered.
+    pub runner_bindings: Vec<TrusteeRunnerBinding>,
     pub elections: Vec<Election>,
     pub election_events: Vec<ElectionEvent>,
     pub status_updates: Vec<StatusUpdate>,
@@ -251,6 +254,24 @@ impl KeysCeremonyTrustees for MemoryKeysCeremonyStore {
             .trustees
             .iter()
             .filter(|trustee| trustee.tenant_id == tenant_id && ids.contains(&trustee.id))
+            .cloned()
+            .collect())
+    }
+
+    async fn runner_bindings(
+        &self,
+        tenant_id: &str,
+        trustee_ids: &[String],
+    ) -> Result<Vec<TrusteeRunnerBinding>> {
+        // As the database does: by tenant and trustee id only, so that a
+        // binding of another tenant is never read.
+        Ok(self
+            .tables()
+            .runner_bindings
+            .iter()
+            .filter(|binding| {
+                binding.tenant_id == tenant_id && trustee_ids.contains(&binding.trustee_id)
+            })
             .cloned()
             .collect())
     }

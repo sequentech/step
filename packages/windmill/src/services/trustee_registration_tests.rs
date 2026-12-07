@@ -73,8 +73,35 @@ fn marked(status: KeysCeremonyExecutionStatus) -> KeysCeremony {
     )
 }
 
+/// A registration of keys other than the rows' ones.
+fn new_keys() -> TrusteeKeysRegistration {
+    keys("new-signing", "new-encryption")
+}
+
+fn keys(signing: &str, encryption: &str) -> TrusteeKeysRegistration {
+    TrusteeKeysRegistration {
+        signing_public_key: signing.to_string(),
+        share_encryption_public_key: encryption.to_string(),
+        keys_custody: TrusteeKeysCustody::HSM_SEALED,
+    }
+}
+
 fn decide(row: Option<&Trustee>, ceremonies: &[KeysCeremony]) -> RegistrationDecision {
-    registration_decision(NAME, row, ceremonies).unwrap()
+    registration_decision(NAME, &new_keys(), row, ceremonies).unwrap()
+}
+
+fn decide_keys(
+    keys: &TrusteeKeysRegistration,
+    row: Option<&Trustee>,
+    ceremonies: &[KeysCeremony],
+) -> RegistrationDecision {
+    registration_decision(NAME, keys, row, ceremonies).unwrap()
+}
+
+fn reconcile() -> RegistrationDecision {
+    RegistrationDecision::Reconcile {
+        trustee_id: TRUSTEE_ID.to_string(),
+    }
 }
 
 fn replace() -> RegistrationDecision {
@@ -111,7 +138,7 @@ fn a_name_the_hsm_seals_no_keys_for_is_refused_first() {
     for name in ["", "trustee/1", "trustee#1", "trustee*1", too_long.as_str()] {
         for existing in [None, Some(&sealed), Some(&self_held)] {
             assert_eq!(
-                registration_decision(name, existing, &[]).unwrap(),
+                registration_decision(name, &new_keys(), existing, &[]).unwrap(),
                 RegistrationDecision::Refuse(RegistrationRefusal::NameNotSealable),
                 "{name:?}"
             );
@@ -201,6 +228,61 @@ fn another_trustees_marker_or_a_ceremony_without_the_trustee_does_not_count() {
     assert_eq!(decide(Some(&row(None)), &[without]), convert());
 }
 
+/// A refresh after a tenant reset, or one that finds nothing to change: the
+/// runner's current pair is already the row's, so the registration changes
+/// no key and no ceremony that lists the trustee can be using other keys.
+#[test]
+fn the_same_current_pair_of_a_sealed_trustee_is_reconciled_in_any_ceremony() {
+    let same = keys("signing", "encryption");
+    assert_eq!(decide_keys(&same, Some(&sealed_row()), &[]), reconcile());
+    for status in ALL_STATUSES {
+        assert_eq!(
+            decide_keys(&same, Some(&sealed_row()), &[listing(status.clone())]),
+            reconcile(),
+            "{status}"
+        );
+    }
+}
+
+/// Only both keys make the same pair: a different pair stays refused while a
+/// running ceremony uses the row's keys.
+#[test]
+fn a_pair_that_differs_in_either_key_keeps_the_in_use_protection() {
+    for different in [
+        keys("signing", "new-encryption"),
+        keys("new-signing", "encryption"),
+        keys("encryption", "signing"),
+    ] {
+        for status in [
+            KeysCeremonyExecutionStatus::STARTED,
+            KeysCeremonyExecutionStatus::IN_PROGRESS,
+        ] {
+            assert_eq!(
+                decide_keys(&different, Some(&sealed_row()), &[listing(status.clone())]),
+                RegistrationDecision::Refuse(RegistrationRefusal::KeysInUse),
+                "{status} {different:?}"
+            );
+        }
+        assert_eq!(decide_keys(&different, Some(&sealed_row()), &[]), replace());
+    }
+}
+
+/// A self-held row is never reconciled, even with the same public keys: its
+/// public fields are no proof that the runner holds them.
+#[test]
+fn a_self_held_trustee_with_the_same_public_keys_is_not_reconciled() {
+    let same = keys("signing", "encryption");
+    assert_eq!(decide_keys(&same, Some(&row(None)), &[]), convert());
+    assert_eq!(
+        decide_keys(
+            &same,
+            Some(&row(None)),
+            &[listing(KeysCeremonyExecutionStatus::IN_PROGRESS)]
+        ),
+        RegistrationDecision::Refuse(RegistrationRefusal::CustodyConflict)
+    );
+}
+
 #[test]
 fn a_self_held_trustee_only_in_failed_or_cancelled_ceremonies_is_converted() {
     for annotations in [
@@ -252,7 +334,7 @@ fn a_custody_this_copy_does_not_know_is_an_error_not_a_decision() {
     ] {
         let unknown = row(Some(annotations.clone()));
         assert!(trustee_custody(&unknown).is_err(), "{annotations}");
-        assert!(registration_decision(NAME, Some(&unknown), &[]).is_err());
+        assert!(registration_decision(NAME, &new_keys(), Some(&unknown), &[]).is_err());
     }
     assert_eq!(
         trustee_custody(&sealed_row()).unwrap(),
@@ -303,6 +385,10 @@ fn refusals_carry_their_codes() {
         (
             TrusteeKeysError::AutomatedCeremony,
             "SEALED_TRUSTEES_NEED_MEMBERS",
+        ),
+        (
+            TrusteeKeysError::RunnerNotRegistered,
+            "TRUSTEE_RUNNER_NOT_REGISTERED",
         ),
     ] {
         assert!(error.to_string().starts_with(code), "{error}");

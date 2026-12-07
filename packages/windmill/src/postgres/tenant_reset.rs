@@ -92,6 +92,10 @@ pub const NOT_RESTORED_TABLES: &[(&str, &str)] = &[
         "tasks_execution",
         "earlier Apply tasks are matched to a re-import; the reset keeps its own task",
     ),
+    (
+        "trustee_runner_binding",
+        "HSM runners register their current keys again: a baseline's binding would name keys they may no longer hold",
+    ),
 ];
 
 /// Plugin tables: never captured into a baseline nor restored from one (an
@@ -993,6 +997,13 @@ mod tests {
         assert_eq!(table_role("audit_log_outbox"), TableRole::TenantLog);
         assert_eq!(table_role("tenant_reset_baseline"), TableRole::Preserved);
         assert_eq!(table_role("trustee"), TableRole::Restored);
+        // The trustee rows come back from the baseline; what their runners
+        // registered does not, so a ceremony waits for them to register
+        // again.
+        assert_eq!(
+            table_role("trustee_runner_binding"),
+            TableRole::NotRestored
+        );
         // Never captured into a baseline or restored from one, and not
         // operator-provisioned: deleting the whole tenant still deletes them.
         for plugin in ["plugin_tenant", "plugin_record", "plugin_record_event"] {

@@ -8,6 +8,7 @@ use crate::adapters::memory::keys_ceremony::{
     MemoryKeysCeremonyAudit, MemoryKeysCeremonyStore, MemoryKeysCeremonyTasks, QueuedTask,
     StoreCall,
 };
+use crate::postgres::trustee::TrusteeRunnerBinding;
 use chrono::{DateTime, Local, TimeZone};
 use sequent_core::types::ceremonies::Log;
 use sequent_core::types::ceremonies::{Trustee, TrusteeKeysCustody, TrusteeStatus};
@@ -848,14 +849,127 @@ fn malformed_ceremony_status_cannot_hide_a_reported_public_key() {
     );
 }
 
-/// The fixture, with `name`'s keys sealed to the HSM.
+/// The fixture, with `name`'s keys sealed to the HSM and its runner's
+/// registration of the row's keys recorded.
 fn with_sealed_trustee(fixture: Fixture, name: &str) -> Fixture {
+    let fixture = with_unregistered_sealed_trustee(fixture, name);
+    {
+        let mut tables = fixture.store.tables();
+        let row = tables
+            .trustees
+            .iter()
+            .find(|trustee| trustee.name.as_deref() == Some(name))
+            .cloned()
+            .expect("trustee");
+        tables.runner_bindings.push(TrusteeRunnerBinding {
+            tenant_id: row.tenant_id.clone(),
+            trustee_id: row.id.clone(),
+            trustee_name: name.to_string(),
+            signing_public_key: row.public_key.clone().unwrap(),
+            share_encryption_public_key: row.share_encryption_public_key.clone().unwrap(),
+        });
+    }
+    fixture
+}
+
+/// The fixture, with `name`'s keys sealed to the HSM, as its annotations
+/// say, and no registration of its runner recorded.
+fn with_unregistered_sealed_trustee(fixture: Fixture, name: &str) -> Fixture {
     for trustee in fixture.store.tables().trustees.iter_mut() {
         if trustee.name.as_deref() == Some(name) {
             trustee.annotations = Some(json!({"keys_custody": "HSM_SEALED"}));
         }
     }
     fixture
+}
+
+fn runner_not_registered(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<TrusteeKeysError>() == Some(&TrusteeKeysError::RunnerNotRegistered)
+}
+
+/// After a tenant reset, the sealed trustee's row may hold keys its runner
+/// never registered (or no longer holds): the ceremony is refused, with an
+/// error that says to retry, before anything is stored.
+#[tokio::test]
+async fn a_sealed_trustee_whose_runner_has_not_registered_is_refused_before_anything_is_stored(
+) {
+    let fixture = with_unregistered_sealed_trustee(Fixture::new(), OTHER_TRUSTEE);
+
+    let error = fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap_err();
+
+    assert!(runner_not_registered(&error), "{error:#}");
+    let message = format!("{error:#}");
+    assert!(message.contains(OTHER_TRUSTEE), "{message}");
+    assert!(message.contains("retry"), "{message}");
+    assert!(fixture.nothing_created());
+    assert!(fixture.audit.entries().is_empty());
+}
+
+/// A reset that rewinds the row's keys leaves the runner's binding naming
+/// its newer pair, or the binding names another tenant, trustee or name: the
+/// row's keys are not the runner's, whatever its annotations say.
+#[tokio::test]
+async fn a_binding_that_is_not_exactly_the_rows_is_refused() {
+    type Change = fn(&mut TrusteeRunnerBinding);
+    let changes: [(&str, Change); 5] = [
+        ("signing key", |binding| {
+            binding.signing_public_key = "rewound".into()
+        }),
+        ("encryption key", |binding| {
+            binding.share_encryption_public_key = "rewound".into()
+        }),
+        ("tenant", |binding| binding.tenant_id = "other-tenant".into()),
+        ("trustee id", |binding| binding.trustee_id = "other-id".into()),
+        ("trustee name", |binding| {
+            binding.trustee_name = THIRD_TRUSTEE.into()
+        }),
+    ];
+    for (what, change) in changes {
+        let fixture = with_sealed_trustee(Fixture::new(), OTHER_TRUSTEE);
+        change(&mut fixture.store.tables().runner_bindings[0]);
+
+        let error = fixture
+            .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+            .await
+            .unwrap_err();
+
+        assert!(runner_not_registered(&error), "{what}: {error:#}");
+        assert!(fixture.nothing_created(), "{what}");
+    }
+}
+
+/// Once the runner registers its current pair again, the same request
+/// starts the ceremony with the keys it holds.
+#[tokio::test]
+async fn a_ceremony_refused_for_an_unregistered_runner_starts_once_it_registers() {
+    let fixture = with_unregistered_sealed_trustee(Fixture::new(), OTHER_TRUSTEE);
+    let error = fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap_err();
+    assert!(runner_not_registered(&error), "{error:#}");
+
+    let fixture = with_sealed_trustee(fixture, OTHER_TRUSTEE);
+    fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap();
+}
+
+/// Trustees that hold their own keys need no runner, as before.
+#[tokio::test]
+async fn self_held_trustees_need_no_runner_registration() {
+    let fixture = Fixture::new();
+
+    fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap();
+
+    assert!(fixture.store.tables().runner_bindings.is_empty());
 }
 
 #[tokio::test]

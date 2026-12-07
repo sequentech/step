@@ -5,10 +5,14 @@
 //! A trustee runner whose keys are sealed to the HSM registers the public
 //! keys of each identity it generates. The trustee and the tenant are the
 //! ones its token names; the registration either adds the trustee, replaces
-//! its sealed keys, or turns a trustee that held its own keys into one whose
-//! keys are sealed, as [`registration_decision`] says.
+//! its sealed keys, reconciles the same sealed keys (a runner registers its
+//! current identity again from time to time, since a tenant reset may have
+//! restored older keys), or turns a trustee that held its own keys into one
+//! whose keys are sealed, as [`registration_decision`] says. Each accepted
+//! registration records the runner's binding: the exact tenant, trustee and
+//! public keys it registered, which new keys ceremonies check.
 
-use crate::postgres::trustee::trustee_custody;
+use crate::postgres::trustee::{trustee_custody, TrusteeRunnerBinding};
 use crate::postgres::{keys_ceremony, trustee};
 use anyhow::{anyhow, bail, Context, Result};
 use deadpool_postgres::Transaction;
@@ -51,6 +55,10 @@ pub enum TrusteeKeysError {
     /// needs its members.
     #[error("SEALED_TRUSTEES_NEED_MEMBERS: a trustee whose keys are sealed to the HSM takes part with its members, so the keys ceremony runs manually")]
     AutomatedCeremony,
+    /// A trustee whose keys are sealed has public keys its runner has not
+    /// registered (after a tenant reset, until the runner registers again).
+    #[error("TRUSTEE_RUNNER_NOT_REGISTERED: the HSM runner of a trustee whose keys are sealed has not registered the public keys the platform holds for it; it registers them again on its own within a few minutes (after a tenant reset, for instance): retry creating the keys ceremony then")]
+    RunnerNotRegistered,
 }
 
 /// What a registration that took the runner's keys answers.
@@ -66,7 +74,8 @@ impl TrusteeKeysError {
             | Self::WrongFile
             | Self::CustodyMismatch
             | Self::SealedKeysPending
-            | Self::AutomatedCeremony => None,
+            | Self::AutomatedCeremony
+            | Self::RunnerNotRegistered => None,
         }
     }
 }
@@ -86,6 +95,9 @@ pub struct TrusteeKeysRegistration {
 pub enum RegistrationDecision {
     /// No trustee has the name: one is added, with its keys sealed.
     Insert,
+    /// The trustee's keys are sealed and are already the registered ones:
+    /// no key changes, only the runner's binding is recorded again.
+    Reconcile { trustee_id: String },
     /// The trustee's keys are sealed: the new ones replace them.
     Replace { trustee_id: String },
     /// The trustee held its own keys, and no keys ceremony but failed or
@@ -118,6 +130,8 @@ pub struct TrusteeKeysRegistered {
 /// that name, if any, and the keys ceremonies that list it:
 ///
 /// - no row: a new trustee, with its keys sealed;
+/// - a row whose keys are sealed and are exactly `keys`: reconciled, in any
+///   keys ceremony, since no key changes;
 /// - a row whose keys are sealed: its keys are replaced, unless a keys
 ///   ceremony that is STARTED or IN_PROGRESS lists it and has no
 ///   `trustee:sealed-keys:<trustee id>` marker (KEYS_IN_USE);
@@ -128,6 +142,7 @@ pub struct TrusteeKeysRegistered {
 /// A name the HSM service seals no keys for is refused first.
 pub fn registration_decision(
     trustee_name: &str,
+    keys: &TrusteeKeysRegistration,
     row: Option<&Trustee>,
     ceremonies: &[KeysCeremony],
 ) -> Result<RegistrationDecision> {
@@ -144,6 +159,14 @@ pub fn registration_decision(
         .filter(|ceremony| ceremony.trustee_ids.contains(&row.id));
     match trustee_custody(row)? {
         TrusteeKeysCustody::HSM_SEALED => {
+            let same_pair = row.public_key.as_deref() == Some(keys.signing_public_key.as_str())
+                && row.share_encryption_public_key.as_deref()
+                    == Some(keys.share_encryption_public_key.as_str());
+            if same_pair {
+                return Ok(RegistrationDecision::Reconcile {
+                    trustee_id: row.id.clone(),
+                });
+            }
             let marker = format!("{TRUSTEE_SEALED_KEYS_MARKER_PREFIX}{}", row.id);
             for ceremony in listing {
                 let running = matches!(
@@ -225,8 +248,9 @@ pub async fn register_trustee_keys(
         }
         None => Vec::new(),
     };
-    let decision = registration_decision(trustee_name, row.as_ref(), &ceremonies)?;
+    let decision = registration_decision(trustee_name, &input, row.as_ref(), &ceremonies)?;
     let trustee_id = match &decision {
+        RegistrationDecision::Reconcile { trustee_id } => trustee_id.clone(),
         RegistrationDecision::Insert => {
             let annotations = Value::Object(Map::from_iter([(
                 TRUSTEE_KEYS_CUSTODY_ANNOTATION.to_string(),
@@ -265,6 +289,19 @@ pub async fn register_trustee_keys(
             });
         }
     };
+    // The binding is what the authenticated runner registered, never read
+    // from the row: new keys ceremonies check the row against it.
+    trustee::upsert_runner_binding(
+        transaction,
+        &TrusteeRunnerBinding {
+            tenant_id: tenant_id.to_string(),
+            trustee_id: trustee_id.clone(),
+            trustee_name: trustee_name.to_string(),
+            signing_public_key: input.signing_public_key.clone(),
+            share_encryption_public_key: input.share_encryption_public_key.clone(),
+        },
+    )
+    .await?;
     info!(
         tenant_id = %tenant_id,
         trustee = %trustee_name,

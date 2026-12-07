@@ -149,6 +149,14 @@ impl KeysCeremonyTrustees for PgKeysCeremonyStore<'_> {
         trustee::get_trustees_by_id(self.transaction, tenant_id, &ids.to_vec()).await
     }
 
+    async fn runner_bindings(
+        &self,
+        tenant_id: &str,
+        trustee_ids: &[String],
+    ) -> Result<Vec<trustee::TrusteeRunnerBinding>> {
+        trustee::get_runner_bindings(self.transaction, tenant_id, trustee_ids).await
+    }
+
     async fn trustee_by_name(&self, tenant_id: &str, name: &str) -> Result<Trustee> {
         trustee::get_trustee_by_name(self.transaction, tenant_id, name).await
     }

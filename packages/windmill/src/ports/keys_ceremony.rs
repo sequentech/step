@@ -7,6 +7,7 @@
 //! names so that one store can implement all of them.
 
 use crate::domain::keys_ceremony::{KeygenAuditEntry, NewKeysCeremony};
+use crate::postgres::trustee::TrusteeRunnerBinding;
 use anyhow::Result;
 use sequent_core::types::hasura::core::{Election, ElectionEvent, KeysCeremony, Trustee};
 use serde_json::Value;
@@ -84,6 +85,14 @@ pub trait KeysCeremonyTrustees: Sync {
         tenant_id: &str,
         ids: &[String],
     ) -> impl Future<Output = Result<Vec<Trustee>>> + Send;
+
+    /// What the runners of the tenant's trustees of these ids last
+    /// registered.
+    fn runner_bindings(
+        &self,
+        tenant_id: &str,
+        trustee_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<TrusteeRunnerBinding>>> + Send;
 
     /// Fails when no trustee has the name.
     fn trustee_by_name(

@@ -232,6 +232,107 @@ pub async fn replace_trustee_public_keys(
     Ok(())
 }
 
+/// The public keys a sealed trustee's runner last registered, through its
+/// authenticated registration, for the trustee row of that id and name in
+/// that tenant. Unlike the row's public fields and annotations, nothing but
+/// that registration writes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrusteeRunnerBinding {
+    pub tenant_id: String,
+    pub trustee_id: String,
+    pub trustee_name: String,
+    pub signing_public_key: String,
+    pub share_encryption_public_key: String,
+}
+
+impl TrusteeRunnerBinding {
+    /// Whether `row` is exactly the trustee and the keys the runner
+    /// registered.
+    pub fn binds(&self, row: &Trustee) -> bool {
+        self.tenant_id == row.tenant_id
+            && self.trustee_id == row.id
+            && row.name.as_deref() == Some(self.trustee_name.as_str())
+            && row.public_key.as_deref() == Some(self.signing_public_key.as_str())
+            && row.share_encryption_public_key.as_deref()
+                == Some(self.share_encryption_public_key.as_str())
+    }
+}
+
+/// Record the keys the runner registered for the trustee, replacing the
+/// ones it registered before.
+#[instrument(err, skip(hasura_transaction, binding), fields(tenant_id = %binding.tenant_id, trustee_id = %binding.trustee_id))]
+pub async fn upsert_runner_binding(
+    hasura_transaction: &Transaction<'_>,
+    binding: &TrusteeRunnerBinding,
+) -> Result<()> {
+    hasura_transaction
+        .execute(
+            r#"
+                INSERT INTO sequent_backend.trustee_runner_binding
+                    (tenant_id, trustee_id, trustee_name, signing_public_key,
+                     share_encryption_public_key)
+                VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (tenant_id, trustee_id) DO UPDATE SET
+                    trustee_name = EXCLUDED.trustee_name,
+                    signing_public_key = EXCLUDED.signing_public_key,
+                    share_encryption_public_key = EXCLUDED.share_encryption_public_key,
+                    registered_at = now();
+            "#,
+            &[
+                &parse_uuid_v4(&binding.tenant_id)?,
+                &parse_uuid_v4(&binding.trustee_id)?,
+                &binding.trustee_name,
+                &binding.signing_public_key,
+                &binding.share_encryption_public_key,
+            ],
+        )
+        .await
+        .with_context(|| {
+            format!(
+                "Error recording the runner's keys of trustee {}",
+                binding.trustee_id
+            )
+        })?;
+    Ok(())
+}
+
+/// The runner bindings of the tenant's trustees of these ids.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_runner_bindings(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    trustee_ids: &[String],
+) -> Result<Vec<TrusteeRunnerBinding>> {
+    let ids = trustee_ids
+        .iter()
+        .map(String::as_str)
+        .map(parse_uuid_v4)
+        .collect::<Result<Vec<Uuid>>>()?;
+    let rows = hasura_transaction
+        .query(
+            r#"
+                SELECT tenant_id, trustee_id, trustee_name, signing_public_key,
+                    share_encryption_public_key
+                FROM sequent_backend.trustee_runner_binding
+                WHERE tenant_id = $1 AND trustee_id = ANY($2);
+            "#,
+            &[&parse_uuid_v4(tenant_id)?, &ids],
+        )
+        .await
+        .context("Error reading the trustees' runner bindings")?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(TrusteeRunnerBinding {
+                tenant_id: row.try_get::<_, Uuid>("tenant_id")?.to_string(),
+                trustee_id: row.try_get::<_, Uuid>("trustee_id")?.to_string(),
+                trustee_name: row.try_get("trustee_name")?,
+                signing_public_key: row.try_get("signing_public_key")?,
+                share_encryption_public_key: row.try_get("share_encryption_public_key")?,
+            })
+        })
+        .collect()
+}
+
 /// Who holds the trustee's keys, as its annotations record it. A trustee
 /// whose annotations don't say holds its own keys.
 pub fn trustee_custody(trustee: &Trustee) -> Result<TrusteeKeysCustody> {
