@@ -680,7 +680,6 @@ export const ApprovingFails: Story = {
 export const ApprovedEnrollment: Story = {
     args: {applicationId: SECOND_APPLICATION_ID},
     parameters: {
-        widgets: ["AdmittedVoterLink"],
         expectedFailure: {
             reason:
                 "Without the steps, whose titles are level 3 headings, the level 4 heading " +

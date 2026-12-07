@@ -11,7 +11,7 @@ import type {Mock} from "storybook/test"
 import {EVENT_ID, TENANT_ID} from "@/__stories__/AdminStoryProvider"
 import {documentUrl, recordDownloads, type RecordedDownload} from "@/__stories__/downloads"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
-import {FIXED_TIME, eventRecord, storyId} from "@/__stories__/fixtures"
+import {FIXED_TIME, STORY_IDS, eventRecord, storyId} from "@/__stories__/fixtures"
 import type {Sequent_Backend_Applications, Sequent_Backend_Election_Event} from "@/gql/graphql"
 import {EStoryPermissions} from "../../../../ui-essentials/.storybook/globals"
 import {ListApprovals} from "./ListApprovals"
@@ -210,7 +210,7 @@ const voterLookups = () => listFilters("user").filter((filter) => Array.isArray(
  */
 export const MiddleNameFromTheRegistry: Story = {
     args: {storedStatus: "accepted", voters: votersWithBobsMiddleName},
-    parameters: {widgets: ["ApprovalsList", "VoterNameCell"]},
+    parameters: {widgets: ["ApprovalsList"]},
     play: async ({canvasElement}) => {
         const bob = within(await row(canvasElement, "Bob Santos Example"))
         await expect(bob.getByText("Bob Santos Example")).toBeVisible()
@@ -222,19 +222,23 @@ export const MiddleNameFromTheRegistry: Story = {
 }
 
 /**
- * A Post-limited administrator's voter lookup is refused (it has no election
- * alias), so the Voter column shows the enrollment's own name without one
- * (meta#15728).
+ * A Post-limited administrator looks the matched voters up in the elections of
+ * the enrollments' Posts their labels reach, the only lookup harvest answers
+ * them (sequentech/meta#15728).
  */
-export const PostLimitedShowsTheEnrolledName: Story = {
+export const PostLimitedLooksUpTheirPosts: Story = {
     args: {storedStatus: "accepted", voters: votersWithBobsMiddleName, userLabels: ["post-1"]},
-    parameters: {widgets: ["ApprovalsList", "VoterNameCell"]},
+    parameters: {widgets: ["ApprovalsList"]},
     play: async ({canvasElement}) => {
-        const bob = within(await row(canvasElement, "Bob Example"))
-        await expect(bob.getByText("Bob Example")).toBeVisible()
-        expect(bob.queryByText("Middle name from voter list")).toBeNull()
-        expect(bob.queryByText(/Santos/)).toBeNull()
-        expect(voterLookups()).toEqual([])
+        const bob = within(await row(canvasElement, "Bob Santos Example"))
+        await expect(bob.getByText("Middle name from voter list")).toBeVisible()
+        expect(voterLookups()).toEqual([
+            expect.objectContaining({
+                user_ids: [BOB_VOTER_ID],
+                election_id: STORY_IDS.election,
+                authorized_to_election_alias: STORY_IDS.election,
+            }),
+        ])
     },
 }
 

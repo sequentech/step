@@ -10,6 +10,7 @@ import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {ApprovalVoterStep, NO_VOTER} from "./ApprovalVoterStep"
 import {humanizeField} from "./approvalMatrix"
 import {rankCandidates} from "./approvalReview"
+import {ERegistryLookup} from "./registryLookup"
 import {REGISTRY_VOTERS, applicationRecord} from "./__stories__/ApprovalsFixture"
 import {ApprovalsScreen, setUpApprovals} from "./__stories__/ApprovalsScreenFixture"
 
@@ -20,8 +21,7 @@ interface Scenario {
     withMiddleName: boolean
     chosen: string | null
     search: string
-    loading: boolean
-    failed: boolean
+    lookup: ERegistryLookup
     readOnly: boolean
     onChoose: Mock<(chosen: string) => void>
     onSearch: Mock<(search: string) => void>
@@ -59,13 +59,15 @@ const meta = {
         withMiddleName: false,
         chosen: null,
         search: "",
-        loading: false,
-        failed: false,
+        lookup: ERegistryLookup.DONE,
         readOnly: false,
         onChoose: fn(),
         onSearch: fn(),
     },
-    argTypes: {found: {control: "inline-radio", options: ["voters", "nobody"]}},
+    argTypes: {
+        found: {control: "inline-radio", options: ["voters", "nobody"]},
+        lookup: {control: "inline-radio", options: Object.values(ERegistryLookup)},
+    },
     beforeEach: () => setUpApprovals({reads: "records", empty: false}),
     render: ({found, withMiddleName, ...props}) => (
         <ApprovalsScreen>
@@ -207,7 +209,7 @@ export const MiddleNameOnItsOwnRow: Story = {
 }
 
 export const LookingInTheRegistry: Story = {
-    args: {found: "nobody", loading: true},
+    args: {found: "nobody", lookup: ERegistryLookup.LOADING},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(
@@ -232,11 +234,25 @@ export const NobodyFound: Story = {
 }
 
 export const RegistryFails: Story = {
-    args: {found: "nobody", failed: true},
+    args: {found: "nobody", lookup: ERegistryLookup.FAILED},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(canvas.getByRole("alert")).toHaveTextContent(
             "The registry could not be searched."
+        )
+        expect(
+            canvas.queryByText("No voter in the registry matches. Try searching by name or email.")
+        ).toBeNull()
+    },
+}
+
+/** A reviewer whose permission labels reach none of the elections of the enrollment's Post. */
+export const PostOutOfReach: Story = {
+    args: {found: "nobody", lookup: ERegistryLookup.OUT_OF_REACH},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(canvas.getByRole("status")).toHaveTextContent(
+            "Your permission labels don't reach this enrollment's Post, so its voters can't be looked up in the registry."
         )
         expect(
             canvas.queryByText("No voter in the registry matches. Try searching by name or email.")
