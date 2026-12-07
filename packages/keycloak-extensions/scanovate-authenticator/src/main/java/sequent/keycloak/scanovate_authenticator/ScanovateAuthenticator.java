@@ -769,7 +769,7 @@ public class ScanovateAuthenticator implements Authenticator {
               readMiddleName(context, reading, photo, docType, middleNameAttribute, ocrToken);
           reading = middleName.merged(reading);
         } else if (vizOcr.enabled()) {
-          warnMissingVizRule(context.getRealm().getName(), docType);
+          warnMissingVizRule(context.getRealm().getName(), documentTypeName(docType));
         }
       }
       storedAttributes =
@@ -880,7 +880,9 @@ public class ScanovateAuthenticator implements Authenticator {
       authSession.setAuthNote(MIDDLE_NAME_SOURCE_NOTE, source());
     }
 
-    /** viz-ocr reads are no longer flagged for review: tier B shows like A (tier C is discarded). */
+    /**
+     * viz-ocr reads are no longer flagged for review: tier B shows like A (tier C is discarded).
+     */
     List<String> reviewAttributes() {
       return List.of();
     }
@@ -901,10 +903,7 @@ public class ScanovateAuthenticator implements Authenticator {
       log.warnv(
           "capture: viz-ocr is enabled but the {0} store rules of realm {1} have no {2} rule for"
               + " /{3}: the middle name is not read",
-          docType,
-          realm,
-          AttributeRules.VIZ_PROCESS,
-          VizOcrClient.MIDDLE_NAME);
+          docType, realm, AttributeRules.VIZ_PROCESS, VizOcrClient.MIDDLE_NAME);
     }
   }
 
