@@ -306,6 +306,16 @@
     text-align: center;
     cursor: pointer;
 }
+/* The authenticator app's label is the long one: next to it, a tile is never narrower than its
+   longest word, so labels break between words only. */
+.sequent-auth .auth-channel-choice:has(#otp-channel-AUTHENTICATOR_APP) {
+    display: flex;
+    flex-wrap: wrap;
+}
+.sequent-auth .auth-channel-choice:has(#otp-channel-AUTHENTICATOR_APP) .auth-channel-option {
+    flex: 1 1 0;
+    overflow-wrap: normal;
+}
 .sequent-auth .auth-channel-option input {
     position: absolute;
     width: 1px;
