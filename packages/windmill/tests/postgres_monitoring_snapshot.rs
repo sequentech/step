@@ -12,9 +12,9 @@ mod schema;
 use chrono::Duration;
 use deadpool_postgres::{Client, Pool};
 use sequent_core::monitoring::config::Settings;
-use sequent_core::monitoring::payload::ScopePayload;
+use sequent_core::monitoring::payload::{Notice, ScopePayload};
 use sequent_core::monitoring::presets;
-use sequent_core::monitoring::sources::{DataSourceId, Measure, PendingProducer};
+use sequent_core::monitoring::sources::{DataSourceId, Measure};
 use serde_json::json;
 use uuid::Uuid;
 use windmill::postgres::monitoring_config::EventRef;
@@ -253,20 +253,23 @@ async fn a_pass_shows_what_it_counted_and_an_unchanged_one_writes_nothing() {
     );
     assert_eq!(poll.totals[&Measure::Posts], 2);
     assert_eq!(poll.totals[&Measure::Closed], 1);
-    assert_eq!(
+    let detections = payload(
         read(
             &mut client,
             &event,
             revision,
             DataSourceId::AttackDetections,
             &set,
-            "event"
+            "event",
         )
         .await,
-        ScopeRead::NotConnected {
-            reason: PendingProducer::AttackDetectionFeed
-        }
     );
+    assert_eq!(
+        detections.totals[&Measure::Detections],
+        0,
+        "no detection is a zero, not a source that is not connected"
+    );
+    assert_eq!(detections.notices, vec![Notice::DetectionsBySignInRules]);
     assert_eq!(
         read(
             &mut client,

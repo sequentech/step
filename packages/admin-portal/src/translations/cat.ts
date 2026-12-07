@@ -2707,6 +2707,7 @@ const catalanTranslation: TranslationType = {
                 "admin-dashboard-view": "Vista del Tauler d'Administració",
                 "monitoring-view": "Veure Taulers de Monitoratge",
                 "monitoring-configure": "Configurar Taulers de Monitoratge",
+                "monitoring-helpdesk-write": "Registrar incidències de suport i canviar-ne l'estat",
                 "election-event-signatures-tab": "Pestanya Signatures de l'Esdeveniment Electoral",
                 "signing-rules-read": "Signatures: veure accions protegides",
                 "signing-rules-write": "Signatures: editar accions protegides",
@@ -5234,6 +5235,7 @@ const catalanTranslation: TranslationType = {
                 notUpdated: "Encara sense recompte",
                 refresh: "cada {{seconds}} s",
                 export: "Exportar",
+                helpdesk: "Incidències de suport",
                 editDashboard: "Editar el tauler",
                 preset: "Valor predefinit de taulers",
                 reload: "Cerca xifres noves",
@@ -5294,6 +5296,14 @@ const catalanTranslation: TranslationType = {
                     "Dibuixat amb la configuració més recent; les xifres es compten amb ella a la propera passada.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Dibuixat amb la configuració actual: la configuració amb què es van comptar les xifres ja no es conserva.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Xifres provisionals: les deteccions es compten a partir dels esdeveniments d'inici de sessió amb les regles pròpies de Step fins que es connecti una font de detecció d'atacs.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Xifres provisionals: incidències registrades a Step fins que es connecti un sistema de suport.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Xifres provisionals: les deteccions es compten a partir dels esdeveniments d'inici de sessió amb les regles pròpies de Step fins que es connecti la font de detecció d'atacs de {{owner}}.",
             },
             unavailable: {
                 notConnected: "No connectat · {{reason}}",
@@ -5395,6 +5405,56 @@ const catalanTranslation: TranslationType = {
                         "{{widget}} ja no té l'opció «{{selector}}». Torneu a carregar el tauler i exporteu de nou.",
                     unknownOption:
                         "El valor triat per a «{{selector}}» a {{widget}} ja no s'ofereix. Torneu-lo a triar i exporteu.",
+                },
+            },
+            helpdesk: {
+                title: "Incidències de suport",
+                close: "Tancar",
+                saved: "Desat. Les xifres del tauler s'actualitzen en el recompte següent, en un màxim de {{seconds}} segons.",
+                timeZone: "Les hores són en {{timeZone}}.",
+                invalid: "Alguns valors de la incidència no s'accepten.",
+                log: {
+                    title: "Registrar incidència",
+                    post: "Lloc",
+                    region: "Regió",
+                    none: "Sense especificar",
+                    category: "Categoria",
+                    categoryHelp: "Obligatòria, com a màxim {{max}} caràcters.",
+                    reference: "Referència",
+                    referenceHelp:
+                        "La referència de la incidència en un sistema de suport, si en té.",
+                    status: "Estat",
+                    submit: "Registrar incidència",
+                },
+                list: {
+                    title: "Incidències",
+                    filter: "Mostrar",
+                    ALL: "Totes",
+                    PENDING: "Pendents",
+                    RESOLVED: "Resoltes",
+                    empty: "No hi ha incidències per mostrar.",
+                    loading: "S'estan carregant les incidències",
+                    failed: "No s'han pogut carregar les incidències.",
+                },
+                columns: {
+                    reference: "Referència",
+                    post: "Lloc",
+                    region: "Regió",
+                    category: "Categoria",
+                    status: "Estat",
+                    reported: "Notificada",
+                    resolved: "Resolta",
+                    actions: "Accions",
+                },
+                status: {
+                    OPEN: "Oberta",
+                    IN_PROGRESS: "En curs",
+                    RESOLVED: "Resolta",
+                },
+                actions: {
+                    markInProgress: "Marcar en curs",
+                    markResolved: "Marcar com a resolta",
+                    reopen: "Reobrir",
                 },
             },
             editor: {

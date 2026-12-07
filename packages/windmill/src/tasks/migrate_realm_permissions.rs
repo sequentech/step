@@ -17,7 +17,8 @@
 //! every administrator of an existing tenant would lose the event Messaging
 //! tab, Logs and Send Notification: the groups `admin` and `admin-light`
 //! get them as the realm template gives them ([`TEMPLATE_GROUP_GRANTS`]).
-//! Readiness verification is granted only to the administrator group.
+//! Readiness verification and the helpdesk issue log are granted only to
+//! the administrator group.
 //! Any group that manages messaging accounts or configurations can read
 //! the configuration. Only missing mappings are added; each is logged.
 
@@ -40,7 +41,7 @@ use tracing::{error, info, instrument};
 
 /// The permissions the migration adds, with the English label Users and
 /// Roles shows for each, which becomes the role's description.
-pub const MIGRATED_PERMISSIONS: [(Permissions, &str); 33] = [
+pub const MIGRATED_PERMISSIONS: [(Permissions, &str); 34] = [
     (
         Permissions::FORENSIC_READ,
         "Read isolated forensic network data",
@@ -149,6 +150,10 @@ pub const MIGRATED_PERMISSIONS: [(Permissions, &str); 33] = [
         "Reset the tenant to before its first configuration package",
     ),
     (Permissions::PUBLISH_ELECTION_WRITE, "Publish an Election"),
+    (
+        Permissions::MONITORING_HELPDESK_WRITE,
+        "Record helpdesk issues and change their status",
+    ),
 ];
 
 /// Roles each template group receives when upgrading an existing realm;
@@ -175,6 +180,8 @@ pub const TEMPLATE_GROUP_GRANTS: [(&str, &[Permissions]); 2] = [
             // Generate Publication for the whole event needs it; the COMELEC
             // template's `admin` lacked it (sequentech/meta#15827).
             Permissions::PUBLISH_WRITE,
+            // The Dashboard's helpdesk issue log (sequentech/meta#15842).
+            Permissions::MONITORING_HELPDESK_WRITE,
         ],
     ),
     (

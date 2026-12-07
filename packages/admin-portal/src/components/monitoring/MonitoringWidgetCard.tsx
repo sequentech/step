@@ -69,6 +69,8 @@ export interface MonitoringWidgetContext {
     /** The update being exported is gone: the dashboard is asked for the current one. */
     onSnapshotPruned?: () => void
     configure: EMonitoringCapability
+    /** Who delivers the attack detection feed, as the event's monitoring settings name them. */
+    detectionsOwner?: string | null
 }
 
 export interface MonitoringWidgetCardProps {
@@ -292,7 +294,7 @@ export function MonitoringWidgetCard({cell, context}: MonitoringWidgetCardProps)
                     </Box>
                     {render?.notices.map((notice) => (
                         <Typography key={notice} variant="caption" color="text.secondary">
-                            {noticeText(t, notice)}
+                            {noticeText(t, notice, {detectionsOwner: context.detectionsOwner})}
                         </Typography>
                     ))}
                 </Stack>
@@ -307,6 +309,7 @@ export function MonitoringWidgetCard({cell, context}: MonitoringWidgetCardProps)
                     tables={render.tables}
                     queries={widgetQueries(widget)}
                     notices={render.notices}
+                    detectionsOwner={context.detectionsOwner}
                 />
             ) : null}
             {context.snapshot ? (

@@ -27,7 +27,7 @@
 use super::config_store::get_live_config;
 use super::producers::{
     final_testing_state, poll_state, produce, voting_status, ElectionSet, Enrollment, EventFacts,
-    LoginRow, Post, SourceFigures, SourceStatus, VoterRow,
+    IssueRow, LoginRow, Post, SourceFigures, SourceStatus, VoterRow,
 };
 use super::projection::{load_event_places, refresh_voter_projection, FirstVoteSource};
 use crate::postgres::monitoring_config::EventRef;
@@ -74,7 +74,7 @@ pub const RECOUNT_EVERY: Duration = Duration::minutes(10);
 /// What reads the inputs and counts from them: a change to what a pass
 /// counts from, or to what the producers count (a new measure, say), bumps
 /// the leading number, so no run recorded before is trusted.
-const INPUTS_READER: &str = concat!("3/", env!("CARGO_PKG_VERSION"));
+const INPUTS_READER: &str = concat!("4/", env!("CARGO_PKG_VERSION"));
 
 /// What a pass counts from, recorded with the run it showed
 /// (`monitoring_snapshot_run.counted_inputs`). Two passes that find the same
@@ -103,6 +103,8 @@ pub struct CountedInputs {
     pub event: String,
     /// Every column of the event's sign-in counters.
     pub logins: String,
+    /// Every column of the event's helpdesk issues.
+    pub helpdesk: String,
     /// The sets of elections still asked for.
     pub sets: String,
     pub counted_at: DateTime<Utc>,
@@ -112,7 +114,7 @@ impl CountedInputs {
     /// What moved since `earlier`, the inputs of the shown run; nothing when
     /// counting again would count its figures.
     pub fn moved_since(&self, earlier: &CountedInputs) -> Vec<&'static str> {
-        let fields: [(&'static str, bool); 13] = [
+        let fields: [(&'static str, bool); 14] = [
             ("version", self.version != earlier.version),
             (
                 "settings_revision",
@@ -137,6 +139,7 @@ impl CountedInputs {
             ),
             ("event", self.event != earlier.event),
             ("logins", self.logins != earlier.logins),
+            ("helpdesk", self.helpdesk != earlier.helpdesk),
             ("sets", self.sets != earlier.sets),
         ];
         let mut moved: Vec<&'static str> = fields
@@ -817,6 +820,9 @@ const INPUT_DIGESTS: &str = "
                     ORDER BY l.bucket_start, l.event_type, l.registration, l.area_key), ''))
          FROM sequent_backend.monitoring_login_counter l
          WHERE l.tenant_id = $1 AND l.election_event_id = $2) AS logins,
+        (SELECT md5(COALESCE(string_agg(md5(h::text), '' ORDER BY h.id), ''))
+         FROM sequent_backend.monitoring_helpdesk_issue h
+         WHERE h.tenant_id = $1 AND h.election_event_id = $2) AS helpdesk,
         (SELECT md5(COALESCE(string_agg(md5(ROW(s.election_set_key, s.election_ids)::text), ''
                     ORDER BY s.election_set_key), ''))
          FROM sequent_backend.monitoring_election_set s
@@ -858,6 +864,7 @@ async fn counted_inputs(
         tally_sessions: row.get("tally_sessions"),
         event: row.get::<_, Option<String>>("event").unwrap_or_default(),
         logins: row.get("logins"),
+        helpdesk: row.get("helpdesk"),
         sets: row.get("sets"),
         counted_at: now,
     })
@@ -1422,6 +1429,29 @@ pub async fn load_facts(
             }
         })
         .collect();
+    let issues = transaction
+        .query(
+            "SELECT election_id, region, category, status, reported_at
+             FROM sequent_backend.monitoring_helpdesk_issue
+             WHERE tenant_id = $1 AND election_event_id = $2",
+            &params,
+        )
+        .await
+        .context("Failed to read the helpdesk issues")?
+        .iter()
+        .map(|row| {
+            let status: String = row.get("status");
+            Ok(IssueRow {
+                post_id: row.get("election_id"),
+                region: row.get("region"),
+                category: row.get("category"),
+                status: status
+                    .parse()
+                    .with_context(|| format!("Unknown helpdesk issue status {status}"))?,
+                reported_at: row.get("reported_at"),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
     let area_elections = places
         .areas
         .into_iter()
@@ -1435,6 +1465,7 @@ pub async fn load_facts(
         area_elections,
         area_regions,
         logins,
+        issues,
     })
 }
 
@@ -1693,6 +1724,7 @@ mod tests {
             tally_sessions: "t".to_string(),
             event: "ev".to_string(),
             logins: "l".to_string(),
+            helpdesk: "h".to_string(),
             sets: "x".to_string(),
             counted_at: Utc.with_ymd_and_hms(2026, 9, 30, 12, 0, 0).unwrap(),
         }
@@ -1710,6 +1742,13 @@ mod tests {
         let mut locked = inputs();
         locked.event = "ev2".to_string();
         assert_eq!(locked.moved_since(&earlier), vec!["event"], "a lockdown");
+        let mut reported = inputs();
+        reported.helpdesk = "h2".to_string();
+        assert_eq!(
+            reported.moved_since(&earlier),
+            vec!["helpdesk"],
+            "a helpdesk issue"
+        );
 
         let mut old = inputs();
         old.counted_at += RECOUNT_EVERY;

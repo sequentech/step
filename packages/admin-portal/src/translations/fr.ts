@@ -2718,6 +2718,8 @@ const frenchTranslation: TranslationType = {
                 "admin-dashboard-view": "Vue du Tableau de Bord d'Administration",
                 "monitoring-view": "Voir les Tableaux de Bord de Suivi",
                 "monitoring-configure": "Configurer les Tableaux de Bord de Suivi",
+                "monitoring-helpdesk-write":
+                    "Enregistrer les incidents d'assistance et modifier leur statut",
                 "election-event-signatures-tab": "Onglet Signatures de l'Événement Électoral",
                 "signing-rules-read": "Signatures : voir les actions protégées",
                 "signing-rules-write": "Signatures : modifier les actions protégées",
@@ -5267,6 +5269,7 @@ const frenchTranslation: TranslationType = {
                 notUpdated: "Pas encore compté",
                 refresh: "toutes les {{seconds}} s",
                 export: "Exporter",
+                helpdesk: "Incidents d'assistance",
                 editDashboard: "Modifier le tableau de bord",
                 preset: "Préréglage de tableaux de bord",
                 reload: "Chercher de nouveaux chiffres",
@@ -5327,6 +5330,14 @@ const frenchTranslation: TranslationType = {
                     "Dessiné avec les derniers réglages ; les chiffres sont comptés avec eux au prochain passage.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Dessiné avec les réglages actuels : ceux avec lesquels les chiffres ont été comptés ne sont plus conservés.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Chiffres provisoires : les détections sont comptées à partir des événements de connexion selon les règles propres à Step jusqu'à ce qu'un flux de détection d'attaques soit connecté.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Chiffres provisoires : incidents enregistrés dans Step jusqu'à ce qu'un système d'assistance soit connecté.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Chiffres provisoires : les détections sont comptées à partir des événements de connexion selon les règles propres à Step jusqu'à ce que le flux de détection d'attaques de {{owner}} soit connecté.",
             },
             unavailable: {
                 notConnected: "Non connecté · {{reason}}",
@@ -5429,6 +5440,56 @@ const frenchTranslation: TranslationType = {
                         "{{widget}} n'a plus le choix « {{selector}} ». Rechargez le tableau de bord et exportez à nouveau.",
                     unknownOption:
                         "La valeur choisie pour « {{selector}} » dans {{widget}} n'est plus proposée. Choisissez-la à nouveau et exportez.",
+                },
+            },
+            helpdesk: {
+                title: "Incidents d'assistance",
+                close: "Fermer",
+                saved: "Enregistré. Les chiffres du tableau de bord suivront au prochain comptage, d'ici {{seconds}} secondes.",
+                timeZone: "Les heures sont en {{timeZone}}.",
+                invalid: "Certaines valeurs de l'incident ne sont pas acceptées.",
+                log: {
+                    title: "Enregistrer un incident",
+                    post: "Poste",
+                    region: "Région",
+                    none: "Non précisé",
+                    category: "Catégorie",
+                    categoryHelp: "Obligatoire, {{max}} caractères au maximum.",
+                    reference: "Référence",
+                    referenceHelp:
+                        "La référence de l'incident dans un système d'assistance, s'il en a une.",
+                    status: "Statut",
+                    submit: "Enregistrer l'incident",
+                },
+                list: {
+                    title: "Incidents",
+                    filter: "Afficher",
+                    ALL: "Tous",
+                    PENDING: "En attente",
+                    RESOLVED: "Résolus",
+                    empty: "Aucun incident à afficher.",
+                    loading: "Chargement des incidents",
+                    failed: "Les incidents n'ont pas pu être chargés.",
+                },
+                columns: {
+                    reference: "Référence",
+                    post: "Poste",
+                    region: "Région",
+                    category: "Catégorie",
+                    status: "Statut",
+                    reported: "Signalé",
+                    resolved: "Résolu",
+                    actions: "Actions",
+                },
+                status: {
+                    OPEN: "Ouvert",
+                    IN_PROGRESS: "En cours",
+                    RESOLVED: "Résolu",
+                },
+                actions: {
+                    markInProgress: "Marquer en cours",
+                    markResolved: "Marquer comme résolu",
+                    reopen: "Rouvrir",
                 },
             },
             editor: {

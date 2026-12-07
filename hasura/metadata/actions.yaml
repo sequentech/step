@@ -3044,6 +3044,51 @@ actions:
           - role: admin-user
           - role: monitoring-view
       comment: Export a monitoring dashboard's figures as CSV or SQL
+    - name: monitoringListHelpdeskIssues
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/monitoring/helpdesk/list-issues
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+          - role: monitoring-helpdesk-write
+      comment: List an election event's helpdesk issues recorded in Step
+    - name: monitoringRecordHelpdeskIssues
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/monitoring/helpdesk/record-issues
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+          - role: monitoring-helpdesk-write
+      comment: Record helpdesk issues, or update those whose reference the event has
+    - name: monitoringSetHelpdeskIssueStatus
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/monitoring/helpdesk/set-issue-status
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+          - role: monitoring-helpdesk-write
+      comment: Change a helpdesk issue's status
     - name: signingCheckCertificate
       definition:
           kind: synchronous
@@ -3822,6 +3867,10 @@ custom_types:
         - name: MonitoringHistoryEntry
         - name: MonitoringGetConfigOutput
         - name: MonitoringExportOutput
+        - name: MonitoringHelpdeskIssue
+        - name: MonitoringListHelpdeskIssuesOutput
+        - name: MonitoringRecordHelpdeskIssuesOutput
+        - name: MonitoringSetHelpdeskIssueStatusOutput
         - name: GetManualVerificationOutput
         - name: GetRealmAttributesOutput
         - name: UpdateRealmAttributesOutput

@@ -3263,6 +3263,7 @@ const englishTranslation = {
                 "admin-dashboard-view": "Admin Dashboard View",
                 "monitoring-view": "View Monitoring Dashboards",
                 "monitoring-configure": "Configure Monitoring Dashboards",
+                "monitoring-helpdesk-write": "Record helpdesk issues and change their status",
                 "election-event-signatures-tab": "Election Event Signatures Tab",
                 "signing-rules-read": "Signatures: read protected actions",
                 "signing-rules-write": "Signatures: edit protected actions",
@@ -5782,6 +5783,7 @@ const englishTranslation = {
                 notUpdated: "Not counted yet",
                 refresh: "every {{seconds}} s",
                 export: "Export",
+                helpdesk: "Helpdesk issues",
                 editDashboard: "Edit dashboard",
                 preset: "Dashboard preset",
                 reload: "Check for new figures",
@@ -5842,6 +5844,14 @@ const englishTranslation = {
                     "Drawn with the latest settings; the figures are counted with them in the next pass.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Drawn with the current settings: those the figures were counted under are no longer kept.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Interim figures: detections are counted from sign-in events by Step's own rules until an attack detection feed is connected.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Interim figures: issues recorded in Step until a helpdesk system is connected.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Interim figures: detections are counted from sign-in events by Step's own rules until {{owner}}'s attack detection feed is connected.",
             },
             unavailable: {
                 notConnected: "Not connected · {{reason}}",
@@ -5943,6 +5953,55 @@ const englishTranslation = {
                         "{{widget}} no longer has the choice “{{selector}}”. Reload the dashboard and export again.",
                     unknownOption:
                         "The value chosen for “{{selector}}” in {{widget}} is no longer offered. Choose it again and export.",
+                },
+            },
+            helpdesk: {
+                title: "Helpdesk issues",
+                close: "Close",
+                saved: "Saved. The dashboard's figures follow on the next count, within {{seconds}} seconds.",
+                timeZone: "Times are in {{timeZone}}.",
+                invalid: "Some of the issue's values are not accepted.",
+                log: {
+                    title: "Log issue",
+                    post: "Post",
+                    region: "Region",
+                    none: "None",
+                    category: "Category",
+                    categoryHelp: "Required, at most {{max}} characters.",
+                    reference: "Reference",
+                    referenceHelp: "The issue's reference in a helpdesk system, if it has one.",
+                    status: "Status",
+                    submit: "Log issue",
+                },
+                list: {
+                    title: "Issues",
+                    filter: "Show",
+                    ALL: "All",
+                    PENDING: "Pending",
+                    RESOLVED: "Resolved",
+                    empty: "No issues to show.",
+                    loading: "Loading issues",
+                    failed: "The issues could not be loaded.",
+                },
+                columns: {
+                    reference: "Reference",
+                    post: "Post",
+                    region: "Region",
+                    category: "Category",
+                    status: "Status",
+                    reported: "Reported",
+                    resolved: "Resolved",
+                    actions: "Actions",
+                },
+                status: {
+                    OPEN: "Open",
+                    IN_PROGRESS: "In progress",
+                    RESOLVED: "Resolved",
+                },
+                actions: {
+                    markInProgress: "Mark in progress",
+                    markResolved: "Mark resolved",
+                    reopen: "Reopen",
                 },
             },
             editor: {

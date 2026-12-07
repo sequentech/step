@@ -153,6 +153,9 @@
 /monitoring/export
 /monitoring/get-config
 /monitoring/get-dashboard
+/monitoring/helpdesk/list-issues
+/monitoring/helpdesk/record-issues
+/monitoring/helpdesk/set-issue-status
 /monitoring/list-config
 /monitoring/list-dashboards
 /monitoring/list-presets
