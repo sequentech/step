@@ -6546,6 +6546,7 @@ const basqueTranslation: TranslationType = {
                 sendTo: "Bidali {{count}} helburutara",
                 awaiting: "{{item}}: sinaduren zain",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",

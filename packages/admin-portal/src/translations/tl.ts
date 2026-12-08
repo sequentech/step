@@ -6680,6 +6680,7 @@ const tagalogTranslation: TranslationType = {
                 sendTo: "Ipadala sa {{count}} destinasyon",
                 awaiting: "{{item}}: naghihintay ng mga pirma",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",

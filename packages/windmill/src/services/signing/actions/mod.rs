@@ -694,6 +694,7 @@ pub async fn run_claimed(
                             "The stored proof has no active direct HSM scope.",
                         ),
                         &progress,
+                        request.action,
                     )
                     .await;
                 }
@@ -723,6 +724,7 @@ pub async fn run_claimed(
                                 "The request lacks an applied server-managed signing quorum.",
                             ),
                             &progress,
+                            request.action,
                         )
                         .await;
                     }
@@ -757,7 +759,9 @@ pub async fn run_claimed(
                     };
                 match committed {
                     Ok(result) => result,
-                    Err(error) => return settle_failure(client, task, error, &progress).await,
+                    Err(error) => {
+                        return settle_failure(client, task, error, &progress, request.action).await
+                    }
                 }
             }
         };
@@ -810,22 +814,44 @@ pub async fn run_claimed(
     Ok(RunOutcome::Executed(result))
 }
 
+/// How a failed effect settles: the code that fails the request, with the
+/// reasons it shows, or `None` to leave it for the sweeper. A refusal fails
+/// it with its code; a failure after acting fails it as [`EFFECT_PARTIAL`],
+/// except a report release the electoral log's key service could not sign
+/// for (meta#15867): its effect rolled back whole (the document and release
+/// rows, the stored manifest's row), nothing was appended to the log (the
+/// entry is signed before it is appended, and a repeated report entry
+/// appends nothing), and the e-mail waits for the commit, so the sweeper
+/// may run it again.
+pub fn failure_code(
+    error: &anyhow::Error,
+    reached_outside: bool,
+    action: SigningAction,
+) -> Option<(String, Vec<String>)> {
+    if let Some(refused) = error.downcast_ref::<EffectRefused>() {
+        return Some((refused.code.clone(), refused.reasons.clone()));
+    }
+    let retryable =
+        reports::releases_a_report(action) && electoral_log::signer::is_signer_unavailable(error);
+    (reached_outside && !retryable).then(|| (EFFECT_PARTIAL.to_owned(), Vec::new()))
+}
+
 /// A failed effect: a refusal, or a failure after acting, fails the request;
-/// a failure before acting leaves it for the sweeper.
+/// a failure before acting leaves it for the sweeper ([`failure_code`]).
 async fn settle_failure(
     client: &mut Client,
     task: &SignedActionTask,
     error: anyhow::Error,
     progress: &EffectProgress,
+    action: SigningAction,
 ) -> Result<RunOutcome> {
-    let (code, reasons) = match error.downcast_ref::<EffectRefused>() {
-        Some(refused) => (Some(refused.code.clone()), refused.reasons.clone()),
-        None if progress.reached_outside() => (Some(EFFECT_PARTIAL.to_owned()), Vec::new()),
+    let (code, reasons) = match failure_code(&error, progress.reached_outside(), action) {
+        Some((code, reasons)) => (Some(code), reasons),
         None => (None, Vec::new()),
     };
     let transaction = client.transaction().await?;
     let Some(code) = code else {
-        warn!(request_id = %task.request_id, "the signed action failed before acting: {error:#}");
+        warn!(request_id = %task.request_id, "the signed action failed and is left to try again: {error:#}");
         set_signed_action_task_status(
             &transaction,
             task.tenant_id,

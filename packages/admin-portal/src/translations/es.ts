@@ -7083,6 +7083,7 @@ const spanishTranslation: TranslationType = {
                 sendTo: "Enviar a {{count}} destinos",
                 awaiting: "{{item}}: esperando firmas",
                 awaitingProgress: "{{item}}: esperando firmas ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: la firma falló. Abre la solicitud para ver por qué",
                 downloadSignedItem: "Descargar PDF firmado de {{item}}",
                 reportTitle: {
                     post: "{{report}} – {{post}}",
