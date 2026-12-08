@@ -84,11 +84,35 @@ pub fn removed_on_import<'a>(
         .collect()
 }
 
+/// Whether `role` is one of the realm roles this release knows
+/// ([`Permissions`]): an import creates such a role when the tenant realm
+/// lacks it, instead of refusing the package (a realm made before the
+/// release, or one whose `migrate-realm-permissions` run never finished).
+pub fn catalog_role(role: &str) -> bool {
+    role.parse::<Permissions>().is_ok() && RealmRolePolicy::require_ordinary(role).is_ok()
+}
+
+/// The roles the package's groups request that the realm lacks but the
+/// release knows: the import creates them before granting. Preview and apply
+/// both decide with this.
+pub fn roles_to_create(
+    wanted: &[GroupRoles],
+    realm_roles: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    wanted
+        .iter()
+        .flat_map(|row| row.roles.iter())
+        .filter(|role| !realm_roles.contains(*role) && catalog_role(role))
+        .cloned()
+        .collect()
+}
+
 /// The role section's changes. `current` maps each existing group to the
 /// realm roles assigned to it; `realm_roles` are the roles the realm defines.
 /// Like the importer, a listed group gets exactly its roles (additions and
 /// removals, except roles [`kept_on_import`]) and groups not listed are left
-/// alone.
+/// alone. A missing role the release knows ([`roles_to_create`]) is listed
+/// as a role to create; any other missing role blocks the section.
 pub fn role_changes(
     wanted: &[GroupRoles],
     current: &BTreeMap<String, BTreeSet<String>>,
@@ -96,16 +120,26 @@ pub fn role_changes(
 ) -> SectionPreview {
     let mut blockers = Vec::new();
     let mut changes = Vec::new();
-    let mut needs_apply = false;
+    let to_create = roles_to_create(wanted, realm_roles);
+    let mut needs_apply = !to_create.is_empty();
+    for role in &to_create {
+        changes.push(json!({
+            "role": role,
+            "action": format!("will create role {role}"),
+        }));
+    }
     for row in wanted {
         let unknown: Vec<&String> = row
             .roles
             .iter()
-            .filter(|role| !realm_roles.contains(*role))
+            .filter(|role| !realm_roles.contains(*role) && !to_create.contains(*role))
             .collect();
         if !unknown.is_empty() {
             blockers.push(format!(
-                "group '{}' requests roles the realm does not define: {}",
+                "group '{}' requests roles neither the realm nor this release defines: {} \
+                 (if a newer release defines them, upgrade and run \
+                 `step-cli step migrate-realm-permissions`; otherwise fix the package's \
+                 Permissions tab)",
                 row.group,
                 unknown
                     .iter()
