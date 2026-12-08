@@ -219,6 +219,7 @@ const catalanTranslation: TranslationType = {
             openElection: "Oberta",
             closedElection: "Tancada",
             pausedElection: "En pausa",
+            notStartedElection: "No iniciada",
             voted: "Votat",
             notVoted: "No votat",
             resultsButton: "Resultats de la Votació",

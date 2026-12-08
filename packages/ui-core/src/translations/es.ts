@@ -222,6 +222,7 @@ const spanishTranslation: TranslationType = {
             openElection: "Abierta",
             closedElection: "Cerrada",
             pausedElection: "En pausa",
+            notStartedElection: "No iniciada",
             voted: "Votado",
             notVoted: "No votado",
             resultsButton: "Resultados de Votación",

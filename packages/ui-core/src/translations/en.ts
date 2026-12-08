@@ -221,6 +221,7 @@ const englishTranslation = {
             openElection: "Open",
             closedElection: "Closed",
             pausedElection: "Paused",
+            notStartedElection: "Not started",
             voted: "Voted",
             notVoted: "Not voted",
             resultsButton: "Ballot Results",

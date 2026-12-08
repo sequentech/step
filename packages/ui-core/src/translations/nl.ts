@@ -221,6 +221,7 @@ const dutchTranslation: TranslationType = {
             openElection: "Geopend",
             closedElection: "Gesloten",
             pausedElection: "Gepauzeerd",
+            notStartedElection: "Niet gestart",
             voted: "Gestemd",
             notVoted: "Niet gestemd",
             resultsButton: "Verkiezingsuitslag",
