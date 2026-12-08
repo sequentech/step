@@ -6586,6 +6586,7 @@ const dutchTranslation: TranslationType = {
                 sendTo: "Verzenden naar {{count}} bestemmingen",
                 awaiting: "{{item}}: wacht op handtekeningen",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",

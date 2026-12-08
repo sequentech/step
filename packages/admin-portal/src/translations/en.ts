@@ -7192,6 +7192,7 @@ const englishTranslation = {
                 sendTo: "Send to {{count}} destinations",
                 awaiting: "{{item}}: awaiting signatures",
                 awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
                 downloadSignedItem: "Download signed {{item}} PDF",
                 reportTitle: {
                     post: "{{report}} – {{post}}",

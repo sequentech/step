@@ -360,3 +360,54 @@ fn a_task_reads_its_celery_arguments() {
     assert_eq!(task.request_id.to_string(), ids[2]);
     assert!(SignedActionTask::parse(&ids[0], &ids[1], "not-a-uuid", &ids[3]).is_err());
 }
+
+/// rc.66: an initialization report whose manifest post found the key service
+/// down failed for good (`effect-partial`) though its effect rolled back.
+#[test]
+fn a_report_release_the_key_service_could_not_sign_is_tried_again() {
+    use super::{failure_code, EFFECT_PARTIAL};
+    use electoral_log::signer::SignerUnavailable;
+    use sequent_core::signing::SigningAction;
+
+    let unavailable = || {
+        anyhow::Error::new(SignerUnavailable::new("the key service is unreachable"))
+            .context("Error posting the report's hash manifest to the electoral log")
+    };
+    let partial = Some((EFFECT_PARTIAL.to_owned(), Vec::new()));
+    // A report release: left for the sweeper.
+    assert_eq!(
+        failure_code(&unavailable(), true, SigningAction::GenerateReports),
+        None
+    );
+    assert_eq!(
+        failure_code(&unavailable(), true, SigningAction::GenerateElectionReturns),
+        None
+    );
+    // Any other failure after acting still fails it.
+    assert_eq!(
+        failure_code(
+            &anyhow::anyhow!("Error uploading the signed report"),
+            true,
+            SigningAction::GenerateReports
+        ),
+        partial
+    );
+    // Another action that reached outside keeps failing as before.
+    assert_eq!(
+        failure_code(&unavailable(), true, SigningAction::CloseVoting),
+        partial
+    );
+    // Before acting, and refusals, are unchanged.
+    assert_eq!(
+        failure_code(&unavailable(), false, SigningAction::CloseVoting),
+        None
+    );
+    assert_eq!(
+        failure_code(
+            &refuse("revision-changed", "changed"),
+            true,
+            SigningAction::GenerateReports
+        ),
+        Some(("revision-changed".to_owned(), Vec::new()))
+    );
+}
