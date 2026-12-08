@@ -392,9 +392,37 @@ fn a_report_release_the_key_service_could_not_sign_is_tried_again() {
         ),
         partial
     );
-    // Another action that reached outside keeps failing as before.
+    // rc.66: closing voting whose board entry found the key service down
+    // rolled back (the Post still open): left for the sweeper, as is opening.
+    let close_unavailable = || {
+        anyhow::Error::new(SignerUnavailable::new("the key service is unreachable"))
+            .context("error posting to the electoral log")
+    };
     assert_eq!(
-        failure_code(&unavailable(), true, SigningAction::CloseVoting),
+        failure_code(&close_unavailable(), true, SigningAction::CloseVoting),
+        None
+    );
+    assert_eq!(
+        failure_code(&close_unavailable(), true, SigningAction::OpenVoting),
+        None
+    );
+    // Closing voting that failed otherwise after acting still fails it.
+    assert_eq!(
+        failure_code(
+            &anyhow::anyhow!("Error updating election voting status"),
+            true,
+            SigningAction::CloseVoting
+        ),
+        partial
+    );
+    // An action left out (approving a voter changes Keycloak outside the
+    // transaction) keeps failing as before.
+    assert_eq!(
+        failure_code(&unavailable(), true, SigningAction::ApproveVoter),
+        partial
+    );
+    assert_eq!(
+        failure_code(&unavailable(), true, SigningAction::TransmitResults),
         partial
     );
     // Before acting, and refusals, are unchanged.
