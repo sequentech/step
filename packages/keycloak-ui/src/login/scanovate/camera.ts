@@ -537,6 +537,20 @@ const FILL_LEAST = 1.001
 const FILL_BLEED = 1
 /** A part of the box this much of its size, a shade over the camera, grows with it whatever it reaches. */
 const FILL_SHADE = 0.95
+/**
+ * A part of the box no thicker than this is a line, such as Scanovate's
+ * moving line (`moving_line`, 3 px) sweeping across the camera, not the frame
+ * the document goes in: measured as the frame, it would move the camera under
+ * itself as it sweeps.
+ */
+const FILL_LINE = 8
+/**
+ * A window at least this high is not a phone held sideways. When the frame the
+ * document goes in keeps the camera from covering such a window, as on a large
+ * tablet held sideways, the camera is kept whole in it rather than pushed off
+ * its bottom by the clearance under the title.
+ */
+const FILL_WHOLE_HEIGHT = 600
 
 type Edges = Pick<DOMRectReadOnly, "top" | "bottom" | "width" | "height">
 
@@ -729,7 +743,7 @@ const pixels = (value: number) => `${Math.round(value * 100) / 100}px`
 function framePart(part: Element, area: DOMRect): DOMRect | null {
     if (part.localName === "video" || part.localName === "canvas") return null
     const shape = part.getBoundingClientRect()
-    if (shape.width === 0 || shape.height === 0) return null
+    if (shape.width <= FILL_LINE || shape.height <= FILL_LINE) return null
     if (shape.width >= area.width * FILL_SHADE && shape.height >= area.height * FILL_SHADE) {
         return null
     }
@@ -786,9 +800,14 @@ function fill(box: HTMLElement, width: number, height: number, clear: Clearance)
     const x = framed
         ? place(width / 2, clear.side - scale * left, width - clear.side - scale * right)
         : width / 2
-    const y = framed
+    const framedY = framed
         ? place(height / 2, clear.top - scale * top, height - clear.bottom - scale * bottom)
         : height / 2
+    const shownHalf = (scale * boxHeight) / 2
+    const y =
+        height >= FILL_WHOLE_HEIGHT && 2 * shownHalf <= height
+            ? place(framedY, shownHalf, height - shownHalf)
+            : framedY
     setOwn(box, FILL_SCALE, `${Math.round(scale * 10000) / 10000}`)
     setOwn(box, FILL_X, pixels(x - laidX))
     setOwn(box, FILL_Y, pixels(y - laidY))
