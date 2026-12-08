@@ -228,7 +228,7 @@ export const ServerErrors: Story = {
     },
 }
 
-type PhoneOptions = {hiddenInput: () => {phone: string; country: string}}
+type PhoneOptions = {hiddenInput: () => {phone: string; country?: string}}
 
 // Stand-ins for the scripts the theme's resources serve in Keycloak.
 function installWidgets() {
@@ -479,6 +479,50 @@ export const ChannelChoiceNumberAndConsent: Story = {
         await expect(data.getAll("sequent.message-consent")).toEqual([])
         await expect(data.get("sequent.notice-channel")).toBeNull()
         await expect(canvas.queryByText(/notices to my/)).toBeNull()
+    },
+}
+
+// The SMS number is the profile's phone; WhatsApp and Viber ask for their own.
+const PHONE_CHOICE = {
+    ...CHANNEL_CHOICE,
+    profile: {
+        attributesByName: {
+            ...CHANNEL_CHOICE.profile.attributesByName,
+            mobile: attribute("mobile", "Mobile", {annotations: {inputType: "tel"}}),
+        },
+    },
+}
+
+/**
+ * WhatsApp and Viber numbers get the SMS number's prefix selector, and post what it posts for
+ * the same input.
+ */
+export const ChannelNumbersUseThePhonePrefixSelector: Story = {
+    args: {kcContext: PHONE_CHOICE},
+    beforeEach: installWidgets,
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        await choosePost(canvasElement, "post-a")
+        const form = registerForm(canvasElement)
+        const sms = canvasElement.querySelector<HTMLInputElement>("#mobile")!
+        await waitFor(() => expect(sms.closest(".iti")).not.toBeNull())
+        await userEvent.type(sms, "+15550000999")
+        for (const [channel, field] of [
+            ["WhatsApp", "sequent.whatsapp-number"],
+            ["Viber", "sequent.viber-number"],
+        ]) {
+            await userEvent.click(canvas.getByRole("radio", {name: channel}))
+            const number = canvas.getByLabelText(new RegExp(`^${channel} number`))
+            await waitFor(() => expect(number.closest(".iti")).not.toBeNull())
+            await expect(number).toBeRequired()
+            await expect(number).toHaveAttribute("name", `${field}-input`)
+            await userEvent.type(number, "+15550000999")
+            form.dispatchEvent(new Event("submit", {cancelable: true}))
+            const data = new FormData(form)
+            await expect(data.get(field)).toBe("+15550000999")
+            await expect(data.get(field)).toBe(data.get("mobile"))
+        }
     },
 }
 
@@ -1001,6 +1045,128 @@ export const AuthenticatorAppThenAChannel: Story = {
         data = new FormData(registerForm(canvasElement))
         await expect(data.get("sequent.otp-channel")).toBe("EMAIL")
         await expect(data.get("sequent.second-factor")).toBe("MESSAGE_CODE")
+    },
+}
+
+// A realm's loginCustomCss that shows the email block only for codes by Email, as rc.66's did:
+// it forgot the app, which needs the email too.
+const EMAIL_ONLY_FOR_EMAIL_CSS = `
+#kc-register-form div:has(> label[for='email']) { display: none; }
+#kc-register-form:has(#otp-channel-EMAIL:checked) div:has(> label[for='email']) { display: block; }
+`
+const APP_CHOICE_WITH_REALM_CSS = {
+    ...APP_CHOICE,
+    sequent: {loginCustomCss: EMAIL_ONLY_FOR_EMAIL_CSS},
+}
+
+const submitButton = (canvasElement: HTMLElement) =>
+    registerForm(canvasElement).querySelector<HTMLButtonElement>("button[type='submit']")!
+
+const invalidControls = (canvasElement: HTMLElement) =>
+    [...registerForm(canvasElement).querySelectorAll<HTMLInputElement>(":invalid")].map(
+        (control) => control.name || control.id
+    )
+
+/** The mock's default profile and password, filled with synthetic values. */
+const fillDefaults = async (canvasElement: HTMLElement) => {
+    const values: Record<string, string> = {
+        username: "synthetic-voter",
+        firstName: "Synthetic",
+        lastName: "Voter",
+        password: "Synthetic-pass-1",
+        "password-confirm": "Synthetic-pass-1",
+    }
+    for (const [id, value] of Object.entries(values)) {
+        await userEvent.type(canvasElement.querySelector<HTMLInputElement>(`#${id}`)!, value)
+    }
+}
+
+/** Records whether the browser lets the form submit, without leaving the page. */
+const watchSubmit = (canvasElement: HTMLElement) => {
+    const submitted = {count: 0}
+    registerForm(canvasElement).addEventListener("submit", (event) => {
+        event.preventDefault()
+        submitted.count += 1
+    })
+    return submitted
+}
+
+/**
+ * Realm CSS can't hide the email the app requires: it stays on screen and required, and the
+ * form submits.
+ */
+export const AuthenticatorAppEmailShownDespiteRealmCss: Story = {
+    args: {kcContext: APP_CHOICE_WITH_REALM_CSS},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        const submitted = watchSubmit(canvasElement)
+        await choosePost(canvasElement, "post-a")
+        // Optional, the email follows the realm's CSS.
+        await expect(emailField(canvasElement)).not.toBeVisible()
+
+        await userEvent.click(canvas.getByRole("radio", {name: "Authenticator app"}))
+        await expect(emailField(canvasElement)).toBeVisible()
+        await expect(emailField(canvasElement)).toBeRequired()
+        await expect(emailMarkedRequired(canvasElement)).toBe(true)
+
+        await userEvent.type(emailField(canvasElement), "voter@example.test")
+        await userEvent.click(canvas.getByRole("checkbox", {name: EMAIL_CONSENT}))
+        await fillDefaults(canvasElement)
+        await expect(invalidControls(canvasElement)).toEqual([])
+        await userEvent.click(submitButton(canvasElement))
+        await waitFor(() => expect(submitted.count).toBe(1))
+        const data = new FormData(registerForm(canvasElement))
+        await expect(data.get("email")).toBe("voter@example.test")
+        await expect(data.get("sequent.second-factor")).toBe("AUTHENTICATOR_APP")
+    },
+}
+
+/** With SMS the email isn't required, so the realm's CSS may hide it and the form submits. */
+export const SmsEmailOptionalUnderRealmCss: Story = {
+    args: {kcContext: APP_CHOICE_WITH_REALM_CSS},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        const submitted = watchSubmit(canvasElement)
+        await choosePost(canvasElement, "post-a")
+        await userEvent.click(canvas.getByRole("radio", {name: "SMS"}))
+        await expect(emailField(canvasElement)).not.toBeRequired()
+        await expect(emailMarkedRequired(canvasElement)).toBe(false)
+        await expect(emailField(canvasElement)).not.toBeVisible()
+
+        await userEvent.click(canvas.getByRole("checkbox", {name: SMS_CONSENT}))
+        await fillDefaults(canvasElement)
+        await expect(invalidControls(canvasElement)).toEqual([])
+        await userEvent.click(submitButton(canvasElement))
+        await waitFor(() => expect(submitted.count).toBe(1))
+    },
+}
+
+/**
+ * Realm CSS that hides the input itself, where the page can't show it: the browser still submits,
+ * and the server's validation answers, instead of refusing the form with no message.
+ */
+export const HiddenRequiredFieldNeverBlocksSubmit: Story = {
+    args: {
+        kcContext: {
+            ...APP_CHOICE,
+            sequent: {loginCustomCss: "#email { display: none !important; }"},
+        },
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        const submitted = watchSubmit(canvasElement)
+        await choosePost(canvasElement, "post-a")
+        await userEvent.click(canvas.getByRole("radio", {name: "Authenticator app"}))
+        await expect(emailField(canvasElement)).toBeRequired()
+        await userEvent.click(canvas.getByRole("checkbox", {name: EMAIL_CONSENT}))
+        await fillDefaults(canvasElement)
+        // Required, empty and hidden: the browser alone would refuse the form.
+        await expect(invalidControls(canvasElement)).toEqual(["email"])
+        await userEvent.click(submitButton(canvasElement))
+        await waitFor(() => expect(submitted.count).toBe(1))
     },
 }
 
