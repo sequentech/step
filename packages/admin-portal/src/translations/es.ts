@@ -7176,7 +7176,7 @@ const spanishTranslation: TranslationType = {
                 unconfiguredZone:
                     "{{zone}} no es una de las zonas horarias configuradas del evento. Elige una de ellas.",
                 pastVotingTime:
-                    "Esta hora ya pasó o falta menos de {{minutes}} minutos: si el cambio necesita firmas, el planificador lo rechazará. Revisa la fecha o usa {{action}}.",
+                    "Esta hora ya pasó o falta menos de {{minutes}} minutos, y abrir o cerrar la votación necesita firmas, así que el planificador podría no ejecutarlo a tiempo. Si no se ejecuta, usa la acción firmada {{action}}.",
             },
             schedule: {
                 allElections: "Todas las elecciones",

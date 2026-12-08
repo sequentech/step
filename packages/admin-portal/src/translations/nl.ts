@@ -6682,7 +6682,7 @@ const dutchTranslation: TranslationType = {
                 unconfiguredZone:
                     "{{zone}} is geen van de geconfigureerde tijdzones van het evenement. Kies er een.",
                 pastVotingTime:
-                    "Dit tijdstip ligt in het verleden of is minder dan {{minutes}} minuten weg: als deze wijziging handtekeningen nodig heeft, weigert de planner haar. Controleer de datum of gebruik {{action}}.",
+                    "Dit tijdstip ligt in het verleden of is minder dan {{minutes}} minuten weg, en het openen of sluiten van de stemming vereist handtekeningen, dus de planner voert het mogelijk niet op tijd uit. Als het niet wordt uitgevoerd, gebruik dan de ondertekende actie {{action}}.",
             },
             schedule: {
                 allElections: "Alle verkiezingen",

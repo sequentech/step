@@ -6665,7 +6665,7 @@ const catalanTranslation: TranslationType = {
                 unconfiguredZone:
                     "{{zone}} no és un dels fusos horaris configurats de l'esdeveniment. Trieu-ne un.",
                 pastVotingTime:
-                    "Aquesta hora ja ha passat o falten menys de {{minutes}} minuts: si el canvi necessita signatures, el planificador el rebutjarà. Revisa la data o fes servir {{action}}.",
+                    "Aquesta hora ja ha passat o falten menys de {{minutes}} minuts, i obrir o tancar la votació necessita signatures, així que el planificador podria no executar-ho a temps. Si no s'executa, fes servir l'acció signada {{action}}.",
             },
             schedule: {
                 allElections: "Totes les eleccions",

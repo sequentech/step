@@ -565,7 +565,7 @@ fn lockdown_keeps_only_the_voting_window_editable() {
 }
 
 #[test]
-fn a_signed_voting_transition_in_the_past_or_too_soon_is_refused() {
+fn a_signed_voting_transition_in_the_past_or_too_soon_gets_a_warning() {
     // 2026-12-08 07:21 UTC; the admin picked 2026-11-20 17:00 Manila.
     let now = utc("2026-12-08T07:21:24Z");
     let past = utc("2026-11-20T09:00:00Z");
@@ -573,22 +573,24 @@ fn a_signed_voting_transition_in_the_past_or_too_soon_is_refused() {
         EventProcessors::START_VOTING_PERIOD,
         EventProcessors::END_VOTING_PERIOD,
     ] {
-        let refusal = too_soon_to_sign_refusal(&processor, past, None, now).unwrap();
-        assert!(refusal.contains("is in the past"), "{refusal}");
-        // Changed from a future date: still refused.
+        let note = too_soon_to_sign_warning(&processor, past, None, now).unwrap();
+        assert!(note.contains("is in the past"), "{note}");
+        // Changed from a future date: still warned (the save goes through).
         let previous = Some(utc("2026-12-20T09:00:00Z"));
-        assert!(too_soon_to_sign_refusal(&processor, past, previous, now).is_some());
+        assert!(too_soon_to_sign_warning(&processor, past, previous, now).is_some());
         // Five minutes ahead is too soon to sign.
         let soon = now + Duration::minutes(5);
-        let refusal = too_soon_to_sign_refusal(&processor, soon, None, now).unwrap();
-        assert!(refusal.contains("less than 10 minutes"), "{refusal}");
+        let note = too_soon_to_sign_warning(&processor, soon, None, now).unwrap();
+        assert!(note.contains("less than 10 minutes"), "{note}");
     }
-    let action = too_soon_to_sign_refusal(&EventProcessors::END_VOTING_PERIOD, past, None, now);
-    assert!(action.unwrap().contains("Close voting"));
+    let action = too_soon_to_sign_warning(&EventProcessors::END_VOTING_PERIOD, past, None, now);
+    let action = action.unwrap();
+    assert!(action.contains("signed Close voting action"), "{action}");
+    assert!(!action.contains("refused"), "{action}");
 }
 
 #[test]
-fn a_future_or_unchanged_voting_date_and_other_processors_are_not_refused() {
+fn a_future_or_unchanged_voting_date_and_other_processors_get_no_warning() {
     let now = utc("2026-12-08T07:21:24Z");
     let future = now + Duration::minutes(SIGNED_TRANSITION_MIN_LEAD_MINUTES);
     let past = utc("2026-11-20T09:00:00Z");
@@ -596,9 +598,9 @@ fn a_future_or_unchanged_voting_date_and_other_processors_are_not_refused() {
         EventProcessors::START_VOTING_PERIOD,
         EventProcessors::END_VOTING_PERIOD,
     ] {
-        assert_eq!(too_soon_to_sign_refusal(&processor, future, None, now), None);
+        assert_eq!(too_soon_to_sign_warning(&processor, future, None, now), None);
         // Re-saving a stored (already fired or historical) date is fine.
-        assert_eq!(too_soon_to_sign_refusal(&processor, past, Some(past), now), None);
+        assert_eq!(too_soon_to_sign_warning(&processor, past, Some(past), now), None);
     }
     for processor in [
         EventProcessors::START_ENROLLMENT_PERIOD,
@@ -606,6 +608,6 @@ fn a_future_or_unchanged_voting_date_and_other_processors_are_not_refused() {
         EventProcessors::ALLOW_VOTING_PERIOD_END,
         EventProcessors::START_LOCKDOWN_PERIOD,
     ] {
-        assert_eq!(too_soon_to_sign_refusal(&processor, past, None, now), None);
+        assert_eq!(too_soon_to_sign_warning(&processor, past, None, now), None);
     }
 }

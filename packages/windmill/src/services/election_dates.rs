@@ -44,6 +44,7 @@ pub const WARNING_VOTING_WINDOW_DAYS: &str = "voting-window-days";
 pub const WARNING_FINAL_TESTING_LEAD_TIME: &str = "final-testing-lead-time";
 pub const WARNING_CLOSE_BEFORE_OPEN: &str = "close-before-open";
 pub const WARNING_SHORT_LAST_DAY: &str = "short-last-day";
+pub const WARNING_SIGNED_TRANSITION_TOO_SOON: &str = "signed-transition-too-soon";
 /// A last local voting day shorter than this many hours is noted. How the
 /// 30-day rule applies to Posts far west of the primary zone is the
 /// election authority's decision (ticket D4); the check only warns.
@@ -412,12 +413,13 @@ pub(crate) fn is_voting_window_processor(processor: &EventProcessors) -> bool {
     )
 }
 
-/// The refusal for an opening or closing of voting saved at `at` that is in
+/// The note for an opening or closing of voting saved at `at` that is in
 /// the past or less than [`SIGNED_TRANSITION_MIN_LEAD_MINUTES`] away, when
 /// it changed (`previous` is the stored instant; re-saving it unchanged is
-/// fine). Only asked when the transition needs signatures: the scheduler
-/// would fire it before anyone can sign, and refuse it.
-pub fn too_soon_to_sign_refusal(
+/// fine). Only used when the transition needs signatures: the scheduler may
+/// fire it before anyone can sign. The save still goes through (meta#15875);
+/// the admin gets a warning to use the signed action if it doesn't run.
+pub fn too_soon_to_sign_warning(
     processor: &EventProcessors,
     at: DateTime<Utc>,
     previous: Option<DateTime<Utc>>,
@@ -438,9 +440,8 @@ pub fn too_soon_to_sign_refusal(
         format!("is less than {SIGNED_TRANSITION_MIN_LEAD_MINUTES} minutes away")
     };
     Some(format!(
-        "This time ({}) {when}: it needs signatures, and the scheduler would run it before \
-         they can cover it, so the scheduled change would be refused. Check the date, or use \
-         the signed {action} action instead.",
+        "This time ({}) {when}: it needs signatures, and the scheduler may run it before \
+         they can cover it. If it doesn't run, use the signed {action} action.",
         instant_text(at)
     ))
 }
@@ -536,7 +537,7 @@ pub async fn save_schedule(
         .as_ref()
         .and_then(|cron| cron.scheduled_date.clone());
 
-    // A signed transition saved in the past or too soon is refused below,
+    // A signed transition saved in the past or too soon gets a warning below,
     // once the signing rules are known (VOTE-LIFECYCLE; the import paths
     // don't go through here).
     let too_soon = match (
@@ -558,7 +559,7 @@ pub async fn save_schedule(
                 election_id,
                 event_processor,
             );
-            too_soon_to_sign_refusal(event_processor, at, previous, Utc::now())
+            too_soon_to_sign_warning(event_processor, at, previous, Utc::now())
         }
         _ => None,
     };
@@ -702,8 +703,9 @@ pub async fn save_schedule(
         .await?;
     }
 
-    // The caller doesn't commit a refused save, so nothing above sticks.
-    if let (Some(refusal), Some(action)) = (
+    // Saved anyway (meta#15875): the admin is told to use the signed action
+    // if the scheduler can't run it.
+    if let (Some(note), Some(action)) = (
         too_soon,
         scheduled_outcome::transition_action(&event_processor.to_string()),
     ) {
@@ -714,7 +716,24 @@ pub async fn save_schedule(
             let post = election_id.and_then(|id| uuid::Uuid::parse_str(id).ok());
             let state = scheduled_outcome::EventState::read(hasura_transaction, tenant, event).await?;
             if state.needs_signatures(action, post) {
-                return Err(invalid(refusal));
+                warn!("Signed voting transition saved in the past or too soon: {note}");
+                warnings.push(ScheduleWarning {
+                    code: WARNING_SIGNED_TRANSITION_TOO_SOON.into(),
+                    election_id: election_id.map(str::to_owned),
+                    message_key: "lifecycle.input.pastVotingTime".into(),
+                    params: params(&[
+                        ("minutes", json!(SIGNED_TRANSITION_MIN_LEAD_MINUTES)),
+                        (
+                            "action_key",
+                            json!(match event_processor {
+                                EventProcessors::END_VOTING_PERIOD => {
+                                    "signing.actions.close-voting.label"
+                                }
+                                _ => "signing.actions.open-voting.label",
+                            }),
+                        ),
+                    ]),
+                });
             }
         }
     }
