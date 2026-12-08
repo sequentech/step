@@ -839,9 +839,9 @@ async fn update_event_voting_status_impl(
     }
 
     for (channel, elections_ids) in board_posts {
-        // A scheduled close also logs each Post it closed, as a manual
-        // close of a Post does ("Voting closed (election)").
-        let closed_posts = if source == VotingStatusUpdateSource::Scheduled {
+        // An event-wide close also logs each Post it closed, as a close of
+        // one Post does ("Voting closed (election)").
+        let closed_posts = if *new_status == VotingStatus::CLOSED {
             posts_closed_in_channel(&statuses_before, &elections_status, &elections_ids, channel)
         } else {
             vec![]
@@ -1889,9 +1889,10 @@ mod scheduled_channel_tests {
         )
     }
 
-    /// A scheduled event-wide close logs "Voting closed (election)" for the
-    /// Posts it closed only: not one that never opened, nor one already
-    /// closed (meta#15874).
+    /// An event-wide close (scheduled or manual) logs "Voting closed
+    /// (election)" for the Posts it closed only: not one that never opened,
+    /// nor one already closed (meta#15874). A manual close lists every Post
+    /// it covers, so the list given may hold unchanged ones too.
     #[test]
     fn a_scheduled_close_logs_only_the_posts_it_closed() {
         let online = VotingStatusChannel::ONLINE;
