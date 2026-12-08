@@ -201,6 +201,7 @@ mod historical_locations;
 /// package contract share the value space.
 pub mod project_tasks;
 pub mod report;
+pub mod schedule_scope;
 pub mod schema;
 pub mod sheet;
 /// An event's signing rules and certificate checks as workbook sheets and as

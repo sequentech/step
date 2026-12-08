@@ -7356,6 +7356,68 @@ fn every_resolved_election_gets_one_test_twin_and_the_official_graph_is_unchange
 }
 
 #[test]
+fn historical_xlsx_keeps_the_event_target_when_mapping_posts_and_test_twins() {
+    let (sql, _) = overseas_voter_fixture("", "");
+    let (xlsx, election, _) = ert_overlay(&sql, json!("twin"));
+    let scoped = changed_workbook(&xlsx, |sheets| {
+        let schedule = sheet_mut(sheets, "scheduledevents");
+        let source = schedule.rows[0].clone();
+        schedule.rows = [" LIVE ", "FTL", "ert"]
+            .iter()
+            .map(|target| {
+                let mut row = source.clone();
+                set(&mut row, "election_event_type", json!(target));
+                if *target == "ert" {
+                    row.cells.retain(|(key, _)| key != "election_alias");
+                }
+                row
+            })
+            .collect();
+    });
+    let converted = adapt(&sql, &scoped, &with_twins()).unwrap().workbook;
+    let rows = converted.rows("scheduledevents");
+    assert_eq!(rows.len(), 5);
+    for target in ["live", "ftl"] {
+        let scopes: BTreeSet<_> = rows
+            .iter()
+            .filter(|row| row.text("election_event_type") == Some(target))
+            .map(|row| row.text("election.external_id").unwrap())
+            .collect();
+        let twin = format!("{election}:test");
+        assert_eq!(scopes, BTreeSet::from([election.as_str(), twin.as_str()]));
+    }
+    assert!(rows
+        .iter()
+        .any(|row| row.text("election_event_type") == Some("ert")
+            && row.get("election.external_id").is_none()));
+}
+
+#[test]
+fn defaults_xlsx_preserves_target_when_expanding_posts_and_rejects_typos() {
+    let sql = post_qualification_overseas();
+    let workbook = |target| {
+        defaults_workbook_with(|s| {
+            set(
+                &mut sheet_mut(s, "scheduledevents").rows[0],
+                "election_event_type",
+                json!(target),
+            );
+        })
+    };
+    let converted = adapt(&sql, &workbook("ert"), &defaulted()).unwrap();
+    let rows = converted.workbook.rows("scheduledevents");
+    assert_eq!(rows[0].text("election_event_type"), Some("ert"));
+    assert!(rows[0].get("election.external_id").is_some());
+    assert!(rows[1].get("election_event_type").is_none());
+    let refused = adapt(&sql, &workbook("errt"), &defaulted()).unwrap_err();
+    let at = refused.report.problems[0].at.as_ref().unwrap();
+    assert_eq!(
+        (at.row, at.column.as_deref()),
+        (2, Some("election_event_type"))
+    );
+}
+
+#[test]
 fn each_election_schedule_is_copied_to_its_twin_with_the_same_type_and_time() {
     let (sql, xlsx) = overseas_voter_fixture("", "");
     let official = adapt(&sql, &xlsx, &preserving()).unwrap().workbook;

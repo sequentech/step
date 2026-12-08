@@ -1570,6 +1570,104 @@ fn a_scoped_schedule_round_trips_without_opening_other_elections() {
     }
 }
 
+/// A row is targeted twice: to an event member and, independently, to a
+/// Post (or its whole event). Neither target can disappear on a wizard save.
+#[test]
+fn scoped_event_windows_survive_the_wizard_without_becoming_a_shared_window() {
+    use serde_json::json;
+    let scheduled = |kind, member, post, when| {
+        vec![
+            ("event_type", json!(kind)),
+            ("election_event_type", json!(member)),
+            ("election.external_id", json!(post)),
+            ("scheduled_datetime", json!(when)),
+        ]
+    };
+    let open = "START_VOTING_PERIOD";
+    let close = "END_VOTING_PERIOD";
+    let first = "2027-01-01T09:00:00Z";
+    let second = "2027-01-02T09:00:00Z";
+    let third = "2027-01-03T09:00:00Z";
+    let workbook = |rows| {
+        minimal(vec![
+            sheet_of(
+                "Elections",
+                vec![vec![("external_id", json!("canberra"))]],
+            ),
+            sheet_of("ScheduledEvents", rows),
+        ])
+    };
+    let wb = workbook(vec![
+        scheduled(open, "live", "", third),
+        scheduled(open, " ErT ", "", first),
+        scheduled(close, "ert", "", second),
+        scheduled(open, "FTL", "canberra", second),
+    ]);
+    let read =
+        plan_from_workbook(&wb).expect("the three windows are independent");
+    assert!(read.plan.schedule.voting_opens.is_none());
+    assert!(read.plan.schedule.voting_closes.is_none());
+    let saved = super::super::architect::as_written(&read.plan);
+    assert_eq!(
+        saved.version, 8,
+        "an old writer must not erase the event target"
+    );
+    let reopened = super::super::architect::read_plan(
+        &serde_json::to_string(&*saved).unwrap(),
+    )
+    .unwrap();
+    let roundtrip = to_workbook(&reopened.plan, &reopened.sources).unwrap();
+    assert_eq!(
+        roundtrip.rows("scheduledevents"),
+        wb.rows("scheduledevents")
+    );
+    let policy_problems =
+        super::super::architect::validate_plan(&read.plan, &read.sources);
+    assert!(policy_problems.errors().any(|p| p
+        .at
+        .as_ref()
+        .is_some_and(|at| at.column.as_deref() == Some("election_event_type"))
+        && p.message.contains("FTL")
+        && p.message.contains("not enabled")));
+    for (rows, column) in [
+        (
+            vec![
+                scheduled(open, "ert", "", first),
+                scheduled(open, "", "", second),
+            ],
+            "event_type",
+        ),
+        (
+            vec![scheduled(open, "unsupported", "", first)],
+            "election_event_type",
+        ),
+        (
+            vec![
+                scheduled(open, "ert", "", third),
+                scheduled(close, "ert", "", second),
+            ],
+            "scheduled_datetime",
+        ),
+        (
+            vec![
+                scheduled(open, "ert", "", first),
+                scheduled(close, "ert", "canberra", second),
+            ],
+            "election.external_id",
+        ),
+    ] {
+        let problems = errors_of(&workbook(rows));
+        assert!(
+            problems.iter().any(|p| p.at.as_ref().is_some_and(|at| at
+                .row
+                .is_some()
+                && (at.column.as_deref() == Some(column)
+                    || column == "event_type" && p.code == Code::DuplicateId))),
+            "{problems:?}"
+        );
+    }
+}
+
 /// Enrollment opens for one election or for the whole event, and closes for
 /// the whole event: the plan carries those rows to the package, beside the
 /// event-wide voting window, rather than leaving them in the source file.

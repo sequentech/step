@@ -124,6 +124,7 @@ pub fn control_columns(sheet_key: &str) -> &'static [&'static str] {
         SHEET_AREA_CONTESTS => &["area.external_id", "contest.external_id"],
         SHEET_SCHEDULED_EVENTS => &[
             "event_name",
+            super::schedule_scope::COLUMN,
             "event_type",
             "election.external_id",
             "scheduled_datetime",
@@ -415,6 +416,8 @@ pub struct Bundle {
     /// Where the voting window actually lives: `scheduled_events` in the JSON
     /// document is not read by the importer.
     pub scheduled_events: JsonTable,
+    /// Present only for explicit workbook scopes. The primary table is then Live.
+    pub companion_schedules: Option<CompanionSchedules>,
 
     /// `export_reports-<id>.csv`, or nothing when the source names no reports.
     pub reports: Option<PlainTable>,
@@ -898,7 +901,8 @@ impl<'a> Builder<'a> {
         // external_id against them.
         let voters = self.build_voters();
         let ert_voters = self.build_ert_voters();
-        let scheduled_events = self.build_scheduled_events();
+        let (scheduled_events, companion_schedules) =
+            self.build_scheduled_events();
         let reports = self.build_reports();
         let admin_users = self.build_admin_users();
         let role_permissions = self.build_role_permissions();
@@ -954,6 +958,7 @@ impl<'a> Builder<'a> {
             voters,
             ert_voters,
             scheduled_events,
+            companion_schedules,
             reports,
             admin_users,
             role_permissions,
@@ -2234,6 +2239,12 @@ impl std::fmt::Debug for BuildOptions {
             .debug_struct("BuildOptions")
             .finish_non_exhaustive()
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompanionSchedules {
+    pub ert: JsonTable,
+    pub ftl: JsonTable,
 }
 
 impl std::fmt::Debug for Bundle {

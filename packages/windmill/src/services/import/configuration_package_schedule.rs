@@ -52,7 +52,7 @@ pub struct PackageSchedule {
     pub revision: u64,
     /// SHA-256 of the signed manifest, lowercase hex.
     pub manifest_sha256: String,
-    /// The `export_scheduled_events` member, as the package carries it.
+    /// The official event's schedule, as the package carries it.
     pub schedule: String,
     /// The package's election names by id, for task titles.
     pub elections: BTreeMap<String, String>,
@@ -92,35 +92,19 @@ pub fn schedule_from_event_zip(
     event_zip: &[u8],
 ) -> Result<PackageSchedule, PackageScheduleError> {
     let members = read_zip(event_zip, "election event").map_err(|p| refused(p.to_string()))?;
-    let kind = EDocuments::SCHEDULED_EVENTS;
-    let prefix = kind.to_file_name();
-    let schedules: Vec<_> = members
+    // The project plans the official event, not earlier rehearsal or final-test
+    // dates. Use the same member selection as application, including validation
+    // of the entire scoped table and compatibility with unscoped packages.
+    let name = super::configuration_package::PackageMember::Official
+        .schedule_member(members.iter().map(|member| member.name.as_str()), true)
+        .map_err(refused)?
+        .ok_or_else(|| {
+            PackageScheduleError::Absent("The package's event has no scheduled-events file".into())
+        })?;
+    let schedule = members
         .iter()
-        .filter(|member| member.name.contains(prefix))
-        .collect();
-    // Current Architect always writes the member, with its header even when
-    // there is no scheduled event; older signed packages have none. A
-    // missing member is reported as such (the caller decides whether that
-    // is a skip or a refusal); two, or a non-CSV one, is malformed.
-    let schedule = match schedules.as_slice() {
-        [one] if one.name.ends_with(".csv") => one,
-        [] => {
-            return Err(PackageScheduleError::Absent(
-                "The package's event has no scheduled-events file".into(),
-            ))
-        }
-        _ => {
-            return Err(refused(format!(
-            "The package's event has {} scheduled-events files ({}); exactly one CSV is expected",
-            schedules.len(),
-            schedules
-                .iter()
-                .map(|member| member.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )))
-        }
-    };
+        .find(|member| member.name == name)
+        .ok_or_else(|| refused("The selected scheduled-events file is absent"))?;
     let schedule = String::from_utf8(schedule.bytes.clone())
         .map_err(|_| refused("The package's scheduled-events file is not UTF-8"))?;
 

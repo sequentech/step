@@ -2918,6 +2918,25 @@ pub async fn process_document(
     let (zip_entries, spooled_entries, file_election_event_schema) =
         get_zip_entries(temp_file_path, &document_type).await?;
 
+    let schedule_member = member
+        .schedule_member(
+            zip_entries.iter().map(|(name, _)| name.as_str()),
+            package.is_some(),
+        )
+        .map_err(|reason| {
+            reject(
+                "election event file",
+                Problem::error(
+                    election_config::problem::Code::InvalidValue,
+                    "scheduled events",
+                    reason,
+                ),
+            )
+        })?;
+    let uses_scoped_dates = schedule_member.is_some_and(|name| {
+        name.starts_with(sequent_core::election_config::schedule_scope::SCOPED_PREFIX)
+    });
+
     let is_importing_keys = zip_entries.iter().any(|(file_name, _)| {
         file_name.contains(&format!(
             "{}",
@@ -2925,15 +2944,26 @@ pub async fn process_document(
         ))
     });
 
-    if !is_importing_keys {
+    if !is_importing_keys || uses_scoped_dates {
         let schema: ImportElectionEventSchema = deserialize_str(&file_election_event_schema)?;
+        if !is_importing_keys {
+            ensure!(
+                schema
+                    .protocol_boards
+                    .as_deref()
+                    .unwrap_or_default()
+                    .is_empty(),
+                "Native protocol board import requires protocol manager keys"
+            );
+        }
         ensure!(
-            schema
-                .protocol_boards
-                .as_deref()
-                .unwrap_or_default()
-                .is_empty(),
-            "Native protocol board import requires protocol manager keys"
+            !uses_scoped_dates
+                || schema
+                    .scheduled_events
+                    .as_deref()
+                    .unwrap_or_default()
+                    .is_empty(),
+            "Event-specific schedules cannot be mixed with inline event schedules"
         );
     }
 
@@ -3158,7 +3188,7 @@ pub async fn process_document(
                 .context("Failed to import bulletin boards")?;
             }
 
-            if file_name.contains(&format!("{}", EDocuments::SCHEDULED_EVENTS.to_file_name())) {
+            if schedule_member == Some(file_name.as_str()) {
                 let mut temp_file = NamedTempFile::new()
                     .context("Failed to create scheduled events temporary file")?;
 
@@ -4253,6 +4283,78 @@ mod tests {
         assert_eq!(event, "{}");
         assert_eq!(entries, vec![("notes.txt".to_string(), b"hello".to_vec())]);
         assert!(spooled.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_importer_routes_only_its_signed_events_schedule() {
+        use configuration_package::PackageMember::{Companion, Official, Standalone};
+        use sequent_core::election_config::companion::CompanionRole::{FinalTest, Rehearsal};
+        const ID: &str = "01010101-0101-4101-8101-010101010101";
+        let names = ["live", "ert", "ftl"].map(|role| format!("scoped_dates_{role}-{ID}.csv"));
+        let entries_for = |legacy: bool| {
+            if legacy {
+                a_zip_of(&[
+                    ("export_election_event-e1.json", b"{}"),
+                    ("export_scheduled_events-e1.csv", b"shared"),
+                ])
+            } else {
+                // Archive order is deliberately not target order.
+                a_zip_of(&[
+                    ("export_election_event-e1.json", b"{}"),
+                    (&names[1], b"rehearsal only"),
+                    (&names[2], b"final test only"),
+                    (&names[0], b"live only"),
+                ])
+            }
+        };
+        let (entries, _, _) = get_zip_entries(entries_for(false), "application/zip")
+            .await
+            .unwrap();
+        for (member, expected) in [
+            (Official, &b"live only"[..]),
+            (Standalone, b"live only"),
+            (Companion(Rehearsal), b"rehearsal only"),
+            (Companion(FinalTest), b"final test only"),
+        ] {
+            let name = member
+                .schedule_member(entries.iter().map(|(s, _)| s.as_str()), true)
+                .unwrap()
+                .expect("selected scoped member");
+            assert_eq!(
+                entries
+                    .iter()
+                    .find(|(s, _)| s == name)
+                    .unwrap()
+                    .1
+                    .as_slice(),
+                expected
+            );
+        }
+        assert!(Standalone
+            .schedule_member(entries.iter().map(|(s, _)| s.as_str()), false)
+            .is_err());
+        let (legacy, _, _) = get_zip_entries(entries_for(true), "application/zip")
+            .await
+            .unwrap();
+        for member in [
+            Standalone,
+            Official,
+            Companion(Rehearsal),
+            Companion(FinalTest),
+        ] {
+            assert_eq!(
+                member
+                    .schedule_member(legacy.iter().map(|(s, _)| s.as_str()), true)
+                    .unwrap(),
+                Some("export_scheduled_events-e1.csv")
+            );
+        }
+        assert_eq!(
+            Standalone
+                .schedule_member(legacy.iter().map(|(s, _)| s.as_str()), false)
+                .unwrap(),
+            Some("export_scheduled_events-e1.csv")
+        );
     }
 
     #[test]

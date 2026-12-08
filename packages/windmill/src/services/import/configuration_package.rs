@@ -20,6 +20,7 @@ use sequent_core::election_config::package_verify::{
     VerifiedPackage, CONFIGURATION_SIGNING_SETTING,
 };
 use sequent_core::election_config::problem::{Code, Problem};
+use sequent_core::election_config::schedule_scope::{select_member, ScheduleTarget, SCOPED_PREFIX};
 use sequent_core::election_config::Rejected;
 use tempfile::NamedTempFile;
 use tracing::{info, instrument};
@@ -167,6 +168,26 @@ pub fn declared_ert_census(manifest: &Manifest) -> Option<&str> {
 }
 
 impl PackageMember {
+    /// Choose the schedule *once*, before any event or date is inserted. Only
+    /// the importer supplies the role, from the verified package declaration;
+    /// neither the event's display name nor an uploaded field selects it.
+    pub fn schedule_member<'a>(
+        self,
+        names: impl IntoIterator<Item = &'a str>,
+        signed: bool,
+    ) -> Result<Option<&'a str>, String> {
+        let target = match self {
+            Self::Standalone | Self::Official => ScheduleTarget::Live,
+            Self::Companion(CompanionRole::Rehearsal) => ScheduleTarget::Ert,
+            Self::Companion(CompanionRole::FinalTest) => ScheduleTarget::Ftl,
+        };
+        let name = select_member(names, target)?;
+        if !signed && name.is_some_and(|name| name.starts_with(SCOPED_PREFIX)) {
+            return Err("Event-specific schedules require a signed configuration package; import the complete signed delivery, not its extracted event ZIP.".into());
+        }
+        Ok(name)
+    }
+
     /// The external id this member's import is recorded under, and whose
     /// last imported revision it must be newer than: the configuration's own
     /// for its event, the declared companion's for a companion. The signed

@@ -8854,7 +8854,7 @@ fn only_a_plan_stating_project_tasks_is_written_as_version_seven() {
         plan.project_tasks = Some(tasks.clone());
         let value = written(&plan);
         assert_eq!(value["version"], serde_json::json!(7));
-        assert_eq!(BLUEPRINT_VERSION, 7);
+        assert_eq!(BLUEPRINT_VERSION_WITH_PROJECT_TASKS, 7);
         assert_eq!(
             value["project_tasks"],
             serde_json::to_value(&tasks).unwrap()
@@ -8866,11 +8866,11 @@ fn only_a_plan_stating_project_tasks_is_written_as_version_seven() {
 }
 
 #[test]
-fn a_version_six_plan_opens_as_seven_with_no_project_plan() {
+fn a_version_six_plan_opens_with_no_project_plan() {
     let mut document = serde_json::to_value(sound()).unwrap();
     document["version"] = serde_json::json!(6);
     let read = read_plan_value(document).expect("a v6 plan still opens");
-    assert_eq!(read.plan.version, 7);
+    assert_eq!(read.plan.version, BLUEPRINT_VERSION);
     assert_eq!(read.plan.project_tasks, None);
 }
 
