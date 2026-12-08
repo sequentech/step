@@ -75,6 +75,7 @@ fn facts(settings: &Settings, voters: Vec<VoterRow>) -> EventFacts {
         area_regions: HashMap::new(),
         logins: Vec::new(),
         issues: Vec::new(),
+        private_vote_activity: None,
     }
 }
 

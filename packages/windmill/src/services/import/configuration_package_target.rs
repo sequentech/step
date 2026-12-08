@@ -41,10 +41,12 @@ use crate::services::tasks_execution::{post, update_complete, update_fail};
 use crate::tasks::import_election_event::ImportElectionEventBody;
 use crate::tasks::import_tenant_config::ImportOptions;
 use crate::tasks::import_users::ImportUsersBody;
+use crate::tasks::migrate_realm_permissions::MIGRATED_PERMISSIONS;
 use crate::types::tasks::ETasksExecution;
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use deadpool_postgres::Client as DbClient;
+use keycloak::types::RoleRepresentation;
 use sequent_core::election_config::archive::Artifact;
 use sequent_core::election_config::design::DesignDigestAlgorithm;
 use sequent_core::election_config::manifest::read_zip;
@@ -52,8 +54,6 @@ use sequent_core::election_config::package_contract::Section;
 use sequent_core::election_config::tenant_package::secret_field_paths;
 use sequent_core::election_config::tenant_package::TenantConfiguration;
 use sequent_core::election_config::tenant_package::TrusteePublic;
-use crate::tasks::migrate_realm_permissions::MIGRATED_PERMISSIONS;
-use keycloak::types::RoleRepresentation;
 use sequent_core::services::keycloak::{
     get_event_realm, get_tenant_realm, partial_import_realm_roles, IfResourceExists,
     KeycloakAdminClient,

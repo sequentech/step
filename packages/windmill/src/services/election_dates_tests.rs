@@ -598,9 +598,15 @@ fn a_future_or_unchanged_voting_date_and_other_processors_get_no_warning() {
         EventProcessors::START_VOTING_PERIOD,
         EventProcessors::END_VOTING_PERIOD,
     ] {
-        assert_eq!(too_soon_to_sign_warning(&processor, future, None, now), None);
+        assert_eq!(
+            too_soon_to_sign_warning(&processor, future, None, now),
+            None
+        );
         // Re-saving a stored (already fired or historical) date is fine.
-        assert_eq!(too_soon_to_sign_warning(&processor, past, Some(past), now), None);
+        assert_eq!(
+            too_soon_to_sign_warning(&processor, past, Some(past), now),
+            None
+        );
     }
     for processor in [
         EventProcessors::START_ENROLLMENT_PERIOD,
