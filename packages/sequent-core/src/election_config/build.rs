@@ -418,6 +418,7 @@ pub struct Bundle {
     pub scheduled_events: JsonTable,
     /// Present only for explicit workbook scopes. The primary table is then Live.
     pub companion_schedules: Option<CompanionSchedules>,
+    pub scoped_parameters: Vec<super::parameter_scope::ScopedParameter>,
 
     /// `export_reports-<id>.csv`, or nothing when the source names no reports.
     pub reports: Option<PlainTable>,
@@ -484,8 +485,15 @@ pub fn build(
         options.base_export.as_ref(),
     )
     .map_err(Report::from_problem)?;
+    let scoped = super::parameter_scope::from_rows(
+        workbook.rows(SHEET_PARAMETERS),
+        None,
+    )?;
     let mut bundle =
         Builder::new(workbook, templates, options, sources)?.build()?;
+    super::parameter_scope::check_document(&bundle.export, &scoped)
+        .map_err(|e| Problem::error(Code::InvalidValue, "Parameters", e))?;
+    bundle.scoped_parameters = scoped;
     // A site with no Internet would show an empty space for these.
     for problem in super::page_images::check(workbook) {
         bundle.warnings.push(problem);
@@ -959,6 +967,7 @@ impl<'a> Builder<'a> {
             ert_voters,
             scheduled_events,
             companion_schedules,
+            scoped_parameters: Vec::new(),
             reports,
             admin_users,
             role_permissions,
@@ -1008,6 +1017,9 @@ impl<'a> Builder<'a> {
         let mut warnings = Vec::new();
 
         for row in self.workbook.rows(SHEET_PARAMETERS) {
+            if super::schedule_scope::has_scope(row) {
+                continue;
+            }
             let Some(key) = row.get("key") else {
                 // A row with a comment but no key is a note to the author.
                 continue;

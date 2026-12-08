@@ -80,6 +80,13 @@ pub fn layout(bundle: &Bundle) -> Layout {
         &bundle.export,
     )];
 
+    if !bundle.scoped_parameters.is_empty() {
+        importable.push(Artifact::json(
+            super::parameter_scope::MEMBER,
+            &serde_json::json!(bundle.scoped_parameters),
+        ));
+    }
+
     // The census, only when there is one — same rule as `reports` below, and for a
     // sharper reason. A plan may carry the shape of an election long before anybody
     // has the membership list, and with no Voters sheet `build_voters` returns a

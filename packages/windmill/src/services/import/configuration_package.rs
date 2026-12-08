@@ -185,7 +185,33 @@ pub fn schedule_rejection(reason: String) -> anyhow::Error {
     )
 }
 
+/// Scope is derived from the verified member in the receiver, never a UI
+/// parameter. Leave legacy events byte-for-byte untouched without a JSON pass.
+pub fn project_parameters(
+    raw: String, entries: &[(String, Vec<u8>)], signed: bool, member: PackageMember
+) -> Result<String> {
+    use sequent_core::election_config::parameter_scope;
+    let refused = |reason: String| reject("election event file",
+        Problem::error(Code::InvalidValue, parameter_scope::MEMBER, reason));
+    let rows = parameter_scope::from_archive(
+        entries.iter().map(|(name, bytes)| (name.as_str(),bytes.as_slice())), signed,
+    ).map_err(refused)?;
+    if rows.is_empty() { return Ok(raw); }
+    let mut document = serde_json::from_str(&raw)
+        .map_err(|err| reject("election event file", sequent_core::election_config::import_problems::not_json(&err)))?;
+    parameter_scope::apply(&mut document, &rows, member.event_target()).map_err(refused)?;
+    Ok(serde_json::to_string(&document)?)
+}
+
 impl PackageMember {
+    pub fn event_target(self) -> ScheduleTarget {
+        match self {
+            Self::Standalone | Self::Official => ScheduleTarget::Live,
+            Self::Companion(CompanionRole::Rehearsal) => ScheduleTarget::Ert,
+            Self::Companion(CompanionRole::FinalTest) => ScheduleTarget::Ftl,
+        }
+    }
+
     /// Choose the schedule *once*, before any event or date is inserted. Only
     /// the importer supplies the role, from the verified package declaration;
     /// neither the event's display name nor an uploaded field selects it.
@@ -195,12 +221,7 @@ impl PackageMember {
         signed: bool,
         has_inline_schedule: bool,
     ) -> Result<Option<&'a str>, String> {
-        let target = match self {
-            Self::Standalone | Self::Official => ScheduleTarget::Live,
-            Self::Companion(CompanionRole::Rehearsal) => ScheduleTarget::Ert,
-            Self::Companion(CompanionRole::FinalTest) => ScheduleTarget::Ftl,
-        };
-        let name = select_member(names, target)?;
+        let name = select_member(names, self.event_target())?;
         if name.is_some_and(|name| name.starts_with(SCOPED_PREFIX)) {
             if !signed {
                 return Err("Event-specific schedules require a signed configuration package; import the complete signed delivery, not its extracted event ZIP.".into());

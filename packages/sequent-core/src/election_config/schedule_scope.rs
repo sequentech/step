@@ -12,7 +12,18 @@ use std::collections::BTreeMap;
 pub const COLUMN: &str = "election_event_type";
 pub const SCOPED_PREFIX: &str = "scoped_dates_";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum ScheduleTarget {
     Live,
     Ert,
