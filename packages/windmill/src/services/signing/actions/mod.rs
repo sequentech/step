@@ -817,12 +817,9 @@ pub async fn run_claimed(
 /// How a failed effect settles: the code that fails the request, with the
 /// reasons it shows, or `None` to leave it for the sweeper. A refusal fails
 /// it with its code; a failure after acting fails it as [`EFFECT_PARTIAL`],
-/// except a report release the electoral log's key service could not sign
-/// for (meta#15867): its effect rolled back whole (the document and release
-/// rows, the stored manifest's row), nothing was appended to the log (the
-/// entry is signed before it is appended, and a repeated report entry
-/// appends nothing), and the e-mail waits for the commit, so the sweeper
-/// may run it again.
+/// except when the electoral log's key service could not sign for an action
+/// that [`retries_when_signer_unavailable`]: its effect rolled back whole,
+/// so the sweeper may run it again (meta#15867, meta#15852).
 pub fn failure_code(
     error: &anyhow::Error,
     reached_outside: bool,
@@ -831,9 +828,43 @@ pub fn failure_code(
     if let Some(refused) = error.downcast_ref::<EffectRefused>() {
         return Some((refused.code.clone(), refused.reasons.clone()));
     }
-    let retryable =
-        reports::releases_a_report(action) && electoral_log::signer::is_signer_unavailable(error);
+    let retryable = retries_when_signer_unavailable(action)
+        && electoral_log::signer::is_signer_unavailable(error);
     (reached_outside && !retryable).then(|| (EFFECT_PARTIAL.to_owned(), Vec::new()))
+}
+
+/// The actions whose effect, failing after acting because the electoral
+/// log's key service could not sign, may run again: every effect before the
+/// failing post is in the effect's transaction (rolled back), and the post
+/// that failed appended nothing (an entry is signed before it is appended).
+///
+/// - A report release (meta#15867): the document and release rows and the
+///   stored manifest's row roll back; a repeated report entry appends
+///   nothing; the e-mail waits for the commit.
+/// - Opening and closing voting, at a Post or event-wide (open, resume,
+///   close; meta#15852): the channel statuses, the cast vote key's
+///   completion and the ballot boxes' seals are rows of the transaction; the
+///   cast vote key's board pin has a fixed delivery ID and is read before
+///   it is posted, so it posts once. The board entries go last, after every
+///   row is written. A retry checks the signed "from" statuses again under
+///   the status locks (refused if they changed). When the key service stops
+///   between two entries of one change (several channels), the entries
+///   before it are on the log and a retry posts them again, as a new signed
+///   request would. The checkpoint task is queued only once every entry is
+///   posted, and the opposite request is cancelled after the commit.
+///
+/// Left out: approving a voter (Keycloak changes outside the transaction),
+/// transmitting results (the package leaves the server), approving a
+/// configuration (writes the voter files, and its board post's error drops
+/// the cause), initializing voting (the tally ceremony's audit posts are
+/// unchecked). Actions that never [`EffectProgress::reach_outside`] are
+/// left for the sweeper anyway.
+pub fn retries_when_signer_unavailable(action: SigningAction) -> bool {
+    reports::releases_a_report(action)
+        || matches!(
+            action,
+            SigningAction::OpenVoting | SigningAction::CloseVoting
+        )
 }
 
 /// A failed effect: a refusal, or a failure after acting, fails the request;
