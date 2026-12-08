@@ -224,6 +224,7 @@ const frenchTranslation: TranslationType = {
             openElection: "Ouverte",
             closedElection: "Fermée",
             pausedElection: "En pause",
+            notStartedElection: "Non commencée",
             voted: "Voté",
             notVoted: "Non voté",
             resultsButton: "Résultats de l'élection",

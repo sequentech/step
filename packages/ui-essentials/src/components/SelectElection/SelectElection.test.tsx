@@ -139,7 +139,7 @@ describe("SelectElection", () => {
     })
 
     describe("status banner", () => {
-        const renderStatus = (props: {isOpen: boolean; isPaused?: boolean}) =>
+        const renderStatus = (props: {isOpen: boolean; isPaused?: boolean; isStarted?: boolean}) =>
             renderToStaticMarkup(
                 <ThemeProvider theme={theme}>
                     <SelectElection
@@ -166,6 +166,16 @@ describe("SelectElection", () => {
 
             expect(markup).toContain("selectElection.closedElection")
             expect(markup).not.toContain("selectElection.pausedElection")
+        })
+
+        it("reads Not started, not Closed, when voting was never opened", () => {
+            const markup = renderStatus({isOpen: false, isStarted: false})
+
+            expect(markup).toContain("selectElection.notStartedElection")
+            expect(markup).not.toContain("selectElection.closedElection")
+            expect(englishTranslation.translations.selectElection.notStartedElection).toBe(
+                "Not started"
+            )
         })
 
         it("reads Open while voting is open", () => {

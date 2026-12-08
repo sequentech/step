@@ -222,6 +222,7 @@ const galegoTranslation: TranslationType = {
             openElection: "Aberta",
             closedElection: "Pechada",
             pausedElection: "En pausa",
+            notStartedElection: "Non iniciada",
             voted: "Votado",
             notVoted: "Non votado",
             resultsButton: "Resultados da Papeleta",

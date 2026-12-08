@@ -222,6 +222,7 @@ const tagalogTranslation: TranslationType = {
             openElection: "Bukas na",
             closedElection: "Sarado",
             pausedElection: "Naka-pause",
+            notStartedElection: "Hindi pa nagsisimula",
             voted: "Nakaboto",
             notVoted: "Hindi pa nakaboto",
             resultsButton: "Mga Resulta ng Balota",

@@ -382,7 +382,13 @@ const SelectElection: React.FC<SelectElectionProps> = ({
                 <StatusBanner className="election-open-status" isopen={String(!!isOpen)}>
                     {t(
                         `selectElection.${
-                            isOpen ? "openElection" : isPaused ? "pausedElection" : "closedElection"
+                            isOpen
+                                ? "openElection"
+                                : isPaused
+                                ? "pausedElection"
+                                : isStarted
+                                ? "closedElection"
+                                : "notStartedElection"
                         }`
                     )}
                 </StatusBanner>

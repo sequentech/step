@@ -218,6 +218,7 @@ const basqueTranslation: TranslationType = {
             openElection: "Ireki",
             closedElection: "Itxita",
             pausedElection: "Etenda",
+            notStartedElection: "Hasi gabe",
             voted: "Bozkatua",
             notVoted: "Bozkatu gabe",
             resultsButton: "Txartelaren Emaitzak",
