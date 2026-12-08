@@ -818,7 +818,7 @@ pub async fn run_claimed(
 /// reasons it shows, or `None` to leave it for the sweeper. A refusal fails
 /// it with its code; a failure after acting fails it as [`EFFECT_PARTIAL`],
 /// except a report release the electoral log's key service could not sign
-/// for (meta#15852): its effect rolled back whole (the document and release
+/// for (meta#15867): its effect rolled back whole (the document and release
 /// rows, the stored manifest's row), nothing was appended to the log (the
 /// entry is signed before it is appended, and a repeated report entry
 /// appends nothing), and the e-mail waits for the commit, so the sweeper
