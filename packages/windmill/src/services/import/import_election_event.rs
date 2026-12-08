@@ -2919,7 +2919,10 @@ pub async fn process_document(
         get_zip_entries(temp_file_path, &document_type).await?;
 
     let file_election_event_schema = configuration_package::project_parameters(
-        file_election_event_schema, &zip_entries, package.is_some(), member,
+        file_election_event_schema,
+        &zip_entries,
+        package.is_some(),
+        member,
     )?;
 
     let is_importing_keys = zip_entries.iter().any(|(file_name, _)| {

@@ -42,7 +42,11 @@ pub fn event_package_checks(event_zip: &[u8], signed: bool) -> Result<EventPacka
     let members = read_zip(event_zip, "election event").map_err(|p| anyhow!("{p}"))?;
     let mut checks = EventPackageChecks::default();
     let parameters = sequent_core::election_config::parameter_scope::from_archive(
-        members.iter().map(|m| (m.name.as_str(), m.bytes.as_slice())), signed);
+        members
+            .iter()
+            .map(|m| (m.name.as_str(), m.bytes.as_slice())),
+        signed,
+    );
     let mut has_inline = false;
     let event_prefix = EDocuments::ELECTION_EVENT.to_file_name();
     for member in &members {
@@ -50,7 +54,11 @@ pub fn event_package_checks(event_zip: &[u8], signed: bool) -> Result<EventPacka
             // An unreadable document is the importer's validation's to report.
             if let Ok(document) = serde_json::from_slice::<Value>(&member.bytes) {
                 if let Ok(rows) = &parameters {
-                    if let Err(reason) = sequent_core::election_config::parameter_scope::check_document(&document, rows) {
+                    if let Err(reason) =
+                        sequent_core::election_config::parameter_scope::check_document(
+                            &document, rows,
+                        )
+                    {
                         checks.blockers.push(reason);
                     }
                 }
@@ -62,7 +70,9 @@ pub fn event_package_checks(event_zip: &[u8], signed: bool) -> Result<EventPacka
             }
         }
     }
-    if let Err(reason) = parameters { checks.blockers.push(reason); }
+    if let Err(reason) = parameters {
+        checks.blockers.push(reason);
+    }
     // The same check the event importer makes, but before any earlier
     // tenant-wide section is applied. Selecting Live validates the whole
     // scoped triplet (the other two files are not executed here).

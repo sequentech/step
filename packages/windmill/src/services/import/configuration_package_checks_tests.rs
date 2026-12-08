@@ -242,3 +242,81 @@ fn scoped_schedules_are_rejected_during_preview_for_the_same_reasons_as_apply() 
         .blockers[0]
         .contains("inline"));
 }
+
+#[test]
+fn scoped_parameter_preview_and_import_share_validation_and_trusted_target() {
+    use super::super::configuration_package::{project_parameters, PackageMember};
+    use sequent_core::election_config::{companion::CompanionRole, parameter_scope::MEMBER};
+    let event = json!({"election_event":{"description":"Common"}, "keycloak_event_realm":{"realm":"unchanged"}});
+    let scoped = json!([
+        {"target":"ert","key":"election_event.description","value":"Rehearsal"},
+        {"target":"ftl","key":"keycloak_event_realm.displayName","value":"Final test"},
+        {"target":"live","key":"keycloak_event_realm.localizationTexts.en.scanovateProblemText","value":"Try again"}
+    ]);
+    let entries = vec![(MEMBER.to_string(), serde_json::to_vec(&scoped).unwrap())];
+    let receive = |target| -> Value {
+        serde_json::from_str(
+            &project_parameters(event.to_string(), &entries, true, target).unwrap(),
+        )
+        .unwrap()
+    };
+    let live = receive(PackageMember::Official);
+    assert_eq!(live, receive(PackageMember::Standalone));
+    assert_eq!(live["election_event"]["description"], "Common");
+    assert_eq!(
+        live.pointer("/keycloak_event_realm/localizationTexts/en/scanovateProblemText"),
+        Some(&json!("Try again"))
+    );
+    assert!(live["keycloak_event_realm"].get("displayName").is_none());
+    let ert = receive(PackageMember::Companion(CompanionRole::Rehearsal));
+    assert_eq!(ert["election_event"]["description"], "Rehearsal");
+    assert_eq!(ert["keycloak_event_realm"], event["keycloak_event_realm"]);
+    let ftl = receive(PackageMember::Companion(CompanionRole::FinalTest));
+    assert_eq!(ftl["keycloak_event_realm"]["displayName"], "Final test");
+    assert_eq!(ftl["election_event"], event["election_event"]);
+    for (rows, signed) in [
+        (scoped.clone(), false),
+        (
+            json!([{"target":"ert","key":"tenant_id","value":"bad"}]),
+            true,
+        ),
+        (
+            json!([{"target":"ert","key":"keycloak_event_realm.browserFlow","value":"bad"}]),
+            true,
+        ),
+        (
+            json!([{"target":"bad","key":"election_event.description","value":"bad"}]),
+            true,
+        ),
+        (
+            json!([{"target":"ert","key":"election_event.description","value":"<em>bad</em>"}]),
+            true,
+        ),
+        (json!([scoped[0], scoped[0]]), true),
+    ] {
+        let bytes = serde_json::to_vec(&rows).unwrap();
+        let zip = event_zip(&[
+            (
+                "export_election_event-demo.json",
+                &serde_json::to_vec(&event).unwrap(),
+            ),
+            (MEMBER, &bytes),
+        ]);
+        assert!(!event_package_checks(&zip, signed)
+            .unwrap()
+            .blockers
+            .is_empty());
+        assert!(project_parameters(
+            event.to_string(),
+            &[(MEMBER.to_string(), bytes)],
+            signed,
+            PackageMember::Official
+        )
+        .is_err());
+    }
+    let original = r#"{ "election_event": {} }"#;
+    assert_eq!(
+        project_parameters(original.into(), &[], false, PackageMember::Official).unwrap(),
+        original
+    );
+}

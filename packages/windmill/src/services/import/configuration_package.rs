@@ -188,17 +188,34 @@ pub fn schedule_rejection(reason: String) -> anyhow::Error {
 /// Scope is derived from the verified member in the receiver, never a UI
 /// parameter. Leave legacy events byte-for-byte untouched without a JSON pass.
 pub fn project_parameters(
-    raw: String, entries: &[(String, Vec<u8>)], signed: bool, member: PackageMember
+    raw: String,
+    entries: &[(String, Vec<u8>)],
+    signed: bool,
+    member: PackageMember,
 ) -> Result<String> {
     use sequent_core::election_config::parameter_scope;
-    let refused = |reason: String| reject("election event file",
-        Problem::error(Code::InvalidValue, parameter_scope::MEMBER, reason));
+    let refused = |reason: String| {
+        reject(
+            "election event file",
+            Problem::error(Code::InvalidValue, parameter_scope::MEMBER, reason),
+        )
+    };
     let rows = parameter_scope::from_archive(
-        entries.iter().map(|(name, bytes)| (name.as_str(),bytes.as_slice())), signed,
-    ).map_err(refused)?;
-    if rows.is_empty() { return Ok(raw); }
-    let mut document = serde_json::from_str(&raw)
-        .map_err(|err| reject("election event file", sequent_core::election_config::import_problems::not_json(&err)))?;
+        entries
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
+        signed,
+    )
+    .map_err(refused)?;
+    if rows.is_empty() {
+        return Ok(raw);
+    }
+    let mut document = serde_json::from_str(&raw).map_err(|err| {
+        reject(
+            "election event file",
+            sequent_core::election_config::import_problems::not_json(&err),
+        )
+    })?;
     parameter_scope::apply(&mut document, &rows, member.event_target()).map_err(refused)?;
     Ok(serde_json::to_string(&document)?)
 }
