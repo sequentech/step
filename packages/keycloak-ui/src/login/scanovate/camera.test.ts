@@ -820,6 +820,33 @@ describe("fillFrame", () => {
         expect(centredOn(card, [576, (FILL_CLEAR_TOP + 512 - FILL_CLEAR_BOTTOM) / 2])).toBe(true)
     })
 
+    it("keeps the camera whole in a large window held sideways when the frame the document goes in keeps it from covering the window", async () => {
+        const {page, box, video, card} = await fittedCamera(rear, [1480, 924], sideways, [400, 760])
+        fillFrame(page.target)
+        expect(covers(video, [1480, 924])).toBe(false)
+        const shown = box.getBoundingClientRect()
+        expect(shown.height).toBeLessThan(924)
+        expect(shown.top).toBeGreaterThanOrEqual(-0.5)
+        expect(shown.bottom).toBeLessThanOrEqual(924 + 0.5)
+        const after = card.getBoundingClientRect()
+        expect(after.bottom).toBeLessThanOrEqual(924 - FILL_CLEAR_BOTTOM + 0.5)
+    })
+
+    it("does not measure a line sweeping across the camera as the frame the document goes in", async () => {
+        const plain = await fittedCamera(rear, [720, 936], upright, [452, 318])
+        fillFrame(plain.page.target)
+        const lined = await fittedCamera(rear, [720, 936], upright, [452, 318])
+        const line = lined.page.target.document.createElement("div")
+        line.className = "moving_line"
+        line.setAttribute(
+            "style",
+            "position: absolute; left: 0; top: 4px; width: 100%; height: 3px"
+        )
+        lined.box.append(line)
+        fillFrame(lined.page.target)
+        expect([lined.video, lined.card].map(where)).toEqual([plain.video, plain.card].map(where))
+    })
+
     it("keeps the frame the document goes in clear of what is laid over the camera", async () => {
         const {page, card} = await fittedCamera(rear, [412, 915], upright, [350, 246])
         const clearance = {top: 300, bottom: 200, side: 10}
