@@ -209,9 +209,10 @@ export function MonitoringWidgetCard({cell, context}: MonitoringWidgetCardProps)
         }
         if (
             render.state === EWidgetRenderState.NOT_CONNECTED &&
-            render.notices.some((notice) =>
-                notice === EMonitoringNotice.VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY ||
-                notice === EMonitoringNotice.VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION
+            render.notices.some(
+                (notice) =>
+                    notice === EMonitoringNotice.VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY ||
+                    notice === EMonitoringNotice.VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION
             )
         ) {
             return null // The notice below explains why the scope can't show vote timing.
