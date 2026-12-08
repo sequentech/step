@@ -6637,6 +6637,8 @@ const basqueTranslation: TranslationType = {
                 cronZone: "Programazioa gertaeraren ordu-eremu nagusian exekutatzen da: {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} ez da gertaeraren ordu-eremu konfiguratuetako bat. Aukeratu horietako bat.",
+                pastVotingTime:
+                    "Ordu hau iragan da edo {{minutes}} minutu baino gutxiago falta dira: aldaketak sinadurak behar baditu, programatzaileak baztertu egingo du. Egiaztatu data, edo erabili {{action}}.",
             },
             schedule: {
                 allElections: "Hauteskunde guztiak",

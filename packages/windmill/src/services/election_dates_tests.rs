@@ -563,3 +563,49 @@ fn lockdown_keeps_only_the_voting_window_editable() {
         assert!(!is_voting_window_processor(&processor), "{processor}");
     }
 }
+
+#[test]
+fn a_signed_voting_transition_in_the_past_or_too_soon_is_refused() {
+    // 2026-12-08 07:21 UTC; the admin picked 2026-11-20 17:00 Manila.
+    let now = utc("2026-12-08T07:21:24Z");
+    let past = utc("2026-11-20T09:00:00Z");
+    for processor in [
+        EventProcessors::START_VOTING_PERIOD,
+        EventProcessors::END_VOTING_PERIOD,
+    ] {
+        let refusal = too_soon_to_sign_refusal(&processor, past, None, now).unwrap();
+        assert!(refusal.contains("is in the past"), "{refusal}");
+        // Changed from a future date: still refused.
+        let previous = Some(utc("2026-12-20T09:00:00Z"));
+        assert!(too_soon_to_sign_refusal(&processor, past, previous, now).is_some());
+        // Five minutes ahead is too soon to sign.
+        let soon = now + Duration::minutes(5);
+        let refusal = too_soon_to_sign_refusal(&processor, soon, None, now).unwrap();
+        assert!(refusal.contains("less than 10 minutes"), "{refusal}");
+    }
+    let action = too_soon_to_sign_refusal(&EventProcessors::END_VOTING_PERIOD, past, None, now);
+    assert!(action.unwrap().contains("Close voting"));
+}
+
+#[test]
+fn a_future_or_unchanged_voting_date_and_other_processors_are_not_refused() {
+    let now = utc("2026-12-08T07:21:24Z");
+    let future = now + Duration::minutes(SIGNED_TRANSITION_MIN_LEAD_MINUTES);
+    let past = utc("2026-11-20T09:00:00Z");
+    for processor in [
+        EventProcessors::START_VOTING_PERIOD,
+        EventProcessors::END_VOTING_PERIOD,
+    ] {
+        assert_eq!(too_soon_to_sign_refusal(&processor, future, None, now), None);
+        // Re-saving a stored (already fired or historical) date is fine.
+        assert_eq!(too_soon_to_sign_refusal(&processor, past, Some(past), now), None);
+    }
+    for processor in [
+        EventProcessors::START_ENROLLMENT_PERIOD,
+        EventProcessors::START_FINAL_TESTING,
+        EventProcessors::ALLOW_VOTING_PERIOD_END,
+        EventProcessors::START_LOCKDOWN_PERIOD,
+    ] {
+        assert_eq!(too_soon_to_sign_refusal(&processor, past, None, now), None);
+    }
+}

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import React from "react"
 import {act, fireEvent, render, screen, waitFor} from "@testing-library/react"
-import CreateEvent, {EventProcessors, warningParams} from "./CreateScheduledEvent"
+import CreateEvent, {EventProcessors, isTooSoonToSign, warningParams} from "./CreateScheduledEvent"
 import {adminDateTimeFormat} from "@/components/timezones/timeZoneService"
 
 jest.mock("@sequentech/ui-core", () => ({
@@ -176,7 +176,7 @@ it("keeps a chosen election's schedule scoped to that election", async () => {
     await waitFor(() => expect(mockSave).toHaveBeenCalledWith({variables}))
 })
 
-it("keeps the ordinary schedule error message and leaves the editor open on a refusal", async () => {
+it("shows a voting transition's refusal as the server gives it and leaves the editor open", async () => {
     const setIsOpenDrawer = jest.fn()
     render(React.createElement(CreateEvent, {...props, setIsOpenDrawer}))
     enterTime()
@@ -185,7 +185,7 @@ it("keeps the ordinary schedule error message and leaves the editor open on a re
     })
     fireEvent.click(screen.getByText("Save"))
     await waitFor(() =>
-        expect(mockNotify).toHaveBeenCalledWith("eventsScreen.messages.createError", {
+        expect(mockNotify).toHaveBeenCalledWith("Synthetic schedule conflict", {
             type: "error",
         })
     )
@@ -513,5 +513,27 @@ describe("new save warnings", () => {
             end_local: "May 08, 2028, 01:00",
             time_zone: "HST",
         })
+    })
+})
+
+describe("isTooSoonToSign (meta#15852)", () => {
+    const now = new Date("2026-12-08T07:21:24Z")
+    it("flags a voting opening or closing in the past or within the lead time", () => {
+        for (const processor of [
+            EventProcessors.START_VOTING_PERIOD,
+            EventProcessors.END_VOTING_PERIOD,
+        ]) {
+            expect(isTooSoonToSign(processor, "2026-11-20T09:00:00Z", now)).toBe(true)
+            expect(isTooSoonToSign(processor, "2026-12-08T07:26:24Z", now)).toBe(true)
+            expect(isTooSoonToSign(processor, "2026-12-08T07:31:24Z", now)).toBe(false)
+            expect(isTooSoonToSign(processor, "2026-12-20T09:00:00Z", now)).toBe(false)
+            // A stored time saved unchanged isn't flagged.
+            expect(
+                isTooSoonToSign(processor, "2026-11-20T09:00:00Z", now, "2026-11-20T09:00:00Z")
+            ).toBe(false)
+        }
+        expect(
+            isTooSoonToSign(EventProcessors.START_ENROLLMENT_PERIOD, "2026-11-20T09:00:00Z", now)
+        ).toBe(false)
     })
 })

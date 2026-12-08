@@ -15,6 +15,7 @@ import {useFormContext} from "react-hook-form"
 import {useTranslation} from "react-i18next"
 import {
     CircularProgress,
+    Alert,
     Checkbox,
     FormControlLabel,
     FormGroup,
@@ -164,6 +165,27 @@ export const isVotingWindowProcessor = (eventProcessor: string | null | undefine
     eventProcessor === EventProcessors.START_VOTING_PERIOD ||
     eventProcessor === EventProcessors.END_VOTING_PERIOD ||
     eventProcessor === EventProcessors.ALLOW_VOTING_PERIOD_END
+
+/** How far ahead a signed opening or closing must be saved (the server's `SIGNED_TRANSITION_MIN_LEAD_MINUTES`). */
+export const SIGNED_TRANSITION_MIN_LEAD_MINUTES = 10
+
+/**
+ * Whether an opening or closing at `scheduledDate` would fire before signers
+ * can cover it: in the past, or less than the lead time away. A stored time
+ * saved unchanged (`storedDate`) is not flagged.
+ */
+export const isTooSoonToSign = (
+    eventProcessor: string | null | undefined,
+    scheduledDate: string | null | undefined,
+    now: Date,
+    storedDate?: string | null
+): boolean => {
+    if (!isVotingTransition(eventProcessor) || !scheduledDate) return false
+    const at = new Date(scheduledDate).getTime()
+    if (Number.isNaN(at)) return false
+    if (storedDate && new Date(storedDate).getTime() === at) return false
+    return at < now.getTime() + SIGNED_TRANSITION_MIN_LEAD_MINUTES * 60_000
+}
 
 /** Opening and closing voting: the transitions with a predicted outcome (design §5c). */
 export const isVotingTransition = (eventProcessor: string | null | undefined): boolean =>
@@ -349,7 +371,10 @@ const CreateEvent: FC<CreateEventProps> = ({
             if (refusal || errors) {
                 // A lockdown refusal (a past date, an ambiguous pending row) says
                 // what to change, so it is shown as the server gives it.
-                const explained = fixedProcessor || isLockdownTransition(eventType)
+                const explained =
+                    fixedProcessor ||
+                    isLockdownTransition(eventType) ||
+                    isVotingTransition(eventType)
                 notify((explained && refusal) || t("eventsScreen.messages.createError"), {
                     type: "error",
                 })
@@ -498,6 +523,18 @@ const CreateEvent: FC<CreateEventProps> = ({
                         setEdited(next)
                     }}
                 />
+                {isTooSoonToSign(eventType, zoned?.scheduled_date, new Date(), stored?.scheduled_date) ? (
+                    <Alert severity="warning" data-testid="past-voting-time">
+                        {t("lifecycle.input.pastVotingTime", {
+                            minutes: SIGNED_TRANSITION_MIN_LEAD_MINUTES,
+                            action: t(
+                                eventType === EventProcessors.END_VOTING_PERIOD
+                                    ? "signing.actions.close-voting.label"
+                                    : "signing.actions.open-voting.label"
+                            ),
+                        })}
+                    </Alert>
+                ) : null}
                 {isVotingTransition(eventType) && zoned ? (
                     <OutcomeChangeNotice
                         electionEventId={electionEventId}

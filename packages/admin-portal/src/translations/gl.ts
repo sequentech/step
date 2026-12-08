@@ -6630,6 +6630,8 @@ const galegoTranslation: TranslationType = {
                 cronZone: "A programación execútase no fuso horario principal do evento, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} non é un dos fusos horarios configurados do evento. Escolle un deles.",
+                pastVotingTime:
+                    "Esta hora xa pasou ou faltan menos de {{minutes}} minutos: se o cambio precisa sinaturas, o planificador rexeitarao. Revisa a data ou usa {{action}}.",
             },
             schedule: {
                 allElections: "Todas as eleccións",

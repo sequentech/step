@@ -6706,6 +6706,8 @@ const frenchTranslation: TranslationType = {
                     "La planification s'exécute dans le fuseau horaire principal de l'événement, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} ne fait pas partie des fuseaux horaires configurés de l'événement. Choisissez-en un.",
+                pastVotingTime:
+                    "Cette heure est passée ou dans moins de {{minutes}} minutes : si ce changement nécessite des signatures, le planificateur le refusera. Vérifiez la date ou utilisez {{action}}.",
             },
             schedule: {
                 allElections: "Toutes les élections",

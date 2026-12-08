@@ -6681,6 +6681,8 @@ const dutchTranslation: TranslationType = {
                 cronZone: "De planning loopt in de primaire tijdzone van het evenement, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} is geen van de geconfigureerde tijdzones van het evenement. Kies er een.",
+                pastVotingTime:
+                    "Dit tijdstip ligt in het verleden of is minder dan {{minutes}} minuten weg: als deze wijziging handtekeningen nodig heeft, weigert de planner haar. Controleer de datum of gebruik {{action}}.",
             },
             schedule: {
                 allElections: "Alle verkiezingen",
