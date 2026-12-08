@@ -1018,6 +1018,25 @@ const APP_CHOICE_WITH_REALM_CSS = {
 const submitButton = (canvasElement: HTMLElement) =>
     registerForm(canvasElement).querySelector<HTMLButtonElement>("button[type='submit']")!
 
+const invalidControls = (canvasElement: HTMLElement) =>
+    [...registerForm(canvasElement).querySelectorAll<HTMLInputElement>(":invalid")].map(
+        (control) => control.name || control.id
+    )
+
+/** The mock's default profile and password, filled with synthetic values. */
+const fillDefaults = async (canvasElement: HTMLElement) => {
+    const values: Record<string, string> = {
+        username: "synthetic-voter",
+        firstName: "Synthetic",
+        lastName: "Voter",
+        password: "Synthetic-pass-1",
+        "password-confirm": "Synthetic-pass-1",
+    }
+    for (const [id, value] of Object.entries(values)) {
+        await userEvent.type(canvasElement.querySelector<HTMLInputElement>(`#${id}`)!, value)
+    }
+}
+
 /** Records whether the browser lets the form submit, without leaving the page. */
 const watchSubmit = (canvasElement: HTMLElement) => {
     const submitted = {count: 0}
@@ -1049,6 +1068,8 @@ export const AuthenticatorAppEmailShownDespiteRealmCss: Story = {
 
         await userEvent.type(emailField(canvasElement), "voter@example.test")
         await userEvent.click(canvas.getByRole("checkbox", {name: EMAIL_CONSENT}))
+        await fillDefaults(canvasElement)
+        await expect(invalidControls(canvasElement)).toEqual([])
         await userEvent.click(submitButton(canvasElement))
         await waitFor(() => expect(submitted.count).toBe(1))
         const data = new FormData(registerForm(canvasElement))
@@ -1071,6 +1092,8 @@ export const SmsEmailOptionalUnderRealmCss: Story = {
         await expect(emailField(canvasElement)).not.toBeVisible()
 
         await userEvent.click(canvas.getByRole("checkbox", {name: SMS_CONSENT}))
+        await fillDefaults(canvasElement)
+        await expect(invalidControls(canvasElement)).toEqual([])
         await userEvent.click(submitButton(canvasElement))
         await waitFor(() => expect(submitted.count).toBe(1))
     },
@@ -1095,6 +1118,9 @@ export const HiddenRequiredFieldNeverBlocksSubmit: Story = {
         await userEvent.click(canvas.getByRole("radio", {name: "Authenticator app"}))
         await expect(emailField(canvasElement)).toBeRequired()
         await userEvent.click(canvas.getByRole("checkbox", {name: EMAIL_CONSENT}))
+        await fillDefaults(canvasElement)
+        // Required, empty and hidden: the browser alone would refuse the form.
+        await expect(invalidControls(canvasElement)).toEqual(["email"])
         await userEvent.click(submitButton(canvasElement))
         await waitFor(() => expect(submitted.count).toBe(1))
     },
