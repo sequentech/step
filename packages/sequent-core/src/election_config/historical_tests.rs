@@ -7356,40 +7356,81 @@ fn every_resolved_election_gets_one_test_twin_and_the_official_graph_is_unchange
 }
 
 #[test]
-fn historical_xlsx_keeps_the_event_target_when_mapping_posts_and_test_twins() {
+fn historical_xlsx_schedules_reach_only_the_intended_package_members() {
+    use crate::election_config::{
+        architect::{compile_plan, Compile, Trustee},
+        archive::layout,
+        companion::CompanionEventsPolicy,
+        plan_from_workbook::plan_from_workbook,
+    };
+
     let (sql, _) = overseas_voter_fixture("", "");
-    let (xlsx, election, _) = ert_overlay(&sql, json!("twin"));
+    let (xlsx, _, _) = ert_overlay(&sql, json!("twin"));
     let scoped = changed_workbook(&xlsx, |sheets| {
         let schedule = sheet_mut(sheets, "scheduledevents");
-        let source = schedule.rows[0].clone();
-        schedule.rows = [" LIVE ", "FTL", "ert"]
-            .iter()
-            .map(|target| {
-                let mut row = source.clone();
-                set(&mut row, "election_event_type", json!(target));
-                if *target == "ert" {
-                    row.cells.retain(|(key, _)| key != "election_alias");
-                }
-                row
-            })
-            .collect();
+        let original = schedule.rows[0].clone();
+        schedule.rows =
+            [(" LIVE ", "10"), ("FTL", "11"), ("ert", "12"), ("", "13")]
+                .into_iter()
+                .map(|(target, day)| {
+                    let mut row = original.clone();
+                    set(&mut row, "election_event_type", json!(target));
+                    set(
+                        &mut row,
+                        "date",
+                        json!(format!("2027-01-{day}T10:00:00+08:00")),
+                    );
+                    if target == "ert" || target.is_empty() {
+                        row.cells.retain(|(key, _)| key != "election_alias");
+                    }
+                    if target.is_empty() {
+                        set(&mut row, "type", json!("ALLOW_INIT_REPORT"));
+                    }
+                    row
+                })
+                .collect();
     });
-    let converted = adapt(&sql, &scoped, &with_twins()).unwrap().workbook;
-    let rows = converted.rows("scheduledevents");
-    assert_eq!(rows.len(), 5);
-    for target in ["live", "ftl"] {
-        let scopes: BTreeSet<_> = rows
-            .iter()
-            .filter(|row| row.text("election_event_type") == Some(target))
-            .map(|row| row.text("election.external_id").unwrap())
-            .collect();
-        let twin = format!("{election}:test");
-        assert_eq!(scopes, BTreeSet::from([election.as_str(), twin.as_str()]));
-    }
-    assert!(rows
+    let workbook = adapt(&sql, &scoped, &with_twins()).unwrap().workbook;
+    let mut read = plan_from_workbook(&workbook).unwrap();
+    read.plan.companion_events = CompanionEventsPolicy::FinalTestAndRehearsal;
+    read.plan.trustees = ["a", "b"]
+        .map(|name| Trustee {
+            name: name.into(),
+            email: format!("{name}@example.test"),
+        })
+        .to_vec();
+    read.plan.trustee_threshold = 2;
+    let compiled = compile_plan(Compile {
+        plan: &read.plan,
+        templates: &TemplateSet::builtin().unwrap(),
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: Some(&read.sources),
+    })
+    .unwrap_or_else(|report| panic!("{report}"));
+    let files = layout(&compiled.bundle).importable;
+    assert!(!files
         .iter()
-        .any(|row| row.text("election_event_type") == Some("ert")
-            && row.get("election.external_id").is_none()));
+        .any(|f| f.name.starts_with("export_scheduled_events")));
+    // Each Post schedule goes to the Post and its TEST twin, but the ERT
+    // row and the legacy shared row are each a single event-wide action.
+    for (target, day, count) in
+        [("live", "10", 2), ("ftl", "11", 2), ("ert", "12", 1)]
+    {
+        let name =
+            format!("scoped_dates_{target}-{}.csv", compiled.bundle.event_id);
+        let csv = std::str::from_utf8(
+            &files.iter().find(|f| f.name == name).unwrap().bytes,
+        )
+        .unwrap();
+        assert_eq!(csv.lines().count(), 1 + count + 1, "{target}");
+        assert_eq!(
+            csv.matches(&format!("2027-01-{day}T")).count(),
+            count,
+            "{target}"
+        );
+        assert_eq!(csv.matches("2027-01-13T").count(), 1, "{target}");
+    }
 }
 
 #[test]
@@ -7397,11 +7438,11 @@ fn defaults_xlsx_preserves_target_when_expanding_posts_and_rejects_typos() {
     let sql = post_qualification_overseas();
     let workbook = |target| {
         defaults_workbook_with(|s| {
-            set(
-                &mut sheet_mut(s, "scheduledevents").rows[0],
-                "election_event_type",
-                json!(target),
-            );
+            let schedule = &mut sheet_mut(s, "scheduledevents").rows;
+            set(&mut schedule[0], "election_event_type", json!(target));
+            let mut close = schedule[0].clone();
+            set(&mut close, "type", json!("END_ENROLLMENT_PERIOD"));
+            schedule.push(close);
         })
     };
     let converted = adapt(&sql, &workbook("ert"), &defaulted()).unwrap();
@@ -7409,11 +7450,16 @@ fn defaults_xlsx_preserves_target_when_expanding_posts_and_rejects_typos() {
     assert_eq!(rows[0].text("election_event_type"), Some("ert"));
     assert!(rows[0].get("election.external_id").is_some());
     assert!(rows[1].get("election_event_type").is_none());
+    assert_eq!(rows[2].text("election_event_type"), Some("ert"));
+    assert!(
+        rows[2].get("election.external_id").is_none(),
+        "closing enrollment is event-wide"
+    );
     let refused = adapt(&sql, &workbook("errt"), &defaulted()).unwrap_err();
     let at = refused.report.problems[0].at.as_ref().unwrap();
     assert_eq!(
         (at.row, at.column.as_deref()),
-        (2, Some("election_event_type"))
+        (Some(2), Some("election_event_type"))
     );
 }
 

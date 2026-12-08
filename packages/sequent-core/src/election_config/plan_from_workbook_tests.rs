@@ -1668,6 +1668,47 @@ fn scoped_event_windows_survive_the_wizard_without_becoming_a_shared_window() {
     }
 }
 
+#[test]
+fn clearing_the_last_event_target_can_leave_a_shared_event_wide_window() {
+    use super::super::architect::{
+        as_written, validate_plan, BLUEPRINT_VERSION_WITHOUT_COMPANIONS,
+    };
+    let mut plan = sound();
+    let opens = plan.schedule.voting_opens.take().expect("opening");
+    let closes = plan.schedule.voting_closes.take().expect("closing");
+    plan.platform.push(sheet_of(
+        "ScheduledEvents",
+        vec![
+            vec![
+                ("event_type", serde_json::json!("START_VOTING_PERIOD")),
+                (
+                    "scheduled_datetime",
+                    serde_json::json!(opens.to_rfc3339().unwrap()),
+                ),
+                ("election_event_type", serde_json::json!("live")),
+            ],
+            vec![
+                ("event_type", serde_json::json!("END_VOTING_PERIOD")),
+                (
+                    "scheduled_datetime",
+                    serde_json::json!(closes.to_rfc3339().unwrap()),
+                ),
+            ],
+        ],
+    ));
+    let report = validate_plan(&plan, &beside());
+    assert!(!report.errors().any(|p| p.path.contains("ScheduledEvents") || p.path == "schedule"), "{report}");
+    plan.platform.last_mut().unwrap().rows[0]
+        .cells
+        .retain(|(key, _)| key != "election_event_type");
+    let report = validate_plan(&plan, &beside());
+    assert!(!report.errors().any(|p| p.path.contains("ScheduledEvents") || p.path == "schedule"), "{report}");
+    assert_eq!(
+        as_written(&plan).version,
+        BLUEPRINT_VERSION_WITHOUT_COMPANIONS
+    );
+}
+
 /// Enrollment opens for one election or for the whole event, and closes for
 /// the whole event: the plan carries those rows to the package, beside the
 /// event-wide voting window, rather than leaving them in the source file.

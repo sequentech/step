@@ -1775,8 +1775,7 @@ pub(super) fn check_imported_schedule(
     report: &mut Report,
 ) {
     if !sheet.rows.iter().any(has_scope) {
-        // Preserve the pre-scope validator (and its exact diagnostics) for old workbooks.
-        check_effective_schedule(plan, &sheet.rows, true, report);
+        check_effective_schedule(plan, &sheet.rows, report);
         return;
     }
     // The wizard has one shared open/close window. Rows in the workbook may
@@ -1786,13 +1785,7 @@ pub(super) fn check_imported_schedule(
     for target in ScheduleTarget::ALL {
         let mut result = Report::default();
         match resolve_rows(&sheet.rows, target) {
-            Ok(rows) => {
-                let per_post = rows.iter().any(|row| {
-                    is_voting_transition(&text(row, "event_type"))
-                        && !text(row, "election.external_id").is_empty()
-                });
-                check_effective_schedule(plan, &rows, per_post, &mut result);
-            }
+            Ok(rows) => check_effective_schedule(plan, &rows, &mut result),
             Err(errors) => result.problems.extend(errors),
         }
         for problem in result.problems {
@@ -1808,12 +1801,15 @@ pub(super) fn check_imported_schedule(
 fn check_effective_schedule(
     plan: &Blueprint,
     effective_rows: &[Row],
-    refuse_event_wide_voting: bool,
     report: &mut Report,
 ) {
-    let carries_voting = effective_rows
+    let mut voting = effective_rows
         .iter()
-        .any(|row| is_voting_transition(&text(row, "event_type")));
+        .filter(|row| is_voting_transition(&text(row, "event_type")))
+        .peekable();
+    let carries_voting = voting.peek().is_some();
+    let per_post_voting =
+        voting.any(|row| !text(row, "election.external_id").is_empty());
     let has_window =
         [&plan.schedule.voting_opens, &plan.schedule.voting_closes]
             .into_iter()
@@ -1848,9 +1844,7 @@ fn check_effective_schedule(
             continue;
         };
         let election = text(row, "election.external_id");
-        if refuse_event_wide_voting
-            && election.is_empty()
-            && is_voting_transition(&kind)
+        if per_post_voting && election.is_empty() && is_voting_transition(&kind)
         {
             refuse(report, row, "election.external_id", Code::InvalidValue,
                 "an event-wide voting transition cannot be mixed with imported per-election transitions");
