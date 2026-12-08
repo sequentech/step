@@ -10,6 +10,7 @@ import {messageLanguage} from "../i18n"
 import {AuthenticatorAppIcon} from "../icons"
 import {MessageChannel, SecondFactor, inChannelOrder, type KcContext} from "../KcContext"
 import {consentNoticeFor} from "./consentPlacement"
+import PhoneField from "./PhoneField"
 import {FieldError, RequiredMark, optionLabel, type ProfileForm} from "./ProfileFields"
 
 type Register = Extract<KcContext, {pageId: "register.ftl"}>
@@ -18,6 +19,9 @@ type Register = Extract<KcContext, {pageId: "register.ftl"}>
 export const CHANNEL_FIELD = "sequent.otp-channel"
 export const CONSENT_FIELD = "sequent.message-consent"
 export const SECOND_FACTOR_FIELD = "sequent.second-factor"
+// Numbers as the server stores them: E.164, with the "+".
+const E164_PATTERN = "\\+[1-9][0-9]{6,14}"
+const NO_REF = () => undefined
 const NUMBER_FIELDS: Partial<Record<MessageChannel, string>> = {
     [MessageChannel.WhatsApp]: "sequent.whatsapp-number",
     [MessageChannel.Viber]: "sequent.viber-number",
@@ -351,24 +355,25 @@ function ChannelDetails(props: {
                         )}
                         <RequiredMark />
                     </label>
-                    <input
-                        type="tel"
+                    {/* The same prefix selector and E.164 value as the SMS number. */}
+                    <PhoneField
                         id={numberField}
-                        name={numberField}
-                        className="auth-input"
-                        autoComplete="tel"
-                        inputMode="tel"
-                        placeholder="+"
-                        pattern="\+[1-9][0-9]{6,14}"
-                        required
+                        resources={kcContext.url.resourcesPath}
                         defaultValue={submitted(kcContext, numberField) ?? ""}
-                        aria-invalid={numberInvalid || undefined}
-                        aria-describedby={[
+                        pattern={E164_PATTERN}
+                        required
+                        readOnly={false}
+                        disabled={false}
+                        invalid={numberInvalid}
+                        describedBy={[
                             `${numberField}-help`,
                             numberInvalid && `input-error-${numberField}`,
                         ]
                             .filter(Boolean)
                             .join(" ")}
+                        inputRef={NO_REF}
+                        // The profile's phone, if any, posts the form's country.
+                        postCountry={false}
                     />
                     {numberInvalid && (
                         <FieldError

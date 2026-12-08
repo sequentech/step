@@ -228,7 +228,7 @@ export const ServerErrors: Story = {
     },
 }
 
-type PhoneOptions = {hiddenInput: () => {phone: string; country: string}}
+type PhoneOptions = {hiddenInput: () => {phone: string; country?: string}}
 
 // Stand-ins for the scripts the theme's resources serve in Keycloak.
 function installWidgets() {
@@ -479,6 +479,50 @@ export const ChannelChoiceNumberAndConsent: Story = {
         await expect(data.getAll("sequent.message-consent")).toEqual([])
         await expect(data.get("sequent.notice-channel")).toBeNull()
         await expect(canvas.queryByText(/notices to my/)).toBeNull()
+    },
+}
+
+// The SMS number is the profile's phone; WhatsApp and Viber ask for their own.
+const PHONE_CHOICE = {
+    ...CHANNEL_CHOICE,
+    profile: {
+        attributesByName: {
+            ...CHANNEL_CHOICE.profile.attributesByName,
+            mobile: attribute("mobile", "Mobile", {annotations: {inputType: "tel"}}),
+        },
+    },
+}
+
+/**
+ * WhatsApp and Viber numbers get the SMS number's prefix selector, and post what it posts for
+ * the same input.
+ */
+export const ChannelNumbersUseThePhonePrefixSelector: Story = {
+    args: {kcContext: PHONE_CHOICE},
+    beforeEach: installWidgets,
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        await choosePost(canvasElement, "post-a")
+        const form = registerForm(canvasElement)
+        const sms = canvasElement.querySelector<HTMLInputElement>("#mobile")!
+        await waitFor(() => expect(sms.closest(".iti")).not.toBeNull())
+        await userEvent.type(sms, "+15550000999")
+        for (const [channel, field] of [
+            ["WhatsApp", "sequent.whatsapp-number"],
+            ["Viber", "sequent.viber-number"],
+        ]) {
+            await userEvent.click(canvas.getByRole("radio", {name: channel}))
+            const number = canvas.getByLabelText(new RegExp(`^${channel} number`))
+            await waitFor(() => expect(number.closest(".iti")).not.toBeNull())
+            await expect(number).toBeRequired()
+            await expect(number).toHaveAttribute("name", `${field}-input`)
+            await userEvent.type(number, "+15550000999")
+            form.dispatchEvent(new Event("submit", {cancelable: true}))
+            const data = new FormData(form)
+            await expect(data.get(field)).toBe("+15550000999")
+            await expect(data.get(field)).toBe(data.get("mobile"))
+        }
     },
 }
 
