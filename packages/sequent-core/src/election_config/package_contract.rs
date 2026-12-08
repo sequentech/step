@@ -229,7 +229,8 @@ const EVENT_DIRECTORIES: [&str; 3] =
     ["export_S3_files/", "images/", "export_tally_data/"];
 
 fn event_disposition(path: &str) -> Disposition {
-    if EVENT_FAMILIES.iter().any(|family| path.contains(family))
+    if super::schedule_scope::ScheduleTarget::from_member_name(path).is_some()
+        || EVENT_FAMILIES.iter().any(|family| path.contains(family))
         || EVENT_DIRECTORIES.iter().any(|dir| path.contains(dir))
     {
         Disposition::Applied(Section::ElectionEvent)

@@ -834,8 +834,10 @@ impl PlatformTarget {
                 let document = String::from_utf8(event_document(event_zip)?)
                     .context("the event document is not UTF-8")?;
                 // The Post options' areas and the TEST elections' labels.
-                let package_checks =
-                    super::configuration_package_checks::event_package_checks(event_zip)?;
+                let package_checks = super::configuration_package_checks::event_package_checks(
+                    event_zip,
+                    self.context.verified.is_some(),
+                )?;
                 problems.extend(package_checks.blockers);
                 warnings.extend(package_checks.warnings);
                 match get_election_event_schema(

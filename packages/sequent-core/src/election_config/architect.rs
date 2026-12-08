@@ -80,7 +80,10 @@ use serde::{Deserialize, Serialize};
 /// into the workbook and into `export_voters-<id>.csv`. The members travel as a
 /// census now, and [`migrate_v3`] lifts them out of an older document so it opens
 /// with everybody still in it.
-pub const BLUEPRINT_VERSION: u32 = 7;
+pub const BLUEPRINT_VERSION: u32 = 8;
+
+/// The newest version needed when the only newer feature is a project plan.
+const BLUEPRINT_VERSION_WITH_PROJECT_TASKS: u32 = 7;
 
 /// The version a plan that declares no companion events is written as: the
 /// shape it has is version 5's exactly, so it is labelled 5 and its
@@ -89,9 +92,7 @@ pub const BLUEPRINT_VERSION: u32 = 7;
 pub const BLUEPRINT_VERSION_WITHOUT_COMPANIONS: u32 = 5;
 
 /// The version a plan that declares companion events but no project tasks is
-/// written as: version 6's shape, and version 6's bytes. Only a plan that
-/// states [`Blueprint::project_tasks`] (an empty list included) is written as
-/// [`BLUEPRINT_VERSION`]. See [`as_written`].
+/// written as, unless it uses a newer feature. See [`as_written`].
 pub const BLUEPRINT_VERSION_WITH_COMPANIONS: u32 = 6;
 
 /// Bring a version 1 plan up to date, in place.
@@ -272,19 +273,24 @@ fn migrate_v3(document: &mut serde_json::Value) -> Vec<PlannedVoter> {
 /// [`read_plan_value`], can still say 4 while carrying a v5 `signing`. Written
 /// as 4, a v4-only build would read it and drop `signing` silently. So an
 /// older, supported version is written as the version of the shape it has:
-/// [`BLUEPRINT_VERSION`] (7) when it states project tasks, which only v7
-/// knows; [`BLUEPRINT_VERSION_WITH_COMPANIONS`] (6) when it declares
-/// companion events, which only v6 knows; and
-/// [`BLUEPRINT_VERSION_WITHOUT_COMPANIONS`] (5) otherwise, so a plan that
-/// never opted in to either is written byte for byte as before. A newer one
-/// is never relabelled: that plan was refused by `validate_plan` and is
-/// written back as it said.
+/// 8 for explicitly targeted schedules, 7 for project tasks, 6 for companions,
+/// and otherwise 5. This preserves older signed plan bytes when their shape
+/// hasn't changed and prevents older compilers from widening targeted
+/// schedules. A newer, unsupported plan is never relabelled.
 pub fn as_written(plan: &Blueprint) -> std::borrow::Cow<'_, Blueprint> {
     if plan.version > BLUEPRINT_VERSION {
         return std::borrow::Cow::Borrowed(plan);
     }
-    let shape = if plan.project_tasks.is_some() {
+    let target_specific = plan
+        .platform
+        .iter()
+        .filter(|sheet| sheet.key == "scheduledevents")
+        .flat_map(|sheet| &sheet.rows)
+        .any(super::schedule_scope::has_scope);
+    let shape = if target_specific {
         BLUEPRINT_VERSION
+    } else if plan.project_tasks.is_some() {
+        BLUEPRINT_VERSION_WITH_PROJECT_TASKS
     } else if !plan.companion_events.is_none() {
         BLUEPRINT_VERSION_WITH_COMPANIONS
     } else {
@@ -356,6 +362,14 @@ fn migrate_v6(document: &mut serde_json::Value) {
     object.insert("version".to_string(), serde_json::json!(7));
 }
 
+/// A v7 plan had no event targets. Its blank/absent column still means
+/// shared; only an explicit target requires a v8 reader.
+fn migrate_v7(document: &mut serde_json::Value) {
+    if document.get("version").and_then(serde_json::Value::as_u64) == Some(7) {
+        document["version"] = serde_json::json!(8);
+    }
+}
+
 /// A plan as it came off disk, and whatever came with it.
 pub struct ReadPlan {
     pub plan: Blueprint,
@@ -414,6 +428,7 @@ pub fn read_plan_value(
     migrate_v4(&mut value);
     migrate_v5(&mut value);
     migrate_v6(&mut value);
+    migrate_v7(&mut value);
 
     // The same policy the `ProjectTasks` tab is read with, before serde: a
     // plan opened as JSON must not accept what a workbook would refuse, nor
@@ -2838,12 +2853,32 @@ fn check_trustees(plan: &Blueprint, report: &mut Report) {
 /// has ALLOW_VOTING_PERIOD_END scheduled counts as ending on schedule
 /// (Meta #15588): it is the platform's way to let the period end.
 fn every_window_is_scheduled(plan: &Blueprint) -> bool {
+    use super::companion::CompanionRole;
+    use super::schedule_scope::ScheduleTarget;
+    std::iter::once(ScheduleTarget::Live)
+        .chain(plan.companion_events.roles().iter().map(|role| match role {
+            CompanionRole::FinalTest => ScheduleTarget::Ftl,
+            CompanionRole::Rehearsal => ScheduleTarget::Ert,
+        }))
+        .all(|target| every_target_window_is_scheduled(plan, target))
+}
+
+fn every_target_window_is_scheduled(
+    plan: &Blueprint,
+    target: super::schedule_scope::ScheduleTarget,
+) -> bool {
+    use super::schedule_scope::ScheduleTarget;
     use crate::types::scheduled_event::EventProcessors;
     let rows: Vec<(String, String)> = plan
         .platform
         .iter()
         .filter(|sheet| sheet.key == "scheduledevents")
         .flat_map(|sheet| sheet.rows.iter())
+        .filter(|row| match ScheduleTarget::from_row(row) {
+            Ok(Some(role)) => role == target,
+            Ok(None) => true,
+            Err(_) => false,
+        })
         .map(|row| {
             (
                 row.text("election.external_id")
@@ -2888,6 +2923,27 @@ fn check_schedule(plan: &Blueprint, report: &mut Report) {
         .filter(|sheet| sheet.key == "scheduledevents")
     {
         super::plan_from_workbook::check_imported_schedule(plan, sheet, report);
+        // On workbook open the profile has not yet selected its companions.
+        // Only now can we refuse an otherwise valid row that would never run.
+        use super::companion::CompanionRole;
+        use super::schedule_scope::ScheduleTarget;
+        for row in &sheet.rows {
+            let (role, name) = match ScheduleTarget::from_row(row) {
+                Ok(Some(ScheduleTarget::Ert)) => {
+                    (CompanionRole::Rehearsal, "ERT")
+                }
+                Ok(Some(ScheduleTarget::Ftl)) => {
+                    (CompanionRole::FinalTest, "FTL")
+                }
+                _ => continue,
+            };
+            if !plan.companion_events.roles().contains(&role) {
+                let origin = row.origin(Some(super::schedule_scope::COLUMN));
+                report.push(Problem::error(Code::InvalidValue, origin.to_string(),
+                    format!("{name} is not enabled for this plan; enable the companion or change the schedule's election_event_type"))
+                    .at(&origin));
+            }
+        }
     }
 
     // Each moment on its own first: an ordering complaint about a time that is
