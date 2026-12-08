@@ -7175,6 +7175,8 @@ const spanishTranslation: TranslationType = {
                     "La programación se ejecuta en la zona horaria principal del evento, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} no es una de las zonas horarias configuradas del evento. Elige una de ellas.",
+                pastVotingTime:
+                    "Esta hora ya pasó o falta menos de {{minutes}} minutos: si el cambio necesita firmas, el planificador lo rechazará. Revisa la fecha o usa {{action}}.",
             },
             schedule: {
                 allElections: "Todas las elecciones",

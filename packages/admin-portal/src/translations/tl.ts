@@ -6774,6 +6774,8 @@ const tagalogTranslation: TranslationType = {
                 cronZone: "Tumatakbo ang iskedyul sa pangunahing timezone ng event, {{zone}}.",
                 unconfiguredZone:
                     "Ang {{zone}} ay hindi isa sa mga naka-configure na timezone ng event. Pumili ng isa sa mga ito.",
+                pastVotingTime:
+                    "Lumipas na ang oras na ito o wala nang {{minutes}} minuto: kung kailangan ng pirma ang pagbabagong ito, tatanggihan ito ng scheduler. Suriin ang petsa, o gamitin ang {{action}}.",
             },
             schedule: {
                 allElections: "Lahat ng halalan",

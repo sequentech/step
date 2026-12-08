@@ -6664,6 +6664,8 @@ const catalanTranslation: TranslationType = {
                     "La programació s'executa en el fus horari principal de l'esdeveniment, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} no és un dels fusos horaris configurats de l'esdeveniment. Trieu-ne un.",
+                pastVotingTime:
+                    "Aquesta hora ja ha passat o falten menys de {{minutes}} minuts: si el canvi necessita signatures, el planificador el rebutjarà. Revisa la data o fes servir {{action}}.",
             },
             schedule: {
                 allElections: "Totes les eleccions",

@@ -7251,6 +7251,8 @@ const englishTranslation = {
                 cronZone: "The schedule runs in the event's primary timezone, {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} isn't one of the event's configured timezones. Choose one of them.",
+                pastVotingTime:
+                    "This time is in the past or less than {{minutes}} minutes away: if this change needs signatures, the scheduler will refuse it. Check the date, or use {{action}} instead.",
             },
             schedule: {
                 allElections: "All elections",
