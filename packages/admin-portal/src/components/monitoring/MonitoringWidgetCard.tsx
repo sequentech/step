@@ -24,6 +24,7 @@ import {
     EProducerState,
     EWidgetFailure,
     EWidgetRenderState,
+    EMonitoringNotice,
     type MonitoringRenderWidgetQuery,
     type MonitoringRenderWidgetVariables,
     type MonitoringScope,
@@ -205,6 +206,15 @@ export function MonitoringWidgetCard({cell, context}: MonitoringWidgetCardProps)
                     aria-label={t("monitoring.widget.loading", {widget: title})}
                 />
             )
+        }
+        if (
+            render.state === EWidgetRenderState.NOT_CONNECTED &&
+            render.notices.some((notice) =>
+                notice === EMonitoringNotice.VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY ||
+                notice === EMonitoringNotice.VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION
+            )
+        ) {
+            return null // The notice below explains why the scope can't show vote timing.
         }
         if (render.state === EWidgetRenderState.RENDERED && render.svg) {
             return (

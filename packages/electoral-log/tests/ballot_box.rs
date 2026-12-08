@@ -2460,6 +2460,45 @@ async fn private_first_vote_hours_are_deduplicated_after_scope_before_bucketing(
             .to_rfc3339(),
         "2026-12-01T14:15:00+00:00"
     );
+    // A valid acceptance is not visible until sequenced. Keep the original
+    // acceptance hour once the queue advances, not the time of that advance.
+    let queued: i64 = client
+        .query_one(
+            "WITH accepted AS (INSERT INTO ballot_box_ballot (
+            election_event_id, ballot_id, election_id, area_id, voter_id,
+            format, content, pseudonym_hash, ballot_hash, voting_channel, accepted_at, status
+         ) VALUES ($1, $2, $3, $4, $5, 'test', 'synthetic', $6, $6, 'ONLINE',
+                   '2026-12-01T12:30:00Z', 'valid') RETURNING seq)
+         INSERT INTO ballot_box_pending (election_event_id, seq)
+         SELECT $1, seq FROM accepted RETURNING seq",
+            &[
+                &event,
+                &Uuid::new_v4().to_string(),
+                &b,
+                &area_b,
+                &p2,
+                &&[0u8; 64][..],
+            ],
+        )
+        .await?
+        .get(0);
+    assert_eq!(
+        results(
+            store
+                .private_first_vote_hours(event, "Asia/Manila", &scopes)
+                .await?
+        )[..2],
+        [expected(0, "14", 1), expected(0, "15", 1),]
+    );
+    store.remove_pending(&event_text, &[queued]).await?;
+    assert_eq!(
+        results(
+            store
+                .private_first_vote_hours(event, "Asia/Manila", &scopes)
+                .await?
+        )[..2],
+        [expected(0, "12", 1), expected(0, "15", 1),]
+    );
     assert!(store
         .private_first_vote_hours(Uuid::new_v4(), "Asia/Manila", &scopes)
         .await?

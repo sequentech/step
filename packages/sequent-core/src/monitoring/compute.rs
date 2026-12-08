@@ -128,20 +128,12 @@ pub fn evaluate(
                 .iter()
                 .copied()
                 .filter(|notice| {
-                    vote_timing || !vote_timing_unavailable(*notice)
+                    vote_timing || !notice.private_vote_timing_unavailable()
                 })
                 .collect(),
         }),
         _ => Err(report),
     }
-}
-
-fn vote_timing_unavailable(notice: Notice) -> bool {
-    matches!(
-        notice,
-        Notice::VotingActivityUnavailableForCountry
-            | Notice::VotingActivityUnavailableForRegion
-    )
 }
 
 /// What each template reads. The policy refuses the rest when a widget is
@@ -768,8 +760,7 @@ impl Evaluation<'_> {
                 .payload
                 .notices
                 .iter()
-                .copied()
-                .any(vote_timing_unavailable);
+                .any(Notice::private_vote_timing_unavailable);
         let mut buckets: Vec<Span> = Vec::new();
         for bucket in self.payload.series.iter().filter(|_| !unavailable) {
             let Some(utc) = utc_start(bucket) else {

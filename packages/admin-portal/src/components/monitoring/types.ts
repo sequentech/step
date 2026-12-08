@@ -124,6 +124,8 @@ export type MonitoringUnavailableState =
 export enum EMonitoringNotice {
     UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY = "UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY",
     UNREGISTERED_ATTEMPTS_EXCLUDED = "UNREGISTERED_ATTEMPTS_EXCLUDED",
+    VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY = "VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY",
+    VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION = "VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION",
     /** Voting credentials: counted when the password is set, until their issue is recorded. */
     CREDENTIALS_ISSUED_WHEN_PASSWORD_SET = "CREDENTIALS_ISSUED_WHEN_PASSWORD_SET",
     /** Attack detections: counted from sign-in events by Step's rules, until a detection feed is connected. */

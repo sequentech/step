@@ -30,4 +30,5 @@ pub mod producers;
 /// The snapshot job's passes, and reading what they counted.
 pub mod snapshot;
 
-mod voting_activity;
+/// Shared private voting activity selection/evaluation for widgets and exports.
+pub mod voting_activity;

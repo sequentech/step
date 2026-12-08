@@ -32,7 +32,7 @@ use super::producers::{
 use super::projection::{
     event_first_day, load_event_places, refresh_voter_projection, EventPlaces, FirstVoteSource,
 };
-use super::voting_activity::private_vote_activity;
+use super::voting_activity::{applies_in_scope, private_vote_activity, unavailable_filters};
 use crate::postgres::monitoring_config::EventRef;
 use crate::services::time_zones::event_time_zone;
 use crate::types::miru_plugin::{MiruServerDocumentStatus, MiruTallySessionData};
@@ -44,7 +44,7 @@ use futures::TryStreamExt;
 use sequent_core::ballot::{LifecycleWindow, LifecycleWindowState, LockedDown};
 use sequent_core::election_config::companion::test_copy_of;
 use sequent_core::monitoring::config::{ConfigKind, Settings};
-use sequent_core::monitoring::payload::ScopePayload;
+use sequent_core::monitoring::payload::{Notice, ScopePayload};
 use sequent_core::monitoring::revision::DashboardMode;
 use sequent_core::monitoring::scope::{election_set_key, ScopeKey};
 use sequent_core::monitoring::sources::{DataSourceId, PendingProducer, PostState};
@@ -106,7 +106,7 @@ pub struct CountedInputs {
     pub event: String,
     /// Digest of scoped, hourly private vote counts (not of ballots).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub voting_activity: Option<String>,
+    pub voting_activity: Option<CountedVotingActivity>,
     /// Every column of the event's sign-in counters.
     pub logins: String,
     /// Every column of the event's helpdesk issues.
@@ -114,6 +114,13 @@ pub struct CountedInputs {
     /// The sets of elections still asked for.
     pub sets: String,
     pub counted_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CountedVotingActivity {
+    digest: String,
+    time_zone: String,
+    unavailable: Vec<Notice>,
 }
 
 impl CountedInputs {
@@ -273,6 +280,11 @@ pub enum ScopeRead {
     },
     /// Counted, with nothing in the scope: zeros, [`empty_payload`].
     Empty,
+    /// An empty scope with the run's private voting activity settings.
+    EmptyPrivateVotingActivity {
+        time_zone: String,
+        notices: Vec<Notice>,
+    },
     /// The payload as stored: the exact JSON its hash is of.
     Payload {
         sha256_hex: String,
@@ -296,7 +308,8 @@ pub async fn read_scope(
 ) -> Result<ScopeRead> {
     let row = transaction
         .query_opt(
-            "SELECT s.producer_status, s.reason, encode(p.sha256, 'hex') AS sha256, p.payload
+            "SELECT s.producer_status, s.reason, encode(p.sha256, 'hex') AS sha256, p.payload,
+                    (r.counted_inputs -> 'voting_activity') AS private_activity
              FROM sequent_backend.monitoring_snapshot_source s
              JOIN sequent_backend.monitoring_snapshot_run r
                ON r.tenant_id = s.tenant_id AND r.election_event_id = s.election_event_id
@@ -342,11 +355,43 @@ pub async fn read_scope(
     let text: Option<String> = row.get("payload");
     Ok(match (sha256, text) {
         (Some(sha256_hex), Some(text)) => ScopeRead::Payload { sha256_hex, text },
+        _ if source == DataSourceId::VotingEnrollmentActivity => {
+            if let Some(activity) = row.get::<_, Option<Value>>("private_activity") {
+                let activity: CountedVotingActivity = serde_json::from_value(activity)?;
+                let scope = ScopeKey::from_canonical(scope_key);
+                let notices = activity
+                    .unavailable
+                    .into_iter()
+                    .filter(|notice| {
+                        scope
+                            .as_ref()
+                            .is_some_and(|scope| applies_in_scope(scope, *notice))
+                    })
+                    .collect();
+                ScopeRead::EmptyPrivateVotingActivity {
+                    time_zone: activity.time_zone,
+                    notices,
+                }
+            } else {
+                ScopeRead::Empty
+            }
+        }
         _ => ScopeRead::Empty,
     })
 }
 
 pub use super::producers::empty_payload;
+
+impl ScopeRead {
+    pub fn empty_scope_payload(&self, source: DataSourceId, settings: &Settings) -> ScopePayload {
+        let mut payload = empty_payload(source, settings);
+        if let Self::EmptyPrivateVotingActivity { time_zone, notices } = self {
+            payload.private_voting_time_zone = Some(time_zone.clone());
+            payload.notices.extend(notices);
+        }
+        payload
+    }
+}
 
 /// The regions, Posts and countries a set of elections can be narrowed to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -967,10 +1012,11 @@ async fn count(
             private_vote_activity(event, &places, &sets, &settings.scope, zone, on).await?;
         // A revote or reassessment can change the series without changing
         // timestamp-free participation or any monitoring-voter row.
-        inputs.voting_activity = Some(format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&activity)?)
-        ));
+        inputs.voting_activity = Some(CountedVotingActivity {
+            digest: format!("{:x}", Sha256::digest(serde_json::to_vec(&activity)?)),
+            time_zone: zone.name().to_string(),
+            unavailable: unavailable_filters(&settings.scope),
+        });
         prepared = Some((places, sets, activity));
     }
     let shown = live_snapshot(transaction, event).await?;
@@ -1796,7 +1842,11 @@ mod tests {
         locked.event = "ev2".to_string();
         assert_eq!(locked.moved_since(&earlier), vec!["event"], "a lockdown");
         let mut private = inputs();
-        private.voting_activity = Some("different hourly figures".to_string());
+        private.voting_activity = Some(CountedVotingActivity {
+            digest: "different hourly figures".into(),
+            time_zone: "Asia/Manila".into(),
+            unavailable: Vec::new(),
+        });
         assert_eq!(private.moved_since(&earlier), vec!["voting_activity"]);
         let mut reported = inputs();
         reported.helpdesk = "h2".to_string();

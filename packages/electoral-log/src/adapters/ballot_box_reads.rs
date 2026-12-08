@@ -154,13 +154,17 @@ pub struct FirstVoteHour {
 const PRIVATE_FIRST_VOTE_HOURS: &str = "
     WITH scopes(scope, election_id, area_id) AS (
         SELECT * FROM unnest($2::int[], $3::uuid[], $4::uuid[])
+    ), watermark AS (
+        SELECT min(seq) AS pending_seq FROM ballot_box_pending WHERE election_event_id = $1
     ), first_votes AS (
         SELECT s.scope, min(b.accepted_at) AS at
         FROM ballot_box_ballot b
         JOIN sequent_backend.ballot_identity i USING (election_event_id)
         JOIN scopes s ON b.election_id = s.election_id
                      AND (s.area_id IS NULL OR b.area_id = s.area_id)
+        CROSS JOIN watermark
         WHERE b.election_event_id = $1 AND i.mode = 'pseudonym' AND b.status = 'valid'
+          AND (watermark.pending_seq IS NULL OR b.seq < watermark.pending_seq)
         GROUP BY s.scope, b.voter_id
     )
     SELECT scope, at - (local_at - date_trunc('hour', local_at)) AS bucket, count(*)
@@ -656,6 +660,8 @@ impl PostgresStore {
 impl PostgresStore {
     /// Distinct pseudonymous voters by the hour of their first valid cast in
     /// each scope, independent of revotes, contests and the display date range.
+    /// A cast becomes visible once the sequencer reaches it, as for the
+    /// existing first-vote projection; its bucket remains its acceptance hour.
     /// All minima and grouping by pseudonym stay in this event's ballot DB.
     pub async fn private_first_vote_hours(
         &self,

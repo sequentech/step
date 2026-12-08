@@ -22,11 +22,11 @@
 //! in it) and, for a source with voter dimensions, the cube. A query never
 //! finds a figure missing only because nobody is in it.
 
-use super::voting_activity::VoteActivity;
+use super::voting_activity::{applies_in_scope, unavailable_filters, VoteActivity};
 use chrono::{DateTime, Duration, Offset, Timelike, Utc};
 use chrono_tz::Tz;
 use sequent_core::ballot::{LifecycleWindowState, LockedDown};
-use sequent_core::monitoring::config::{DimensionMapping, DimensionOrigin, Settings};
+use sequent_core::monitoring::config::Settings;
 use sequent_core::monitoring::payload::{
     Bucket, Counts, Cube, CubeCell, GroupRow, Notice, PostRow, ScopePayload, UNKNOWN_KEY,
 };
@@ -539,6 +539,7 @@ impl Tally {
             }),
             posts: Vec::new(),
             series: series(zone, &self.series, series_measures(source)),
+            private_voting_time_zone: None,
             notices: self
                 .notices
                 .into_iter()
@@ -578,7 +579,11 @@ pub fn hour_start(zone: Tz, at: DateTime<Utc>) -> DateTime<Utc> {
 
 /// Hourly buckets from the first to the last with any count, none missing
 /// between, each carrying every measure the source puts in series.
-fn series(zone: Tz, hours: &BTreeMap<DateTime<Utc>, Counts>, measures: &[Measure]) -> Vec<Bucket> {
+pub(super) fn series(
+    zone: Tz,
+    hours: &BTreeMap<DateTime<Utc>, Counts>,
+    measures: &[Measure],
+) -> Vec<Bucket> {
     let (Some(first), Some(last)) = (hours.keys().next(), hours.keys().next_back()) else {
         return Vec::new();
     };
@@ -682,24 +687,15 @@ fn voter_sources(
                 }
             }
         }
-        let from_ballot = |mapping: &DimensionMapping| {
-            matches!(
-                mapping.origin(),
-                Some(DimensionOrigin::ElectionAnnotation(_) | DimensionOrigin::AreaAnnotation(_))
-            )
-        };
+        let unavailable = unavailable_filters(&facts.settings.scope);
         for (key, timeline) in scopes {
             if let Some(scope) = ScopeKey::from_canonical(key) {
-                if scope.country.is_some() && !from_ballot(&facts.settings.scope.country) {
-                    timeline
-                        .notices
-                        .insert(Notice::VotingActivityUnavailableForCountry);
-                }
-                if scope.region.is_some() && !from_ballot(&facts.settings.scope.region) {
-                    timeline
-                        .notices
-                        .insert(Notice::VotingActivityUnavailableForRegion);
-                }
+                timeline.notices.extend(
+                    unavailable
+                        .iter()
+                        .copied()
+                        .filter(|notice| applies_in_scope(&scope, *notice)),
+                );
             }
         }
     }
@@ -710,10 +706,13 @@ fn voter_sources(
             let scopes = scopes
                 .into_iter()
                 .map(|(scope, tally)| {
-                    (
-                        scope,
-                        tally.payload(source, &facts.settings, facts.zone, &labels),
-                    )
+                    let mut payload = tally.payload(source, &facts.settings, facts.zone, &labels);
+                    if source == DataSourceId::VotingEnrollmentActivity
+                        && facts.private_vote_activity.is_some()
+                    {
+                        payload.private_voting_time_zone = Some(facts.zone.name().to_string());
+                    }
+                    (scope, payload)
                 })
                 .collect();
             (source, scopes)
