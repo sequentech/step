@@ -103,6 +103,10 @@ pub fn plan_from_workbook(workbook: &Workbook) -> Result<ReadPlan, Report> {
         None,
     )
     .map_err(Report::from_problem)?;
+    super::parameter_scope::from_rows(
+        workbook.rows(super::sheet::SHEET_PARAMETERS),
+        None,
+    )?;
     let mut report = Report::default();
     let mut plan = Blueprint {
         version: BLUEPRINT_VERSION,
@@ -385,6 +389,7 @@ fn parameters(workbook: &Workbook) -> Vec<(String, Value)> {
     workbook
         .rows(super::sheet::SHEET_PARAMETERS)
         .iter()
+        .filter(|row| !has_scope(row))
         .filter_map(|row| {
             let key = row.text("key")?.trim().to_string();
             let value = row.get("value").filter(|value| !blank(value))?;
@@ -657,7 +662,8 @@ fn without_read_parameters(sheets: Vec<Sheet>) -> Vec<Sheet> {
                 return Some(sheet);
             }
             sheet.rows.retain(|row| {
-                row.get("value").is_none_or(blank)
+                has_scope(row)
+                    || row.get("value").is_none_or(blank)
                     || !row
                         .text("key")
                         .is_some_and(|key| read_parameter(key.trim()))

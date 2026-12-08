@@ -5274,6 +5274,231 @@ fn workbook_tenant_settings_reach_the_revision_without_entering_the_event() {
 }
 
 #[test]
+fn scoped_parameters_from_historical_xlsx_reach_only_the_selected_event() {
+    use crate::election_config::{
+        architect::{compile_plan, Compile, Trustee},
+        companion::CompanionEventsPolicy,
+        manifest::{read_zip, revision_content, sha256_hex},
+        open::open_named,
+        parameter_scope,
+        plan_from_workbook::plan_from_workbook,
+        schedule_scope::{ScheduleTarget, COLUMN},
+    };
+
+    let (sql, _) = overseas_voter_fixture("", "");
+    let (base, _, _) = ert_overlay(&sql, json!("twin"));
+    let fixture = |selector, scoped| {
+        let mut sheets = read_xlsx(&base).unwrap().sheets().to_vec();
+        let parameter = |index, key: &str, value| {
+            row(
+                "Parameters",
+                index,
+                vec![
+                    ("type", json!("event")),
+                    ("key", json!(key)),
+                    ("value", value),
+                ],
+            )
+        };
+        let help =
+            "keycloak_event_realm.localizationTexts.en.scanovateTipConnection";
+        let mut shared = parameter(
+            1,
+            "keycloak_event_realm.localizationTexts.en.scanovateUploadProblemText",
+            json!("Shared instructions"),
+        );
+        set(&mut shared, "value+", json!(" continue here."));
+        let mut rows = vec![
+            parameter(
+                0,
+                "keycloak_event_realm",
+                json!({"realm": "test-realm"}),
+            ),
+            shared,
+        ];
+        if scoped {
+            for (index, (target, message)) in [
+                ("live", "Official help"),
+                ("FTL", "Final test help"),
+                ("ert", "Rehearsal help"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut setting = parameter(index + 2, help, json!(message));
+                set(&mut setting, COLUMN, json!(target));
+                rows.push(setting);
+            }
+        }
+        let mut sheet = rows_sheet("Parameters", rows);
+        // Match the release layout: value in C, value+ through U and the
+        // selector in V. Give the unused repeated headers distinct writer
+        // keys by padding; XLSX import trims them back to "value+".
+        sheet.headers.truncate(3);
+        sheet
+            .headers
+            .extend((1..18).map(|n| format!("value+{}", " ".repeat(n))));
+        sheet.headers.push("value+".into());
+        if selector {
+            sheet.headers.push(COLUMN.into());
+        }
+        sheets.push(sheet);
+        write_xlsx(&Workbook::new(sheets).unwrap()).unwrap()
+    };
+    let templates = TemplateSet::builtin().unwrap();
+    let compile = |selector, scoped| {
+        let xlsx = fixture(selector, scoped);
+        let workbook = adapt(&sql, &xlsx, &with_twins()).unwrap().workbook;
+        let parameters = workbook.sheet("parameters").unwrap();
+        assert_eq!(
+            parameters.rows[1].text("value"),
+            Some("Shared instructions continue here.")
+        );
+        assert_eq!(
+            parameters.headers.get(21).map(String::as_str),
+            selector.then_some(COLUMN)
+        );
+        let mut plan = plan_from_workbook(&workbook).unwrap();
+        plan.plan.companion_events =
+            CompanionEventsPolicy::FinalTestAndRehearsal;
+        plan.plan.trustees = ["a", "b"]
+            .map(|name| Trustee {
+                name: name.into(),
+                email: format!("{name}@example.test"),
+            })
+            .to_vec();
+        plan.plan.trustee_threshold = 2;
+        let draft = archive::save_file(&plan.plan, &plan.sources).unwrap();
+        let draft = open_named(&draft.bytes, Some("draft.zip")).unwrap();
+        compile_plan(Compile {
+            plan: &draft.plan,
+            templates: &templates,
+            options: &BuildOptions::default(),
+            profile: None,
+            sources: Some(&draft.sources),
+        })
+        .unwrap_or_else(|report| panic!("{report}"))
+    };
+
+    let old = compile(false, false);
+    let blank = compile(true, false);
+    let without_workbook_hash = |event: &Value| {
+        let mut event = event.clone();
+        let annotation =
+            &mut event["election_event"]["annotations"]["import:provenance"];
+        let mut provenance: Value =
+            serde_json::from_str(annotation.as_str().unwrap()).unwrap();
+        assert!(provenance
+            .as_object_mut()
+            .unwrap()
+            .remove("workbookSha256")
+            .is_some());
+        *annotation = json!(provenance.to_string());
+        event
+    };
+    // The provenance correctly records a different XLSX hash; every shared
+    // event setting is nevertheless identical with and without the column.
+    assert_eq!(
+        without_workbook_hash(&old.bundle.export),
+        without_workbook_hash(&blank.bundle.export),
+    );
+    let event_file = |name: &str| name.starts_with("export_election_event-");
+    let other_members =
+        |compiled: &crate::election_config::architect::Compiled| {
+            compiled
+                .layout
+                .importable
+                .iter()
+                .filter(|part| !event_file(&part.name))
+                .map(|part| (part.name.clone(), sha256_hex(&part.bytes)))
+                .collect::<BTreeMap<_, _>>()
+        };
+    assert_eq!(other_members(&old), other_members(&blank));
+    assert!(!blank
+        .layout
+        .importable
+        .iter()
+        .any(|part| part.name == parameter_scope::MEMBER));
+
+    let scoped = compile(true, true);
+    let revision = revision_content(&scoped, &[])
+        .unwrap()
+        .with_companion_events(
+            CompanionEventsPolicy::FinalTestAndRehearsal,
+            "scoped-workbook-demo",
+        );
+    let inner = revision
+        .members
+        .iter()
+        .find(|part| part.name == archive::IMPORTABLE_MEMBER)
+        .unwrap();
+    let members = read_zip(&inner.bytes, archive::IMPORTABLE_MEMBER).unwrap();
+    let files = || {
+        members
+            .iter()
+            .map(|part| (part.name.as_str(), part.bytes.as_slice()))
+    };
+    assert!(parameter_scope::from_archive(files(), None).is_err());
+    let rows = parameter_scope::from_archive(
+        files(),
+        Some(&revision.content.companion_events),
+    )
+    .unwrap();
+
+    let realm_help = |document: &Value| {
+        document["keycloak_event_realm"]["localizationTexts"]["en"].clone()
+    };
+    let event = members.iter().find(|file| event_file(&file.name)).unwrap();
+    let document: Value = serde_json::from_slice(&event.bytes).unwrap();
+    assert_eq!(
+        without_workbook_hash(&document),
+        without_workbook_hash(&blank.bundle.export),
+    );
+    assert!(realm_help(&document)
+        .get("scanovateTipConnection")
+        .is_none());
+    for (target, expected) in [
+        (ScheduleTarget::Live, "Official help"),
+        (ScheduleTarget::Ftl, "Final test help"),
+        (ScheduleTarget::Ert, "Rehearsal help"),
+    ] {
+        let mut result = document.clone();
+        parameter_scope::apply(&mut result, &rows, target).unwrap();
+        let help = realm_help(&result);
+        assert_eq!(help["scanovateTipConnection"], expected);
+        assert_eq!(
+            help["scanovateUploadProblemText"],
+            "Shared instructions continue here."
+        );
+        assert_eq!(result["election_event"], document["election_event"]);
+    }
+
+    // The approvers sign the digest of the individual nested member, so
+    // replacing its otherwise valid text changes the content they approved.
+    let entry = revision
+        .content
+        .files
+        .iter()
+        .find(|file| file.path == archive::IMPORTABLE_MEMBER)
+        .unwrap()
+        .members
+        .iter()
+        .find(|file| file.path == parameter_scope::MEMBER)
+        .unwrap();
+    let scoped_member = members
+        .iter()
+        .find(|file| file.name == parameter_scope::MEMBER)
+        .unwrap();
+    assert_eq!(entry.sha256, sha256_hex(&scoped_member.bytes));
+    let tampered = std::str::from_utf8(&scoped_member.bytes).unwrap().replacen(
+        "Official help",
+        "Changed after signing",
+        1,
+    );
+    assert_ne!(entry.sha256, sha256_hex(tampered.as_bytes()));
+}
+
+#[test]
 fn workbook_tenant_settings_cannot_provision_accounts_roles_or_secrets() {
     let (sql, xlsx) = fixture();
     for (field, value) in [

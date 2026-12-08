@@ -214,6 +214,20 @@ derived from the dump, so the same workbook serves any dump of that source.
   to every area; a row with a `name` gives them to that area only, after the
   defaults. A named row that matches no derived area or more than one, and a
   second row for the same area or for every area, are refused.
+- **Parameters**: leave `election_event_type` blank for a shared value, or use
+  `live`, `ert` or `ftl` on a row whose `type` is `event`. For example, set
+  `election_event.description` to “Rehearsal only” on an `ert` row.
+  You can also scope `keycloak_event_realm.displayName` or one of
+  `keycloak_event_realm.localizationTexts.<locale>.scanovateTipConnection`,
+  `scanovateUploadProblemText` and `scanovateProblemText` (same prefix).
+  The description is the underlying event field, not the translated ballot text,
+  and the realm display name sets the login page title, not its branded heading.
+  Values must be plain text. A shared row and a targeted row may not specify
+  the same key. Tenant, authentication, ballot design and signing settings
+  remain shared; an unsupported scoped key or a disabled event type is rejected.
+  Use a matching Architect and Admin Portal release: the signed event package
+  carries the event-specific text separately, and receivers predating this
+  feature do not apply it.
 - **Schedules**: a `ScheduledEvents` row without an `election_alias` applies to
   every election; one with an alias (the post) to that election only.
 - **Event and CCS servers**: the `ElectionEvent` and `CcsServers` sheets, read

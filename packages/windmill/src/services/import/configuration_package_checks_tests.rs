@@ -98,7 +98,7 @@ fn the_event_archive_is_checked_member_by_member() {
         ("export_election_event-e1.json", doc.to_string().as_bytes()),
         ("export_voters-e1.csv", b"username\nada\n"),
     ]);
-    let checks = event_package_checks(&zip, true).unwrap();
+    let checks = event_package_checks(&zip, Some(&[])).unwrap();
     // Enrollment may open without a close (meta#15588): no blocker.
     assert!(checks.blockers.is_empty(), "{:?}", checks.blockers);
     assert_eq!(checks.warnings.len(), 1);
@@ -115,7 +115,7 @@ fn the_event_archive_is_checked_member_by_member() {
         ]),
     )]);
     assert_eq!(
-        event_package_checks(&fine, true).unwrap(),
+        event_package_checks(&fine, Some(&[])).unwrap(),
         EventPackageChecks::default()
     );
 }
@@ -207,7 +207,7 @@ fn only_a_test_election_is_held_to_its_posts_label() {
 fn the_event_archive_check_blocks_a_test_election_label() {
     let doc = posts(&[("bangkok", Some("BANGKOK"), Some("BANGKOK-TEST"))]);
     let zip = event_zip(&[("export_election_event-e1.json", doc.to_string().as_bytes())]);
-    let checks = event_package_checks(&zip, true).unwrap();
+    let checks = event_package_checks(&zip, Some(&[])).unwrap();
     assert_eq!(checks.blockers.len(), 1, "{checks:?}");
     assert!(checks.warnings.is_empty(), "{checks:?}");
 }
@@ -220,25 +220,119 @@ fn scoped_schedules_are_rejected_during_preview_for_the_same_reasons_as_apply() 
     let ftl = "scoped_dates_ftl-01010101-0101-4101-8101-010101010101.csv";
     let files = [(event, &b"{}"[..]), (live, b""), (ert, b""), (ftl, b"")];
     let works = event_zip(&files);
-    assert!(event_package_checks(&works, true)
+    assert!(event_package_checks(&works, Some(&[]))
         .unwrap()
         .blockers
         .is_empty());
-    assert!(event_package_checks(&works, false).unwrap().blockers[0].contains("signed"));
+    assert!(event_package_checks(&works, None).unwrap().blockers[0].contains("signed"));
     let mut mixed = files.to_vec();
     mixed.push(("export_scheduled_events-e1.csv", b""));
-    assert!(!event_package_checks(&event_zip(&mixed), true)
+    assert!(!event_package_checks(&event_zip(&mixed), Some(&[]))
         .unwrap()
         .blockers
         .is_empty());
-    assert!(!event_package_checks(&event_zip(&files[..3]), true)
+    assert!(!event_package_checks(&event_zip(&files[..3]), Some(&[]))
         .unwrap()
         .blockers
         .is_empty());
     let mut inline = files;
     inline[0].1 = br#"{"scheduled_events":[{}]}"#;
-    assert!(event_package_checks(&event_zip(&inline), true)
+    assert!(event_package_checks(&event_zip(&inline), Some(&[]))
         .unwrap()
         .blockers[0]
         .contains("inline"));
+}
+
+#[test]
+fn scoped_parameter_preview_and_import_share_validation_and_trusted_target() {
+    use super::super::configuration_package::{project_parameters, PackageMember};
+    use sequent_core::election_config::{
+        companion::{companion_events, CompanionEventsPolicy, CompanionRole},
+        parameter_scope::MEMBER,
+    };
+    let companions = companion_events(CompanionEventsPolicy::FinalTestAndRehearsal, "demo");
+    let declared = Some(companions.as_slice());
+    let event = json!({"election_event":{"description":"Common"}, "keycloak_event_realm":{"realm":"unchanged"}});
+    let scoped = json!([
+        {"target":"ert","key":"election_event.description","value":"Rehearsal"},
+        {"target":"ftl","key":"keycloak_event_realm.displayName","value":"Final test"},
+        {"target":"live","key":"keycloak_event_realm.localizationTexts.en.scanovateProblemText","value":"Try again"}
+    ]);
+    let entries = vec![(MEMBER.to_string(), serde_json::to_vec(&scoped).unwrap())];
+    let receive = |target| -> Value {
+        serde_json::from_str(
+            &project_parameters(event.to_string(), &entries, declared, target).unwrap(),
+        )
+        .unwrap()
+    };
+    let live = receive(PackageMember::Official);
+    assert_eq!(live, receive(PackageMember::Standalone));
+    assert_eq!(live["election_event"]["description"], "Common");
+    assert_eq!(
+        live.pointer("/keycloak_event_realm/localizationTexts/en/scanovateProblemText"),
+        Some(&json!("Try again"))
+    );
+    assert!(live["keycloak_event_realm"].get("displayName").is_none());
+    let ert = receive(PackageMember::Companion(CompanionRole::Rehearsal));
+    assert_eq!(ert["election_event"]["description"], "Rehearsal");
+    assert_eq!(ert["keycloak_event_realm"], event["keycloak_event_realm"]);
+    let ftl = receive(PackageMember::Companion(CompanionRole::FinalTest));
+    assert_eq!(ftl["keycloak_event_realm"]["displayName"], "Final test");
+    assert_eq!(ftl["election_event"], event["election_event"]);
+    for (rows, signed) in [
+        (scoped.clone(), false),
+        (
+            json!([{"target":"ert","key":"tenant_id","value":"bad"}]),
+            true,
+        ),
+        (
+            json!([{"target":"ert","key":"keycloak_event_realm.browserFlow","value":"bad"}]),
+            true,
+        ),
+        (
+            json!([{"target":"bad","key":"election_event.description","value":"bad"}]),
+            true,
+        ),
+        (
+            json!([{"target":"ert","key":"election_event.description","value":"<em>bad</em>"}]),
+            true,
+        ),
+        (json!([scoped[0], scoped[0]]), true),
+    ] {
+        let declared = if signed { declared } else { None };
+        let bytes = serde_json::to_vec(&rows).unwrap();
+        let zip = event_zip(&[
+            (
+                "export_election_event-demo.json",
+                &serde_json::to_vec(&event).unwrap(),
+            ),
+            (MEMBER, &bytes),
+        ]);
+        assert!(!event_package_checks(&zip, declared)
+            .unwrap()
+            .blockers
+            .is_empty());
+        assert!(project_parameters(
+            event.to_string(),
+            &[(MEMBER.to_string(), bytes)],
+            declared,
+            PackageMember::Official
+        )
+        .is_err());
+    }
+    assert!(
+        project_parameters(
+            event.to_string(),
+            &entries,
+            Some(&[]),
+            PackageMember::Official
+        )
+        .is_err(),
+        "an ERT or FTL row requires the companion in the signed manifest"
+    );
+    let original = r#"{ "election_event": {} }"#;
+    assert_eq!(
+        project_parameters(original.into(), &[], None, PackageMember::Official).unwrap(),
+        original
+    );
 }

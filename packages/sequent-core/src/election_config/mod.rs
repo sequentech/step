@@ -152,6 +152,7 @@ pub mod legacy_names;
 /// Images a page names by an Internet address: the build's warning, and
 /// embedding one in a workbook as a `data:` address.
 pub mod page_images;
+pub mod parameter_scope;
 pub mod paths;
 pub mod scanovate;
 

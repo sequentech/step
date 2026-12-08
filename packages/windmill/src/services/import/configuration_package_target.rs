@@ -836,7 +836,10 @@ impl PlatformTarget {
                 // The Post options' areas and the TEST elections' labels.
                 let package_checks = super::configuration_package_checks::event_package_checks(
                     event_zip,
-                    self.context.verified.is_some(),
+                    self.context
+                        .verified
+                        .as_ref()
+                        .map(|verified| verified.manifest.content.companion_events.as_slice()),
                 )?;
                 problems.extend(package_checks.blockers);
                 warnings.extend(package_checks.warnings);

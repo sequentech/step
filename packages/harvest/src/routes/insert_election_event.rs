@@ -393,6 +393,24 @@ pub async fn import_election_event_f(
         }
     };
 
+    // Check-only must reject exactly the scoped display settings the worker would.
+    let file_election_event_schema =
+        match services::import::configuration_package::project_parameters(
+            file_election_event_schema,
+            &zip_entries,
+            package.as_ref().map(|verified| {
+                verified.manifest.content.companion_events.as_slice()
+            }),
+            PackageMember::Standalone,
+        ) {
+            Ok(document) => document,
+            Err(error) => {
+                return Ok(
+                    refuse(task_execution, Refusal::of_check(&error)).await
+                )
+            }
+        };
+
     let document_result =
         services::import::import_election_event::get_election_event_schema(
             &file_election_event_schema,

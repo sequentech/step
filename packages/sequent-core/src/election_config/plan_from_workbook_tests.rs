@@ -2713,3 +2713,49 @@ fn an_imported_lockdown_schedule_is_kept_for_the_whole_event() {
         );
     }
 }
+
+#[test]
+fn scoped_parameter_copy_survives_the_wizard_without_becoming_shared() {
+    use super::super::architect::{as_written, read_plan_value, validate_plan};
+    use serde_json::json;
+    let key =
+        "keycloak_event_realm.localizationTexts.en.scanovateTipConnection";
+    let row = |key, value, target| {
+        vec![
+            ("type", json!("event")),
+            ("key", json!(key)),
+            ("value", json!(value)),
+            ("election_event_type", json!(target)),
+        ]
+    };
+    let original = minimal(vec![sheet_of(
+        "Parameters",
+        vec![
+            row(key, "Rehearsal help", "ert"),
+            row(key, "Official help", "live"),
+            row("election_event.description", "Final test", "ftl"),
+        ],
+    )]);
+    let opened = plan_from_workbook(&original).unwrap();
+    assert!(!opened.plan.keycloak_messages.contains_key("en"));
+    let saved = serde_json::to_value(&*as_written(&opened.plan)).unwrap();
+    assert_eq!(saved["version"], 9);
+    let reopened = read_plan_value(saved).unwrap();
+    let workbook = to_workbook(&reopened.plan, &reopened.sources).unwrap();
+    assert_eq!(workbook.rows("parameters"), original.rows("parameters"));
+    assert!(validate_plan(&reopened.plan, &reopened.sources)
+        .errors()
+        .any(|p| p.message.contains("not enabled")));
+    for rows in [
+        vec![row("tenant_id", "private", "ert")],
+        vec![row("election_event.description", "bad", "tfl")],
+        vec![row(key, "shared", ""), row(key, "local", "ert")],
+        vec![row(key, "first", "live"), row(key, "second", "LIVE")],
+    ] {
+        assert!(plan_from_workbook(&minimal(vec![sheet_of(
+            "Parameters",
+            rows
+        )]))
+        .is_err());
+    }
+}
