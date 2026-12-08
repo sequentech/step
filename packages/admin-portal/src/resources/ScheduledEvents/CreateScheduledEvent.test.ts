@@ -176,7 +176,7 @@ it("keeps a chosen election's schedule scoped to that election", async () => {
     await waitFor(() => expect(mockSave).toHaveBeenCalledWith({variables}))
 })
 
-it("keeps the ordinary schedule error message and leaves the editor open on a refusal", async () => {
+it("shows a voting transition's refusal as the server gives it and leaves the editor open", async () => {
     const setIsOpenDrawer = jest.fn()
     render(React.createElement(CreateEvent, {...props, setIsOpenDrawer}))
     enterTime()
@@ -185,7 +185,7 @@ it("keeps the ordinary schedule error message and leaves the editor open on a re
     })
     fireEvent.click(screen.getByText("Save"))
     await waitFor(() =>
-        expect(mockNotify).toHaveBeenCalledWith("eventsScreen.messages.createError", {
+        expect(mockNotify).toHaveBeenCalledWith("Synthetic schedule conflict", {
             type: "error",
         })
     )
