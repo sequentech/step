@@ -95,10 +95,7 @@ pub fn catalog_role(role: &str) -> bool {
 /// The roles the package's groups request that the realm lacks but the
 /// release knows: the import creates them before granting. Preview and apply
 /// both decide with this.
-pub fn roles_to_create(
-    wanted: &[GroupRoles],
-    realm_roles: &BTreeSet<String>,
-) -> BTreeSet<String> {
+pub fn roles_to_create(wanted: &[GroupRoles], realm_roles: &BTreeSet<String>) -> BTreeSet<String> {
     wanted
         .iter()
         .flat_map(|row| row.roles.iter())

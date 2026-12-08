@@ -430,8 +430,7 @@ pub fn too_soon_to_sign_warning(
         EventProcessors::END_VOTING_PERIOD => "Close voting",
         _ => return None,
     };
-    if previous == Some(at) || at >= now + Duration::minutes(SIGNED_TRANSITION_MIN_LEAD_MINUTES)
-    {
+    if previous == Some(at) || at >= now + Duration::minutes(SIGNED_TRANSITION_MIN_LEAD_MINUTES) {
         return None;
     }
     let when = if at <= now {
@@ -714,7 +713,8 @@ pub async fn save_schedule(
             uuid::Uuid::parse_str(election_event_id),
         ) {
             let post = election_id.and_then(|id| uuid::Uuid::parse_str(id).ok());
-            let state = scheduled_outcome::EventState::read(hasura_transaction, tenant, event).await?;
+            let state =
+                scheduled_outcome::EventState::read(hasura_transaction, tenant, event).await?;
             if state.needs_signatures(action, post) {
                 warn!("Signed voting transition saved in the past or too soon: {note}");
                 warnings.push(ScheduleWarning {
