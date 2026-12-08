@@ -3861,6 +3861,11 @@ const basqueTranslation: TranslationType = {
             ceremonyTitle: "Zenbaketan Hauteskundeak",
             initializationTitle: "Hasierako Txostenerako Hauteskundeak",
             ceremonySubTitle: "Aukeratu zenbakatu nahi dituzun hauteskundeak",
+            inProgress: {
+                warning:
+                    "{{date}}(e)an sortutako zenbaketa saio bat abian dago oraindik. Ireki ezazu berri bat sortu aurretik.",
+                open: "Ireki zenbaketa saioa",
+            },
             tallyTitle: "Hauteskunde Zenbaketa Aurrerapena",
             logsTitle: "Egunkariak",
             resultsTitle: "Emaitzak eta Parte-hartzea",
