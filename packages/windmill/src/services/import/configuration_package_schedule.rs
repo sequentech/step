@@ -92,11 +92,16 @@ pub fn schedule_from_event_zip(
     event_zip: &[u8],
 ) -> Result<PackageSchedule, PackageScheduleError> {
     let members = read_zip(event_zip, "election event").map_err(|p| refused(p.to_string()))?;
+    let document = event_document(&members)?;
     // The project plans the official event, not earlier rehearsal or final-test
     // dates. Use the same member selection as application, including validation
     // of the entire scoped table and compatibility with unscoped packages.
     let name = super::configuration_package::PackageMember::Official
-        .schedule_member(members.iter().map(|member| member.name.as_str()), true)
+        .schedule_member(
+            members.iter().map(|member| member.name.as_str()),
+            true,
+            super::configuration_package::has_inline_schedule(&document),
+        )
         .map_err(refused)?
         .ok_or_else(|| {
             PackageScheduleError::Absent("The package's event has no scheduled-events file".into())
@@ -108,7 +113,6 @@ pub fn schedule_from_event_zip(
     let schedule = String::from_utf8(schedule.bytes.clone())
         .map_err(|_| refused("The package's scheduled-events file is not UTF-8"))?;
 
-    let document = event_document(&members)?;
     Ok(PackageSchedule {
         external_id: external_id.to_owned(),
         revision,

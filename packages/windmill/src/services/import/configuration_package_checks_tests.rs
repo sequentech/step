@@ -98,7 +98,7 @@ fn the_event_archive_is_checked_member_by_member() {
         ("export_election_event-e1.json", doc.to_string().as_bytes()),
         ("export_voters-e1.csv", b"username\nada\n"),
     ]);
-    let checks = event_package_checks(&zip).unwrap();
+    let checks = event_package_checks(&zip, true).unwrap();
     // Enrollment may open without a close (meta#15588): no blocker.
     assert!(checks.blockers.is_empty(), "{:?}", checks.blockers);
     assert_eq!(checks.warnings.len(), 1);
@@ -115,7 +115,7 @@ fn the_event_archive_is_checked_member_by_member() {
         ]),
     )]);
     assert_eq!(
-        event_package_checks(&fine).unwrap(),
+        event_package_checks(&fine, true).unwrap(),
         EventPackageChecks::default()
     );
 }
@@ -207,7 +207,38 @@ fn only_a_test_election_is_held_to_its_posts_label() {
 fn the_event_archive_check_blocks_a_test_election_label() {
     let doc = posts(&[("bangkok", Some("BANGKOK"), Some("BANGKOK-TEST"))]);
     let zip = event_zip(&[("export_election_event-e1.json", doc.to_string().as_bytes())]);
-    let checks = event_package_checks(&zip).unwrap();
+    let checks = event_package_checks(&zip, true).unwrap();
     assert_eq!(checks.blockers.len(), 1, "{checks:?}");
     assert!(checks.warnings.is_empty(), "{checks:?}");
+}
+
+#[test]
+fn scoped_schedules_are_rejected_during_preview_for_the_same_reasons_as_apply() {
+    let event = "export_election_event-e1.json";
+    let live = "scoped_dates_live-01010101-0101-4101-8101-010101010101.csv";
+    let ert = "scoped_dates_ert-01010101-0101-4101-8101-010101010101.csv";
+    let ftl = "scoped_dates_ftl-01010101-0101-4101-8101-010101010101.csv";
+    let files = [(event, &b"{}"[..]), (live, b""), (ert, b""), (ftl, b"")];
+    let works = event_zip(&files);
+    assert!(event_package_checks(&works, true)
+        .unwrap()
+        .blockers
+        .is_empty());
+    assert!(event_package_checks(&works, false).unwrap().blockers[0].contains("signed"));
+    let mut mixed = files.to_vec();
+    mixed.push(("export_scheduled_events-e1.csv", b""));
+    assert!(!event_package_checks(&event_zip(&mixed), true)
+        .unwrap()
+        .blockers
+        .is_empty());
+    assert!(!event_package_checks(&event_zip(&files[..3]), true)
+        .unwrap()
+        .blockers
+        .is_empty());
+    let mut inline = files;
+    inline[0].1 = br#"{"scheduled_events":[{}]}"#;
+    assert!(event_package_checks(&event_zip(&inline), true)
+        .unwrap()
+        .blockers[0]
+        .contains("inline"));
 }

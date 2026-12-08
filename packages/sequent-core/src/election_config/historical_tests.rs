@@ -8896,7 +8896,8 @@ fn a_supplemental_workbooks_project_tasks_reach_the_delivery_root_unchanged() {
         assert_eq!(read.plan.project_tasks.as_ref(), Some(&stated));
         let json =
             serde_json::to_value(architect::as_written(&read.plan)).unwrap();
-        assert_eq!(json["version"], json!(architect::BLUEPRINT_VERSION));
+        // Project-only plans stay readable by v7; only targeted schedules need v8.
+        assert_eq!(json["version"], json!(7));
         assert_eq!(
             json["project_tasks"],
             serde_json::to_value(&stated).unwrap()

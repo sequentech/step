@@ -2918,25 +2918,6 @@ pub async fn process_document(
     let (zip_entries, spooled_entries, file_election_event_schema) =
         get_zip_entries(temp_file_path, &document_type).await?;
 
-    let schedule_member = member
-        .schedule_member(
-            zip_entries.iter().map(|(name, _)| name.as_str()),
-            package.is_some(),
-        )
-        .map_err(|reason| {
-            reject(
-                "election event file",
-                Problem::error(
-                    election_config::problem::Code::InvalidValue,
-                    "scheduled events",
-                    reason,
-                ),
-            )
-        })?;
-    let uses_scoped_dates = schedule_member.is_some_and(|name| {
-        name.starts_with(sequent_core::election_config::schedule_scope::SCOPED_PREFIX)
-    });
-
     let is_importing_keys = zip_entries.iter().any(|(file_name, _)| {
         file_name.contains(&format!(
             "{}",
@@ -2944,7 +2925,13 @@ pub async fn process_document(
         ))
     });
 
-    if !is_importing_keys || uses_scoped_dates {
+    // Regular exports with protocol-manager keys keep their old parsing path.
+    // A scoped archive needs its inline dates checked before any event is created.
+    let has_inline_schedule = if !is_importing_keys
+        || zip_entries.iter().any(|(name, _)| {
+            sequent_core::election_config::schedule_scope::ScheduleTarget::from_member_name(name)
+                .is_some()
+        }) {
         let schema: ImportElectionEventSchema = deserialize_str(&file_election_event_schema)?;
         if !is_importing_keys {
             ensure!(
@@ -2956,16 +2943,21 @@ pub async fn process_document(
                 "Native protocol board import requires protocol manager keys"
             );
         }
-        ensure!(
-            !uses_scoped_dates
-                || schema
-                    .scheduled_events
-                    .as_deref()
-                    .unwrap_or_default()
-                    .is_empty(),
-            "Event-specific schedules cannot be mixed with inline event schedules"
-        );
-    }
+        !schema
+            .scheduled_events
+            .as_deref()
+            .unwrap_or_default()
+            .is_empty()
+    } else {
+        false
+    };
+    let schedule_member = member
+        .schedule_member(
+            zip_entries.iter().map(|(name, _)| name.as_str()),
+            package.is_some(),
+            has_inline_schedule,
+        )
+        .map_err(configuration_package::schedule_rejection)?;
 
     let election_event_id_clone = election_event_id.clone();
 
@@ -4317,7 +4309,7 @@ mod tests {
             (Companion(FinalTest), b"final test only"),
         ] {
             let name = member
-                .schedule_member(entries.iter().map(|(s, _)| s.as_str()), true)
+                .schedule_member(entries.iter().map(|(s, _)| s.as_str()), true, false)
                 .unwrap()
                 .expect("selected scoped member");
             assert_eq!(
@@ -4331,7 +4323,7 @@ mod tests {
             );
         }
         assert!(Standalone
-            .schedule_member(entries.iter().map(|(s, _)| s.as_str()), false)
+            .schedule_member(entries.iter().map(|(s, _)| s.as_str()), false, false)
             .is_err());
         let (legacy, _, _) = get_zip_entries(entries_for(true), "application/zip")
             .await
@@ -4344,14 +4336,14 @@ mod tests {
         ] {
             assert_eq!(
                 member
-                    .schedule_member(legacy.iter().map(|(s, _)| s.as_str()), true)
+                    .schedule_member(legacy.iter().map(|(s, _)| s.as_str()), true, false)
                     .unwrap(),
                 Some("export_scheduled_events-e1.csv")
             );
         }
         assert_eq!(
             Standalone
-                .schedule_member(legacy.iter().map(|(s, _)| s.as_str()), false)
+                .schedule_member(legacy.iter().map(|(s, _)| s.as_str()), false, false)
                 .unwrap(),
             Some("export_scheduled_events-e1.csv")
         );

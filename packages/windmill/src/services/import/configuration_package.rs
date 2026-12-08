@@ -167,6 +167,24 @@ pub fn declared_ert_census(manifest: &Manifest) -> Option<&str> {
         .map(|census| census.member.as_str())
 }
 
+/// Inline dates, before the event has been deserialized. A malformed non-null
+/// value is not empty. The legacy document is parsed by its normal validator.
+pub fn has_inline_schedule(document: &serde_json::Value) -> bool {
+    match document.get("scheduled_events") {
+        None | Some(serde_json::Value::Null) => false,
+        Some(serde_json::Value::Array(rows)) => !rows.is_empty(),
+        Some(_) => true,
+    }
+}
+
+/// The same structured rejection in the desktop check-only and the worker.
+pub fn schedule_rejection(reason: String) -> anyhow::Error {
+    reject(
+        "election event file",
+        Problem::error(Code::InvalidValue, "scheduled events", reason),
+    )
+}
+
 impl PackageMember {
     /// Choose the schedule *once*, before any event or date is inserted. Only
     /// the importer supplies the role, from the verified package declaration;
@@ -175,6 +193,7 @@ impl PackageMember {
         self,
         names: impl IntoIterator<Item = &'a str>,
         signed: bool,
+        has_inline_schedule: bool,
     ) -> Result<Option<&'a str>, String> {
         let target = match self {
             Self::Standalone | Self::Official => ScheduleTarget::Live,
@@ -182,8 +201,15 @@ impl PackageMember {
             Self::Companion(CompanionRole::FinalTest) => ScheduleTarget::Ftl,
         };
         let name = select_member(names, target)?;
-        if !signed && name.is_some_and(|name| name.starts_with(SCOPED_PREFIX)) {
-            return Err("Event-specific schedules require a signed configuration package; import the complete signed delivery, not its extracted event ZIP.".into());
+        if name.is_some_and(|name| name.starts_with(SCOPED_PREFIX)) {
+            if !signed {
+                return Err("Event-specific schedules require a signed configuration package; import the complete signed delivery, not its extracted event ZIP.".into());
+            }
+            if has_inline_schedule {
+                return Err(
+                    "Event-specific schedules cannot be mixed with inline event schedules.".into(),
+                );
+            }
         }
         Ok(name)
     }

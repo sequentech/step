@@ -38,20 +38,32 @@ pub struct EventPackageChecks {
 }
 
 /// Runs every check on the event archive's event documents.
-pub fn event_package_checks(event_zip: &[u8]) -> Result<EventPackageChecks> {
+pub fn event_package_checks(event_zip: &[u8], signed: bool) -> Result<EventPackageChecks> {
     let members = read_zip(event_zip, "election event").map_err(|p| anyhow!("{p}"))?;
     let mut checks = EventPackageChecks::default();
+    let mut has_inline = false;
     let event_prefix = EDocuments::ELECTION_EVENT.to_file_name();
     for member in &members {
         if member.name.contains(event_prefix) && member.name.ends_with(".json") {
             // An unreadable document is the importer's validation's to report.
             if let Ok(document) = serde_json::from_slice::<Value>(&member.bytes) {
+                has_inline |= super::configuration_package::has_inline_schedule(&document);
                 checks.warnings.extend(post_option_problems(&document));
                 checks
                     .blockers
                     .extend(test_election_label_problems(&document));
             }
         }
+    }
+    // The same check the event importer makes, but before any earlier
+    // tenant-wide section is applied. Selecting Live validates the whole
+    // scoped triplet (the other two files are not executed here).
+    if let Err(problem) = super::configuration_package::PackageMember::Official.schedule_member(
+        members.iter().map(|member| member.name.as_str()),
+        signed,
+        has_inline,
+    ) {
+        checks.blockers.push(problem);
     }
     Ok(checks)
 }
