@@ -1004,6 +1004,102 @@ export const AuthenticatorAppThenAChannel: Story = {
     },
 }
 
+// A realm's loginCustomCss that shows the email block only for codes by Email, as rc.66's did:
+// it forgot the app, which needs the email too.
+const EMAIL_ONLY_FOR_EMAIL_CSS = `
+#kc-register-form div:has(> label[for='email']) { display: none; }
+#kc-register-form:has(#otp-channel-EMAIL:checked) div:has(> label[for='email']) { display: block; }
+`
+const APP_CHOICE_WITH_REALM_CSS = {
+    ...APP_CHOICE,
+    sequent: {loginCustomCss: EMAIL_ONLY_FOR_EMAIL_CSS},
+}
+
+const submitButton = (canvasElement: HTMLElement) =>
+    registerForm(canvasElement).querySelector<HTMLButtonElement>("button[type='submit']")!
+
+/** Records whether the browser lets the form submit, without leaving the page. */
+const watchSubmit = (canvasElement: HTMLElement) => {
+    const submitted = {count: 0}
+    registerForm(canvasElement).addEventListener("submit", (event) => {
+        event.preventDefault()
+        submitted.count += 1
+    })
+    return submitted
+}
+
+/**
+ * Realm CSS can't hide the email the app requires: it stays on screen and required, and the
+ * form submits.
+ */
+export const AuthenticatorAppEmailShownDespiteRealmCss: Story = {
+    args: {kcContext: APP_CHOICE_WITH_REALM_CSS},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        const submitted = watchSubmit(canvasElement)
+        await choosePost(canvasElement, "post-a")
+        // Optional, the email follows the realm's CSS.
+        await expect(emailField(canvasElement)).not.toBeVisible()
+
+        await userEvent.click(canvas.getByRole("radio", {name: "Authenticator app"}))
+        await expect(emailField(canvasElement)).toBeVisible()
+        await expect(emailField(canvasElement)).toBeRequired()
+        await expect(emailMarkedRequired(canvasElement)).toBe(true)
+
+        await userEvent.type(emailField(canvasElement), "voter@example.test")
+        await userEvent.click(canvas.getByRole("checkbox", {name: EMAIL_CONSENT}))
+        await userEvent.click(submitButton(canvasElement))
+        await waitFor(() => expect(submitted.count).toBe(1))
+        const data = new FormData(registerForm(canvasElement))
+        await expect(data.get("email")).toBe("voter@example.test")
+        await expect(data.get("sequent.second-factor")).toBe("AUTHENTICATOR_APP")
+    },
+}
+
+/** With SMS the email isn't required, so the realm's CSS may hide it and the form submits. */
+export const SmsEmailOptionalUnderRealmCss: Story = {
+    args: {kcContext: APP_CHOICE_WITH_REALM_CSS},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        const submitted = watchSubmit(canvasElement)
+        await choosePost(canvasElement, "post-a")
+        await userEvent.click(canvas.getByRole("radio", {name: "SMS"}))
+        await expect(emailField(canvasElement)).not.toBeRequired()
+        await expect(emailMarkedRequired(canvasElement)).toBe(false)
+        await expect(emailField(canvasElement)).not.toBeVisible()
+
+        await userEvent.click(canvas.getByRole("checkbox", {name: SMS_CONSENT}))
+        await userEvent.click(submitButton(canvasElement))
+        await waitFor(() => expect(submitted.count).toBe(1))
+    },
+}
+
+/**
+ * Realm CSS that hides the input itself, where the page can't show it: the browser still submits,
+ * and the server's validation answers, instead of refusing the form with no message.
+ */
+export const HiddenRequiredFieldNeverBlocksSubmit: Story = {
+    args: {
+        kcContext: {
+            ...APP_CHOICE,
+            sequent: {loginCustomCss: "#email { display: none !important; }"},
+        },
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        const submitted = watchSubmit(canvasElement)
+        await choosePost(canvasElement, "post-a")
+        await userEvent.click(canvas.getByRole("radio", {name: "Authenticator app"}))
+        await expect(emailField(canvasElement)).toBeRequired()
+        await userEvent.click(canvas.getByRole("checkbox", {name: EMAIL_CONSENT}))
+        await userEvent.click(submitButton(canvasElement))
+        await waitFor(() => expect(submitted.count).toBe(1))
+    },
+}
+
 /** Shown again with errors, the form keeps the app chosen, with Email's consent. */
 export const AuthenticatorAppKeepsWhatWasSubmitted: Story = {
     args: {
