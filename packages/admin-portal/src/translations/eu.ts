@@ -6638,7 +6638,7 @@ const basqueTranslation: TranslationType = {
                 unconfiguredZone:
                     "{{zone}} ez da gertaeraren ordu-eremu konfiguratuetako bat. Aukeratu horietako bat.",
                 pastVotingTime:
-                    "Ordu hau iragan da edo {{minutes}} minutu baino gutxiago falta dira: aldaketak sinadurak behar baditu, programatzaileak baztertu egingo du. Egiaztatu data, edo erabili {{action}}.",
+                    "Ordu hau iragan da edo {{minutes}} minutu baino gutxiago falta dira, eta bozketa ireki edo ixteak sinadurak behar ditu, beraz programatzaileak agian ez du garaiz exekutatuko. Exekutatzen ez bada, erabili {{action}} ekintza sinatua.",
             },
             schedule: {
                 allElections: "Hauteskunde guztiak",

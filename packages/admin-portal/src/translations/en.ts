@@ -7252,7 +7252,7 @@ const englishTranslation = {
                 unconfiguredZone:
                     "{{zone}} isn't one of the event's configured timezones. Choose one of them.",
                 pastVotingTime:
-                    "This time is in the past or less than {{minutes}} minutes away: if this change needs signatures, the scheduler will refuse it. Check the date, or use {{action}} instead.",
+                    "This time is in the past or less than {{minutes}} minutes away, and opening or closing voting needs signatures, so the scheduler may not run it on time. If it doesn't run, use the signed {{action}} action.",
             },
             schedule: {
                 allElections: "All elections",

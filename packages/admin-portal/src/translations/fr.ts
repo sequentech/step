@@ -6707,7 +6707,7 @@ const frenchTranslation: TranslationType = {
                 unconfiguredZone:
                     "{{zone}} ne fait pas partie des fuseaux horaires configurés de l'événement. Choisissez-en un.",
                 pastVotingTime:
-                    "Cette heure est passée ou dans moins de {{minutes}} minutes : si ce changement nécessite des signatures, le planificateur le refusera. Vérifiez la date ou utilisez {{action}}.",
+                    "Cette heure est passée ou dans moins de {{minutes}} minutes, et l'ouverture ou la clôture du vote nécessite des signatures : le planificateur pourrait ne pas l'exécuter à temps. S'il ne s'exécute pas, utilisez l'action signée {{action}}.",
             },
             schedule: {
                 allElections: "Toutes les élections",

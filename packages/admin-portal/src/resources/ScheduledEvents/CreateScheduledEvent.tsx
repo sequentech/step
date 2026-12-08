@@ -386,7 +386,8 @@ const CreateEvent: FC<CreateEventProps> = ({
                         ? "eventsScreen.messages.editSuccess"
                         : "eventsScreen.messages.createSuccess"
                 )
-                // Warnings (30-day rule, final testing lead time) never block a save. The
+                // Warnings (30-day rule, final testing lead time, a signed opening or closing
+                // in the past or too soon) never block a save. The
                 // DST notes were explained before saving.
                 const warnings = (
                     data?.manage_election_dates as IManageElectionDatesOutput | null
@@ -396,14 +397,18 @@ const CreateEvent: FC<CreateEventProps> = ({
                         ? [
                               saved,
                               ...warnings.map((warning) =>
-                                  t(
-                                      warning.message_key,
-                                      warningParams(warning, timeZones, (id) =>
+                                  t(warning.message_key, {
+                                      ...warningParams(warning, timeZones, (id) =>
                                           getElectionName({
                                               event_payload: {election_id: id},
                                           } as Sequent_Backend_Scheduled_Event)
-                                      )
-                                  )
+                                      ),
+                                      // A signed opening or closing saved in the past or too soon
+                                      // names the signed action to use (meta#15875).
+                                      ...(typeof warning.params?.action_key === "string"
+                                          ? {action: t(warning.params.action_key)}
+                                          : {}),
+                                  })
                               ),
                           ].join(" ")
                         : saved,
@@ -523,7 +528,12 @@ const CreateEvent: FC<CreateEventProps> = ({
                         setEdited(next)
                     }}
                 />
-                {isTooSoonToSign(eventType, zoned?.scheduled_date, new Date(), stored?.scheduled_date) ? (
+                {isTooSoonToSign(
+                    eventType,
+                    zoned?.scheduled_date,
+                    new Date(),
+                    stored?.scheduled_date
+                ) ? (
                     <Alert severity="warning" data-testid="past-voting-time">
                         {t("lifecycle.input.pastVotingTime", {
                             minutes: SIGNED_TRANSITION_MIN_LEAD_MINUTES,

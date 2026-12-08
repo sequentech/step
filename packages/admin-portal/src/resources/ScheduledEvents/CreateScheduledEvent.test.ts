@@ -18,7 +18,8 @@ const mockNotify = jest.fn()
 const mockRefetch = jest.fn()
 const mockSetValue = jest.fn()
 jest.mock("react-hook-form", () => ({useFormContext: () => ({setValue: mockSetValue})}))
-const mockT = (key: string) => key
+const mockT = (key: string, options?: {action?: unknown}) =>
+    typeof options?.action === "string" ? `${key}(${options.action})` : key
 let mockEvent: Record<string, unknown> | undefined
 let mockElectionEvent: Record<string, unknown> | undefined
 jest.mock("@apollo/client", () => ({
@@ -378,6 +379,34 @@ it("reports the save's warnings without blocking it", async () => {
             {type: "warning", multiLine: true}
         )
     )
+})
+
+it("saves a signed opening in the past and then warns to use the signed action (meta#15875)", async () => {
+    mockSave.mockResolvedValueOnce({
+        data: {
+            manage_election_dates: {
+                scheduled_date: "2026-11-20T09:00:00Z",
+                warnings: [
+                    {
+                        code: "signed-transition-too-soon",
+                        message_key: "lifecycle.input.pastVotingTime",
+                        params: {minutes: 10, action_key: "signing.actions.open-voting.label"},
+                    },
+                ],
+            },
+        },
+    })
+    render(React.createElement(CreateEvent, props))
+    enterTime("2026-11-20T09:00")
+    fireEvent.click(screen.getByText("Save"))
+    await waitFor(() =>
+        expect(mockNotify).toHaveBeenCalledWith(
+            "eventsScreen.messages.createSuccess lifecycle.input.pastVotingTime(signing.actions.open-voting.label)",
+            {type: "warning", multiLine: true}
+        )
+    )
+    expect(mockSave).toHaveBeenCalledTimes(1)
+    expect(props.setIsOpenDrawer).toHaveBeenCalledWith(false)
 })
 
 it("saves an untouched row's time exactly as stored, seconds included", async () => {

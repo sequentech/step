@@ -6775,7 +6775,7 @@ const tagalogTranslation: TranslationType = {
                 unconfiguredZone:
                     "Ang {{zone}} ay hindi isa sa mga naka-configure na timezone ng event. Pumili ng isa sa mga ito.",
                 pastVotingTime:
-                    "Lumipas na ang oras na ito o wala nang {{minutes}} minuto: kung kailangan ng pirma ang pagbabagong ito, tatanggihan ito ng scheduler. Suriin ang petsa, o gamitin ang {{action}}.",
+                    "Lumipas na ang oras na ito o wala nang {{minutes}} minuto, at kailangan ng pirma ang pagbubukas o pagsasara ng botohan, kaya maaaring hindi ito mapatakbo ng scheduler sa oras. Kung hindi ito tumakbo, gamitin ang may-pirmang aksyong {{action}}.",
             },
             schedule: {
                 allElections: "Lahat ng halalan",

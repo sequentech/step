@@ -6631,7 +6631,7 @@ const galegoTranslation: TranslationType = {
                 unconfiguredZone:
                     "{{zone}} non é un dos fusos horarios configurados do evento. Escolle un deles.",
                 pastVotingTime:
-                    "Esta hora xa pasou ou faltan menos de {{minutes}} minutos: se o cambio precisa sinaturas, o planificador rexeitarao. Revisa a data ou usa {{action}}.",
+                    "Esta hora xa pasou ou faltan menos de {{minutes}} minutos, e abrir ou pechar a votación precisa sinaturas, así que o planificador podería non executalo a tempo. Se non se executa, usa a acción asinada {{action}}.",
             },
             schedule: {
                 allElections: "Todas as eleccións",
