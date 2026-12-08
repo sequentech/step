@@ -839,6 +839,13 @@ async fn update_event_voting_status_impl(
     }
 
     for (channel, elections_ids) in board_posts {
+        // A scheduled close also logs each Post it closed, as a manual
+        // close of a Post does ("Voting closed (election)").
+        let closed_posts = if source == VotingStatusUpdateSource::Scheduled {
+            posts_closed_in_channel(&statuses_before, &elections_status, &elections_ids, channel)
+        } else {
+            vec![]
+        };
         update_board_on_status_change(
             hasura_transaction,
             &tenant_id,
@@ -853,6 +860,20 @@ async fn update_event_voting_status_impl(
         )
         .await
         .with_context(|| "Error updating electoral board on status change")?;
+        for election_id in closed_posts {
+            post_election_status_change(
+                hasura_transaction,
+                tenant_id,
+                user_id,
+                username,
+                &election_event.id,
+                &election_id,
+                election_event.bulletin_board_reference.clone(),
+                &VotingStatus::CLOSED,
+                channel,
+            )
+            .await?;
+        }
         logged_changes += 1;
     }
 
@@ -861,6 +882,30 @@ async fn update_event_voting_status_impl(
     }
 
     Ok((election_event, skipped, plan))
+}
+
+/// The Posts among `election_ids` that this change closed in `channel`: not
+/// closed there before, closed after. A Post that stays never-opened, or
+/// was already closed, isn't one.
+pub fn posts_closed_in_channel(
+    before: &HashMap<String, ElectionStatus>,
+    after: &HashMap<String, ElectionStatus>,
+    election_ids: &[String],
+    channel: VotingStatusChannel,
+) -> Vec<String> {
+    election_ids
+        .iter()
+        .filter(|election_id| {
+            let was = before
+                .get(*election_id)
+                .map(|status| status.status_by_channel(channel));
+            let is = after
+                .get(*election_id)
+                .map(|status| status.status_by_channel(channel));
+            is == Some(VotingStatus::CLOSED) && was != Some(VotingStatus::CLOSED)
+        })
+        .cloned()
+        .collect()
 }
 
 /// Writes an event-wide voting status change, past its checks and logs:
@@ -1842,6 +1887,61 @@ mod scheduled_channel_tests {
             channel,
             &new_status,
         )
+    }
+
+    /// A scheduled event-wide close logs "Voting closed (election)" for the
+    /// Posts it closed only: not one that never opened, nor one already
+    /// closed (meta#15874).
+    #[test]
+    fn a_scheduled_close_logs_only_the_posts_it_closed() {
+        let online = VotingStatusChannel::ONLINE;
+        for seal_policy in [
+            BallotBoxSealPolicy::SEAL_AT_CLOSE,
+            BallotBoxSealPolicy::DO_NOT_SEAL,
+        ] {
+            let mut open = ElectionStatus::default();
+            ran(&mut open, online, VotingStatus::OPEN);
+            let mut paused = ElectionStatus::default();
+            ran(&mut paused, online, VotingStatus::PAUSED);
+            let mut closed = ElectionStatus::default();
+            ran(&mut closed, online, VotingStatus::CLOSED);
+            let mut before: HashMap<String, ElectionStatus> = HashMap::new();
+            before.insert("open".into(), open);
+            before.insert("paused".into(), paused);
+            before.insert("never-opened".into(), ElectionStatus::default());
+            before.insert("closed".into(), closed);
+            let configured: HashMap<String, VotingChannels> = before
+                .keys()
+                .map(|id| (id.clone(), enabled(true, false, false)))
+                .collect();
+
+            let mut after = before.clone();
+            let mut event = ElectionEventStatus::default();
+            event.set_status_by_channel(online, VotingStatus::OPEN);
+            let changed = apply_scheduled_event_channel(
+                &mut event,
+                &mut after,
+                &configured,
+                online,
+                &VotingStatus::CLOSED,
+                seal_policy,
+            )
+            .unwrap();
+
+            let mut logged = posts_closed_in_channel(&before, &after, &changed, online);
+            logged.sort();
+            assert_eq!(logged, vec!["open".to_string(), "paused".to_string()]);
+            assert_eq!(
+                after["never-opened"].status_by_channel(online),
+                VotingStatus::NOT_STARTED
+            );
+            // Even when listed, a Post that was closed already or stays
+            // never-opened gets no entry.
+            let everyone: Vec<String> = before.keys().cloned().collect();
+            let mut logged = posts_closed_in_channel(&before, &after, &everyone, online);
+            logged.sort();
+            assert_eq!(logged, vec!["open".to_string(), "paused".to_string()]);
+        }
     }
 
     #[test]
