@@ -110,6 +110,8 @@ pub fn evaluate(
         payload,
         settings,
     };
+    let vote_timing = query.template == QueryTemplate::Timeseries
+        && query.measures.contains(&Measure::Voted);
     let result = match query.template {
         QueryTemplate::Summary => evaluation.summary(&mut report),
         QueryTemplate::ByGroup => evaluation.by_group(&mut report),
@@ -121,10 +123,25 @@ pub fn evaluate(
         Some((columns, rows)) if report.is_accepted() => Ok(QueryResult {
             columns,
             rows,
-            notices: payload.notices.clone(),
+            notices: payload
+                .notices
+                .iter()
+                .copied()
+                .filter(|notice| {
+                    vote_timing || !vote_timing_unavailable(*notice)
+                })
+                .collect(),
         }),
         _ => Err(report),
     }
+}
+
+fn vote_timing_unavailable(notice: Notice) -> bool {
+    matches!(
+        notice,
+        Notice::VotingActivityUnavailableForCountry
+            | Notice::VotingActivityUnavailableForRegion
+    )
 }
 
 /// What each template reads. The policy refuses the rest when a widget is
@@ -746,8 +763,15 @@ impl Evaluation<'_> {
             ));
             return None;
         };
+        let unavailable = self.query.measures.contains(&Measure::Voted)
+            && self
+                .payload
+                .notices
+                .iter()
+                .copied()
+                .any(vote_timing_unavailable);
         let mut buckets: Vec<Span> = Vec::new();
-        for bucket in &self.payload.series {
+        for bucket in self.payload.series.iter().filter(|_| !unavailable) {
             let Some(utc) = utc_start(bucket) else {
                 report.push(malformed(format!(
                     "the hour '{}' has no readable UTC offset ('{}')",

@@ -5750,6 +5750,10 @@ const spanishTranslation: TranslationType = {
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Los intentos con nombres de usuario no registrados no pertenecen a ningún puesto, por lo que solo se cuentan para todo el evento.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    "La actividad de voto no está disponible con el filtro de país: el país del censo no consta en las papeletas privadas. Quita el filtro de país para ver el gráfico.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    "La actividad de voto no está disponible con el filtro de región: la región configurada proviene del censo, no de las papeletas privadas. Quita el filtro de región para ver el gráfico.",
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "Estas cifras no incluyen los intentos con nombres de usuario no registrados; se cuentan para todo el evento.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:

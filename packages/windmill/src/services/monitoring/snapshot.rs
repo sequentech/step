@@ -29,7 +29,10 @@ use super::producers::{
     final_testing_state, poll_state, produce, voting_status, ElectionSet, Enrollment, EventFacts,
     IssueRow, LoginRow, Post, SourceFigures, SourceStatus, VoterRow,
 };
-use super::projection::{load_event_places, refresh_voter_projection, FirstVoteSource};
+use super::projection::{
+    event_first_day, load_event_places, refresh_voter_projection, EventPlaces, FirstVoteSource,
+};
+use super::voting_activity::private_vote_activity;
 use crate::postgres::monitoring_config::EventRef;
 use crate::services::time_zones::event_time_zone;
 use crate::types::miru_plugin::{MiruServerDocumentStatus, MiruTallySessionData};
@@ -74,7 +77,7 @@ pub const RECOUNT_EVERY: Duration = Duration::minutes(10);
 /// What reads the inputs and counts from them: a change to what a pass
 /// counts from, or to what the producers count (a new measure, say), bumps
 /// the leading number, so no run recorded before is trusted.
-const INPUTS_READER: &str = concat!("4/", env!("CARGO_PKG_VERSION"));
+const INPUTS_READER: &str = concat!("5/", env!("CARGO_PKG_VERSION"));
 
 /// What a pass counts from, recorded with the run it showed
 /// (`monitoring_snapshot_run.counted_inputs`). Two passes that find the same
@@ -99,8 +102,11 @@ pub struct CountedInputs {
     /// Which elections each area votes in.
     pub area_elections: String,
     pub tally_sessions: String,
-    /// The event's lockdown.
+    /// The event's lockdown and ballot identity mode.
     pub event: String,
+    /// Digest of scoped, hourly private vote counts (not of ballots).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voting_activity: Option<String>,
     /// Every column of the event's sign-in counters.
     pub logins: String,
     /// Every column of the event's helpdesk issues.
@@ -114,7 +120,7 @@ impl CountedInputs {
     /// What moved since `earlier`, the inputs of the shown run; nothing when
     /// counting again would count its figures.
     pub fn moved_since(&self, earlier: &CountedInputs) -> Vec<&'static str> {
-        let fields: [(&'static str, bool); 14] = [
+        let fields: [(&'static str, bool); 15] = [
             ("version", self.version != earlier.version),
             (
                 "settings_revision",
@@ -138,6 +144,10 @@ impl CountedInputs {
                 self.tally_sessions != earlier.tally_sessions,
             ),
             ("event", self.event != earlier.event),
+            (
+                "voting_activity",
+                self.voting_activity != earlier.voting_activity,
+            ),
             ("logins", self.logins != earlier.logins),
             ("helpdesk", self.helpdesk != earlier.helpdesk),
             ("sets", self.sets != earlier.sets),
@@ -813,9 +823,12 @@ const INPUT_DIGESTS: &str = "
                     t.is_execution_completed, t.annotations)::text), '' ORDER BY t.id), ''))
          FROM sequent_backend.tally_session t
          WHERE t.tenant_id = $1 AND t.election_event_id = $2) AS tally_sessions,
-        (SELECT md5(COALESCE((ee.presentation -> 'locked_down')::text, ''))
+        (SELECT md5(ROW(ee.presentation -> 'locked_down', ee.presentation -> 'ballot_identity')::text)
          FROM sequent_backend.election_event ee
          WHERE ee.tenant_id = $1 AND ee.id = $2) AS event,
+        (SELECT ee.presentation ->> 'ballot_identity' = 'pseudonym'
+         FROM sequent_backend.election_event ee
+         WHERE ee.tenant_id = $1 AND ee.id = $2) AS private_activity,
         (SELECT md5(COALESCE(string_agg(md5(l::text), ''
                     ORDER BY l.bucket_start, l.event_type, l.registration, l.area_key), ''))
          FROM sequent_backend.monitoring_login_counter l
@@ -838,7 +851,7 @@ async fn counted_inputs(
     settings_revision: i32,
     config_generation: i64,
     now: DateTime<Utc>,
-) -> Result<CountedInputs> {
+) -> Result<(CountedInputs, bool)> {
     let kept = SET_KEPT_FOR.num_seconds() as f64;
     let row = transaction
         .query_one(
@@ -851,23 +864,28 @@ async fn counted_inputs(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&(settings, zone.name()))?)
     );
-    Ok(CountedInputs {
-        version: INPUTS_READER.to_string(),
-        settings_revision,
-        config_generation,
-        settings,
-        day: now.date_naive(),
-        voters: row.get("voters"),
-        elections: row.get("elections"),
-        areas: row.get("areas"),
-        area_elections: row.get("area_elections"),
-        tally_sessions: row.get("tally_sessions"),
-        event: row.get::<_, Option<String>>("event").unwrap_or_default(),
-        logins: row.get("logins"),
-        helpdesk: row.get("helpdesk"),
-        sets: row.get("sets"),
-        counted_at: now,
-    })
+    Ok((
+        CountedInputs {
+            version: INPUTS_READER.to_string(),
+            settings_revision,
+            config_generation,
+            settings,
+            day: now.date_naive(),
+            voters: row.get("voters"),
+            elections: row.get("elections"),
+            areas: row.get("areas"),
+            area_elections: row.get("area_elections"),
+            tally_sessions: row.get("tally_sessions"),
+            event: row.get::<_, Option<String>>("event").unwrap_or_default(),
+            voting_activity: None,
+            logins: row.get("logins"),
+            helpdesk: row.get("helpdesk"),
+            sets: row.get("sets"),
+            counted_at: now,
+        },
+        row.get::<_, Option<bool>>("private_activity")
+            .unwrap_or(false),
+    ))
 }
 
 /// What the run at `revision` records it was counted from; `None` when it
@@ -929,7 +947,7 @@ async fn count(
 
     let now = Utc::now();
     let zone = event_time_zone(transaction, event.tenant_id, event.election_event_id).await?;
-    let inputs = counted_inputs(
+    let (mut inputs, pseudonymous) = counted_inputs(
         transaction,
         event,
         settings,
@@ -939,6 +957,22 @@ async fn count(
         now,
     )
     .await?;
+    let mut prepared = None;
+    if pseudonymous {
+        let places = load_event_places(transaction, event).await?;
+        let all: Vec<Uuid> = places.elections.keys().copied().collect();
+        let sets = load_complete_sets(transaction, event, &all).await?;
+        let on = event_first_day(transaction, event, zone, now).await?;
+        let activity =
+            private_vote_activity(event, &places, &sets, &settings.scope, zone, on).await?;
+        // A revote or reassessment can change the series without changing
+        // timestamp-free participation or any monitoring-voter row.
+        inputs.voting_activity = Some(format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&activity)?)
+        ));
+        prepared = Some((places, sets, activity));
+    }
     let shown = live_snapshot(transaction, event).await?;
     if let Some(shown) = &shown {
         match recorded_inputs(transaction, event, shown.revision).await? {
@@ -962,16 +996,17 @@ async fn count(
         }
     }
 
-    let facts = load_facts(transaction, event, settings, zone, inputs.day).await?;
-    let all: Vec<Uuid> = facts.posts.iter().map(|post| post.id).collect();
-    let full_key =
-        election_set_key(all.iter().map(Uuid::to_string)).map_err(|error| anyhow!("{error}"))?;
-    let mut sets = load_sets(transaction, event).await?;
-    if !sets.iter().any(|set| set.key == full_key) {
-        // An election added since the set was recorded.
-        request_election_set(transaction, event, &all).await?;
-        sets = load_sets(transaction, event).await?;
-    }
+    let (places, sets, private_vote_activity) = match prepared {
+        Some((places, sets, activity)) => (places, sets, Some(activity)),
+        None => {
+            let places = load_event_places(transaction, event).await?;
+            let all: Vec<Uuid> = places.elections.keys().copied().collect();
+            let sets = load_complete_sets(transaction, event, &all).await?;
+            (places, sets, None)
+        }
+    };
+    let mut facts = load_facts(transaction, event, settings, zone, inputs.day, places).await?;
+    facts.private_vote_activity = private_vote_activity;
     let counted = tokio::task::spawn_blocking(move || count_and_store(facts, sets))
         .await
         .context("Counting the snapshot panicked")??;
@@ -1205,6 +1240,22 @@ async fn source_rows(
         .collect())
 }
 
+async fn load_complete_sets(
+    transaction: &Transaction<'_>,
+    event: EventRef,
+    all: &[Uuid],
+) -> Result<Vec<ElectionSet>> {
+    let full_key =
+        election_set_key(all.iter().map(Uuid::to_string)).map_err(|error| anyhow!("{error}"))?;
+    let sets = load_sets(transaction, event).await?;
+    if sets.iter().any(|set| set.key == full_key) {
+        return Ok(sets);
+    }
+    // An election may have been added since the full set was recorded.
+    request_election_set(transaction, event, all).await?;
+    load_sets(transaction, event).await
+}
+
 async fn load_sets(transaction: &Transaction<'_>, event: EventRef) -> Result<Vec<ElectionSet>> {
     let kept = SET_KEPT_FOR.num_seconds() as f64;
     Ok(transaction
@@ -1271,12 +1322,12 @@ pub async fn load_facts(
     settings: &Settings,
     zone: Tz,
     today: NaiveDate,
+    places: EventPlaces,
 ) -> Result<EventFacts> {
     let params: [&(dyn tokio_postgres::types::ToSql + Sync); 2] =
         [&event.tenant_id, &event.election_event_id];
     let counting = counting_states(transaction, event).await?;
     let lockdown = event_lockdown(transaction, event).await?;
-    let places = load_event_places(transaction, event).await?;
     let mapping = &settings.scope.region;
     let region_of = |raw: Option<&String>| dimension_value(mapping, raw.map(String::as_str), today);
 
@@ -1466,6 +1517,7 @@ pub async fn load_facts(
         area_regions,
         logins,
         issues,
+        private_vote_activity: None,
     })
 }
 
@@ -1723,6 +1775,7 @@ mod tests {
             area_elections: "ae".to_string(),
             tally_sessions: "t".to_string(),
             event: "ev".to_string(),
+            voting_activity: None,
             logins: "l".to_string(),
             helpdesk: "h".to_string(),
             sets: "x".to_string(),
@@ -1742,6 +1795,9 @@ mod tests {
         let mut locked = inputs();
         locked.event = "ev2".to_string();
         assert_eq!(locked.moved_since(&earlier), vec!["event"], "a lockdown");
+        let mut private = inputs();
+        private.voting_activity = Some("different hourly figures".to_string());
+        assert_eq!(private.moved_since(&earlier), vec!["voting_activity"]);
         let mut reported = inputs();
         reported.helpdesk = "h2".to_string();
         assert_eq!(

@@ -162,6 +162,10 @@ pub enum Notice {
     /// Detections are counted from sign-in events by Step's own rules until
     /// an attack detection feed is connected.
     DetectionsBySignInRules,
+    /// The registry Country filter would require linking private ballots to voter attributes.
+    VotingActivityUnavailableForCountry,
+    /// The configured Region filter would require linking private ballots to voter attributes.
+    VotingActivityUnavailableForRegion,
     /// Issues are the ones recorded in Step until a helpdesk system is
     /// connected.
     IssuesRecordedInStep,

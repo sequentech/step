@@ -22,10 +22,11 @@
 //! in it) and, for a source with voter dimensions, the cube. A query never
 //! finds a figure missing only because nobody is in it.
 
+use super::voting_activity::VoteActivity;
 use chrono::{DateTime, Duration, Offset, Timelike, Utc};
 use chrono_tz::Tz;
 use sequent_core::ballot::{LifecycleWindowState, LockedDown};
-use sequent_core::monitoring::config::Settings;
+use sequent_core::monitoring::config::{DimensionMapping, DimensionOrigin, Settings};
 use sequent_core::monitoring::payload::{
     Bucket, Counts, Cube, CubeCell, GroupRow, Notice, PostRow, ScopePayload, UNKNOWN_KEY,
 };
@@ -135,6 +136,9 @@ pub struct EventFacts {
     pub area_regions: HashMap<Uuid, String>,
     pub logins: Vec<LoginRow>,
     pub issues: Vec<IssueRow>,
+    /// Present only in a pseudonymous event. Already scoped and deduplicated by
+    /// the ballot box, never a timeline of named or pseudonymous individuals.
+    pub(super) private_vote_activity: Option<VoteActivity>,
 }
 
 /// Whether a source was counted, and why not.
@@ -293,9 +297,11 @@ struct Placed<'r> {
 /// The scopes a row lies in.
 fn row_scopes(placed: &Placed<'_>) -> Vec<String> {
     let row = placed.row;
-    let region = row.region.as_deref();
-    let country = row.country.as_deref();
-    let post = Some(placed.post);
+    vote_scopes(placed.post, row.region.as_deref(), row.country.as_deref())
+}
+
+pub(super) fn vote_scopes(post: Uuid, region: Option<&str>, country: Option<&str>) -> Vec<String> {
+    let post = Some(post);
     let mut scopes = vec![canonical(None, None, None), canonical(None, post, None)];
     if region.is_some() {
         scopes.push(canonical(region, None, None));
@@ -660,6 +666,43 @@ fn voter_sources(
         count_voter(facts, &dimensions, &mut tallies, &votes, &VOTER_SOURCES);
         count_voter(facts, &dimensions, &mut tallies, &placed, &TEST_SOURCES);
     }
+    if let Some(activity) = &facts.private_vote_activity {
+        let scopes = tallies
+            .entry(DataSourceId::VotingEnrollmentActivity)
+            .or_default();
+        if let Some(counts) = activity.get(&set.key) {
+            for (key, votes) in counts {
+                let timeline = scopes.entry(key.clone()).or_default();
+                for (hour, voters) in votes {
+                    timeline
+                        .series
+                        .entry(*hour)
+                        .or_default()
+                        .insert(Measure::Voted, *voters);
+                }
+            }
+        }
+        let from_ballot = |mapping: &DimensionMapping| {
+            matches!(
+                mapping.origin(),
+                Some(DimensionOrigin::ElectionAnnotation(_) | DimensionOrigin::AreaAnnotation(_))
+            )
+        };
+        for (key, timeline) in scopes {
+            if let Some(scope) = ScopeKey::from_canonical(key) {
+                if scope.country.is_some() && !from_ballot(&facts.settings.scope.country) {
+                    timeline
+                        .notices
+                        .insert(Notice::VotingActivityUnavailableForCountry);
+                }
+                if scope.region.is_some() && !from_ballot(&facts.settings.scope.region) {
+                    timeline
+                        .notices
+                        .insert(Notice::VotingActivityUnavailableForRegion);
+                }
+            }
+        }
+    }
     let labels = post_labels(facts);
     tallies
         .into_iter()
@@ -718,7 +761,14 @@ fn count_voter(
             let (counts, events) = voter_counts(source, &whole);
             add(&mut tally.totals, &counts);
             for (measure, at) in events {
-                tally.event(facts.zone, measure, at, 1);
+                // Only the chart's timed Voted measure changes. Never take an
+                // individual timestamp from the voter projection in this mode.
+                if source != DataSourceId::VotingEnrollmentActivity
+                    || measure != Measure::Voted
+                    || facts.private_vote_activity.is_none()
+                {
+                    tally.event(facts.zone, measure, at, 1);
+                }
             }
             if source.spec().voter_dimensions == VoterDimensions::Configured
                 && !dimensions.is_empty()

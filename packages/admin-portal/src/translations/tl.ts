@@ -5336,6 +5336,10 @@ const tagalogTranslation: TranslationType = {
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Ang mga pagtatangka gamit ang hindi rehistradong username ay hindi kabilang sa anumang Post, kaya binibilang lamang ang mga ito para sa buong event.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    "Hindi makikita ang aktibidad ng pagboto kapag naka-filter ayon sa bansa: hindi nakalagay ang bansang nakarehistro sa mga pribadong balota. Alisin ang filter ng bansa upang makita ang tsart.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    "Hindi makikita ang aktibidad ng pagboto kapag naka-filter ayon sa rehiyon: mula sa talaan ng mga botante ang rehiyon, hindi mula sa mga pribadong balota. Alisin ang filter ng rehiyon upang makita ang tsart.",
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "Hindi kasama sa mga bilang na ito ang mga pagtatangka gamit ang hindi rehistradong username; binibilang ang mga ito para sa buong event.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:

@@ -29,3 +29,5 @@ pub mod producers;
 
 /// The snapshot job's passes, and reading what they counted.
 pub mod snapshot;
+
+mod voting_activity;

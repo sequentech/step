@@ -5844,6 +5844,10 @@ const englishTranslation = {
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Attempts by unregistered usernames belong to no Post, so they are counted for the whole event only.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    "Voting activity is unavailable with a Country filter: registry country is not recorded on private ballots. Clear Country to see the chart.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    "Voting activity is unavailable with a Region filter: the configured region comes from voter records, not private ballots. Clear Region to see the chart.",
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "These figures leave out attempts by unregistered usernames; they are counted for the whole event.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:

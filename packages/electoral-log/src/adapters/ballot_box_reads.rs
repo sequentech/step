@@ -7,7 +7,9 @@
 use super::ballot_box::{canonical_uuid, BallotStatus};
 use super::postgres::PostgresStore;
 use anyhow::{anyhow, Context, Result};
+use chrono::{DateTime, Utc};
 use tokio_postgres::Row;
+use uuid::Uuid;
 
 /// A stored ballot, without its content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,6 +131,41 @@ pub struct FirstValidVotes {
     /// The `after_seq` of the next read.
     pub next_seq: i64,
 }
+
+/// An election (or one of its ballot areas) belonging to an aggregate scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FirstVoteScope {
+    pub scope: i32,
+    pub election_id: Uuid,
+    pub area_id: Option<Uuid>,
+}
+
+/// The only outputs of the private timeline query; no voter, pseudonym or exact cast time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FirstVoteHour {
+    pub scope: i32,
+    pub start: DateTime<Utc>,
+    pub voters: i64,
+}
+
+// Subtract the elapsed wall time within the local hour from the original instant.
+// Unlike converting a truncated wall time back to UTC, this preserves both hours
+// when clocks repeat a local hour.
+const PRIVATE_FIRST_VOTE_HOURS: &str = "
+    WITH scopes(scope, election_id, area_id) AS (
+        SELECT * FROM unnest($2::int[], $3::uuid[], $4::uuid[])
+    ), first_votes AS (
+        SELECT s.scope, min(b.accepted_at) AS at
+        FROM ballot_box_ballot b
+        JOIN sequent_backend.ballot_identity i USING (election_event_id)
+        JOIN scopes s ON b.election_id = s.election_id
+                     AND (s.area_id IS NULL OR b.area_id = s.area_id)
+        WHERE b.election_event_id = $1 AND i.mode = 'pseudonym' AND b.status = 'valid'
+        GROUP BY s.scope, b.voter_id
+    )
+    SELECT scope, at - (local_at - date_trunc('hour', local_at)) AS bucket, count(*)
+    FROM (SELECT scope, at, at AT TIME ZONE $5 AS local_at FROM first_votes) h
+    GROUP BY scope, bucket ORDER BY scope, bucket";
 
 /// What a check of a ballot's inclusion in a tally reads of a ballot cast
 /// directly, without a receipt the ballot box signed: where it was cast, its
@@ -617,6 +654,41 @@ impl PostgresStore {
 }
 
 impl PostgresStore {
+    /// Distinct pseudonymous voters by the hour of their first valid cast in
+    /// each scope, independent of revotes, contests and the display date range.
+    /// All minima and grouping by pseudonym stay in this event's ballot DB.
+    pub async fn private_first_vote_hours(
+        &self,
+        event: Uuid,
+        time_zone: &str,
+        scopes: &[FirstVoteScope],
+    ) -> Result<Vec<FirstVoteHour>> {
+        if scopes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<_> = scopes.iter().map(|scope| scope.scope).collect();
+        let elections: Vec<_> = scopes.iter().map(|scope| scope.election_id).collect();
+        let areas: Vec<_> = scopes.iter().map(|scope| scope.area_id).collect();
+        let rows = self
+            .client()
+            .await?
+            .query(
+                PRIVATE_FIRST_VOTE_HOURS,
+                &[&event, &ids, &elections, &areas, &time_zone],
+            )
+            .await
+            .context("Could not count private first votes by hour")?;
+        rows.iter()
+            .map(|row| {
+                Ok(FirstVoteHour {
+                    scope: row.try_get(0)?,
+                    start: row.try_get(1)?,
+                    voters: row.try_get(2)?,
+                })
+            })
+            .collect()
+    }
+
     /// Each voter's earliest valid ballot per election among an event's ballots with
     /// a sequence number above `after_seq`, 0 to read them all, for monitoring. The
     /// read stops below the first ballot still waiting for the sequencer. The next
