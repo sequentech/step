@@ -12,7 +12,7 @@ use electoral_log::adapters::ballot_box::{
 };
 use electoral_log::adapters::ballot_box_reads::{
     tally_ballots_query, BallotIdMatch, BucketRange, DirectCastEvidence, FirstValidVote,
-    FirstValidVotes, IpBallotsFilter, Participation, SEQUENCE_SETTLED_SECS,
+    FirstValidVotes, FirstVoteScope, IpBallotsFilter, Participation, SEQUENCE_SETTLED_SECS,
 };
 use electoral_log::adapters::ballot_box_received::{
     ReceiptEvidence, ReceiveBallot, ReceiveOutcome, ReceivedSignature, ReceivedStatus,
@@ -23,6 +23,7 @@ use electoral_log::adapters::ballot_box_seal::{
 };
 use electoral_log::adapters::ballot_box_status::{BallotToReview, VoterBallotState};
 use electoral_log::adapters::postgres::{append_in, PostgresStore};
+use electoral_log::adapters::privacy::BallotIdentity;
 use electoral_log::ports::ElectoralLogStore;
 use electoral_log::{ElectoralLogMessage, LogEntry, StoredRecord};
 use std::time::Duration;
@@ -2337,4 +2338,131 @@ async fn first_valid_votes_are_read_again_while_a_vote_may_be_in_progress() -> R
     assert!(after.votes.is_empty());
     assert_eq!(after.next_seq, later);
     drop_ballot_box(&store, &event).await
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn private_first_vote_hours_are_deduplicated_after_scope_before_bucketing() -> Result<()> {
+    let store = store().await?;
+    let event = Uuid::new_v4();
+    let event_text = event.to_string();
+    let (a, b, area_a, area_b, other_area) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    store.create_ballot_box(&event_text).await?;
+    store
+        .set_ballot_identity(&event_text, BallotIdentity::Pseudonym)
+        .await?;
+    let voters = ["synthetic-a".to_string(), "synthetic-b".to_string()];
+    store
+        .allocate_voter_pseudonyms(&event_text, &voters)
+        .await?;
+    let p1 = store
+        .voter_pseudonym(&event_text, &voters[0])
+        .await?
+        .unwrap();
+    let p2 = store
+        .voter_pseudonym(&event_text, &voters[1])
+        .await?
+        .unwrap();
+    let client = store.client().await?;
+    for (election, area, voter, hour, status) in [
+        (a, area_a, &p1, "2026-12-01T15:30:00Z", "valid"),
+        (a, area_a, &p1, "2026-12-01T16:30:00Z", "valid"),
+        (b, area_b, &p1, "2026-12-01T17:30:00Z", "valid"),
+        (b, area_b, &p2, "2026-12-01T17:40:00Z", "valid"),
+        (a, area_a, &p2, "2026-12-01T14:30:00Z", "pending"),
+        (a, other_area, &p1, "2026-12-01T13:30:00Z", "rejected"),
+        (b, other_area, &p2, "2026-12-01T16:45:00Z", "valid"),
+    ] {
+        client
+            .execute(
+                "INSERT INTO ballot_box_ballot (
+                election_event_id, ballot_id, election_id, area_id, voter_id,
+                format, content, pseudonym_hash, ballot_hash, voting_channel, accepted_at, status
+             ) VALUES ($1, $2, $3, $4, $5, 'test', 'synthetic', $6, $6, 'ONLINE', $7, $8)",
+                &[
+                    &event,
+                    &Uuid::new_v4().to_string(),
+                    &election,
+                    &area,
+                    &voter,
+                    &&[0u8; 64][..],
+                    &hour.parse::<DateTime<Utc>>()?,
+                    &status,
+                ],
+            )
+            .await?;
+    }
+    let scopes = [
+        FirstVoteScope {
+            scope: 0,
+            election_id: a,
+            area_id: None,
+        },
+        FirstVoteScope {
+            scope: 0,
+            election_id: b,
+            area_id: None,
+        },
+        FirstVoteScope {
+            scope: 1,
+            election_id: b,
+            area_id: None,
+        },
+        FirstVoteScope {
+            scope: 2,
+            election_id: b,
+            area_id: Some(area_b),
+        },
+    ];
+    let results = |rows: Vec<electoral_log::adapters::ballot_box_reads::FirstVoteHour>| -> Vec<_> {
+        rows.into_iter()
+            .map(|row| (row.scope, row.start.to_rfc3339(), row.voters))
+            .collect()
+    };
+    let expected = |scope, hour, voters| (scope, format!("2026-12-01T{hour}:00:00+00:00"), voters);
+    assert_eq!(
+        results(
+            store
+                .private_first_vote_hours(event, "Asia/Manila", &scopes)
+                .await?
+        ),
+        [
+            expected(0, "15", 1),
+            expected(0, "16", 1),
+            expected(1, "16", 1),
+            expected(1, "17", 1),
+            expected(2, "17", 2),
+        ]
+    );
+    client.execute(
+        "UPDATE ballot_box_ballot SET status = 'valid' WHERE election_event_id = $1 AND status = 'pending'",
+        &[&event],
+    ).await?;
+    assert_eq!(
+        results(
+            store
+                .private_first_vote_hours(event, "Asia/Manila", &scopes)
+                .await?
+        )[..2],
+        [expected(0, "14", 1), expected(0, "15", 1),]
+    );
+    assert_eq!(
+        store
+            .private_first_vote_hours(event, "Asia/Kathmandu", &scopes)
+            .await?[0]
+            .start
+            .to_rfc3339(),
+        "2026-12-01T14:15:00+00:00"
+    );
+    assert!(store
+        .private_first_vote_hours(Uuid::new_v4(), "Asia/Manila", &scopes)
+        .await?
+        .is_empty());
+    drop_ballot_box(&store, &event_text).await
 }
