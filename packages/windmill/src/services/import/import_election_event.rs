@@ -2921,7 +2921,9 @@ pub async fn process_document(
     let file_election_event_schema = configuration_package::project_parameters(
         file_election_event_schema,
         &zip_entries,
-        package.is_some(),
+        package
+            .as_ref()
+            .map(|verified| verified.manifest.content.companion_events.as_slice()),
         member,
     )?;
 

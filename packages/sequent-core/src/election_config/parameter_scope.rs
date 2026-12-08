@@ -4,7 +4,7 @@
 //! Only presentation-neutral, per-event copy may vary within a signed configuration.
 //! In particular, the event's presentation is part of the common ballot design.
 
-use super::companion::{CompanionEventsPolicy, CompanionRole};
+use super::companion::{CompanionEvent, CompanionEventsPolicy, CompanionRole};
 use super::paths::{set_path, split_path};
 use super::problem::{Code, Problem};
 use super::schedule_scope::{has_scope, ScheduleTarget, COLUMN};
@@ -18,9 +18,17 @@ pub const MEMBER: &str = "scoped_parameters.json";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScopedParameter {
-    pub target: ScheduleTarget,
-    pub key: String,
-    pub value: String,
+    target: ScheduleTarget,
+    key: String,
+    value: String,
+}
+
+fn companion(target: ScheduleTarget) -> Option<CompanionRole> {
+    match target {
+        ScheduleTarget::Ert => Some(CompanionRole::Rehearsal),
+        ScheduleTarget::Ftl => Some(CompanionRole::FinalTest),
+        ScheduleTarget::Live => None,
+    }
 }
 
 fn supported(key: &str) -> bool {
@@ -78,7 +86,7 @@ pub fn from_rows(
         .filter(|r| !has_scope(r) && r.get("value").is_some())
         .filter_map(|r| Some((r.text("key")?.trim(), r.number)))
         .collect();
-    let mut seen = BTreeSet::new();
+    let mut seen = BTreeMap::new();
     let mut result = Vec::new();
     for row in rows.iter().filter(|r| has_scope(r)) {
         let fail = |column: &str, message: String| {
@@ -105,16 +113,16 @@ pub fn from_rows(
             )
         })?;
         check(key, value).map_err(|e| fail("value", e))?;
-        if shared.contains_key(key) || !seen.insert((target, key)) {
-            return Err(fail(COLUMN, format!("'{key}' is set more than once for {}; a blank scope applies to all events", target.as_str())));
+        if let Some(first) =
+            shared.get(key).or_else(|| seen.get(&(target, key)))
+        {
+            return Err(fail(COLUMN, format!("'{key}' is already set by row {first} for {}; a blank scope applies to all events", target.as_str())));
         }
+        seen.insert((target, key), row.number);
         if let Some(policy) = companions {
-            let role = match target {
-                ScheduleTarget::Ert => Some(CompanionRole::Rehearsal),
-                ScheduleTarget::Ftl => Some(CompanionRole::FinalTest),
-                ScheduleTarget::Live => None,
-            };
-            if role.is_some_and(|role| !policy.roles().contains(&role)) {
+            if companion(target)
+                .is_some_and(|role| !policy.roles().contains(&role))
+            {
                 return Err(fail(
                     COLUMN,
                     format!(
@@ -137,7 +145,7 @@ pub fn from_rows(
 /// member, not just the selected target, before an event can be created.
 pub fn from_archive<'a>(
     members: impl IntoIterator<Item = (&'a str, &'a [u8])>,
-    signed: bool,
+    declared: Option<&[CompanionEvent]>,
 ) -> Result<Vec<ScopedParameter>, String> {
     let mut matches = members
         .into_iter()
@@ -145,9 +153,7 @@ pub fn from_archive<'a>(
     let Some((name, bytes)) = matches.next() else {
         return Ok(Vec::new());
     };
-    if !signed {
-        return Err("Scoped parameters require the complete signed configuration package, not an extracted event archive.".into());
-    }
+    let declared = declared.ok_or("Scoped parameters require the complete signed configuration package, not an extracted event archive.")?;
     if name != MEMBER || matches.next().is_some() {
         return Err(format!("Expected exactly one root {MEMBER}"));
     }
@@ -159,6 +165,11 @@ pub fn from_archive<'a>(
     let mut seen = BTreeSet::new();
     for row in &rows {
         check(&row.key, &row.value)?;
+        if companion(row.target).is_some_and(|role| {
+            !declared.iter().any(|event| event.role == role)
+        }) {
+            return Err(format!("Scoped parameter targets {}, which the signed package does not declare", row.target.as_str()));
+        }
         if !seen.insert((row.target, &row.key)) {
             return Err(format!(
                 "Duplicate '{}' for {}",

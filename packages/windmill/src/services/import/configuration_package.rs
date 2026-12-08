@@ -13,7 +13,7 @@ use std::io::Write;
 
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
-use sequent_core::election_config::companion::{companion_of, CompanionRole};
+use sequent_core::election_config::companion::{companion_of, CompanionEvent, CompanionRole};
 use sequent_core::election_config::manifest::Manifest;
 use sequent_core::election_config::package_verify::{
     already_imported, crls_from_pem, importable_member, Admission, ConfigurationSigning, Freshness,
@@ -190,7 +190,7 @@ pub fn schedule_rejection(reason: String) -> anyhow::Error {
 pub fn project_parameters(
     raw: String,
     entries: &[(String, Vec<u8>)],
-    signed: bool,
+    declared: Option<&[CompanionEvent]>,
     member: PackageMember,
 ) -> Result<String> {
     use sequent_core::election_config::parameter_scope;
@@ -204,7 +204,7 @@ pub fn project_parameters(
         entries
             .iter()
             .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
-        signed,
+        declared,
     )
     .map_err(refused)?;
     if rows.is_empty() {

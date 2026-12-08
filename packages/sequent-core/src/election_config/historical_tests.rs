@@ -5346,16 +5346,18 @@ fn scoped_parameters_from_historical_xlsx_reach_only_the_selected_event() {
         write_xlsx(&Workbook::new(sheets).unwrap()).unwrap()
     };
     let templates = TemplateSet::builtin().unwrap();
-    let compile = |xlsx: Vec<u8>| {
+    let compile = |selector, scoped| {
+        let xlsx = fixture(selector, scoped);
         let workbook = adapt(&sql, &xlsx, &with_twins()).unwrap().workbook;
         let parameters = workbook.sheet("parameters").unwrap();
         assert_eq!(
             parameters.rows[1].text("value"),
             Some("Shared instructions continue here.")
         );
-        if parameters.headers.len() == 22 {
-            assert_eq!(parameters.headers[21], COLUMN);
-        }
+        assert_eq!(
+            parameters.headers.get(21).map(String::as_str),
+            selector.then_some(COLUMN)
+        );
         let mut plan = plan_from_workbook(&workbook).unwrap();
         plan.plan.companion_events =
             CompanionEventsPolicy::FinalTestAndRehearsal;
@@ -5378,17 +5380,53 @@ fn scoped_parameters_from_historical_xlsx_reach_only_the_selected_event() {
         .unwrap_or_else(|report| panic!("{report}"))
     };
 
-    let old = compile(fixture(false, false));
-    let blank = compile(fixture(true, false));
-    assert_eq!(old.layout.importable, blank.layout.importable);
+    let old = compile(false, false);
+    let blank = compile(true, false);
+    let without_workbook_hash = |event: &Value| {
+        let mut event = event.clone();
+        let annotation =
+            &mut event["election_event"]["annotations"]["import:provenance"];
+        let mut provenance: Value =
+            serde_json::from_str(annotation.as_str().unwrap()).unwrap();
+        assert!(provenance
+            .as_object_mut()
+            .unwrap()
+            .remove("workbookSha256")
+            .is_some());
+        *annotation = json!(provenance.to_string());
+        event
+    };
+    // The provenance correctly records a different XLSX hash; every shared
+    // event setting is nevertheless identical with and without the column.
+    assert_eq!(
+        without_workbook_hash(&old.bundle.export),
+        without_workbook_hash(&blank.bundle.export),
+    );
+    let event_file = |name: &str| name.starts_with("export_election_event-");
+    let other_members =
+        |compiled: &crate::election_config::architect::Compiled| {
+            compiled
+                .layout
+                .importable
+                .iter()
+                .filter(|part| !event_file(&part.name))
+                .map(|part| (part.name.clone(), sha256_hex(&part.bytes)))
+                .collect::<BTreeMap<_, _>>()
+        };
+    assert_eq!(other_members(&old), other_members(&blank));
     assert!(!blank
         .layout
         .importable
         .iter()
         .any(|part| part.name == parameter_scope::MEMBER));
 
-    let scoped = compile(fixture(true, true));
-    let revision = revision_content(&scoped, &[]).unwrap();
+    let scoped = compile(true, true);
+    let revision = revision_content(&scoped, &[])
+        .unwrap()
+        .with_companion_events(
+            CompanionEventsPolicy::FinalTestAndRehearsal,
+            "scoped-workbook-demo",
+        );
     let inner = revision
         .members
         .iter()
@@ -5400,15 +5438,25 @@ fn scoped_parameters_from_historical_xlsx_reach_only_the_selected_event() {
             .iter()
             .map(|part| (part.name.as_str(), part.bytes.as_slice()))
     };
-    assert!(parameter_scope::from_archive(files(), false).is_err());
-    let rows = parameter_scope::from_archive(files(), true).unwrap();
+    assert!(parameter_scope::from_archive(files(), None).is_err());
+    let rows = parameter_scope::from_archive(
+        files(),
+        Some(&revision.content.companion_events),
+    )
+    .unwrap();
 
     let realm_help = |document: &Value| {
         document["keycloak_event_realm"]["localizationTexts"]["en"].clone()
     };
-    let document = &scoped.bundle.export;
-    assert_eq!(document, &blank.bundle.export);
-    assert!(realm_help(document).get("scanovateTipConnection").is_none());
+    let event = members.iter().find(|file| event_file(&file.name)).unwrap();
+    let document: Value = serde_json::from_slice(&event.bytes).unwrap();
+    assert_eq!(
+        without_workbook_hash(&document),
+        without_workbook_hash(&blank.bundle.export),
+    );
+    assert!(realm_help(&document)
+        .get("scanovateTipConnection")
+        .is_none());
     for (target, expected) in [
         (ScheduleTarget::Live, "Official help"),
         (ScheduleTarget::Ftl, "Final test help"),
@@ -5442,12 +5490,12 @@ fn scoped_parameters_from_historical_xlsx_reach_only_the_selected_event() {
         .find(|file| file.name == parameter_scope::MEMBER)
         .unwrap();
     assert_eq!(entry.sha256, sha256_hex(&scoped_member.bytes));
-    let mut tampered = rows;
-    tampered[0].value = "Changed after signing".into();
-    assert_ne!(
-        entry.sha256,
-        sha256_hex(&serde_json::to_vec_pretty(&tampered).unwrap())
+    let tampered = std::str::from_utf8(&scoped_member.bytes).unwrap().replacen(
+        "Official help",
+        "Changed after signing",
+        1,
     );
+    assert_ne!(entry.sha256, sha256_hex(tampered.as_bytes()));
 }
 
 #[test]

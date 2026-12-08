@@ -220,6 +220,8 @@ derived from the dump, so the same workbook serves any dump of that source.
   You can also scope `keycloak_event_realm.displayName` or one of
   `keycloak_event_realm.localizationTexts.<locale>.scanovateTipConnection`,
   `scanovateUploadProblemText` and `scanovateProblemText` (same prefix).
+  The description is the underlying event field, not the translated ballot text,
+  and the realm display name sets the login page title, not its branded heading.
   Values must be plain text. A shared row and a targeted row may not specify
   the same key. Tenant, authentication, ballot design and signing settings
   remain shared; an unsupported scoped key or a disabled event type is rejected.

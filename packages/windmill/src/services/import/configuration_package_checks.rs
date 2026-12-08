@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{anyhow, Result};
-use sequent_core::election_config::manifest::read_zip;
+use sequent_core::election_config::{companion::CompanionEvent, manifest::read_zip};
 use serde_json::Value;
 
 use crate::services::election_event_status::is_test_copy_annotations;
@@ -38,14 +38,17 @@ pub struct EventPackageChecks {
 }
 
 /// Runs every check on the event archive's event documents.
-pub fn event_package_checks(event_zip: &[u8], signed: bool) -> Result<EventPackageChecks> {
+pub fn event_package_checks(
+    event_zip: &[u8],
+    declared: Option<&[CompanionEvent]>,
+) -> Result<EventPackageChecks> {
     let members = read_zip(event_zip, "election event").map_err(|p| anyhow!("{p}"))?;
     let mut checks = EventPackageChecks::default();
     let parameters = sequent_core::election_config::parameter_scope::from_archive(
         members
             .iter()
             .map(|m| (m.name.as_str(), m.bytes.as_slice())),
-        signed,
+        declared,
     );
     let mut has_inline = false;
     let event_prefix = EDocuments::ELECTION_EVENT.to_file_name();
@@ -78,7 +81,7 @@ pub fn event_package_checks(event_zip: &[u8], signed: bool) -> Result<EventPacka
     // scoped triplet (the other two files are not executed here).
     if let Err(problem) = super::configuration_package::PackageMember::Official.schedule_member(
         members.iter().map(|member| member.name.as_str()),
-        signed,
+        declared.is_some(),
         has_inline,
     ) {
         checks.blockers.push(problem);

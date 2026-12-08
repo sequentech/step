@@ -398,7 +398,9 @@ pub async fn import_election_event_f(
         match services::import::configuration_package::project_parameters(
             file_election_event_schema,
             &zip_entries,
-            package.is_some(),
+            package.as_ref().map(|verified| {
+                verified.manifest.content.companion_events.as_slice()
+            }),
             PackageMember::Standalone,
         ) {
             Ok(document) => document,
