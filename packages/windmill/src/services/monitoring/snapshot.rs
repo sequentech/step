@@ -1801,7 +1801,10 @@ pub async fn prune_snapshots(
 
 #[cfg(test)]
 mod tests {
-    use super::{copied_post, final_testing_window, is_tallied, CountedInputs, RECOUNT_EVERY};
+    use super::{
+        copied_post, final_testing_window, is_tallied, CountedInputs, CountedVotingActivity,
+        RECOUNT_EVERY,
+    };
     use chrono::{Duration, NaiveDate, TimeZone, Utc};
     use sequent_core::ballot::LifecycleWindowState;
     use serde_json::json;
