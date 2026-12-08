@@ -238,30 +238,65 @@ fn the_kept_grant_is_the_one_the_realm_upgrade_gives() {
 }
 
 #[test]
-fn a_newer_workbook_naming_the_rules_signature_blocks_on_an_older_realm() {
-    // Why the shared rc.42 workbook must not gain the row before receivers
-    // upgrade: a realm without the role refuses the whole section.
+fn a_catalog_role_the_realm_lacks_is_created_not_refused() {
+    // A realm whose permission migration never ran lacks a role this release
+    // knows: the import creates it and grants it, instead of refusing.
     let wanted = read_group_roles(NEW_WORKBOOK).unwrap();
     let preview = role_changes(&wanted, &BTreeMap::new(), &realm_roles());
+    assert!(preview.blockers.is_empty(), "{:?}", preview.blockers);
+    assert!(preview.needs_apply);
     assert_eq!(
-        preview.blockers,
-        vec!["group 'admin' requests roles the realm does not define: sign-change-signing-rules"]
+        preview.changes,
+        json!([
+            {"role": SIGNER, "action": format!("will create role {SIGNER}")},
+            {"group": "admin", "action": "create", "add": ["sign-change-signing-rules", "tally"], "remove": []},
+        ])
+    );
+    assert_eq!(roles_to_create(&wanted, &realm_roles()), set(&[SIGNER]));
+}
+
+#[test]
+fn a_catalog_role_the_realm_has_is_not_created() {
+    let wanted = vec![GroupRoles {
+        group: "admin".into(),
+        roles: set(&["tally"]),
+    }];
+    let current = BTreeMap::from([("admin".to_string(), set(&["tally"]))]);
+    let preview = role_changes(&wanted, &current, &realm_roles());
+    assert!(roles_to_create(&wanted, &realm_roles()).is_empty());
+    assert!(!preview.needs_apply);
+    assert!(preview.blockers.is_empty());
+    assert_eq!(
+        preview.changes,
+        json!([{"group": "admin", "action": "unchanged", "add": [], "remove": []}])
     );
 }
 
 #[test]
 fn an_unknown_role_blocks_before_any_group_changes() {
     // The importer would fail on this row after changing earlier groups; the
-    // preview stops the whole section first.
+    // preview stops the whole section first. A name the release does not
+    // know is never created.
     let wanted = vec![GroupRoles {
         group: "admin".into(),
-        roles: set(&["tally", "not-a-role"]),
+        roles: set(&["tally", "not-a-role", SIGNER]),
     }];
     let preview = role_changes(&wanted, &BTreeMap::new(), &realm_roles());
-    assert_eq!(
-        preview.blockers,
-        vec!["group 'admin' requests roles the realm does not define: not-a-role"]
-    );
+    assert_eq!(preview.blockers.len(), 1);
+    assert!(preview.blockers[0].starts_with(
+        "group 'admin' requests roles neither the realm nor this release defines: not-a-role ("
+    ));
+    assert!(preview.blockers[0].contains("step-cli step migrate-realm-permissions"));
+    assert_eq!(roles_to_create(&wanted, &realm_roles()), set(&[SIGNER]));
+}
+
+#[test]
+fn reserved_names_are_never_catalog_roles() {
+    assert!(catalog_role(SIGNER));
+    assert!(catalog_role("election-event-read"));
+    assert!(!catalog_role("not-a-role"));
+    assert!(!catalog_role("admin"));
+    assert!(!catalog_role("super-admin-user"));
 }
 
 #[test]

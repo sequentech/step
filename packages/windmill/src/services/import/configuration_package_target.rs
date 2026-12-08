@@ -16,8 +16,8 @@ use super::configuration_package_sections::{
     absent_admin_rows, admin_changes, admin_column_problems, admin_detail_problems,
     admin_permission_label_updates, admin_profile_updates, admin_trustee_authority, event_changes,
     merged_tenant, preview_admin_permission_labels, preview_admin_profile, profile_write_stamped,
-    read_admin_rows, read_group_roles, role_changes, tenant_configuration_changes,
-    tenant_settings_changes, trustee_changes, ExistingAdmin,
+    read_admin_rows, read_group_roles, role_changes, roles_to_create, tenant_configuration_changes,
+    tenant_settings_changes, trustee_changes, ExistingAdmin, GroupRoles,
 };
 use super::configuration_package_sections::{
     admission_problem, carries_messaging, census_usernames, event_document, messaging_problem,
@@ -52,7 +52,12 @@ use sequent_core::election_config::package_contract::Section;
 use sequent_core::election_config::tenant_package::secret_field_paths;
 use sequent_core::election_config::tenant_package::TenantConfiguration;
 use sequent_core::election_config::tenant_package::TrusteePublic;
-use sequent_core::services::keycloak::{get_event_realm, get_tenant_realm, KeycloakAdminClient};
+use crate::tasks::migrate_realm_permissions::MIGRATED_PERMISSIONS;
+use keycloak::types::RoleRepresentation;
+use sequent_core::services::keycloak::{
+    get_event_realm, get_tenant_realm, partial_import_realm_roles, IfResourceExists,
+    KeycloakAdminClient,
+};
 use sequent_core::types::hasura::core::TasksExecution;
 use sequent_core::types::hasura::extra::TasksExecutionStatus;
 use sequent_core::types::permissions::Permissions;
@@ -659,6 +664,64 @@ impl PlatformTarget {
 }
 
 impl PlatformTarget {
+    /// Creates in the tenant realm the roles the package grants that the
+    /// realm lacks but this release knows ([`roles_to_create`]), the way the
+    /// release's permission migration does: a roles-only partial import that
+    /// skips any role the realm already has, so existing roles, groups and
+    /// users stay as they are. The roles created are audited. Grants follow
+    /// in the ordinary roles import.
+    async fn create_catalog_roles(&self, wanted: &[GroupRoles]) -> Result<()> {
+        let realm = self.realm().await?;
+        let (_, _, roles) = map_realm_data(&realm);
+        let present: BTreeSet<String> = roles.into_iter().filter_map(|r| r.name).collect();
+        let missing = roles_to_create(wanted, &present);
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let representations: Vec<RoleRepresentation> = missing
+            .iter()
+            .map(|name| RoleRepresentation {
+                name: Some(name.clone()),
+                description: MIGRATED_PERMISSIONS
+                    .iter()
+                    .find(|(permission, _)| permission.to_string() == *name)
+                    .map(|(_, label)| label.to_string()),
+                composite: Some(false),
+                client_role: Some(false),
+                ..Default::default()
+            })
+            .collect();
+        let pub_client = KeycloakAdminClient::pub_new().await?;
+        let realm_name = get_tenant_realm(&self.context.tenant_id);
+        let summary = partial_import_realm_roles(
+            &pub_client,
+            &realm_name,
+            &representations,
+            IfResourceExists::Skip,
+        )
+        .await
+        .context("creating the realm roles the package grants")?;
+        tracing::info!(
+            realm = realm_name,
+            roles = ?missing,
+            added = summary.added,
+            skipped = summary.skipped,
+            "Configuration package created missing realm roles"
+        );
+        let audit = task_audit::tenant_config(
+            self.context.audit_actor.clone(),
+            &self.context.tenant_id,
+            AdminAction::Create,
+            json!({"section": "roles", "createdRoles": missing}),
+        )?;
+        let mut db: DbClient = get_hasura_pool().await.get().await?;
+        let tx = db.transaction().await?;
+        audit_log::stage(&tx, &audit).await?;
+        tx.commit().await?;
+        crate::tasks::audit_log_outbox::kick_audit_log_outbox();
+        Ok(())
+    }
+
     async fn preview_section(
         &self,
         section: Section,
@@ -1580,8 +1643,11 @@ impl PackageTarget for PlatformTarget {
                 .await
             }
             Section::RolePermissions => {
+                let file = one(files, "roles")?;
+                self.create_catalog_roles(&read_group_roles(&file.bytes)?)
+                    .await?;
                 self.import_tenant_config(
-                    one(files, "roles")?,
+                    file,
                     ImportOptions {
                         include_tenant: Some(false),
                         include_keycloak: Some(false),
