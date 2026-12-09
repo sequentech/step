@@ -182,3 +182,23 @@ export const Spanish: Story = {
         await expect(canvas.getByRole("button", {name: "Copiar la clave"})).toBeVisible()
     },
 }
+
+/** One code, one post: the button disables once the form submits, so a second click can't. */
+export const SubmitsOnce: Story = {
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1})
+        await userEvent.type(canvas.getByLabelText("Code from the app"), "123456")
+        const submit = canvas.getByRole("button", {name: "Submit"})
+        const posts = {count: 0}
+        submit.closest("form")!.addEventListener("submit", (event) => {
+            event.preventDefault()
+            posts.count += 1
+        })
+        await expect(submit).toBeEnabled()
+        submit.click()
+        await waitFor(() => expect(submit).toBeDisabled())
+        submit.click()
+        await expect(posts.count).toBe(1)
+    },
+}
