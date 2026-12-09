@@ -60,6 +60,17 @@ export interface IElectionDates {
     first_stopped_at?: string
     last_stopped_at?: string
     scheduled_event_dates?: Record<string, IScheduledEventDates>
+    /**
+     * Display only (meta#15607): the election's planned close, shown when no
+     * close is scheduled. Nothing closes voting at this date.
+     */
+    planned_close?: IPlannedVotingClose
+}
+
+/** A display-only planned close (meta#15607). */
+export interface IPlannedVotingClose {
+    scheduled_at: string
+    timezone?: string | null
 }
 
 export interface IElectionPresentation {
@@ -85,6 +96,11 @@ export interface IElectionPresentation {
     /** One of the event's configured timezones; empty uses the primary. */
     timezone?: string
     voting_screen_back_policy?: IVotingScreenBackPolicy
+    /**
+     * Display only (meta#15607): the planned close the ballot list shows when
+     * no close is scheduled. It schedules nothing; closing stays manual.
+     */
+    planned_voting_close?: IPlannedVotingClose | null
     // more missing
 }
 

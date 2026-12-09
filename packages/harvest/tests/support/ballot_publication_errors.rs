@@ -35,3 +35,11 @@ fn internal_ballot_publication_responses_keep_the_existing_task_failure_details(
     );
     assert_eq!(response.1.extensions.code, "InternalServerError");
 }
+
+#[test]
+fn design_publish_failures_are_logged_never_sent_to_the_caller() {
+    let response = design_publish_failed("pool timed out at db.internal:5432");
+    assert_eq!(response.0, Status::InternalServerError);
+    assert_eq!(response.1.message, "Design Publish could not be completed.");
+    assert_eq!(response.1.extensions.code, "InternalServerError");
+}

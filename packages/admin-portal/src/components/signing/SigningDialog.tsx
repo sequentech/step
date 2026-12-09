@@ -45,6 +45,7 @@ import {
     type ISigningApi,
     type ISigningPanelData,
 } from "@/lib/signing/api"
+import {signingExperience} from "@/lib/signing/operationalApprovalPolicy"
 import type {OpenedCertificate} from "@/lib/signing/certificate"
 import {colonHex} from "@/lib/signing/der"
 import {
@@ -107,7 +108,7 @@ enum CertificatePhase {
 }
 
 /** A request that stopped waiting, or changed, while the dialog was open. */
-interface IClosed {
+export interface IClosed {
     /** Translation key. */
     message: string
     /** For a cancellation: the translation key of its reason. */
@@ -258,7 +259,7 @@ const failed = (checks: ICertificateCheckResult[] | null, id: CertificateCheckId
  * Why a freshly fetched request can no longer be signed as the dialog shows
  * it, or `null` while it still waits unchanged.
  */
-const closedOf = (fresh: ISigningPanelData, shown: ISigningPanelData): IClosed | null => {
+export const closedOf = (fresh: ISigningPanelData, shown: ISigningPanelData): IClosed | null => {
     const {request} = fresh
     if (
         request.payload_sha256 !== shown.request.payload_sha256 ||
@@ -324,7 +325,8 @@ const LocalSigningNote: React.FC = () => {
 const signerPost = (data: ISigningPanelData): string | null | undefined =>
     data.request.action === SigningAction.ApproveVoter ? null : data.election_name
 
-const CheckStep: React.FC<{
+/** What is signed, and who signs it. */
+export const CheckStep: React.FC<{
     data: ISigningPanelData
     api: ISigningApi
     confirmed: boolean
@@ -745,13 +747,20 @@ export interface ISigningDialogProps {
     onRequestChanged?: () => void
 }
 
+/** Only the ordinary, explicitly legacy approval experience may mount P12. */
+export const SigningDialog: React.FC<ISigningDialogProps> = (props) =>
+    signingExperience(props.data.operational_signing_mode, props.data.request.action) ===
+    "legacy" ? (
+        <LegacySigningDialog {...props} />
+    ) : null
+
 /**
  * Signs a request in three steps: check what is signed, open the certificate
  * file in the browser (the server dry-runs its checks), sign. The file, the
  * key and the password never leave the browser; the dialog forgets them
  * when it closes.
  */
-export const SigningDialog: React.FC<ISigningDialogProps> = ({
+const LegacySigningDialog: React.FC<ISigningDialogProps> = ({
     open,
     data,
     api,
@@ -832,7 +841,10 @@ export const SigningDialog: React.FC<ISigningDialogProps> = ({
     /** The request as it is now; a closed or changed one ends the attempt. */
     const refetch = async (): Promise<ISigningPanelData | IClosed> => {
         const fresh = validatePanel(await api.getRequest(requestId))
-        const closed = closedOf(fresh, data)
+        const closed =
+            signingExperience(fresh.operational_signing_mode, fresh.request.action) !== "legacy"
+                ? {message: "signing.operational.phase.unavailable"}
+                : closedOf(fresh, data)
         if (closed) onRequestChanged?.()
         return closed ?? fresh
     }

@@ -9,11 +9,16 @@
 //! sent; the 2025 upload is refused while signing applies. Without the rule
 //! nothing changes.
 //!
+//! Members sign with their server-held keys too: each key signs the EML
+//! under the staff certificate it was issued, which the package names.
+//!
 //! Each test commits its own tenant, since the approve step owns its
 //! transactions, and runs under two configurations (with and without a
 //! transmission configuration of the Post's people); numbers, labels and
 //! identities come from the configuration used.
 
+#[path = "support/member_keys.rs"]
+mod member_keys;
 #[path = "support/schema.rs"]
 mod schema;
 #[path = "support/signing.rs"]
@@ -23,6 +28,7 @@ use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use deadpool_postgres::Transaction;
+use member_keys::{check_member_certificate, sign_server_held, signed_in, FakeKeys};
 use openssl::hash::MessageDigest;
 use openssl::pkey::{PKey, Private};
 use openssl::sign::{Signer, Verifier};
@@ -44,8 +50,8 @@ use windmill::services::signing::actions::eml::{DocumentSigners, EmlDocumentSign
 use windmill::services::signing::actions::transmission::{
     guard_transmission_package, normalise_fingerprint, sha256_hex, sign_package,
     transmission_send_check, transmission_subject_key, upload_signature_refusal, LoadedPackage,
-    PackageToSign, PostSbeis, SbeiDirectory, SbeiIdentity, TransmissionPackages,
-    TransmissionRefusal, TransmissionSendCheck,
+    PackageToSign, PostSbeis, SbeiDirectory, SbeiIdentity, StoredSignedArchive,
+    TransmissionPackages, TransmissionRefusal, TransmissionSendCheck,
 };
 use windmill::services::signing::actions::{
     executors, run_dispatched, EffectProgress, NoSeal, RunOutcome, SignedActionDispatcher,
@@ -490,7 +496,7 @@ impl TransmissionPackages for Packages {
         _loaded: &LoadedPackage,
         members: Vec<ACMTrustee>,
         signatures: Vec<MiruSignature>,
-    ) -> anyhow::Result<String> {
+    ) -> anyhow::Result<StoredSignedArchive> {
         self.builds
             .lock()
             .unwrap()
@@ -499,8 +505,16 @@ impl TransmissionPackages for Packages {
         let mut signed = package.documents[0].clone();
         signed.document_ids.all_servers = "signed".into();
         signed.signatures = signatures;
+        // Mirror the real builder's typed evidence: the stored document's
+        // identity, its digest, and the EML/XZ identities it was built from.
+        let stored = StoredSignedArchive {
+            document_id: signed.document_ids.all_servers.clone(),
+            archive_sha256: sha256_hex(&serde_json::to_vec(&signed)?),
+            eml_document_id: signed.document_ids.eml.clone(),
+            xz_document_id: signed.document_ids.xz.clone(),
+        };
         package.documents.push(signed);
-        Ok("signed".into())
+        Ok(stored)
     }
 }
 
@@ -554,7 +568,11 @@ fn services_for(
 }
 
 async fn transmission(preset: &Preset) -> Transmission {
-    let w = world(preset.label).await;
+    transmission_in(world(preset.label).await, preset).await
+}
+
+/// The preset's transmission, in `w`.
+async fn transmission_in(w: World, preset: &Preset) -> Transmission {
     w.rule(ACTION, preset.required, RequesterSigning::NotAllowed, None)
         .await;
     let parts = Parts::new(preset.destinations, EML);
@@ -618,6 +636,25 @@ impl Transmission {
 
     async fn sign(&self, i: usize) -> SigningResult<ApproveOutcome> {
         self.sign_with(&self.services, i).await
+    }
+
+    /// Signer `i` signs with their server-held key, which `keys` holds.
+    async fn sign_server_held_with(
+        &self,
+        services: &SigningServices,
+        keys: &FakeKeys,
+        i: usize,
+    ) -> SigningResult<ApproveOutcome> {
+        sign_server_held(
+            &self.w,
+            services,
+            keys,
+            &self.signatories[i].caller,
+            self.id(),
+            signed_in(0, at(1)),
+            at(1),
+        )
+        .await
     }
 
     async fn sign_all(&self) -> SignedActionTask {
@@ -817,60 +854,77 @@ async fn refused(
 #[tokio::test]
 async fn a_package_that_changed_after_signing_is_not_built() {
     let preset = &PRESETS[1];
-    let t = transmission(preset).await;
-    let task = t.sign_all().await;
-    // The tally session now holds other results under the same request.
-    let recount = Parts::new(preset.destinations, b"<EML>recount</EML>");
-    let packages = Arc::new(Packages::new(&t.request, &recount, None));
-    let run = t.run(&TransmitEffects(packages.clone()), &task).await;
-    // A refusal: not tried again, nothing built.
-    assert_eq!(run, RunOutcome::Failed("package-changed".into()));
-    assert!(packages.builds().is_empty());
-    let row = t.w.request(t.id()).await;
-    assert_eq!(row.status, SigningRequestStatus::Failed);
-    assert!(row.executed_at.is_none());
+    for rules in RULES {
+        let w = world(preset.label).await;
+        w.require(rules, ACTION, preset.required).await;
+        let t = transmission_in(w, preset).await;
+        let task = t.sign_all().await;
+        // The tally session now holds other results under the same request.
+        let recount = Parts::new(preset.destinations, b"<EML>recount</EML>");
+        let packages = Arc::new(Packages::new(&t.request, &recount, None));
+        let run = t.run(&TransmitEffects(packages.clone()), &task).await;
+        // A refusal: not tried again, nothing built.
+        assert_eq!(
+            run,
+            RunOutcome::Failed("package-changed".into()),
+            "{rules:?}"
+        );
+        assert!(packages.builds().is_empty());
+        let row = t.w.request(t.id()).await;
+        assert_eq!(row.status, SigningRequestStatus::Failed);
+        assert!(row.executed_at.is_none());
 
-    let mut client = t.w.pool.get().await.unwrap();
-    let tx = client.transaction().await.unwrap();
-    let approvals = list_signing_approvals(&tx, t.w.tenant, t.w.event, t.id())
-        .await
-        .unwrap();
-    let request = get_signing_request(&tx, t.w.tenant, t.w.event, t.id())
-        .await
-        .unwrap()
-        .unwrap();
-    // Another request's package.
-    let other = MiruSigningRequest {
-        id: Uuid::new_v4().to_string(),
-        ..t.request.clone()
-    };
-    let refusal = refused(
-        &tx,
-        &request,
-        &approvals,
-        &Packages::new(&other, &t.parts, None),
-    )
-    .await;
-    assert!(refusal.starts_with("package-changed"), "{refusal}");
-    // The compressed results are not the EML's.
-    let mut tampered = Packages::new(&t.request, &t.parts, None);
-    tampered.compressed = xz_compress(b"<EML>other</EML>").unwrap();
-    let refusal = refused(&tx, &request, &approvals, &tampered).await;
-    assert!(refusal.contains("compressed results"), "{refusal}");
-    // The stored destinations are not the signed ones.
-    let moved = Packages::new(&t.request, &t.parts, None);
-    moved.package.lock().unwrap().servers = servers(&["somewhere-else"]);
-    let refusal = refused(&tx, &request, &approvals, &moved).await;
-    assert!(refusal.contains("destinations"), "{refusal}");
-    // A signer the configuration doesn't know.
-    let refusal = refused(
-        &tx,
-        &request,
-        &approvals,
-        &Packages::new(&t.request, &t.parts, Some(HashMap::new())),
-    )
-    .await;
-    assert!(refusal.starts_with("unmapped-signer"), "{refusal}");
+        let mut client = t.w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let approvals = list_signing_approvals(&tx, t.w.tenant, t.w.event, t.id())
+            .await
+            .unwrap();
+        let request = get_signing_request(&tx, t.w.tenant, t.w.event, t.id())
+            .await
+            .unwrap()
+            .unwrap();
+        // Another request's package.
+        let other = MiruSigningRequest {
+            id: Uuid::new_v4().to_string(),
+            ..t.request.clone()
+        };
+        let refusal = refused(
+            &tx,
+            &request,
+            &approvals,
+            &Packages::new(&other, &t.parts, None),
+        )
+        .await;
+        assert!(
+            refusal.starts_with("package-changed"),
+            "{rules:?}: {refusal}"
+        );
+        // The compressed results are not the EML's.
+        let mut tampered = Packages::new(&t.request, &t.parts, None);
+        tampered.compressed = xz_compress(b"<EML>other</EML>").unwrap();
+        let refusal = refused(&tx, &request, &approvals, &tampered).await;
+        assert!(
+            refusal.contains("compressed results"),
+            "{rules:?}: {refusal}"
+        );
+        // The stored destinations are not the signed ones.
+        let moved = Packages::new(&t.request, &t.parts, None);
+        moved.package.lock().unwrap().servers = servers(&["somewhere-else"]);
+        let refusal = refused(&tx, &request, &approvals, &moved).await;
+        assert!(refusal.contains("destinations"), "{rules:?}: {refusal}");
+        // A signer the configuration doesn't know.
+        let refusal = refused(
+            &tx,
+            &request,
+            &approvals,
+            &Packages::new(&t.request, &t.parts, Some(HashMap::new())),
+        )
+        .await;
+        assert!(
+            refusal.starts_with("unmapped-signer"),
+            "{rules:?}: {refusal}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -931,6 +985,154 @@ async fn the_transmission_configuration_decides_who_signs() {
         RecordingDispatcher::default(),
     );
     assert_eq!(t.sign_with(&services, 0).await.unwrap().count, 1);
+}
+
+/// The point of `user`'s server-held key.
+async fn member_point(w: &World, user: &str) -> Vec<u8> {
+    let mut client = w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    get_signing_member_key(&tx, w.tenant, user)
+        .await
+        .unwrap()
+        .unwrap()
+        .public_point
+}
+
+/// On an event that requires signatures for every action.
+#[tokio::test]
+async fn members_sign_the_transmission_with_their_server_held_keys() {
+    for preset in &PRESETS {
+        let label = preset.label;
+        let required = usize::from(preset.required);
+        let w = world(label).await;
+        w.require_every_rule(preset.required).await;
+        let t = transmission_in(w, preset).await;
+        let keys = FakeKeys::default();
+        let packages = Arc::new(Packages::new(&t.request, &t.parts, t.sbeis.clone()));
+        for i in 0..required {
+            t.sign_server_held_with(&t.services, &keys, i)
+                .await
+                .unwrap();
+        }
+        let task = t.sent.lock().unwrap()[0];
+        let run = t.run(&TransmitEffects(packages.clone()), &task).await;
+        assert!(matches!(run, RunOutcome::Executed(_)), "{label}: {run:?}");
+
+        let builds = packages.builds();
+        let (members, signatures) = &builds[0];
+        assert_eq!(members.len(), required, "{label}");
+        let approvals = t.w.approvals(t.id()).await;
+        let mut changed = EML.to_vec();
+        changed[14] ^= 1;
+        for (member, signature) in members.iter().zip(signatures) {
+            // What a central server checks, with the key the package names.
+            assert!(verifies(member, EML), "{label}: {}", member.id);
+            assert!(!verifies(member, &changed), "{label}: {}", member.id);
+            // That key is the member's server-held key, under the staff
+            // certificate whose fingerprint the package carries.
+            let approval = approvals
+                .iter()
+                .find(|a| a.fingerprint_sha256.as_ref() == Some(&signature.certificate_fingerprint))
+                .unwrap();
+            assert!(approval.is_server_held());
+            let certificate = MemberKeyCertificate {
+                pem: approval.certificate_pem.clone().unwrap(),
+                chain_pem: approval.chain_pem.clone().unwrap(),
+                fingerprint_sha256: signature.certificate_fingerprint.clone(),
+            };
+            let point = member_point(&t.w, &approval.user_id).await;
+            let x509 = check_member_certificate(&certificate, &approval.user_id, &point);
+            let publickey =
+                String::from_utf8(x509.public_key().unwrap().public_key_to_pem().unwrap()).unwrap();
+            assert_eq!(member.publickey.as_ref(), Some(&publickey), "{label}");
+        }
+        assert_eq!(
+            t.send_check(&packages.current()).await,
+            Ok(TransmissionSendCheck::Signed {
+                count: i64::from(preset.required)
+            }),
+            "{label}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_transmission_configuration_decides_who_signs_with_a_server_held_key() {
+    let t = transmission(&PRESETS[0]).await;
+    let username = t.signatories[0].caller.username.clone();
+    let store = || EmlStore(HashMap::from([(t.parts.eml_document_id, EML.to_vec())]));
+    let keys = FakeKeys::default();
+    let refused_check = |result: SigningResult<ApproveOutcome>| match result {
+        Err(SigningError::Refused { check, .. }) => check,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    // Sbei-0 is not in the configuration; nor is a certificate it pins
+    // to them their key's, which has none yet. Neither asks the signing
+    // service anything.
+    let mut without_first = configuration(&t.signatories);
+    without_first.remove(&username);
+    let mut pinned = configuration(&t.signatories);
+    pinned.get_mut(&username).unwrap().certificate_fingerprint = Some("ab".repeat(32));
+    for sbeis in [without_first, pinned] {
+        let services = services_for(
+            &t.signatories,
+            store(),
+            Some(sbeis),
+            RecordingDispatcher::default(),
+        );
+        assert_eq!(
+            refused_check(t.sign_server_held_with(&services, &keys, 0).await),
+            CertificateCheckId::Registered
+        );
+    }
+    assert!(keys.created().is_empty() && keys.signed().is_empty() && keys.certified().is_empty());
+    assert!(t.w.approvals(t.id()).await.is_empty());
+    // In it, they sign.
+    let outcome = t
+        .sign_server_held_with(&t.services, &keys, 0)
+        .await
+        .unwrap();
+    assert_eq!(outcome.count, 1);
+}
+
+#[tokio::test]
+async fn a_transmission_signer_of_another_post_signs_nothing() {
+    let t = transmission(&PRESETS[0]).await;
+    let keys = FakeKeys::default();
+    // The same configured member with the same permission, holding another
+    // Post's label: refused before the signing service is asked anything.
+    let outsider = SigningCaller {
+        labels: vec!["other-post".to_owned()],
+        ..t.signatories[0].caller.clone()
+    };
+    let refused = sign_server_held(
+        &t.w,
+        &t.services,
+        &keys,
+        &outsider,
+        t.id(),
+        signed_in(0, at(1)),
+        at(1),
+    )
+    .await;
+    // The Post check, not another Forbidden refusal of the same path.
+    assert!(
+        matches!(
+            &refused,
+            Err(SigningError::Forbidden(message))
+                if message == "This request is for a Post you don't sign for."
+        ),
+        "{refused:?}"
+    );
+    assert!(keys.created().is_empty() && keys.signed().is_empty() && keys.certified().is_empty());
+    assert!(t.w.approvals(t.id()).await.is_empty());
+    assert!(t.sent.lock().unwrap().is_empty());
+    // With their own label, they sign.
+    let outcome = t
+        .sign_server_held_with(&t.services, &keys, 0)
+        .await
+        .unwrap();
+    assert_eq!(outcome.count, 1);
 }
 
 #[test]

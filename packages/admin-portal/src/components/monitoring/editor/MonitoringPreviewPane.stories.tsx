@@ -6,6 +6,7 @@ import {expect, within} from "storybook/test"
 import {MonitoringPreviewPane} from "./MonitoringPreviewPane"
 import {EPreviewStatus} from "./yamlDraft"
 import {EMonitoringRenderState} from "./types"
+import {EMonitoringNotice} from "../types"
 import {RENDERED} from "./storyFixtures"
 
 const meta = {
@@ -42,16 +43,29 @@ export const ScriptIsStripped: Story = {
 
 export const NotConnected: Story = {
     args: {
-        preview: {
-            state: EMonitoringRenderState.NOT_CONNECTED,
-            reason: "VOTE-SECOPS does not report detections yet.",
-        },
+        preview: {state: EMonitoringRenderState.NOT_CONNECTED, reason: "STORY_FEED"},
     },
     play: async ({canvasElement}) => {
         await expect(within(canvasElement).getByRole("alert")).toHaveTextContent(
-            "Not connected · VOTE-SECOPS does not report detections yet. Nothing is shown until it is."
+            "Not connected · Story feed Nothing is shown until it is."
         )
         expect(canvasElement.querySelector("iframe")).toBeNull()
+    },
+}
+
+/** A notice is worded, not shown as the code the server sends. */
+export const InterimNotice: Story = {
+    args: {
+        preview: {...RENDERED, notices: [EMonitoringNotice.ISSUES_RECORDED_IN_STEP]},
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(
+            canvas.getByText(
+                "Interim figures: issues recorded in Step until a helpdesk system is connected."
+            )
+        ).toBeVisible()
+        expect(canvas.queryByText(EMonitoringNotice.ISSUES_RECORDED_IN_STEP)).toBeNull()
     },
 }
 

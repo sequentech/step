@@ -12,6 +12,7 @@ import {
     ER_BASE,
     EVENT_URL,
     ER_ROLES,
+    ER_TITLE,
     SPAIN,
     SPAIN_ID,
     SigningServer,
@@ -32,6 +33,8 @@ import {
 } from "./data"
 
 const ER = "generate-election-returns"
+/** The signer's election returns request's code, unique in its Requests list. */
+const code = "2E9C-51D0"
 const CLIENT_NAMES = /COMELEC/i
 
 /** The tenant as its settings configure it: display name and translation overrides. */
@@ -166,7 +169,7 @@ for (const name of ["post-qualification", "student-council"]) {
                 const state = server.add({
                     id: "f7000000-0000-4000-8000-000000000001",
                     action: ER,
-                    code: "2E9C-51D0",
+                    code,
                     required: erRule?.signatures ?? people.length,
                     requestedBy: people[0],
                     signers: people,
@@ -190,7 +193,7 @@ for (const name of ["post-qualification", "student-council"]) {
                     crls: [],
                     requests: () => [state.row],
                 })
-                const panel = await openRequest(page, portal, `${short} · ${post} · ${SPAIN}`)
+                const panel = await openRequest(page, portal, {code, title: ER_TITLE})
                 await expect(panel.getByRole("heading", {level: 2})).toHaveText(
                     `${short} · ${post} · ${SPAIN}`
                 )

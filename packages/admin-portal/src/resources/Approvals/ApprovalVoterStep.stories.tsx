@@ -10,30 +10,30 @@ import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {ApprovalVoterStep, NO_VOTER} from "./ApprovalVoterStep"
 import {humanizeField} from "./approvalMatrix"
 import {rankCandidates} from "./approvalReview"
+import {ERegistryLookup} from "./registryLookup"
 import {REGISTRY_VOTERS, applicationRecord} from "./__stories__/ApprovalsFixture"
 import {ApprovalsScreen, setUpApprovals} from "./__stories__/ApprovalsScreenFixture"
 
 interface Scenario {
     /** The registry voters on offer: those named Example, or nobody. */
     found: "voters" | "nobody"
-    /** The enrollment's identity document prints first and middle name together. */
-    jointNames: boolean
+    /** Alice enrolled with a driver's license that gives her middle name. */
+    withMiddleName: boolean
     chosen: string | null
     search: string
-    loading: boolean
-    failed: boolean
+    lookup: ERegistryLookup
     readOnly: boolean
     onChoose: Mock<(chosen: string) => void>
     onSearch: Mock<(search: string) => void>
 }
 
 const FIELDS = ["firstName", "lastName", "dateOfBirth", "embassy"]
-const JOINT_FIELDS = ["firstName", "middleName", ...FIELDS.slice(1)]
+const WITH_MIDDLE_NAME = ["firstName", "middleName", ...FIELDS.slice(1)]
 
 /** Alice's enrollment compared with the registry voters whose last name is hers. */
-const candidatesOf = ({found, jointNames}: Pick<Scenario, "found" | "jointNames">) => {
+const candidatesOf = ({found, withMiddleName}: Pick<Scenario, "found" | "withMiddleName">) => {
     const alice = applicationRecord()
-    const application = jointNames
+    const application = withMiddleName
         ? {
               ...alice,
               applicant_data: {
@@ -46,7 +46,7 @@ const candidatesOf = ({found, jointNames}: Pick<Scenario, "found" | "jointNames"
     return rankCandidates(
         application,
         found === "voters" ? REGISTRY_VOTERS.filter((voter) => voter.last_name === "Example") : [],
-        jointNames ? JOINT_FIELDS : FIELDS,
+        withMiddleName ? WITH_MIDDLE_NAME : FIELDS,
         ["email"]
     )
 }
@@ -56,24 +56,25 @@ const meta = {
     component: ApprovalVoterStep,
     args: {
         found: "voters",
-        jointNames: false,
+        withMiddleName: false,
         chosen: null,
         search: "",
-        loading: false,
-        failed: false,
+        lookup: ERegistryLookup.DONE,
         readOnly: false,
         onChoose: fn(),
         onSearch: fn(),
     },
-    argTypes: {found: {control: "inline-radio", options: ["voters", "nobody"]}},
+    argTypes: {
+        found: {control: "inline-radio", options: ["voters", "nobody"]},
+        lookup: {control: "inline-radio", options: Object.values(ERegistryLookup)},
+    },
     beforeEach: () => setUpApprovals({reads: "records", empty: false}),
-    render: ({found, jointNames, ...props}) => (
+    render: ({found, withMiddleName, ...props}) => (
         <ApprovalsScreen>
             <ApprovalVoterStep
-                candidates={candidatesOf({found, jointNames})}
-                comparedFields={jointNames ? JOINT_FIELDS : FIELDS}
+                candidates={candidatesOf({found, withMiddleName})}
+                comparedFields={withMiddleName ? WITH_MIDDLE_NAME : FIELDS}
                 fieldLabel={humanizeField}
-                jointNames={jointNames}
                 {...props}
             />
         </ApprovalsScreen>
@@ -192,29 +193,23 @@ export const SearchResults: Story = {
     },
 }
 
-export const NamesComparedTogether: Story = {
-    args: {jointNames: true},
+export const MiddleNameOnItsOwnRow: Story = {
+    args: {withMiddleName: true},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
+        // The first and the middle name are compared each on its own, whatever the ID.
+        await expect(canvas.getByRole("row", {name: "First Name Alice Alice Same"})).toBeVisible()
+        await expect(canvas.getByRole("row", {name: "Middle Name Marie — Different"})).toBeVisible()
         await expect(
-            canvas.getByRole("row", {
-                name: "First Name and Middle Name Alice Marie Alice Different",
-            })
+            canvas.getByText("Names ignore capital letters, accents and hyphens.")
         ).toBeVisible()
-        expect(canvas.queryByRole("row", {name: /^Middle Name/})).toBeNull()
-        await expect(
-            canvas.getByText(
-                "Names ignore capital letters, accents and hyphens. For driver's licenses, " +
-                    "seafarer's books and passports read by the scanner, first and middle name " +
-                    "are compared together."
-            )
-        ).toBeVisible()
-        expect(choices(canvasElement)[0]).toMatch(/Best match · 2 of 4 details match$/)
+        expect(canvas.queryByText(/compared together|first name alone/)).toBeNull()
+        expect(choices(canvasElement)[0]).toMatch(/Best match · 3 of 5 details match$/)
     },
 }
 
 export const LookingInTheRegistry: Story = {
-    args: {found: "nobody", loading: true},
+    args: {found: "nobody", lookup: ERegistryLookup.LOADING},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(
@@ -239,12 +234,28 @@ export const NobodyFound: Story = {
 }
 
 export const RegistryFails: Story = {
-    args: {found: "nobody", failed: true},
+    args: {found: "nobody", lookup: ERegistryLookup.FAILED},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(canvas.getByRole("alert")).toHaveTextContent(
             "The registry could not be searched."
         )
+        expect(
+            canvas.queryByText("No voter in the registry matches. Try searching by name or email.")
+        ).toBeNull()
+    },
+}
+
+/** A reviewer whose permission labels reach none of the elections of the enrollment's Post. */
+export const PostOutOfReach: Story = {
+    args: {found: "nobody", lookup: ERegistryLookup.OUT_OF_REACH},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        const notice = canvas.getByText(
+            "Your permission labels don't reach this enrollment's Post, so its voters can't be looked up in the registry."
+        )
+        await expect(notice).toBeVisible()
+        expect(notice).toHaveAttribute("role", "status")
         expect(
             canvas.queryByText("No voter in the registry matches. Try searching by name or email.")
         ).toBeNull()

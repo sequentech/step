@@ -157,8 +157,10 @@ async fn account(
 
 async fn viber_account(client: &mut Client, world: &World, base_url: &str, key: &str) -> Uuid {
     let sender = AccountSender::VIBER_INFOBIP {
+        provider_endpoint: Default::default(),
         base_url: base_url.to_string(),
         sender: "Elections".to_string(),
+        content_mode: Default::default(),
         approved_templates: BTreeMap::from([
             (
                 MessagePurpose::NOTICE,
@@ -183,6 +185,7 @@ async fn viber_account(client: &mut Client, world: &World, base_url: &str, key: 
 
 async fn messenger_account(client: &mut Client, world: &World, key: &str) -> Uuid {
     let sender = AccountSender::MESSENGER_SEND_API {
+        provider_endpoint: Default::default(),
         page_id: "page-1".to_string(),
         page_name: Some("Elections".to_string()),
         page_username: Some("elections".to_string()),
@@ -1103,6 +1106,7 @@ async fn a_bound_template_goes_out_as_a_utility_message_outside_the_window() {
                     language: "en".to_string(),
                     provider_template: "generic_notice".to_string(),
                     provider_language: None,
+                    buttons: None,
                 },
                 TemplateBinding {
                     purpose: MessagePurpose::NOTICE,
@@ -1110,6 +1114,7 @@ async fn a_bound_template_goes_out_as_a_utility_message_outside_the_window() {
                     language: "en".to_string(),
                     provider_template: "voting_reminder".to_string(),
                     provider_language: Some("en_US".to_string()),
+                    buttons: None,
                 },
             ],
             // The first release's "do not send": Messenger now always uses
@@ -1818,4 +1823,120 @@ async fn a_messenger_page_change_expires_links_before_binding_or_confirmation() 
             "never return PSID-A/Page-B as verified"
         );
     }
+}
+
+async fn sns_account(client: &mut Client, world: &World, key: &str) -> Uuid {
+    let sender = AccountSender::AWS_SNS {
+        provider_endpoint: Default::default(),
+        sender_id: Some("Sequent".to_string()),
+        origination_number: None,
+        region: Some("us-east-1".to_string()),
+    };
+    account(
+        client,
+        world,
+        MessageChannel::SMS,
+        serde_json::to_value(sender).unwrap(),
+        key,
+        &[
+            (CredentialName::AWS_ACCESS_KEY_ID, "AKIDEXAMPLE"),
+            (CredentialName::AWS_SECRET_ACCESS_KEY, "secret"),
+        ],
+    )
+    .await
+}
+
+fn sms_code(world: &World, key: &str) -> Delivery {
+    let mut code = notice(world, key, MessageChannel::SMS, "+639171234567");
+    code.purpose = MessagePurpose::OTP;
+    code.template_alias = None;
+    code.expires_at = Some(Utc::now() + Duration::minutes(5));
+    let mut text = content("Your code is 482619");
+    text.code = Some("482619".to_string());
+    code.content = Some(text);
+    code
+}
+
+fn aws_dispatcher(address: &str) -> Dispatcher {
+    Dispatcher::new(Endpoints {
+        aws: Some(address.to_string()),
+        ..Endpoints::default()
+    })
+    .unwrap()
+}
+
+/// The rc.60 case: the request never reached AWS. It is sent once more, then
+/// recorded as failed with its cause; nothing private is in the reason.
+#[tokio::test]
+async fn an_sms_code_that_never_reached_aws_fails_with_its_cause() {
+    let pool = schema::pool().await;
+    let world = world(&pool, 0x6018).await;
+    let mut client = pool.get().await.unwrap();
+    let sns = sns_account(&mut client, &world, "w6018").await;
+    configure(
+        &mut client,
+        &world,
+        config(vec![channel(
+            MessageChannel::SMS,
+            &sns,
+            &[MessagePurpose::OTP],
+        )]),
+    )
+    .await;
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+
+    let result = deliver(
+        &mut client,
+        &aws_dispatcher(&address),
+        &sms_code(&world, "keycloak:otp:never-left"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.state, MessageAttemptState::FAILED);
+    assert_eq!(result.next_retry_at, None);
+    let reason = result.reason.unwrap_or_default();
+    assert!(reason.starts_with("AWS wasn't reached: "), "{reason}");
+    for private in [
+        "639171234567",
+        "1234567",
+        "482619",
+        "Your code",
+        "AKIDEXAMPLE",
+    ] {
+        assert!(!reason.contains(private), "{reason}");
+    }
+}
+
+/// A request AWS may have processed is never sent again, by the send or by
+/// a replay of it; its cause is kept.
+#[tokio::test]
+async fn an_sms_code_whose_answer_was_lost_is_unknown_and_never_sent_again() {
+    let pool = schema::pool().await;
+    let world = world(&pool, 0x6019).await;
+    let mut client = pool.get().await.unwrap();
+    let sns = sns_account(&mut client, &world, "w6019").await;
+    configure(
+        &mut client,
+        &world,
+        config(vec![channel(
+            MessageChannel::SMS,
+            &sns,
+            &[MessagePurpose::OTP],
+        )]),
+    )
+    .await;
+    let server = TestServer::start(vec![Reply::Drop]).await;
+    let dispatcher = aws_dispatcher(&server.base_url);
+    let code = sms_code(&world, "keycloak:otp:lost");
+
+    let result = deliver(&mut client, &dispatcher, &code).await.unwrap();
+    assert_eq!(result.state, MessageAttemptState::UNKNOWN);
+    let reason = result.reason.unwrap_or_default();
+    assert!(reason.starts_with("no answer from AWS: "), "{reason}");
+    assert!(!reason.contains("639171234567"), "{reason}");
+    let replay = deliver(&mut client, &dispatcher, &code).await.unwrap();
+    assert_eq!(replay.state, MessageAttemptState::UNKNOWN);
+    assert_eq!(server.requests().len(), 1);
 }

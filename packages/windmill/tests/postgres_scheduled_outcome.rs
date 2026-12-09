@@ -335,7 +335,16 @@ async fn approve(
     prefix: &str,
 ) -> (Uuid, String) {
     let publication = publication(w, election).await;
-    let who = caller("configuration-manager", &[Permissions::PUBLISH_WRITE], &[]);
+    // A Post's configuration version is started by someone who reaches the Post.
+    let labels: &[&str] = match election {
+        Some(_) => &[w.label.as_str()],
+        None => &[],
+    };
+    let who = caller(
+        "configuration-manager",
+        &[Permissions::PUBLISH_WRITE],
+        labels,
+    );
     let mut client = w.pool.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
     let outcome = gate_publication(
@@ -1193,6 +1202,7 @@ async fn an_event_wide_close_is_decided_at_each_post_it_applies_to() {
 #[tokio::test]
 async fn a_scheduled_close_cancels_only_what_it_makes_moot() {
     let w = world("moot-requests").await;
+    w.do_not_seal().await;
     set_policy(&w, RUN_AS_SYSTEM).await;
     require(&w, SigningAction::OpenVoting, 1).await;
     require(&w, SigningAction::CloseVoting, 2).await;
@@ -1771,6 +1781,7 @@ async fn non_canonical_own_rows_dont_take_posts_out_of_an_event_wide_check() {
 #[tokio::test]
 async fn a_signed_transition_with_nothing_to_change_still_runs_only_once() {
     let w = world("nothing-then-replay").await;
+    w.do_not_seal().await;
     require(&w, SigningAction::CloseVoting, 2).await;
     require(&w, SigningAction::ApproveConfiguration, 2).await;
     let closes = add_row(&w, CLOSES, Some(w.post), "2028-05-08T19:00").await;
@@ -1792,6 +1803,7 @@ async fn a_signed_transition_with_nothing_to_change_still_runs_only_once() {
 async fn a_signed_close_closes_at_its_time_whatever_happens_to_the_row() {
     for change in ["edit", "stop", "archive", "delete"] {
         let w = world(change).await;
+        w.do_not_seal().await;
         require(&w, SigningAction::CloseVoting, 2).await;
         require(&w, SigningAction::ApproveConfiguration, 2).await;
         set_post_status(&w, json!({"voting_status": "OPEN"})).await;
@@ -1908,6 +1920,54 @@ async fn an_approval_of_a_publication_published_meanwhile_fails() {
             .unwrap()
             .code,
         "payload-changed"
+    );
+}
+
+/// meta#15657: an approval that signed report templates publishes only
+/// while the stored templates are still the ones it signed.
+#[tokio::test]
+async fn an_approval_whose_report_templates_changed_fails() {
+    let w = world("templates-changed").await;
+    require(&w, SigningAction::ApproveConfiguration, 2).await;
+    let id = publication(&w, None).await;
+    let who = caller("configuration-manager", &[Permissions::PUBLISH_WRITE], &[]);
+    let mut client = w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let outcome = gate_publication(
+        &tx,
+        &who,
+        &w.tenant.to_string(),
+        &w.event.to_string(),
+        &id.to_string(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let request_id = match outcome {
+        GuardOutcome::SigningRequired(summary) => summary.id,
+        GuardOutcome::Proceed => panic!("expected a request"),
+    };
+    // An event from no package signs no templates.
+    let request = w.request(request_id).await;
+    assert!(request.subject.get("report_templates").is_none());
+    // As if the request had signed a template that is no longer stored so.
+    let mut request = request;
+    request.subject["report_templates"] = json!({"init": "00".repeat(32)});
+    let tx = client.transaction().await.unwrap();
+    let error = windmill::services::signing::actions::configuration::publish(
+        &tx,
+        &request,
+        &EffectProgress::default(),
+    )
+    .await
+    .unwrap_err();
+    tx.rollback().await.unwrap();
+    assert_eq!(
+        error
+            .downcast_ref::<windmill::services::signing::actions::EffectRefused>()
+            .unwrap()
+            .code,
+        "report-templates-changed"
     );
 }
 

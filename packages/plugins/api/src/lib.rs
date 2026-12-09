@@ -43,7 +43,13 @@ pub struct Manifest {
     pub read_permission: &'static str,
     pub permissions: &'static [&'static str],
     pub record_kinds: &'static [&'static str],
+    /// Operations clients may call through the gateway.
     pub operations: &'static [Operation],
+    /// Operations only the host calls, with input it built and verified
+    /// itself (such as a signed package's contents). The gateway can't name
+    /// them: [`Manifest::operation`] does not look here.
+    #[serde(skip)]
+    pub host_operations: &'static [Operation],
 }
 
 impl Manifest {
@@ -58,6 +64,14 @@ impl Manifest {
     /// Look up permissions from trusted code, never from request data.
     pub fn operation(&self, name: &str) -> Result<&Operation, PluginError> {
         self.operations
+            .iter()
+            .find(|operation| operation.name == name)
+            .ok_or(PluginError::NotFound)
+    }
+
+    /// Look up a host-only operation, for trusted host adapters only.
+    pub fn host_operation(&self, name: &str) -> Result<&Operation, PluginError> {
+        self.host_operations
             .iter()
             .find(|operation| operation.name == name)
             .ok_or(PluginError::NotFound)

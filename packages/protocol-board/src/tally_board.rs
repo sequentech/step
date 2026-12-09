@@ -206,6 +206,15 @@ impl SignedBallots {
         Ok(Ballots::<Ctx, 1>::deser(body)?.ciphertexts)
     }
 
+    /// The board row the protocol manager signed this message for: the
+    /// `tally_id` it declares, read back as the row's UUID.
+    pub fn board_row_id(&self) -> Result<Uuid> {
+        let Predicate::Ballots(ballots) = &self.predicate else {
+            bail!("not a Ballots message");
+        };
+        Ok(Uuid::from_u128(ballots.tally_id))
+    }
+
     /// The message's canonical bytes, which is what the database stores.
     pub fn to_bytes(&self) -> Vec<u8> {
         self.message.ser()
@@ -421,10 +430,45 @@ mod tests {
             assert_eq!(board.name, BoardName::for_tally(&session, batch));
             let tally_id = ballots_of(board.input.predicate()).tally_id;
             assert_eq!(Uuid::from_u128(tally_id), row);
+            // A stored message reads back the row it was signed for.
+            let stored = SignedBallots::parse(
+                &board.input.to_bytes(),
+                &fixture.dkg.configuration,
+            )
+            .unwrap();
+            assert_eq!(stored.board_row_id().unwrap(), row);
             tally_ids.push(tally_id);
         }
         // Sibling tallies under one Configuration need distinct identifiers.
         assert_ne!(tally_ids[0], tally_ids[1]);
+    }
+
+    #[test]
+    fn only_a_ballots_predicate_names_a_board_row() {
+        let fixture = setup(3, 2);
+        let board = tally_board(&fixture, &fixture.manager).unwrap();
+        let stored = SignedBallots::parse(
+            &board.input.to_bytes(),
+            &fixture.dkg.configuration,
+        )
+        .unwrap();
+        assert!(stored.board_row_id().is_ok());
+
+        // The same signed message standing for another predicate of the same
+        // Configuration declares no tally, so it names no board row.
+        let public_key = wbraid::messages::predicate::PublicKey {
+            configuration: ballots_of(stored.predicate()).configuration,
+            public_key: PublicKeyHash(public_key_hash().to_hash()),
+            sender: 1,
+        };
+        let forged = SignedBallots {
+            predicate: Predicate::PublicKey(public_key),
+            ..stored
+        };
+        assert_eq!(
+            forged.board_row_id().unwrap_err().to_string(),
+            "not a Ballots message"
+        );
     }
 
     #[test]

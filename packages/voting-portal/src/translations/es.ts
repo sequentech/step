@@ -5,7 +5,114 @@ import englishTranslation, {TranslationType} from "./en"
 
 const spanishTranslation: TranslationType = {
     translations: {
-        ballotPrivacy: englishTranslation.translations.ballotPrivacy,
+        ballotPrivacy: {
+            title: "Registro de la urna",
+            subtitle:
+                "Todas las papeletas emitidas en esta elección, listadas con un seudónimo en lugar del nombre del votante.",
+            private: "Los votantes solo aparecen como seudónimos",
+            signed: "Firmado por la autoridad electoral y la urna",
+            device: "Comprobado en su dispositivo",
+            own: "Su papeleta está en la urna",
+            listedAs: "Listada como",
+            check: "Comprobar mi papeleta",
+            copy: "Copiar el ID de Papeleta",
+            ballotIdHelp: "Acerca de su ID de Papeleta",
+            castTime: "Emitida el {{time}}",
+            timesIn: "Zona horaria: {{zone}}",
+            signedEntries: "Entradas firmadas del registro ({{count}})",
+            noMatchHelp:
+                "Compruebe que no haya errores de escritura. Los códigos usan los dígitos del 0 al 9 y letras mayúsculas, sin I, L, O ni U.",
+            helpSections: {
+                pseudonyms: {
+                    title: "Seudónimos",
+                    text: "Cada votante aparece con un seudónimo, un código como 7QKM-2HXD. El registro nunca dice quién es el votante.",
+                },
+                signatures: {
+                    title: "Firmas",
+                    text: "La autoridad electoral firma qué clave de votante usa cada seudónimo. La urna firma cada papeleta que recibe y cada emisión.",
+                },
+                checks: {
+                    title: "Comprobaciones en su dispositivo",
+                    text: "Abra una papeleta para comprobar sus firmas en este navegador. Cualquiera puede descargar sus entradas firmadas y volver a comprobarlas.",
+                },
+            },
+            copied: "ID de Papeleta copiado",
+            copyFailed: "No se pudo copiar el ID de Papeleta. Seleccione el código para copiarlo.",
+            search: "Buscar un ID de Papeleta o un seudónimo",
+            placeholder: "ID de Papeleta o seudónimo",
+            clear: "Borrar la búsqueda",
+            ballots_one: "{{count}} papeleta",
+            ballots_other: "{{count}} papeletas",
+            matches: "{{count}} de {{total}} papeletas coinciden",
+            capped: "Más de {{count}} de {{total}} papeletas coinciden; escriba más caracteres del código",
+            ballotId: "ID de Papeleta",
+            pseudonym: "Seudónimo",
+            castAt: "Emitida",
+            channel: "Canal",
+            yours: "La suya",
+            channels: {
+                online: "En línea",
+                kiosk: "Quiosco",
+                telephone: "Teléfono",
+            },
+            previous: "Anterior",
+            next: "Siguiente",
+            rows: "Filas por página",
+            noMatch: "Ningún ID de Papeleta ni seudónimo empieza por {{prefix}}",
+            noBallots: "Todavía no se ha emitido ninguna papeleta.",
+            invalidPrefix:
+                "Los códigos usan los dígitos del 0 al 9 y letras mayúsculas, sin I, L, O ni U. Introduzca hasta ocho caracteres.",
+            loadError: "No se pudo cargar el registro de la urna. Inténtelo de nuevo.",
+            retry: "Reintentar",
+            help: "Acerca del registro de la urna",
+            helpText:
+                "Cada votante aparece con un seudónimo, un código como 7QKM-2HXD. El registro nunca dice quién es el votante. La autoridad electoral firma qué clave de votante usa cada seudónimo. Abra una papeleta para comprobar sus firmas en este navegador.",
+            detailTitle: "Papeleta {{ballotId}}",
+            checking: "Comprobando las firmas…",
+            passed: "Se han superado las cuatro comprobaciones",
+            verified: "Comprobado en este dispositivo con las claves publicadas.",
+            failed: "Una comprobación ha fallado",
+            failedHelp: "No confíe en esta entrada.",
+            pending: "Todavía se está añadiendo al registro",
+            pendingHelp:
+                "Las entradas firmadas pueden aparecer después de emitir una papeleta. Vuelva a comprobarlo más tarde.",
+            proofError:
+                "No se pudieron cargar las entradas firmadas o las claves publicadas. Inténtelo de nuevo.",
+            checkLabels: {
+                binding: "Clave de votante registrada",
+                received: "Papeleta recibida",
+                ballotId: "ID de Papeleta",
+                cast: "Papeleta emitida",
+            },
+            checkDescriptions: {
+                binding: "La autoridad electoral firmó qué clave de votante usa este seudónimo.",
+                received: "La urna recibió una papeleta firmada con esa clave de votante.",
+                ballotId: "El ID de Papeleta se calcula a partir de esa papeleta firmada.",
+                cast: "La misma clave emitió la papeleta y la urna confirmó la emisión.",
+            },
+            states: {
+                passed: "Superada",
+                failed: "No coincide.",
+                pending: "Aún no está en el registro.",
+            },
+            neverPublished:
+                "Nunca se publica: el nombre, el usuario, la dirección IP, el país ni el dispositivo del votante.",
+            download: "Descargar las entradas firmadas del registro",
+            downloadAction: "Descargar",
+            close: "Cerrar",
+            systemKey: "Clave del registro del evento electoral",
+            boxKey: "Clave de la urna",
+            userLogs:
+                "Las entradas propias de un votante: inicios de sesión y mensajes. Sus papeletas están en el registro con un seudónimo, así que nunca aparecen aquí; solo una resolución registrada vincula ambos.",
+            ballotSection: "Papeleta y seudónimo",
+            resolution: "Resolución del seudónimo",
+            resolutionHelp:
+                "La respuesta solo llegó a quien la pidió. El votante nunca se nombra en este registro.",
+            reason: "Motivo indicado",
+            // Admin portal strings; the voting portal never renders them.
+            settings: englishTranslation.translations.ballotPrivacy.settings,
+            forensic: englishTranslation.translations.ballotPrivacy.forensic,
+        },
         startup: {
             error: "No se pudo iniciar el portal de votación. Inténtelo de nuevo.",
             retry: "Intentar de nuevo",
@@ -42,7 +149,27 @@ const spanishTranslation: TranslationType = {
                     "Esta página muestra documentos que le ayudan a votar. Use la tecla Tabulador para moverse entre ellos y pulse Intro en el botón de un documento para abrirlo. Use el botón para volver a la lista de elecciones.",
             },
         },
+        captureProtection: {
+            notice: {
+                title: "Su papeleta es secreta",
+                text: "No haga capturas de pantalla, grabaciones de pantalla, fotos ni impresiones de su papeleta, y no se la muestre a nadie.",
+            },
+            reminders: {
+                screenshot:
+                    "Por favor, no haga capturas de pantalla de su papeleta. Es secreta: no la capture ni se la muestre a nadie.",
+                print: "No está permitido imprimir su papeleta. Es secreta: no la capture ni se la muestre a nadie.",
+                return: "Hola de nuevo. Recuerde que su papeleta es secreta: no la capture, no le haga fotos ni se la muestre a nadie.",
+            },
+            close: "Cerrar",
+            watermark: "Voto secreto · no capturar",
+            cover: {
+                title: "Su papeleta está oculta",
+                text: "Permanece oculta mientras esta ventana no está en uso, y vuelve a mostrarse cuando usted regresa.",
+            },
+            printBlocked: "No está permitido imprimir la papeleta.",
+        },
         a11y: {
+            loading: "Cargando…",
             skipToContent: "Saltar al contenido principal",
             helpAbout: "Ayuda sobre {{topic}}",
             previewMaterial: "Vista previa de {{title}}",
@@ -175,6 +302,8 @@ const spanishTranslation: TranslationType = {
             copyBallotId: "Copiar el ID de la papeleta",
             ballotIdCopied: "ID de la papeleta copiado",
             ballotIdCopyError: "No se pudo copiar el ID de la papeleta",
+            copyBallotIdShort: "Copiar",
+            ballotIdCopiedShort: "Copiado",
             reviewScreenHelpDialog: {
                 title: "Sobre la pantalla de revisión",
                 content: "Esta pantalla le permite revisar sus selecciones antes de emitir su voto",
@@ -437,7 +566,7 @@ const spanishTranslation: TranslationType = {
             },
             alerts: {
                 noElections:
-                    "No hay elecciones en las que pueda votar. Esto podría deberse a que el área no tiene ninguna pregunta asociada. Por favor, inténtelo de nuevo más tarde o contacte con el soporte para obtener ayuda.",
+                    "Todavía no hay elecciones en las que pueda votar. Sus elecciones aún no tienen una papeleta publicada. Por favor, inténtelo de nuevo más tarde o contacte con el soporte para obtener ayuda.",
                 electionEventNotPublished:
                     "El evento electoral aún no ha sido publicado. Por favor, inténtelo de nuevo más tarde o contacte con el soporte para obtener ayuda.",
             },
@@ -447,6 +576,7 @@ const spanishTranslation: TranslationType = {
             },
             votingClosedAt: "La votación se cerró el {{close}} ({{localClose}}).",
             votingClosedOn: "La votación se cerró el {{close}}.",
+            votingNotOpen: "La votación no está abierta para esta papeleta en este momento.",
         },
         errors: {
             encoding: {
@@ -560,6 +690,8 @@ const spanishTranslation: TranslationType = {
             ambiguous:
                 "Más de una de sus papeletas coincide con {{ballotId}}. Use el ID de papeleta completo.",
             contentDesc: "Este es el contenido de su papeleta: ",
+            contentSealed:
+                "Su papeleta está almacenada de forma sellada, por lo que su contenido no se muestra aquí.",
             wrongFormatBallotId: "Formato incorrecto para el ID de la Papeleta",
             ballotIdNotFoundAtFilter:
                 "No encontrado, compruebe que el ID de la papeleta sea correcto y pertenezca a este usuario.",
@@ -579,7 +711,7 @@ const spanishTranslation: TranslationType = {
                 ok: "OK",
             },
             tabs: {
-                logs: "Logs",
+                logs: "Registros",
                 ballotLocator: "Localizador de Papeletas",
             },
             column: {

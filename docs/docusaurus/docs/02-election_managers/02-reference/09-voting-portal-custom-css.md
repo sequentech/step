@@ -114,25 +114,30 @@ Validation messages also retain their [message-specific CSS hooks](./08-ballot-e
 
 ## Supported CSS features
 
-The voting portal applies Custom CSS after removing the parts that load files from
-other sites or add text to the page:
+The voting portal and the ballot verifier apply Custom CSS after removing the parts
+that load files from other sites or add text to the page:
 
-- `url()` must point to the voting portal's own origin, the public files bucket or
-  a `data:` URI. A declaration with any other URL is skipped, so host images in the
+- `url()` must point to the page's own origin, the public files bucket or a `data:`
+  URI. A declaration with any other URL is skipped, so host images in the
   public bucket instead of linking to another site.
 - Only `@media`, `@supports`, `@container`, `@layer` and `@keyframes` at-rules are
   kept. `@import` and `@font-face` rules are skipped, as are `image-set()`,
   `image()` and `src()` values.
-- `content`, `quotes`, `list-style`, `list-style-type`, `text-overflow`,
-  `text-emphasis`, `text-emphasis-style` and `hyphenate-character` are skipped when
-  their value has a non-empty string or a `var()` reference. `content: ""` for
-  decorative pseudo-elements still works.
+- `content`, `quotes`, `list-style`, `list-style-image`, `list-style-type`,
+  `text-overflow`, `text-emphasis`, `text-emphasis-style` and `hyphenate-character` are
+  skipped when their value has a non-empty string, a `url()`, or a `var()`, `attr()`,
+  `counter()` or `counters()` reference. `content: ""` for decorative pseudo-elements
+  still works.
+- `list-style` and `list-style-type` keep only markers that show no letters: `none`,
+  `disc`, `circle`, `square`, `decimal`, `decimal-leading-zero`, `disclosure-open` and
+  `disclosure-closed`, with `inside` or `outside`.
 - Comments are removed. Declarations, rules and at-rules with backslash escapes,
   control characters or `//` outside a string are skipped.
 - If the stylesheet cannot be parsed, for example because of an unbalanced brace
   or quote, none of it is applied.
 
-The same rules apply to the CSS of ballot styles that were published earlier.
+The same rules apply to the CSS of ballot styles that were published earlier, and
+to the CSS inside an auditable ballot imported into the ballot verifier.
 
 ## Confirmation Ballot ID
 
@@ -141,12 +146,16 @@ The same rules apply to the CSS of ballot styles that were published earlier.
 | Complete Ballot ID row, including its label and controls | `.ballot-id-container`                                                            |
 | Bordered value group                                     | `.ballot-id-border`                                                               |
 | Label / status icon                                      | `.ballot-id-label` / `.ballot-id-status-icon`                                     |
-| Both responsive values                                   | `.ballot-id-value`                                                                |
-| Individual responsive variants                           | `.ballot-id-value-desktop`, `.ballot-id-value-mobile`                             |
+| Value, shown whole at every width (a long one wraps)     | `.ballot-id-value`, also `.ballot-id-value-desktop`                               |
+| Copy and help buttons, which wrap together               | `.ballot-id-actions`                                                              |
 | Help control                                             | `.ballot-id-help-button`                                                          |
-| Copy control / status                                    | `.hash-copy-button`, `.hash-copy-status`                                          |
+| Copy control / its icon and label / status               | `.hash-copy-button` / `.hash-copy-icon`, `.hash-copy-label` / `.hash-copy-status` |
 | Verification heading / description / QR                  | `.ballot-verification-title`, `.ballot-verification-description`, `.qr-container` |
 | Receipt / finish actions                                 | `.print-receipt-button`, `.finish-button`                                         |
+
+The copy control's `data-state` is `idle`, `copied` for two seconds after a copy, or
+`error` when the browser refused it. The narrow-screen value `.ballot-id-value-mobile`
+is no longer rendered: the Ballot ID has one rendering at every width.
 
 Confirmation dialogs use `.ballot-id-help-dialog`, `.demo-ballot-id-help-dialog`,
 `.demo-ballot-url-dialog`, `.demo-print-receipt-dialog` and `.print-receipt-error-dialog`.
@@ -159,7 +168,7 @@ To hide **only the complete Ballot ID row**, on desktop and mobile:
 }
 ```
 
-This rule also hides the row's copy/help controls and responsive value links, so they do
+This rule also hides the row's copy/help controls and the value link, so they do
 not leave keyboard stops behind. It does not hide the verification description,
 QR code, receipt action or Finish button. No section is hidden by default, and
 CSS does not change ballot encryption, casting or verification. Fully acclaimed

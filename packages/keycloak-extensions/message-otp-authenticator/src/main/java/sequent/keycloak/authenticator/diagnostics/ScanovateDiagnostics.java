@@ -87,6 +87,7 @@ public final class ScanovateDiagnostics {
           "unknown");
   private static final Set<String> PRESENCE = Set.of(MISSING, "present_redacted", "unknown");
   private static final Set<String> CHECK_VALUES = Set.of(MISSING, "true", "false", "invalid");
+  private static final Set<String> INJECTION_POLICIES = Set.of("required", "advisory");
   private static final Pattern UUID =
       Pattern.compile("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}");
   private static final Pattern SELECTION = Pattern.compile("[\\p{L}\\p{N} ._()'/-]{1,80}");
@@ -204,7 +205,12 @@ public final class ScanovateDiagnostics {
     if (key.equals("can_retry")) return Set.of("true", "false").contains(value);
     if (key.equals("failed_attempts")) return value.matches("[0-9]{1,4}");
     if (key.equals("liveness_status")) return STATUSES.contains(value);
-    if (key.equals("liveness_passed")) return CHECK_VALUES.contains(value);
+    if (key.equals("liveness_passed") || key.equals("liveness_injection"))
+      return CHECK_VALUES.contains(value);
+    if (key.equals("liveness_injection_score"))
+      return Set.of(MISSING, "invalid").contains(value)
+          || value.matches("(?:0\\.[0-9]{4}|1\\.0000)");
+    if (key.equals("injection_policy")) return INJECTION_POLICIES.contains(value);
     if (key.equals("extracted_issuing_country") || key.equals("extracted_nationality")) {
       return country(value).equals(value) || Set.of(MISSING, REDACTED).contains(value);
     }

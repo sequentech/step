@@ -17,10 +17,13 @@ import {MONITORING_GET_CONFIG} from "./MonitoringGetConfig"
 import {MONITORING_GET_DASHBOARD} from "./MonitoringGetDashboard"
 import {MONITORING_LIST_CONFIG} from "./MonitoringListConfig"
 import {MONITORING_LIST_DASHBOARDS} from "./MonitoringListDashboards"
+import {MONITORING_LIST_HELPDESK_ISSUES} from "./MonitoringListHelpdeskIssues"
 import {MONITORING_LIST_PRESETS} from "./MonitoringListPresets"
 import {MONITORING_RENDER_WIDGET} from "./MonitoringRenderWidget"
 import {MONITORING_RESET_TO_PRESET} from "./MonitoringResetToPreset"
+import {MONITORING_RECORD_HELPDESK_ISSUES} from "./MonitoringRecordHelpdeskIssues"
 import {MONITORING_SAVE_CONFIG} from "./MonitoringSaveConfig"
+import {MONITORING_SET_HELPDESK_ISSUE_STATUS} from "./MonitoringSetHelpdeskIssueStatus"
 import {MONITORING_SET_MODE} from "./MonitoringSetMode"
 import {MONITORING_VALIDATE_CONFIG} from "./MonitoringValidateConfig"
 
@@ -106,6 +109,24 @@ const CONTRACT: Array<[DocumentNode, string, "query" | "mutation", string[]]> = 
         "monitoringGetConfig",
         "query",
         ["election_event_id", "kind", "key", "revision", "before_revision", "limit"],
+    ],
+    [
+        MONITORING_LIST_HELPDESK_ISSUES,
+        "monitoringListHelpdeskIssues",
+        "query",
+        ["election_event_id", "election_id", "status", "limit", "offset"],
+    ],
+    [
+        MONITORING_RECORD_HELPDESK_ISSUES,
+        "monitoringRecordHelpdeskIssues",
+        "mutation",
+        ["election_event_id", "issues"],
+    ],
+    [
+        MONITORING_SET_HELPDESK_ISSUE_STATUS,
+        "monitoringSetHelpdeskIssueStatus",
+        "mutation",
+        ["election_event_id", "issue_id", "status"],
     ],
 ]
 

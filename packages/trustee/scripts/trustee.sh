@@ -5,6 +5,12 @@ set -euo pipefail
 umask 077
 
 cd /opt/trustee
+
+# A runner whose keys are sealed to the HSM keeps no keys file: trustee start refuses one.
+if [[ "${TRUSTEE_KEYS_CUSTODY:-SELF_HELD}" != "SELF_HELD" ]]; then
+    exec trustee start --b4-url "${B4_URL:?B4_URL is required: the Harvest board route, e.g. http://harvest:8400/b4}"
+fi
+
 TRUSTEE_CONFIG_PATH=${TRUSTEE_CONFIG_PATH:-/opt/trustee/trustee.toml}
 SECRETS_BACKEND=${SECRETS_BACKEND:-Awssecretsmanager}
 

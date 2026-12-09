@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use sequent_core::types::messaging::{
     AccountCheck, AccountLimits, MessageAttemptState, MessageChannel, MessageContent,
-    MessagePurpose, OutOfWindowPolicy, ProviderCapabilities,
+    MessagePurpose, OutOfWindowPolicy, ProviderCapabilities, TemplateButton,
 };
 use strum_macros::{Display, EnumString};
 
@@ -24,6 +24,11 @@ pub struct OutboundMessage {
     pub content: MessageContent,
     /// Provider-approved template for this purpose and language.
     pub provider_template: Option<String>,
+    /// The values of that template's buttons, in its button order. `None`:
+    /// the provider's default for the purpose
+    /// ([`sequent_core::types::messaging::MessagingProvider::default_template_buttons`]);
+    /// empty: none.
+    pub template_buttons: Option<Vec<TemplateButton>>,
     /// Sent to providers that deduplicate requests.
     pub idempotency_key: String,
     /// Codes only: never sent after this instant.
@@ -59,6 +64,10 @@ pub enum SendOutcome {
     Accepted { provider_message_id: Option<String> },
     /// The provider refused it, so it was not sent.
     Rejected(ProviderFailure),
+    /// The request never left this service (name resolution, connection,
+    /// proxy, credentials or signing failed first): the provider didn't get
+    /// it, so sending it again can't send it twice.
+    NotSent { reason: String },
     /// The request may have been processed but its answer was lost.
     Unknown { reason: String },
 }
@@ -67,9 +76,48 @@ impl SendOutcome {
     pub fn state(&self) -> MessageAttemptState {
         match self {
             SendOutcome::Accepted { .. } => MessageAttemptState::ACCEPTED,
-            SendOutcome::Rejected(_) => MessageAttemptState::FAILED,
+            SendOutcome::Rejected(_) | SendOutcome::NotSent { .. } => MessageAttemptState::FAILED,
             SendOutcome::Unknown { .. } => MessageAttemptState::UNKNOWN,
         }
+    }
+}
+
+/// A send, and the first try's reason when that try proved the request never
+/// left and the message was sent once more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendReport {
+    pub outcome: SendOutcome,
+    pub resent_after: Option<String>,
+}
+
+/// Sends, and sends once more only when the first try never left this
+/// service, a code is still valid and `may_resend` agrees (the caller's own
+/// checks, such as no newer code for the recipient). Nothing that may have
+/// reached the provider is sent again.
+pub async fn send_resending_once_if_not_sent<F, Fut>(
+    sender: &dyn ChannelSender,
+    message: &OutboundMessage,
+    may_resend: F,
+) -> SendReport
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let outcome = sender.send(message).await;
+    if let SendOutcome::NotSent { reason } = &outcome {
+        let valid = message
+            .expires_at
+            .is_none_or(|expires_at| expires_at > Utc::now());
+        if valid && may_resend().await {
+            return SendReport {
+                resent_after: Some(reason.clone()),
+                outcome: sender.send(message).await,
+            };
+        }
+    }
+    SendReport {
+        outcome,
+        resent_after: None,
     }
 }
 
@@ -178,13 +226,14 @@ pub(crate) fn outcome_from_http(
     failure_code: impl Fn(&str) -> Option<String>,
 ) -> SendOutcome {
     match result {
-        Err(error) if error.is_connect() || error.is_builder() => {
-            SendOutcome::Rejected(ProviderFailure {
-                kind: FailureKind::TRANSIENT,
-                code: None,
-                reason: "provider unreachable".to_string(),
-            })
-        }
+        Err(error) if error.is_connect() => SendOutcome::NotSent {
+            reason: "provider unreachable".to_string(),
+        },
+        Err(error) if error.is_builder() => SendOutcome::Rejected(ProviderFailure {
+            kind: FailureKind::TRANSIENT,
+            code: None,
+            reason: "provider unreachable".to_string(),
+        }),
         Err(_) => SendOutcome::Unknown {
             reason: "no answer from the provider".to_string(),
         },
@@ -213,6 +262,107 @@ pub(crate) fn outcome_from_http(
 mod tests {
     use super::*;
     use sequent_core::types::messaging::MessagingProvider;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    /// Answers with its queued outcomes, counting the sends.
+    struct Scripted(Mutex<VecDeque<SendOutcome>>, Mutex<usize>);
+
+    impl Scripted {
+        fn new(outcomes: Vec<SendOutcome>) -> Self {
+            Scripted(Mutex::new(outcomes.into()), Mutex::new(0))
+        }
+
+        fn sends(&self) -> usize {
+            *self.1.lock().unwrap()
+        }
+    }
+
+    #[async_trait]
+    impl ChannelSender for Scripted {
+        fn capabilities(&self) -> ProviderCapabilities {
+            MessagingProvider::AWS_SNS
+                .capabilities(MessageChannel::SMS)
+                .unwrap()
+        }
+
+        async fn send(&self, _message: &OutboundMessage) -> SendOutcome {
+            *self.1.lock().unwrap() += 1;
+            self.0
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("a scripted outcome")
+        }
+
+        async fn check(&self) -> AccountCheck {
+            AccountCheck::default()
+        }
+    }
+
+    fn not_sent(reason: &str) -> SendOutcome {
+        SendOutcome::NotSent {
+            reason: reason.to_string(),
+        }
+    }
+
+    fn accepted() -> SendOutcome {
+        SendOutcome::Accepted {
+            provider_message_id: Some("id-1".to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_send_that_never_left_is_sent_once_more() {
+        let code = message(MessageChannel::SMS, MessagePurpose::OTP, "+639171234567");
+        let sender = Scripted::new(vec![not_sent("refused"), accepted()]);
+        let report = send_resending_once_if_not_sent(&sender, &code, || async { true }).await;
+        assert_eq!(report.outcome, accepted());
+        assert_eq!(report.resent_after.as_deref(), Some("refused"));
+        assert_eq!(sender.sends(), 2);
+
+        let sender = Scripted::new(vec![not_sent("refused"), not_sent("refused again")]);
+        let report = send_resending_once_if_not_sent(&sender, &code, || async { true }).await;
+        assert_eq!(report.outcome, not_sent("refused again"));
+        assert_eq!(sender.sends(), 2);
+
+        let unclear = SendOutcome::Unknown {
+            reason: "no answer".to_string(),
+        };
+        let refused = SendOutcome::Rejected(ProviderFailure {
+            kind: FailureKind::TRANSIENT,
+            code: None,
+            reason: "throttled".to_string(),
+        });
+        for outcome in [unclear, refused] {
+            let sender = Scripted::new(vec![outcome.clone()]);
+            let report = send_resending_once_if_not_sent(&sender, &code, || async { true }).await;
+            assert_eq!(
+                report,
+                SendReport {
+                    outcome,
+                    resent_after: None
+                }
+            );
+            assert_eq!(sender.sends(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_replaced_or_expired_code_is_not_sent_again() {
+        let code = message(MessageChannel::SMS, MessagePurpose::OTP, "+639171234567");
+        let sender = Scripted::new(vec![not_sent("refused")]);
+        let report = send_resending_once_if_not_sent(&sender, &code, || async { false }).await;
+        assert_eq!(report.outcome, not_sent("refused"));
+        assert_eq!(sender.sends(), 1);
+
+        let mut expired = code.clone();
+        expired.expires_at = Some(Utc::now() - Duration::seconds(1));
+        let sender = Scripted::new(vec![not_sent("refused")]);
+        let report = send_resending_once_if_not_sent(&sender, &expired, || async { true }).await;
+        assert_eq!(report.resent_after, None);
+        assert_eq!(sender.sends(), 1);
+    }
 
     fn message(channel: MessageChannel, purpose: MessagePurpose, to: &str) -> OutboundMessage {
         OutboundMessage {
@@ -228,6 +378,7 @@ mod tests {
                 code: Some("123456".to_string()),
             },
             provider_template: None,
+            template_buttons: None,
             idempotency_key: "key".to_string(),
             expires_at: Some(Utc::now() + Duration::minutes(5)),
             last_inbound_at: None,

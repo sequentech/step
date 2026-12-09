@@ -107,6 +107,23 @@ export const FromSelectors: Story = {
 export const NotConnected: Story = {
     render: (args) => (
         <FormHarness
+            yaml={"id: feed\ntitle: Story feed\nsource: story_feed\nquery:\n  template: summary\n"}
+        >
+            {(props) => <MonitoringDataQueryForm {...args} {...props} table={null} />}
+        </FormHarness>
+    ),
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        // A reason this build has no words for, read as words.
+        await expect(canvas.getByText("Not connected · Story feed")).toBeVisible()
+        await expect(canvas.getByText("Counting rules are fixed by the data source.")).toBeVisible()
+    },
+}
+
+/** Counted by Step's interim rules: the source is connected, so nothing says otherwise. */
+export const InterimSourceConnected: Story = {
+    render: (args) => (
+        <FormHarness
             yaml={
                 "id: attacks\ntitle: Attacks\nsource: attack_detections\nquery:\n  template: summary\n"
             }
@@ -116,7 +133,7 @@ export const NotConnected: Story = {
     ),
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(canvas.getByText(/Not connected · VOTE-SECOPS/)).toBeVisible()
         await expect(canvas.getByText(/Counts detections/)).toBeVisible()
+        expect(canvas.queryByText(/^Not connected/)).toBeNull()
     },
 }

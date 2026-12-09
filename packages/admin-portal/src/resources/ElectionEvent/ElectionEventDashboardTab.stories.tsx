@@ -71,6 +71,8 @@ const meta = {
         graphql = graphqlBoundary(
             {
                 ...monitoringHandlers({list: args.monitoring}),
+                // The failed seals banner (#4445): no ballot box failed to seal.
+                GetFailedBallotBoxSeals: () => ({data: {sequent_backend_ballot_box_seal: []}}),
                 GetElectionEventStats: () => ({
                     data: {
                         stats: {
@@ -127,6 +129,28 @@ export const StandardDashboard: Story = {
         // Once, under the standard dashboard.
         await waitFor(() => expect(voterLinks(canvasElement)).toEqual(ONLINE_LINKS))
         expect(args.handleChildMount).toHaveBeenCalled()
+    },
+}
+
+export const StandardDashboardOnAWideScreen: Story = {
+    args: {monitoring: EMonitoringListScenario.LEGACY},
+    // Wider than the standard dashboard, which then centers.
+    decorators: [(Story) => <div style={{width: 1600}}>{Story()}</div>],
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByText("Eligible Voters")
+        const modeSwitch = canvas.getByRole("switch").closest("label") as HTMLElement
+        const content = canvas
+            .getByRole("link", {name: "Voter Login URL"})
+            .closest("div") as HTMLElement
+        // The mode switch starts where the dashboard does, not at the page's edge.
+        await waitFor(() =>
+            expect(
+                Math.abs(
+                    modeSwitch.getBoundingClientRect().left - content.getBoundingClientRect().left
+                )
+            ).toBeLessThan(1)
+        )
     },
 }
 

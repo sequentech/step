@@ -5,10 +5,13 @@
 --}}
 <main class="report">
   <header class="report-header">
-    <p class="eyebrow">Participation Report</p>
+    <p class="eyebrow">Statistical Report</p>
     <h1>{{sanitize_html participation.election_event_name}}</h1>
     {{#if participation.election_name}}
       <h2>{{sanitize_html participation.election_name}}</h2>
+    {{/if}}
+    {{#if participation.country}}
+      <h2>Country: {{sanitize_html participation.country}}</h2>
     {{/if}}
   </header>
 
@@ -38,6 +41,93 @@
       </tbody>
     </table>
   </section>
+
+  {{#if participation.posts}}
+  <section class="posts">
+    <h2>Turnout per Post{{#if participation.country}} in {{sanitize_html participation.country}}{{/if}}</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Post</th>
+          <th>Registered voters</th>
+          <th>Voted</th>
+          <th>Turnout</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each participation.posts}}
+        <tr>
+          <td>{{sanitize_html this.post}}</td>
+          <td>{{format_u64 this.registered_voters}}</td>
+          <td>{{format_u64 this.voted_voters}}</td>
+          <td>{{format_percentage this.turnout_percentage}}%</td>
+        </tr>
+        {{/each}}
+      </tbody>
+    </table>
+  </section>
+
+  {{#each participation.posts}}
+  {{#if this.countries}}
+  <section class="countries">
+    <h2>Turnout per country: {{sanitize_html this.post}}</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Country</th>
+          <th>Registered voters</th>
+          <th>Voted</th>
+          <th>Turnout</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each this.countries}}
+        <tr>
+          <td>{{sanitize_html this.country}}</td>
+          <td>{{format_u64 this.registered_voters}}</td>
+          <td>{{format_u64 this.voted_voters}}</td>
+          <td>{{format_percentage this.turnout_percentage}}%</td>
+        </tr>
+        {{/each}}
+      </tbody>
+    </table>
+  </section>
+  {{/if}}
+  {{/each}}
+
+  <section class="contests">
+    <h2>Contest totals per Post{{#if participation.country}} in {{sanitize_html participation.country}}{{/if}}</h2>
+    {{#each participation.posts}}
+    <h3>{{sanitize_html this.post}}</h3>
+    {{#if this.contests}}
+    <table>
+      <thead>
+        <tr>
+          <th>Contest</th>
+          <th>Total votes</th>
+          <th>Valid</th>
+          <th>Blank</th>
+          <th>Invalid</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each this.contests}}
+        <tr>
+          <td>{{sanitize_html this.name}}</td>
+          <td>{{format_u64 this.total_votes}}</td>
+          <td>{{format_u64 this.valid_votes}}</td>
+          <td>{{format_u64 this.blank_votes}}</td>
+          <td>{{format_u64 this.invalid_votes}}</td>
+        </tr>
+        {{/each}}
+      </tbody>
+    </table>
+    {{else}}
+    <p>No tally results yet.</p>
+    {{/if}}
+    {{/each}}
+  </section>
+  {{/if}}
 
   <section class="metadata">
     <p>Tenant ID: <span>{{sanitize_html participation.tenant_id}}</span></p>

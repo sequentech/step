@@ -4,4 +4,4 @@
 
 # preset version digest
 campus 5 116ca381145aa6b4
-comelec 6 d940340299c0fd7f
+comelec 7 14261512925b7fda

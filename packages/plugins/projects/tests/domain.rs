@@ -11,6 +11,7 @@ fn task() -> Task {
         status: TaskStatus::NotStarted,
         notes: String::new(),
         order: 0,
+        source: None,
     }
 }
 
@@ -20,6 +21,7 @@ fn validates_project_name_and_iana_timezone() {
         name: "Election preparation".into(),
         timezone: "Asia/Manila".into(),
         state: ProjectState::Active,
+        source: None,
     };
     assert!(project.validate().is_ok());
     project.name = "  ".into();

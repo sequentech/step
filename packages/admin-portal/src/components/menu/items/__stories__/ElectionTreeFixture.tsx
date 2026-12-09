@@ -252,17 +252,16 @@ export function treeServices({
     const data = resourceBoundary(
         {
             sequent_backend_tenant: [tenantRecord],
-            sequent_backend_election_event: texts(eventRows()).map((row, index) =>
-                sealAtClose && index === 0
-                    ? {
-                          ...row,
-                          presentation: {
-                              ...(row.presentation as object),
-                              ballot_box_seal_policy: "seal-at-close",
-                          },
-                      }
-                    : row
-            ),
+            // Only the first event seals at close, and only with sealAtClose: the others
+            // say they don't, since an event without a policy seals at close (#4445).
+            sequent_backend_election_event: texts(eventRows()).map((row, index) => ({
+                ...row,
+                presentation: {
+                    ...(row.presentation as object),
+                    ballot_box_seal_policy:
+                        sealAtClose && index === 0 ? "seal-at-close" : "do-not-seal",
+                },
+            })),
             sequent_backend_election: texts(electionRows()),
             sequent_backend_contest: texts(contestRows()),
             sequent_backend_candidate: texts(candidateRows()),

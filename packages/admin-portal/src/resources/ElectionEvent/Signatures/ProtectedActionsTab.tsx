@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+import {directHsmApprovalBuild} from "@/lib/signing/operationalApprovalPolicy"
 import React, {useState} from "react"
 import {useTranslation} from "react-i18next"
 import {useEventZonedFormat} from "@/hooks/useZonedFormat"
@@ -63,14 +64,37 @@ export const ProtectedActionsTab: React.FC<ISignaturesSubTabProps> = ({
         refetch: refetchCapacities,
     } = useRuleCapacities(electionEventId)
     const [editing, setEditing] = useState<SigningAction | null>(null)
+    // The drawer was reopened on a reloaded rule after a stale save.
+    const [refreshed, setRefreshed] = useState(false)
     const notify = useNotify()
 
     /** After a save: the new rule, and the roles and waiting requests it changed. */
-    const reload = async () => {
+    const reload = async (): Promise<boolean> => {
         try {
             await Promise.all([refetch(), refetchCapacities()])
+            return true
         } catch {
             notify(t("signing.loadError"), {type: "error"})
+            return false
+        }
+    }
+
+    const edit = (action: SigningAction | null) => {
+        setRefreshed(false)
+        setEditing(action)
+    }
+
+    /**
+     * A save refused as stale (sequentech/meta#15516): the drawer closes, and
+     * reopens only once both the rule and its capacity are read again, so its
+     * form never mixes a new rule with old signer roles. It stays closed if
+     * either read fails.
+     */
+    const reopenFresh = async (action: SigningAction) => {
+        edit(null)
+        if (await reload()) {
+            setRefreshed(true)
+            setEditing(action)
         }
     }
 
@@ -101,7 +125,9 @@ export const ProtectedActionsTab: React.FC<ISignaturesSubTabProps> = ({
 
     const signaturesText = (rule: ISigningRule) => {
         if (rule.requirement === SigningRequirement.NotRequired) {
-            return t("signing.protectedActions.off")
+            return directHsmApprovalBuild()
+                ? t("signing.operational.phase.unavailable")
+                : t("signing.protectedActions.off")
         }
         return isTrusteeAction(rule.action)
             ? t("signing.protectedActions.eachTrustee")
@@ -112,7 +138,11 @@ export const ProtectedActionsTab: React.FC<ISignaturesSubTabProps> = ({
         <Box>
             <Box sx={{display: "flex", alignItems: "center", gap: 2, mb: 2}}>
                 <Typography variant="body2" sx={{flex: 1}}>
-                    {t("signing.protectedActions.intro")}
+                    {t(
+                        directHsmApprovalBuild()
+                            ? "signing.protectedActions.hsmIntro"
+                            : "signing.protectedActions.intro"
+                    )}
                 </Typography>
                 {!access.rulesWrite && (
                     <Chip size="small" variant="outlined" label={t("signing.readOnly.chip")} />
@@ -245,7 +275,7 @@ export const ProtectedActionsTab: React.FC<ISignaturesSubTabProps> = ({
                                                             : "signing.protectedActions.view",
                                                         {action: label}
                                                     )}
-                                                    onClick={() => setEditing(action)}
+                                                    onClick={() => edit(action)}
                                                     sx={cell}
                                                 >
                                                     {access.rulesWrite ? (
@@ -276,11 +306,13 @@ export const ProtectedActionsTab: React.FC<ISignaturesSubTabProps> = ({
                     capacity={capacityOf(editing)}
                     access={access}
                     lockedDown={lockedDown}
-                    onClose={() => setEditing(null)}
+                    refreshed={refreshed}
+                    onClose={() => edit(null)}
                     onSaved={() => {
-                        setEditing(null)
+                        edit(null)
                         void reload()
                     }}
+                    onStale={() => reopenFresh(editing)}
                 />
             )}
         </Box>

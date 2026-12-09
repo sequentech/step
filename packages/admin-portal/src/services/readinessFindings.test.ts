@@ -63,6 +63,22 @@ it("explains a failure with its area, event and observed values", async () => {
         findingText(
             t,
             finding({
+                code: "status_missing",
+                event: "tested",
+                election_id: "imported",
+                values: {lifecycle: "unverifiable"},
+            })
+        )
+    ).toBe(
+        "Election imported has no ballot and no voting status, or one its lifecycle can’t produce: whether it took voting can’t be verified."
+    )
+    expect(
+        findingText(t, finding({code: "status_missing", election_id: "election-1", values: {}}))
+    ).toBe("Election election-1 has no voting status.")
+    expect(
+        findingText(
+            t,
+            finding({
                 code: "voter_file_not_certified",
                 event: "tested",
                 values: {reason: "declared_sha256_missing"},

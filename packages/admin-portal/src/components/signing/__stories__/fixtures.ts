@@ -111,6 +111,8 @@ export const SIGN_ROLES = [
 ]
 
 export interface IPanelOptions {
+    requestId?: string
+    signingMode?: string
     action?: SigningAction
     status?: SigningRequestStatus
     required?: number
@@ -122,12 +124,16 @@ export interface IPanelOptions {
     details?: ISigningPanelData["details"]
     /** The election event's time zone. */
     timeZone?: string | null
+    /** What the action left: a refused one keeps its reasons under `error.reasons`. */
+    executionResult?: Record<string, unknown> | null
 }
 
 const signedAt = (index: number) => `2028-05-12T10:${String(41 + 2 * index).padStart(2, "0")}:00Z`
 
 /** A request as `GET /signing-requests/<id>` answers it, with a consistent canonical payload. */
 export async function makePanel({
+    requestId = REQUEST_ID,
+    signingMode = "legacy-p12",
     action = SigningAction.GenerateElectionReturns,
     status = SigningRequestStatus.Waiting,
     required = 3,
@@ -137,6 +143,7 @@ export async function makePanel({
     subject,
     details = null,
     timeZone = null,
+    executionResult = null,
 }: IPanelOptions = {}): Promise<ISigningPanelData> {
     const withDocument =
         action === SigningAction.GenerateElectionReturns || action === SigningAction.GenerateReports
@@ -156,7 +163,7 @@ export async function makePanel({
         election_event_id: EVENT_ID,
         election_id: ELECTION_ID,
         expires_at: EXPIRES_AT,
-        request_id: REQUEST_ID,
+        request_id: requestId,
         requested_by: requestedBy.userId,
         subject,
         tenant_id: TENANT_ID,
@@ -179,8 +186,9 @@ export async function makePanel({
     const done =
         status === SigningRequestStatus.Completed || status === SigningRequestStatus.Executed
     return {
+        operational_signing_mode: signingMode,
         request: {
-            id: REQUEST_ID,
+            id: requestId,
             tenant_id: TENANT_ID,
             election_event_id: EVENT_ID,
             action,
@@ -206,7 +214,7 @@ export async function makePanel({
             completed_at: done ? signedAt(signed.length - 1) : null,
             executed_at:
                 status === SigningRequestStatus.Executed ? signedAt(signed.length - 1) : null,
-            execution_result: null,
+            execution_result: executionResult,
         },
         rule: {
             action,
