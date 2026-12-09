@@ -324,13 +324,14 @@ mod tests {
         assert!(actions(&predicates, is_sign_plaintexts).is_empty());
     }
 
-    /// A trustee that has signed the plaintexts of the completed mix does not
-    /// sign again when the plaintexts statement names other ciphertexts.
+    /// A trustee that has already signed the plaintexts over other ciphertexts
+    /// does not sign again, even though the current statement names the
+    /// completed mix.
     #[test]
-    fn sign_plaintexts_not_repeated_when_statement_names_other_ciphertexts() {
+    fn sign_plaintexts_not_repeated_after_signing_other_ciphertexts() {
         let mut predicates = mix_complete(SIGNER_POSITION);
-        predicates.push(plaintexts(OTHER_CIPHERTEXTS_H, PK_H));
-        predicates.push(plaintexts_signed(PLAINTEXTS_H, LAST_MIX_H));
+        predicates.push(plaintexts(LAST_MIX_H, PK_H));
+        predicates.push(plaintexts_signed(PLAINTEXTS_H, OTHER_CIPHERTEXTS_H));
 
         assert!(actions(&predicates, is_sign_plaintexts).is_empty());
     }
