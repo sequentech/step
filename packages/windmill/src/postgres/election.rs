@@ -858,6 +858,9 @@ pub struct CastVoteConfiguration {
     pub status: Option<Value>,
     pub voting_channels: Option<Value>,
     pub dates: sequent_core::ballot::VotingPeriodDates,
+    /// The event-wide close, which decides the grace period of a closed
+    /// election without a close of its own.
+    pub event_end_date: Option<String>,
 }
 
 /// Read current policy and the two indexed voting endpoints from the writer.
@@ -888,5 +891,6 @@ pub async fn get_cast_vote_configuration(
             start_date: row.try_get("start_date")?,
             end_date: row.try_get("end_date")?,
         },
+        event_end_date: row.try_get("event_end_date")?,
     })
 }

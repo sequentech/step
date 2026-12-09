@@ -280,14 +280,15 @@ async fn insert_end_schedule(
 
 #[tokio::test]
 #[ignore = "requires the disposable devenv database fixture"]
-async fn an_election_without_its_own_close_closes_with_its_event() {
+async fn event_wide_close_is_read_next_to_the_election_close() {
     let mut client = test_client().await;
     let transaction = client.transaction().await.unwrap();
     let fixture = ElectionFixture::create(&transaction).await;
     let election = fixture.election.to_string();
     let event_close = "2026-10-01T12:00:00Z";
     let own_close = "2026-10-01T11:00:00Z";
-    let end_date = |loaded: CastVoteConfiguration| loaded.dates.end_date;
+    let closes = |loaded: CastVoteConfiguration| (loaded.dates.end_date, loaded.event_end_date);
+    let some = |date: &str| Some(date.to_string());
 
     insert_end_schedule(
         &transaction,
@@ -298,11 +299,11 @@ async fn an_election_without_its_own_close_closes_with_its_event() {
     )
     .await;
     assert_eq!(
-        end_date(fixture.load(&transaction).await).as_deref(),
-        Some(event_close)
+        closes(fixture.load(&transaction).await),
+        (None, some(event_close))
     );
 
-    // The election's own close wins; archiving it restores the event's.
+    // The election's own close is the close date; the event's stays apart.
     let own = insert_end_schedule(
         &transaction,
         &fixture,
@@ -312,8 +313,8 @@ async fn an_election_without_its_own_close_closes_with_its_event() {
     )
     .await;
     assert_eq!(
-        end_date(fixture.load(&transaction).await).as_deref(),
-        Some(own_close)
+        closes(fixture.load(&transaction).await),
+        (some(own_close), some(event_close))
     );
     transaction
         .execute(
@@ -323,8 +324,8 @@ async fn an_election_without_its_own_close_closes_with_its_event() {
         .await
         .unwrap();
     assert_eq!(
-        end_date(fixture.load(&transaction).await).as_deref(),
-        Some(event_close)
+        closes(fixture.load(&transaction).await),
+        (None, some(event_close))
     );
 
     // An event close without ONLINE, or an archived one, doesn't apply, and
@@ -338,7 +339,7 @@ async fn an_election_without_its_own_close_closes_with_its_event() {
         event_close,
     )
     .await;
-    assert!(end_date(kiosk_only.load(&transaction).await).is_none());
+    assert_eq!(closes(kiosk_only.load(&transaction).await), (None, None));
     let archived = ElectionFixture::create_for_tenant(&transaction, fixture.tenant).await;
     let archived_task =
         insert_end_schedule(&transaction, &archived, None, json!({}), event_close).await;
@@ -349,7 +350,7 @@ async fn an_election_without_its_own_close_closes_with_its_event() {
         )
         .await
         .unwrap();
-    assert!(end_date(archived.load(&transaction).await).is_none());
+    assert_eq!(closes(archived.load(&transaction).await), (None, None));
     transaction.rollback().await.unwrap();
 }
 
