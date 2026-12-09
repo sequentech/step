@@ -465,6 +465,7 @@ const basqueTranslation: TranslationType = {
             },
             edit: {
                 general: "Orokorra",
+                permissionLabel: "Baimen Etiketa",
                 dates: "Datak",
                 customUrls: "URL Aurrizki Pertsonalizatuak",
                 votingPeriod: "Bozketa Aldia",
@@ -571,6 +572,19 @@ const basqueTranslation: TranslationType = {
                 materialTitle: "Izenburua",
                 materialSubTitle: "Azpititulua",
                 logoUrl: "Logo URLa",
+                faviconUrl: "Nabigatzailearen fitxaren ikonoaren URLa",
+                pageTitle: "Nabigatzailearen fitxaren izenburua",
+                faviconUrlInvalid:
+                    "Erabili http edo https helbide bat, edo bozketa-atariko bide bat.",
+                platformBrandingPolicy: {
+                    policyLabel: "Plataformaren marka",
+                    helperText:
+                        "Bozketa-atariari aplikatzen zaio: plataformaren logotipoa eta fitxaren ikonoa ekitaldiak bereak zehazten ez dituenean, «honek garatua» oina eta bertsio-etiketa. Aldaketak hurrengo argitalpenarekin iristen dira bozketa-atarira.",
+                    options: {
+                        show: "Erakutsi",
+                        hide: "Ezkutatu",
+                    },
+                },
                 userVerification:
                     "Bozkatzaileak eskuz egiaztatzeko erabiliko den txantiloi pertsonalizatu bat sar dezakezu",
                 redirectFinishUrl: "Berbideratu Amaiera URLa",

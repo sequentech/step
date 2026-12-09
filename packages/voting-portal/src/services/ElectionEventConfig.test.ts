@@ -84,3 +84,44 @@ test("a new app mount reads fresh configuration", async () => {
     })
     expect(fetchMock).toHaveBeenCalledTimes(2)
 })
+
+test("a stalled request gives up after the timeout and aborts the fetch", async () => {
+    jest.useFakeTimers()
+    try {
+        let signal: AbortSignal | undefined
+        fetchMock.mockImplementationOnce((_url: string, init?: Parameters<typeof fetch>[1]) => {
+            signal = init?.signal ?? undefined
+            return new Promise<Response>(() => undefined)
+        })
+        fetchMock.mockResolvedValueOnce(response("a"))
+        const load = createElectionEventConfigLoader(1000)
+        const stalled = load("/event-a/config.json")
+        jest.advanceTimersByTime(1000)
+        await expect(stalled).rejects.toThrow("timed out")
+        expect(signal?.aborted).toBe(true)
+        // The timed-out request is forgotten, so a later load retries.
+        await expect(load("/event-a/config.json")).resolves.toEqual({id: "a"})
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+    } finally {
+        jest.useRealTimers()
+    }
+})
+
+test("a request that answers in time is not aborted", async () => {
+    jest.useFakeTimers()
+    try {
+        let signal: AbortSignal | undefined
+        fetchMock.mockImplementationOnce(
+            async (_url: string, init?: Parameters<typeof fetch>[1]) => {
+                signal = init?.signal ?? undefined
+                return response("a")
+            }
+        )
+        const load = createElectionEventConfigLoader(1000)
+        await expect(load("/event-a/config.json")).resolves.toEqual({id: "a"})
+        jest.advanceTimersByTime(5000)
+        expect(signal?.aborted).toBe(false)
+    } finally {
+        jest.useRealTimers()
+    }
+})

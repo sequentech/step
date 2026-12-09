@@ -87,7 +87,15 @@ pub async fn insert_election_event_anyhow(
         final_object.voting_channels = Some(serde_json::to_value(tenant_channels)?);
     }
 
-    match upsert_keycloak_realm(tenant_id.as_str(), &id.as_ref(), None, None).await {
+    match upsert_keycloak_realm(
+        tenant_id.as_str(),
+        &id.as_ref(),
+        None,
+        None,
+        Default::default(),
+    )
+    .await
+    {
         Ok(realm) => Some(realm),
         Err(err) => {
             update_fail(
@@ -173,6 +181,9 @@ pub struct CreateElectionEventInput {
     pub public_key: Option<String>,
     pub alias: Option<String>,
     pub statistics: Option<Value>,
+    /// Limits the new event to admin users whose permission labels hold it.
+    #[serde(default)]
+    pub permission_label: Option<String>,
 }
 
 #[instrument(err)]
