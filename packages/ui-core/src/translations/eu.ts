@@ -77,6 +77,8 @@ const basqueTranslation: TranslationType = {
                     "Hautatutako aukera kopurua {{numSelected}} maximoa {{max}} baino handiagoa da",
                 selectedMin:
                     "Hautatutako aukera kopurua {{numSelected}} minimoa {{min}} baino txikiagoa da",
+                selectedDisabledCandidate:
+                    "Boto baliogabea! Desgaitutako kandidatu bat hautatu da.",
             },
             explicit: {
                 notAllowed:
