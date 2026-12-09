@@ -750,6 +750,52 @@ function framePart(part: Element, area: DOMRect): DOMRect | null {
     return shape
 }
 
+/** Whether a pixel at `at` in RGBA `data` is the white line Scanovate strokes round its frame. */
+function strokeAt(data: Uint8ClampedArray, at: number): boolean {
+    return data[at + 3] > 200 && data[at] > 200 && data[at + 1] > 200 && data[at + 2] > 200
+}
+
+/** The first and last pixels of a line of RGBA `data` that are the frame's stroke; null if none. */
+function strokeEnds(data: Uint8ClampedArray): [number, number] | null {
+    let [first, last] = [-1, -1]
+    for (let at = 0; at < data.length / 4; at++) {
+        if (!strokeAt(data, at * 4)) continue
+        if (first < 0) first = at
+        last = at
+    }
+    return first < 0 || last <= first ? null : [first, last + 1]
+}
+
+/**
+ * The frame the document goes in as Scanovate draws it: the hole with a
+ * white line round it it cuts in the shade on its overlay canvas. Read along
+ * the canvas's middle row and column, in the window's pixels; null if the
+ * box has no such canvas or nothing is drawn on it yet.
+ */
+function overlayFrame(box: HTMLElement): DOMRect | null {
+    const canvas = box.querySelector<HTMLCanvasElement>(":scope > canvas.overlay-canvas")
+    if (canvas === null || canvas.width < 2 || canvas.height < 2) return null
+    let across: [number, number] | null
+    let down: [number, number] | null
+    try {
+        const context = canvas.getContext("2d", {willReadFrequently: true})
+        if (context === null) return null
+        const row = Math.floor(canvas.height / 2)
+        const column = Math.floor(canvas.width / 2)
+        across = strokeEnds(context.getImageData(0, row, canvas.width, 1).data)
+        down = strokeEnds(context.getImageData(column, 0, 1, canvas.height).data)
+    } catch {
+        return null
+    }
+    if (across === null || down === null) return null
+    const rect = canvas.getBoundingClientRect()
+    const left = rect.left + (across[0] / canvas.width) * rect.width
+    const right = rect.left + (across[1] / canvas.width) * rect.width
+    const top = rect.top + (down[0] / canvas.height) * rect.height
+    const bottom = rect.top + (down[1] / canvas.height) * rect.height
+    return new DOMRect(Math.min(left, right), top, Math.abs(right - left), bottom - top)
+}
+
 /**
  * Scales `box` about its middle so that the camera in it covers a window
  * `width` by `height` as far as the frame the document goes in keeps its
@@ -774,9 +820,15 @@ function fill(box: HTMLElement, width: number, height: number, clear: Clearance)
     const laidX = middleX - (filled ? ownNumber(box, FILL_X) : 0)
     const laidY = middleY - (filled ? ownNumber(box, FILL_Y) : 0)
     let [left, right, top, bottom] = [Infinity, -Infinity, Infinity, -Infinity]
+    // Scanovate's own frame, drawn on its overlay canvas, where there is one:
+    // its title, close button and instruction are not the frame.
+    const drawn = overlayFrame(box)
     for (const part of box.children) {
-        const shape = framePart(part, area)
+        const shape = drawn === null ? framePart(part, area) : null
         mark(part, FILL_PART, shape !== null)
+    }
+    const shapes = drawn === null ? [...box.children].map((part) => framePart(part, area)) : [drawn]
+    for (const shape of shapes) {
         if (shape === null) continue
         left = Math.min(left, (shape.left - middleX) / scaled)
         right = Math.max(right, (shape.right - middleX) / scaled)
@@ -797,17 +849,22 @@ function fill(box: HTMLElement, width: number, height: number, clear: Clearance)
         framed ? (height - clear.top - clear.bottom) / (bottom - top) : Infinity
     )
     if (!(scale > 0)) return false
-    const x = framed
+    const framedX = framed
         ? place(width / 2, clear.side - scale * left, width - clear.side - scale * right)
         : width / 2
     const framedY = framed
         ? place(height / 2, clear.top - scale * top, height - clear.bottom - scale * bottom)
         : height / 2
+    const shownHalfX = (scale * boxWidth) / 2
     const shownHalf = (scale * boxHeight) / 2
+    // A box that covers the window on a side is never moved in from its edges.
+    const x = 2 * shownHalfX >= width ? place(framedX, width - shownHalfX, shownHalfX) : framedX
     const y =
-        height >= FILL_WHOLE_HEIGHT && 2 * shownHalf <= height
-            ? place(framedY, shownHalf, height - shownHalf)
-            : framedY
+        2 * shownHalf >= height
+            ? place(framedY, height - shownHalf, shownHalf)
+            : height >= FILL_WHOLE_HEIGHT
+              ? place(framedY, shownHalf, height - shownHalf)
+              : framedY
     setOwn(box, FILL_SCALE, `${Math.round(scale * 10000) / 10000}`)
     setOwn(box, FILL_X, pixels(x - laidX))
     setOwn(box, FILL_Y, pixels(y - laidY))
