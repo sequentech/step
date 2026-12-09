@@ -77,16 +77,11 @@ mod tests {
 mod row_conversion_tests {
     use super::reports::ReportWrapper;
     use super::scheduled_event::ScheduledEventWrapper;
-    use crate::services::database::PgConfig;
-    use deadpool_postgres::Runtime;
-    use tokio_postgres::{NoTls, Row};
+    use crate::services::database::hasura_test_pool;
+    use tokio_postgres::Row;
 
     async fn select(query: &str) -> Row {
-        let pool = PgConfig::from_env()
-            .expect("HASURA_DB__* names a PostgreSQL server")
-            .hasura_db
-            .create_pool(Some(Runtime::Tokio1), NoTls)
-            .expect("a database pool");
+        let pool = hasura_test_pool();
         let client = pool.get().await.expect("a database connection");
         client.query_one(query, &[]).await.expect("the row")
     }
