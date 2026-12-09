@@ -6,43 +6,61 @@ use super::*;
 #[test]
 fn grace_applies_only_to_voting_open_at_the_scheduled_close() {
     let close = ISO8601::to_date("2026-01-01T12:00:00Z").unwrap();
-    // Still open, or closed by the scheduled end at or after the close.
-    assert!(was_open_at_scheduled_close(
-        &VotingStatus::OPEN,
-        None,
-        close
+    // Offsets in minutes from the scheduled close.
+    let dates = |started: Option<i64>, paused: Option<i64>, stopped: Option<i64>| {
+        let at = |m: i64| (close + Duration::minutes(m)).with_timezone(&chrono::Utc);
+        PeriodDates {
+            last_started_at: started.map(at),
+            last_paused_at: paused.map(at),
+            last_stopped_at: stopped.map(at),
+            ..Default::default()
+        }
+    };
+    let open_at_close =
+        |status: VotingStatus, d: PeriodDates| was_open_at_scheduled_close(&status, &d, close);
+
+    // Still open, or started and closed by the scheduled end at or after the
+    // close, also after a pause it was resumed from.
+    assert!(open_at_close(VotingStatus::OPEN, dates(None, None, None)));
+    assert!(open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(-120), None, Some(0))
     ));
-    assert!(was_open_at_scheduled_close(
-        &VotingStatus::CLOSED,
-        Some(close),
-        close
+    assert!(open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(-120), None, Some(1))
     ));
-    assert!(was_open_at_scheduled_close(
-        &VotingStatus::CLOSED,
-        Some(close + Duration::seconds(5)),
-        close
+    assert!(open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(-30), Some(-60), Some(0))
     ));
     // Closed by hand before the scheduled close.
-    assert!(!was_open_at_scheduled_close(
-        &VotingStatus::CLOSED,
-        Some(close - Duration::hours(1)),
-        close
+    assert!(!open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(-120), None, Some(-60))
     ));
-    // Never opened, or closed with no stop time.
-    assert!(!was_open_at_scheduled_close(
-        &VotingStatus::NOT_STARTED,
-        None,
-        close
+    // Paused at the close, then closed by the scheduled end.
+    assert!(!open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(-120), Some(-60), Some(0))
     ));
-    assert!(!was_open_at_scheduled_close(
-        &VotingStatus::CLOSED,
-        None,
-        close
+    // Never started: not started, or closed without a start.
+    assert!(!open_at_close(
+        VotingStatus::NOT_STARTED,
+        dates(None, None, None)
     ));
-    assert!(!was_open_at_scheduled_close(
-        &VotingStatus::PAUSED,
-        Some(close),
-        close
+    assert!(!open_at_close(
+        VotingStatus::CLOSED,
+        dates(None, None, Some(0))
+    ));
+    // Closed with no stop time, or paused now.
+    assert!(!open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(-120), None, None)
+    ));
+    assert!(!open_at_close(
+        VotingStatus::PAUSED,
+        dates(Some(-120), Some(-1), None)
     ));
 }
 

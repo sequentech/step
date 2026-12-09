@@ -34,6 +34,7 @@ use sequent_core::ballot::EGracePeriodPolicy;
 
 use sequent_core::ballot::ElectionPresentation;
 use sequent_core::ballot::ElectionStatus;
+use sequent_core::ballot::PeriodDates;
 use sequent_core::ballot::VoterSigningPolicy;
 use sequent_core::ballot::VotingPeriodDates;
 use sequent_core::ballot::VotingStatus;
@@ -777,17 +778,28 @@ async fn get_electoral_log(
     Ok((electoral_log?, sk.clone()))
 }
 
-/// Whether voting was open at the scheduled close: it is still OPEN, or it
-/// was CLOSED at or after that time (by the scheduled end). Voting closed by
-/// hand before the scheduled close, or never opened, gets no grace period.
+/// Whether voting was running at the scheduled close, so the grace period
+/// can extend it: it is still OPEN, or it is CLOSED after being started, was
+/// not paused after its last start, and stopped at or after the close (the
+/// scheduled end). Voting closed by hand before the close, paused at it, or
+/// never started gets no grace period, even when a later automatic close
+/// records a new stop time.
 fn was_open_at_scheduled_close(
     current_voting_status: &VotingStatus,
-    last_stopped_at: Option<DateTime<Local>>,
+    dates: &PeriodDates,
     close_date: DateTime<Local>,
 ) -> bool {
     match current_voting_status {
         VotingStatus::OPEN => true,
-        VotingStatus::CLOSED => last_stopped_at.is_some_and(|stopped| stopped >= close_date),
+        VotingStatus::CLOSED => {
+            let Some(started) = dates.last_started_at else {
+                return false;
+            };
+            dates.last_paused_at.map_or(true, |paused| paused < started)
+                && dates
+                    .last_stopped_at
+                    .is_some_and(|stopped| stopped.with_timezone(&Local) >= close_date)
+        }
         VotingStatus::NOT_STARTED | VotingStatus::PAUSED => false,
     }
 }
@@ -947,15 +959,12 @@ async fn check_status(
             }
 
             // The grace period extends voting that was open at the scheduled
-            // close. Voting that was closed by hand before it, or never
-            // opened, gets no grace.
-            let last_stopped_at = dates_by_channel
-                .last_stopped_at
-                .map(|val| val.with_timezone(&Local));
+            // close. Voting that was closed by hand before it, paused at it,
+            // or never opened, gets no grace.
             if now > close_date_esq_event
                 && !was_open_at_scheduled_close(
                     &current_voting_status,
-                    last_stopped_at,
+                    &dates_by_channel,
                     close_date_esq_event,
                 )
             {
