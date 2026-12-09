@@ -43,7 +43,12 @@ jest.mock("./providers/ApolloContextProvider", () => ({
 jest.mock("./components/WaterMark/Watermark", () => ({__esModule: true, default: () => null}))
 jest.mock("./hooks/useElectionClassName", () => ({useElectionClassName: () => []}))
 jest.mock("./services/ElectionEventConfig", () => ({
-    createElectionEventConfigLoader: () => jest.fn(),
+    createElectionEventConfigLoader: () => async () => ({
+        id: "config",
+        tenant_id: "tenant",
+        election_event_id: "event",
+        election_event_presentation: {},
+    }),
 }))
 jest.mock("./store/hooks", () => ({
     useAppSelector: (selector: any) => selector(mockState),
@@ -93,6 +98,46 @@ const cases = [
         expected: null,
     },
 ]
+
+test("leaves images from other origins out of the event styling", async () => {
+    const css = `${ballotCss} background-image: url(https://elsewhere.example/image.png);`
+    mockState = {
+        ...store.getState(),
+        elections: {first: {id: "first", presentation: {}}},
+        electionEvent: {event: {id: "event", presentation: {css: eventCss}}},
+        ballotStyles: {
+            first: {
+                id: "first",
+                election_id: "first",
+                ballot_eml: {election_event_presentation: {css}},
+            },
+        },
+    }
+    const router = createMemoryRouter(
+        [
+            {
+                path: "/tenant/:tenantId/event/:eventId",
+                element: <App />,
+                children: [{path: "election-chooser", element: <div>Route content</div>}],
+            },
+        ],
+        {initialEntries: ["/tenant/tenant/event/event/election-chooser"]}
+    )
+    const view = render(
+        <ThemeProvider theme={theme}>
+            <RouterProvider router={router} />
+        </ThemeProvider>
+    )
+    try {
+        await view.findByText("Route content")
+        const style = getComputedStyle(view.container.querySelector(".voting-portal-wrapper")!)
+        expect(style.color).toBe("rgb(4, 5, 6)")
+        expect(style.backgroundImage).not.toContain("elsewhere.example")
+    } finally {
+        view.unmount()
+        router.dispose()
+    }
+})
 
 describe.each(["election-chooser", "support-materials"])("event styling on %s", (route) => {
     test.each(cases)(

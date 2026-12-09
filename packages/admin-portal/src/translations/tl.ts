@@ -467,6 +467,7 @@ const tagalogTranslation: TranslationType = {
             },
             edit: {
                 general: "Pangkalahatan",
+                permissionLabel: "Label ng pahintulot",
                 dates: "Petsa",
                 customUrls: "Pasadyang Unang Bahagi ng URL",
                 votingPeriod: "Panahon ng Pagboto",
@@ -581,6 +582,19 @@ const tagalogTranslation: TranslationType = {
                 materialTitle: "Pamagat",
                 materialSubTitle: "Subtitle",
                 logoUrl: "URL ng Logo",
+                faviconUrl: "URL ng icon ng tab ng browser",
+                pageTitle: "Pamagat ng tab ng browser",
+                faviconUrlInvalid:
+                    "Gumamit ng http o https na address, o isang path sa voting portal.",
+                platformBrandingPolicy: {
+                    policyLabel: "Branding ng platform",
+                    helperText:
+                        "Para sa voting portal: ang logo at icon ng tab ng platform kapag walang itinakda ang event, ang footer na “powered by” at ang label ng bersyon. Makikita ang mga pagbabago sa voting portal sa susunod na publikasyon.",
+                    options: {
+                        show: "Ipakita",
+                        hide: "Itago",
+                    },
+                },
                 userVerification:
                     "Puede kang mag-introdusir nin sarong pasadyang plantilya na gagamiton tanganing mano-manong ma-verify an mga botante",
                 redirectFinishUrl: "Redirect Finish URL",
