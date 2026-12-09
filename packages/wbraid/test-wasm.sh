@@ -3,7 +3,9 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# Headless-browser test for the wasm IndexedDB persistence backend (M3-B).
+# Headless-browser tests: the wasm IndexedDB persistence backend (M3-B), and
+# braid's peer-message regression tests marked `wasm_bindgen_test` (--lib).
+# The browser build aborts on panic, so those cases must return errors there.
 # Bash twin of test-wasm.ps1.
 #
 # Runs the `wasm-core` build (no `wasm-bindgen-rayon`, hence no atomics / shared
@@ -42,18 +44,21 @@ if ! command -v chromedriver >/dev/null 2>&1 && ! command -v geckodriver >/dev/n
     exit 1
 fi
 
-echo "${GREEN}Running wasm IndexedDB test in a headless browser...${RESET}"
+echo "${GREEN}Running wasm tests in a headless browser...${RESET}"
 
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="wasm-bindgen-test-runner"
 # Set NO_HEADLESS=1 in your shell to watch the browser.
 
-if cargo test -p braid \
+# --release, as build-wasm ships: in a debug build, compute_public_key's frame (the
+# threshold dispatch expands every (T, P) arm) overflows wasm's 1 MiB stack, which
+# has no guard page and traps as "index out of bounds".
+if cargo test -p braid --release \
     --no-default-features --features wasm-core \
     --target wasm32-unknown-unknown \
-    --test wasm_indexeddb; then
-    echo "${GREEN}wasm IndexedDB test passed.${RESET}"
+    --lib --test wasm_indexeddb; then
+    echo "${GREEN}wasm tests passed.${RESET}"
 else
     code=$?
-    echo "${RED}wasm IndexedDB test failed (exit $code).${RESET}"
+    echo "${RED}wasm tests failed (exit $code).${RESET}"
     exit $code
 fi

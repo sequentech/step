@@ -118,8 +118,8 @@ label, since a release build plus two full protocol runs is slow.
 ## Wasm
 
 The trustee also compiles to `wasm32-unknown-unknown` and runs in the browser.
-Two things are tested: the IndexedDB persistence backend (headless), and the full
-protocol running under wasm (interactively).
+Three things are tested: the IndexedDB persistence backend and the peer-message
+regressions (headless), and the full protocol running under wasm (interactively).
 
 The protocol itself **cannot** be tested headless. The crypto is rayon-parallel,
 so a wasm build that runs it needs the `wasm-bindgen-rayon` thread pool → the
@@ -127,20 +127,27 @@ atomics / shared-memory build → an async executor that needs `Atomics.waitAsyn
 on `SharedArrayBuffer` (cross-origin isolation via COOP/COEP). The `wasm-bindgen`
 headless test runner serves plain HTTP without that isolation, so the atomics
 build's async tests can't run there (they fail with `memory access out of
-bounds`). So the headless test is restricted to threadless I/O, and the
+bounds`). So the headless tests are restricted to I/O and single steps, and the
 protocol-under-wasm is validated interactively in a real browser (which can
 provide COOP/COEP) — backed by the native protocol tests above.
 
-### Headless persistence test (I/O only)
+### Headless tests (persistence, peer-message regressions)
 
 ```sh
 # From the repo root (wbraid/), NOT crates/braid.
 .\test-wasm.ps1         # bash: ./test-wasm.sh
 ```
 
-Runs a `wasm-bindgen-test` (`tests/wasm_indexeddb.rs`) exercising the
-`IndexedDbPersistence` round-trip + idempotency in headless Chrome.
+Runs, in headless Chrome:
 
+- `tests/wasm_indexeddb.rs`: the `IndexedDbPersistence` round-trip + idempotency.
+- braid's unit tests marked `wasm_bindgen_test` (`--lib`): malformed peer
+  messages (a copied dealing, copied partial decryptions, a dealing without the
+  trustee's share) return errors. The browser build aborts on panic, so
+  `catch_unwind` cannot isolate a board there; a panic fails the run.
+
+- Builds `--release`, as `build-wasm` does: a debug build of `compute_public_key`
+  overflows wasm's 1 MiB stack (no guard page) and traps as `index out of bounds`.
 - Uses the **`wasm-core`** feature (no `wasm-bindgen-rayon`, hence no atomics), so
   it runs in plain headless Chrome with no SharedArrayBuffer / COOP setup.
 - **Run from the repo root**, so the atomics `.cargo/config.toml` under

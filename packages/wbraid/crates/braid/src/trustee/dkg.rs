@@ -204,7 +204,9 @@ mod tests {
 
     /// A dealing without the trustee's share is an error; it used to panic
     /// on the index.
-    #[test]
+    // Also runs in the browser build (test-wasm.sh), which aborts on panic.
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
     fn a_dealing_without_the_trustees_share_is_an_error() {
         let result = derive_from_a_dealing_without_shares::<RistrettoCtx>();
 

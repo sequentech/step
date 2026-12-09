@@ -160,7 +160,9 @@ mod tests {
     }
 
     /// The trustees' shares are all in once every trustee has dealt.
-    #[test]
+    // Also runs in the browser build (test-wasm.sh), which aborts on panic.
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
     fn distinct_dealings_complete_the_shares() {
         let hashes = [b"a", b"b", b"c"].map(|label| SharesHash(hash_bytes(label)));
 
@@ -177,7 +179,9 @@ mod tests {
 
     /// A trustee that posts another trustee's dealing as its own halts the
     /// DKG with an error; it used to panic in the shares accumulator.
-    #[test]
+    // Also runs in the browser build (test-wasm.sh), which aborts on panic.
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
     fn a_copied_dealing_halts_the_dkg() {
         let [first, second] = [b"a", b"b"].map(|label| SharesHash(hash_bytes(label)));
 
@@ -244,7 +248,9 @@ mod tests {
     }
 
     /// The mixing trustees' partial decryptions are combined once both are in.
-    #[test]
+    // Also runs in the browser build (test-wasm.sh), which aborts on panic.
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
     fn distinct_partial_decryptions_are_combined() {
         let hashes = [b"d1", b"d2"].map(|label| PartialDecryptionHash(hash_bytes(label)));
 
@@ -263,7 +269,9 @@ mod tests {
     /// A mixing trustee that posts another trustee's partial decryptions as
     /// its own halts the tally with an error; it used to panic in the partial
     /// decryptions accumulator.
-    #[test]
+    // Also runs in the browser build (test-wasm.sh), which aborts on panic.
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
     fn copied_partial_decryptions_halt_the_tally() {
         let copied = PartialDecryptionHash(hash_bytes(b"d1"));
 
