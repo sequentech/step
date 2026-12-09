@@ -27,7 +27,7 @@
 use super::config_store::get_live_config;
 use super::producers::{
     final_testing_state, poll_state, produce, voting_status, ElectionSet, Enrollment, EventFacts,
-    IssueRow, LoginRow, Post, SourceFigures, SourceStatus, VoterRow,
+    IssueRow, LoginRow, Post, SourceFigures, SourceStatus, UnlinkedApplication, VoterRow,
 };
 use super::projection::{
     event_first_day, load_event_places, refresh_voter_projection, EventPlaces, FirstVoteSource,
@@ -77,7 +77,7 @@ pub const RECOUNT_EVERY: Duration = Duration::minutes(10);
 /// What reads the inputs and counts from them: a change to what a pass
 /// counts from, or to what the producers count (a new measure, say), bumps
 /// the leading number, so no run recorded before is trusted.
-const INPUTS_READER: &str = concat!("6/", env!("CARGO_PKG_VERSION"));
+const INPUTS_READER: &str = concat!("7/", env!("CARGO_PKG_VERSION"));
 
 /// What a pass counts from, recorded with the run it showed
 /// (`monitoring_snapshot_run.counted_inputs`). Two passes that find the same
@@ -97,6 +97,9 @@ pub struct CountedInputs {
     pub day: NaiveDate,
     /// Every column of the event's `monitoring_voter` rows.
     pub voters: String,
+    /// What the pass reads of the applications stored under no voter.
+    #[serde(default)]
+    pub unlinked_applications: String,
     pub elections: String,
     pub areas: String,
     /// Which elections each area votes in.
@@ -127,7 +130,7 @@ impl CountedInputs {
     /// What moved since `earlier`, the inputs of the shown run; nothing when
     /// counting again would count its figures.
     pub fn moved_since(&self, earlier: &CountedInputs) -> Vec<&'static str> {
-        let fields: [(&'static str, bool); 15] = [
+        let fields: [(&'static str, bool); 16] = [
             ("version", self.version != earlier.version),
             (
                 "settings_revision",
@@ -140,6 +143,10 @@ impl CountedInputs {
             ("settings", self.settings != earlier.settings),
             ("day", self.day != earlier.day),
             ("voters", self.voters != earlier.voters),
+            (
+                "unlinked_applications",
+                self.unlinked_applications != earlier.unlinked_applications,
+            ),
             ("elections", self.elections != earlier.elections),
             ("areas", self.areas != earlier.areas),
             (
@@ -838,14 +845,45 @@ fn count_and_store(facts: EventFacts, sets: Vec<ElectionSet>) -> Result<Counted>
     Ok(Counted { figures, sources })
 }
 
+/// The applications stored under no voter (`applicant_id` empty or
+/// `null`, as automatic pending decisions and rejections naming no enrolled
+/// voter are stored) in an area: their id, area, status, rejection reason
+/// and when last updated. Annotations are read as the voter projection's
+/// `LATEST_APPLICATIONS` reads them.
+macro_rules! unlinked_applications {
+    () => {
+        "SELECT id::text AS id, area_id,
+                CASE WHEN status IN ('PENDING', 'ACCEPTED', 'REJECTED') THEN status::text END
+                    AS status,
+                NULLIF(btrim(
+                    CASE
+                        WHEN jsonb_typeof(annotations) = 'object' THEN annotations
+                        WHEN jsonb_typeof(annotations) = 'string' THEN
+                            CASE WHEN pg_input_is_valid(annotations #>> '{}', 'jsonb') THEN
+                                CASE WHEN jsonb_typeof((annotations #>> '{}')::jsonb) = 'object'
+                                     THEN (annotations #>> '{}')::jsonb END
+                            END
+                    END->>'rejection_reason'
+                ), '') AS reason,
+                updated_at
+         FROM sequent_backend.applications
+         WHERE tenant_id = $1 AND election_event_id = $2
+           AND area_id IS NOT NULL
+           AND lower(btrim(applicant_id)) IN ('', 'null')"
+    };
+}
+
 /// Digests of what [`load_facts`] and `load_sets` read, in one statement.
 /// Each hashes the hash of each row, in key order, so no statement builds
 /// a string as large as the rows.
-const INPUT_DIGESTS: &str = "
+const INPUT_DIGESTS: &str = concat!("
     SELECT
         (SELECT md5(COALESCE(string_agg(md5(v::text), '' ORDER BY v.election_id, v.voter_id), ''))
          FROM sequent_backend.monitoring_voter v
          WHERE v.tenant_id = $1 AND v.election_event_id = $2) AS voters,
+        (SELECT md5(COALESCE(string_agg(md5(ROW(u.id, u.area_id, u.status, u.reason,
+                    u.updated_at)::text), '' ORDER BY u.id), ''))
+         FROM (", unlinked_applications!(), ") u) AS unlinked_applications,
         (SELECT md5(COALESCE(string_agg(md5(ROW(e.id, e.presentation, e.external_id,
                     e.annotations, e.status, e.initialization_report_generated)::text), ''
                     ORDER BY e.id), ''))
@@ -887,7 +925,7 @@ const INPUT_DIGESTS: &str = "
                     ORDER BY s.election_set_key), ''))
          FROM sequent_backend.monitoring_election_set s
          WHERE s.tenant_id = $1 AND s.election_event_id = $2
-           AND s.requested_at > now() - make_interval(secs => $3)) AS sets";
+           AND s.requested_at > now() - make_interval(secs => $3)) AS sets");
 
 /// What the pass counts from, as its transaction sees it.
 async fn counted_inputs(
@@ -919,6 +957,7 @@ async fn counted_inputs(
             settings,
             day: now.date_naive(),
             voters: row.get("voters"),
+            unlinked_applications: row.get("unlinked_applications"),
             elections: row.get("elections"),
             areas: row.get("areas"),
             area_elections: row.get("area_elections"),
@@ -1551,6 +1590,25 @@ pub async fn load_facts(
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    let unlinked_applications = transaction
+        .query(concat!(unlinked_applications!(), " ORDER BY id"), &params)
+        .await
+        .context("Failed to read the applications stored under no voter")?
+        .iter()
+        .filter_map(|row| {
+            let state: Option<&str> = row.get("status");
+            let enrollment = enrollment(state)?;
+            let decided = enrollment != Enrollment::Pending;
+            let reason: Option<String> = row.get("reason");
+            Some(UnlinkedApplication {
+                id: row.get("id"),
+                area_id: row.get("area_id"),
+                enrollment,
+                reason: reason.filter(|_| enrollment == Enrollment::Rejected),
+                decided_at: decided.then(|| row.get("updated_at")),
+            })
+        })
+        .collect();
     let area_elections = places
         .areas
         .into_iter()
@@ -1561,6 +1619,7 @@ pub async fn load_facts(
         zone,
         posts,
         voters,
+        unlinked_applications,
         area_elections,
         area_regions,
         logins,
@@ -1835,6 +1894,7 @@ mod tests {
             settings: "s".to_string(),
             day: NaiveDate::from_ymd_opt(2026, 9, 30).unwrap(),
             voters: "v".to_string(),
+            unlinked_applications: "u".to_string(),
             elections: "e".to_string(),
             areas: "a".to_string(),
             area_elections: "ae".to_string(),

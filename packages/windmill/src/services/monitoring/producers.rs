@@ -69,6 +69,18 @@ pub struct VoterRow {
     pub credentials_at: Option<DateTime<Utc>>,
 }
 
+/// An application stored under no voter: a pending one, or a rejection
+/// that named no voter already enrolled. It counts once, for enrollment
+/// decisions only, in the elections of the area it applied in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnlinkedApplication {
+    pub id: String,
+    pub area_id: Uuid,
+    pub enrollment: Enrollment,
+    pub reason: Option<String>,
+    pub decided_at: Option<DateTime<Utc>>,
+}
+
 /// An election of the event: a Post.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Post {
@@ -129,6 +141,8 @@ pub struct EventFacts {
     pub posts: Vec<Post>,
     /// Sorted by voter.
     pub voters: Vec<VoterRow>,
+    /// Applications stored under no voter, by id.
+    pub unlinked_applications: Vec<UnlinkedApplication>,
     /// The elections each area votes in.
     pub area_elections: HashMap<Uuid, Vec<Uuid>>,
     /// Each area's region, when the settings read regions from an area
@@ -671,6 +685,26 @@ fn voter_sources(
         count_voter(facts, &dimensions, &mut tallies, &votes, &VOTER_SOURCES);
         count_voter(facts, &dimensions, &mut tallies, &placed, &TEST_SOURCES);
     }
+    for application in &facts.unlinked_applications {
+        let rows = unlinked_rows(facts, set, &twins, application);
+        let placed: Vec<Placed> = rows
+            .iter()
+            .map(|row| Placed {
+                row,
+                post: row.election_id,
+                ballots: Ballots::Votes,
+            })
+            .collect();
+        if !placed.is_empty() {
+            count_voter(
+                facts,
+                &dimensions,
+                &mut tallies,
+                &placed,
+                &[DataSourceId::EnrollmentDecisions],
+            );
+        }
+    }
     if let Some(activity) = &facts.private_vote_activity {
         let scopes = tallies
             .entry(DataSourceId::VotingEnrollmentActivity)
@@ -716,6 +750,42 @@ fn voter_sources(
                 })
                 .collect();
             (source, scopes)
+        })
+        .collect()
+}
+
+/// An application stored under no voter as rows of an applicant who is no
+/// voter (`application:<id>`, which no voter id is): one in each official
+/// election of the set its area votes in, in the area's region.
+fn unlinked_rows(
+    facts: &EventFacts,
+    set: &ElectionSet,
+    twins: &HashMap<Uuid, Uuid>,
+    application: &UnlinkedApplication,
+) -> Vec<VoterRow> {
+    let Some(elections) = facts.area_elections.get(&application.area_id) else {
+        return Vec::new();
+    };
+    let elections: BTreeSet<Uuid> = elections
+        .iter()
+        .copied()
+        .filter(|election| set.elections.contains(election) && !twins.contains_key(election))
+        .collect();
+    elections
+        .into_iter()
+        .map(|election_id| VoterRow {
+            voter_id: format!("application:{}", application.id),
+            election_id,
+            region: facts.area_regions.get(&application.area_id).cloned(),
+            country: None,
+            dims: BTreeMap::new(),
+            pre_enrolled_at: None,
+            first_voted_at: None,
+            has_voted: false,
+            enrollment: Some(application.enrollment),
+            enrollment_reason: application.reason.clone(),
+            enrollment_decided_at: application.decided_at,
+            credentials_at: None,
         })
         .collect()
 }
