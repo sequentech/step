@@ -268,7 +268,7 @@ const outOfReach = {
  * A page of this origin in a frame, whose camera access opens a camera that
  * delivers real frames and reports itself as `camera` says.
  */
-function framePage(camera: FakeCameraTrack) {
+function framePage(camera: FakeCameraTrack, picture: [number, number] = [8, 8]) {
     const frame = document.createElement("iframe")
     document.body.append(frame)
     const target = frame.contentWindow!
@@ -277,6 +277,7 @@ function framePage(camera: FakeCameraTrack) {
     openPages.push({frame, opened})
     target.navigator.mediaDevices.getUserMedia = async () => {
         const canvas = document.createElement("canvas")
+        ;[canvas.width, canvas.height] = picture
         canvas.getContext("2d")!.fillRect(0, 0, 8, 8)
         const stream = canvas.captureStream(5)
         const [track] = stream.getVideoTracks()
@@ -383,6 +384,139 @@ async function fittedCamera(side: FakeCameraTrack, size: Size, camera: Size, car
     )
     view.video.srcObject = await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
     return {page, ...view, shown}
+}
+
+/** Scanovate's document page's profiles: the frame's scale and the title's top. */
+const PROFILES = {mobile: {scale: 0.9, title: 60}, desktop: {scale: 0.75, title: 20}}
+type Profile = keyof typeof PROFILES
+
+/**
+ * Draws Scanovate's overlay as its page does: a shade over the picture shown,
+ * with a hole the passport goes in, stroked white, in the window's middle.
+ */
+function drawOverlay(canvas: HTMLCanvasElement, picture: Size, profile: Profile) {
+    const view = canvas.ownerDocument.defaultView!
+    const fit = Math.min(view.innerWidth / picture[0], view.innerHeight / picture[1])
+    const cw = Math.floor(Math.min(picture[0] * fit, view.innerWidth) + 1)
+    const ch = Math.floor(Math.min(picture[1] * fit, view.innerHeight) + 1)
+    canvas.width = cw
+    canvas.height = ch
+    Object.assign(canvas.style, {
+        position: "absolute",
+        left: `${(view.innerWidth - cw) / 2}px`,
+        top: `${(view.innerHeight - ch) / 2}px`,
+        width: `${cw}px`,
+        height: `${ch}px`,
+    })
+    const k = PROFILES[profile].scale
+    const fw = cw * k
+    const fh = Math.min(cw / 1.42, ch) * k
+    const context = canvas.getContext("2d")!
+    context.clearRect(0, 0, cw, ch)
+    context.fillStyle = "rgba(0, 0, 0, 0.7)"
+    context.fillRect(0, 0, cw, ch)
+    context.beginPath()
+    context.roundRect((cw - fw) / 2, (ch - fh) / 2, fw, fh, 20)
+    context.globalCompositeOperation = "destination-out"
+    context.fill()
+    context.globalCompositeOperation = "source-over"
+    context.strokeStyle = "#fff"
+    context.lineWidth = 3
+    context.stroke()
+}
+
+/** Where the white line round the hole in Scanovate's overlay shows in the window. */
+function drawnFrame(canvas: HTMLCanvasElement): DOMRect {
+    const context = canvas.getContext("2d")!
+    const ends = (data: Uint8ClampedArray) => {
+        const white: number[] = []
+        for (let at = 0; at < data.length / 4; at++) {
+            if (data[at * 4 + 3] > 200 && data[at * 4] > 200) white.push(at)
+        }
+        return [white[0], white[white.length - 1] + 1]
+    }
+    const [left, right] = ends(
+        context.getImageData(0, Math.floor(canvas.height / 2), canvas.width, 1).data
+    )
+    const [top, bottom] = ends(
+        context.getImageData(Math.floor(canvas.width / 2), 0, 1, canvas.height).data
+    )
+    const rect = canvas.getBoundingClientRect()
+    const x = (at: number) => rect.left + (at / canvas.width) * rect.width
+    const y = (at: number) => rect.top + (at / canvas.height) * rect.height
+    return new DOMRect(
+        Math.min(x(left), x(right)),
+        y(top),
+        Math.abs(x(right) - x(left)),
+        y(bottom) - y(top)
+    )
+}
+
+/**
+ * Scanovate's real document page in a window `size` big, as its bundle lays
+ * it out: the video filling the window, contained, from a 1280x720 camera; its
+ * overlay canvas; and its close button, title, instruction, sweeping line and
+ * hidden card animation, all in the video's box.
+ */
+async function realScanovatePage(
+    size: Size,
+    profile: Profile = "mobile",
+    side: FakeCameraTrack = {facingMode: "environment"}
+) {
+    const picture: Size = [1280, 720]
+    const page = framePage(side, picture)
+    page.frame.setAttribute("style", `width: ${size[0]}px; height: ${size[1]}px; border: 0`)
+    const shown = page.target.document
+    shown.body.style.margin = "0"
+    const element = (tag: string, className: string, style: string) => {
+        const made = shown.createElement(tag)
+        made.className = className
+        made.setAttribute("style", style)
+        return made
+    }
+    const screenshot = element("div", "screenshot-container", "width: 100vw; height: 100vh")
+    const box = element(
+        "div",
+        "video-container",
+        "position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #000"
+    )
+    const video = element(
+        "video",
+        "video-element",
+        "width: 100vw; height: 100vh; object-fit: contain"
+    ) as HTMLVideoElement
+    const capture = element("canvas", "capture-canvas", "display: none")
+    const close = element(
+        "button",
+        "close-button",
+        "position: absolute; top: 10px; right: 0; width: 60px; padding: 1em; z-index: 10"
+    )
+    close.textContent = "X"
+    const overlay = element("canvas", "overlay-canvas", "position: absolute") as HTMLCanvasElement
+    const lineHolder = element("div", "", "")
+    lineHolder.append(
+        element("div", "vertical-line", "position: absolute; width: 3px; height: 100%")
+    )
+    const gif = element("img", "flip-card-gif", "display: none")
+    const title = element(
+        "div",
+        "title",
+        `position: absolute; top: ${PROFILES[profile].title}px; color: #fff; font-size: clamp(1rem, 3vw, 2.5rem)`
+    )
+    title.textContent = "Scan the photo page of your passport"
+    const instruction = element(
+        "div",
+        "instruction_and_checkmark_holder",
+        "position: absolute; color: #fff"
+    )
+    instruction.textContent = "Place Card Here"
+    box.append(video, capture, close, overlay, lineHolder, gif, title, instruction)
+    screenshot.append(box)
+    shown.body.append(screenshot)
+    video.srcObject = await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
+    const draw = () => drawOverlay(overlay, picture, profile)
+    draw()
+    return {page, box, video, overlay, close, title, instruction, draw}
 }
 
 /** Whether a box covers a whole window `size` big. */
@@ -996,8 +1130,15 @@ describe("fillFrame", () => {
             const drawn = card.getBoundingClientRect()
             expect(drawn.left, `${size}`).toBeGreaterThanOrEqual(FILL_CLEAR_X - 0.01)
             expect(drawn.right, `${size}`).toBeLessThanOrEqual(size[0] - FILL_CLEAR_X + 0.01)
-            expect(drawn.top, `${size}`).toBeGreaterThanOrEqual(FILL_CLEAR_TOP - 0.01)
-            expect(drawn.bottom, `${size}`).toBeLessThanOrEqual(size[1] - FILL_CLEAR_BOTTOM + 0.01)
+            // A camera that covers the window is never moved in from its
+            // edges to keep the frame under the title's clearance: the frame
+            // then stays where it is in the window, wholly in it.
+            const box = video.parentElement!.getBoundingClientRect()
+            const coversDown = box.top <= 0.5 && box.bottom >= size[1] - 0.5
+            const clearTop = coversDown ? 0 : FILL_CLEAR_TOP
+            const clearBottom = coversDown ? 0 : FILL_CLEAR_BOTTOM
+            expect(drawn.top, `${size}`).toBeGreaterThanOrEqual(clearTop - 0.01)
+            expect(drawn.bottom, `${size}`).toBeLessThanOrEqual(size[1] - clearBottom + 0.01)
             expect(coverage(video, size), `${size}`).toBeGreaterThan(0.5)
         }
     })
@@ -1052,6 +1193,95 @@ describe("fillFrame", () => {
     it("does nothing in a frame out of reach or with none", () => {
         expect(() => fillFrame(outOfReach)).not.toThrow()
         expect(() => fillFrame(null)).not.toThrow()
+    })
+})
+
+describe("fillFrame on Scanovate's real page in a kiosk tablet held sideways", () => {
+    const tablet: Size = [1480, 924]
+    const fillOf = (page: ReturnType<typeof framePage>, box: Element) => {
+        const style = page.target.getComputedStyle(box)
+        return [style.scale, style.translate]
+    }
+
+    it("keeps the camera covering the window, with no band above it", async () => {
+        const {page, box, video} = await realScanovatePage(tablet)
+        fillFrame(page.target)
+        const shown = box.getBoundingClientRect()
+        expect(shown.top).toBeLessThanOrEqual(0.5)
+        expect(shown.bottom).toBeGreaterThanOrEqual(tablet[1] - 0.5)
+        expect(covers(video, tablet)).toBe(true)
+    })
+
+    it("takes the frame the document goes in from Scanovate's overlay canvas", async () => {
+        const {page, overlay, close, title, instruction} = await realScanovatePage(tablet)
+        const before = drawnFrame(overlay)
+        expect(before.top).toBeCloseTo(87, -1)
+        expect(before.bottom).toBeCloseTo(837, -1)
+        fillFrame(page.target)
+        for (const part of [close, title, instruction]) {
+            expect(part.hasAttribute("data-sequent-fill-part")).toBe(false)
+        }
+        const frame = drawnFrame(overlay)
+        expect(frame.top).toBeGreaterThanOrEqual(0)
+        expect(frame.bottom).toBeLessThanOrEqual(tablet[1])
+        expect(Math.abs(frame.left + frame.width / 2 - tablet[0] / 2)).toBeLessThanOrEqual(1)
+        // Scaled by little more than the bleed: the frame stays where Scanovate drew it.
+        expect(Math.abs(frame.top - before.top)).toBeLessThan(5)
+        expect(
+            Number.parseFloat(
+                page.target.getComputedStyle(
+                    page.target.document.querySelector(".video-container")!
+                ).scale
+            )
+        ).toBeCloseTo(1, 2)
+    })
+
+    it("leaves the page as it is in Scanovate's desktop profile, its frame already clear", async () => {
+        const {page, box, overlay} = await realScanovatePage(tablet, "desktop")
+        const before = drawnFrame(overlay)
+        fillFrame(page.target)
+        const style = page.target.getComputedStyle(box)
+        const scale = style.scale === "none" ? 1 : Number.parseFloat(style.scale)
+        expect(scale).toBeCloseTo(1, 2)
+        const moved =
+            style.translate === "none" ? [0, 0] : style.translate.split(" ").map(Number.parseFloat)
+        for (const shift of moved) expect(Math.abs(shift)).toBeLessThanOrEqual(1)
+        const after = drawnFrame(overlay)
+        expect(after.top).toBeCloseTo(before.top, 0)
+        expect(covers(box, tablet)).toBe(true)
+    })
+
+    it("fills the window with the front camera's mirror, the frame in the middle", async () => {
+        const {page, box, video, overlay} = await realScanovatePage(tablet, "mobile", {
+            facingMode: "user",
+        })
+        const stop = watchFrame({contentWindow: page.target}, CameraFacing.Front, () => () => {})
+        expect(turned(video)).toBe(true)
+        expect(turned(overlay)).toBe(false)
+        const shown = box.getBoundingClientRect()
+        expect(shown.top).toBeLessThanOrEqual(0.5)
+        expect(shown.bottom).toBeGreaterThanOrEqual(tablet[1] - 0.5)
+        const frame = drawnFrame(overlay)
+        // The mirror moves the page's parts back by whole pixels, and the
+        // canvas is a pixel wider than the window.
+        expect(Math.abs(frame.left + frame.width / 2 - tablet[0] / 2)).toBeLessThanOrEqual(1.5)
+        expect(frame.bottom).toBeLessThanOrEqual(tablet[1])
+        stop()
+    })
+
+    it("changes nothing when it looks again, or after the window is resized and back", async () => {
+        const {page, box, draw} = await realScanovatePage(tablet)
+        fillFrame(page.target)
+        const first = fillOf(page, box)
+        fillFrame(page.target)
+        expect(fillOf(page, box)).toEqual(first)
+        page.frame.style.width = "1200px"
+        draw()
+        fillFrame(page.target)
+        page.frame.style.width = `${tablet[0]}px`
+        draw()
+        fillFrame(page.target)
+        expect(fillOf(page, box)).toEqual(first)
     })
 })
 
