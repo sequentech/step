@@ -107,11 +107,10 @@ fn main() -> Result<()> {
 async fn run(args: &Cli) -> Result<()> {
     braid::util::init_log(true);
 
-    let default_panic = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        default_panic(info);
-        std::process::exit(1);
-    }));
+    // No exit-on-panic hook: the hook runs before unwinding, so it would end
+    // the process before SessionM::step can turn a trustee-step panic into an
+    // error for that board. A panic elsewhere in a SessionSet ends only its
+    // task, and SessionMaster::refresh_sets rebuilds the set.
 
     cfg_if::cfg_if! {
         if #[cfg(feature = "jemalloc")] {
