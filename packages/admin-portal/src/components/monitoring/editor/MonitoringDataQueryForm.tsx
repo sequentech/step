@@ -20,6 +20,7 @@ import {
     Typography,
 } from "@mui/material"
 import {setIn} from "@/components/monitoring/lib/yamlPatch"
+import {reasonText} from "@/components/monitoring/lib/notices"
 import {
     SCOPE_SELECTORS,
     asWidget,
@@ -132,7 +133,9 @@ export const MonitoringDataQueryForm: React.FC<MonitoringDataQueryFormProps> = (
             </FormControl>
             {info?.producer === "NOT_CONNECTED" ? (
                 <Alert severity="info">
-                    {t("monitoring.editor.dataQuery.notConnected", {reason: info.reason ?? ""})}
+                    {t("monitoring.editor.dataQuery.notConnected", {
+                        reason: info.reason ? reasonText(t, info.reason) : "",
+                    })}
                 </Alert>
             ) : null}
             {several ? (

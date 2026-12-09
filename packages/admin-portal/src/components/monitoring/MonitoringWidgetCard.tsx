@@ -24,6 +24,7 @@ import {
     EProducerState,
     EWidgetFailure,
     EWidgetRenderState,
+    EMonitoringNotice,
     type MonitoringRenderWidgetQuery,
     type MonitoringRenderWidgetVariables,
     type MonitoringScope,
@@ -69,6 +70,8 @@ export interface MonitoringWidgetContext {
     /** The update being exported is gone: the dashboard is asked for the current one. */
     onSnapshotPruned?: () => void
     configure: EMonitoringCapability
+    /** Who delivers the attack detection feed, as the event's monitoring settings name them. */
+    detectionsOwner?: string | null
 }
 
 export interface MonitoringWidgetCardProps {
@@ -204,6 +207,16 @@ export function MonitoringWidgetCard({cell, context}: MonitoringWidgetCardProps)
                 />
             )
         }
+        if (
+            render.state === EWidgetRenderState.NOT_CONNECTED &&
+            render.notices.some(
+                (notice) =>
+                    notice === EMonitoringNotice.VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY ||
+                    notice === EMonitoringNotice.VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION
+            )
+        ) {
+            return null // The notice below explains why the scope can't show vote timing.
+        }
         if (render.state === EWidgetRenderState.RENDERED && render.svg) {
             return (
                 <MonitoringChartFrame
@@ -292,7 +305,7 @@ export function MonitoringWidgetCard({cell, context}: MonitoringWidgetCardProps)
                     </Box>
                     {render?.notices.map((notice) => (
                         <Typography key={notice} variant="caption" color="text.secondary">
-                            {noticeText(t, notice)}
+                            {noticeText(t, notice, {detectionsOwner: context.detectionsOwner})}
                         </Typography>
                     ))}
                 </Stack>
@@ -307,6 +320,7 @@ export function MonitoringWidgetCard({cell, context}: MonitoringWidgetCardProps)
                     tables={render.tables}
                     queries={widgetQueries(widget)}
                     notices={render.notices}
+                    detectionsOwner={context.detectionsOwner}
                 />
             ) : null}
             {context.snapshot ? (

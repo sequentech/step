@@ -37,6 +37,16 @@
             Timestamp:
             <span class="value" class="timestamp-content">{{datetime_zone timestamp output_format="%B %d, %Y %H:%M"}}</span>
           </div>
+          {{#if post}}
+          <div class="key">
+            Post: <span class="value">{{post}}</span>
+          </div>
+          {{/if}}
+          {{#if country}}
+          <div class="key">
+            Country: <span class="value">{{country}}</span>
+          </div>
+          {{/if}}
         </div>
       </p>
 

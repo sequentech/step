@@ -1680,3 +1680,46 @@ fn a_filter_must_be_a_configured_dimension() {
         "widgets.w.query.filters.status",
     );
 }
+
+#[test]
+fn detection_thresholds_default_and_refuse_zero() {
+    let defaults = parse_settings(SETTINGS).value.expect("settings");
+    assert_eq!(defaults.detections, None);
+    assert_eq!(
+        defaults.detections(),
+        crate::monitoring::config::DetectionSettings {
+            owner: None,
+            credential_stuffing_failures: 20,
+            otp_abuse_requests: 20,
+        }
+    );
+
+    let tuned = parse_settings(&format!(
+        "{SETTINGS}\ndetections: {{owner: \" Security team \", otp_abuse_requests: 5}}\n"
+    ));
+    assert_accepted(&tuned.report);
+    let detections = tuned.value.expect("tuned settings").detections();
+    assert_eq!(detections.owner(), Some("Security team"));
+    assert_eq!(detections.credential_stuffing_failures, 20);
+    assert_eq!(detections.otp_abuse_requests, 5);
+
+    for (block, path) in [
+        (
+            "{credential_stuffing_failures: 0}",
+            "detections.credential_stuffing_failures",
+        ),
+        ("{otp_abuse_requests: 0}", "detections.otp_abuse_requests"),
+        ("{owner: \" \"}", "detections.owner"),
+    ] {
+        assert_refused(
+            &settings_report(&format!("{SETTINGS}\ndetections: {block}\n")),
+            Code::InvalidValue,
+            path,
+        );
+    }
+    assert!(
+        !settings_report(&format!("{SETTINGS}\ndetections: {{lockouts: 3}}\n"))
+            .is_accepted(),
+        "an unknown threshold is refused rather than ignored"
+    );
+}

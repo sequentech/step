@@ -243,6 +243,8 @@ pub async fn get_results_contest(
     }
 }
 
+/// Inserts the results of each contest into the results event
+/// `results_event_id`, returning the rows inserted.
 #[instrument(err, skip(hasura_transaction, contests))]
 pub async fn insert_results_contests(
     hasura_transaction: &Transaction<'_>,
@@ -456,7 +458,7 @@ pub async fn insert_results_contests(
     let rows: Vec<Row> = hasura_transaction
         .query(&statement, &[&json_data])
         .await
-        .map_err(|err| anyhow!("Error inserting rows: {}", err))?;
+        .context("Error inserting the results_contest rows")?;
 
     let values: Vec<ResultsContest> = rows
         .into_iter()

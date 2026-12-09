@@ -62,10 +62,42 @@ pub enum TrusteeStatus {
     HALTED,
 }
 
+/// Who holds a trustee's keys.
+#[derive(
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    Copy,
+    EnumString,
+    Default,
+)]
+pub enum TrusteeKeysCustody {
+    /// The trustee's runner keeps its keys itself.
+    #[default]
+    SELF_HELD,
+    /// The trustee's keys are kept sealed to the HSM.
+    HSM_SEALED,
+}
+
+impl TrusteeKeysCustody {
+    fn is_self_held(&self) -> bool {
+        *self == TrusteeKeysCustody::SELF_HELD
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Trustee {
     pub name: String,
     pub status: TrusteeStatus,
+    /// Ceremonies stored before keys could be sealed name none: their
+    /// trustees hold their own keys. Left out when self-held, so those
+    /// stored statuses keep their shape.
+    #[serde(default, skip_serializing_if = "TrusteeKeysCustody::is_self_held")]
+    pub keys_custody: TrusteeKeysCustody,
 }
 
 /// Why a keys ceremony ended in [`KeysCeremonyExecutionStatus::FAILED`].
@@ -264,6 +296,11 @@ pub enum TallyFailureReason {
     /// A trustee halted its session over a tally board and reported it; the
     /// detail names the trustee and carries braid's error.
     TRUSTEE_HALTED,
+    /// Stored cast votes sealed to the election event's HSM key can't be
+    /// counted as stored: they don't open, don't match their hashes or their
+    /// ballot box's seal, or are stored in plaintext. The detail names the
+    /// areas and the ballots.
+    SEALED_BALLOTS_REFUSED,
 }
 
 /// What ended a tally session, kept so the failure survives the task that saw

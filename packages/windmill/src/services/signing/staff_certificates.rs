@@ -466,7 +466,7 @@ pub async fn revoke_registration(
                 event,
                 request_id,
                 officer,
-                &name,
+                &format!("the certificate {name} that signed it was revoked"),
             )
             .await?
             {
@@ -521,16 +521,17 @@ pub async fn revoke_registration(
     })
 }
 
-/// Cancels a waiting request the revoked key signed, and stages its
-/// SigningRequestCancelled entries (USER: the Security Officer). `None`
-/// when it is no longer waiting.
-async fn cancel_for_revocation(
+/// Cancels a waiting request a revoked certificate's key (or a disabled
+/// server-held key) signed, and stages its SigningRequestCancelled entries
+/// (USER: the Security Officer); `cause` ends the description. `None` when
+/// it is no longer waiting.
+pub(crate) async fn cancel_for_revocation(
     hasura_transaction: &Transaction<'_>,
     tenant_id: Uuid,
     election_event_id: Uuid,
     request_id: Uuid,
     officer: &Actor,
-    certificate_name: &str,
+    cause: &str,
 ) -> Result<Option<SigningRequestRow>> {
     let Some(request) =
         lock_signing_request(hasura_transaction, tenant_id, election_event_id, request_id).await?
@@ -570,10 +571,7 @@ async fn cancel_for_revocation(
                 election_id: cancelled.election_id,
                 area_id: cancelled.area_id,
             },
-            description: format!(
-                "Cancelled signing request {}: the certificate {certificate_name} that signed it was revoked",
-                cancelled.code
-            ),
+            description: format!("Cancelled signing request {}: {cause}", cancelled.code),
             details: json!({
                 "election_id": cancelled.election_id,
                 "area_id": cancelled.area_id,

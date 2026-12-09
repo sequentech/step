@@ -73,10 +73,15 @@ fn stamp_line() -> String {
 
 fn preview_data(base: &str) -> Map<String, Value> {
     let text = fs::read_to_string(public_assets().join(format!("{base}.json"))).unwrap();
-    match serde_json::from_str(&text).unwrap() {
+    let mut data = match serde_json::from_str(&text).unwrap() {
         Value::Object(data) => data,
         other => panic!("{base}.json is not an object: {other}"),
-    }
+    };
+    // The renderer adds the event's time zone, which `datetime_zone` reads;
+    // the preview files leave it out.
+    data.entry("electionEventTimezone")
+        .or_insert_with(|| json!("Asia/Manila"));
+    data
 }
 
 fn user_template(base: &str) -> String {
@@ -106,7 +111,7 @@ fn every_default_report_template_names_the_configuration_and_the_copy() {
 
 /// The reports the platform generates from the Reports tab and the tally,
 /// drawn with their preview data.
-const PREVIEWED: [&str; 8] = [
+const PREVIEWED: [&str; 10] = [
     "electoral_results",
     "initialization_report",
     "activity_logs",
@@ -115,6 +120,8 @@ const PREVIEWED: [&str; 8] = [
     "ballot_receipt",
     "manual_verification",
     "credentials",
+    "enrollment_status",
+    "configuration_report",
 ];
 
 #[test]

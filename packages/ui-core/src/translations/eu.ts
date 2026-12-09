@@ -192,6 +192,9 @@ const basqueTranslation: TranslationType = {
         },
         hash: {
             header: "Hasha:",
+            copy: "Kopiatu hasha",
+            copied: "Hasha kopiatu da",
+            copyUnavailable: "Ezin da hemen kopiatu. Hasha hautatuta dago: kopiatu teklatuarekin.",
         },
         logout: {
             buttonText: "Saioa itxi",
@@ -217,6 +220,8 @@ const basqueTranslation: TranslationType = {
                 "Hauteskundeak {{years}} urte, {{months}} hilabete, {{weeks}} aste, {{days}} egun, {{hours}} ordu, {{minutes}} minutu, {{seconds}} segundu barru hasiko dira",
             openElection: "Ireki",
             closedElection: "Itxita",
+            pausedElection: "Etenda",
+            notStartedElection: "Hasi gabe",
             voted: "Bozkatua",
             notVoted: "Bozkatu gabe",
             resultsButton: "Txartelaren Emaitzak",
@@ -247,7 +252,7 @@ const basqueTranslation: TranslationType = {
             warningsStrict:
                 "Modu zorrotza aktibatuta dago, beraz, hauek eraikuntza geldiarazten dute.",
             messages: {
-                area: {
+                "area": {
                     "cycle": {
                         lead: "Barrutiak bata bestearen barruan",
                         text: 'Barrutiak bata bestearen barruan — "{{area}}" barrutia gurasoen begizta baten parte da, eta horrek Administrazio Ataria blokeatuko luke.',
@@ -285,13 +290,13 @@ const basqueTranslation: TranslationType = {
                         text: 'Barruti gurasoa ezezaguna — ezerk ez du "{{parent}}" identifikatzailea.',
                     },
                 },
-                ballot: {
+                "ballot": {
                     "no-elections": {
                         lead: "Hauteskunderik ez",
                         text: "Hauteskunderik ez — hauteskunde-gertaera batek gutxienez bat behar du.",
                     },
                 },
-                bundle: {
+                "bundle": {
                     "duplicate-id": {
                         lead: "Identifikatzailea bi aldiz",
                         text: "Identifikatzailea bi aldiz — {{kind}} barruko {{id}} {{previous}}(e)k ere erabiltzen du.",
@@ -321,7 +326,19 @@ const basqueTranslation: TranslationType = {
                         text: 'Tenanta ez da identifikatzaile bat — "{{value}}" ez da tenant ID baliozkoa.',
                     },
                 },
-                candidate: {
+                "candidate": {
+                    "inline-photo": {
+                        lead: "Hautagaiaren argazki baliogabea",
+                        text: "Hautagaiaren argazki baliogabea — Erabili PNG edo JPEG estatiko bakarra hautagai bakoitzerako, eskuz idazteko aukeretarako izan ezik. Egiaztatu fitxategiaren eta lan-liburuaren mugak.",
+                    },
+                    "sql-photo": {
+                        lead: "SQL argazki baliogabea",
+                        text: "SQL argazki baliogabea — PICTURE eremuak BLOB motakoa izan behar du, eta PNG, JPEG, WebP edo AVIF irudi estatiko bat eduki behar du, inportazio-mugen barruan. Esportatu irudia EXIF biraketarik eta AVIF bistaratze-transformaziorik gabe.",
+                    },
+                    "photo-source-conflict": {
+                        lead: "Argazkiaren bi iturri",
+                        text: "Argazkiaren bi iturri — Gorde argazkia SQLko PICTURE eremuan edo Exceleko image_data_url zutabean, baina ez bietan.",
+                    },
                     "contest-missing": {
                         lead: "Hautagaiaren bozketa falta da",
                         text: "Hautagaiaren bozketa falta da — hautagaia fitxategi honetan ez dagoen bozketa batena da.",
@@ -343,7 +360,7 @@ const basqueTranslation: TranslationType = {
                         text: "Irudia erregistratu gabe — hautagai baten irudia boto-txartelean dago eta ezerk ez du erregistratzen zein dokumentu den, beraz, gero ezin izango da plataforman aldatu edo kendu.",
                     },
                 },
-                census: {
+                "census": {
                     "column-not-declared": {
                         lead: "Errolda-zutabea deklaratu gabe",
                         text: "Errolda-zutabea deklaratu gabe — {{message}}",
@@ -365,7 +382,7 @@ const basqueTranslation: TranslationType = {
                         text: "Zip barruko errolda ezin da irakurri — {{message}}",
                     },
                 },
-                channels: {
+                "channels": {
                     "early-voting-closed": {
                         lead: "Aurretiazko botoa desaktibatuta",
                         text: "Aurretiazko botoa desaktibatuta — {{areas}}(e)k aurretiazko botoa baimentzen dute eta gertaerak ez du kanal hori irekitzen, beraz, ezarpenak ez du ezer egiten.",
@@ -391,13 +408,13 @@ const basqueTranslation: TranslationType = {
                         text: 'Bozkatzeko modu ezezaguna — ezerk ez du "{{name}}" irakurtzen. Plataformak kontuan hartzen dituen bozkatzeko moduak {{allowed}} dira.',
                     },
                 },
-                contacts: {
+                "contacts": {
                     none: {
                         lead: "Harremanetarako punturik ez",
                         text: "Harremanetarako punturik ez — hauteskunde egunean hauei deitzen zaie.",
                     },
                 },
-                contest: {
+                "contest": {
                     "algorithm-unknown": {
                         lead: "Zenbaketa-metodo ezezaguna",
                         text: 'Zenbaketa-metodo ezezaguna — "{{value}}" ez da zenbaketa-algoritmo bat. Plataformak {{allowed}} onartzen ditu.',
@@ -511,13 +528,13 @@ const basqueTranslation: TranslationType = {
                         text: "Idatzizko botoa idazteko lekurik gabe — idatzizko hautagaiak baimenduta daude eta bozketak ez du horretarako tarterik, beraz, hautesle batek ez du izen bat idazteko lekurik.",
                     },
                 },
-                delivery: {
+                "delivery": {
                     "no-importable": {
                         lead: "Artxibo inportagarririk ez",
                         text: "Artxibo inportagarririk ez — zip honek plan bat du, baina ez Administrazio Atariak inportatzen duen artxiboa, beraz, ez ditu errolda eta hark aipatzen dituen fitxategiak.",
                     },
                 },
-                design: {
+                "design": {
                     "no-stable-key": {
                         lead: "Gakorik gabeko boto-txartel diseinua",
                         text: "Gakorik gabeko boto-txartel diseinua — {{kind}} {{id}} elementuak ez du izenik ez kanpoko IDrik, beraz, bere boto-txartel diseinuak ezin dira ezagutu inportazio baten ondoren.",
@@ -527,7 +544,7 @@ const basqueTranslation: TranslationType = {
                         text: "Boto-txartel estiloa ezin da irakurri — ezin izan da plataformaren boto-txartel estiloa irakurri bere diseinuaren laburpena kalkulatzeko: {{reason}}",
                     },
                 },
-                election: {
+                "election": {
                     "channels-differ": {
                         lead: "Hauteskundea eta gertaera ez datoz bat",
                         text: "Hauteskundea eta gertaera ez datoz bat — {{channels}} gertaerarenaren desberdina da, beraz, hauteskunde honen hasiera-kontrolak ez lirateke bat etorriko.",
@@ -561,7 +578,15 @@ const basqueTranslation: TranslationType = {
                         text: "Baliogabetzea bigarren aukerarik gabe — hautesle batek emandako boto-txartel bat baztertu dezake eta ez du hura ordezkatzeko bigarren saiakerarik.",
                     },
                 },
-                event: {
+                "event": {
+                    "ballot-identity-unknown": {
+                        lead: "Boto-paperaren identitate ezezaguna",
+                        text: "Boto-paperaren identitate ezezaguna — '{{value}}' ez da onartzen. Erabili voter-id edo pseudonym.",
+                    },
+                    "pseudonym-incompatible": {
+                        lead: "Ezizenaren ezarpen bateraezinak",
+                        text: "Ezizenaren ezarpen bateraezinak — {{reason}}. Plataformak ez du konfigurazio hau inportatzea onartzen.",
+                    },
                     "checks-period-invalid": {
                         lead: "Egiaztatze-epea ez da baliozkoa",
                         text: "Egiaztatze-epea ez da baliozkoa — ezin izan da irakurri hautesleek emandako botoa egiaztatzeko duten epea: {{reason}}",
@@ -579,7 +604,7 @@ const basqueTranslation: TranslationType = {
                         text: 'Gertaeraren ezarpen ezezaguna — "{{value}}" ez da {{key}}(r)entzako balio baliozkoa. Plataformak {{allowed}} onartzen ditu.',
                     },
                 },
-                file: {
+                "file": {
                     "shared-scanovate-config": {
                         lead: "Scanovateren konfigurazio partekatua",
                         text: "Scanovateren konfigurazio partekatua — Scanovate autentifikatzailearen konfigurazioa beste hornitzaile batekin partekatzen da. Eman Scanovateri bere konfigurazioa esportatu edo inportatu aurretik.",
@@ -603,6 +628,10 @@ const basqueTranslation: TranslationType = {
                     "masked-integration-secret": {
                         lead: "Integrazio-sekretu ezkutatua",
                         text: "Integrazio-sekretu ezkutatua — Scanovate-ren '{{config}}' konfigurazioak Keycloak-en marka (**********) du liveness sekretuaren ordez, eta inportatuz gero marka hori instalatuko litzateke. Esportatu gertaera berriro integrazio-sekretuak barne; Scanovate-k beste autentifikatzaile batekin partekatzen duen konfigurazio batek berea behar du lehenik.",
+                    },
+                    "masked-scanovate-settings": {
+                        lead: "Scanovate-ren ezarpenak kanpoan utzi dira",
+                        text: "Scanovate-ren ezarpenak kanpoan utzi dira — Scanovate-ren '{{config}}' konfigurazioak Keycloak-en marka (**********) du ezarpen hauen ordez: {{settings}}. Gertaera esportatu zuen zerbitzariak ez ditu erabiltzen, eta haien balioak ez dira iritsi; kanpoan uzten dira eta zerbitzari honen balio lehenetsiak aplikatzen dira. Berrikusi konfigurazioa inportazioaren ondoren.",
                     },
                     "not-a-bundle": {
                         lead: "Ez da hauteskunde-gertaera baten esportazioa",
@@ -629,13 +658,19 @@ const basqueTranslation: TranslationType = {
                         text: "Beste bertsio nagusi bat — fitxategia {{found}} bertsiotik dator, plataforma honen {{current}} bertsioaz bestelako bertsio nagusi batetik. Desberdintasun horrek ez du inportazioa blokeatzen, eta fitxategiaren gainerako egiaztapenek bere horretan jarraitzen dute; bertsio honek onartzen ez dituen ezarpenak agian ez dira inportatuko.",
                     },
                 },
-                identifier: {
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "SQL zutabeen pasahitza falta da",
+                        text: "SQL zutabeen pasahitza falta da — EncryptedSqlColumns orriak SQL zutabe zifratuak zerrendatzen ditu, eta horiek irakurtzeko SQL zutabeen pasahitza eta IV partekatua behar dira. Sartu biak.",
+                    },
+                },
+                "identifier": {
                     duplicate: {
                         lead: "Identifikatzailea bi aldiz",
                         text: 'Identifikatzailea bi aldiz — "{{identifier}}" {{first}}(e)k erabiltzen du dagoeneko. Identifikatzaileak bakarrak dira hauteskunde-gertaera osoan, beraz, bigarrenak lehena ordezkatzen du, gehitu beharrean.',
                     },
                 },
-                ivr: {
+                "ivr": {
                     "language-not-spoken": {
                         lead: "Hizkuntza ez dago telefonoz eskuragarri",
                         text: "Hizkuntza ez dago telefonoz eskuragarri — deiak ingelesez, frantsesez eta gaztelaniaz baino ez du hitz egiten, beraz {{languages}} ez zaie deitzaileei eskaintzen.",
@@ -648,13 +683,13 @@ const basqueTranslation: TranslationType = {
                             "Deiaren mezu bat falta da — {{prompts}} ez du testurik «{{language}}» hizkuntzan, eta sistema telefonikoak dei guztiak baztertzen ditu izan arte.",
                     },
                 },
-                labels: {
+                "labels": {
                     "in-use": {
                         lead: "Baimen-etiketak erabilita",
                         text: "Baimen-etiketak erabilita — {{labels}}. Etiketa bat duen guztia ezkutatuta geratzen da etiketa hori ez duen administratzaile ororentzat, beraz, hau inportatzen duenak horietako bat behar du bere kontuan; bestela, Administrazio Atariak zerrenda hutsa erakutsiko dio.",
                     },
                 },
-                languages: {
+                "languages": {
                     "default-not-offered": {
                         lead: "Hizkuntza lehenetsia ez dago eskainita",
                         text: 'Hizkuntza lehenetsia ez dago eskainita — "{{chosen}}" ez dago {{offered}} artean, beraz, hautesleek lehenengoa jasoko lukete.',
@@ -668,7 +703,7 @@ const basqueTranslation: TranslationType = {
                         text: "Hizkuntzarik ez — boto-txartelak ingelesera jotzen du, eta hori segurtasun-sare bat da, ez aukera bat.",
                     },
                 },
-                link: {
+                "link": {
                     "area-missing": {
                         lead: "Falta den barruti baterako boto-txartel esteka",
                         text: "Falta den barruti baterako boto-txartel esteka — bozketa bat fitxategi honetan ez dagoen barruti baten boto-txartelean jartzen da.",
@@ -678,7 +713,7 @@ const basqueTranslation: TranslationType = {
                         text: "Falta den bozketa baterako boto-txartel esteka — barruti baten boto-txartelak fitxategi honetan ez dagoen bozketa bat zerrendatzen du.",
                     },
                 },
-                logo: {
+                "logo": {
                     "file-and-link": {
                         lead: "Bi logotipo",
                         text: 'Bi logotipo — plan honek igotako logotipo bat ("{{file}}") eta esteka bat ("{{url}}") ditu. Fitxategia bidaltzen da; esteka ez da kontuan hartzen.',
@@ -692,7 +727,7 @@ const basqueTranslation: TranslationType = {
                         text: 'Logotipoaren fitxategia hutsik — "{{file}}" logotipo gisa adierazten da eta ez du byterik. Artxiboko sarrera huts batek inportazioa huts eginarazten du, irudi bat galdu beharrean.',
                     },
                 },
-                material: {
+                "material": {
                     "empty-document": {
                         lead: "Dokumentu hutsa duen materiala",
                         text: "Dokumentu hutsa duen materiala — ezerezerako esteka gisa inportatuko litzateke. Fitxategirik ez duen material baterako, utzi dokumentua guztiz kanpo.",
@@ -718,13 +753,13 @@ const basqueTranslation: TranslationType = {
                         text: "Beste gertaera bateko materiala — laguntza-material hau beste hauteskunde-gertaera batena da.",
                     },
                 },
-                messages: {
+                "messages": {
                     "weekly-no-time": {
                         lead: "Ordurik gabeko errepikapena",
                         text: "Ordurik gabeko errepikapena — mezu bat astero errepikatzen da, baina ez du esaten zer ordutan, beraz, bidaltzen duenak inork idatzi ez duen ordu bat aukeratu beharko du.",
                     },
                 },
-                passwords: {
+                "passwords": {
                     "column-already-there": {
                         lead: "Pasahitzak bi aldiz emanda",
                         text: "Pasahitzak bi aldiz emanda — erroldak badu dagoeneko pasahitz-zutabe bat, beraz, sortutako pasahitzak galdera berari emandako bigarren erantzuna lirateke. Kendu zutabea edo desaktibatu sorkuntza.",
@@ -738,7 +773,39 @@ const basqueTranslation: TranslationType = {
                         text: "Hazirik gabeko pasahitzak — haziak eragiten du berreraikuntza batek pasahitz berak sortzea, berriak sortu beharrean.",
                     },
                 },
-                package: {
+                "package": {
+                    "companion-of-companion": {
+                        lead: "Lagun-gertaera duen azken proba",
+                        text: "Lagun-gertaera duen azken proba — {{external_id}} azken proba baten izena du; beraz, ezin du lagun-gertaerarik adierazi.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Lagun-gertaera bi aldiz adierazita",
+                        text: "Lagun-gertaera bi aldiz adierazita — konfigurazioak {{role}} lagun-gertaera bat baino gehiago adierazten du.",
+                    },
+                    "companion-external-id": {
+                        lead: "Lagun-gertaeraren kanpo-ID okerra",
+                        text: "Lagun-gertaeraren kanpo-ID okerra — lagun-gertaerak {{expected}} izan behar du, eta konfigurazioak {{actual}} dio.",
+                    },
+                    "ambiguous-signature-member": {
+                        lead: "Sinadura-fitxategi anbiguoa",
+                        text: "Sinadura-fitxategi anbiguoa — {{file}} fitxategiak sinadura-fitxategiaren izen zehatza izan behar du, eta paketearen erroan egon behar du.",
+                    },
+                    "webauthn-not-enabled": {
+                        lead: "Segurtasun-giltzen sinadurak desgaituta",
+                        text: "Segurtasun-giltzen sinadurak desgaituta — Inportatzaile hau ez dago arduradunen segurtasun-giltzak egiaztatzeko konfiguratuta. Ez da ezer inportatu.",
+                    },
+                    "webauthn-refused": {
+                        lead: "Segurtasun-giltzen sinadurak baztertuta",
+                        text: "Segurtasun-giltzen sinadurak baztertuta — Ezin izan dira sinadurak edo onespenak egiaztatu: {{reason}}",
+                    },
+                    "content-mismatch": {
+                        lead: "Paketearen edukia ez dator bat",
+                        text: "Paketearen edukia ez dator bat — Manifestuko edukiaren laburpen kriptografikoa ez dator bat paketearen edukiarekin. Ez da ezer inportatu.",
+                    },
+                    "webauthn-not-next": {
+                        lead: "Paketea ez da hurrengo berrikuspena",
+                        text: "Paketea ez da hurrengo berrikuspena — Pakete honek ez dio konfigurazio honetarako inportatutako azken berrikuspenari jarraitzen.",
+                    },
                     "already-imported": {
                         lead: "Dagoeneko inportatuta",
                         text: "Dagoeneko inportatuta — konfigurazio honen {{revision}} berrikuspena lehenago inportatu zen; inportatu berrikuspen berriago bat.",
@@ -883,8 +950,110 @@ const basqueTranslation: TranslationType = {
                         lead: "Manifestua ezin da idatzi",
                         text: "Manifestua ezin da idatzi — ezin izan da manifestua idatzi: {{reason}}",
                     },
+                    "needs-clock": {
+                        lead: "Konfiantzazko ordurik ez",
+                        text: "Konfiantzazko ordurik ez — egiaztapen honek plataformaren erlojua behar du, eta ez da bat ere eman.",
+                    },
+                    "no-signing-policy": {
+                        lead: "Sinadura-politikarik ez",
+                        text: "Sinadura-politikarik ez — 2. formatuko paketeek tenantaren sinadura-politika instalatua behar dute, eta tenant honek ez du.",
+                    },
+                    "mixed-format": {
+                        lead: "Pakete-formatu nahasia",
+                        text: "Pakete-formatu nahasia — manifestuaren formatua eta sinadura-datuak ez datoz bat: 2. formatuko manifestu batek norentzat sinatuta dagoen dio, eta 1. formatukoak ez.",
+                    },
+                    "wrong-tenant": {
+                        lead: "Beste tenant baten paketea",
+                        text: "Beste tenant baten paketea — paketea beste tenant batentzat onetsi eta sinatu zen.",
+                    },
+                    "policy-changed": {
+                        lead: "Sinadura-politika aldatu da",
+                        text: "Sinadura-politika aldatu da — paketea tenant honen egungoa ez den sinadura-politika batekin onetsi eta sinatu zen.",
+                    },
+                    "final-signer-role": {
+                        lead: "Azken sinaduraren rol okerra",
+                        text: "Azken sinaduraren rol okerra — azken sinaduraren rolak final-signer izan behar du.",
+                    },
+                    "final-signer-not-enrolled": {
+                        lead: "Azken sinatzailea ez dago erregistratuta",
+                        text: "Azken sinatzailea ez dago erregistratuta — azken sinadura egin duen gakoa ez dago tenant honetarako erregistratuta.",
+                    },
+                    "final-signer-id-mismatch": {
+                        lead: "Azken sinatzaile okerra",
+                        text: "Azken sinatzaile okerra — paketeak azken sinatzaile bat izendatzen du, eta haren gakoa beste batena da.",
+                    },
+                    "final-signer-approved": {
+                        lead: "Azken sinatzaileak onetsi ere egin du",
+                        text: "Azken sinatzaileak onetsi ere egin du — azken sinatzaileak pakete hau onetsi ere egin du, eta tenant honek bereizita mantentzen ditu.",
+                    },
+                    "approval-algorithm": {
+                        lead: "Onespen-algoritmoa ukatuta",
+                        text: "Onespen-algoritmoa ukatuta — 2. formatuak RSA-PSS edo ECDSA P-256 bidezko onespenak bakarrik onartzen ditu.",
+                    },
+                    "approval-role-label": {
+                        lead: "Onespenaren rola ez da approver",
+                        text: "Onespenaren rola ez da approver — 2. formatuko onespen orok approver rola eraman behar du.",
+                    },
+                    "approver-id-mismatch": {
+                        lead: "Onesle-gakoa ez dago erregistratuta",
+                        text: "Onesle-gakoa ez dago erregistratuta — onespen baten gakoa ez dago izendatzen duen sinatzailearentzat edo tenant honetarako erregistratuta.",
+                    },
+                    "approver-role": {
+                        lead: "Sinatzaileak ezin du onetsi",
+                        text: "Sinatzaileak ezin du onetsi — onespen bat onesle gisa erregistratuta ez dagoen norbaitena da.",
+                    },
+                    "duplicate-signer": {
+                        lead: "Pertsona berak bi aldiz onetsi du",
+                        text: "Pertsona berak bi aldiz onetsi du — erregistratutako pertsona batek behin baino gehiagotan onetsi du, ziurtagiri desberdinekin; pertsona bakoitzak behin onesten du.",
+                    },
+                    "downgrade-refused": {
+                        lead: "1. formatuko paketea ukatuta",
+                        text: "1. formatuko paketea ukatuta — tenant honek 2. formatuko paketeak bakarrik inportatzen ditu.",
+                    },
+                    "companion-display-name": {
+                        lead: "Izen-atzizki okerra",
+                        text: "Izen-atzizki okerra — ERT gertaera baten izenak ERT du amaieran, eta azken proba batenak ez du atzizkirik.",
+                    },
+                    "companion-census-missing": {
+                        lead: "ERT gertaerak ez du errolda",
+                        text: "ERT gertaerak ez du errolda — ERT gertaerak bere errolda sintetikoa behar du paketean; ez da inoiz hautesle ofizialekin inportatzen.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "Azken probak errolda bat du",
+                        text: "Azken probak errolda bat du — azken probako gertaerak errolda ofiziala erabiltzen du, beraz ezin du berea izendatu.",
+                    },
+                    "companion-census-member": {
+                        lead: "ERT erroldaren bide okerra",
+                        text: "ERT erroldaren bide okerra — ERT errolda paketearen barruko fitxategi baterako bide erlatiboa izan behar da.",
+                    },
+                    "companion-census-digest": {
+                        lead: "ERT erroldaren laburpen okerra",
+                        text: "ERT erroldaren laburpen okerra — ERT erroldaren laburpenak minuskulazko 64 digitu hamaseitar izan behar ditu.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "ERT erroldaren laburpena ez dator bat",
+                        text: "ERT erroldaren laburpena ez dator bat — paketeko ERT erroldak ERT gertaerarako sinatutakoa ez den beste laburpen bat du.",
+                    },
+                    "companion-census-absent": {
+                        lead: "ERT errolda ez dago paketean",
+                        text: "ERT errolda ez dago paketean — ERT gertaeraren errolda ez da paketearen fitxategi sinatu bat.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "ERT errolda bi aldiz izendatua",
+                        text: "ERT errolda bi aldiz izendatua — ERT gertaeraren erroldak paketearen fitxategi sinatu bat baino gehiagorekin bat egiten du.",
+                    },
                 },
-                plan: {
+                "ert": {
+                    "roster-missing": {
+                        lead: "ERT hautesle sintetikorik ez",
+                        text: "ERT hautesle sintetikorik ez — ERT gertaerak bere proba-hautesleak behar ditu: ert = TRUE, area_name eta authorized-election-ids dituzten Voters errenkadak. Hautesle errealak ez dira inoiz bere errolda.",
+                    },
+                    "roster-without-event": {
+                        lead: "ERT hautesleak ERT gertaerarik gabe",
+                        text: "ERT hautesleak ERT gertaerarik gabe — planak ERT hautesle sintetikoak ditu baina ez du ERT gertaerarik adierazten; baztertu egiten dira, gertaera ofizialarekin inportatu beharrean.",
+                    },
+                },
+                "plan": {
                     "not-a-plan": {
                         lead: "Ez da hauteskunde-plan bat",
                         text: "Ez da hauteskunde-plan bat — fitxategia ezin izan da plan gisa irakurri: {{error}}",
@@ -898,7 +1067,41 @@ const basqueTranslation: TranslationType = {
                         text: "Plana ezin da irakurri — {{error}}",
                     },
                 },
-                reports: {
+                "project-tasks": {
+                    "bad-kind": {
+                        lead: "Zeregin mota ezezaguna",
+                        text: "Zeregin mota ezezaguna — mota task edo milestone da.",
+                    },
+                    "member-invalid": {
+                        lead: "Proiektuko zereginen fitxategia baztertuta",
+                        text: "Proiektuko zereginen fitxategia baztertuta — paketeko proiektu-zereginek ez dituzte egiaztapenak gainditu: {{message}}",
+                    },
+                    "required-column": {
+                        lead: "Zereginen zutabea falta da edo errepikatuta dago",
+                        text: "Zereginen zutabea falta da edo errepikatuta dago — ProjectTasks fitxak id, kind, title, start, end zutabeetako bakoitza behin behar du, ez gehiago.",
+                    },
+                    "text-required": {
+                        lead: "Testua ez den zeregin balioa",
+                        text: "Testua ez den zeregin balioa — ProjectTasks gelaxkek testua izan behar dute. Idatzi datak desplazamendua duten ISO 8601 denbora-zigilu gisa, adibidez 2027-03-01T09:00:00+01:00, kalkulu-orriak data bihur ez ditzan.",
+                    },
+                    "too-many": {
+                        lead: "Proiektuko zeregin gehiegi",
+                        text: "Proiektuko zeregin gehiegi — {{message}}. Banatu lana zeregin gutxiagotan.",
+                    },
+                    "unheaded-data": {
+                        lead: "Goibururik gabeko zeregin datuak",
+                        text: "Goibururik gabeko zeregin datuak — {{message}}. Jarri goiburu bat zutabe horri edo hustu.",
+                    },
+                    "unknown-column": {
+                        lead: "ProjectTasks zutabe ezezaguna",
+                        text: "ProjectTasks zutabe ezezaguna — ProjectTasks fitxak zutabe hauek baino ez ditu: id, kind, title, start, end. Aldatu izena edo ezabatu.",
+                    },
+                    "unreadable": {
+                        lead: "Proiektuko zereginak irakurtezinak",
+                        text: "Proiektuko zereginak irakurtezinak — {{message}}",
+                    },
+                },
+                "reports": {
                     "duplicate": {
                         lead: "Txostena bi aldiz ezarria",
                         text: "Txostena bi aldiz ezarria — {{report}} txostena behin baino gehiagotan ezarri da hauteskunde berarentzat.",
@@ -907,16 +1110,24 @@ const basqueTranslation: TranslationType = {
                         lead: "Kopiarik ez",
                         text: "Kopiarik ez — {{report}} txostena kopiarik ez inprimatzeko ezarrita dago. Ezarri gutxienez bat.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Beste mota bateko txantiloia",
+                        text: 'Beste mota bateko txantiloia — {{report}} txostenak "{{template}}" txantiloia erabiltzen du, eta {{template_type}} motako txantiloia da.',
+                    },
                     "unknown-election": {
                         lead: "Hauteskunde ezezaguna",
                         text: 'Hauteskunde ezezaguna — {{report}} txostena "{{election}}" hauteskundeari buruzkoa da, eta plan honetan ez dago hauteskunde hori.',
+                    },
+                    "unknown-template": {
+                        lead: "Txantiloi ezezaguna",
+                        text: 'Txantiloi ezezaguna — {{report}} txostenak "{{template}}" txantiloia erabiltzen du, eta liburuaren Templates orrian ez dago.',
                     },
                     "unsupported-format": {
                         lead: "Formatua ez dago erabilgarri",
                         text: "Formatua ez dago erabilgarri — {{report}} txostena ezin da {{format}} formatuan sortu.",
                     },
                 },
-                schedule: {
+                "schedule": {
                     "closes-before-opens": {
                         lead: "Ireki aurretik ixten da",
                         text: "Ireki aurretik ixten da — bozketa ez litzateke inoiz irekita egongo.",
@@ -938,13 +1149,13 @@ const basqueTranslation: TranslationType = {
                         text: "Bozketa-leihoa osatu gabe — aldia eskuz ireki edo itxi beharko da Administrazio Atarian.",
                     },
                 },
-                scanovate: {
+                "scanovate": {
                     "credentials-included": {
                         lead: "Fitxategiek kredentzialak dituzte",
                         text: "Fitxategiek kredentzialak dituzte — lan-liburuak eta eratorritako plan/inportazio fitxategiek realmean emandako kredentzialak dituzte, Scanovateren benetako sekretua barne. Mantendu fitxategi hauek pribatu eta zifratuta biltegiratzean eta transferitzean; partekatu zerbitzu hau konfiguratzeko baimena duten administratzaileekin soilik.",
                     },
                 },
-                signing: {
+                "signing": {
                     "duplicate-action": {
                         lead: "Bi arau ekintza baterako",
                         text: "Bi arau ekintza baterako — '{{action}}' ekintzak sinadura-arau bat baino gehiago du. Utzi bakarra.",
@@ -989,12 +1200,16 @@ const basqueTranslation: TranslationType = {
                         lead: "Ziurtagiri-konfiantza ez da gordetzen",
                         text: "Ziurtagiri-konfiantza ez da gordetzen — irekitako artxiboak '{{member}}' zuen, eta Architect-ek ez du gordetzen. Horren mende dauden sinadurek huts egin dezakete plataformaren ziurtagiri-konfigurazio baimenduaren bidez berrezarri arte.",
                     },
-                    "workbook-needs-current-architect": {
-                        lead: "Liburuak Architect berria behar du",
-                        text: "Liburuak Architect berria behar du — liburuak sinadura-politika hau Architect zaharrago batek baztertzen dituen orrietan gordetzen du. Ireki berriro blueprint.json edo entrega-zip-etik gordetzeko.",
+                    "manual-verification-profile-conflict": {
+                        lead: "Sinadura-profilen arteko gatazka",
+                        text: "Sinadura-profilen arteko gatazka — profil honek «{{action}}» ordezkatuko luke. Araua ez da aldatu. Editatzen jarraitzeko, ireki plana gatazka sortzen duen profilik gabe.",
+                    },
+                    "manual-verification-receiver-required": {
+                        lead: "Hartzaile bateragarria behar da",
+                        text: "Hartzaile bateragarria behar da — hartzaile honek ezin du «{{action}}» aplikatu. Araua liburuan eta planean gordetzen da. Entrega bat sortzeko, erabili eskuzko egiaztapena sinatzea onartzen duten Architect eta hartzaile bat.",
                     },
                 },
-                threshold: {
+                "threshold": {
                     "above-trustees": {
                         lead: "Atalase altuegia",
                         text: "Atalase altuegia — {{trustees}} gako-zaintzaileetatik {{threshold}} behar dira, eta hori ezin da bete. Gakoa sortuko litzateke eta emaitza ezin izango litzateke inoiz deszifratu.",
@@ -1008,7 +1223,7 @@ const basqueTranslation: TranslationType = {
                         text: "Zeroko atalasea — zenbaketa inor gabe ireki liteke.",
                     },
                 },
-                trustee: {
+                "trustee": {
                     "email-malformed": {
                         lead: "Ez da helbide elektroniko bat",
                         text: 'Ez da helbide elektroniko bat — "{{email}}" ez dirudi halakoa.',
@@ -1022,7 +1237,7 @@ const basqueTranslation: TranslationType = {
                         text: "Gako-zaintzailea izenik gabe — inportatzaileak gako-zeremoniako kideak izenaren bidez ebazten ditu, tenantean dagoeneko alta emanda dauden gako-zaintzaileekin alderatuta, eta izen huts bat isilean existitzen ez den kide bihurtzen da.",
                     },
                 },
-                trustees: {
+                "trustees": {
                     "none": {
                         lead: "Gako-zaintzailerik ez",
                         text: "Gako-zaintzailerik ez — hauteskunde-gako batek gutxienez bi pertsona behar ditu hura gordetzeko. Bakarrarekin, pertsona horrek bere kabuz deszifra ditzake boto-txartel guztiak, eta hori da, hain zuzen, zifratzeak ematen duen bermea.",
@@ -1032,7 +1247,7 @@ const basqueTranslation: TranslationType = {
                         text: "Gako-zaintzaile bakarra — hauteskunde-gako batek gutxienez bi pertsona behar ditu hura gordetzeko. Bakarrarekin, pertsona horrek bere kabuz deszifra ditzake boto-txartel guztiak, eta hori da, hain zuzen, zifratzeak ematen duen bermea.",
                     },
                 },
-                voter: {
+                "voter": {
                     "area-unknown": {
                         lead: "Hauteslearen barrutia ezezaguna",
                         text: 'Hauteslearen barrutia ezezaguna — ezerk ez du "{{area}}" izena. Hautesleak beren barrutiarekin izenaren bidez lotzen dira, beraz, hautesle honek ez luke boto-txartelik jasoko. Kopiatu barrutiaren izena, berriro idatzi beharrean.',
@@ -1050,7 +1265,7 @@ const basqueTranslation: TranslationType = {
                         text: "Hauteslea erabiltzaile-izenik gabe — horrekin hasten du saioa eta horretatik eratortzen da bere kontua.",
                     },
                 },
-                voters: {
+                "voters": {
                     "duplicate-column": {
                         lead: "Zutabea bi aldiz emanda",
                         text: 'Zutabea bi aldiz emanda — bi zutabek "{{column}}" ezartzen dute. Utzi horietako bat bakarrik.',
@@ -1070,6 +1285,68 @@ const basqueTranslation: TranslationType = {
                     "vote-weight-out-of-range": {
                         lead: "Botoaren pisua tartetik kanpo",
                         text: "Botoaren pisua tartetik kanpo — {{row}}. errenkadako {{value}} {{min}} eta {{max}} artean egon behar da.",
+                    },
+                },
+                "configuration-signing": {
+                    "invalid-stored-policy": {
+                        lead: "Sinadura-politika irakurtezina",
+                        text: "Sinadura-politika irakurtezina — tenant honen sinadura-politika gordea ez da baliozkoa; ez da ezer inportatzen administratzaile batek baliozko bat gorde arte.",
+                    },
+                    "no-package-roots": {
+                        lead: "Pakete-sinadurako errorik ez",
+                        text: "Pakete-sinadurako errorik ez — sinadurak behar dira, baina ez dago erakundearen sinadura-gakoaren ziurtagiri-agintaritzarik.",
+                    },
+                    "no-staff-roots": {
+                        lead: "Onesleen errorik ez",
+                        text: "Onesleen errorik ez — onespenak behar dira, baina ez dago onesleen ziurtagirien ziurtagiri-agintaritzarik.",
+                    },
+                    "too-many-approvals": {
+                        lead: "Onespen gehiegi eskatuta",
+                        text: "Onespen gehiegi eskatuta — tenant batek gehienez 16 onespen eska ditzake.",
+                    },
+                    "no-approvals": {
+                        lead: "Ez da onespenik eskatzen",
+                        text: "Ez da onespenik eskatzen — sinadurak behar dira, baina onespenik ez; beraz, paketeak azken sinadura baino ez du behar.",
+                    },
+                    "not-only-certificates": {
+                        lead: "Ez ziurtagiriak bakarrik",
+                        text: "Ez ziurtagiriak bakarrik — konfiantzako errotan PEM ziurtagiriak bakarrik egon daitezke; beste edozer, batez ere gako pribatu bat, ukatzen da.",
+                    },
+                    "not-a-ca": {
+                        lead: "Erroa ez da agintaritza bat",
+                        text: "Erroa ez da agintaritza bat — konfiantzako erro batek ziurtagiri-agintaritza izan behar du.",
+                    },
+                    "root-expired": {
+                        lead: "Erro-ziurtagiria iraungita",
+                        text: "Erro-ziurtagiria iraungita — konfiantzako erro bat iraungi da eta ezin du sinadurarik bermatu.",
+                    },
+                    "root-not-yet-valid": {
+                        lead: "Erroa oraindik ez da baliozkoa",
+                        text: "Erroa oraindik ez da baliozkoa — konfiantzako erro baten baliozkotasuna ez da oraindik hasi.",
+                    },
+                },
+                "signing-policy": {
+                    "unreadable": {
+                        lead: "Politika-fitxategi irakurtezina",
+                        text: "Politika-fitxategi irakurtezina — sinadura-politikaren fitxategia ezin da tenant baten sinadura-politika gisa irakurri.",
+                    },
+                    "no-tenant": {
+                        lead: "Tenantik gabeko politika",
+                        text: "Tenantik gabeko politika — sinadura-politikaren fitxategiak bere tenanta adierazi behar du.",
+                    },
+                    "not-v2": {
+                        lead: "Politika ez da 2. formatukoa",
+                        text: "Politika ez da 2. formatukoa — orri honek 2. formatuko paketeak eskatzen dituen sinadura-politika bat behar du.",
+                    },
+                },
+                "request": {
+                    "unreadable": {
+                        lead: "Onespen-eskaera irakurtezina",
+                        text: "Onespen-eskaera irakurtezina — onespen-eskaeraren fitxategia ezin da irakurri.",
+                    },
+                    "unreadable-approvals": {
+                        lead: "Onespen irakurtezinak",
+                        text: "Onespen irakurtezinak — onespen-fitxategi bat edo gehiago ezin dira irakurri.",
                     },
                 },
             },

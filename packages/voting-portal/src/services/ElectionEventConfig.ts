@@ -10,6 +10,9 @@ export interface ElectionEventConfigDocument {
     election_event_presentation: IElectionEventPresentation
 }
 
+/** Abort a stalled configuration request so a later load starts fresh. */
+export const ELECTION_EVENT_CONFIG_TIMEOUT_MS = 15_000
+
 // Create one loader per App mount. Share startup requests (including StrictMode
 // effect replay), without retaining stale configuration across page reloads.
 export const createElectionEventConfigLoader = () => {
@@ -19,11 +22,17 @@ export const createElectionEventConfigLoader = () => {
             return current.promise
         }
         const promise = (async () => {
-            const response = await fetch(url)
-            if (!response.ok) {
-                throw new Error(`HTTP ${response.status}`)
+            const controller = new AbortController()
+            const timer = setTimeout(() => controller.abort(), ELECTION_EVENT_CONFIG_TIMEOUT_MS)
+            try {
+                const response = await fetch(url, {signal: controller.signal})
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`)
+                }
+                return (await response.json()) as ElectionEventConfigDocument
+            } finally {
+                clearTimeout(timer)
             }
-            return (await response.json()) as ElectionEventConfigDocument
         })()
         current = {url, promise}
         void promise.catch(() => {

@@ -31,15 +31,21 @@
 //! person decides what to do.
 
 pub mod configuration;
+pub mod design;
 pub mod eml;
 pub mod initialize;
+pub mod manual_verification;
 pub mod reports;
 pub mod transmission;
 pub mod voter;
 pub mod voting;
+pub mod vvpat;
 
 use super::executors::{ExecutionOutcome, PostCommit, PostCommitTask, SigningExecutor};
-use super::guard::{effective_rule, guard, GuardOutcome, GuardRequest};
+use super::guard::{effective_rule, effective_rule_in_mode, guard, GuardOutcome, GuardRequest};
+use super::operational_policy::local_scope::request_mode_and_latch;
+use super::operational_policy::{lock_signing_policy, OperationalSigningMode};
+use super::operational_quorum::has_operational_quorum;
 use super::requests::{claim_dispatched, finish_dispatched, DispatchedResult};
 use super::{SigningCaller, SigningError, SigningResult};
 use crate::postgres::signing::{
@@ -47,7 +53,8 @@ use crate::postgres::signing::{
     lock_signing_request, SigningApprovalRow, SigningRequestRow,
 };
 use crate::postgres::signing_actions::{
-    insert_signed_action_task, set_signed_action_task_status, set_signing_effect_result,
+    annotate_signed_action_task, insert_signed_action_task, set_signed_action_task_status,
+    set_signing_effect_result,
 };
 use crate::services::consolidation::signed_transmission_package::StoredPackages;
 use crate::services::signing::pdf::S3RevisionStore;
@@ -68,15 +75,18 @@ use tracing::{error, instrument, warn};
 use uuid::Uuid;
 
 /// The actions this module runs.
-pub const ACTIONS: [SigningAction; 8] = [
+pub const ACTIONS: [SigningAction; 11] = [
     SigningAction::InitializeVoting,
     SigningAction::OpenVoting,
     SigningAction::CloseVoting,
     SigningAction::ApproveConfiguration,
     SigningAction::ApproveVoter,
+    SigningAction::AuthorizeManualVerification,
     SigningAction::TransmitResults,
     SigningAction::GenerateElectionReturns,
     SigningAction::GenerateReports,
+    SigningAction::PublishDesign,
+    SigningAction::GenerateVvpat,
 ];
 
 /// The code of a failure after a call outside the database.
@@ -110,9 +120,36 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = SigningResult<GuardRequest>>,
 {
+    // Initialize's early Proceed decision must see *all* selected Posts.
+    if action == SigningAction::InitializeVoting {
+        return Err(SigningError::bad_input(
+            "Initialize requires a Post selection.",
+        ));
+    }
     if !is_required(hasura_transaction, tenant_id, election_event_id, action).await? {
         return Ok(GuardOutcome::Proceed);
     }
+    gate_required(
+        hasura_transaction,
+        caller,
+        tenant_id,
+        election_event_id,
+        build,
+    )
+    .await
+}
+
+async fn gate_required<F, Fut>(
+    hasura_transaction: &Transaction<'_>,
+    caller: &SigningCaller,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    build: F,
+) -> SigningResult<GuardOutcome>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = SigningResult<GuardRequest>>,
+{
     let request = build().await?;
     if let Some(election_id) = request.scope.election_id {
         let post = get_signing_post(
@@ -217,6 +254,29 @@ impl SignedActionDispatcher for CeleryDispatcher {
     }
 }
 
+/// The task name of a held report's release.
+pub fn release_task_name(title: &str) -> String {
+    format!("Release signed {title}")
+}
+
+/// What the task of an executed report request adds to its annotations:
+/// the released document, which the task offers to download.
+pub fn released_task_annotations(action: SigningAction, result: &Value) -> Option<Value> {
+    if !matches!(
+        action,
+        SigningAction::GenerateElectionReturns
+            | SigningAction::GenerateReports
+            | SigningAction::GenerateVvpat
+    ) {
+        return None;
+    }
+    let document_id = result.get("document_id").filter(|id| id.is_string())?;
+    Some(json!({
+        "document_id": document_id,
+        "protected": result.get("protected").cloned().unwrap_or(Value::Bool(false)),
+    }))
+}
+
 /// The executor of an action that reaches outside the database: it records
 /// the task in the approve transaction and leaves the effect to it.
 pub struct DispatchedExecutor {
@@ -242,6 +302,11 @@ impl SigningExecutor for DispatchedExecutor {
         request: &SigningRequestRow,
         _approvals: &[SigningApprovalRow],
     ) -> Result<ExecutionOutcome> {
+        // A held report's release is named for what it releases, so it is
+        // never released silently.
+        let name = reports::request_report_title(hasura_transaction, request)
+            .await?
+            .map(|title| release_task_name(&title));
         let task_execution_id = insert_signed_action_task(
             hasura_transaction,
             request.tenant_id,
@@ -252,6 +317,8 @@ impl SigningExecutor for DispatchedExecutor {
                 "action": request.action,
                 "code": request.code,
             }),
+            name.as_deref(),
+            request.election_id,
         )
         .await?;
         Ok(ExecutionOutcome::Dispatched {
@@ -296,6 +363,9 @@ pub struct EffectRefused {
     /// A stable code, kept as the request's result.
     pub code: String,
     pub message: String,
+    /// What people are shown of why, kept with the code in the request's
+    /// result: configuration checks they can act on, never an internal error.
+    pub reasons: Vec<String>,
 }
 
 impl fmt::Display for EffectRefused {
@@ -308,9 +378,19 @@ impl std::error::Error for EffectRefused {}
 
 /// A refusal before acting; see [`EffectRefused`].
 pub fn refuse(code: &str, message: impl Into<String>) -> anyhow::Error {
+    refuse_with_reasons(code, message, Vec::new())
+}
+
+/// A refusal that shows people `reasons`; see [`EffectRefused::reasons`].
+pub fn refuse_with_reasons(
+    code: &str,
+    message: impl Into<String>,
+    reasons: Vec<String>,
+) -> anyhow::Error {
     anyhow::Error::new(EffectRefused {
         code: code.to_owned(),
         message: message.into(),
+        reasons,
     })
 }
 
@@ -381,6 +461,13 @@ impl SignedActionEffects for ProductionEffects {
             SigningAction::ApproveConfiguration => {
                 configuration::publish(hasura_transaction, request, progress).await
             }
+            // Never publishes: records the signed design, not for voting.
+            SigningAction::PublishDesign => {
+                design::execute(hasura_transaction, request, progress).await
+            }
+            SigningAction::AuthorizeManualVerification => {
+                manual_verification::settle(hasura_transaction, request).await
+            }
             SigningAction::ApproveVoter => {
                 voter::approve(
                     hasura_transaction,
@@ -402,15 +489,32 @@ impl SignedActionEffects for ProductionEffects {
                 .await
             }
             SigningAction::GenerateElectionReturns | SigningAction::GenerateReports => {
-                reports::release_report(
+                let released = reports::release_report(
                     hasura_transaction,
                     &S3RevisionStore,
                     &reports::StoredReports,
                     request,
                     progress,
                 )
-                .await
+                .await;
+                // A direct approval is of the original PDF. It is never a
+                // CMS signature. The existing official release path can
+                // still release legitimate independently signed revisions.
+                match released {
+                    Err(error)
+                        if approvals.iter().any(|a| a.action_direct_proof.is_some())
+                            && error.downcast_ref::<EffectRefused>().is_some_and(|e|
+                                matches!(e.code.as_str(), "no-signed-revision" | "signatures-missing")) =>
+                    {
+                        Err(refuse(
+                            "official-artifact-certification-unavailable",
+                            "Demo HSM approvals were recorded, but the required officially signed PDF is not available.",
+                        ))
+                    }
+                    result => result,
+                }
             }
+            SigningAction::GenerateVvpat => vvpat::generate(hasura_transaction, request).await,
             other => Err(refuse(
                 "no-effect",
                 format!("{other} is not run by a signed action task"),
@@ -556,6 +660,7 @@ pub async fn run_claimed(
 
     // The effect: the request's row lock, not the event's signing lock.
     let transaction = client.transaction().await?;
+    lock_signing_policy(&transaction).await?;
     let Some(request) =
         lock_signing_request(&transaction, tenant_id, election_event_id, request_id).await?
     else {
@@ -566,6 +671,7 @@ pub async fn run_claimed(
         transaction.rollback().await?;
         return Ok(RunOutcome::NotClaimed);
     }
+    let (mode, direct) = request_mode_and_latch(&transaction, &request).await?;
     let result =
         match request.execution_result.clone() {
             // The effect committed before; only its report is missing.
@@ -578,6 +684,51 @@ pub async fn run_claimed(
                     list_signing_approvals(&transaction, tenant_id, election_event_id, request_id)
                         .await?;
                 let progress = EffectProgress::default();
+                if direct.is_none() && approvals.iter().any(SigningApprovalRow::is_direct_demo) {
+                    transaction.rollback().await?;
+                    return settle_failure(
+                        client,
+                        task,
+                        refuse(
+                            "scope-unavailable",
+                            "The stored proof has no active direct HSM scope.",
+                        ),
+                        &progress,
+                        request.action,
+                    )
+                    .await;
+                }
+                if mode == OperationalSigningMode::HsmRequired {
+                    let current = effective_rule_in_mode(
+                        &transaction,
+                        tenant_id,
+                        election_event_id,
+                        request.action,
+                        mode,
+                    )
+                    .await?;
+                    if !has_operational_quorum(
+                        &transaction,
+                        &request,
+                        &approvals,
+                        i64::from(current.required()),
+                    )
+                    .await?
+                    {
+                        transaction.rollback().await?;
+                        return settle_failure(
+                            client,
+                            task,
+                            refuse(
+                                "hardware-signatures-missing",
+                                "The request lacks an applied server-managed signing quorum.",
+                            ),
+                            &progress,
+                            request.action,
+                        )
+                        .await;
+                    }
+                }
                 let committed =
                     match run_effect(&transaction, effects, seal, &request, &approvals, &progress)
                         .await
@@ -608,14 +759,15 @@ pub async fn run_claimed(
                     };
                 match committed {
                     Ok(result) => result,
-                    Err(error) => return settle_failure(client, task, error, &progress).await,
+                    Err(error) => {
+                        return settle_failure(client, task, error, &progress, request.action).await
+                    }
                 }
             }
         };
 
-    // The report, under the event's signing lock.
+    // finish_dispatched takes the policy lock first, then the event/row lock.
     let transaction = client.transaction().await?;
-    lock_signing_event(&transaction, tenant_id, election_event_id).await?;
     if !finish_dispatched(
         &transaction,
         tenant_id,
@@ -645,6 +797,11 @@ pub async fn run_claimed(
         )
         .await?;
     }
+    // The task of a released report downloads what it released.
+    if let Some(annotations) = released_task_annotations(request.action, &result) {
+        annotate_signed_action_task(&transaction, tenant_id, task_execution_id, &annotations)
+            .await?;
+    }
     set_signed_action_task_status(
         &transaction,
         tenant_id,
@@ -657,22 +814,75 @@ pub async fn run_claimed(
     Ok(RunOutcome::Executed(result))
 }
 
+/// How a failed effect settles: the code that fails the request, with the
+/// reasons it shows, or `None` to leave it for the sweeper. A refusal fails
+/// it with its code; a failure after acting fails it as [`EFFECT_PARTIAL`],
+/// except when the electoral log's key service could not sign for an action
+/// that [`retries_when_signer_unavailable`]: its effect rolled back whole,
+/// so the sweeper may run it again (meta#15867, meta#15852).
+pub fn failure_code(
+    error: &anyhow::Error,
+    reached_outside: bool,
+    action: SigningAction,
+) -> Option<(String, Vec<String>)> {
+    if let Some(refused) = error.downcast_ref::<EffectRefused>() {
+        return Some((refused.code.clone(), refused.reasons.clone()));
+    }
+    let retryable = retries_when_signer_unavailable(action)
+        && electoral_log::signer::is_signer_unavailable(error);
+    (reached_outside && !retryable).then(|| (EFFECT_PARTIAL.to_owned(), Vec::new()))
+}
+
+/// The actions whose effect, failing after acting because the electoral
+/// log's key service could not sign, may run again: every effect before the
+/// failing post is in the effect's transaction (rolled back), and the post
+/// that failed appended nothing (an entry is signed before it is appended).
+///
+/// - A report release (meta#15867): the document and release rows and the
+///   stored manifest's row roll back; a repeated report entry appends
+///   nothing; the e-mail waits for the commit.
+/// - Opening and closing voting, at a Post or event-wide (open, resume,
+///   close; meta#15852): the channel statuses, the cast vote key's
+///   completion and the ballot boxes' seals are rows of the transaction; the
+///   cast vote key's board pin has a fixed delivery ID and is read before
+///   it is posted, so it posts once. The board entries go last, after every
+///   row is written. A retry checks the signed "from" statuses again under
+///   the status locks (refused if they changed). When the key service stops
+///   between two entries of one change (several channels), the entries
+///   before it are on the log and a retry posts them again, as a new signed
+///   request would. The checkpoint task is queued only once every entry is
+///   posted, and the opposite request is cancelled after the commit.
+///
+/// Left out: approving a voter (Keycloak changes outside the transaction),
+/// transmitting results (the package leaves the server), approving a
+/// configuration (writes the voter files, and its board post's error drops
+/// the cause), initializing voting (the tally ceremony's audit posts are
+/// unchecked). Actions that never [`EffectProgress::reach_outside`] are
+/// left for the sweeper anyway.
+pub fn retries_when_signer_unavailable(action: SigningAction) -> bool {
+    reports::releases_a_report(action)
+        || matches!(
+            action,
+            SigningAction::OpenVoting | SigningAction::CloseVoting
+        )
+}
+
 /// A failed effect: a refusal, or a failure after acting, fails the request;
-/// a failure before acting leaves it for the sweeper.
+/// a failure before acting leaves it for the sweeper ([`failure_code`]).
 async fn settle_failure(
     client: &mut Client,
     task: &SignedActionTask,
     error: anyhow::Error,
     progress: &EffectProgress,
+    action: SigningAction,
 ) -> Result<RunOutcome> {
-    let code = match error.downcast_ref::<EffectRefused>() {
-        Some(refused) => Some(refused.code.clone()),
-        None if progress.reached_outside() => Some(EFFECT_PARTIAL.to_owned()),
-        None => None,
+    let (code, reasons) = match failure_code(&error, progress.reached_outside(), action) {
+        Some((code, reasons)) => (Some(code), reasons),
+        None => (None, Vec::new()),
     };
     let transaction = client.transaction().await?;
     let Some(code) = code else {
-        warn!(request_id = %task.request_id, "the signed action failed before acting: {error:#}");
+        warn!(request_id = %task.request_id, "the signed action failed and is left to try again: {error:#}");
         set_signed_action_task_status(
             &transaction,
             task.tenant_id,
@@ -695,7 +905,10 @@ async fn settle_failure(
         task.election_event_id,
         task.request_id,
         task.task_execution_id,
-        DispatchedResult::Failed { code: code.clone() },
+        DispatchedResult::Failed {
+            code: code.clone(),
+            reasons,
+        },
     )
     .await?;
     set_signed_action_task_status(
@@ -727,3 +940,36 @@ pub async fn run_dispatched(
 #[cfg(test)]
 #[path = "actions_tests.rs"]
 mod actions_tests;
+
+#[cfg(test)]
+mod release_task_tests {
+    use super::{release_task_name, released_task_annotations};
+    use sequent_core::signing::SigningAction;
+    use serde_json::json;
+
+    #[test]
+    fn a_released_report_s_task_downloads_it() {
+        assert_eq!(
+            release_task_name("Election Results (Election Return) – BANGKOK PCG"),
+            "Release signed Election Results (Election Return) – BANGKOK PCG"
+        );
+        let result = json!({"document_id": "4f1c", "protected": true, "sha256": "ab"});
+        assert_eq!(
+            released_task_annotations(SigningAction::GenerateElectionReturns, &result),
+            Some(json!({"document_id": "4f1c", "protected": true}))
+        );
+        assert_eq!(
+            released_task_annotations(SigningAction::GenerateReports, &json!({"document_id": "d"})),
+            Some(json!({"document_id": "d", "protected": false}))
+        );
+        // Another action's result, or none released: nothing to download.
+        assert_eq!(
+            released_task_annotations(SigningAction::OpenVoting, &result),
+            None
+        );
+        assert_eq!(
+            released_task_annotations(SigningAction::GenerateReports, &json!({})),
+            None
+        );
+    }
+}

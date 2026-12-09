@@ -82,7 +82,10 @@ Who can sign an action is a permission on roles: each action has a `sign-<action
 permission, the same one **Users and Roles** shows as "Sign: *action*". It applies to the
 role in every election event of the tenant. A signer also needs access to the request's
 Post: staff whose roles carry permission labels sign only for the Posts those labels
-allow; staff without labels can sign for any Post.
+allow; staff without labels can sign for any Post. Approving a configuration version
+belongs to a Post when it publishes that Post's own publication, so only that Post's
+signers can sign it; publishing the whole election event belongs to no Post, so anyone
+holding `sign-approve-configuration` can.
 
 In the drawer, someone who also holds `role-write` can add or remove roles; the change is
 checked against the Posts' capacity before it is applied, and logged as
@@ -117,11 +120,11 @@ The rules are part of the election event's configuration version. While the even
 locked down, the sub-tab says so and the rules can't be edited.
 
 
-Lockdown is checked by the backend, including for administrators. It is not an immutable
-security boundary against an administrator who can edit the election event: that person
-can change the lockdown setting through the event API. Before lockdown, a user with
-`signing-rules-write` can disable or reduce requirements without other people's approval,
-including **Approve a configuration version** itself. Changes cancel waiting requests and
-are logged. This implementation trusts the people who administer these settings; it does
-not require a quorum to weaken signing requirements or unlock an event. Publishing an
-approved configuration does not itself provide an editor for locked rules.
+Lockdown starts and ends through event-wide scheduled transitions. An operator
+with `scheduled-event-write` and access to every election can schedule, replace, or
+cancel a pending end from the lockdown banner. The scheduler records both transitions in the
+electoral log. The signing-action catalog has no separate unlock quorum.
+
+Before lockdown, a user with `signing-rules-write` can disable or reduce
+requirements, including **Approve a configuration version**, without another
+operator's approval. Changes cancel waiting requests and are logged.

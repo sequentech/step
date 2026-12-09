@@ -5,8 +5,8 @@
 //! The loopback provider as a process of its own, for the OTP capacity
 //! bench (`step-dev bench messaging-otp`). Test code only: it accepts every
 //! send after a fixed latency, with the answer WhatsApp, Messenger and
-//! Infobip each read as accepted. Point a deployment's endpoint variables
-//! (`MESSAGING_META_GRAPH_URL`, `MESSAGING_INFOBIP_URL`) at it.
+//! Infobip each read as accepted. Point `MESSAGING_FAKE_PROVIDER_URL` at
+//! it and use an account that selects the fake provider.
 //!
 //! ```text
 //! cargo run -p messaging --features test-support --example loopback_provider -- \

@@ -77,7 +77,7 @@ export const SavedParent: Story = {
             method: "getMany",
             args: ["sequent_backend_area", expect.objectContaining({ids: [STORY_IDS.area]})],
         })
-        // The choices load at once: enableGetChoices reads `q`, which the search never sets.
+        // The choices load at once: no enableGetChoices gate on the search text.
         expect(searches().map(({args}) => args[1])).toEqual([
             expect.objectContaining({filter: {tenant_id: TENANT_ID, election_event_id: EVENT_ID}}),
         ])

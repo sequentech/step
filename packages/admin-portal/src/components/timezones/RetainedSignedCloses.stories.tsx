@@ -11,6 +11,7 @@ import type {IRetainedSignedClose} from "@/types/lifecycle"
 import {RetainedSignedCloseNotice} from "./RetainedSignedCloses"
 import {MyTimeZoneProvider} from "./timeZoneService"
 import {MY_TIME_ZONE, overseasConfiguration} from "./__fixtures__/configurations"
+import {signedClosePattern} from "./__fixtures__/signedClosePattern"
 
 const post = overseasConfiguration().elections[0]
 const close: IRetainedSignedClose = {
@@ -25,6 +26,7 @@ const close: IRetainedSignedClose = {
         signers: ["Schedule trustee"],
     },
 }
+const signed = {code: "SCHEDULE-2", signers: "Schedule trustee"}
 
 interface Scenario {
     processed: boolean
@@ -42,6 +44,7 @@ const meta = {
             <MyTimeZoneProvider zone={MY_TIME_ZONE}>
                 <RetainedSignedCloseNotice
                     close={{...close, fired_at: processed ? "2028-05-08T11:00:04Z" : undefined}}
+                    channels={processed ? [] : ["ONLINE"]}
                     zone={post.timezone ?? "Asia/Manila"}
                     electionName={post.name}
                     now={Date.parse("2028-05-08T10:00:00Z")}
@@ -56,17 +59,34 @@ type Story = StoryObj<Scenario>
 export const RetainedAfterScheduleDeletion: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(canvas.getByText(i18n.t("lifecycle.signedClose.title"))).toBeVisible()
-        await expect(canvas.getByText(/SCHEDULE-2/)).toBeVisible()
-        await expect(canvas.getByText(i18n.t("lifecycle.signedClose.explanation"))).toBeVisible()
+        await expect(
+            canvas.getByText(i18n.t("lifecycle.signedClose.title", {election: post.name}))
+        ).toBeVisible()
+        await expect(
+            canvas.getByText(signedClosePattern("lifecycle.signedClose.notice", signed))
+        ).toBeVisible()
+        await expect(
+            canvas.getByText(
+                i18n.t("lifecycle.signedClose.channels", {
+                    channels: i18n.t("common.channel.online"),
+                })
+            )
+        ).toBeVisible()
+        await expect(canvas.queryByText(i18n.t("lifecycle.signedClose.reached"))).toBeNull()
     },
 }
 export const ProcessedWithoutClaimingClosure: Story = {
     args: {processed: true},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(canvas.getByText(i18n.t("lifecycle.signedClose.result"))).toBeVisible()
-        await expect(canvas.queryByText(i18n.t("lifecycle.signedClose.title"))).toBeNull()
-        await expect(canvas.queryByText(i18n.t("lifecycle.signedClose.explanation"))).toBeNull()
+        await expect(
+            canvas.getByText(signedClosePattern("lifecycle.signedClose.result", signed))
+        ).toBeVisible()
+        await expect(
+            canvas.queryByText(i18n.t("lifecycle.signedClose.title", {election: post.name}))
+        ).toBeNull()
+        await expect(
+            canvas.queryByText(signedClosePattern("lifecycle.signedClose.notice", signed))
+        ).toBeNull()
     },
 }

@@ -122,6 +122,50 @@ export interface IReviewLayoutProps {
  * order things appear in and the spacing between them, which is the part that
  * has to match.
  */
+export type IReviewContestsProps = Pick<
+    IReviewLayoutProps,
+    | "ballotStyle"
+    | "contests"
+    | "errorSelectionState"
+    | "isDeclineToVote"
+    | "isBlankBallot"
+    | "renderContestFooter"
+>
+
+/**
+ * The review screen's ballot face: every contest as the voter marked it, read-only, with
+ * the class names election Custom CSS styles. The ballot verifier draws its decoded
+ * ballot with it too (meta#15608), so a verified ballot looks like the reviewed one.
+ */
+export const ReviewContests: React.FC<IReviewContestsProps> = ({
+    ballotStyle,
+    contests,
+    errorSelectionState,
+    isDeclineToVote,
+    isBlankBallot,
+    renderContestFooter,
+}) => (
+    <>
+        {contests.map((question, index) => (
+            <Box
+                key={question.id}
+                className={`contest-container contest-${index} ${getContestClassName(question.external_id)}`.trim()}
+            >
+                <Question
+                    ballotStyle={ballotStyle}
+                    question={question}
+                    isReview={true}
+                    setDecodedContests={() => undefined}
+                    errorSelectionState={errorSelectionState}
+                    isDeclineToVote={isDeclineToVote}
+                    isBlankBallot={isBlankBallot}
+                />
+                {renderContestFooter?.(question)}
+            </Box>
+        ))}
+    </>
+)
+
 export const ReviewLayout: React.FC<IReviewLayoutProps> = ({
     ballotId,
     onBallotIdHelp,
@@ -226,23 +270,14 @@ export const ReviewLayout: React.FC<IReviewLayoutProps> = ({
                 {stringToHtml(description)}
             </Typography>
             {summary}
-            {contests.map((question, index) => (
-                <Box
-                    key={question.id}
-                    className={`contest-container contest-${index} ${getContestClassName(question.external_id)}`.trim()}
-                >
-                    <Question
-                        ballotStyle={ballotStyle}
-                        question={question}
-                        isReview={true}
-                        setDecodedContests={() => undefined}
-                        errorSelectionState={errorSelectionState}
-                        isDeclineToVote={isDeclineToVote}
-                        isBlankBallot={isBlankBallot}
-                    />
-                    {renderContestFooter?.(question)}
-                </Box>
-            ))}
+            <ReviewContests
+                ballotStyle={ballotStyle}
+                contests={contests}
+                errorSelectionState={errorSelectionState}
+                isDeclineToVote={isDeclineToVote}
+                isBlankBallot={isBlankBallot}
+                renderContestFooter={renderContestFooter}
+            />
             {actions}
         </PageLimit>
     )
