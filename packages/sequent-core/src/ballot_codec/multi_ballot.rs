@@ -11,10 +11,10 @@ use crate::ballot::{
     DeclineToVotePolicy, EUnderVotePolicy, MultiContestEncodingMode,
 };
 use crate::ballot_codec::{
-    check_blank_vote_policy, check_invalid_vote_policy,
-    check_max_min_votes_policy, check_min_vote_policy, check_over_vote_policy,
-    check_under_vote_policy, validate_contest_configuration,
-    ContestCodecContext,
+    check_blank_vote_policy, check_disabled_candidate_selections,
+    check_invalid_vote_policy, check_max_min_votes_policy,
+    check_min_vote_policy, check_over_vote_policy, check_under_vote_policy,
+    validate_contest_configuration, ContestCodecContext,
 };
 use crate::error::BallotError;
 use crate::mixed_radix;
@@ -1053,8 +1053,22 @@ impl BallotChoices {
             }
         }
 
+        // `decoded_contest.choices` holds selections only: unset vote slots
+        // (0) are skipped above and a marker is added only when its flag is
+        // set, so a disabled candidate that was not selected is never
+        // checked. `DecodedContestChoice` has no selection state to filter
+        // on, unlike the single-contest `DecodedVoteChoice`.
+        let disabled_selection_check = check_disabled_candidate_selections(
+            decoded_contest.choices.iter().filter_map(|choice| {
+                context.candidates_by_id.get(choice.0.as_str()).copied()
+            }),
+        );
+        decoded_contest.update(disabled_selection_check);
+
         // Explicit invalid and explicit blank flags count as selections
-        // for the min_votes, max_votes, undervote and blank-vote rules.
+        // for the min_votes, max_votes and blank-vote rules. Only the
+        // explicit invalid flag counts for the undervote rule, since a
+        // selected explicit blank skips it.
         let num_selected_with_markers = num_selected_candidates
             + usize::from(is_explicit_invalid)
             + usize::from(is_explicit_blank);
@@ -1092,13 +1106,17 @@ impl BallotChoices {
                 decoded_contest.update(min_check);
             }
 
-            let under_vote_check = check_under_vote_policy(
-                &presentation,
-                num_selected_with_markers,
-                max_votes_opt.clone(),
-                min_votes_opt.clone(),
-            );
-            decoded_contest.update(under_vote_check);
+            // A selected explicit blank is a deliberate choice, not an
+            // undervote, so it skips the undervote check.
+            if !is_explicit_blank {
+                let under_vote_check = check_under_vote_policy(
+                    &presentation,
+                    num_selected_with_markers,
+                    max_votes_opt.clone(),
+                    min_votes_opt.clone(),
+                );
+                decoded_contest.update(under_vote_check);
+            }
 
             // handle blank vote policy. A selected explicit blank or explicit
             // invalid marker counts as a selection, so it is not a blank vote.
@@ -1365,6 +1383,7 @@ mod tests {
         BallotStyle, Candidate, Contest, DeclineToVotePolicy,
         ElectionPresentation,
     };
+    use crate::ballot_codec::SELECTED_DISABLED_CANDIDATE_ERROR;
     use crate::plaintext::DecodedVoteChoice;
     use crate::serialization::deserialize_with_path::deserialize_value;
     use rand::{seq::SliceRandom, Rng};
@@ -1569,6 +1588,55 @@ mod tests {
     }
 
     #[test]
+    fn test_multi_contest_decode_rejects_selection_of_disabled_candidate() {
+        let mut contest = test_contest("1", 3, 2);
+        contest.candidates[1]
+            .presentation
+            .get_or_insert_with(Default::default)
+            .is_disabled = Some(true);
+        let enabled_id = contest.candidates[0].id.clone();
+        let disabled_id = contest.candidates[1].id.clone();
+        let style = test_ballot_style(vec![contest.clone()]);
+
+        let disabled_selection = decoded_vote_contest(
+            &contest,
+            false,
+            &[enabled_id.clone(), disabled_id.clone()],
+        );
+        let result =
+            test_multi_contest_reencoding(&vec![disabled_selection], &style)
+                .expect("ballot should be encoded and reported");
+
+        assert!(result[0].is_invalid());
+        let disabled_errors: Vec<&InvalidPlaintextError> = result[0]
+            .invalid_errors
+            .iter()
+            .filter(|error| {
+                error.message.as_deref()
+                    == Some(SELECTED_DISABLED_CANDIDATE_ERROR)
+            })
+            .collect();
+        assert_eq!(disabled_errors.len(), 1);
+        assert_eq!(disabled_errors[0].candidate_id, Some(disabled_id));
+        assert_eq!(
+            disabled_errors[0].error_type,
+            InvalidPlaintextErrorType::Implicit
+        );
+
+        let enabled_selection =
+            decoded_vote_contest(&contest, false, &[enabled_id]);
+        let result =
+            test_multi_contest_reencoding(&vec![enabled_selection], &style)
+                .expect("ballot should be encoded and reported");
+
+        assert!(!result[0].is_invalid());
+        assert!(!has_invalid_error(
+            &result[0],
+            SELECTED_DISABLED_CANDIDATE_ERROR
+        ));
+    }
+
+    #[test]
     fn test_multi_contest_explicit_blank_satisfies_min_vote_policy() {
         let mut contest = random_contest(
             "1".to_string(),
@@ -1671,7 +1739,7 @@ mod tests {
     }
 
     #[test]
-    fn test_multi_contest_explicit_blank_counts_towards_under_vote_alert() {
+    fn test_multi_contest_explicit_blank_does_not_raise_under_vote_alert() {
         let mut contest = random_contest(
             "1".to_string(),
             vec![
@@ -1699,7 +1767,10 @@ mod tests {
         let result = test_multi_contest_reencoding(&vec![decoded], &style)
             .expect("explicit blank should encode and decode");
 
-        assert!(has_invalid_alert(&result[0], "errors.implicit.underVote"));
+        assert!(
+            !has_invalid_alert(&result[0], "errors.implicit.underVote"),
+            "Explicit blank should not raise an undervote alert"
+        );
         assert!(!has_invalid_error(
             &result[0],
             "errors.implicit.selectedMin"

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
+use anyhow::anyhow;
 use deadpool_postgres::Manager;
 
 #[test]
@@ -86,6 +87,166 @@ fn new_styles_order_nested_object_keys_without_reordering_arrays() -> Result<()>
         assert!(style["ballot_eml"].is_null());
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn uploads_keep_the_concurrency_limit_busy_and_finish_every_object() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let in_flight = AtomicUsize::new(0);
+    let most_in_flight = AtomicUsize::new(0);
+    let uploaded = AtomicUsize::new(0);
+    let objects: Vec<(String, Value)> = (0..UPLOAD_CONCURRENCY * 3)
+        .map(|i| (format!("object-{i}"), json!(i)))
+        .collect();
+
+    upload_all(objects, |_key, _value| async {
+        let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        most_in_flight.fetch_max(now, Ordering::SeqCst);
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        in_flight.fetch_sub(1, Ordering::SeqCst);
+        uploaded.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    })
+    .await?;
+
+    assert_eq!(most_in_flight.into_inner(), UPLOAD_CONCURRENCY);
+    assert_eq!(uploaded.into_inner(), UPLOAD_CONCURRENCY * 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_upload_fails_the_batch() {
+    let objects = vec![("good".to_owned(), json!(1)), ("bad".to_owned(), json!(2))];
+
+    let result = upload_all(objects, |key, _value| async move {
+        if key == "bad" {
+            bail!("upload refused");
+        }
+        Ok(())
+    })
+    .await;
+
+    assert_eq!(result.unwrap_err().to_string(), "upload refused");
+}
+
+/// Confirms a write with `outcome`, counting how often the object is read back.
+async fn confirm(outcome: PutOutcome, stored: Result<&[u8]>) -> (Result<()>, usize) {
+    let reads = std::sync::atomic::AtomicUsize::new(0);
+    let stored = stored.map(<[u8]>::to_vec);
+    let result = confirm_write(b"written", outcome, || async {
+        reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        stored
+    })
+    .await;
+    (result, reads.into_inner())
+}
+
+#[tokio::test]
+async fn a_stored_object_is_not_read_back() {
+    let (result, reads) = confirm(PutOutcome::Stored, Ok(b"other")).await;
+    assert!(result.is_ok());
+    assert_eq!(reads, 0);
+}
+
+#[tokio::test]
+async fn an_existing_object_with_the_same_bytes_is_accepted() {
+    let (result, reads) = confirm(PutOutcome::AlreadyExists, Ok(b"written")).await;
+    assert!(result.is_ok());
+    assert_eq!(reads, 1);
+}
+
+#[tokio::test]
+async fn an_existing_object_with_other_bytes_fails() {
+    let (result, _) = confirm(PutOutcome::AlreadyExists, Ok(b"other")).await;
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Ballot publication object verification failed"
+    );
+}
+
+#[tokio::test]
+async fn an_existing_object_that_cannot_be_read_fails() {
+    let (result, _) = confirm(PutOutcome::AlreadyExists, Err(anyhow!("no such key"))).await;
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Cannot validate ballot publication object"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_put_fails_without_reading_back() {
+    let (result, reads) =
+        confirm(PutOutcome::Failed(anyhow!("access denied")), Ok(b"written")).await;
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Cannot upload ballot publication object"
+    );
+    assert_eq!(reads, 0);
+}
+
+/// Records the headers of the request about to be sent, then stops it.
+#[derive(Debug, Default, Clone)]
+struct RequestHeaders(std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>);
+
+impl aws_sdk_s3::config::Intercept for RequestHeaders {
+    fn name(&self) -> &'static str {
+        "RequestHeaders"
+    }
+
+    fn read_before_transmit(
+        &self,
+        context: &aws_sdk_s3::config::interceptors::BeforeTransmitInterceptorContextRef<'_>,
+        _: &aws_sdk_s3::config::RuntimeComponents,
+        _: &mut aws_sdk_s3::config::ConfigBag,
+    ) -> Result<(), aws_sdk_s3::error::BoxError> {
+        if let Ok(mut headers) = self.0.lock() {
+            *headers = context
+                .request()
+                .headers()
+                .iter()
+                .map(|(name, value)| (name.to_lowercase(), value.to_string()))
+                .collect();
+        }
+        Err("request recorded".into())
+    }
+}
+
+/// A PUT that succeeds is not read back, so it must ask the store to check
+/// the body's SHA-256 and to refuse an overwrite.
+#[tokio::test]
+async fn an_upload_sends_its_checksum_and_refuses_to_overwrite() {
+    use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
+    use base64::Engine;
+    use sha2::Digest;
+
+    let recorded = RequestHeaders::default();
+    let config = aws_sdk_s3::Config::builder()
+        .behavior_version(BehaviorVersion::latest())
+        .region(Region::new("us-east-1"))
+        .endpoint_url("http://127.0.0.1:1")
+        .force_path_style(true)
+        .credentials_provider(Credentials::new("test", "test", None, None, "test"))
+        .interceptor(recorded.clone())
+        .build();
+    let value = json!({"id": "style"});
+
+    assert!(upload(&Client::from_conf(config), "bucket", "key", &value)
+        .await
+        .is_err());
+
+    let bytes = serde_json::to_vec(&value).unwrap();
+    let checksum = base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(&bytes));
+    let headers = recorded.0.lock().unwrap().clone();
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    };
+    assert_eq!(header("x-amz-checksum-sha256"), Some(checksum.as_str()));
+    assert_eq!(header("if-none-match"), Some("*"));
 }
 
 async fn claim(pool: &Pool, tenant: &str, event: &str, publication: &str) -> Result<PgLock> {
