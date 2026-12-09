@@ -154,6 +154,7 @@ impl CountingAlgorithm for PluralityAtLarge {
 mod tests {
     use super::*;
     use sequent_core::ballot::{Candidate, CandidatePresentation, Contest, Weight};
+    use sequent_core::ballot_codec::BigUIntCodec;
     use sequent_core::plaintext::{DecodedVoteChoice, DecodedVoteContest};
     use sequent_core::types::ceremonies::CountingAlgType;
 
@@ -248,6 +249,13 @@ mod tests {
             candidates: vec![candidate("normal", false), candidate("blank", true)],
             ..Contest::default()
         };
+        plurality_at_large_for(contest, ballots)
+    }
+
+    fn plurality_at_large_for(
+        contest: Contest,
+        ballots: Vec<DecodedVoteContest>,
+    ) -> PluralityAtLarge {
         let ballots = ballots
             .into_iter()
             .map(|ballot| (ballot, Weight::default()))
@@ -265,6 +273,69 @@ mod tests {
                 tally_results: vec![],
             },
         }
+    }
+
+    #[test]
+    fn decoded_selection_of_disabled_candidate_is_not_credited() {
+        let mut disabled = candidate("disabled", false);
+        disabled
+            .presentation
+            .get_or_insert_with(CandidatePresentation::default)
+            .is_disabled = Some(true);
+        let contest = Contest {
+            id: "contest".to_string(),
+            max_votes: 1,
+            min_votes: 0,
+            counting_algorithm: Some(CountingAlgType::PluralityAtLarge),
+            candidates: vec![candidate("normal", false), disabled],
+            ..Contest::default()
+        };
+        // Encoded and decoded the way a modified client's ballot reaches the
+        // tally: the encoder does not reject the disabled selection.
+        let vote_for = |selected_id: &str| -> DecodedVoteContest {
+            let plaintext = DecodedVoteContest {
+                contest_id: contest.id.clone(),
+                is_explicit_invalid: false,
+                is_decline_to_vote: false,
+                is_blank_ballot: false,
+                invalid_errors: vec![],
+                invalid_alerts: vec![],
+                choices: contest
+                    .candidates
+                    .iter()
+                    .map(|candidate| DecodedVoteChoice {
+                        id: candidate.id.clone(),
+                        selected: if candidate.id == selected_id { 0 } else { -1 },
+                        write_in_text: None,
+                    })
+                    .collect(),
+            };
+            let bigint = contest
+                .encode_plaintext_contest_bigint(&plaintext)
+                .expect("ballot should encode");
+            contest
+                .decode_plaintext_contest_bigint(&bigint)
+                .expect("ballot should decode")
+        };
+        let ballots = vec![vote_for("disabled"), vote_for("normal")];
+        let tally = plurality_at_large_for(contest.clone(), ballots);
+
+        let result = tally
+            .process_ballots(TallyOperation::ProcessBallotsAll)
+            .expect("ballots should be processed");
+
+        assert_eq!(result.total_valid_votes, 1);
+        assert_eq!(result.invalid_votes.explicit, 0);
+        assert_eq!(result.invalid_votes.implicit, 1);
+        let count_of = |id: &str| {
+            result
+                .candidate_result
+                .iter()
+                .find(|candidate| candidate.candidate.id == id)
+                .map(|candidate| candidate.total_count)
+        };
+        assert_eq!(count_of("normal"), Some(1));
+        assert_eq!(count_of("disabled").unwrap_or(0), 0);
     }
 
     #[test]
