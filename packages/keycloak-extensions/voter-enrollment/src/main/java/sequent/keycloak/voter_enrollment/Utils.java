@@ -208,6 +208,14 @@ public class Utils {
       FormContext context,
       List<String> searchAttributesList,
       EnrollmentChannels.ChannelChoicePolicy channelChoice) {
+    storeUserDataInAuthSessionNotes(context, searchAttributesList, channelChoice, false);
+  }
+
+  static void storeUserDataInAuthSessionNotes(
+      FormContext context,
+      List<String> searchAttributesList,
+      EnrollmentChannels.ChannelChoicePolicy channelChoice,
+      boolean useMatchedEmail) {
     log.info("storeUserDataInAuthSessionNotes: start");
     MultivaluedMap<String, String> formData = context.getHttpRequest().getDecodedFormParameters();
     AuthenticationSessionModel sessionModel = context.getAuthenticationSession();
@@ -233,7 +241,9 @@ public class Utils {
         formData.keySet().stream()
             .collect(
                 Collectors.partitioningBy(
-                    key -> isFormNote(key, profileAttributes, channelChoice)));
+                    key ->
+                        isFormNote(key, profileAttributes, channelChoice)
+                            && !(useMatchedEmail && UserModel.EMAIL.equals(key))));
     List<String> storedFields = fieldsByStored.get(true);
     List<String> ignoredFields = fieldsByStored.get(false);
 
@@ -254,6 +264,15 @@ public class Utils {
       log.warnv("storeUserDataInAuthSessionNotes: ignoring fields {0}", ignoredFields);
     }
 
+    if (useMatchedEmail) {
+      // Deferred OTP reads this note. Only the same roster match that supplies USER_ID can set it.
+      String email = user == null ? null : user.getEmail();
+      if (email == null || email.isBlank()) {
+        sessionModel.removeAuthNote(UserModel.EMAIL);
+      } else {
+        sessionModel.setAuthNote(UserModel.EMAIL, email);
+      }
+    }
     if (user != null) {
       sessionModel.setAuthNote(USER_ID, user.getId());
     } else {

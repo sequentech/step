@@ -113,6 +113,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
   public static final String INVALID_INPUT = "Invalid input";
 
   public static final String MISSING_FIELDS_ERROR = "error_user_attribute_required";
+  static final String LOGIN_NAME_LOOKUP_INPUTS = "login-name-lookup-inputs";
   public static final String HIDDEN_PROFILE_ATTRIBUTES = "hidden-profile-attributes";
   public static final String HIDDEN_PROFILE_ATTRIBUTES_DEFAULT = UserModel.LOCALE;
   public static final String CHANNEL_CHOICE_POLICY = "channel-choice-policy";
@@ -241,6 +242,12 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
         channelChoicePolicy,
         consentPlacement,
         prefillPolicy,
+        new ProviderConfigProperty(
+            LOGIN_NAME_LOOKUP_INPUTS,
+            "Show lookup-only name fields on login",
+            "Render first and last name as lookup inputs without granting profile edit access.",
+            ProviderConfigProperty.BOOLEAN_TYPE,
+            false),
         formMode);
   }
 
@@ -741,12 +748,27 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     form.setAttribute("passwordRequired", passwordRequired);
     form.setAttribute("formMode", formMode);
     form.setAttribute("hiddenProfileAttributes", hiddenProfileAttributes);
+    if (loginNameLookupEnabled(configMap)) {
+      List<String> configuredSearchAttributes =
+          parseAttributesList(configMap.get(SEARCH_ATTRIBUTES));
+      form.setAttribute(
+          "lookupOnlyNameFields",
+          Stream.of(UserModel.FIRST_NAME, UserModel.LAST_NAME)
+              .filter(configuredSearchAttributes::contains)
+              .filter(name -> !hiddenProfileAttributes.contains(name))
+              .collect(Collectors.toList()));
+    }
     if (asksForChannel(configMap) && !FormMode.LOGIN.getValue().equals(formMode)) {
       setChannelChoiceAttributes(
           context, form, configMap, context.getHttpRequest().getDecodedFormParameters());
     }
     log.infov("buildPage(): formMode = {0}", formMode);
     checkNotOtherUserAuthenticating(context);
+  }
+
+  private static boolean loginNameLookupEnabled(Map<String, String> configMap) {
+    return FormMode.LOGIN.getValue().equals(configMap.get(FORM_MODE))
+        && Boolean.parseBoolean(configMap.get(LOGIN_NAME_LOOKUP_INPUTS));
   }
 
   /** Marks the locked login hints, and returns the hints the form starts with. */
@@ -870,7 +892,11 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     // information is then retrieved at a later time to create the user
     // account.
     EnrollmentChannels.ChannelChoicePolicy channelChoice = formChannelChoice(configMap);
-    Utils.storeUserDataInAuthSessionNotes(context, searchAttributesList, channelChoice);
+    boolean useMatchedEmail =
+        loginNameLookupEnabled(configMap)
+            && getHiddenProfileAttributes(configMap).contains(UserModel.EMAIL);
+    Utils.storeUserDataInAuthSessionNotes(
+        context, searchAttributesList, channelChoice, useMatchedEmail);
 
     if (channelChoice.asksForChannel()) {
       EnrollmentChannels.recordConsent(
