@@ -24,16 +24,17 @@ use velvet::pipes::{do_tally::ContestResult, generate_reports::ReportData};
 pub const MIRU_PLUGIN_PREPEND: &str = "miru";
 pub const MIRU_ELECTION_EVENT_ID: &str = "election-event-id";
 pub const MIRU_ELECTION_EVENT_NAME: &str = "election-event-name";
-const MIRU_ELECTION_ID: &str = "election-id";
-const MIRU_ELECTION_NAME: &str = "election-name";
-const MIRU_CONTEST_ID: &str = "contest-id";
-const MIRU_CONTEST_NAME: &str = "contest-name";
-const MIRU_CANDIDATE_ID: &str = "candidate-id";
-const MIRU_CANDIDATE_NAME: &str = "candidate-name";
-const MIRU_CANDIDATE_SETTING: &str = "candidate-setting";
-const MIRU_CANDIDATE_AFFILIATION_ID: &str = "candidate-affiliation-id";
-const MIRU_CANDIDATE_AFFILIATION_REGISTERED_NAME: &str = "candidate-affiliation-registered-name";
-const MIRU_CANDIDATE_AFFILIATION_PARTY: &str = "candidate-affiliation-party";
+pub const MIRU_ELECTION_ID: &str = "election-id";
+pub const MIRU_ELECTION_NAME: &str = "election-name";
+pub const MIRU_CONTEST_ID: &str = "contest-id";
+pub const MIRU_CONTEST_NAME: &str = "contest-name";
+pub const MIRU_CANDIDATE_ID: &str = "candidate-id";
+pub const MIRU_CANDIDATE_NAME: &str = "candidate-name";
+pub const MIRU_CANDIDATE_SETTING: &str = "candidate-setting";
+pub const MIRU_CANDIDATE_AFFILIATION_ID: &str = "candidate-affiliation-id";
+pub const MIRU_CANDIDATE_AFFILIATION_REGISTERED_NAME: &str =
+    "candidate-affiliation-registered-name";
+pub const MIRU_CANDIDATE_AFFILIATION_PARTY: &str = "candidate-affiliation-party";
 pub const MIRU_AREA_CCS_SERVERS: &str = "area-ccs-servers";
 pub const MIRU_AREA_STATION_ID: &str = "area-station-id";
 pub const MIRU_AREA_STATION_NAME: &str = "area-station-name";
@@ -239,8 +240,8 @@ impl ValidateAnnotations for ElectionEvent {
         let sbei_users_js =
             find_miru_annotation(MIRU_SBEI_USERS, &annotations).with_context(|| {
                 format!(
-                    "Missing election event annotation: '{}:{}::: {:?}'",
-                    MIRU_PLUGIN_PREPEND, MIRU_SBEI_USERS, &annotations
+                    "Missing election event annotation: '{}:{}'",
+                    MIRU_PLUGIN_PREPEND, MIRU_SBEI_USERS
                 )
             })?;
         let sbei_users: Vec<MiruSbeiUser> = deserialize_str(&sbei_users_js)
@@ -334,7 +335,7 @@ impl ValidateAnnotations for core::Election {
         let annotations_js = self
             .annotations
             .clone()
-            .ok_or_else(|| anyhow!("Missing election event annotations"))?;
+            .ok_or_else(|| anyhow!("Missing election annotations"))?;
 
         let annotations = string_annotations(annotations_js)?;
 
@@ -348,7 +349,7 @@ impl ValidateAnnotations for core::Election {
             ],
             &annotations,
         )
-        .with_context(|| "Contest: ")?;
+        .with_context(|| "Election: ")?;
 
         let election_id =
             find_miru_annotation(MIRU_ELECTION_ID, &annotations).with_context(|| {
@@ -463,7 +464,7 @@ impl ValidateAnnotations for core::Area {
         let annotations_js = self
             .annotations
             .clone()
-            .ok_or_else(|| anyhow!("Missing election event annotations"))?;
+            .ok_or_else(|| anyhow!("Missing area annotations"))?;
 
         let annotations = string_annotations(annotations_js)?;
 
@@ -539,7 +540,7 @@ impl ValidateAnnotations for core::Area {
             find_miru_annotation(MIRU_AREA_REGISTERED_VOTERS, &annotations)
                 .with_context(|| {
                     format!(
-                        "Missing election annotation: '{}:{}'",
+                        "Missing area annotation: '{}:{}'",
                         MIRU_PLUGIN_PREPEND, MIRU_AREA_REGISTERED_VOTERS
                     )
                 })?
@@ -692,7 +693,7 @@ impl ValidateAnnotations for Contest {
         let contest_name =
             find_miru_annotation(MIRU_CONTEST_NAME, &annotations).with_context(|| {
                 format!(
-                    "Missing area annotation: '{}:{}'",
+                    "Missing contest annotation: '{}:{}'",
                     MIRU_PLUGIN_PREPEND, MIRU_CONTEST_NAME
                 )
             })?;
@@ -700,7 +701,7 @@ impl ValidateAnnotations for Contest {
         let contest_id =
             find_miru_annotation(MIRU_CONTEST_ID, &annotations).with_context(|| {
                 format!(
-                    "Missing area annotation: '{}:{}'",
+                    "Missing contest annotation: '{}:{}'",
                     MIRU_PLUGIN_PREPEND, MIRU_CONTEST_ID
                 )
             })?;
@@ -747,7 +748,7 @@ impl ValidateAnnotations for Candidate {
         let candidate_name =
             find_miru_annotation(MIRU_CANDIDATE_NAME, &annotations).with_context(|| {
                 format!(
-                    "Missing area annotation: '{}:{}'",
+                    "Missing candidate annotation: '{}:{}'",
                     MIRU_PLUGIN_PREPEND, MIRU_CANDIDATE_NAME
                 )
             })?;
@@ -755,7 +756,7 @@ impl ValidateAnnotations for Candidate {
         let candidate_id =
             find_miru_annotation(MIRU_CANDIDATE_ID, &annotations).with_context(|| {
                 format!(
-                    "Missing area annotation: '{}:{}'",
+                    "Missing candidate annotation: '{}:{}'",
                     MIRU_PLUGIN_PREPEND, MIRU_CANDIDATE_ID
                 )
             })?;
@@ -763,7 +764,7 @@ impl ValidateAnnotations for Candidate {
         let candidate_setting = find_miru_annotation(MIRU_CANDIDATE_SETTING, &annotations)
             .with_context(|| {
                 format!(
-                    "Missing area annotation: '{}:{}'",
+                    "Missing candidate annotation: '{}:{}'",
                     MIRU_PLUGIN_PREPEND, MIRU_CANDIDATE_SETTING
                 )
             })?;
@@ -772,7 +773,7 @@ impl ValidateAnnotations for Candidate {
             find_miru_annotation(MIRU_CANDIDATE_AFFILIATION_ID, &annotations).with_context(
                 || {
                     format!(
-                        "Missing area annotation: '{}:{}'",
+                        "Missing candidate annotation: '{}:{}'",
                         MIRU_PLUGIN_PREPEND, MIRU_CANDIDATE_AFFILIATION_ID
                     )
                 },
@@ -782,7 +783,7 @@ impl ValidateAnnotations for Candidate {
             find_miru_annotation(MIRU_CANDIDATE_AFFILIATION_REGISTERED_NAME, &annotations)
                 .with_context(|| {
                     format!(
-                        "Missing area annotation: '{}:{}'",
+                        "Missing candidate annotation: '{}:{}'",
                         MIRU_PLUGIN_PREPEND, MIRU_CANDIDATE_AFFILIATION_REGISTERED_NAME
                     )
                 })?;
@@ -791,7 +792,7 @@ impl ValidateAnnotations for Candidate {
             find_miru_annotation(MIRU_CANDIDATE_AFFILIATION_PARTY, &annotations).with_context(
                 || {
                     format!(
-                        "Missing area annotation: '{}:{}'",
+                        "Missing candidate annotation: '{}:{}'",
                         MIRU_PLUGIN_PREPEND, MIRU_CANDIDATE_AFFILIATION_PARTY
                     )
                 },

@@ -251,6 +251,7 @@ test("mismatched immutable election data is rejected before caching", async () =
     client.stop()
 })
 
+// 5xx downloads get one automatic retry after a 1 s backoff before failing.
 test("retry restarts failed downloads with unchanged metadata and keeps successful objects", async () => {
     const {client, operations, wrapper} = setup(2)
     const original = global.fetch
@@ -261,7 +262,7 @@ test("retry restarts failed downloads with unchanged metadata and keeps successf
             : original(url, init)
     )
     const {result, unmount} = renderHook(() => useVoterContext(), {wrapper})
-    await waitFor(() => expect(result.current.error).toBeDefined())
+    await waitFor(() => expect(result.current.error).toBeDefined(), {timeout: 4000})
     expect(result.current.loading).toBe(false)
     const statusData = client.readQuery({
         query: GET_VOTER_STATUS,
@@ -270,7 +271,7 @@ test("retry restarts failed downloads with unchanged metadata and keeps successf
     await act(async () => {
         await result.current.retry()
     })
-    await waitFor(() => expect(result.current.error).toBeDefined())
+    await waitFor(() => expect(result.current.error).toBeDefined(), {timeout: 4000})
     expect(result.current.loading).toBe(false)
     failSummary = false
     await act(async () => {

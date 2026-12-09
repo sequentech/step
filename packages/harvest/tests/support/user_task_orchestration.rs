@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
-use crate::adapters::memory::user_tasks::{InMemoryUserTasks, UserTaskCall};
+use crate::adapters::memory::user_tasks::{
+    InMemoryUserTasks, UserTaskCall, UserTasksState,
+};
 use crate::test_claims::Claims;
 use sequent_core::types::permissions::Permissions::*;
 use serde_json::json;
@@ -79,6 +81,82 @@ async fn privacy_export_persists_a_bounded_participation_grant() {
     assert_eq!(grant["actor_id"], "user-a");
     assert_eq!(grant["command_id"], "document-1");
     assert_eq!(grant["election_ids"], json!(["election-a"]));
+}
+
+fn labelled_claims(labels: &[&str]) -> JwtClaims {
+    Claims::new("tenant-a", "user-a")
+        .username("operator-a")
+        .roles([VOTER_READ.to_string()])
+        .permission_labels(labels)
+        .build()
+}
+
+fn event_export_input() -> ExportUsersBody {
+    ExportUsersBody {
+        election_id: None,
+        ..export_input(Some("event-a"), false)
+    }
+}
+
+fn export_grant(state: &UserTasksState, task: usize) -> serde_json::Value {
+    state.tasks[task].annotations.as_ref().unwrap()
+        ["participation_authorization"]
+        .clone()
+}
+
+#[tokio::test]
+async fn an_event_level_export_by_a_caller_missing_a_post_is_refused_before_its_task(
+) {
+    let tasks = InMemoryUserTasks::default();
+    let error =
+        export(&tasks, labelled_claims(&["post-a"]), event_export_input())
+            .await
+            .unwrap_err();
+    assert_eq!(error.0, Status::Forbidden);
+    let state = tasks.snapshot();
+    assert!(state.tasks.is_empty());
+    assert_eq!(state.document_count, 0);
+    assert!(state.export_attempts.is_empty());
+}
+
+#[tokio::test]
+async fn an_event_level_export_by_a_caller_reaching_every_post_keeps_to_the_event_level_list(
+) {
+    let tasks = InMemoryUserTasks::default();
+    export(
+        &tasks,
+        labelled_claims(&["post-a", "post-b"]),
+        event_export_input(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        export_grant(&tasks.snapshot(), 0)["election_areas"],
+        json!([
+            {"area_id": "area-a", "election_alias": "election-a"},
+            {"area_id": "area-b", "election_alias": "election-b"},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn unlabelled_and_per_election_exports_carry_no_voter_scope() {
+    let tasks = InMemoryUserTasks::default();
+    export(&tasks, claims(&[VOTER_READ]), event_export_input())
+        .await
+        .unwrap();
+    export(
+        &tasks,
+        labelled_claims(&["post-a"]),
+        export_input(Some("event-a"), false),
+    )
+    .await
+    .unwrap();
+    let state = tasks.snapshot();
+    for task in 0..2 {
+        assert!(export_grant(&state, task).get("election_areas").is_none());
+    }
+    assert_eq!(state.election_area_link_reads, 0);
 }
 
 #[tokio::test]

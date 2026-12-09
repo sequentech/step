@@ -11,6 +11,7 @@ use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use sequent_core::services::generate_urls::{get_auth_url, AuthAction};
 use sequent_core::services::keycloak::get_event_realm;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
@@ -425,6 +426,37 @@ fn find_owned_dns_record<'a>(
         })
 }
 
+/// Every record of this election event and kind, for its cleanup: those
+/// tagged for it (two `set_custom_url` calls at once can each create one),
+/// and the untagged custom URL records any of its page rules redirects from
+/// (`page_rule_hosts`). Once those rules are deleted, an untagged record
+/// can't be found again.
+fn find_owned_dns_records<'a>(
+    records: &'a [DnsRecord],
+    comment: &str,
+    page_rule_hosts: &[&str],
+    dns_content: &str,
+) -> Vec<&'a DnsRecord> {
+    let mut found: Vec<&DnsRecord> = vec![];
+    let tagged = records
+        .iter()
+        .filter(|record| record.comment.as_deref() == Some(comment));
+    let untagged = records.iter().filter(|record| {
+        page_rule_hosts
+            .iter()
+            .any(|host| record.name.eq_ignore_ascii_case(host))
+            && record.comment.as_deref().unwrap_or_default().is_empty()
+            && record.record_type == DNS_RECORD_TYPE_A
+            && record.content == dns_content
+    });
+    for record in tagged.chain(untagged) {
+        if !found.iter().any(|seen| seen.id == record.id) {
+            found.push(record);
+        }
+    }
+    found
+}
+
 /// Whether `dns_prefix` is the first label of the host of one of the platform
 /// URLs.
 fn is_platform_host_prefix(dns_prefix: &DnsLabel, platform_urls: &[&str]) -> bool {
@@ -454,18 +486,18 @@ fn find_conflicting_dns_record<'a>(
     })
 }
 
+/// Whether the page rule forwards to `redirect_url`.
+fn forwards_to(rule: &PageRule, redirect_url: &str) -> bool {
+    rule.actions.iter().any(|action| {
+        matches!(&action.value, ActionValue::ForwardURL(forward) if forward.url == redirect_url)
+    })
+}
+
 #[instrument(skip_all)]
 fn find_matching_target(rules: Vec<PageRule>, expected_redirect_url: &str) -> Option<PageRule> {
-    for rule in rules {
-        for action in &rule.actions {
-            if let ActionValue::ForwardURL(fwd) = action.value.clone() {
-                if fwd.url == expected_redirect_url {
-                    return Some(rule);
-                }
-            }
-        }
-    }
-    None
+    rules
+        .into_iter()
+        .find(|rule| forwards_to(rule, expected_redirect_url))
 }
 
 #[instrument(skip_all)]
@@ -673,6 +705,192 @@ async fn create_page_rule(origin: &str, redirect_to: &str) -> Result<(), Box<dyn
             error_text
         ))))
     }
+}
+
+/// Every kind of custom URL an election event can have.
+const CUSTOM_URL_KINDS: [CustomUrlKind; 3] = [
+    CustomUrlKind::Login,
+    CustomUrlKind::Enrollment,
+    CustomUrlKind::Saml,
+];
+
+/// The election event a DNS record's comment tags it for, when the comment
+/// names `tenant_id`.
+fn tagged_election_event(comment: &str, tenant_id: &str) -> Option<String> {
+    let mut words = comment.split_whitespace();
+    let (prefix, tenant, event, kind) =
+        (words.next()?, words.next()?, words.next()?, words.next()?);
+    let event = uuid::Uuid::parse_str(event).ok()?;
+    (prefix == DNS_RECORD_COMMENT_PREFIX
+        && words.next().is_none()
+        && tenant.eq_ignore_ascii_case(tenant_id)
+        && CustomUrlKind::from_str(kind).is_ok())
+    .then(|| event.to_string())
+}
+
+/// What a tenant's custom URLs are in Cloudflare: the DNS records and page
+/// rules of each kind of custom URL of `election_event_ids` and, with
+/// `include_tagged`, of the election events that DNS record comments tag for
+/// the tenant (events deleted earlier, whose records were left).
+fn tenant_custom_urls<'a>(
+    tenant_id: &str,
+    election_event_ids: &BTreeSet<String>,
+    include_tagged: bool,
+    voting_portal_url: &str,
+    keycloak_public_url: &str,
+    records: &'a [DnsRecord],
+    rules: &'a [PageRule],
+    dns_content: &str,
+) -> (Vec<&'a DnsRecord>, Vec<&'a PageRule>) {
+    let mut events = election_event_ids.clone();
+    if include_tagged {
+        events.extend(
+            records
+                .iter()
+                .filter_map(|record| tagged_election_event(record.comment.as_deref()?, tenant_id)),
+        );
+    }
+    let mut found_records: Vec<&DnsRecord> = vec![];
+    let mut found_rules: Vec<&PageRule> = vec![];
+    for event in &events {
+        for kind in CUSTOM_URL_KINDS {
+            let redirect_to = custom_url_redirect_to(
+                kind,
+                voting_portal_url,
+                keycloak_public_url,
+                tenant_id,
+                event,
+            );
+            // Every rule that forwards there: Cloudflare lets duplicates exist.
+            let matching: Vec<&PageRule> = rules
+                .iter()
+                .filter(|rule| forwards_to(rule, &redirect_to))
+                .collect();
+            let hosts: Vec<&str> = matching
+                .iter()
+                .filter_map(|rule| page_rule_host(rule))
+                .collect();
+            for record in find_owned_dns_records(
+                records,
+                &custom_url_dns_comment(tenant_id, event, kind),
+                &hosts,
+                dns_content,
+            ) {
+                if !found_records.iter().any(|found| found.id == record.id) {
+                    found_records.push(record);
+                }
+            }
+            for rule in matching {
+                if !found_rules.iter().any(|found| found.id == rule.id) {
+                    found_rules.push(rule);
+                }
+            }
+        }
+    }
+    (found_records, found_rules)
+}
+
+/// What `delete_tenant_custom_urls` removed from Cloudflare.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomUrlCleanup {
+    pub dns_records_deleted: usize,
+    pub page_rules_deleted: usize,
+}
+
+/// Deletes the tenant's custom URLs from Cloudflare: those of
+/// `election_event_ids` and those that DNS records still tag for the tenant.
+#[instrument(err)]
+pub async fn delete_tenant_custom_urls(
+    tenant_id: &str,
+    election_event_ids: &BTreeSet<String>,
+) -> anyhow::Result<CustomUrlCleanup> {
+    delete_custom_urls(tenant_id, election_event_ids, true).await
+}
+
+/// Deletes the custom URLs of one election event from Cloudflare.
+#[instrument(err)]
+pub async fn delete_election_event_custom_urls(
+    tenant_id: &str,
+    election_event_id: &str,
+) -> anyhow::Result<CustomUrlCleanup> {
+    let events = BTreeSet::from([election_event_id.to_string()]);
+    delete_custom_urls(tenant_id, &events, false).await
+}
+
+/// Deletes custom URLs from Cloudflare (see `tenant_custom_urls`). Without
+/// Cloudflare settings no custom URL could be made, and there is nothing to
+/// delete. One already gone counts as deleted, so a retry finishes what a
+/// run left.
+async fn delete_custom_urls(
+    tenant_id: &str,
+    election_event_ids: &BTreeSet<String>,
+    include_tagged: bool,
+) -> anyhow::Result<CustomUrlCleanup> {
+    if get_cloudflare_vars().is_err() {
+        info!("Cloudflare is not configured: no custom URLs to delete");
+        return Ok(CustomUrlCleanup::default());
+    }
+    let (voting_portal_url, keycloak_public_url) = get_voting_portal_urls_prefix()?;
+    let records = get_all_dns_records()
+        .await
+        .map_err(|e| anyhow!("Failed to get DNS records: {e}"))?;
+    let rules = get_all_page_rules()
+        .await
+        .map_err(|e| anyhow!("Failed to get page rules: {e}"))?;
+    let (records, rules) = tenant_custom_urls(
+        tenant_id,
+        election_event_ids,
+        include_tagged,
+        &voting_portal_url,
+        &keycloak_public_url,
+        &records,
+        &rules,
+        &custom_urls_ip_dns_content(),
+    );
+    // A retry must still find what a failed run left: an untagged record
+    // is found through its page rule, so it goes before the rules; a
+    // tagged record names an event the manifest may not have, so it goes
+    // after them.
+    let (tagged, untagged): (Vec<&DnsRecord>, Vec<&DnsRecord>) = records
+        .into_iter()
+        .partition(|record| record.comment.as_deref().is_some_and(|c| !c.is_empty()));
+    let mut cleanup = CustomUrlCleanup::default();
+    for record in untagged {
+        delete_cloudflare_object("dns_records", &record.id).await?;
+        cleanup.dns_records_deleted += 1;
+    }
+    for rule in rules {
+        delete_cloudflare_object("pagerules", &rule.id).await?;
+        cleanup.page_rules_deleted += 1;
+    }
+    for record in tagged {
+        delete_cloudflare_object("dns_records", &record.id).await?;
+        cleanup.dns_records_deleted += 1;
+    }
+    Ok(cleanup)
+}
+
+/// Deletes the zone's `collection` object `id`. One that is already gone
+/// counts as deleted.
+async fn delete_cloudflare_object(collection: &str, id: &str) -> anyhow::Result<()> {
+    let (zone_id, api_key) = get_cloudflare_vars().map_err(|e| anyhow!("{e}"))?;
+    let response = Client::new()
+        .delete(format!(
+            "https://api.cloudflare.com/client/v4/zones/{zone_id}/{collection}/{id}"
+        ))
+        .header("Authorization", format!("Bearer {api_key}"))
+        .send()
+        .await
+        .map_err(|e| anyhow!("Request error deleting {collection} {id}: {e}"))?;
+    let status = response.status();
+    if status.is_success() || status == reqwest::StatusCode::NOT_FOUND {
+        info!(collection, id, %status, "Deleted custom URL object");
+        return Ok(());
+    }
+    let body = response.text().await.unwrap_or_default();
+    Err(anyhow!(
+        "Failed to delete {collection} {id}: {status} {body}"
+    ))
 }
 
 #[cfg(test)]
@@ -994,5 +1212,224 @@ mod tests {
         assert!(find_conflicting_dns_record(&records, &my_vote, None).is_some());
         assert!(find_conflicting_dns_record(&records, &my_vote, Some("2")).is_none());
         assert!(find_conflicting_dns_record(&records, &new_vote, Some("2")).is_none());
+    }
+
+    const SECOND_EVENT_ID: &str = "b11cbd54-d7c4-4440-a614-261d5d8d573c";
+
+    fn redirect_for(kind: CustomUrlKind, tenant_id: &str, event: &str) -> String {
+        custom_url_redirect_to(
+            kind,
+            VOTING_PORTAL_URL,
+            KEYCLOAK_PUBLIC_URL,
+            tenant_id,
+            event,
+        )
+    }
+
+    fn cleanup_ids(
+        events: &[&str],
+        records: &[DnsRecord],
+        rules: &[PageRule],
+    ) -> (Vec<String>, Vec<String>) {
+        cleanup_ids_of(events, true, records, rules)
+    }
+
+    fn cleanup_ids_of(
+        events: &[&str],
+        include_tagged: bool,
+        records: &[DnsRecord],
+        rules: &[PageRule],
+    ) -> (Vec<String>, Vec<String>) {
+        let events: BTreeSet<String> = events.iter().map(|e| e.to_string()).collect();
+        let (records, rules) = tenant_custom_urls(
+            TENANT_ID,
+            &events,
+            include_tagged,
+            VOTING_PORTAL_URL,
+            KEYCLOAK_PUBLIC_URL,
+            records,
+            rules,
+            CUSTOM_URL_DNS_CONTENT,
+        );
+        let mut records: Vec<String> = records.iter().map(|r| r.id.clone()).collect();
+        let mut rules: Vec<String> = rules.iter().map(|r| r.id.clone()).collect();
+        records.sort();
+        rules.sort();
+        (records, rules)
+    }
+
+    /// CodeRabbit on step#4563: two `set_custom_url` calls at once can each
+    /// tag a record, and old untagged records can sit behind any of a URL's
+    /// duplicate rules. The cleanup finds all of them, each once, and not an
+    /// untagged record with another address.
+    #[test]
+    fn a_cleanup_finds_every_record_of_a_custom_url() {
+        let redirect = redirect_for(CustomUrlKind::Login, TENANT_ID, ELECTION_EVENT_ID);
+        let records = vec![
+            tagged_dns_record("tagged-1", "vote.example.com", TENANT_ID, ELECTION_EVENT_ID),
+            tagged_dns_record("tagged-2", "vote.example.com", TENANT_ID, ELECTION_EVENT_ID),
+            dns_record("legacy-1", "old-vote.example.com"),
+            dns_record("legacy-2", "older-vote.example.com"),
+            DnsRecord {
+                content: "198.51.100.7".to_string(),
+                ..dns_record("elsewhere", "elsewhere.example.com")
+            },
+        ];
+        let rules = vec![
+            page_rule("r-1", "https://vote.example.com", &redirect),
+            page_rule("r-2", "https://old-vote.example.com", &redirect),
+            page_rule("r-3", "https://older-vote.example.com", &redirect),
+            page_rule("r-4", "https://elsewhere.example.com", &redirect),
+        ];
+        assert_eq!(
+            cleanup_ids(&[ELECTION_EVENT_ID], &records, &rules),
+            (
+                vec![
+                    "legacy-1".into(),
+                    "legacy-2".into(),
+                    "tagged-1".into(),
+                    "tagged-2".into()
+                ],
+                vec!["r-1".into(), "r-2".into(), "r-3".into(), "r-4".into()],
+            )
+        );
+    }
+
+    #[test]
+    fn a_reset_finds_every_kind_of_custom_url_of_the_tenants_events() {
+        let records = vec![
+            tagged_dns_record("login", "vote.example.com", TENANT_ID, ELECTION_EVENT_ID),
+            DnsRecord {
+                comment: Some(custom_url_dns_comment(
+                    TENANT_ID,
+                    ELECTION_EVENT_ID,
+                    CustomUrlKind::Saml,
+                )),
+                ..dns_record("saml", "saml.example.com")
+            },
+            // Untagged, from before records were tagged: found through its rule.
+            dns_record("enroll", "enroll.example.com"),
+        ];
+        let rules = vec![
+            page_rule(
+                "r-login",
+                "https://vote.example.com",
+                &redirect_for(CustomUrlKind::Login, TENANT_ID, ELECTION_EVENT_ID),
+            ),
+            page_rule(
+                "r-saml",
+                "https://saml.example.com",
+                &redirect_for(CustomUrlKind::Saml, TENANT_ID, ELECTION_EVENT_ID),
+            ),
+            page_rule(
+                "r-enroll",
+                "https://enroll.example.com",
+                &redirect_for(CustomUrlKind::Enrollment, TENANT_ID, ELECTION_EVENT_ID),
+            ),
+        ];
+        assert_eq!(
+            cleanup_ids(&[ELECTION_EVENT_ID], &records, &rules),
+            (
+                vec!["enroll".into(), "login".into(), "saml".into()],
+                vec!["r-enroll".into(), "r-login".into(), "r-saml".into()],
+            )
+        );
+    }
+
+    #[test]
+    fn a_reset_deletes_duplicate_page_rules_too() {
+        let records = vec![tagged_dns_record(
+            "login",
+            "vote.example.com",
+            TENANT_ID,
+            ELECTION_EVENT_ID,
+        )];
+        let forward = redirect_for(CustomUrlKind::Login, TENANT_ID, ELECTION_EVENT_ID);
+        let rules = vec![
+            page_rule("r-1", "https://vote.example.com", &forward),
+            page_rule("r-2", "https://vote.example.com", &forward),
+        ];
+        assert_eq!(
+            cleanup_ids(&[ELECTION_EVENT_ID], &records, &rules),
+            (vec!["login".into()], vec!["r-1".into(), "r-2".into()])
+        );
+    }
+
+    #[test]
+    fn a_reset_also_finds_records_left_by_events_deleted_earlier() {
+        // SECOND_EVENT_ID is not in the reset's manifest any more.
+        let records = vec![tagged_dns_record(
+            "left",
+            "old.example.com",
+            TENANT_ID,
+            SECOND_EVENT_ID,
+        )];
+        let rules = vec![page_rule(
+            "r-left",
+            "https://old.example.com",
+            &redirect_for(CustomUrlKind::Login, TENANT_ID, SECOND_EVENT_ID),
+        )];
+        assert_eq!(
+            cleanup_ids(&[], &records, &rules),
+            (vec!["left".into()], vec!["r-left".into()])
+        );
+        // Deleting one election event touches only that event's.
+        assert_eq!(
+            cleanup_ids_of(&[ELECTION_EVENT_ID], false, &records, &rules),
+            (vec![], vec![])
+        );
+    }
+
+    #[test]
+    fn a_reset_never_touches_another_tenants_custom_urls() {
+        let records = vec![
+            tagged_dns_record(
+                "theirs",
+                "theirs.example.com",
+                OTHER_TENANT_ID,
+                SECOND_EVENT_ID,
+            ),
+            // Untagged and without a rule of ours: not ours to delete.
+            dns_record("untagged", "other.example.com"),
+        ];
+        let rules = vec![page_rule(
+            "r-theirs",
+            "https://theirs.example.com",
+            &redirect_for(CustomUrlKind::Login, OTHER_TENANT_ID, SECOND_EVENT_ID),
+        )];
+        assert_eq!(
+            cleanup_ids(&[ELECTION_EVENT_ID], &records, &rules),
+            (vec![], vec![])
+        );
+    }
+
+    #[test]
+    fn a_record_tag_names_a_tenant_event_and_kind_exactly() {
+        let tag = |t: &str, e: &str, k: &str| format!("custom-url {t} {e} {k}");
+        assert_eq!(
+            tagged_election_event(&tag(TENANT_ID, ELECTION_EVENT_ID, "login"), TENANT_ID),
+            Some(ELECTION_EVENT_ID.to_string())
+        );
+        assert_eq!(
+            tagged_election_event(
+                &tag(&TENANT_ID.to_uppercase(), ELECTION_EVENT_ID, "saml"),
+                TENANT_ID
+            ),
+            Some(ELECTION_EVENT_ID.to_string())
+        );
+        for comment in [
+            tag(OTHER_TENANT_ID, ELECTION_EVENT_ID, "login"),
+            tag(TENANT_ID, "not-an-event", "login"),
+            tag(TENANT_ID, ELECTION_EVENT_ID, "unknown"),
+            format!("{} extra", tag(TENANT_ID, ELECTION_EVENT_ID, "login")),
+            format!("other {TENANT_ID} {ELECTION_EVENT_ID} login"),
+            String::new(),
+        ] {
+            assert_eq!(
+                tagged_election_event(&comment, TENANT_ID),
+                None,
+                "{comment}"
+            );
+        }
     }
 }

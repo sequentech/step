@@ -9,6 +9,7 @@ export {PreferentialCandidateResults} from "./PreferentialCandidateResults"
 export {default, ResultsAndParticipation} from "./ResultsAndParticipation"
 export {defaultResultsAndParticipationLabels} from "./types"
 export {TALLY_RESULTS_PIE_HEIGHT, TALLY_RESULTS_PIE_PANEL_WIDTH} from "./constants"
+export {PieChart as TallyResultsPieChart} from "./ChartPanel"
 export type {
     CandidateOutcome,
     CandidateReference,

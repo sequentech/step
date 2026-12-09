@@ -6,7 +6,7 @@ use crate::domain::tally_execution::ExecutionConclusion;
 use crate::ports::tally_execution::*;
 use crate::postgres::{election_event, keys_ceremony, tally_session, tally_session_execution};
 use crate::services::ceremonies::{serialize_logs, tally_ceremony};
-use crate::services::election_event_status::get_election_event_status;
+use crate::services::election_event_status::{get_election_event_status, lock_status_event};
 use crate::services::initialization_record;
 use crate::types::error::Result;
 use anyhow::anyhow;
@@ -87,7 +87,11 @@ impl ExecutionLedger for PgTallyExecution<'_> {
         .await?;
         Ok(())
     }
+    /// Writes the event's status back as it reads now, under the lock on
+    /// the event row that voting status changes take first, so that none
+    /// commits between the read and the write.
     async fn refresh_event_status(&self, scope: &ExecutionScope) -> Result<()> {
+        lock_status_event(self.transaction, &scope.tenant_id, &scope.election_event_id).await?;
         let event = election_event::get_election_event_by_id(
             self.transaction,
             &scope.tenant_id,
@@ -108,7 +112,8 @@ impl ExecutionLedger for PgTallyExecution<'_> {
     }
     /// Records the initialization of each country of the Post the report
     /// covered, with its electoral log entries, and marks the Post
-    /// initialized once it is (VOTE-LIFECYCLE §9).
+    /// initialized once it is (VOTE-LIFECYCLE §9). A report held for its
+    /// signatures records it once it is released signed.
     async fn mark_initialization(&self, scope: &ExecutionScope, election_id: &str) -> Result<()> {
         initialization_record::store_initialization(
             self.transaction,

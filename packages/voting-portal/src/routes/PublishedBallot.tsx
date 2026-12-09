@@ -3,7 +3,8 @@
 
 import React, {useContext, useEffect, useState} from "react"
 import {Outlet, useParams, useNavigate, useLocation} from "react-router-dom"
-import {CircularProgress} from "@mui/material"
+import {Alert, Box, Button, CircularProgress} from "@mui/material"
+import {useTranslation} from "react-i18next"
 import {useVoterContext} from "../hooks/useVoterContext"
 import {SettingsContext} from "../providers/SettingsContextProvider"
 import {store} from "../store/store"
@@ -17,6 +18,7 @@ export default function PublishedBallot() {
     const {tenantId, eventId, electionId} = useParams()
     const {globalSettings} = useContext(SettingsContext)
     const context = useVoterContext(electionId)
+    const {t} = useTranslation()
     const dispatch = useAppDispatch()
     const navigate = useNavigate()
     const {search} = useLocation()
@@ -61,7 +63,28 @@ export default function PublishedBallot() {
                 styleId: incoming.id,
             })
     }, [context.data, dispatch, navigate, tenantId, eventId, electionId, search])
-    if (context.error) throw context.error
+    if (context.error) {
+        // Publication downloads time out instead of hanging; let the voter
+        // retry in place rather than reloading the page.
+        return (
+            <Alert
+                className="published-ballot-load-error"
+                severity="error"
+                role="alert"
+                action={
+                    <Button
+                        className="published-ballot-retry"
+                        disabled={context.loading}
+                        onClick={() => void context.retry()}
+                    >
+                        {t("startup.retry")}
+                    </Button>
+                }
+            >
+                {t("reviewScreen.error.UNABLE_TO_FETCH_DATA")}
+            </Alert>
+        )
+    }
     const incomingStyleId = context.data?.sequent_backend_ballot_style[0]?.id
     // ApolloWrapper remounts children when the voter's authorization scope
     // changes. Within that scope, retain the current screen while refreshing
@@ -73,6 +96,18 @@ export default function PublishedBallot() {
         ready.electionId === electionId &&
         (!incomingStyleId || incomingStyleId === ready.styleId)
     if (!globalSettings.DISABLE_AUTH && !hasReadyBallot)
-        return <CircularProgress className="published-ballot-loading-progress" />
+        return (
+            // Visible feedback right after "Click to Vote" while the ballot loads.
+            <Box
+                className="published-ballot-loading"
+                role="status"
+                aria-live="polite"
+                aria-busy="true"
+                sx={{display: "flex", alignItems: "center", gap: 1}}
+            >
+                <CircularProgress className="published-ballot-loading-progress" size={24} />
+                {t("a11y.loading")}
+            </Box>
+        )
     return <Outlet />
 }

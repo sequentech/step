@@ -117,9 +117,10 @@ async fn stored(pool: &Pool, event: EventRef) -> (Option<i64>, i64, i64) {
 
 /// Records what it is given, and can be told to fail. With a pool, it also
 /// checks it runs before the change commits: the change is visible in the
-/// transaction and nowhere else yet. With `probe`, it also checks that the
-/// transaction's deferred checks were made before it was asked to record: a
-/// head naming no revision is refused at once.
+/// transaction and nowhere else yet. With `probe`, it also records whether
+/// a head naming no revision is refused at once: the deferred checks were
+/// made before it was asked to record, and are to be deferred again then, so
+/// the transaction can go on to write more.
 #[derive(Default)]
 struct Audits {
     entries: Mutex<Vec<RecordedChange>>,
@@ -2235,8 +2236,8 @@ async fn each_change_is_prepared_before_it_starts_and_checked_before_it_is_recor
     );
     assert_eq!(
         *audit.immediate.lock().unwrap(),
-        vec![true, true, true],
-        "and the deferred checks made before the log was asked to record it"
+        vec![false, false, false],
+        "and the deferred checks deferred again once made, before the log records it"
     );
     remove(&pool, event).await;
 }
@@ -3096,7 +3097,7 @@ async fn enabling_an_unconfigured_event_initializes_defaults_once() {
     let first = read_live(&pool, event).await.unwrap();
     assert_eq!(first.mode, DashboardMode::Configured);
     assert_eq!(first.preset.as_ref().unwrap().id, "comelec");
-    assert_eq!(first.preset.as_ref().unwrap().version, 6);
+    assert_eq!(first.preset.as_ref().unwrap().version, 7);
     assert!(!first.assembled.set.dashboards.is_empty());
     assert!(!first.documents.is_empty());
     assert_eq!(audit.entries().len(), 1);
@@ -3245,6 +3246,110 @@ async fn new_event_defaults_commit_with_creation_and_never_replace_existing_choi
         assert_eq!(audit.entries().len(), recorded);
     }
     remove(&pool, event).await;
+}
+
+/// Another election event of `tenant`, committed, with no monitoring row.
+async fn sibling_event(pool: &Pool, tenant: EventRef, election_event_id: Uuid) -> EventRef {
+    let client = pool.get().await.unwrap();
+    client
+        .execute(
+            "INSERT INTO sequent_backend.election_event (id, tenant_id, encryption_protocol)
+             VALUES ($1, $2, 'RSA256')",
+            &[&election_event_id, &tenant.tenant_id],
+        )
+        .await
+        .unwrap();
+    EventRef {
+        tenant_id: tenant.tenant_id,
+        election_event_id,
+    }
+}
+
+/// A package import creates its events in one transaction and initializes
+/// each one's defaults there (sequentech/meta#15548). The checks made for
+/// the first event must leave the next one's head to be checked at commit,
+/// once its revision is stored.
+#[tokio::test]
+async fn new_event_defaults_for_several_events_commit_in_one_transaction() {
+    use windmill::services::monitoring::config_store::initialize_default_config;
+    let seed = line!();
+    let pool = schema::pool().await;
+    let official = event(&pool, seed).await;
+    let events = [
+        official,
+        sibling_event(&pool, official, id(seed, 3)).await,
+        sibling_event(&pool, official, id(seed, 4)).await,
+    ];
+    let audit = Audits::default();
+    audit.probe.store(true, Ordering::SeqCst);
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    for event in events {
+        let initialized = initialize_default_config(&tx, &audit, event, &editor())
+            .await
+            .unwrap();
+        assert!(matches!(
+            initialized,
+            ResetOutcome::Reset { generation: 1, .. }
+        ));
+    }
+    tx.commit().await.unwrap();
+
+    assert_eq!(audit.entries().len(), events.len());
+    assert_eq!(
+        *audit.immediate.lock().unwrap(),
+        vec![false; events.len()],
+        "each event's checks deferred again before the next is written"
+    );
+    let documents = preset("comelec").documents.len() as i64;
+    for event in events {
+        assert_eq!(stored(&pool, event).await, (Some(1), documents, documents));
+        remove(&pool, event).await;
+    }
+}
+
+/// Deferring the checks again does not skip them: what an earlier write in
+/// the transaction left unresolved still stops the next change before the
+/// electoral log is asked to record it.
+#[tokio::test]
+async fn new_event_defaults_are_checked_with_what_the_transaction_wrote_before() {
+    use windmill::services::monitoring::config_store::initialize_default_config;
+    let seed = line!();
+    let pool = schema::pool().await;
+    let first = event(&pool, seed).await;
+    let second = sibling_event(&pool, first, id(seed, 3)).await;
+    let audit = Audits::default();
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    initialize_default_config(&tx, &audit, first, &editor())
+        .await
+        .unwrap();
+    // Deferred to commit, so accepted for now: a head naming no revision.
+    tx.execute(
+        "INSERT INTO sequent_backend.monitoring_config_head
+             (tenant_id, election_event_id, kind, key, revision)
+         VALUES ($1, $2, 'widget', 'dangling', 1)",
+        &[&first.tenant_id, &first.election_event_id],
+    )
+    .await
+    .unwrap();
+    let error = initialize_default_config(&tx, &audit, second, &editor())
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:?}").contains("monitoring_config_head_names_a_revision"),
+        "{error:?}"
+    );
+    assert_eq!(
+        audit.entries().len(),
+        1,
+        "the second change is not recorded"
+    );
+    tx.rollback().await.unwrap();
+    for event in [first, second] {
+        assert_eq!(stored(&pool, event).await, (None, 0, 0));
+        remove(&pool, event).await;
+    }
 }
 
 #[tokio::test]

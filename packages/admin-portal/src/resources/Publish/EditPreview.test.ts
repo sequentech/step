@@ -14,17 +14,21 @@ const mockSetTask = jest.fn()
 const mockFailWidget = jest.fn()
 const mockT = (key: string) => key
 let mockTask: any
+const mockUseQuery = jest.fn()
 jest.mock("@apollo/client", () => ({
     gql: (parts: TemplateStringsArray) => parts.join(""),
     useApolloClient: () => mockClient,
     useMutation: () => [mockPrepare],
-    useQuery: (_query: any, options: any) => ({
-        data: options.skip
-            ? undefined
-            : {
-                  sequent_backend_tasks_execution: mockTask ? [mockTask] : [],
-              },
-    }),
+    useQuery: (_query: any, options: any) => {
+        mockUseQuery(options)
+        return {
+            data: options.skip
+                ? undefined
+                : {
+                      sequent_backend_tasks_execution: mockTask ? [mockTask] : [],
+                  },
+        }
+    },
 }))
 jest.mock("react-admin", () => ({
     useNotify: () => mockNotify,
@@ -60,7 +64,11 @@ jest.mock("@/providers/TenantContextProvider", () => ({
 }))
 jest.mock("@/providers/SettingsContextProvider", () => ({
     SettingsContext: require("react").createContext({
-        globalSettings: {VOTING_PORTAL_URL: "https://voting.example", QUERY_POLL_INTERVAL_MS: 100},
+        globalSettings: {
+            VOTING_PORTAL_URL: "https://voting.example",
+            QUERY_POLL_INTERVAL_MS: 100,
+            QUERY_FAST_POLL_INTERVAL_MS: 20,
+        },
     }),
 }))
 jest.mock("@/providers/WidgetsContextProvider", () => ({
@@ -118,6 +126,15 @@ it("offers areas beyond the diff limit and opens only after task success", async
         )
     )
     expect(mockQuery.mock.calls[0][0].variables.publicationId).toBe("publication")
+})
+it("polls a running preview at the fast interval", async () => {
+    render(require("react").createElement(EditPreview, props))
+    await startPreview()
+    expect(mockUseQuery.mock.calls.at(-1)?.[0]).toMatchObject({
+        variables: {task_id: "task"},
+        skip: false,
+        pollInterval: 20,
+    })
 })
 it("recovers from enqueue errors even when the response contains a document id", async () => {
     mockPrepare.mockResolvedValueOnce({

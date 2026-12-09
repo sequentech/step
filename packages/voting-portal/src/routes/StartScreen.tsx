@@ -14,6 +14,7 @@ import {
 } from "@sequentech/ui-core"
 import {useLocation, useNavigate, useParams} from "react-router-dom"
 import StartActions from "../components/StartActions/StartActions"
+import {CaptureNotice} from "../components/CaptureProtection/CaptureNotice"
 import {useAppDispatch, useAppSelector} from "../store/hooks"
 import {selectElectionById} from "../store/elections/electionsSlice"
 import {CircularProgress} from "@mui/material"
@@ -128,11 +129,14 @@ const StartScreen: React.FC = () => {
             description={titleDescription ? stringToHtml(titleDescription) : undefined}
             steps={<Stepper selected={1} />}
             below={
-                <StartActions
-                    election={election}
-                    isDeclineToVotePolicyEnabled={isDeclineToVotePolicyEnabled}
-                    onDeclineToVoteClick={() => setOpenDeclineDialog(true)}
-                />
+                <>
+                    <CaptureNotice />
+                    <StartActions
+                        election={election}
+                        isDeclineToVotePolicyEnabled={isDeclineToVotePolicyEnabled}
+                        onDeclineToVoteClick={() => setOpenDeclineDialog(true)}
+                    />
+                </>
             }
         >
             <Dialog

@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {IPermissions} from "@/types/keycloak"
 import {useMutation} from "@apollo/client"
-import {trusteeFilename} from "@/services/trusteeFilename"
-import React, {useContext, useState} from "react"
+import {sealedTrusteeKeysFilename, trusteeFilename} from "@/services/trusteeFilename"
+import React, {useContext, useEffect, useRef, useState} from "react"
 import {Alert, FormControlLabel, FormGroup, Typography, Checkbox} from "@mui/material"
 import ArrowForwardIosIcon from "@mui/icons-material/ArrowForwardIos"
 import DownloadIcon from "@mui/icons-material/Download"
@@ -26,8 +26,26 @@ import {
     hasGeneratedCeremonyKeys,
     IKeysCeremonyExecutionStatus as EStatus,
     IKeysCeremonyTrusteeStatus as TStatus,
+    isTrusteeKeysSealed,
 } from "@/services/KeyCeremony"
-import {isCustodyRequestDownloadUnavailableError} from "@/services/custodyRequestDownloadError"
+import {
+    isCustodyRequestDownloadUnavailableError,
+    isSealedKeysPendingError,
+} from "@/services/custodyRequestDownloadError"
+import {parseSealedTrusteeKeys} from "@/services/serverCustody"
+
+/** While the trustee's keys are being sealed, the download is tried again
+ * this often, for about two minutes. */
+const SEALED_KEYS_RETRY_MS = 3000
+const SEALED_KEYS_MAX_ATTEMPTS = 40
+
+enum ESealingStatus {
+    None = "NONE",
+    /** The keys are being sealed: the download is tried again shortly. */
+    Sealing = "SEALING",
+    /** The keys were not sealed in time: the member tries again later. */
+    TimedOut = "TIMED_OUT",
+}
 
 export interface DownloadStepProps {
     electionEvent: Sequent_Backend_Election_Event
@@ -52,7 +70,18 @@ export const DownloadStep: React.FC<DownloadStepProps> = ({
     const [openConfirmationModal, setOpenConfirmationModal] = useState(false)
     const [errors, setErrors] = useState<string | null>(null)
     const [downloadUnavailable, setDownloadUnavailable] = useState(false)
+    const [sealingStatus, setSealingStatus] = useState(ESealingStatus.None)
+    const [downloadedSealed, setDownloadedSealed] = useState(false)
+    const active = useRef(false)
+    const retry = useRef<ReturnType<typeof setTimeout> | null>(null)
     const notify = useNotify()
+    useEffect(() => {
+        active.current = true
+        return () => {
+            active.current = false
+            if (retry.current) clearTimeout(retry.current)
+        }
+    }, [])
 
     const [checkboxState, setCheckboxState] = React.useState({
         firstCheckbox: false,
@@ -80,6 +109,9 @@ export const DownloadStep: React.FC<DownloadStepProps> = ({
         !hasGeneratedCeremonyKeys(latestCeremony?.status ?? currentCeremony.status) ||
         (latestCeremony?.execution_status ?? currentCeremony.execution_status) !==
             EStatus.IN_PROGRESS
+    const keysSealed =
+        downloadedSealed ||
+        isTrusteeKeysSealed(latestCeremony?.status ?? currentCeremony.status, authContext.trustee)
     const downloadUnavailableMessage =
         trusteeStatus === TStatus.CUSTODY_CONFIRMED
             ? "keysGeneration.downloadStep.alreadyVerified"
@@ -91,10 +123,29 @@ export const DownloadStep: React.FC<DownloadStepProps> = ({
             context: {headers: {"x-hasura-role": IPermissions.TRUSTEE_CEREMONY}},
         }
     )
-    const download = async () => {
+    const downloadFailed = (error: unknown, attempt: number) => {
+        if (isCustodyRequestDownloadUnavailableError(error)) {
+            setSealingStatus(ESealingStatus.None)
+            setDownloadUnavailable(true)
+        } else if (isSealedKeysPendingError(error)) {
+            if (attempt + 1 >= SEALED_KEYS_MAX_ATTEMPTS) {
+                setSealingStatus(ESealingStatus.TimedOut)
+            } else if (active.current) {
+                setSealingStatus(ESealingStatus.Sealing)
+                retry.current = setTimeout(() => void download(attempt + 1), SEALED_KEYS_RETRY_MS)
+            }
+        } else {
+            setSealingStatus(ESealingStatus.None)
+            setErrors(t("keysGeneration.downloadStep.unexpectedError"))
+        }
+    }
+    const download = async (attempt = 0) => {
+        if (retry.current) clearTimeout(retry.current)
+        retry.current = null
         setErrors(null)
         setDownloaded(false)
         if (isDownloadUnavailable) {
+            setSealingStatus(ESealingStatus.None)
             return
         }
         setDownloading(true)
@@ -105,36 +156,40 @@ export const DownloadStep: React.FC<DownloadStepProps> = ({
                     keysCeremonyId: currentCeremony.id,
                 },
             })
+            if (!active.current) return
             setDownloading(false)
             if (errors) {
-                if (isCustodyRequestDownloadUnavailableError({graphQLErrors: errors})) {
-                    setDownloadUnavailable(true)
-                } else {
-                    setErrors(t("keysGeneration.downloadStep.unexpectedError"))
-                }
+                downloadFailed({graphQLErrors: errors}, attempt)
                 return null
             } else {
+                setSealingStatus(ESealingStatus.None)
                 const custodyRequest = data?.get_custody_request?.custody_request_json
                 if (!custodyRequest) {
                     setErrors(t("keysGeneration.downloadStep.errorEmptyKey"))
                     return
                 }
+                const sealedKeys = parseSealedTrusteeKeys(custodyRequest)
                 const blob = new Blob([custodyRequest], {type: "application/json"})
                 const blobUrl = window.URL.createObjectURL(blob)
                 const tempLink = document.createElement("a")
                 tempLink.href = blobUrl
-                tempLink.setAttribute("download", requestFilename)
+                tempLink.setAttribute(
+                    "download",
+                    sealedKeys
+                        ? sealedTrusteeKeysFilename(
+                              sealedKeys.trustee || trustee,
+                              sealedKeys.keys_ceremony_id || currentCeremony.id
+                          )
+                        : requestFilename
+                )
                 tempLink.click()
                 window.URL.revokeObjectURL(blobUrl)
+                setDownloadedSealed(!!sealedKeys)
                 setDownloaded(true)
             }
         } catch (exception: unknown) {
             setDownloading(false)
-            if (isCustodyRequestDownloadUnavailableError(exception)) {
-                setDownloadUnavailable(true)
-            } else {
-                setErrors(t("keysGeneration.downloadStep.unexpectedError"))
-            }
+            downloadFailed(exception, attempt)
             return null
         }
     }
@@ -146,7 +201,11 @@ export const DownloadStep: React.FC<DownloadStepProps> = ({
                 </WizardStyles.StepHeader>
                 <WizardStyles.MainContent>
                     <Alert severity="info">
-                        {t("keysGeneration.serverCustody.downloadInstructions")}
+                        {t(
+                            keysSealed
+                                ? "keysGeneration.serverCustody.sealedDownloadInstructions"
+                                : "keysGeneration.serverCustody.downloadInstructions"
+                        )}
                     </Alert>
                     <Typography variant="body1">
                         <Trans
@@ -156,7 +215,7 @@ export const DownloadStep: React.FC<DownloadStepProps> = ({
                     </Typography>
                     <WizardStyles.DownloadButton
                         color="primary"
-                        onClick={download}
+                        onClick={() => download()}
                         disabled={downloading || isDownloadUnavailable}
                         className="keys-download-download-button"
                     >
@@ -164,9 +223,21 @@ export const DownloadStep: React.FC<DownloadStepProps> = ({
                         {t("keysGeneration.downloadStep.downloadButton")}
                     </WizardStyles.DownloadButton>
                     <WizardStyles.StatusBox>
-                        {downloading ? <WizardStyles.DownloadProgress /> : null}
+                        {downloading || sealingStatus === ESealingStatus.Sealing ? (
+                            <WizardStyles.DownloadProgress />
+                        ) : null}
                         {isDownloadUnavailable ? (
                             <Alert severity="info">{t(downloadUnavailableMessage)}</Alert>
+                        ) : null}
+                        {!isDownloadUnavailable && sealingStatus === ESealingStatus.Sealing ? (
+                            <Typography role="status">
+                                {t("keysGeneration.downloadStep.sealing")}
+                            </Typography>
+                        ) : null}
+                        {!isDownloadUnavailable && sealingStatus === ESealingStatus.TimedOut ? (
+                            <Alert severity="warning">
+                                {t("keysGeneration.downloadStep.sealingTimeout")}
+                            </Alert>
                         ) : null}
                         {downloaded ? (
                             <WizardStyles.SucessMessage
@@ -234,7 +305,11 @@ export const DownloadStep: React.FC<DownloadStepProps> = ({
                 }}
             >
                 <Typography variant="body1">
-                    {t("keysGeneration.downloadStep.confirmdDialog.description")}
+                    {t(
+                        keysSealed
+                            ? "keysGeneration.downloadStep.confirmdDialog.sealedDescription"
+                            : "keysGeneration.downloadStep.confirmdDialog.description"
+                    )}
                 </Typography>
                 <FormGroup>
                     <FormControlLabel

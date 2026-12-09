@@ -21,6 +21,9 @@ const sourceFiles = (directory: string): string[] =>
               : []
     })
 
+// These render no element of their own, so there is nothing to hook.
+const noOwnElement = new Set(["ThemeProvider", "Portal", "GlobalStyles"])
+
 // These shared components forward a hook to a DOM element. Composite components
 // (Question, Stepper, providers, etc.) are checked at their rendered elements.
 const sharedDomComponents = [
@@ -127,7 +130,7 @@ it.each(files.map((file) => [relative(__dirname, file), file]))(
                         ts.isJsxSpreadAttribute(attribute)
                     )
                 if (
-                    tag !== "ThemeProvider" &&
+                    !noOwnElement.has(tag) &&
                     (/^[a-z]/.test(tag) || domComponents.has(tag)) &&
                     !hasHook &&
                     !forwardsIconProps

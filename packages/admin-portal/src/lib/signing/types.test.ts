@@ -24,13 +24,24 @@ describe("signing types", () => {
     })
 
     it("signs each action under sign-<action id>", () => {
-        for (const action of Object.values(SigningAction)) {
+        const own = Object.values(SigningAction).filter(
+            (action) => !SIGNING_ACTIONS[action].rulesFrom
+        )
+        for (const action of own) {
             expect(SIGNING_ACTIONS[action].signPermission).toBe(`sign-${action}`)
         }
         const signPermissions = Object.values(IPermissions).filter((value) =>
             value.startsWith("sign-")
         )
-        expect(signPermissions).toHaveLength(Object.values(SigningAction).length)
+        expect(signPermissions).toHaveLength(own.length)
+    })
+
+    it("signs and rules Design Publish like Publish, as its own action", () => {
+        const design = SIGNING_ACTIONS[SigningAction.PublishDesign]
+        expect(design.rulesFrom).toBe(SigningAction.ApproveConfiguration)
+        expect(design.signPermission).toBe(IPermissions.SIGN_APPROVE_CONFIGURATION)
+        expect(design.scope).toBe(SIGNING_ACTIONS[SigningAction.ApproveConfiguration].scope)
+        expect(SigningAction.PublishDesign).not.toBe(SigningAction.ApproveConfiguration)
     })
 
     it("labels every action, group, status and cancel reason", () => {

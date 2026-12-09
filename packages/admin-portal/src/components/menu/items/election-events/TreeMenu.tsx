@@ -35,6 +35,8 @@ import {useElectionEventTallyStore} from "@/providers/ElectionEventTallyProvider
 import {useCreateElectionEventStore} from "@/providers/CreateElectionEventContextProvider"
 import RefreshIcon from "@mui/icons-material/Refresh"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
+import {usePathnameChange} from "@/hooks/usePathnameChange"
+import {needsTreeLevelAnchor, TreeLevelAnchor} from "./TreeLevelAnchor"
 
 export const mapAddResource: Record<ResourceName, string> = {
     sequent_backend_election_event: "createResource.electionEvent",
@@ -264,6 +266,10 @@ function TreeLeaves({
                         <MenuStyles.StyledHiddenDiv />
                     </MenuStyles.CreateElectionContainer>
                 )}
+                {needsTreeLevelAnchor(
+                    treeResourceNames[0],
+                    !isArchivedElectionEvents && canShowCreateMenu
+                ) && <TreeLevelAnchor resourceName={treeResourceNames[0]} />}
             </MenuStyles.TreeLeavesContainer>
             <Menu
                 id="treemenu-create-election-event-menu"
@@ -383,10 +389,9 @@ function TreeMenuItem({
         setOpen(false)
     }
 
-    /**
-     * control the tree menu open state
-     */
-    useEffect(() => {
+    // Only a navigation resets: an item that mounts, for instance when the tree
+    // loads after a sign-in returned to an open tally, leaves that tally open.
+    usePathnameChange(() => {
         // set context tally to null to allow navigation to new election event tally
         setTallyId(null)
         setCreatedFlag(false)
@@ -395,7 +400,12 @@ function TreeMenuItem({
         setTaskId(null)
         // set context task to null to allow navigation to new election event task
         setCustomFilter({})
+    })
 
+    /**
+     * control the tree menu open state
+     */
+    useEffect(() => {
         // open menu on url navigation or paste
         setTimeout(() => {
             for (const id of fullPath ?? []) {

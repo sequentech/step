@@ -11,7 +11,8 @@ use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Local};
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use sequent_core::types::ceremonies::{
-    CeremoniesPolicy, KeysCeremonyExecutionStatus, KeysCeremonyStatus, Log, Trustee, TrusteeStatus,
+    CeremoniesPolicy, KeysCeremonyExecutionStatus, KeysCeremonyStatus, Log, Trustee,
+    TrusteeKeysCustody, TrusteeStatus,
 };
 use sequent_core::types::hasura::core::{Election, KeysCeremony, Trustee as TrusteeRecord};
 use serde_json::Value;
@@ -128,6 +129,7 @@ pub fn initial_status(trustees: &[TrusteeRecord], logs: Vec<Log>) -> Result<Keys
                 Ok(Trustee {
                     name: trustee.name.clone().ok_or(anyhow!("empty trustee name"))?,
                     status: TrusteeStatus::WAITING,
+                    keys_custody: TrusteeKeysCustody::default(),
                 })
             })
             .collect::<Result<Vec<Trustee>>>()?,
@@ -188,6 +190,19 @@ pub fn covers_permission_labels(
     elections_permission_labels
         .iter()
         .all(|label| user_permission_labels.contains(label))
+}
+
+/// Whether the user may create a ceremony covering all the elections of the
+/// event (no election chosen). Users restricted by permission labels must pick
+/// one of their elections; only unrestricted admins may cover them all. A
+/// malformed labels claim is treated as restricted.
+pub fn may_create_all_elections_ceremony(user_permission_labels: Option<&str>) -> bool {
+    match user_permission_labels {
+        None => true,
+        Some(labels) => parse_user_permission_labels(Some(labels.to_string()))
+            .map(|labels| labels.is_empty())
+            .unwrap_or(false),
+    }
 }
 
 pub fn validate_custody_request_download(
@@ -326,8 +341,8 @@ fn with_trustee_status(
             .map(|trustee| {
                 if trustee.name == trustee_name {
                     Trustee {
-                        name: trustee.name.clone(),
                         status: trustee_status.clone(),
+                        ..trustee.clone()
                     }
                 } else {
                     trustee.clone()
@@ -406,6 +421,7 @@ mod tests {
                 .map(|(name, status)| Trustee {
                     name: name.to_string(),
                     status: status.clone(),
+                    keys_custody: TrusteeKeysCustody::default(),
                 })
                 .collect(),
         }
@@ -628,6 +644,18 @@ mod tests {
         for claim in ["{label-a}", r#"{"label-a""#] {
             assert!(parse_user_permission_labels(Some(claim.to_string())).is_err());
         }
+    }
+
+    #[test]
+    fn only_users_without_permission_labels_may_create_an_all_elections_ceremony() {
+        assert!(may_create_all_elections_ceremony(None));
+        assert!(may_create_all_elections_ceremony(Some("{}")));
+        assert!(may_create_all_elections_ceremony(Some("  {}  ")));
+        assert!(!may_create_all_elections_ceremony(Some(r#"{"label-a"}"#)));
+        assert!(!may_create_all_elections_ceremony(Some(
+            r#"{"label-a","label-b"}"#
+        )));
+        assert!(!may_create_all_elections_ceremony(Some("{label-a}")));
     }
 
     #[test]

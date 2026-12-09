@@ -179,6 +179,32 @@ actions:
               version: 2
       permissions:
           - role: admin-user
+    - name: preview_project_schedule_import
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/plugins/projects/schedule-import/preview
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+    - name: import_project_schedule
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/plugins/projects/schedule-import
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
     - name: request_server_custody
       definition:
           kind: synchronous
@@ -249,6 +275,20 @@ actions:
       permissions:
           - role: trustee-ceremony
       comment: Record an authenticated trustee's halt report
+    - name: register_trustee_keys
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/trustee/register-keys
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input.registration}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: trustee-ceremony
+      comment: Register the public keys of a sealed trustee runner's identity
     - name: get_ballot_files_urls
       definition:
           type: query
@@ -742,6 +782,35 @@ actions:
       permissions:
           - role: admin-user
       comment: delete_tenant
+    - name: tenant_reset_preview
+      definition:
+          kind: ""
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/tenant-reset-preview
+          forward_client_headers: true
+          timeout: 60
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tenant-reset
+    - name: reset_tenant
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/reset-tenant
+          forward_client_headers: true
+          timeout: 60
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tenant-reset
     - name: delete_permission
       definition:
           kind: synchronous
@@ -1328,6 +1397,51 @@ actions:
               version: 2
       permissions:
           - role: tally-results-read
+    - name: get_tally_public_verification_boards
+      definition:
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/tally-public-verification-boards
+          forward_client_headers: true
+          timeout: 120
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tally-results-read
+      comment: A tally session's bulletin boards and the manager messages their public verification is anchored to
+    - name: get_tally_public_verification_transcript
+      definition:
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/tally-public-verification-transcript
+          forward_client_headers: true
+          timeout: 600
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tally-results-read
+      comment: One tally board's public transcript, read from the board service by Harvest
+    - name: get_tally_ballot_inclusion
+      definition:
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/tally-ballot-inclusion
+          forward_client_headers: true
+          timeout: 120
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tally-results-read
+      comment: Whether a printed Ballot ID's ballot is among a tally session's inputs; a status and reason only
     - name: export_tasks_execution
       definition:
           kind: synchronous
@@ -1520,6 +1634,7 @@ actions:
           - role: publish-regenerate
           - role: publish-create
           - role: publish-write
+          - role: publish-election-write
           - role: admin-user
     - name: generate_google_meet
       definition:
@@ -1625,6 +1740,36 @@ actions:
           - role: admin-dashboard-view
           - role: admin-user
       comment: get election event stats
+    - name: getElectionEventDashboardScope
+      definition:
+          kind: ""
+          handler: http://{{HARVEST_DOMAIN}}/election-event/dashboard-scope
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-dashboard-view
+          - role: admin-user
+      comment: whether the caller reads the event-level dashboard or only election-level ones
+    - name: getElectionEventVoterListScope
+      definition:
+          kind: ""
+          handler: http://{{HARVEST_DOMAIN}}/election-event/voter-list-scope
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: voter-read
+          - role: admin-user
+      comment: whether the caller reads the event-level voter list or only election-level ones
     - name: getElectionStats
       definition:
           kind: ""
@@ -1655,6 +1800,21 @@ actions:
           - role: publish-changes
           - role: publish-read
           - role: admin-user
+    - name: check_ballot_publication_design
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/check-ballot-publication-design
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: publish-read
+          - role: admin-user
+      comment: read-only review of a draft publication against the signed design
     - name: get_manual_verification_pdf
       definition:
           kind: synchronous
@@ -1668,6 +1828,7 @@ actions:
               version: 2
       permissions:
           - role: admin-user
+          - role: voter-manually-verify
     - name: get_permissions
       definition:
           kind: ""
@@ -1946,6 +2107,103 @@ actions:
       permissions:
           - role: tenant-write
           - role: admin-user
+    - name: unwrap_configuration_package
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/unwrap-configuration-package
+          forward_client_headers: true
+          timeout: 90
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tenant-write
+          - role: admin-user
+      comment: Unlock a protected encrypted configuration package staged by the requesting administrator.
+    - name: get_architect_approval_policy
+      definition:
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/get-architect-approval-policy
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tenant-write
+          - role: admin-user
+    - name: set_architect_approval_policy
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/set-architect-approval-policy
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tenant-write
+          - role: admin-user
+    - name: get_architect_signer_roster_status
+      definition:
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/get-architect-signer-roster-status
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tenant-write
+    - name: preview_architect_signer_roster
+      definition:
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/preview-architect-signer-roster
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tenant-write
+    - name: activate_architect_signer_roster
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/activate-architect-signer-roster
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tenant-write
+    - name: set_configuration_signing
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/set-configuration-signing
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tenant-write
+          - role: admin-user
     - name: import_tenant_config
       definition:
           kind: synchronous
@@ -2038,6 +2296,20 @@ actions:
       permissions:
           - role: user
       comment: receive_ballot
+    - name: issue_voter_credential
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/issue-voter-credential
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: user
+      comment: issue_voter_credential
     - name: audit_ballot
       definition:
           kind: synchronous
@@ -2202,7 +2474,24 @@ actions:
               version: 2
       permissions:
           - role: publish-write
+          - role: publish-election-write
           - role: admin-user
+    - name: design_publish_ballot
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/design-publish-ballot
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: publish-write
+          - role: publish-election-write
+          - role: admin-user
+      comment: Design Publish, the signed design before keys, not for voting
     - name: render_document_pdf
       definition:
           kind: synchronous
@@ -2755,6 +3044,51 @@ actions:
           - role: admin-user
           - role: monitoring-view
       comment: Export a monitoring dashboard's figures as CSV or SQL
+    - name: monitoringListHelpdeskIssues
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/monitoring/helpdesk/list-issues
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+          - role: monitoring-helpdesk-write
+      comment: List an election event's helpdesk issues recorded in Step
+    - name: monitoringRecordHelpdeskIssues
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/monitoring/helpdesk/record-issues
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+          - role: monitoring-helpdesk-write
+      comment: Record helpdesk issues, or update those whose reference the event has
+    - name: monitoringSetHelpdeskIssueStatus
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/monitoring/helpdesk/set-issue-status
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+          - role: monitoring-helpdesk-write
+      comment: Change a helpdesk issue's status
     - name: signingCheckCertificate
       definition:
           kind: synchronous
@@ -2775,8 +3109,11 @@ actions:
           - role: sign-close-voting
           - role: sign-generate-election-returns
           - role: sign-generate-reports
+          - role: sign-generate-vvpat
           - role: sign-transmit-results
           - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -2861,6 +3198,21 @@ actions:
           - role: admin-user
           - role: signing-certificates-revoke
       comment: Revoke a registered staff certificate
+    - name: signingDisableMemberKey
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/signing-member-keys/disable
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+          - role: signing-certificates-revoke
+      comment: Disable a member's server-held signing key; the waiting requests it signed are cancelled
     - name: signingGetRequest
       definition:
           type: query
@@ -2874,13 +3226,17 @@ actions:
               version: 2
       permissions:
           - role: admin-user
+          - role: voter-manually-verify
           - role: sign-initialize-voting
           - role: sign-open-voting
           - role: sign-close-voting
           - role: sign-generate-election-returns
           - role: sign-generate-reports
+          - role: sign-generate-vvpat
           - role: sign-transmit-results
           - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -2904,12 +3260,69 @@ actions:
           - role: sign-close-voting
           - role: sign-generate-election-returns
           - role: sign-generate-reports
+          - role: sign-generate-vvpat
           - role: sign-transmit-results
           - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
       comment: Sign a signing request with a staff certificate
+    - name: signingApproveServerHeld
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/signing-requests/approve-server-held
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+          - role: sign-initialize-voting
+          - role: sign-open-voting
+          - role: sign-close-voting
+          - role: sign-generate-election-returns
+          - role: sign-generate-reports
+          - role: sign-generate-vvpat
+          - role: sign-transmit-results
+          - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
+          - role: sign-approve-configuration
+          - role: sign-key-ceremony
+          - role: sign-tally-key
+      comment: Sign a signing request with the signer's server-held key, right after their sign-in
+    - name: signingServerHeldSigning
+      definition:
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/signing-requests/server-held-signing
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+          - role: sign-initialize-voting
+          - role: sign-open-voting
+          - role: sign-close-voting
+          - role: sign-generate-election-returns
+          - role: sign-generate-reports
+          - role: sign-generate-vvpat
+          - role: sign-transmit-results
+          - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
+          - role: sign-approve-configuration
+          - role: sign-key-ceremony
+          - role: sign-tally-key
+      comment: Whether this server signs with signers' server-held keys
     - name: signingOpenFailure
       definition:
           kind: synchronous
@@ -2928,8 +3341,11 @@ actions:
           - role: sign-close-voting
           - role: sign-generate-election-returns
           - role: sign-generate-reports
+          - role: sign-generate-vvpat
           - role: sign-transmit-results
           - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -2947,13 +3363,17 @@ actions:
               version: 2
       permissions:
           - role: admin-user
+          - role: voter-manually-verify
           - role: sign-initialize-voting
           - role: sign-open-voting
           - role: sign-close-voting
           - role: sign-generate-election-returns
           - role: sign-generate-reports
+          - role: sign-generate-vvpat
           - role: sign-transmit-results
           - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -2977,8 +3397,11 @@ actions:
           - role: sign-close-voting
           - role: sign-generate-election-returns
           - role: sign-generate-reports
+          - role: sign-generate-vvpat
           - role: sign-transmit-results
           - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -2987,9 +3410,26 @@ actions:
           - role: report-read
           - role: miru-create
           - role: application-write
+          - role: voter-manually-verify
+          - role: publish-election-write
           - role: publish-write
           - role: trustee-ceremony
+          - role: signing-rules-write
       comment: Cancel a waiting signing request
+    - name: signingArchive
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/signing-requests/archive
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: signing-requests-cancel
+      comment: Archive or restore a finished signing request
     - name: signingExportRequests
       definition:
           kind: synchronous
@@ -3055,12 +3495,39 @@ actions:
           - role: sign-close-voting
           - role: sign-generate-election-returns
           - role: sign-generate-reports
+          - role: sign-generate-vvpat
           - role: sign-transmit-results
           - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
       comment: "The election event's time zone and, for a reader of the certificates, the signers' titles"
+    - name: signingWaitingRequests
+      definition:
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/signing-requests/waiting
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: sign-initialize-voting
+          - role: sign-open-voting
+          - role: sign-close-voting
+          - role: sign-generate-election-returns
+          - role: sign-generate-reports
+          - role: sign-generate-vvpat
+          - role: sign-transmit-results
+          - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
+          - role: sign-approve-configuration
+      comment: "The election event's waiting signing requests the caller may sign, and those they signed"
     - name: signingHeldReportRequests
       definition:
           type: query
@@ -3076,6 +3543,7 @@ actions:
           - role: signing-requests-read
           - role: sign-generate-election-returns
           - role: sign-generate-reports
+          - role: sign-generate-vvpat
           - role: report-read
           - role: miru-create
           - role: miru-send
@@ -3095,6 +3563,7 @@ actions:
           - role: admin-user
           - role: sign-generate-election-returns
           - role: sign-generate-reports
+          - role: sign-generate-vvpat
       comment: Prepare the PDF revision a signer's certificate signs
     - name: apply_schedule_recompute
       definition:
@@ -3221,6 +3690,36 @@ actions:
       comment: Read trusted lifecycle snapshots per Post and event
 custom_types:
     enums:
+        - name: ArchitectSignerRosterMode
+          values:
+              - description: null
+                is_deprecated: null
+                value: not_enabled
+              - description: null
+                is_deprecated: null
+                value: site_pinned
+              - description: null
+                is_deprecated: null
+                value: portal_managed
+              - description: null
+                is_deprecated: null
+                value: unavailable
+        - name: ElectionEventDashboardScope
+          values:
+              - description: null
+                is_deprecated: null
+                value: EVENT
+              - description: null
+                is_deprecated: null
+                value: ELECTION
+        - name: ElectionEventVoterListScope
+          values:
+              - description: null
+                is_deprecated: null
+                value: EVENT
+              - description: null
+                is_deprecated: null
+                value: ELECTION
         - name: EarlyVotingPolicy
           values:
               - description: null
@@ -3237,6 +3736,21 @@ custom_types:
               - description: null
                 is_deprecated: null
                 value: configured_password
+        - name: ReadinessComparison
+          description: Absent or production is the strict check that alone can sign ReadinessVerified. The rehearsal modes are read-only comparisons and never write.
+          values:
+              - description: null
+                is_deprecated: null
+                value: production
+              - description: null
+                is_deprecated: null
+                value: rehearsal_ert_stl
+              - description: null
+                is_deprecated: null
+                value: rehearsal_official_ert
+              - description: null
+                is_deprecated: null
+                value: rehearsal_official_stl
         - name: OrderDirection
           values:
               - description: null
@@ -3322,7 +3836,12 @@ custom_types:
         - name: BallotPrivacyPayload
         - name: TrusteeBoard
         - name: TrusteeBoardsOutput
+        - name: TallyVerificationBoard
+        - name: TallyVerificationBoardsOutput
+        - name: TallyVerificationTranscript
+        - name: TallyBallotInclusion
         - name: TrusteeReportOutput
+        - name: TrusteeKeysRegistrationOutput
         - name: MonitoringSnapshot
         - name: MonitoringDashboardSummary
         - name: MonitoringPresetName
@@ -3348,6 +3867,10 @@ custom_types:
         - name: MonitoringHistoryEntry
         - name: MonitoringGetConfigOutput
         - name: MonitoringExportOutput
+        - name: MonitoringHelpdeskIssue
+        - name: MonitoringListHelpdeskIssuesOutput
+        - name: MonitoringRecordHelpdeskIssuesOutput
+        - name: MonitoringSetHelpdeskIssueStatusOutput
         - name: GetManualVerificationOutput
         - name: GetRealmAttributesOutput
         - name: UpdateRealmAttributesOutput
@@ -3356,6 +3879,8 @@ custom_types:
         - name: CastVotesPerDay
         - name: VotersByChannel
         - name: ElectionEventStatsOutput
+        - name: ElectionEventDashboardScopeOutput
+        - name: ElectionEventVoterListScopeOutput
         - name: ElectionStatsOutput
         - name: ConfirmKeyCustodyOutput
         - name: TemplateOutput
@@ -3403,9 +3928,14 @@ custom_types:
         - name: UpdateElectionVotingStatusOutput
         - name: BallotPublicationStyles
         - name: GetBallotPublicationChangesOutput
+        - name: DesignReviewRuntime
+        - name: SignedDesignReview
+        - name: CheckBallotPublicationDesignOutput
+        - name: DesignPublishBallotOutput
         - name: AuthorizeTallyCustodyOutput
         - name: CustodyProofSignatureStatusOutput
         - name: InsertCastVoteOutput
+        - name: IssueVoterCredentialOutput
         - name: ReceiveBallotOutput
         - name: AuditBallotOutput
         - name: CastBallotOutput
@@ -3454,6 +3984,10 @@ custom_types:
         - name: ExportTrusteesOutput
         - name: SetVoterAuthenticationOutput
         - name: ApplyConfigurationPackageOutput
+        - name: ArchitectApprovalPolicyOutput
+        - name: ArchitectSignerRosterStatus
+        - name: ArchitectSignerRosterPreview
+        - name: SetConfigurationSigningOutput
         - name: ImportTenantOutput
         - name: ExportElectionEventOutput
         - name: GenerateTemplateOutput
@@ -3482,13 +4016,17 @@ custom_types:
         - name: SigningIssuerIdOutput
         - name: SigningPutChecksOutput
         - name: SigningCertificateIdOutput
+        - name: SigningDisableMemberKeyOutput
         - name: SigningGetRequestOutput
         - name: SigningApproveOutput
         - name: SigningRequestIdOutput
+        - name: SigningArchiveOutput
+        - name: SigningServerHeldSigningOutput
         - name: SigningExportOutput
         - name: SigningPutRuleOutput
         - name: SigningRuleCapacityOutput
         - name: SigningEventInfoOutput
+        - name: SigningWaitingRequestsOutput
         - name: SigningHeldReportRequestsOutput
         - name: SigningRequestSummary
         - name: SigningPdfPrepareOutput

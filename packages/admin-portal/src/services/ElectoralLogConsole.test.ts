@@ -9,7 +9,9 @@ import {
     eventElections,
     invalidFilters,
     isQueryError,
+    pageColumns,
     ROW_ID,
+    TABLE_COLUMNS,
     toConsoleFilters,
     tenantEvents,
     toGridRows,
@@ -105,5 +107,21 @@ describe("electoral-log console tenants", () => {
         ])
         expect(eventElections(tenants, "acme", "autumn")).toEqual([])
         expect(eventElections(tenants, "empty", "spring")).toEqual([])
+    })
+})
+
+// meta#15631: a failed page left the grid with "No columns".
+describe("electoral-log console page columns", () => {
+    it("are the page's when there is one, even without rows", () => {
+        const page = {columns: ["seq", "status"], rows: []}
+        expect(pageColumns("ballots", page)).toEqual(page)
+    })
+
+    it("are the table's when its page failed", () => {
+        for (const table of ["records", "ballots", "voters", "queue"] as const) {
+            expect(pageColumns(table, null)).toEqual({columns: TABLE_COLUMNS[table], rows: []})
+        }
+        expect(TABLE_COLUMNS.records).toContain("position")
+        expect(TABLE_COLUMNS.records).toContain("election_id")
     })
 })

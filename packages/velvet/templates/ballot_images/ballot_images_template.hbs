@@ -1,0 +1,57 @@
+{{!--
+ SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+
+SPDX-License-Identifier: AGPL-3.0-only
+--}}
+{{!--
+ Ballot images template: the Templates sheet's template.document for a
+ BALLOT_IMAGES report. See README.md beside this file. Self-contained: no
+ network assets, no backslashes (the workbook reader unescapes them).
+--}}
+<style>
+  .bi-ballot { page-break-after: always; font-family: sans-serif; font-size: 11pt; }
+  .bi-ballot:last-child { page-break-after: auto; }
+  .bi-head { border-bottom: 2px solid #000; margin-bottom: 8px; }
+  .bi-head h1 { font-size: 14pt; margin: 0 0 4px; }
+  .bi-meta { font-size: 9pt; color: #333; }
+  .bi-flag { font-weight: bold; border: 1px solid #000; padding: 1px 4px; }
+  .bi-contest { margin: 8px 0; }
+  .bi-contest h2 { font-size: 12pt; margin: 0 0 4px; }
+  .bi-contest table { border-collapse: collapse; width: 100%; }
+  .bi-contest td { border: 1px solid #999; padding: 2px 6px; }
+  .bi-mark { width: 2em; text-align: center; }
+  .bi-foot { font-size: 8pt; color: #555; margin-top: 8px; }
+</style>
+{{#each data.ballot_data}}
+<section class="bi-ballot" data-ballot-id="{{id}}">
+  <div class="bi-head">
+    <h1>{{@root.extra_data.title}}</h1>
+    <div class="bi-meta">
+      <span class="bi-election">{{@root.data.election_name}}</span>
+      &middot; <span class="bi-area">{{@root.data.area}}</span>
+      &middot; Ballot <span class="bi-id">{{id}}</span>
+    </div>
+    {{#if is_blank}}<span class="bi-flag">BLANK</span>{{/if}}
+    {{#if is_invalid}}<span class="bi-flag">INVALID</span>{{/if}}
+  </div>
+  {{#each contest_choices}}
+  <div class="bi-contest">
+    <h2>{{contest.name}}</h2>
+    <table>
+      {{#each decoded_choices}}
+      <tr>
+        <td class="bi-mark">{{#if (gte choice.selected 0)}}X{{/if}}</td>
+        <td class="bi-name">{{#if candidate}}{{candidate.name}}{{else}}{{choice.id}}{{/if}}</td>
+      </tr>
+      {{/each}}
+    </table>
+    {{#if undervotes}}<div class="bi-under">Undervotes: {{undervotes}}</div>{{/if}}
+    {{#if overvotes}}<div class="bi-over">Overvotes: {{overvotes}}</div>{{/if}}
+  </div>
+  {{/each}}
+  <div class="bi-foot">
+    {{#if @root.data.execution_annotations.app_version}}Version {{@root.data.execution_annotations.app_version}}{{/if}}
+    {{#if @root.data.execution_annotations.configuration_manifest_sha256}}&middot; Configuration {{@root.data.execution_annotations.configuration_manifest_sha256}}{{/if}}
+  </div>
+</section>
+{{/each}}

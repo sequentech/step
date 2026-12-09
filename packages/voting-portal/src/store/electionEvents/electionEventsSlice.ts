@@ -45,7 +45,15 @@ export const electionEventSlice = createSlice({
             state: ElectionEventState,
             action: PayloadAction<IElectionEvent>
         ): ElectionEventState => {
-            state[action.payload.id] = action.payload
+            // A record without presentation (e.g. no allowed published ballots)
+            // must not wipe the presentation seeded from the public event
+            // config, or the portal loses its language_conf and falls back to
+            // English only.
+            const previous = state[action.payload.id]
+            state[action.payload.id] = {
+                ...action.payload,
+                presentation: action.payload.presentation ?? previous?.presentation,
+            }
             return state
         },
         seedElectionEvent: (

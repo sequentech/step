@@ -10,7 +10,6 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
     <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <script src="{{file_qrcode_lib}}"></script>
     <style type="text/css">
       body {
         font-family: Arial, sans-serif;
@@ -22,7 +21,6 @@
       @media print {
         @page {
           size: auto;
-          margin: 0 0.6in;
         }
         body {
           width: 100%;
@@ -232,18 +230,6 @@
         text-transform: uppercase;
       }
 
-      .qr-codes td {
-        text-align: center;
-        padding: 12px;
-      }
-
-      .qrcode {
-        margin-top: 10px;
-        display: flex;
-        justify-content: center;
-        page-break-inside: avoid;
-      }
-
       .sys-info {
         page-break-inside: avoid;
         text-align: center;
@@ -272,6 +258,7 @@
         margin: 0 24px;
         border-top: 3px solid black;
       }
+      td, th { overflow-wrap: anywhere; } thead { display: table-header-group; } tfoot { display: table-footer-group; } tr { break-inside: avoid; page-break-inside: avoid; }
     </style>
   </head>
 

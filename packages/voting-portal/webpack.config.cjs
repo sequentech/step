@@ -135,6 +135,8 @@ module.exports = function (env, argv) {
                 "Cross-Origin-Opener-Policy": "same-origin",
                 "Cross-Origin-Embedder-Policy": "require-corp",
                 "Cross-Origin-Resource-Policy": "cross-origin",
+                // As the production image sends it: the portal never captures the screen.
+                "Permissions-Policy": "display-capture=()",
             },
         },
         watchOptions: {

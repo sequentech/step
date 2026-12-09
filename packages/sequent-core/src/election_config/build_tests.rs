@@ -226,6 +226,126 @@ fn a_column_becomes_a_nested_field() {
 }
 
 #[test]
+fn a_built_event_has_capture_deterrents_unless_its_row_says_otherwise() {
+    let bundle = built(&sound());
+    assert_eq!(
+        bundle.export["election_event"]["presentation"]
+            ["screen_capture_policy"],
+        json!("warn-and-mask")
+    );
+
+    let bundle = built(&with_sheet(
+        "ElectionEvent",
+        vec![
+            vec![
+                text("external_id"),
+                text("presentation.i18n.en.name"),
+                text("presentation.screen_capture_policy"),
+            ],
+            vec![
+                text("union-2027"),
+                text("Union Election 2027"),
+                text("disabled"),
+            ],
+        ],
+    ));
+    assert_eq!(
+        bundle.export["election_event"]["presentation"]
+            ["screen_capture_policy"],
+        json!("disabled")
+    );
+}
+
+#[test]
+fn an_existing_event_keeps_its_screen_capture_policy_or_its_absence() {
+    let templates = TemplateSet::builtin().unwrap();
+    for (named, expected) in [
+        (
+            json!({"screen_capture_policy": "disabled"}),
+            json!("disabled"),
+        ),
+        (json!({"screen_capture_policy": "warn"}), json!("warn")),
+        (json!({}), Value::Null),
+    ] {
+        let bundle = build(
+            &sound(),
+            &templates,
+            &BuildOptions {
+                base_export: Some(
+                    json!({"election_event": {"presentation": named}}),
+                ),
+                ..BuildOptions::default()
+            },
+            &Sources::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            event_presentation(&bundle)["screen_capture_policy"],
+            expected,
+            "{named}"
+        );
+    }
+
+    // Written from a reopened event before its row named the policy: no
+    // base export and no column, but the event it came from is named.
+    let bundle = built(&with_source_event_marker(None));
+    assert_eq!(
+        event_presentation(&bundle)["screen_capture_policy"],
+        Value::Null
+    );
+    let bundle = built(&with_source_event_marker(Some((
+        "election_event.presentation.screen_capture_policy",
+        "warn",
+    ))));
+    assert_eq!(
+        event_presentation(&bundle)["screen_capture_policy"],
+        json!("warn")
+    );
+}
+
+#[test]
+fn only_a_new_event_that_names_no_screen_capture_policy_gets_the_default() {
+    let mut event = Map::new();
+    default_screen_capture_policy(&mut event, &EventOrigin::New);
+    assert_eq!(
+        event["presentation"],
+        json!({"screen_capture_policy": "warn-and-mask"})
+    );
+
+    for named in [json!(null), json!(""), json!("  ")] {
+        let mut event = Map::from_iter([(
+            "presentation".to_string(),
+            json!({"screen_capture_policy": named}),
+        )]);
+        default_screen_capture_policy(&mut event, &EventOrigin::New);
+        assert_eq!(
+            event["presentation"]["screen_capture_policy"],
+            json!("warn-and-mask"),
+            "{named}"
+        );
+    }
+
+    let mut event = Map::from_iter([(
+        "presentation".to_string(),
+        json!({"screen_capture_policy": "warn"}),
+    )]);
+    default_screen_capture_policy(&mut event, &EventOrigin::New);
+    assert_eq!(
+        event["presentation"]["screen_capture_policy"],
+        json!("warn")
+    );
+
+    let mut event = Map::from_iter([("presentation".to_string(), json!({}))]);
+    default_screen_capture_policy(&mut event, &EventOrigin::Existing(None));
+    assert_eq!(event["presentation"], json!({}));
+
+    let mut event =
+        Map::from_iter([("presentation".to_string(), json!("not an object"))]);
+    default_screen_capture_policy(&mut event, &EventOrigin::New);
+    assert_eq!(event["presentation"], json!("not an object"));
+}
+
+#[test]
 fn a_control_column_is_consumed_rather_than_merged() {
     // `election.external_id` names a reference; it must not become a field called
     // `external_id` on an object called `election`.
@@ -1193,6 +1313,130 @@ fn a_voter_with_no_election_restriction_gets_no_election_ids() {
     }
 }
 
+/// meta#15784, the ERT event's shape: four Post areas, each linked to its
+/// Post's election and that election's TEST twin, and two synthetic voters in
+/// each that give only their area. The ERT census names each voter's area and
+/// leaves `authorized-election-ids` empty, so the import stores no election
+/// attribute and the area decides: both elections of the voter's Post.
+#[test]
+fn ert_voters_with_only_an_area_get_both_elections_of_their_post() {
+    use std::collections::{BTreeMap, BTreeSet};
+    const POSTS: [&str; 4] = ["bangkok", "canberra", "riyadh", "tokyo"];
+    let mut elections =
+        vec![vec![text("external_id"), text("presentation.i18n.en.name")]];
+    let mut contests = vec![vec![
+        text("external_id"),
+        text("election.external_id"),
+        text("presentation.i18n.en.name"),
+        text("max_votes"),
+    ]];
+    let mut candidates = vec![vec![
+        text("external_id"),
+        text("contest.external_id"),
+        text("presentation.i18n.en.name"),
+    ]];
+    let mut areas = vec![vec![text("external_id"), text("name")]];
+    let mut links =
+        vec![vec![text("area.external_id"), text("contest.external_id")]];
+    let mut voters = vec![vec![
+        text("username"),
+        text("authorized-election-ids"),
+        text("area.external_id"),
+    ]];
+    for post in POSTS {
+        let area = format!("{post}-area");
+        areas.push(vec![text(&area), text(&post.to_uppercase())]);
+        for election in [post.to_string(), format!("{post}:test")] {
+            let contest = format!("{election}:seat");
+            elections.push(vec![text(&election), text(&election)]);
+            contests.push(vec![
+                text(&contest),
+                text(&election),
+                text("Seat"),
+                Cell::Int(1),
+            ]);
+            candidates.push(vec![
+                text(&format!("{election}:candidate")),
+                text(&contest),
+                text("Candidate"),
+            ]);
+            links.push(vec![text(&area), text(&contest)]);
+        }
+        // A blank cell and a cell of spaces: neither restricts its voter.
+        voters.push(vec![
+            text(&format!("ert-{post}-1")),
+            Cell::Blank,
+            text(&area),
+        ]);
+        voters.push(vec![
+            text(&format!("ert-{post}-2")),
+            text("  "),
+            text(&area),
+        ]);
+    }
+    let bundle = built(&workbook(vec![
+        (
+            "ElectionEvent",
+            vec![
+                vec![text("external_id"), text("presentation.i18n.en.name")],
+                vec![text("ert-2027"), text("ERT 2027")],
+            ],
+        ),
+        ("Elections", elections),
+        ("Contests", contests),
+        ("Candidates", candidates),
+        ("Areas", areas),
+        ("AreaContests", links),
+        ("ErtVoters", voters),
+    ]));
+
+    let ert = bundle.ert_voters.as_ref().expect("the ERT census");
+    let at = |column: &str| ert.column(column).unwrap();
+    assert_eq!(ert.rows.len(), 8);
+    for (n, row) in ert.rows.iter().enumerate() {
+        let post = POSTS[n / 2];
+        assert_eq!(row[at("username")], format!("ert-{post}-{}", n % 2 + 1));
+        assert_eq!(row[at("area_name")], post.to_uppercase());
+        assert_eq!(row[at("authorized-election-ids")], "", "{n}");
+    }
+
+    // What the area decides: its Post's election and that election's twin.
+    let field_by_id = |key: &str, field: &str| -> BTreeMap<String, String> {
+        bundle.export[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entity| {
+                (
+                    entity["id"].as_str().unwrap().to_string(),
+                    entity[field].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let area_names = field_by_id("areas", "name");
+    let contest_elections = field_by_id("contests", "election_id");
+    let election_external_ids = field_by_id("elections", "external_id");
+    let mut elections_of_area: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for link in bundle.export["area_contests"].as_array().unwrap() {
+        let area = &area_names[link["area_id"].as_str().unwrap()];
+        let contest = link["contest_id"].as_str().unwrap();
+        let election = &election_external_ids[&contest_elections[contest]];
+        elections_of_area
+            .entry(area.as_str())
+            .or_default()
+            .insert(election.as_str());
+    }
+    for post in POSTS {
+        let twin = format!("{post}:test");
+        assert_eq!(
+            elections_of_area[post.to_uppercase().as_str()],
+            BTreeSet::from([post, twin.as_str()]),
+            "{post}"
+        );
+    }
+}
+
 #[test]
 fn a_restricted_voter_keeps_the_canonical_election_external_id() {
     let bundle = built(&with_voters(vec![
@@ -1247,6 +1491,50 @@ fn two_voters_may_not_share_a_username() {
         vec![text("m-1001"), text("area-south")],
     ]));
     assert!(has_error_saying(&report, "already used by row 2"));
+}
+
+#[test]
+fn a_username_used_again_names_the_row_that_used_it_first_every_time() {
+    let report = refused(&with_voters(vec![
+        vec![text("username"), text("area.external_id")],
+        vec![text("m-1001"), text("area-north")],
+        vec![text("m-1002"), text("area-south")],
+        vec![text("m-1001"), text("area-south")],
+        vec![text("m-1003"), text("area-north")],
+        vec![text("m-1002"), text("area-north")],
+        vec![text("m-1001"), text("area-north")],
+    ]));
+    let duplicates: Vec<&str> = report
+        .errors()
+        .filter(|problem| problem.code == Code::DuplicateId)
+        .map(|problem| problem.message.as_str())
+        .collect();
+    assert_eq!(
+        duplicates,
+        vec![
+            "username 'm-1001' is already used by row 2",
+            "username 'm-1002' is already used by row 3",
+            "username 'm-1001' is already used by row 2",
+        ]
+    );
+}
+
+#[test]
+fn voters_keep_the_sheet_order_in_the_census() {
+    let bundle = built(&with_voters(vec![
+        vec![text("username"), text("area.external_id")],
+        vec![text("m-3"), text("area-north")],
+        vec![text("m-1"), text("area-south")],
+        vec![text("m-2"), text("area-north")],
+    ]));
+    let username = bundle.voters.column("username").expect("username");
+    let usernames: Vec<&str> = bundle
+        .voters
+        .rows
+        .iter()
+        .map(|row| row[username].as_str())
+        .collect();
+    assert_eq!(usernames, vec!["m-3", "m-1", "m-2"]);
 }
 
 #[test]
@@ -1791,23 +2079,19 @@ fn an_admin_user_needs_a_username() {
 }
 
 #[test]
-fn admin_passwords_are_flagged_once_however_many_rows_carry_them() {
-    let bundle = built(&with_sheet(
-        "Admin Users",
-        vec![
-            vec![text("username"), text("password")],
-            vec![text("admin1"), text("s3cret")],
-            vec![text("admin2"), text("s3cret2")],
-        ],
-    ));
-    assert_eq!(
-        bundle
-            .warnings
-            .warnings()
-            .filter(|problem| problem.message.contains("clear-text passwords"))
-            .count(),
-        1
-    );
+fn ordinary_build_refuses_admin_and_trustee_passwords_without_echoing_them() {
+    for (sheet, identity) in [("Admin Users", "username"), ("Trustees", "name")]
+    {
+        let report = refused(&with_sheet(
+            sheet,
+            vec![
+                vec![text(identity), text("Password")],
+                vec![text("demo-identity"), text("synthetic-password-canary")],
+            ],
+        ));
+        assert!(has_error_saying(&report, "explicitly enabled demo package"));
+        assert!(!format!("{report:?}").contains("synthetic-password-canary"));
+    }
 }
 
 #[test]
@@ -1833,6 +2117,88 @@ fn the_permission_matrix_is_transposed_into_the_platform_shape() {
             ],
             vec!["auditor".to_string(), "election:read".to_string()],
         ]
+    );
+}
+
+#[test]
+fn an_unticked_permission_is_not_granted() {
+    // The Architect's Roles screen writes FALSE for a role left unticked; a
+    // spreadsheet holds it as a boolean or as text.
+    let bundle = built(&with_sheet(
+        "Permissions",
+        vec![
+            vec![text("permission"), text("admin"), text("auditor")],
+            vec![text("election:read"), text("x"), Cell::Bool(false)],
+            vec![text("election:write"), text("x"), text("FALSE")],
+            vec![text("election:delete"), text("x"), text(" false ")],
+        ],
+    ));
+    let permissions = bundle.role_permissions.expect("a permissions table");
+    assert_eq!(
+        permissions.rows,
+        vec![
+            vec![
+                "admin".to_string(),
+                "election:read|election:write|election:delete".to_string()
+            ],
+            vec!["auditor".to_string(), String::new()],
+        ]
+    );
+}
+
+#[test]
+fn a_no_or_a_zero_is_unticked_too() {
+    let bundle = built(&with_sheet(
+        "Permissions",
+        vec![
+            vec![text("permission"), text("admin"), text("auditor")],
+            vec![text("election:read"), text("x"), text("no")],
+            vec![text("election:write"), text("x"), text(" NO ")],
+            vec![text("election:delete"), text("x"), text("No")],
+            vec![text("tally:read"), text("x"), text("0")],
+            vec![text("tally:start"), text("x"), text(" 0 ")],
+            vec![text("keys:read"), text("x"), Cell::Int(0)],
+            vec![text("logs:read"), text("x"), Cell::Float(0.0)],
+        ],
+    ));
+    let permissions = bundle.role_permissions.expect("a permissions table");
+    assert_eq!(
+        permissions.rows,
+        vec![
+            vec![
+                "admin".to_string(),
+                "election:read|election:write|election:delete|tally:read|\
+                 tally:start|keys:read|logs:read"
+                    .to_string()
+            ],
+            vec!["auditor".to_string(), String::new()],
+        ]
+    );
+}
+
+#[test]
+fn every_other_tick_still_grants_its_permission() {
+    let bundle = built(&with_sheet(
+        "Permissions",
+        vec![
+            vec![text("permission"), text("auditor")],
+            vec![text("election:read"), text("TRUE")],
+            vec![text("election:write"), Cell::Bool(true)],
+            vec![text("keys:read"), text("X")],
+            vec![text("tally:read"), text("yes")],
+            vec![text("tally:start"), Cell::Int(1)],
+            vec![text("logs:read"), text("\u{2713}")],
+        ],
+    ));
+    let permissions = bundle.role_permissions.expect("a permissions table");
+    assert_eq!(
+        permissions.rows,
+        vec![vec![
+            "auditor".to_string(),
+            "election:read|election:write|keys:read|tally:read|tally:start|\
+             logs:read"
+                .to_string()
+        ]]
     );
 }
 
@@ -2237,6 +2603,232 @@ fn the_otp_preset_binds_its_config_to_the_authenticator_in_the_realm() {
         .collect();
     assert!(aliases.contains(&"deferred"));
     assert!(aliases.contains(&"janitor-otp-by-availability"));
+}
+
+// -- voters per contact ---------------------------------------------------
+
+/// A realm with two code steps, a step of another kind, and the reset actions.
+///
+/// The code steps differ the way real realms do: one config already states a
+/// limit, one leaves it to Keycloak's default.
+fn realm_with_code_steps() -> Value {
+    json!({
+        "realm": "some-other-realm",
+        "authenticationFlows": [{
+            "alias": "browser",
+            "authenticationExecutions": [
+                {
+                    "authenticator": "message-otp-authenticator",
+                    "authenticatorConfig": "sign-in-code",
+                },
+                {
+                    "authenticator": "deferred-authenticator",
+                    "authenticatorConfig": "deferred",
+                },
+            ],
+        }, {
+            "alias": "registration",
+            "authenticationExecutions": [{
+                "authenticator": "message-otp-authenticator",
+                "authenticatorConfig": "enrollment-code",
+            }],
+        }],
+        "authenticatorConfig": [
+            {"alias": "sign-in-code", "config": {"length": "6"}},
+            {
+                "alias": "enrollment-code",
+                "config": {"length": "8", "max-receiver-reuse": "1"},
+            },
+            {"alias": "deferred", "config": {"some-setting": "x"}},
+        ],
+        "requiredActions": [
+            {"alias": "message-channel-ra", "config": {"max_auth_age": "300"}},
+            {"alias": "messaging-app-otp-ra"},
+            {"alias": "mobile-otp-ra", "config": {}},
+        ],
+    })
+}
+
+fn reuse_parameter(value: &str) -> Workbook {
+    with_sheet(
+        "Parameters",
+        vec![
+            vec![text("type"), text("key"), text("value")],
+            vec![text("settings"), text("max_receiver_reuse"), text(value)],
+        ],
+    )
+}
+
+fn over_code_steps(workbook: &Workbook) -> Bundle {
+    with_options(
+        workbook,
+        BuildOptions {
+            base_export: Some(
+                json!({"keycloak_event_realm": realm_with_code_steps()}),
+            ),
+            ..BuildOptions::default()
+        },
+    )
+}
+
+fn config_of<'a>(realm: &'a Value, alias: &str) -> &'a Value {
+    realm["authenticatorConfig"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|config| config["alias"] == alias)
+        .map(|config| &config["config"])
+        .unwrap_or_else(|| panic!("no '{alias}' config"))
+}
+
+fn required_action<'a>(realm: &'a Value, alias: &str) -> &'a Value {
+    realm["requiredActions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["alias"] == alias)
+        .unwrap_or_else(|| panic!("no '{alias}' required action"))
+}
+
+#[test]
+fn the_limit_on_voters_per_contact_reaches_every_code_step() {
+    // Keycloak reads the limit from whichever code step it finds first, so a
+    // limit set on one step and not another is a limit that holds or not
+    // depending on the order the realm lists its flows in.
+    let bundle = over_code_steps(&reuse_parameter("3"));
+    let realm = &bundle.export["keycloak_event_realm"];
+
+    assert_eq!(config_of(realm, "sign-in-code")["max-receiver-reuse"], "3");
+    assert_eq!(
+        config_of(realm, "enrollment-code")["max-receiver-reuse"],
+        "3"
+    );
+    // Everything else the step says is untouched.
+    assert_eq!(config_of(realm, "sign-in-code")["length"], "6");
+    assert_eq!(config_of(realm, "enrollment-code")["length"], "8");
+    // A step of another kind has no such setting.
+    assert_eq!(config_of(realm, "deferred"), &json!({"some-setting": "x"}));
+}
+
+#[test]
+fn the_limit_on_voters_per_contact_reaches_the_messaging_app_reset() {
+    // Changing a messaging-app contact reads its own required-action settings,
+    // never a code step's, so it would keep the default limit otherwise. The
+    // first release's id is still served and gets it too.
+    let bundle = over_code_steps(&reuse_parameter("3"));
+    let realm = &bundle.export["keycloak_event_realm"];
+
+    assert_eq!(
+        required_action(realm, "message-channel-ra")["config"],
+        json!({"max_auth_age": "300", "max-receiver-reuse": "3"})
+    );
+    assert_eq!(
+        required_action(realm, "messaging-app-otp-ra")["config"],
+        json!({"max-receiver-reuse": "3"})
+    );
+    // The mobile and email resets read the code step's, which is set above.
+    assert_eq!(required_action(realm, "mobile-otp-ra")["config"], json!({}));
+}
+
+#[test]
+fn no_limit_on_voters_per_contact_is_a_limit_of_zero() {
+    // Keycloak's own meaning of 0, carried as it is.
+    let bundle = over_code_steps(&reuse_parameter("0"));
+    let realm = &bundle.export["keycloak_event_realm"];
+    assert_eq!(config_of(realm, "sign-in-code")["max-receiver-reuse"], "0");
+    assert_eq!(
+        config_of(realm, "enrollment-code")["max-receiver-reuse"],
+        "0"
+    );
+}
+
+#[test]
+fn without_the_parameter_the_environments_limit_stays() {
+    let bundle = over_code_steps(&sound());
+    let realm = &bundle.export["keycloak_event_realm"];
+    assert_eq!(config_of(realm, "sign-in-code"), &json!({"length": "6"}));
+    assert_eq!(
+        config_of(realm, "enrollment-code")["max-receiver-reuse"],
+        "1"
+    );
+    assert_eq!(
+        required_action(realm, "messaging-app-otp-ra").get("config"),
+        None
+    );
+}
+
+#[test]
+fn the_limit_on_voters_per_contact_reaches_the_code_step_a_preset_adds() {
+    let workbook = with_sheet(
+        "Parameters",
+        vec![
+            vec![text("type"), text("key"), text("value")],
+            vec![
+                text("settings"),
+                text("auth_type"),
+                text("otp_email_or_sms"),
+            ],
+            vec![text("settings"), text("max_receiver_reuse"), text("2")],
+        ],
+    );
+    let bundle = over_code_steps(&workbook);
+    let realm = &bundle.export["keycloak_event_realm"];
+    assert_eq!(
+        config_of(realm, "janitor-otp-by-availability")["max-receiver-reuse"],
+        "2"
+    );
+}
+
+#[test]
+fn a_limit_on_voters_per_contact_that_is_not_a_whole_number_is_refused() {
+    for wrong in ["three", "-1", "2.5"] {
+        let report = refused(&reuse_parameter(wrong));
+        assert!(
+            has_error_saying(&report, "max_receiver_reuse"),
+            "{wrong}: {report}"
+        );
+    }
+}
+
+#[test]
+fn a_code_step_with_no_settings_of_its_own_is_warned_about() {
+    // Keycloak does not merge a step's settings over its defaults, so a config
+    // holding the limit alone would reset every other setting of that step. The
+    // step keeps Keycloak's default of one voter per contact, and the author is
+    // told.
+    let bundle = with_options(
+        &reuse_parameter("3"),
+        BuildOptions {
+            base_export: Some(json!({"keycloak_event_realm": base_realm()})),
+            ..BuildOptions::default()
+        },
+    );
+    let realm = &bundle.export["keycloak_event_realm"];
+    assert_eq!(
+        realm["authenticationFlows"][0]["authenticationExecutions"][0]
+            .get("authenticatorConfig"),
+        None
+    );
+    assert!(bundle
+        .warnings
+        .warnings()
+        .any(|problem| problem.message.contains("'browser'")
+            && problem.message.contains("max_receiver_reuse")));
+}
+
+#[test]
+fn a_limit_on_voters_per_contact_with_no_realm_to_apply_it_to_is_warned_about()
+{
+    let bundle = built(&reuse_parameter("3"));
+    assert!(bundle
+        .warnings
+        .warnings()
+        .any(|problem| problem.message.contains("max_receiver_reuse")
+            && problem.message.contains("no realm")));
+    // And it is not also reported as a parameter nothing acted on.
+    assert!(!bundle.export["election_event"]["annotations"]
+        .to_string()
+        .contains("max_receiver_reuse"));
 }
 
 #[test]
@@ -2748,6 +3340,37 @@ fn an_explicit_realm_parameter_wins_over_anything_derived() {
         bundle.realm_patch.patch["displayName"],
         json!("Chosen By Hand")
     );
+}
+
+#[test]
+fn a_realm_attribute_parameter_joins_the_attributes_the_realm_already_has() {
+    let workbook = with_sheet(
+        "Parameters",
+        vec![
+            vec![text("type"), text("key"), text("value")],
+            vec![
+                text("event"),
+                text("keycloak_event_realm.attributes.scanovate-injection-check-policy"),
+                text("ADVISORY"),
+            ],
+        ],
+    );
+    let bundle = built(&workbook);
+    assert_eq!(
+        bundle.realm_patch.patch["attributes"]
+            ["scanovate-injection-check-policy"],
+        json!("ADVISORY")
+    );
+
+    let mut realm = base_realm();
+    realm["attributes"] = json!({"frontendUrl": "https://vote.example.org"});
+    let bundle = over(&workbook, realm).expect("builds");
+    let attributes = &bundle.export["keycloak_event_realm"]["attributes"];
+    assert_eq!(
+        attributes["scanovate-injection-check-policy"],
+        json!("ADVISORY")
+    );
+    assert_eq!(attributes["frontendUrl"], json!("https://vote.example.org"));
 }
 
 #[test]
@@ -4460,4 +5083,719 @@ fn build_options_debug_does_not_disclose_base_realm_credentials() {
         assert!(!diagnostic.contains(secret));
         assert!(!diagnostic.contains("liveness-secret"));
     }
+}
+
+// -- ballot identity ------------------------------------------------------
+
+/// The sound document with its event row replaced by `extra` columns.
+fn with_event_columns(extra: Vec<(&str, Cell)>) -> Workbook {
+    let mut headers =
+        vec![text("external_id"), text("presentation.i18n.en.name")];
+    let mut values = vec![text("union-2027"), text("Union Election 2027")];
+    for (header, value) in extra {
+        headers.push(text(header));
+        values.push(value);
+    }
+    with_sheet("ElectionEvent", vec![headers, values])
+}
+
+fn ballot_identity_parameter(value: Cell) -> Vec<Vec<Cell>> {
+    vec![
+        vec![text("type"), text("key"), text("value")],
+        vec![
+            text("event"),
+            text("election_event.presentation.ballot_identity"),
+            value,
+        ],
+    ]
+}
+
+fn event_presentation(bundle: &Bundle) -> &Value {
+    &bundle.export["election_event"]["presentation"]
+}
+
+#[test]
+fn an_event_that_says_nothing_about_ballot_identity_is_pseudonymous() {
+    let bundle = built(&sound());
+    let presentation = event_presentation(&bundle);
+    assert_eq!(presentation["ballot_identity"], json!("pseudonym"));
+    // The default joins the platform's others rather than replacing them.
+    assert_eq!(presentation["otp"], json!("disabled"));
+    assert_eq!(presentation["elections_order"], json!("custom"));
+    assert_eq!(
+        presentation["i18n"]["en"]["name"],
+        json!("Union Election 2027")
+    );
+}
+
+#[test]
+fn an_explicit_ballot_identity_column_is_kept() {
+    let bundle = built(&with_event_columns(vec![(
+        "presentation.ballot_identity",
+        text("voter-id"),
+    )]));
+    assert_eq!(
+        event_presentation(&bundle)["ballot_identity"],
+        json!("voter-id")
+    );
+}
+
+#[test]
+fn a_ballot_identity_in_the_event_presentation_json_is_kept() {
+    let bundle = built(&with_event_columns(vec![(
+        "presentation",
+        text(r#"{"ballot_identity": "voter-id", "theme": "dark"}"#),
+    )]));
+    let presentation = event_presentation(&bundle);
+    assert_eq!(presentation["ballot_identity"], json!("voter-id"));
+    assert_eq!(presentation["theme"], json!("dark"));
+    assert_eq!(presentation["otp"], json!("disabled"));
+}
+
+#[test]
+fn an_event_presentation_json_without_ballot_identity_is_pseudonymous() {
+    let bundle = built(&with_event_columns(vec![(
+        "presentation",
+        text(r#"{"theme": "dark"}"#),
+    )]));
+    let presentation = event_presentation(&bundle);
+    assert_eq!(presentation["ballot_identity"], json!("pseudonym"));
+    assert_eq!(presentation["theme"], json!("dark"));
+}
+
+#[test]
+fn a_blank_or_null_ballot_identity_in_the_event_json_is_pseudonymous() {
+    for json_cell in [
+        r#"{"ballot_identity": ""}"#,
+        r#"{"ballot_identity": "   "}"#,
+        r#"{"ballot_identity": null}"#,
+    ] {
+        let bundle =
+            built(&with_event_columns(vec![("presentation", text(json_cell))]));
+        assert_eq!(
+            event_presentation(&bundle)["ballot_identity"],
+            json!("pseudonym"),
+            "{json_cell}"
+        );
+    }
+}
+
+#[test]
+fn a_ballot_identity_parameter_is_kept() {
+    let bundle = built(&with_sheet(
+        "Parameters",
+        ballot_identity_parameter(text("voter-id")),
+    ));
+    let presentation = event_presentation(&bundle);
+    assert_eq!(presentation["ballot_identity"], json!("voter-id"));
+    assert_eq!(presentation["otp"], json!("disabled"));
+}
+
+#[test]
+fn a_ballot_identity_parameter_outranks_the_event_row() {
+    // Parameters patch the event last, as every other dotted parameter does.
+    let mut workbook = with_event_columns(vec![(
+        "presentation",
+        text(r#"{"ballot_identity": "pseudonym", "theme": "dark"}"#),
+    )]);
+    let mut sheets: Vec<Sheet> = workbook.sheets().to_vec();
+    sheets.push(
+        Sheet::from_grid(
+            "Parameters",
+            &ballot_identity_parameter(text("voter-id")),
+        )
+        .unwrap(),
+    );
+    workbook = Workbook::new(sheets).unwrap();
+    let bundle = built(&workbook);
+    let presentation = event_presentation(&bundle);
+    assert_eq!(presentation["ballot_identity"], json!("voter-id"));
+    assert_eq!(presentation["theme"], json!("dark"));
+}
+
+#[test]
+fn a_blank_ballot_identity_parameter_leaves_the_default() {
+    for value in [Cell::Blank, text(""), text("  "), text("null")] {
+        let bundle = built(&with_sheet(
+            "Parameters",
+            ballot_identity_parameter(value.clone()),
+        ));
+        assert_eq!(
+            event_presentation(&bundle)["ballot_identity"],
+            json!("pseudonym"),
+            "{value:?}"
+        );
+    }
+}
+
+#[test]
+fn a_blank_ballot_identity_parameter_does_not_undo_the_event_row() {
+    let mut sheets: Vec<Sheet> = with_event_columns(vec![(
+        "presentation.ballot_identity",
+        text("voter-id"),
+    )])
+    .sheets()
+    .to_vec();
+    sheets.retain(|sheet| sheet.name != "Parameters");
+    sheets.push(
+        Sheet::from_grid("Parameters", &ballot_identity_parameter(text("")))
+            .unwrap(),
+    );
+    let bundle = built(&Workbook::new(sheets).unwrap());
+    assert_eq!(
+        event_presentation(&bundle)["ballot_identity"],
+        json!("voter-id")
+    );
+}
+
+#[test]
+fn a_base_export_keeps_its_ballot_identity() {
+    // An event reopened in Architect carries its presentation through the base
+    // export; its identity mode is immutable and must survive a rebuild.
+    let templates = TemplateSet::builtin().unwrap();
+    let bundle = build(
+        &sound(),
+        &templates,
+        &BuildOptions {
+            base_export: Some(json!({
+                "election_event": {"presentation": {
+                    "ballot_identity": "voter-id",
+                    "a_new_field": "from the base",
+                }},
+            })),
+            ..BuildOptions::default()
+        },
+        &Sources::default(),
+    )
+    .unwrap();
+    let presentation = event_presentation(&bundle);
+    assert_eq!(presentation["ballot_identity"], json!("voter-id"));
+    assert_eq!(presentation["a_new_field"], json!("from the base"));
+    assert_eq!(presentation["otp"], json!("disabled"));
+}
+
+// -- ballot identity of an existing event ---------------------------------
+
+/// The sound document built over `base`.
+fn built_on(workbook: &Workbook, base: Value) -> Bundle {
+    let templates = TemplateSet::builtin().unwrap();
+    build(
+        workbook,
+        &templates,
+        &BuildOptions {
+            base_export: Some(base),
+            ..BuildOptions::default()
+        },
+        &Sources::default(),
+    )
+    .unwrap_or_else(|report| panic!("expected a clean build, got:\n{report}"))
+}
+
+/// An event exported before `ballot_identity` existed.
+fn legacy_base() -> Value {
+    json!({"election_event": {"presentation": {"theme": "legacy"}}})
+}
+
+#[test]
+fn a_legacy_event_without_ballot_identity_stays_voter_id() {
+    // The platform has always read an absent mode as voter-id, and identity
+    // is immutable: the rebuild writes that mode out instead of changing it.
+    let bundle = built_on(&sound(), legacy_base());
+    let presentation = event_presentation(&bundle);
+    assert_eq!(presentation["ballot_identity"], json!("voter-id"));
+    assert_eq!(presentation["theme"], json!("legacy"));
+    assert_eq!(presentation["otp"], json!("disabled"));
+}
+
+#[test]
+fn a_legacy_event_with_a_blank_or_null_ballot_identity_stays_voter_id() {
+    for named in [json!(null), json!(""), json!("  ")] {
+        let base = json!({"election_event": {"presentation": {
+            "ballot_identity": named,
+        }}});
+        assert_eq!(
+            event_presentation(&built_on(&sound(), base))["ballot_identity"],
+            json!("voter-id"),
+            "{named}"
+        );
+    }
+}
+
+#[test]
+fn an_existing_event_row_with_no_presentation_stays_voter_id() {
+    // Only scrubbed fields: still an event row, so still an existing event.
+    let base = json!({"election_event": {"id": "event-uuid"}});
+    assert_eq!(
+        event_presentation(&built_on(&sound(), base))["ballot_identity"],
+        json!("voter-id")
+    );
+}
+
+#[test]
+fn a_base_export_without_an_event_row_is_a_new_configuration() {
+    let bundle = built_on(&sound(), json!({"version": "v11.0.0"}));
+    assert_eq!(
+        event_presentation(&bundle)["ballot_identity"],
+        json!("pseudonym")
+    );
+}
+
+#[test]
+fn an_explicit_ballot_identity_column_outranks_a_legacy_event() {
+    let workbook = with_event_columns(vec![(
+        "presentation.ballot_identity",
+        text("pseudonym"),
+    )]);
+    assert_eq!(
+        event_presentation(&built_on(&workbook, legacy_base()))
+            ["ballot_identity"],
+        json!("pseudonym")
+    );
+}
+
+#[test]
+fn an_explicit_ballot_identity_parameter_outranks_the_base_event() {
+    let workbook =
+        with_sheet("Parameters", ballot_identity_parameter(text("pseudonym")));
+    for base in [
+        legacy_base(),
+        json!({"election_event": {"presentation": {
+            "ballot_identity": "voter-id",
+        }}}),
+    ] {
+        assert_eq!(
+            event_presentation(&built_on(&workbook, base.clone()))
+                ["ballot_identity"],
+            json!("pseudonym"),
+            "{base}"
+        );
+    }
+}
+
+#[test]
+fn a_blank_or_null_parameter_keeps_an_existing_events_mode() {
+    // A parameter that names no mode is not a change of mode: neither a
+    // pseudonymous event nor a legacy one moves.
+    for value in [Cell::Blank, text("null")] {
+        let workbook =
+            with_sheet("Parameters", ballot_identity_parameter(value.clone()));
+        for (base, expected) in [
+            (
+                json!({"election_event": {"presentation": {
+                    "ballot_identity": "pseudonym",
+                }}}),
+                "pseudonym",
+            ),
+            (legacy_base(), "voter-id"),
+        ] {
+            assert_eq!(
+                event_presentation(&built_on(&workbook, base))
+                    ["ballot_identity"],
+                json!(expected),
+                "{value:?}"
+            );
+        }
+    }
+}
+
+// -- contest encryption policy --------------------------------------------
+
+/// The policy every ballot style of `bundle` carries, as the publication
+/// builder writes it.
+fn ballot_style_policies(
+    bundle: &Bundle,
+) -> Vec<Option<crate::ballot::ContestEncryptionPolicy>> {
+    use crate::election_config::preview::{
+        preview_publication, PreviewOptions,
+    };
+    let preview = preview_publication(bundle, &PreviewOptions::default())
+        .unwrap_or_else(|report| panic!("expected a preview, got:\n{report}"));
+    assert!(!preview.ballot_styles.is_empty());
+    preview
+        .ballot_styles
+        .iter()
+        .map(|style| {
+            style.election_event_presentation.as_ref().and_then(
+                |presentation| presentation.contest_encryption_policy.clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn an_event_that_names_no_contest_encryption_policy_encrypts_contests_apart() {
+    use crate::ballot::ContestEncryptionPolicy;
+
+    let bundle = built(&sound());
+    assert_eq!(
+        event_presentation(&bundle)["contest_encryption_policy"],
+        json!("single-contest")
+    );
+    assert!(
+        ballot_style_policies(&bundle)
+            .iter()
+            .all(|policy| *policy
+                == Some(ContestEncryptionPolicy::SINGLE_CONTEST))
+    );
+}
+
+#[test]
+fn a_multiple_contests_policy_in_a_continued_presentation_reaches_every_ballot_style(
+) {
+    use crate::ballot::ContestEncryptionPolicy;
+
+    // A workbook carries a presentation longer than a cell can hold in
+    // `presentation` and the `presentation+` columns after it.
+    let whole = r#"{"theme": "dark", "contest_encryption_policy": "multiple-contests"}"#;
+    let (head, tail) = whole.split_at(whole.find("multiple").unwrap());
+    let bundle = built(&with_event_columns(vec![
+        ("presentation", text(head)),
+        ("presentation+", text(tail)),
+    ]));
+
+    let presentation = event_presentation(&bundle);
+    assert_eq!(
+        presentation["contest_encryption_policy"],
+        json!("multiple-contests")
+    );
+    assert_eq!(presentation["theme"], json!("dark"));
+    assert!(ballot_style_policies(&bundle)
+        .iter()
+        .all(|policy| *policy
+            == Some(ContestEncryptionPolicy::MULTIPLE_CONTESTS)));
+}
+
+// -- what a pseudonymous default brings with it ---------------------------
+
+#[test]
+fn a_pseudonymous_default_brings_what_the_platform_requires() {
+    let presentation = event_presentation(&built(&sound())).clone();
+    assert_eq!(presentation["ballot_identity"], json!("pseudonym"));
+    assert_eq!(
+        presentation["receipts"]["policy"],
+        json!("signed-by-ballot-box")
+    );
+    assert_eq!(
+        presentation["voter_signing_policy"],
+        json!("with-signature")
+    );
+    assert_eq!(presentation["network_data_policy"], json!("do-not-store"));
+}
+
+#[test]
+fn a_pseudonymous_default_keeps_the_authors_receipt_settings() {
+    let bundle = built(&with_event_columns(vec![
+        (
+            "presentation.receipts.checks_period_policy",
+            text("enabled"),
+        ),
+        ("presentation.network_data_policy", text("forensic-store")),
+    ]));
+    let presentation = event_presentation(&bundle);
+    assert_eq!(
+        presentation["receipts"]["policy"],
+        json!("signed-by-ballot-box")
+    );
+    assert_eq!(
+        presentation["receipts"]["checks_period_policy"],
+        json!("enabled")
+    );
+    assert_eq!(presentation["network_data_policy"], json!("forensic-store"));
+}
+
+#[test]
+fn an_explicit_or_existing_mode_gets_no_receipt_policy() {
+    for bundle in [
+        built(&with_event_columns(vec![(
+            "presentation.ballot_identity",
+            text("voter-id"),
+        )])),
+        built_on(&sound(), legacy_base()),
+    ] {
+        assert_eq!(
+            event_presentation(&bundle)["receipts"]["policy"],
+            Value::Null
+        );
+    }
+}
+
+#[test]
+fn a_new_reconciled_event_defaults_to_voter_id() {
+    let bundle = built(&with_event_columns(vec![(
+        "annotations.datafix:id",
+        text("external-event"),
+    )]));
+    assert_eq!(
+        event_presentation(&bundle)["ballot_identity"],
+        json!("voter-id")
+    );
+}
+
+#[test]
+fn an_explicit_pseudonym_gets_what_the_platform_requires() {
+    let bundle = built(&with_event_columns(vec![(
+        "presentation.ballot_identity",
+        text("pseudonym"),
+    )]));
+    assert_eq!(
+        event_presentation(&bundle)["receipts"]["policy"],
+        json!("signed-by-ballot-box")
+    );
+}
+
+#[test]
+fn a_new_telephone_event_defaults_to_voter_id() {
+    // A telephone vote cannot carry a voter signature, so the platform never
+    // publishes a pseudonymous event with the channel on.
+    let bundle = built(&with_event_columns(vec![(
+        "voting_channels.telephone",
+        text("true"),
+    )]));
+    let presentation = event_presentation(&bundle);
+    assert_eq!(presentation["ballot_identity"], json!("voter-id"));
+    assert_eq!(presentation["receipts"]["policy"], Value::Null);
+}
+
+#[test]
+fn an_explicit_mode_outranks_the_telephone_default() {
+    let bundle = built(&with_event_columns(vec![
+        ("voting_channels.telephone", text("true")),
+        ("presentation.ballot_identity", text("pseudonym")),
+    ]));
+    assert_eq!(
+        event_presentation(&bundle)["ballot_identity"],
+        json!("pseudonym")
+    );
+}
+
+#[test]
+fn a_new_event_with_a_telephone_election_defaults_to_voter_id() {
+    let bundle = built(&with_sheet(
+        "Elections",
+        vec![
+            vec![
+                text("external_id"),
+                text("presentation.i18n.en.name"),
+                text("voting_channels.telephone"),
+            ],
+            vec![text("statewide"), text("Statewide Officers"), text("true")],
+        ],
+    ));
+    assert_eq!(
+        event_presentation(&bundle)["ballot_identity"],
+        json!("voter-id")
+    );
+}
+
+#[test]
+fn an_existing_pseudonymous_event_keeps_its_own_settings() {
+    // Nothing is filled in on an event that already exists, even one that
+    // lacks what a pseudonym requires: that is the validator's to report.
+    let base = json!({"election_event": {"presentation": {
+        "ballot_identity": "pseudonym",
+        "receipts": {"checks_period_policy": "enabled"},
+    }}});
+    let bundle = built_on(&sound(), base);
+    let presentation = event_presentation(&bundle);
+    assert_eq!(presentation["ballot_identity"], json!("pseudonym"));
+    assert_eq!(presentation["receipts"]["policy"], Value::Null);
+    assert_eq!(
+        presentation["receipts"]["checks_period_policy"],
+        json!("enabled")
+    );
+    assert_eq!(presentation["network_data_policy"], Value::Null);
+}
+
+#[test]
+fn a_legacy_default_is_reported() {
+    let bundle = built_on(&sound(), legacy_base());
+    assert!(
+        bundle.warnings.problems.iter().any(|problem| problem.path
+            == "election_event.presentation.ballot_identity"),
+        "{}",
+        bundle.warnings
+    );
+    // A named mode, or a new configuration, says nothing.
+    for bundle in [
+        built(&sound()),
+        built_on(
+            &sound(),
+            json!({"election_event": {"presentation": {
+                "ballot_identity": "voter-id",
+            }}}),
+        ),
+    ] {
+        assert!(!bundle.warnings.problems.iter().any(|problem| problem.path
+            == "election_event.presentation.ballot_identity"));
+    }
+}
+
+#[test]
+fn a_telephone_channel_written_as_text_still_means_voter_id() {
+    let bundle = built(&with_sheet(
+        "Elections",
+        vec![
+            vec![
+                text("external_id"),
+                text("presentation.i18n.en.name"),
+                text("voting_channels"),
+            ],
+            vec![
+                text("statewide"),
+                text("Statewide Officers"),
+                text(r#"{"telephone": "true"}"#),
+            ],
+        ],
+    ));
+    assert_eq!(
+        event_presentation(&bundle)["ballot_identity"],
+        json!("voter-id")
+    );
+}
+
+/// The marker a workbook written from a reopened event carries beside its
+/// realm (`keycloak_event_realm_source_event_id`).
+fn with_source_event_marker(extra: Option<(&str, &str)>) -> Workbook {
+    let mut grid = vec![
+        vec![text("type"), text("key"), text("value")],
+        vec![
+            text("settings"),
+            text("keycloak_event_realm_source_event_id"),
+            text("3f6b9f52-0000-4000-8000-000000000001"),
+        ],
+    ];
+    if let Some((key, value)) = extra {
+        grid.push(vec![text("event"), text(key), text(value)]);
+    }
+    with_sheet("Parameters", grid)
+}
+
+#[test]
+fn a_workbook_from_an_existing_event_without_a_mode_stays_voter_id() {
+    // Written before the plan stated its mode: no base export, no column,
+    // but the event it came from is named beside its realm.
+    let bundle = built(&with_source_event_marker(None));
+    assert_eq!(
+        event_presentation(&bundle)["ballot_identity"],
+        json!("voter-id")
+    );
+    assert_eq!(
+        event_presentation(&bundle)["receipts"]["policy"],
+        Value::Null
+    );
+    assert!(bundle
+        .warnings
+        .problems
+        .iter()
+        .any(|problem| problem.path
+            == "election_event.presentation.ballot_identity"));
+}
+
+#[test]
+fn a_mode_named_beside_the_source_event_marker_is_kept() {
+    let bundle = built(&with_source_event_marker(Some((
+        "election_event.presentation.ballot_identity",
+        "pseudonym",
+    ))));
+    assert_eq!(
+        event_presentation(&bundle)["ballot_identity"],
+        json!("pseudonym")
+    );
+}
+
+#[test]
+fn a_new_event_with_no_presentation_gets_complete_pseudonym_defaults() {
+    let mut event = Map::new();
+    assert_eq!(
+        default_ballot_identity(&mut event, EventOrigin::New, &json!([])),
+        IdentityDefault::Kept,
+    );
+    assert_eq!(
+        event["presentation"],
+        json!({
+            "ballot_identity": "pseudonym",
+            "voter_signing_policy": "with-signature",
+            "network_data_policy": "do-not-store",
+            "receipts": {"policy": "signed-by-ballot-box"},
+        }),
+    );
+}
+
+#[test]
+fn a_null_presentation_is_defaulted_but_a_malformed_one_is_not_replaced() {
+    let mut event = Map::from_iter([("presentation".to_string(), Value::Null)]);
+    assert_eq!(
+        default_ballot_identity(
+            &mut event,
+            EventOrigin::Existing(None),
+            &json!([]),
+        ),
+        IdentityDefault::LegacyVoterId,
+    );
+    assert_eq!(
+        event["presentation"],
+        json!({"ballot_identity": "voter-id"})
+    );
+
+    event.insert("presentation".to_string(), json!("not an object"));
+    assert_eq!(
+        default_ballot_identity(&mut event, EventOrigin::New, &json!([])),
+        IdentityDefault::Kept,
+    );
+    assert_eq!(event["presentation"], json!("not an object"));
+}
+
+#[test]
+fn null_receipts_get_a_default_but_malformed_receipts_are_left_for_validation()
+{
+    for (receipts, expected) in [
+        (Value::Null, json!({"policy": "signed-by-ballot-box"})),
+        (json!("not an object"), json!("not an object")),
+    ] {
+        let mut event = Map::from_iter([(
+            "presentation".to_string(),
+            json!({"receipts": receipts}),
+        )]);
+        default_ballot_identity(&mut event, EventOrigin::New, &json!([]));
+        assert_eq!(event["presentation"]["receipts"], expected);
+    }
+}
+
+/// An event whose page names an image on the Internet builds, with a warning:
+/// a site with no Internet would show an empty space there.
+#[test]
+fn an_internet_image_is_a_warning() {
+    let address = "https://images.example.org/seal.svg";
+    let event = |logo: &str| {
+        with_sheet(
+            "ElectionEvent",
+            vec![
+                vec![
+                    text("external_id"),
+                    text("presentation.i18n.en.name"),
+                    text("presentation.logo_url"),
+                ],
+                vec![
+                    text("union-2027"),
+                    text("Union Election 2027"),
+                    text(logo),
+                ],
+            ],
+        )
+    };
+    let warned: Vec<_> = built(&event(address))
+        .warnings
+        .problems
+        .into_iter()
+        .filter(|p| p.id.as_deref() == Some("page.internet-image"))
+        .collect();
+    assert_eq!(warned.len(), 1);
+    assert_eq!(warned[0].details["address"], address);
+
+    let embedded = "data:image/png;base64,iVBORw0KGgo=";
+    assert!(!built(&event(embedded))
+        .warnings
+        .problems
+        .iter()
+        .any(|p| p.id.as_deref() == Some("page.internet-image")));
 }

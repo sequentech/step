@@ -45,6 +45,7 @@ dependencies explicitly.
 | `ballot_privacy.rs` | Verify signed log evidence against published scope and keys for single and multi-contest ballots; distinguish unpublished evidence from malformed or oversized evidence; preserve the browser JSON contract, required trust fields, optional entries, camel-case `ballotId` check and explicit check states. |
 | `serialization_boundaries.rs` | Check independent Borsh/Base64 vectors, nested configuration errors, attribute conversion and file integrity. |
 | `identity_inputs.rs` | Reject malformed claims and unrepresentable timestamps; check authentication freshness, calendar boundaries and consistent identifier replacement. |
+| `trustee_keys_step_up.rs` | Accept a `gold-mfa` sign-in of a trustee's member in the Admin Portal for the `sequent-trustee-keys` audience, given as a string or a list; refuse gold and lower levels, an `auth_time` more than 300 seconds old, more than 30 seconds ahead, unrepresentable or missing (whatever `iat` says), a missing or other audience, another client, and a missing or empty `trustee` claim. |
 | `tally_arithmetic_boundaries.rs` | Reject wrapped vote totals, accept valid multi-mark totals above u64, and preserve exact blank-ballot intersection bounds. |
 | `codec_boundaries.rs` | Decode independent vectors; reject duplicate selections, exhausted serial numbers, invalid ranks and malformed write-in bytes. |
 | `slate_ballot_boundary.rs` | Choosing a slate with `apply_slate` gives the selection of its members: the selection and cast ballot formats have no slate field, contests encode the same with or without slate configuration, cast ballots decode to candidates, and elections without slates keep their ballot style hash. |
@@ -54,13 +55,13 @@ dependencies explicitly.
 | `log_confidentiality.rs` | Capture every event and span field at every level: the request guards log no header values, decoded claims are not logged, and voter searches and edits keep search text, names, emails, usernames and attribute values out of the logs and errors, also when Keycloak can't be reached or refuses. |
 | `keycloak_value_contracts.rs` | Validate password-generation limits and preserve user attributes and profile constraints. |
 | `keycloak_database.rs` | Map real PostgreSQL rows into users, preserving SQL nulls and flags; reject invalid JSON objects, missing columns and incompatible SQL types. |
-| `model_contracts.rs` | Validate persisted nested configuration and ceremony, tally, result and event-policy defaults. |
+| `model_contracts.rs` | Validate persisted nested configuration and ceremony, tally, result and event-policy defaults; ceremony trustees stored without a keys custody hold their own keys, and an unknown custody is refused. |
 | `plaintext_display.rs` | Check voting layouts, displayed points and invalid-versus-blank selections. |
 | `policy_wire_format.rs` | Macro-generated contract tests pin explicit JSON policy names and Borsh discriminants, reject incomplete/unknown inputs and propagate stream failures. |
 | `ballot_wire_streams.rs` | Pin independent byte layouts for small records; reject every truncated prefix and propagate sink failures through nested ballot, presentation and tally-resolution records. |
 | `presentation_contracts.rs` | Check translated-name fallbacks, languages and presentation policies. |
 | `bearer_verification.rs` | Refuse tokens that miss a valid signature, key, expiry, issuer realm or tenant/event binding, and key sets that cannot be used; accept a valid signed token, with managed or environment issuer settings. |
-| `request_guards.rs` | Dispatch local Rocket requests with valid, absent and malformed headers; accept only unexpired claims signed by a trusted issuer, bound ASCII and Unicode user agents to 1,024 characters, and redact every network field from debug logging. |
+| `request_guards.rs` | Dispatch local Rocket requests with valid, absent and malformed headers; accept only unexpired claims signed by a trusted issuer, keep a verified bearer token exactly as sent while hiding it from debug output, bound ASCII and Unicode user agents to 1,024 characters, and redact every network field from debug logging. |
 | `scheduled_dates.rs` | Filter by tenant, event, election and task; preserve missing dates and reject malformed payloads. |
 | `utility_contracts.rs` | Check time, authentication URLs, numeric ordering, external configuration and file-integrity errors. |
 | `voting_state.rs` | Check channel transitions, first-transition dates and early-voting closure. |

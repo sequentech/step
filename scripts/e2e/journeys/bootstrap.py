@@ -100,6 +100,29 @@ def set_password(keycloak, username, password):
     )
 
 
+def configure_runner_clients(keycloak):
+    """Give the sealed runners' clients this stack's synthetic secrets.
+
+    Only a stack with the sealed overlay sets them. As for api-key-client,
+    tenant creation rotates the template's secrets.
+    """
+    for name in TRUSTEES:
+        secret = ENV.get(f"{name.upper()}_RUNNER_CLIENT_SECRET")
+        if not secret:
+            continue
+        clients = keycloak.admin(
+            "GET", f"{TENANT_REALM}/clients?clientId={name}-runner"
+        )
+        if len(clients) != 1:
+            raise AssertionError(f"Expected one {name}-runner client in {TENANT_REALM}")
+        keycloak.admin(
+            "PUT",
+            f"{TENANT_REALM}/clients/{clients[0]['id']}",
+            {"enabled": True, "secret": secret},
+            expect=(204,),
+        )
+
+
 def set_admin_password(keycloak):
     set_password(keycloak, ENV["ADMIN_USERNAME"], ENV["ADMIN_PASSWORD"])
 
@@ -288,6 +311,7 @@ def main():
     )
     mark("JWKS published")
     configure_api_client(keycloak)
+    configure_runner_clients(keycloak)
     set_admin_password(keycloak)
     enrolled = enroll_admin_mfa(keycloak)
     mark("administrator enrolled" if enrolled else "administrator already enrolled")

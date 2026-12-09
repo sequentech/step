@@ -60,3 +60,46 @@ it.each([-1, Number.NaN, 1.5, 99])(
         expect(onSelectedTabChange).toHaveBeenCalledWith(0)
     }
 )
+
+describe("a tab linked by tabId", () => {
+    const late = {
+        id: "late",
+        label: "Late tab",
+        component: () => React.createElement("div", null, "Late panel"),
+    }
+    afterEach(() => window.history.replaceState(null, "", "/"))
+
+    it("opens once it appears, e.g. after permissions load", () => {
+        window.history.replaceState(null, "", "/?tabId=late")
+        const onSelectedTabChange = jest.fn()
+        const {rerender} = render(React.createElement(Tabs, {elements, onSelectedTabChange}))
+        expect(screen.getByText("Data panel")).toBeTruthy()
+        rerender(React.createElement(Tabs, {elements: [...elements, late], onSelectedTabChange}))
+        expect(screen.getByText("Late panel")).toBeTruthy()
+        expect(onSelectedTabChange).toHaveBeenCalledWith(3)
+    })
+
+    it("does not take over a tab the user picked meanwhile", () => {
+        window.history.replaceState(null, "", "/?tabId=late")
+        const {rerender} = render(React.createElement(Tabs, {elements}))
+        fireEvent.click(screen.getByRole("tab", {name: "Scheduled events"}))
+        rerender(React.createElement(Tabs, {elements: [...elements, late]}))
+        expect(screen.getByText("Events panel")).toBeTruthy()
+        expect(screen.queryByText("Late panel")).toBeNull()
+    })
+})
+
+it("opens a late linked tab even when the address's tabIndex is not a tab yet", () => {
+    window.history.replaceState(null, "", "/?tabId=late&tabIndex=2")
+    const late = {
+        id: "late",
+        label: "Late tab",
+        component: () => React.createElement("div", null, "Late panel"),
+    }
+    const onSelectedTabChange = jest.fn()
+    const {rerender} = render(React.createElement(Tabs, {elements: [], onSelectedTabChange}))
+    rerender(React.createElement(Tabs, {elements: [elements[0], late], onSelectedTabChange}))
+    expect(screen.getByText("Late panel")).toBeTruthy()
+    expect(onSelectedTabChange).toHaveBeenLastCalledWith(1)
+    window.history.replaceState(null, "", "/")
+})

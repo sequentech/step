@@ -20,6 +20,12 @@ export const UPDATE_EVENT_VOTING_STATUS = gql`
                 election_name
                 reason
             }
+            signing_request {
+                id
+                code
+                required
+                expires_at
+            }
         }
     }
 `
