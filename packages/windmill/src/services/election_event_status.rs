@@ -712,8 +712,7 @@ async fn update_event_voting_status_impl(
                             continue;
                         }
                     }
-                    status.close_early_voting_if_online_status_change(channel, new_status.clone());
-                    status.set_status_by_channel(channel, new_status.clone());
+                    apply_event_status_to_election(status, channel, new_status);
                 }
                 elections_ids.push(election.id.clone());
             }
@@ -1814,6 +1813,22 @@ fn apply_scheduled_event_channel(
     Ok(changed)
 }
 
+/// Applies an event-wide OPEN or CLOSED to one election. An election already
+/// in that status is left as it is, so closing the event doesn't move the
+/// `last_stopped_at` of an election closed by hand earlier: the cast check
+/// reads that time to decide whether the grace period applies.
+fn apply_event_status_to_election(
+    status: &mut ElectionStatus,
+    channel: VotingStatusChannel,
+    new_status: &VotingStatus,
+) {
+    if status.status_by_channel(channel) == *new_status {
+        return;
+    }
+    status.close_early_voting_if_online_status_change(channel, new_status.clone());
+    status.set_status_by_channel(channel, new_status.clone());
+}
+
 #[cfg(test)]
 fn apply_scheduled_channel(
     status: &mut ElectionStatus,
@@ -2821,5 +2836,47 @@ mod published_ballots_tests {
             TransitionRefusal::NoPublishedBallots.code(),
             "no-published-ballots"
         );
+    }
+}
+
+#[cfg(test)]
+mod event_status_tests {
+    use super::*;
+    use chrono::{Duration, Utc};
+
+    #[test]
+    fn event_close_keeps_the_stop_time_of_an_election_closed_by_hand() {
+        let stopped = Utc::now() - Duration::hours(1);
+        let mut status = ElectionStatus {
+            voting_status: VotingStatus::CLOSED,
+            ..Default::default()
+        };
+        status.voting_period_dates.last_stopped_at = Some(stopped);
+
+        apply_event_status_to_election(
+            &mut status,
+            VotingStatusChannel::ONLINE,
+            &VotingStatus::CLOSED,
+        );
+
+        assert_eq!(status.voting_status, VotingStatus::CLOSED);
+        assert_eq!(status.voting_period_dates.last_stopped_at, Some(stopped));
+    }
+
+    #[test]
+    fn event_close_still_closes_open_elections() {
+        let mut status = ElectionStatus {
+            voting_status: VotingStatus::OPEN,
+            ..Default::default()
+        };
+
+        apply_event_status_to_election(
+            &mut status,
+            VotingStatusChannel::ONLINE,
+            &VotingStatus::CLOSED,
+        );
+
+        assert_eq!(status.voting_status, VotingStatus::CLOSED);
+        assert!(status.voting_period_dates.last_stopped_at.is_some());
     }
 }

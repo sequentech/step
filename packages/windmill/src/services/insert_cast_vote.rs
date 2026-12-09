@@ -40,6 +40,7 @@ use anyhow::Error;
 #[cfg(test)]
 use sequent_core::ballot::EGracePeriodPolicy;
 use sequent_core::ballot::ElectionEventPresentation;
+use sequent_core::ballot::PeriodDates;
 use sequent_core::ballot::LEGACY_TYPES_VERSION;
 use sequent_core::ballot::{
     AreaPresentation, EarlyVotingPolicy, ElectionPresentation, ElectionStatus, VoterSigningPolicy,
@@ -1384,6 +1385,32 @@ fn check_signed_channel_deadline(
     Ok(())
 }
 
+/// Whether voting was running at the scheduled close, so the grace period
+/// can extend it: it is still OPEN, or it is CLOSED after being started, was
+/// not paused after its last start, and stopped at or after the close (the
+/// scheduled end). Voting closed by hand before the close, paused at it, or
+/// never started gets no grace period, even when a later automatic close
+/// records a new stop time.
+fn was_open_at_scheduled_close(
+    current_voting_status: &VotingStatus,
+    dates: &PeriodDates,
+    close_date: DateTime<Local>,
+) -> bool {
+    match current_voting_status {
+        VotingStatus::OPEN => true,
+        VotingStatus::CLOSED => {
+            let Some(started) = dates.last_started_at else {
+                return false;
+            };
+            dates.last_paused_at.map_or(true, |paused| paused < started)
+                && dates
+                    .last_stopped_at
+                    .is_some_and(|stopped| stopped.with_timezone(&Local) >= close_date)
+        }
+        VotingStatus::NOT_STARTED | VotingStatus::PAUSED => false,
+    }
+}
+
 /// Applies the existing vote-acceptance policy after `check_status` has loaded
 /// the election state. The requested channel continues to drive status, date,
 /// and grace-period checks; the effective channel is derived only after the
@@ -1445,16 +1472,15 @@ fn check_status_with_loaded_election(
             }
 
             // The grace period extends voting that was open at the scheduled
-            // close. Voting that was closed by hand before it, or never
-            // opened, gets no grace.
-            let open_at_close = match current_voting_status {
-                VotingStatus::OPEN => true,
-                VotingStatus::CLOSED => dates_by_channel
-                    .last_stopped_at
-                    .is_some_and(|stopped| stopped.with_timezone(&Local) >= close_date_esq_event),
-                VotingStatus::NOT_STARTED | VotingStatus::PAUSED => false,
-            };
-            if now > close_date_esq_event && !open_at_close {
+            // close. Voting that was closed by hand before it, paused at it,
+            // or never opened, gets no grace.
+            if now > close_date_esq_event
+                && !was_open_at_scheduled_close(
+                    &current_voting_status,
+                    &dates_by_channel,
+                    close_date_esq_event,
+                )
+            {
                 return Err(CastVoteError::CheckStatusFailed(format!(
                     "Voting for voting_channel={voting_channel:?} was not open at the scheduled close (status {current_voting_status:?}), so the grace period does not apply"
                 )));
