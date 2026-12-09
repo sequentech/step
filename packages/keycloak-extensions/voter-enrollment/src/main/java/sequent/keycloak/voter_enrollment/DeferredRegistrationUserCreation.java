@@ -796,7 +796,11 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     // information in the authentication session notes. This stored
     // information is then retrieved at a later time to create the user
     // account.
-    Utils.storeUserDataInAuthSessionNotes(context, searchAttributesList);
+    boolean useMatchedVoterEmail =
+        FormMode.LOGIN.getValue().equals(formMode)
+            && Boolean.parseBoolean(configMap.get(LOGIN_NAME_LOOKUP_INPUTS))
+            && getHiddenProfileAttributes(configMap).contains(UserModel.EMAIL);
+    Utils.storeUserDataInAuthSessionNotes(context, searchAttributesList, useMatchedVoterEmail);
   }
 
   private void checkNotOtherUserAuthenticating(FormContext context) {

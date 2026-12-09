@@ -127,6 +127,11 @@ public class Utils {
    */
   static void storeUserDataInAuthSessionNotes(
       FormContext context, List<String> searchAttributesList) {
+    storeUserDataInAuthSessionNotes(context, searchAttributesList, false);
+  }
+
+  static void storeUserDataInAuthSessionNotes(
+      FormContext context, List<String> searchAttributesList, boolean useMatchedVoterEmail) {
     log.info("storeUserDataInAuthSessionNotes: start");
     MultivaluedMap<String, String> formData = context.getHttpRequest().getDecodedFormParameters();
     AuthenticationSessionModel sessionModel = context.getAuthenticationSession();
@@ -135,7 +140,12 @@ public class Utils {
     UserModel user = Utils.lookupUserByFormData(context, searchAttributesList, formData);
 
     Map<Boolean, List<String>> fieldsByStored =
-        formData.keySet().stream().collect(Collectors.partitioningBy(Utils::isStoredFormField));
+        formData.keySet().stream()
+            .collect(
+                Collectors.partitioningBy(
+                    key ->
+                        isStoredFormField(key)
+                            && !(useMatchedVoterEmail && UserModel.EMAIL.equals(key))));
     List<String> storedFields = fieldsByStored.get(true);
     List<String> ignoredFields = fieldsByStored.get(false);
 
@@ -154,6 +164,16 @@ public class Utils {
         });
     if (!ignoredFields.isEmpty()) {
       log.warnv("storeUserDataInAuthSessionNotes: ignoring fields {0}", ignoredFields);
+    }
+
+    if (useMatchedVoterEmail) {
+      // A hidden email field cannot supply a destination for deferred email OTP.
+      String savedEmail = user == null ? null : user.getEmail();
+      if (savedEmail == null || savedEmail.isBlank()) {
+        sessionModel.removeAuthNote(UserModel.EMAIL);
+      } else {
+        sessionModel.setAuthNote(UserModel.EMAIL, savedEmail);
+      }
     }
 
     if (user != null) {
