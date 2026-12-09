@@ -305,3 +305,83 @@ impl CountingAlgorithm for PluralityAtLarge {
         Ok(aggregate)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pipes::do_tally::tally::TallyType;
+    use sequent_core::ballot::{Candidate, CandidatePresentation};
+    use sequent_core::ballot_codec::BigUIntCodec;
+    use sequent_core::plaintext::DecodedVoteChoice;
+
+    fn candidate(id: &str, is_disabled: bool) -> Candidate {
+        Candidate {
+            id: id.to_string(),
+            presentation: Some(CandidatePresentation {
+                is_disabled: Some(is_disabled),
+                ..CandidatePresentation::default()
+            }),
+            ..Candidate::default()
+        }
+    }
+
+    #[test]
+    fn decoded_selection_of_disabled_candidate_is_not_credited() {
+        let contest = Contest {
+            id: "contest".to_string(),
+            max_votes: 1,
+            min_votes: 0,
+            counting_algorithm: Some("plurality-at-large".to_string()),
+            candidates: vec![candidate("normal", false), candidate("disabled", true)],
+            ..Contest::default()
+        };
+        // Encoded and decoded the way a modified client's ballot reaches the
+        // tally: the encoder does not reject the disabled selection.
+        let vote_for = |selected_id: &str| -> DecodedVoteContest {
+            let plaintext = DecodedVoteContest {
+                contest_id: contest.id.clone(),
+                is_explicit_invalid: false,
+                invalid_errors: vec![],
+                invalid_alerts: vec![],
+                choices: contest
+                    .candidates
+                    .iter()
+                    .map(|candidate| DecodedVoteChoice {
+                        id: candidate.id.clone(),
+                        selected: if candidate.id == selected_id { 0 } else { -1 },
+                        write_in_text: None,
+                    })
+                    .collect(),
+            };
+            let bigint = contest
+                .encode_plaintext_contest_bigint(&plaintext)
+                .expect("ballot should encode");
+            contest
+                .decode_plaintext_contest_bigint(&bigint)
+                .expect("ballot should decode")
+        };
+        let tally = PluralityAtLarge::new(Tally {
+            id: TallyType::PluralityAtLarge,
+            contest: contest.clone(),
+            ballots: vec![vote_for("disabled"), vote_for("normal")],
+            census: 2,
+            auditable_votes: 0,
+            tally_sheet_results: vec![],
+        });
+
+        let result = tally.tally().expect("ballots should be counted");
+
+        assert_eq!(result.total_valid_votes, 1);
+        assert_eq!(result.invalid_votes.explicit, 0);
+        assert_eq!(result.invalid_votes.implicit, 1);
+        let count_of = |id: &str| {
+            result
+                .candidate_result
+                .iter()
+                .find(|candidate| candidate.candidate.id == id)
+                .map(|candidate| candidate.total_count)
+        };
+        assert_eq!(count_of("normal"), Some(1));
+        assert_eq!(count_of("disabled").unwrap_or(0), 0);
+    }
+}

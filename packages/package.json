@@ -37,7 +37,8 @@
     "prettify": "yarn --cwd ./voting-portal prettify && yarn --cwd ./admin-portal prettify && yarn --cwd ./ballot-verifier prettify && yarn --cwd ./ui-essentials prettify && yarn --cwd ./ui-core prettify",
     "generate:voting-portal": "yarn --cwd ./voting-portal generate",
     "generate:admin-portal": "yarn --cwd ./admin-portal generate",
-    "generate:ballot-verifier": "yarn --cwd ./ballot-verifier generate"
+    "generate:ballot-verifier": "yarn --cwd ./ballot-verifier generate",
+    "postinstall": "patch-package --error-on-fail"
   },
   "resolutions": {
     "form-data": ">=3.0.4",
@@ -109,5 +110,8 @@
     "shell-quote": "^1.8.4",
     "underscore": "^1.13.8",
     "websocket-driver": "^0.7.5"
+  },
+  "devDependencies": {
+    "patch-package": "8.0.1"
   }
 }
