@@ -1079,6 +1079,91 @@ fn grace_accepts_voting_resumed_before_the_scheduled_close() {
     assert_eq!(grace_result(&status).unwrap(), VotingStatusChannel::ONLINE);
 }
 
+fn online_status(
+    voting_status: VotingStatus,
+    started: Option<i64>,
+    paused: Option<i64>,
+    stopped: Option<i64>,
+) -> ElectionStatus {
+    // Offsets in seconds from the scheduled close.
+    let close = ISO8601::to_date("2026-01-01T12:00:00Z").unwrap();
+    let mut status = ElectionStatus {
+        voting_status,
+        ..Default::default()
+    };
+    let at = |s: i64| (close + Duration::seconds(s)).into();
+    let dates = &mut status.voting_period_dates;
+    dates.last_started_at = started.map(at);
+    dates.last_paused_at = paused.map(at);
+    dates.last_stopped_at = stopped.map(at);
+    status
+}
+
+#[test]
+fn grace_rejects_voting_resumed_or_started_after_the_scheduled_close() {
+    // The cast is 30 seconds after the close. Paused before the close and
+    // resumed 10 seconds after it, still open or closed again at 20 seconds;
+    // or started only after the close.
+    for (label, status) in [
+        (
+            "resumed, open",
+            online_status(VotingStatus::OPEN, Some(10), Some(-60), None),
+        ),
+        (
+            "resumed, closed",
+            online_status(VotingStatus::CLOSED, Some(10), Some(-60), Some(20)),
+        ),
+        (
+            "started late, open",
+            online_status(VotingStatus::OPEN, Some(10), None, None),
+        ),
+        (
+            "started late, closed",
+            online_status(VotingStatus::CLOSED, Some(10), None, Some(20)),
+        ),
+    ] {
+        assert!(
+            matches!(
+                grace_result(&status),
+                Err(CastVoteError::CheckStatusFailed(_))
+            ),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn grace_accepts_open_voting_resumed_before_the_scheduled_close() {
+    let status = online_status(VotingStatus::OPEN, Some(-1800), Some(-3600), None);
+    assert_eq!(grace_result(&status).unwrap(), VotingStatusChannel::ONLINE);
+}
+
+#[test]
+fn unscheduled_grace_rejects_voting_paused_before_it_was_closed() {
+    // No scheduled close of the election: closed by hand or by an event-wide
+    // schedule while paused.
+    let close = ISO8601::to_date("2026-01-01T12:00:00Z").unwrap();
+    let cast = |status: &ElectionStatus| {
+        check_status_with_loaded_election(
+            close + Duration::seconds(30),
+            close - Duration::hours(3),
+            VotingStatusChannel::ONLINE,
+            false,
+            VotingPeriodDates::default(),
+            status,
+            &grace_presentation(),
+            "election",
+        )
+    };
+    let paused = online_status(VotingStatus::CLOSED, Some(-7200), Some(-3600), Some(0));
+    assert!(matches!(
+        cast(&paused),
+        Err(CastVoteError::CheckStatusFailed(_))
+    ));
+    let resumed = online_status(VotingStatus::CLOSED, Some(-1800), Some(-3600), Some(0));
+    assert_eq!(cast(&resumed).unwrap(), VotingStatusChannel::ONLINE);
+}
+
 #[test]
 fn early_voting_does_not_open_unstarted_kiosk_or_telephone_channels() {
     let election_status = ElectionStatus {
