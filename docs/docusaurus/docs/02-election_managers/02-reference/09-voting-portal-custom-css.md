@@ -62,6 +62,32 @@ Page-help dialogs have
 `.confirm-cast-ballot-dialog`, `.review-ballot-id-help-dialog`, `.logout-dialog`
 and `.session-expiry-dialog`.
 
+## Branding from the first page
+
+The Voting Portal shows nothing of its default look before it knows the Election
+Event's own. This matters most when voters arrive from an external identity
+provider and should not notice a change of application.
+
+- Until the voter is logged in and the event's presentation has been read, the
+  page is white with one neutral progress indicator: no header, logo, footer or
+  theme colour. The Custom CSS applies to it as soon as the event's public
+  configuration has loaded. Its hooks are `.app-awaiting-login`,
+  `.neutral-loader` and `.neutral-loader-progress`.
+- The event's Custom CSS and logo stay in place through the login, and reach the
+  Error screen too.
+- The page that the login service shows for an instant while it posts a SAML
+  message on carries no header, logo, version or footer. Style it from the event
+  realm's login CSS with `body.saml-post-form-page`, `#kc-saml-post-progress`,
+  `#kc-page-title` and `#kc-saml-post-message`; its two texts are the realm
+  localization keys `saml.post-form.title` and `saml.post-form.message`, hidden
+  from view unless that CSS shows them.
+- The browser tab has no icon until the event is known. It then shows the
+  event's **Browser tab icon URL**, or the platform's icon unless **Platform
+  branding** is set to **Hide**. The tab's title is the event's **Browser tab
+  title**.
+- With **Platform branding** set to **Hide**, the page wrapper also carries
+  `.platform-branding-hidden`.
+
 ## Individual contests
 
 On both Vote and Review, a contest with `external_id: "1001"` has the class
@@ -111,6 +137,33 @@ configuration field is required.
 | Locator tabs/logs            | `.ballot-locator-tabs`, `.ballot-lookup-tab`, `.ballot-lookup-panel`, `.cast-vote-logs-tab`, `.cast-vote-logs-panel`, `.cast-vote-logs-title`, `.cast-vote-logs-table`, `.cast-vote-logs-pagination`, `.cast-vote-log-copy-button`                                                                                                                                                                                                                                                           |
 
 Validation messages also retain their [message-specific CSS hooks](./08-ballot-errors-custom-css.md).
+
+## Supported CSS features
+
+The voting portal and the ballot verifier apply Custom CSS after removing the parts
+that load files from other sites or add text to the page:
+
+- `url()` must point to the page's own origin, the public files bucket or a `data:`
+  URI. A declaration with any other URL is skipped, so host images in the
+  public bucket instead of linking to another site.
+- Only `@media`, `@supports`, `@container`, `@layer` and `@keyframes` at-rules are
+  kept. `@import` and `@font-face` rules are skipped, as are `image-set()`,
+  `image()` and `src()` values.
+- `content`, `quotes`, `list-style`, `list-style-image`, `list-style-type`,
+  `text-overflow`, `text-emphasis`, `text-emphasis-style` and `hyphenate-character` are
+  skipped when their value has a non-empty string, a `url()`, or a `var()`, `attr()`,
+  `counter()` or `counters()` reference. `content: ""` for decorative pseudo-elements
+  still works.
+- `list-style` and `list-style-type` keep only markers that show no letters: `none`,
+  `disc`, `circle`, `square`, `decimal`, `decimal-leading-zero`, `disclosure-open` and
+  `disclosure-closed`, with `inside` or `outside`.
+- Comments are removed. Declarations, rules and at-rules with backslash escapes,
+  control characters or `//` outside a string are skipped.
+- If the stylesheet cannot be parsed, for example because of an unbalanced brace
+  or quote, none of it is applied.
+
+The same rules apply to the CSS of ballot styles that were published earlier, and
+to the CSS inside an auditable ballot imported into the ballot verifier.
 
 ## Confirmation Ballot ID
 
