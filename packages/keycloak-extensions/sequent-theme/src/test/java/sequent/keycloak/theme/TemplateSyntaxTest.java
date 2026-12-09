@@ -651,6 +651,40 @@ class TemplateSyntaxTest {
   }
 
   @Test
+  void deferredLoginRendersRequiredNamesWithoutEmailOrDuplicateInputs()
+      throws IOException, TemplateException {
+    Map<String, Object> model = baseModel("standard");
+    model.put("formMode", "LOGIN");
+    model.put("passwordRequired", false);
+    model.put("lookupOnlyNameFields", List.of("firstName", "lastName"));
+    model.put("hiddenProfileAttributes", List.of("email"));
+    model.put(
+        "profile",
+        Map.of(
+            "attributes",
+            List.of(
+                mockAttribute("firstName", "First name", Map.of()),
+                mockAttribute("dateOfBirth", "Date of birth", Map.of("inputType", "html5-date")),
+                mockAttribute("ssn4", "SSN ending", Map.of()),
+                mockAttribute("email", "Email", Map.of())),
+            "html5DataAnnotations",
+            Map.of()));
+    String html = renderRegister(model);
+    for (String name : List.of("firstName", "lastName")) {
+      String input = inputTagFor(html, name);
+      assertTrue(input.contains("required"));
+      assertTrue(input.contains("autocomplete=\"off\""));
+      assertFalse(input.contains("disabled"));
+      assertEquals(1, html.split("id=\"" + name + "\"", -1).length - 1);
+    }
+    assertTrue(html.contains("id=\"dateOfBirth\""));
+    assertTrue(html.contains("id=\"ssn4\""));
+    assertFalse(html.contains("id=\"email\""));
+    model.put("formMode", "REGISTRATION");
+    assertFalse(renderRegister(model).contains("id=\"lastName\""));
+  }
+
+  @Test
   void showPasswordAfterThisCannotOverrideDisabledPasswordSetting()
       throws IOException, TemplateException {
     Map<String, Object> model = baseModel("standard");

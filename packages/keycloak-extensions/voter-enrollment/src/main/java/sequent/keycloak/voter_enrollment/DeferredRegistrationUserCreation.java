@@ -106,6 +106,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
   public static final String INVALID_INPUT = "Invalid input";
 
   public static final String MISSING_FIELDS_ERROR = "error_user_attribute_required";
+  private static final String LOGIN_NAME_LOOKUP_INPUTS = "login-name-lookup-inputs";
   public static final String HIDDEN_PROFILE_ATTRIBUTES = "hidden-profile-attributes";
   public static final String HIDDEN_PROFILE_ATTRIBUTES_DEFAULT = UserModel.LOCALE;
 
@@ -192,6 +193,12 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
             ProviderConfigProperty.STRING_TYPE,
             HIDDEN_PROFILE_ATTRIBUTES_DEFAULT),
         prefillPolicy,
+        new ProviderConfigProperty(
+            LOGIN_NAME_LOOKUP_INPUTS,
+            "Show lookup-only name fields on login",
+            "Render first and last name as lookup inputs without granting profile edit access.",
+            ProviderConfigProperty.BOOLEAN_TYPE,
+            false),
         formMode);
   }
 
@@ -651,6 +658,16 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     form.setAttribute("passwordRequired", passwordRequired);
     form.setAttribute("formMode", formMode);
     form.setAttribute("hiddenProfileAttributes", hiddenProfileAttributes);
+    if (FormMode.LOGIN.getValue().equals(formMode)
+        && Boolean.parseBoolean(configMap.get(LOGIN_NAME_LOOKUP_INPUTS))) {
+      List<String> configuredSearchAttributes = parseAttributesList(configMap.get(SEARCH_ATTRIBUTES));
+      form.setAttribute(
+          "lookupOnlyNameFields",
+          Stream.of(UserModel.FIRST_NAME, UserModel.LAST_NAME)
+              .filter(configuredSearchAttributes::contains)
+              .filter(name -> !hiddenProfileAttributes.contains(name))
+              .collect(Collectors.toList()));
+    }
     log.infov("buildPage(): formMode = {0}", formMode);
     checkNotOtherUserAuthenticating(context);
   }

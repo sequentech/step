@@ -160,7 +160,15 @@ SPDX-License-Identifier: AGPL-3.0-only
             <#if credentialFirst>
                 <@credentialFields/>
             </#if>
-            <@userProfileCommons.userProfileFormFields; callback, attribute>
+            <#assign namesForLookup = loginMode?then(lookupOnlyNameFields![], [])>
+            <#list namesForLookup as name>
+                <#assign field = {
+                    "name": name, "displayName": msg(name), "annotations": {}, "html5DataAnnotations": {},
+                    "required": true, "multivalued": false, "readOnly": false
+                }>
+                <@userProfileCommons.inputFieldWithLabel attribute=field name=name values=[] autocomplete="off"/>
+            </#list>
+            <@userProfileCommons.userProfileFormFields skipAttributes=namesForLookup; callback, attribute>
                 <#if callback = "afterField" && passwordRequired && !credentialFirst && attribute.name == passwordAnchorName>
                     <@credentialFields/>
                 </#if>
