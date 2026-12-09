@@ -4,8 +4,8 @@
 
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::reports::{
-    deactivate_report_schedule, get_all_active_reports, update_report_last_document_time, Report,
-    ReportType,
+    deactivate_report_schedule, get_all_active_reports, restore_report_last_document_time,
+    update_report_last_document_time, Report, ReportType,
 };
 use crate::postgres::signing_report_release::report_awaits_signatures;
 use crate::services::celery_app::get_celery_app;
@@ -297,7 +297,7 @@ pub async fn scheduled_reports(rate_seconds: u64) -> Result<()> {
         .await
         .map_err(|e| anyhow!("Error getting hasura client: {e}"))?;
 
-    let mut hasura_transaction = hasura_db_client.transaction().await?;
+    let hasura_transaction = hasura_db_client.transaction().await?;
 
     // Fetch all active reports from the database
     let active_reports = get_all_active_reports(&hasura_transaction)
@@ -323,34 +323,33 @@ pub async fn scheduled_reports(rate_seconds: u64) -> Result<()> {
     );
 
     // Schedule the task for each report that needs to run
-    let scheduling = CeleryReportScheduling {
+    let dispatch = SenderDispatch {
         sender: &celery_app,
+    };
+    let scheduling = CeleryReportScheduling {
+        dispatch: &dispatch,
         zones: &zones,
     };
-    schedule_due_reports(&mut hasura_transaction, &to_be_run_now, &scheduling).await?;
-
-    let _commit = hasura_transaction
-        .commit()
-        .await
-        .map_err(|err| anyhow!("Error committing hasura transaction: {err:?}"))?;
+    schedule_due_reports(hasura_transaction, &to_be_run_now, &scheduling, &dispatch).await?;
 
     Ok(())
 }
 
-/// Schedules one due report inside `hasura_transaction`, as each tick of
-/// `scheduled_reports` does for every due report.
+/// Prepares one due report inside `hasura_transaction`, as each tick of
+/// `scheduled_reports` does for every due report. Returns None for a report
+/// that is skipped this tick.
 pub trait ReportScheduling: Sync {
     fn schedule(
         &self,
         hasura_transaction: &Transaction<'_>,
         report: &Report,
-    ) -> impl Future<Output = Result<()>> + Send;
+    ) -> impl Future<Output = Result<Option<PreparedReport>>> + Send;
 }
 
-/// Sends a due report's `generate_report` task, reading its cron in the
+/// Prepares a due report's `generate_report` task, reading its cron in the
 /// primary zone of its event.
-struct CeleryReportScheduling<'a, S: GenerateReportSender> {
-    sender: &'a S,
+struct CeleryReportScheduling<'a, D: ReportDispatch> {
+    dispatch: &'a D,
     zones: &'a HashMap<(String, String), Tz>,
 }
 
@@ -371,10 +370,14 @@ impl GenerateReportSender for Arc<Celery> {
     }
 }
 
-impl<S: GenerateReportSender> ReportScheduling for CeleryReportScheduling<'_, S> {
-    async fn schedule(&self, hasura_transaction: &Transaction<'_>, report: &Report) -> Result<()> {
+impl<D: ReportDispatch> ReportScheduling for CeleryReportScheduling<'_, D> {
+    async fn schedule(
+        &self,
+        hasura_transaction: &Transaction<'_>,
+        report: &Report,
+    ) -> Result<Option<PreparedReport>> {
         let Some(datetime) = get_next_scheduled_time(report, zone_of(self.zones, report)) else {
-            return Ok(());
+            return Ok(None);
         };
 
         let cron_config = report
@@ -392,7 +395,7 @@ impl<S: GenerateReportSender> ReportScheduling for CeleryReportScheduling<'_, S>
                         "Skipping scheduled report id={id}: its user could not be checked: {err:?}",
                         id = report.id
                     );
-                    return Ok(());
+                    return Ok(None);
                 }
             };
         let authorization = authorize_scheduled_report(&report.report_type, executor.as_ref());
@@ -413,7 +416,7 @@ impl<S: GenerateReportSender> ReportScheduling for CeleryReportScheduling<'_, S>
                     id = report.id
                 );
             }
-            return Ok(());
+            return Ok(None);
         }
 
         // A report the tally holds while its rule needs signatures is never
@@ -433,7 +436,7 @@ impl<S: GenerateReportSender> ReportScheduling for CeleryReportScheduling<'_, S>
                 );
                 update_report_last_document_time(hasura_transaction, &report.tenant_id, &report.id)
                     .await?;
-                return Ok(());
+                return Ok(None);
             }
         }
         // A report whose signing request waits keeps that request: its
@@ -449,23 +452,35 @@ impl<S: GenerateReportSender> ReportScheduling for CeleryReportScheduling<'_, S>
             info!(report_id = %report.id, "skipping a report whose signing request waits");
             update_report_last_document_time(hasura_transaction, &report.tenant_id, &report.id)
                 .await?;
-            return Ok(());
+            return Ok(None);
         }
 
-        let dispatch = SenderDispatch {
-            sender: self.sender,
-            hasura_transaction,
-        };
-        dispatch_report(report, datetime, &dispatch).await
+        prepare_report(hasura_transaction, report, datetime, self.dispatch)
+            .await
+            .map(Some)
     }
 }
 
-/// The steps of scheduling a due report that write or send something.
-pub trait ReportDispatch: Sync {
-    /// Records the report's run as its last document time, in the report's
-    /// savepoint.
-    fn record_run(&self, report: &Report) -> impl Future<Output = anyhow::Result<()>> + Send;
+/// A due report whose run is recorded and whose task execution record is
+/// created, in the tick's transaction. Its task is sent only once that
+/// transaction commits.
+pub struct PreparedReport {
+    run: PreparedRun,
+    task_execution: TasksExecution,
+    task: Signature<generate_report>,
+}
 
+/// The run a prepared report recorded, and the last document time it replaced.
+pub struct PreparedRun {
+    tenant_id: String,
+    report_id: String,
+    previous: Option<String>,
+    recorded: String,
+}
+
+/// The steps of scheduling a due report that happen outside the tick's
+/// transaction.
+pub trait ReportDispatch: Sync {
     /// Creates the task execution record of the report's generation.
     fn create_execution(
         &self,
@@ -485,20 +500,18 @@ pub trait ReportDispatch: Sync {
         task_execution: &TasksExecution,
         message: &str,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Puts back the last document time of a report whose task was not sent,
+    /// in a transaction of its own.
+    fn restore_run(&self, run: &PreparedRun) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
 
-/// Dispatches through the report's savepoint and a `GenerateReportSender`.
-struct SenderDispatch<'a, 't, S: GenerateReportSender> {
+/// Dispatches through a `GenerateReportSender` and the Hasura database pool.
+struct SenderDispatch<'a, S: GenerateReportSender> {
     sender: &'a S,
-    hasura_transaction: &'a Transaction<'t>,
 }
 
-impl<S: GenerateReportSender> ReportDispatch for SenderDispatch<'_, '_, S> {
-    async fn record_run(&self, report: &Report) -> anyhow::Result<()> {
-        update_report_last_document_time(self.hasura_transaction, &report.tenant_id, &report.id)
-            .await
-    }
-
+impl<S: GenerateReportSender> ReportDispatch for SenderDispatch<'_, S> {
     async fn create_execution(
         &self,
         report: &Report,
@@ -524,25 +537,53 @@ impl<S: GenerateReportSender> ReportDispatch for SenderDispatch<'_, '_, S> {
     ) -> anyhow::Result<()> {
         tasks_execution::update_fail(task_execution, message).await
     }
+
+    async fn restore_run(&self, run: &PreparedRun) -> anyhow::Result<()> {
+        let mut client = get_hasura_pool()
+            .await
+            .get()
+            .await
+            .map_err(|err| anyhow!("Error getting hasura client: {err}"))?;
+        put_back_run(&mut client, run).await
+    }
 }
 
-/// Schedules a due report: records its run, creates its task execution record
-/// and sends its task, in that order. The run is recorded first so that a
-/// failed send rolls it back with the report's savepoint, and a sent task
-/// always has its run recorded. The execution record is written outside the
-/// savepoint, so it is marked failed when its task cannot be sent.
-async fn dispatch_report(
+/// Puts back a report's last document time, unless another run was recorded
+/// since.
+async fn put_back_run(client: &mut DbClient, run: &PreparedRun) -> anyhow::Result<()> {
+    let transaction = client.transaction().await?;
+    let restored = restore_report_last_document_time(
+        &transaction,
+        &run.tenant_id,
+        &run.report_id,
+        &run.recorded,
+        run.previous.as_deref(),
+    )
+    .await?;
+    transaction.commit().await?;
+    if !restored {
+        warn!(
+            "Report id={id} has a run recorded since, so its last document time is kept",
+            id = run.report_id
+        );
+    }
+    Ok(())
+}
+
+/// Prepares a due report in its savepoint: records its run, creates its task
+/// execution record and builds its task, which is not sent yet.
+async fn prepare_report(
+    savepoint: &Transaction<'_>,
     report: &Report,
     datetime: DateTime<Utc>,
     dispatch: &impl ReportDispatch,
-) -> Result<()> {
+) -> Result<PreparedReport> {
     let cron_config = report
         .cron_config
         .clone()
         .ok_or_else(|| anyhow!("Cron config not found"))?;
 
-    dispatch
-        .record_run(report)
+    let recorded = update_report_last_document_time(savepoint, &report.tenant_id, &report.id)
         .await
         .context("Error updating report last document time")?;
 
@@ -566,6 +607,28 @@ async fn dispatch_report(
     .with_eta(datetime)
     .with_expires_in(120);
 
+    Ok(PreparedReport {
+        run: PreparedRun {
+            tenant_id: report.tenant_id.clone(),
+            report_id: report.id.clone(),
+            previous: cron_config.last_document_produced,
+            recorded,
+        },
+        task_execution,
+        task,
+    })
+}
+
+/// Sends a prepared report's task. When it cannot be sent, its execution is
+/// marked failed and its last document time put back, so that the next tick
+/// schedules it again.
+async fn send_prepared(prepared: PreparedReport, dispatch: &impl ReportDispatch) -> Result<()> {
+    let PreparedReport {
+        run,
+        task_execution,
+        task,
+    } = prepared;
+
     if let Err(err) = dispatch.send(task).await {
         if let Err(fail_err) = dispatch
             .fail_execution(
@@ -579,25 +642,32 @@ async fn dispatch_report(
                 id = task_execution.id
             );
         }
+        if let Err(restore_err) = dispatch.restore_run(&run).await {
+            error!(
+                "Error putting back the last document time of report id={id}: {restore_err:?}",
+                id = run.report_id
+            );
+        }
         return Err(err.context("Error sending generate_report task").into());
     }
 
     event!(
         Level::INFO,
         "Scheduled report task with id: {id}",
-        id = report.id
+        id = run.report_id
     );
     Ok(())
 }
 
-/// Schedules every due report in a savepoint of its own. A report that cannot
-/// be scheduled is logged and rolled back to its savepoint, so that the other
-/// due reports are still scheduled and keep their last document time. Returns
-/// how many failed.
-pub async fn schedule_due_reports(
+/// Prepares every due report in a savepoint of its own, into `prepared`. A
+/// report that cannot be prepared is logged and rolled back to its savepoint,
+/// so that the other due reports are still prepared and keep their last
+/// document time. Returns how many failed.
+pub async fn prepare_due_reports(
     hasura_transaction: &mut Transaction<'_>,
     reports: &[&Report],
     scheduling: &impl ReportScheduling,
+    prepared: &mut Vec<PreparedReport>,
 ) -> Result<usize> {
     let mut failed = 0;
     for report in reports {
@@ -606,10 +676,13 @@ pub async fn schedule_due_reports(
             .await
             .context("Error creating savepoint")?;
         match scheduling.schedule(&savepoint, report).await {
-            Ok(()) => savepoint
-                .commit()
-                .await
-                .context("Error releasing savepoint")?,
+            Ok(report) => {
+                prepared.extend(report);
+                savepoint
+                    .commit()
+                    .await
+                    .context("Error releasing savepoint")?;
+            }
             Err(err) => {
                 failed += 1;
                 error!("Error scheduling report id={id}: {err:?}", id = report.id);
@@ -618,6 +691,71 @@ pub async fn schedule_due_reports(
                     .await
                     .context("Error rolling back savepoint")?;
             }
+        }
+    }
+    Ok(failed)
+}
+
+/// Schedules the due reports: prepares each in a savepoint of its own, commits
+/// the tick's transaction, and only then sends their tasks. A tick whose
+/// transaction does not commit sends nothing, marks the executions it created
+/// failed, and leaves its reports due for the next tick, so no report is sent
+/// twice. Returns how many reports failed.
+pub async fn schedule_due_reports(
+    mut hasura_transaction: Transaction<'_>,
+    reports: &[&Report],
+    scheduling: &impl ReportScheduling,
+    dispatch: &impl ReportDispatch,
+) -> Result<usize> {
+    let mut prepared = Vec::new();
+    let committed: Result<usize> = match prepare_due_reports(
+        &mut hasura_transaction,
+        reports,
+        scheduling,
+        &mut prepared,
+    )
+    .await
+    {
+        Ok(failed) => hasura_transaction
+            .commit()
+            .await
+            .map(|()| failed)
+            .context("Error committing hasura transaction")
+            .map_err(Into::into),
+        Err(err) => {
+            if let Err(rollback_err) = hasura_transaction.rollback().await {
+                error!("Error rolling back hasura transaction: {rollback_err:?}");
+            }
+            Err(err)
+        }
+    };
+
+    let mut failed = match committed {
+        Ok(failed) => failed,
+        Err(err) => {
+            for report in &prepared {
+                if let Err(fail_err) = dispatch
+                    .fail_execution(
+                        &report.task_execution,
+                        "The scheduled report was not recorded, so its task was not sent",
+                    )
+                    .await
+                {
+                    error!(
+                        "Error marking task execution id={id} failed: {fail_err:?}",
+                        id = report.task_execution.id
+                    );
+                }
+            }
+            return Err(err);
+        }
+    };
+
+    for report in prepared {
+        let id = report.run.report_id.clone();
+        if let Err(err) = send_prepared(report, dispatch).await {
+            failed += 1;
+            error!("Error scheduling report id={id}: {err:?}");
         }
     }
     if failed > 0 {
@@ -784,7 +922,7 @@ mod tests {
             &self,
             hasura_transaction: &Transaction<'_>,
             report: &Report,
-        ) -> Result<()> {
+        ) -> Result<Option<PreparedReport>> {
             hasura_transaction
                 .execute(
                     "INSERT INTO scheduled (report_id) VALUES ($1)",
@@ -805,29 +943,15 @@ mod tests {
                     .await
                     .expect_err("a division by zero");
             }
-            Ok(())
+            Ok(None)
         }
     }
 
     async fn test_client() -> deadpool_postgres::Object {
-        let pool = crate::services::database::PgConfig::from_env()
-            .expect("HASURA_DB__* names the test PostgreSQL server")
-            .hasura_db
-            .create_pool(
-                Some(deadpool_postgres::Runtime::Tokio1),
-                tokio_postgres::NoTls,
-            )
-            .expect("a test database pool");
-        pool.get().await.expect("a test database connection")
-    }
-
-    /// Never asked to send: the reports it is given are skipped before that.
-    struct UnusedSender;
-
-    impl GenerateReportSender for UnusedSender {
-        async fn send(&self, _task: Signature<generate_report>) -> anyhow::Result<()> {
-            Ok(())
-        }
+        crate::services::database::hasura_test_pool()
+            .get()
+            .await
+            .expect("a test database connection")
     }
 
     #[tokio::test]
@@ -839,15 +963,19 @@ mod tests {
             ..daily_at_eight("2028-04-07T23:00:00.000")
         };
         let zones = HashMap::new();
+        let dispatch = FakeDispatch::default();
         let scheduling = CeleryReportScheduling {
-            sender: &UnusedSender,
+            dispatch: &dispatch,
             zones: &zones,
         };
 
-        scheduling
+        let prepared = scheduling
             .schedule(&transaction, &report)
             .await
             .expect("a report without a next run is skipped");
+
+        assert!(prepared.is_none());
+        assert!(dispatch.steps().is_empty());
         transaction.rollback().await.expect("a rollback");
     }
 
@@ -861,9 +989,14 @@ mod tests {
             .expect_err("a division by zero aborts the transaction");
         let report = daily_at_eight("2028-04-07T23:00:00.000");
 
-        let error = schedule_due_reports(&mut transaction, &[&report], &RecordingScheduling)
-            .await
-            .expect_err("no savepoint can be created");
+        let error = prepare_due_reports(
+            &mut transaction,
+            &[&report],
+            &RecordingScheduling,
+            &mut Vec::new(),
+        )
+        .await
+        .expect_err("no savepoint can be created");
 
         assert!(format!("{error:?}").contains("Error creating savepoint"));
         transaction.rollback().await.expect("a rollback");
@@ -884,9 +1017,14 @@ mod tests {
             ..daily_at_eight("2028-04-07T23:00:00.000")
         };
 
-        let error = schedule_due_reports(&mut transaction, &[&report], &RecordingScheduling)
-            .await
-            .expect_err("the savepoint cannot be released");
+        let error = prepare_due_reports(
+            &mut transaction,
+            &[&report],
+            &RecordingScheduling,
+            &mut Vec::new(),
+        )
+        .await
+        .expect_err("the savepoint cannot be released");
 
         assert!(format!("{error:?}").contains("Error releasing savepoint"));
         transaction.rollback().await.expect("a rollback");
@@ -908,9 +1046,14 @@ mod tests {
         });
         let due: Vec<&Report> = reports.iter().collect();
 
-        let failed = schedule_due_reports(&mut transaction, &due, &RecordingScheduling)
-            .await
-            .expect("the failures do not stop the tick");
+        let failed = prepare_due_reports(
+            &mut transaction,
+            &due,
+            &RecordingScheduling,
+            &mut Vec::new(),
+        )
+        .await
+        .expect("the failures do not stop the tick");
 
         assert_eq!(failed, 2);
         let scheduled: Vec<String> = transaction
@@ -924,11 +1067,55 @@ mod tests {
         transaction.rollback().await.expect("a rollback");
     }
 
-    /// Records each step it is asked for, and fails the steps it is told to.
+    fn execution(report: &Report, username: &str) -> TasksExecution {
+        TasksExecution {
+            id: format!("execution {}", report.id),
+            tenant_id: report.tenant_id.clone(),
+            election_event_id: Some(report.election_event_id.clone()),
+            name: "Generate Report".to_string(),
+            task_type: ETasksExecution::GENERATE_REPORT.to_string(),
+            execution_status: "IN_PROGRESS".to_string(),
+            created_at: chrono::Local::now(),
+            start_at: None,
+            end_at: None,
+            annotations: None,
+            labels: None,
+            logs: None,
+            executed_by_user: username.to_string(),
+        }
+    }
+
+    fn prepared(report: &Report) -> PreparedReport {
+        let task_execution = execution(report, "admin");
+        PreparedReport {
+            run: PreparedRun {
+                tenant_id: report.tenant_id.clone(),
+                report_id: report.id.clone(),
+                previous: None,
+                recorded: "2026-01-01T08:00:00.000000".to_string(),
+            },
+            task: generate_report::new(
+                report.clone(),
+                "document".to_string(),
+                GenerateReportMode::REAL,
+                true,
+                Some(task_execution.clone()),
+                Some("admin".to_string()),
+                None,
+                false,
+                None,
+            ),
+            task_execution,
+        }
+    }
+
+    /// Records each step it is asked for, and fails the sends it is told to.
+    /// Given a pool, it puts back last document times in that database.
     #[derive(Default)]
     struct FakeDispatch {
-        fail_record: bool,
-        fail_send: bool,
+        failing_sends: Vec<usize>,
+        pool: Option<deadpool_postgres::Pool>,
+        sends: std::sync::Mutex<usize>,
         steps: std::sync::Mutex<Vec<String>>,
     }
 
@@ -943,40 +1130,23 @@ mod tests {
     }
 
     impl ReportDispatch for FakeDispatch {
-        async fn record_run(&self, report: &Report) -> anyhow::Result<()> {
-            self.step(format!("record {}", report.id));
-            if self.fail_record {
-                return Err(anyhow!("the report row is locked"));
-            }
-            Ok(())
-        }
-
         async fn create_execution(
             &self,
             report: &Report,
             username: &str,
         ) -> anyhow::Result<TasksExecution> {
-            self.step(format!("create {username}"));
-            Ok(TasksExecution {
-                id: "execution".to_string(),
-                tenant_id: report.tenant_id.clone(),
-                election_event_id: Some(report.election_event_id.clone()),
-                name: "Generate Report".to_string(),
-                task_type: ETasksExecution::GENERATE_REPORT.to_string(),
-                execution_status: "IN_PROGRESS".to_string(),
-                created_at: chrono::Local::now(),
-                start_at: None,
-                end_at: None,
-                annotations: None,
-                labels: None,
-                logs: None,
-                executed_by_user: username.to_string(),
-            })
+            self.step(format!("create {}", report.id));
+            Ok(execution(report, username))
         }
 
         async fn send(&self, _task: Signature<generate_report>) -> anyhow::Result<()> {
-            self.step("send".to_string());
-            if self.fail_send {
+            let send = {
+                let mut sends = self.sends.lock().unwrap();
+                *sends += 1;
+                *sends
+            };
+            self.step(format!("send {send}"));
+            if self.failing_sends.contains(&send) {
                 return Err(anyhow!("the broker is down"));
             }
             Ok(())
@@ -990,52 +1160,42 @@ mod tests {
             self.step(format!("fail {}", task_execution.id));
             Ok(())
         }
+
+        async fn restore_run(&self, run: &PreparedRun) -> anyhow::Result<()> {
+            self.step(format!("restore {}", run.report_id));
+            if let Some(pool) = &self.pool {
+                let mut client = pool.get().await.expect("a database connection");
+                put_back_run(&mut client, run)
+                    .await
+                    .expect("the last document time is put back");
+            }
+            Ok(())
+        }
     }
 
     #[tokio::test]
-    async fn a_due_report_has_its_run_recorded_before_its_task_is_sent() {
+    async fn a_prepared_report_is_sent() {
         let dispatch = FakeDispatch::default();
 
-        dispatch_report(
-            &daily_at_eight("2028-04-07T23:00:00.000"),
-            Utc::now(),
+        send_prepared(
+            prepared(&daily_at_eight("2028-04-07T23:00:00.000")),
             &dispatch,
         )
         .await
-        .expect("the report is scheduled");
+        .expect("the task is sent");
 
-        assert_eq!(dispatch.steps(), ["record report", "create admin", "send"]);
+        assert_eq!(dispatch.steps(), ["send 1"]);
     }
 
     #[tokio::test]
-    async fn a_report_whose_run_cannot_be_recorded_is_not_sent() {
+    async fn a_prepared_report_that_cannot_be_sent_is_failed_and_its_run_put_back() {
         let dispatch = FakeDispatch {
-            fail_record: true,
+            failing_sends: vec![1],
             ..FakeDispatch::default()
         };
 
-        let error = dispatch_report(
-            &daily_at_eight("2028-04-07T23:00:00.000"),
-            Utc::now(),
-            &dispatch,
-        )
-        .await
-        .expect_err("the run cannot be recorded");
-
-        assert!(format!("{error:?}").contains("Error updating report last document time"));
-        assert_eq!(dispatch.steps(), ["record report"]);
-    }
-
-    #[tokio::test]
-    async fn a_report_whose_task_cannot_be_sent_has_its_execution_marked_failed() {
-        let dispatch = FakeDispatch {
-            fail_send: true,
-            ..FakeDispatch::default()
-        };
-
-        let error = dispatch_report(
-            &daily_at_eight("2028-04-07T23:00:00.000"),
-            Utc::now(),
+        let error = send_prepared(
+            prepared(&daily_at_eight("2028-04-07T23:00:00.000")),
             &dispatch,
         )
         .await
@@ -1044,8 +1204,270 @@ mod tests {
         assert!(format!("{error:?}").contains("Error sending generate_report task"));
         assert_eq!(
             dispatch.steps(),
-            ["record report", "create admin", "send", "fail execution"]
+            ["send 1", "fail execution report", "restore report"]
         );
+    }
+
+    /// Prepares every report it is given, as `CeleryReportScheduling` does
+    /// for a due report that runs.
+    struct PreparingScheduling<'a> {
+        dispatch: &'a FakeDispatch,
+    }
+
+    impl ReportScheduling for PreparingScheduling<'_> {
+        async fn schedule(
+            &self,
+            hasura_transaction: &Transaction<'_>,
+            report: &Report,
+        ) -> Result<Option<PreparedReport>> {
+            prepare_report(hasura_transaction, report, Utc::now(), self.dispatch)
+                .await
+                .map(Some)
+        }
+    }
+
+    const PREVIOUS: &str = "2026-01-01T08:00:00.000000";
+
+    /// A tenant and election event whose reports a test commits, deleted
+    /// again at the end of the test.
+    struct Tenant {
+        pool: deadpool_postgres::Pool,
+        id: String,
+        event: String,
+    }
+
+    impl Tenant {
+        async fn new() -> Tenant {
+            let tenant = Tenant {
+                pool: crate::services::database::hasura_test_pool(),
+                id: Uuid::new_v4().to_string(),
+                event: Uuid::new_v4().to_string(),
+            };
+            let client = tenant.pool.get().await.expect("a database connection");
+            client
+                .execute(
+                    "INSERT INTO sequent_backend.tenant (id, slug) VALUES ($1::text::uuid, $1)",
+                    &[&tenant.id],
+                )
+                .await
+                .expect("a tenant");
+            client
+                .execute(
+                    "INSERT INTO sequent_backend.election_event (id, tenant_id, encryption_protocol)
+                     VALUES ($1::text::uuid, $2::text::uuid, 'RSA256')",
+                    &[&tenant.event, &tenant.id],
+                )
+                .await
+                .expect("an election event");
+            tenant
+        }
+
+        /// Writes an active daily report whose last document time is
+        /// `previous`, and returns it as the tick reads it.
+        async fn report(&self, previous: Option<&str>) -> Report {
+            let id = Uuid::new_v4().to_string();
+            let mut cron_config = serde_json::json!({
+                "is_active": true,
+                "cron_expression": "0 8 * * *",
+                "email_recipients": [],
+                "executer_username": "admin",
+            });
+            if let Some(previous) = previous {
+                cron_config["last_document_produced"] = previous.into();
+            }
+            let mut client = self.pool.get().await.expect("a database connection");
+            client
+                .execute(
+                    "INSERT INTO sequent_backend.report
+                         (id, tenant_id, election_event_id, report_type, cron_config)
+                     VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid,
+                         'ELECTORAL_RESULTS', $4)",
+                    &[&id, &self.id, &self.event, &cron_config],
+                )
+                .await
+                .expect("a report");
+            let transaction = client.transaction().await.expect("a transaction");
+            get_all_active_reports(&transaction)
+                .await
+                .expect("the active reports")
+                .into_iter()
+                .find(|report| report.id == id)
+                .expect("the report is active")
+        }
+
+        async fn last_document_time(&self, report: &Report) -> Option<String> {
+            let client = self.pool.get().await.expect("a database connection");
+            client
+                .query_one(
+                    "SELECT cron_config->>'last_document_produced'
+                     FROM sequent_backend.report WHERE id = $1::text::uuid",
+                    &[&report.id],
+                )
+                .await
+                .expect("the report")
+                .get(0)
+        }
+
+        async fn delete(self) {
+            let client = self.pool.get().await.expect("a database connection");
+            client
+                .batch_execute(&format!(
+                    "DELETE FROM sequent_backend.report WHERE tenant_id = '{id}';
+                     DELETE FROM sequent_backend.election_event WHERE tenant_id = '{id}';
+                     DELETE FROM sequent_backend.tenant WHERE id = '{id}';",
+                    id = self.id
+                ))
+                .await
+                .expect("the tenant's rows are deleted");
+        }
+    }
+
+    #[tokio::test]
+    async fn tasks_are_sent_after_the_commit_and_an_unsent_report_stays_due() {
+        let tenant = Tenant::new().await;
+        let a = tenant.report(Some(PREVIOUS)).await;
+        let b = tenant.report(Some(PREVIOUS)).await;
+        let c = tenant.report(None).await;
+        let dispatch = FakeDispatch {
+            failing_sends: vec![2],
+            pool: Some(tenant.pool.clone()),
+            ..FakeDispatch::default()
+        };
+        let scheduling = PreparingScheduling {
+            dispatch: &dispatch,
+        };
+        let mut client = tenant.pool.get().await.expect("a database connection");
+        let transaction = client.transaction().await.expect("a transaction");
+
+        let failed = schedule_due_reports(transaction, &[&a, &b, &c], &scheduling, &dispatch)
+            .await
+            .expect("the tick completes");
+
+        assert_eq!(failed, 1);
+        assert_eq!(
+            dispatch.steps(),
+            [
+                format!("create {}", a.id),
+                format!("create {}", b.id),
+                format!("create {}", c.id),
+                "send 1".to_string(),
+                "send 2".to_string(),
+                format!("fail execution {}", b.id),
+                format!("restore {}", b.id),
+                "send 3".to_string(),
+            ]
+        );
+        let a_time = tenant.last_document_time(&a).await;
+        assert!(a_time.is_some_and(|time| time.as_str() > PREVIOUS));
+        assert_eq!(
+            tenant.last_document_time(&b).await.as_deref(),
+            Some(PREVIOUS)
+        );
+        assert!(tenant.last_document_time(&c).await.is_some());
+        tenant.delete().await;
+    }
+
+    #[tokio::test]
+    async fn a_report_never_produced_that_is_not_sent_has_no_last_document_time() {
+        let tenant = Tenant::new().await;
+        let report = tenant.report(None).await;
+        let dispatch = FakeDispatch {
+            failing_sends: vec![1],
+            pool: Some(tenant.pool.clone()),
+            ..FakeDispatch::default()
+        };
+        let scheduling = PreparingScheduling {
+            dispatch: &dispatch,
+        };
+        let mut client = tenant.pool.get().await.expect("a database connection");
+        let transaction = client.transaction().await.expect("a transaction");
+
+        let failed = schedule_due_reports(transaction, &[&report], &scheduling, &dispatch)
+            .await
+            .expect("the tick completes");
+
+        assert_eq!(failed, 1);
+        assert_eq!(tenant.last_document_time(&report).await, None);
+        tenant.delete().await;
+    }
+
+    #[tokio::test]
+    async fn reports_that_cannot_be_prepared_are_rolled_back_alone() {
+        let tenant = Tenant::new().await;
+        let stored = tenant.report(Some(PREVIOUS)).await;
+        let missing = Report {
+            id: Uuid::new_v4().to_string(),
+            tenant_id: tenant.id.clone(),
+            ..daily_at_eight(PREVIOUS)
+        };
+        let unscheduled = Report {
+            cron_config: None,
+            ..stored.clone()
+        };
+        let dispatch = FakeDispatch::default();
+        let scheduling = PreparingScheduling {
+            dispatch: &dispatch,
+        };
+        let mut client = tenant.pool.get().await.expect("a database connection");
+        let transaction = client.transaction().await.expect("a transaction");
+
+        let failed = schedule_due_reports(
+            transaction,
+            &[&missing, &unscheduled, &stored],
+            &scheduling,
+            &dispatch,
+        )
+        .await
+        .expect("the tick completes");
+
+        assert_eq!(failed, 2);
+        assert_eq!(
+            dispatch.steps(),
+            [format!("create {}", stored.id), "send 1".to_string()]
+        );
+        let time = tenant.last_document_time(&stored).await;
+        assert!(time.is_some_and(|time| time.as_str() > PREVIOUS));
+        tenant.delete().await;
+    }
+
+    #[tokio::test]
+    async fn a_tick_that_does_not_commit_sends_nothing() {
+        let tenant = Tenant::new().await;
+        let report = tenant.report(Some(PREVIOUS)).await;
+        let dispatch = FakeDispatch::default();
+        let scheduling = PreparingScheduling {
+            dispatch: &dispatch,
+        };
+        let mut client = tenant.pool.get().await.expect("a database connection");
+        let transaction = client.transaction().await.expect("a transaction");
+        // A deferred constraint that the commit finds broken.
+        transaction
+            .batch_execute(
+                "CREATE TEMPORARY TABLE commit_fails (
+                     n INT UNIQUE DEFERRABLE INITIALLY DEFERRED
+                 ) ON COMMIT DROP;
+                 INSERT INTO commit_fails VALUES (1), (1);",
+            )
+            .await
+            .expect("a commit that fails");
+
+        let error = schedule_due_reports(transaction, &[&report], &scheduling, &dispatch)
+            .await
+            .expect_err("the commit fails");
+
+        assert!(format!("{error:?}").contains("Error committing hasura transaction"));
+        assert_eq!(
+            dispatch.steps(),
+            [
+                format!("create {}", report.id),
+                format!("fail execution {}", report.id),
+            ]
+        );
+        assert_eq!(
+            tenant.last_document_time(&report).await.as_deref(),
+            Some(PREVIOUS)
+        );
+        tenant.delete().await;
     }
 
     fn executor(enabled: bool, realm_roles: &[Permissions]) -> ScheduledReportExecutor {

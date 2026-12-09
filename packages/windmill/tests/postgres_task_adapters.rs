@@ -1712,11 +1712,12 @@ async fn update_report_last_document_time_records_the_transaction_time_in_utc() 
     )
     .await;
 
-    reports::update_report_last_document_time(&tx, &w.tenant, &w.id(10))
+    let recorded = reports::update_report_last_document_time(&tx, &w.tenant, &w.id(10))
         .await
         .unwrap();
 
     let produced = now(&tx).await.format("%Y-%m-%dT%H:%M:%S%.6f").to_string();
+    assert_eq!(recorded, produced);
     assert_eq!(
         stored(&tx, "report", &w.id(10), &["created_at"]).await["cron_config"],
         json!({
@@ -1772,6 +1773,118 @@ async fn update_report_last_document_time_fails_for_a_report_of_another_tenant()
     assert_eq!(
         stored(&tx, "report", &w.id(10), &["created_at"]).await["cron_config"],
         Value::Null
+    );
+    tx.rollback().await.unwrap();
+}
+
+/// A report of the world's first event whose last document time is `time`.
+async fn report_produced_at(tx: &Transaction<'_>, w: &World, time: &str) {
+    report_row(tx, &w.tenant, &w.event, &w.id(10), "ELECTORAL_RESULTS").await;
+    set(
+        tx,
+        "report",
+        &w.id(10),
+        &format!("cron_config = '{{\"is_active\": true, \"last_document_produced\": \"{time}\"}}'"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn restore_report_last_document_time_puts_back_the_previous_time() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_produced_at(&tx, &w, "2026-01-02T10:00:00.000000").await;
+
+    let restored = reports::restore_report_last_document_time(
+        &tx,
+        &w.tenant,
+        &w.id(10),
+        "2026-01-02T10:00:00.000000",
+        Some("2026-01-01T10:00:00.000000"),
+    )
+    .await
+    .unwrap();
+
+    assert!(restored);
+    assert_eq!(
+        stored(&tx, "report", &w.id(10), &["created_at"]).await["cron_config"],
+        json!({"is_active": true, "last_document_produced": "2026-01-01T10:00:00.000000"})
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn restore_report_last_document_time_removes_the_time_of_a_first_run() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_produced_at(&tx, &w, "2026-01-02T10:00:00.000000").await;
+
+    let restored = reports::restore_report_last_document_time(
+        &tx,
+        &w.tenant,
+        &w.id(10),
+        "2026-01-02T10:00:00.000000",
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert!(restored);
+    assert_eq!(
+        stored(&tx, "report", &w.id(10), &["created_at"]).await["cron_config"],
+        json!({"is_active": true})
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn restore_report_last_document_time_keeps_a_run_recorded_since() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_produced_at(&tx, &w, "2026-01-03T10:00:00.000000").await;
+
+    let restored = reports::restore_report_last_document_time(
+        &tx,
+        &w.tenant,
+        &w.id(10),
+        "2026-01-02T10:00:00.000000",
+        Some("2026-01-01T10:00:00.000000"),
+    )
+    .await
+    .unwrap();
+
+    assert!(!restored);
+    assert_eq!(
+        stored(&tx, "report", &w.id(10), &["created_at"]).await["cron_config"],
+        json!({"is_active": true, "last_document_produced": "2026-01-03T10:00:00.000000"})
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn restore_report_last_document_time_changes_no_report_of_another_tenant() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_produced_at(&tx, &w, "2026-01-02T10:00:00.000000").await;
+
+    let restored = reports::restore_report_last_document_time(
+        &tx,
+        &w.other_tenant,
+        &w.id(10),
+        "2026-01-02T10:00:00.000000",
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert!(!restored);
+    assert_eq!(
+        stored(&tx, "report", &w.id(10), &["created_at"]).await["cron_config"],
+        json!({"is_active": true, "last_document_produced": "2026-01-02T10:00:00.000000"})
     );
     tx.rollback().await.unwrap();
 }

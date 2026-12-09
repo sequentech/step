@@ -140,12 +140,14 @@ fn parse_cron_config_strictly(cron_config: Option<Value>) -> Result<Option<Repor
         .map_err(|err| anyhow!("Error deserializing cron_config: {err}"))
 }
 
+/// Records a report's run: sets its last document time to the transaction's
+/// time, in UTC, and returns the value stored.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn update_report_last_document_time(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     id: &str,
-) -> Result<()> {
+) -> Result<String> {
     let tenant_uuid: Uuid =
         parse_uuid_v4(tenant_id).with_context(|| "Error parsing tenant_id as UUID")?;
     let id_uuid: Uuid = parse_uuid_v4(id).with_context(|| "Error parsing id as UUID")?;
@@ -167,21 +169,60 @@ pub async fn update_report_last_document_time(
             WHERE
                 tenant_id = $1
                 AND id = $2
+            RETURNING
+                cron_config->>'last_document_produced'
             "#,
         )
         .await
         .map_err(|err| anyhow!("Error preparing query: {err}"))?;
 
-    let affected_rows = hasura_transaction
-        .execute(&statement, &[&tenant_uuid, &id_uuid])
+    let row = hasura_transaction
+        .query_opt(&statement, &[&tenant_uuid, &id_uuid])
         .await
-        .map_err(|err| anyhow!("Error updating report: {err}"))?;
+        .map_err(|err| anyhow!("Error updating report: {err}"))?
+        .ok_or_else(|| anyhow!("No report found with the given tenant_id and id"))?;
 
-    if affected_rows == 0 {
-        return Err(anyhow!("No report found with the given tenant_id and id"));
-    }
+    row.try_get(0)
+        .map_err(|err| anyhow!("Error reading the recorded last document time: {err}"))
+}
 
-    Ok(())
+/// Puts back a report's last document time to `previous`, the value it had
+/// before the run recorded as `recorded`, when that run's task was not sent.
+/// A run recorded since then is kept. `previous` None removes the time, as
+/// before the report's first run. Returns whether the time was put back.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn restore_report_last_document_time(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    id: &str,
+    recorded: &str,
+    previous: Option<&str>,
+) -> Result<bool> {
+    let tenant_uuid: Uuid =
+        parse_uuid_v4(tenant_id).with_context(|| "Error parsing tenant_id as UUID")?;
+    let id_uuid: Uuid = parse_uuid_v4(id).with_context(|| "Error parsing id as UUID")?;
+
+    let affected_rows = hasura_transaction
+        .execute(
+            r#"
+            UPDATE
+                "sequent_backend".report
+            SET
+                cron_config = CASE
+                    WHEN $4::text IS NULL THEN cron_config - 'last_document_produced'
+                    ELSE jsonb_set(cron_config, '{last_document_produced}', to_jsonb($4::text), true)
+                END
+            WHERE
+                tenant_id = $1
+                AND id = $2
+                AND cron_config->>'last_document_produced' = $3
+            "#,
+            &[&tenant_uuid, &id_uuid, &recorded, &previous],
+        )
+        .await
+        .map_err(|err| anyhow!("Error restoring the report's last document time: {err}"))?;
+
+    Ok(affected_rows > 0)
 }
 
 /// Turns off the schedule of a report, keeping the rest of its cron
