@@ -778,6 +778,31 @@ async fn get_electoral_log(
     Ok((electoral_log?, sk.clone()))
 }
 
+/// The voting period dates of an election from its schedules. Without an
+/// END_VOTING_PERIOD of its own, the election closes with its event's, which
+/// the scheduler applies to every election of the event.
+fn scheduled_voting_period_dates(
+    scheduled_events: Vec<ScheduledEvent>,
+    tenant_id: &str,
+    election_event_id: &str,
+    election_id: &str,
+) -> VotingPeriodDates {
+    let mut dates = generate_voting_period_dates(
+        scheduled_events.clone(),
+        tenant_id,
+        election_event_id,
+        Some(election_id),
+    )
+    .unwrap_or_default();
+    if dates.end_date.is_none() {
+        dates.end_date =
+            generate_voting_period_dates(scheduled_events, tenant_id, election_event_id, None)
+                .ok()
+                .and_then(|event_dates| event_dates.end_date);
+    }
+    dates
+}
+
 /// Whether voting ran without a pause from its last start until it stopped.
 /// Only such a close can be extended by the grace period: a channel paused
 /// before it was closed, by hand or by an event-wide schedule, gets none.
@@ -875,13 +900,12 @@ async fn check_status(
 
     // these dates are used to check by scheduled event date
     // (even if the even hasn't been executed)
-    let mut dates: VotingPeriodDates = generate_voting_period_dates(
-        scheduled_events.clone(),
+    let mut dates = scheduled_voting_period_dates(
+        scheduled_events,
         &tenant_id,
         &election_event_id,
-        Some(election_id),
-    )
-    .unwrap_or(Default::default());
+        election_id,
+    );
 
     if VotingStatusChannel::ONLINE != voting_channel.clone() {
         dates.end_date = None;

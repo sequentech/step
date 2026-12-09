@@ -101,6 +101,55 @@ fn grace_applies_only_to_voting_open_at_the_scheduled_close() {
     assert!(!was_running_until_stopped(&dates(None, None, Some(0))));
 }
 
+#[test]
+fn an_election_without_its_own_close_closes_with_its_event() {
+    let (tenant, event, election) = ("tenant", "event", "election");
+    let end_schedule = |election_id: Option<&str>, date: &str| ScheduledEvent {
+        id: format!("{election_id:?}-{date}"),
+        tenant_id: Some(tenant.to_string()),
+        election_event_id: Some(event.to_string()),
+        created_at: None,
+        stopped_at: None,
+        archived_at: None,
+        labels: None,
+        annotations: None,
+        event_processor: Some(EventProcessors::END_VOTING_PERIOD),
+        cron_config: Some(CronConfig {
+            cron: None,
+            scheduled_date: Some(date.to_string()),
+        }),
+        event_payload: Some(serde_json::json!({ "election_id": election_id })),
+        task_id: Some(generate_manage_date_task_name(
+            tenant,
+            event,
+            election_id,
+            &EventProcessors::END_VOTING_PERIOD,
+        )),
+    };
+    let end_date = |schedules: Vec<ScheduledEvent>| {
+        scheduled_voting_period_dates(schedules, tenant, event, election).end_date
+    };
+    let event_close = "2026-01-01T12:00:00Z";
+    let own_close = "2026-01-01T11:00:00Z";
+
+    assert_eq!(
+        end_date(vec![end_schedule(None, event_close)]).as_deref(),
+        Some(event_close)
+    );
+    // The election's own close wins over the event's.
+    assert_eq!(
+        end_date(vec![
+            end_schedule(None, event_close),
+            end_schedule(Some(election), own_close),
+        ])
+        .as_deref(),
+        Some(own_close)
+    );
+    // Another election's close doesn't apply.
+    assert_eq!(end_date(vec![end_schedule(Some("other"), own_close)]), None);
+    assert_eq!(end_date(vec![]), None);
+}
+
 /// The contests of a cast ballot have to be exactly those of a ballot style
 /// published for the voter's area and election.
 mod ballot_style_contests {
