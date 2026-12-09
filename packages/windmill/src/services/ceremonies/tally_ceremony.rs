@@ -421,6 +421,10 @@ pub async fn create_tally_ceremony(
     permission_labels: &Vec<String>,
     username: String,
 ) -> Result<String> {
+    // Publishing takes the same lock, so nothing read below can be changed by
+    // a publish until this transaction ends, including between two pages of
+    // the published styles.
+    lock_publication_event(transaction, &tenant_id, &election_event_id).await?;
     let (election_event, all_elections, all_contests, areas, all_area_contests) = try_join!(
         get_election_event_by_id(&transaction, &tenant_id, &election_event_id),
         export_elections(&transaction, &tenant_id, &election_event_id),
@@ -435,9 +439,6 @@ pub async fn create_tally_ceremony(
     let decoded_ballots_inclusion_policy = election_event.get_decoded_ballots_inclusion_policy();
     let delegated_voting_policy = election_event.get_delegated_voting_policy();
     let weighted_voting_policy = election_event.get_weighted_voting_policy();
-    // Publishing takes the same lock, so the published styles cannot change
-    // between two pages of the read below.
-    lock_publication_event(transaction, &tenant_id, &election_event_id).await?;
     let published_ballot_styles =
         get_published_style_summaries(transaction, &tenant_id, &election_event_id, &election_ids)
             .await?;
