@@ -6,6 +6,7 @@ import {useStore} from "react-redux"
 import type {RootState} from "../store/store"
 import {castVoteErrorMessage} from "../services/CastVoteErrors"
 import {EReceiveBallotStatus, useReceiveBallot} from "../hooks/useReceiveBallot"
+import {EVoterCredentialStatus, useVoterCredential} from "../hooks/useVoterCredential"
 import {
     IReceivedCast,
     signReceivedCast,
@@ -100,6 +101,8 @@ import {ReviewContestFooter} from "../components/ReviewSummary/ReviewContestFoot
 import {ReviewSelectionSummary} from "../components/ReviewSummary/ReviewSelectionSummary"
 import UnfilledContestsDialog from "../components/UnfilledContestsDialog/UnfilledContestsDialog"
 import {getUnfilledContests, IUnfilledContest} from "../services/UnfilledContests"
+import {CaptureGuard} from "../components/CaptureProtection/CaptureGuard"
+import {offBallotBoxBallotId} from "../services/sampleBallotId"
 
 const StyledButton = styled(Button)`
     display: flex;
@@ -286,6 +289,8 @@ interface ActionButtonProps {
     hasInconsistentHash: boolean
     // The ballot box has not yet stored and signed this ballot.
     isAwaitingReceipt: boolean
+    // The ballot is not yet signed with the browser's key.
+    isAwaitingSignature: boolean
     receivedBallotId?: string
     unfilledContests: Array<IUnfilledContest>
 }
@@ -304,10 +309,11 @@ const ActionButtons: React.FC<ActionButtonProps> = ({
     isFullyAcclaimed,
     hasInconsistentHash,
     isAwaitingReceipt,
+    isAwaitingSignature,
     receivedBallotId,
     unfilledContests,
 }) => {
-    const castRefused = hasInconsistentHash || isAwaitingReceipt
+    const castRefused = hasInconsistentHash || isAwaitingReceipt || isAwaitingSignature
     const {t} = useTranslation()
     const navigate = useNavigate()
     const location = useLocation()
@@ -476,7 +482,11 @@ const ActionButtons: React.FC<ActionButtonProps> = ({
                 dispatch(
                     setConfirmationScreenData({
                         electionId: ballotStyle.election_id,
-                        confirmationScreenData: {ballotId, isDemo: true, auditButtonCfg},
+                        confirmationScreenData: {
+                            ballotId: offBallotBoxBallotId(ballotStyle, ballotId),
+                            isDemo: true,
+                            auditButtonCfg,
+                        },
                     })
                 )
                 dispatch(clearAuditableBallot(ballotStyle.election_id))
@@ -512,7 +522,7 @@ const ActionButtons: React.FC<ActionButtonProps> = ({
         const ballotBoxKey = ballotStyle.ballot_eml.ballot_box_key
         if (receivedBallot && ballotBoxKey) {
             try {
-                receivedCast = signReceivedCast(receivedBallot, ballotBoxKey)
+                receivedCast = await signReceivedCast(receivedBallot, ballotBoxKey)
             } catch (error) {
                 console.error("The key that signed the ballot is gone:", error)
                 setCasting(false)
@@ -573,7 +583,9 @@ const ActionButtons: React.FC<ActionButtonProps> = ({
                 isFullyAcclaimed={isFullyAcclaimed}
                 backComponent={RouterLink}
                 backTo={backNavigateTo}
-                onAudit={() => setAuditBallotHelp(true)}
+                // An audited ballot shows the voter's signature and credential,
+                // so it waits for them as the cast does.
+                onAudit={isAwaitingSignature ? undefined : () => setAuditBallotHelp(true)}
                 // A detected hash mismatch refuses the cast, and so does a ballot
                 // the ballot box has not received; leaving the handler out is
                 // what disables the button.
@@ -811,23 +823,42 @@ export const ReviewScreen: React.FC = () => {
               })
           )
         : undefined
+    // Nothing reaches the ballot box from this screen.
+    const isOffBallotBox =
+        !!ballotStyle?.ballot_eml?.public_key?.is_demo ||
+        globalSettings.DISABLE_AUTH ||
+        isFullyAcclaimed ||
+        hasInconsistentHash
+    const credential = useVoterCredential({
+        ballotStyle,
+        auditableBallot,
+        ballotHash: ballotId,
+        isMultiContest,
+        skip: isOffBallotBox,
+    })
+    const isAwaitingSignature =
+        credential.status === EVoterCredentialStatus.PENDING ||
+        credential.status === EVoterCredentialStatus.FAILED
     const receipt = useReceiveBallot({
         ballotStyle,
         auditableBallot,
         ballotHash: ballotId,
         isMultiContest,
-        skip:
-            !!ballotStyle?.ballot_eml?.public_key?.is_demo ||
-            globalSettings.DISABLE_AUTH ||
-            isFullyAcclaimed ||
-            hasInconsistentHash,
+        skip: isOffBallotBox,
+        awaitingSignature: isAwaitingSignature,
     })
     const isReceiptRequired = receipt.status !== EReceiveBallotStatus.NOT_REQUIRED
     const isAwaitingReceipt = isReceiptRequired && receipt.status !== EReceiveBallotStatus.RECEIVED
     // With receipts on, the Ballot ID is the ballot box's: there is none to
     // show until the ballot box has stored and signed the ballot.
-    const shownBallotId = isReceiptRequired ? receipt.ballotId : ballotId || ""
-    const displayedErrorMsg = hashErrorMsg ?? receipt.errorMsg ?? errorMsg
+    // A preview or a demo ballot never reaches the ballot box, so it shows a
+    // sample in the format of the ID the ballot box would have signed.
+    const shownBallotId = isReceiptRequired
+        ? receipt.ballotId
+        : (ballotStyle?.ballot_eml?.public_key?.is_demo || globalSettings.DISABLE_AUTH) && ballotId
+          ? offBallotBoxBallotId(ballotStyle, ballotId)
+          : ballotId || ""
+    const displayedErrorMsg = hashErrorMsg ?? credential.errorMsg ?? receipt.errorMsg ?? errorMsg
 
     const handleCloseDialogAuditHelp = (value: boolean) => {
         setAuditBallotHelp(false)
@@ -975,7 +1006,10 @@ export const ReviewScreen: React.FC = () => {
                 electionId: ballotData.electionId,
                 confirmationScreenData: {
                     ballotId:
-                        ballotData.receivedCast?.receivedBallot.ballot_id ?? ballotData.ballotId,
+                        ballotData.receivedCast?.receivedBallot.ballot_id ??
+                        (ballotData.isDemo
+                            ? offBallotBoxBallotId(ballotStyle, ballotData.ballotId)
+                            : ballotData.ballotId),
                     isDemo: ballotData.isDemo,
                     auditButtonCfg: ballotData.auditButtonCfg,
                 },
@@ -1173,6 +1207,7 @@ export const ReviewScreen: React.FC = () => {
                             setErrorMsg={setErrorMsg}
                             hasInconsistentHash={hasInconsistentHash}
                             isAwaitingReceipt={isAwaitingReceipt}
+                            isAwaitingSignature={isAwaitingSignature}
                             receivedBallotId={receipt.ballotId}
                             isGoldenPolicy={isGoldenPolicy ?? false}
                             isMultiContest={isMultiContest}
@@ -1184,6 +1219,7 @@ export const ReviewScreen: React.FC = () => {
                     )
                 }
             >
+                <CaptureGuard />
                 <BallotIdHelpDialog
                     className="review-ballot-id-help-dialog"
                     handleClose={handleCloseDialogIdHelp}
@@ -1191,7 +1227,8 @@ export const ReviewScreen: React.FC = () => {
                     title={t("reviewScreen.ballotIdHelpDialog.title")}
                     maxWidth="md"
                     middleActions={
-                        auditButtonCfg === EVotingPortalAuditButtonCfg.SHOW_IN_HELP
+                        auditButtonCfg === EVotingPortalAuditButtonCfg.SHOW_IN_HELP &&
+                        !isAwaitingSignature
                             ? [
                                   <AuditButton
                                       key={"audit-button"}

@@ -151,3 +151,60 @@ export const PreferentialRounds: Story = {
         await expect(canvas.getByRole("columnheader", {name: /Round 1/})).toBeVisible()
     },
 }
+
+// Tagalog has the longest chart labels of the portal's languages; with a long
+// contest name and every slice present, the pie legends must still wrap inside
+// their cards instead of running over the tables beside them.
+export const LongLabels: Story = {
+    args: {
+        chartName: "Overseas Postal Voting - Senator of the Republic - Melbourne Post",
+        summary: {...summary, votesByChannel: {ONLINE: 7900, POSTAL: 600, PAPER: 225}},
+        candidates: [
+            ...candidates.map((candidate) => ({
+                ...candidate,
+                name: `${candidate.name} Fernández-Villanueva de los Santos`,
+            })),
+            ...["Rosario", "Benedicto", "Concepción"].map((name, index) => ({
+                id: `candidate-${index + 4}`,
+                name: `${name} Maria Dela Cruz-Macapagal y Bautista Kapisanan ng mga Mamamayan`,
+                castVotes: 300 - index * 100,
+                castVotesPercent: (300 - index * 100) / 8420,
+                winningPosition: null,
+            })),
+        ],
+        labels: {
+            votesForCandidates: "Mga Boto para sa mga Kandidato",
+            blankVotesChart: "Mga Blankong Boto",
+            invalidVotes: "Mga Hindi Wastong Boto",
+            nonVoters: "Hindi Bumoto",
+            channelNames: {
+                ONLINE: "Online na Pagboto",
+                POSTAL: "Pagboto sa Koreo mula sa Ibang Bansa",
+                PAPER: "Papel na Balota",
+            },
+        },
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(canvas.getByText("Mga Boto para sa mga Kandidato")).toBeVisible()
+        await expect(canvas.getByText("Others")).toBeVisible()
+        const panels = canvasElement.querySelectorAll<HTMLElement>(".seq-tally-results-chart-panel")
+        await expect(panels.length).toBeGreaterThan(0)
+        for (const panel of panels) {
+            const bounds = panel.getBoundingClientRect()
+            const entries = panel.querySelectorAll<HTMLElement>(
+                ".seq-tally-results-pie__legend-item"
+            )
+            await expect(entries.length).toBeGreaterThan(0)
+            for (const entry of entries) {
+                const entryBounds = entry.getBoundingClientRect()
+                await expect(entryBounds.left).toBeGreaterThanOrEqual(bounds.left)
+                await expect(entryBounds.right).toBeLessThanOrEqual(bounds.right)
+                await expect(entryBounds.bottom).toBeLessThanOrEqual(bounds.bottom)
+            }
+            // The card stays in its column, clear of the table beside it.
+            const column = panel.parentElement?.getBoundingClientRect()
+            await expect(bounds.right).toBeLessThanOrEqual(column?.right ?? bounds.right)
+        }
+    },
+}

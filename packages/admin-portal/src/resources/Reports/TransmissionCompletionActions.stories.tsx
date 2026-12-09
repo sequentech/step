@@ -46,6 +46,53 @@ const meta = {
             },
         }
         boundary = graphqlBoundary({
+            // The package this request signed: one destination is reached
+            // over the network, so there is something to send.
+            GetHeldReportRequests: () => ({
+                data: {
+                    signingHeldReportRequests: {
+                        requests: [
+                            {
+                                request_id: panel.request.id,
+                                code: panel.request.code,
+                                report_type: "ELECTORAL_RESULTS",
+                                election_id: panel.request.election_id,
+                                area_id: panel.request.area_id,
+                                report_id: null,
+                                results_event_id: null,
+                                tally_session_id: TALLY_ID,
+                                status: panel.request.status,
+                                transmission_package: {
+                                    election_id: panel.request.election_id,
+                                    area_id: panel.request.area_id,
+                                    servers: [
+                                        {
+                                            name: "east",
+                                            tag: "east",
+                                            address: "https://east.example.test",
+                                            public_key_pem: "",
+                                        },
+                                        {
+                                            name: "west",
+                                            tag: "west",
+                                            address: "",
+                                            public_key_pem: "",
+                                        },
+                                    ],
+                                    documents: [],
+                                    logs: [],
+                                    threshold: 2,
+                                    signing_request: {
+                                        id: panel.request.id,
+                                        code: panel.request.code,
+                                        required: 2,
+                                    },
+                                },
+                            },
+                        ],
+                    },
+                },
+            }),
             SendTransmissionPackage: () => ({data: {send_transmission_package: {id: TALLY_ID}}}),
         })
     },
@@ -57,13 +104,20 @@ const meta = {
 } satisfies WidgetMeta<Scenario>
 export default meta
 type Story = StoryObj<Scenario>
+const heldLookup = () => ({
+    name: "GetHeldReportRequests",
+    variables: {electionEventId: panel.request.election_event_id},
+    headers: {"x-hasura-role": IPermissions.MIRU_SEND},
+})
 export const ReopenedExecutedRequestSendsItsSignedScope: Story = {
     play: async ({canvasElement}) => {
+        // It first reads the package it signed, to know whether to send it.
+        await waitFor(() => expect(boundary.calls).toEqual([heldLookup()]))
         const button = within(canvasElement).getByRole("button", {
             name: i18n.t("signing.results.sendTo", {count: 2}),
         })
         await userEvent.click(button)
-        expect(boundary.calls).toEqual([])
+        expect(boundary.calls).toEqual([heldLookup()])
         const dialog = await within(document.body).findByRole("dialog")
         await userEvent.click(
             within(dialog).getByRole("button", {
@@ -72,6 +126,7 @@ export const ReopenedExecutedRequestSendsItsSignedScope: Story = {
         )
         await waitFor(() =>
             expect(boundary.calls).toEqual([
+                heldLookup(),
                 {
                     name: "SendTransmissionPackage",
                     variables: {

@@ -72,6 +72,19 @@ async fn readiness_requires_a_verified_operator_and_valid_distinct_event_ids_bef
         assert_eq!(body["message"], message);
         assert_eq!(body["extensions"]["code"], "InvalidReadinessCheck");
     }
+    // Invalid comparison syntax must be rejected by Rocket before a database
+    // connection: it must not accidentally become a strict signed check.
+    for (key, value) in [
+        ("mode", "rehearsal_ert_stl"),
+        ("comparision", "rehearsal_official_ert"),
+        ("comparison", "rehearsal"),
+    ] {
+        let mut invalid = input.clone();
+        invalid[key] = json!(value);
+        let response =
+            post(&client, "/readiness-check", &operator, &invalid).await;
+        assert_eq!(response.status(), Status::UnprocessableEntity, "{key}");
+    }
     // A valid operator and request get past both gates and reach the first
     // backend, which this fixture deliberately leaves unavailable.
     let (status, _) =
@@ -229,6 +242,29 @@ fn readiness_returns_failed_checks_without_recording_a_success() {
         let operator = Claims::new(&official.tenant_id, "operator")
             .roles([Permissions::READINESS_CHECK]);
         let before = audit_entries(&services, &official.tenant_id).await;
+        // Every explicit rehearsal reaches the read-only route (and its SHOW
+        // guard) over this isolated migrated fixture, without a signed receipt.
+        for comparison in [
+            "rehearsal_ert_stl",
+            "rehearsal_official_ert",
+            "rehearsal_official_stl",
+        ] {
+            let mut rehearsal =
+                request(&official.election_event_id, &tested.election_event_id);
+            rehearsal["comparison"] = json!(comparison);
+            let (status, body) = json(
+                post(&client, "/readiness-check", &operator, &rehearsal).await,
+            )
+            .await;
+            assert_eq!(status, Status::Ok, "{comparison}: {body}");
+            assert_eq!(body["comparison"], comparison);
+            assert!(body.get("passed").is_none());
+            assert!(body.get("log_entry_id").is_none());
+            assert_eq!(
+                audit_entries(&services, &official.tenant_id).await,
+                before
+            );
+        }
         let (status, body) = json(
             post(
                 &client,
@@ -259,7 +295,6 @@ fn readiness_returns_failed_checks_without_recording_a_success() {
                 "configuration",
                 "certified_voters",
                 "official_zero",
-                "publication",
                 "tested_finished"
             ]
         );
@@ -272,6 +307,61 @@ fn readiness_returns_failed_checks_without_recording_a_success() {
             body["evidence"]["tested"]["event_id"],
             tested.election_event_id
         );
+        assert_eq!(audit_entries(&services, &official.tenant_id).await, before);
+    });
+}
+
+#[test]
+fn readiness_preflight_names_elections_out_of_reach_and_both_events_roles() {
+    rows::run(async {
+        let services = Services::on_test_database().await;
+        let official = rows::event(&services.hasura).await;
+        let tested =
+            rows::event_of(&services.hasura, &official.tenant_id).await;
+        official
+            .labelled_election(&services.hasura, "official-area")
+            .await;
+        let out_of_reach = tested
+            .labelled_election(&services.hasura, "tested-area")
+            .await;
+        let client = services.client().await;
+        let mut body =
+            request(&official.election_event_id, &tested.election_event_id);
+        body["preflight"] = json!(true);
+        let before = audit_entries(&services, &official.tenant_id).await;
+        // Neither event was imported from a signed package, so neither is a
+        // companion: both roles are known, and null.
+        let full = Claims::new(&official.tenant_id, "operator")
+            .roles([Permissions::READINESS_CHECK])
+            .permission_labels(&["official-area", "tested-area"]);
+        let (status, answer) =
+            json(post(&client, "/readiness-check", &full, &body).await).await;
+        assert_eq!(status, Status::Ok, "{answer}");
+        assert_eq!(
+            answer,
+            json!({
+                "preflight": true,
+                "unreachable": [],
+                "roles": {"official": null, "tested": null},
+            })
+        );
+        // Without the tested election's label the pre-flight names it,
+        // rather than refusing as the check itself would.
+        let restricted = Claims::new(&official.tenant_id, "restricted")
+            .roles([Permissions::READINESS_CHECK])
+            .permission_labels(&["official-area"]);
+        let (status, answer) =
+            json(post(&client, "/readiness-check", &restricted, &body).await)
+                .await;
+        assert_eq!(status, Status::Ok, "{answer}");
+        let unreachable = answer["unreachable"].as_array().unwrap();
+        assert_eq!(unreachable.len(), 1, "{answer}");
+        assert_eq!(unreachable[0]["event"], "tested");
+        assert_eq!(unreachable[0]["event_id"], tested.election_event_id);
+        assert_eq!(unreachable[0]["election_id"], out_of_reach);
+        assert_eq!(unreachable[0]["permission_label"], "tested-area");
+        assert_eq!(answer["roles"], json!({"official": null, "tested": null}));
+        // Read-only: neither answer records anything.
         assert_eq!(audit_entries(&services, &official.tenant_id).await, before);
     });
 }

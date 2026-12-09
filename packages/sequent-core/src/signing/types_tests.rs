@@ -37,7 +37,7 @@ where
 }
 
 #[test]
-fn the_catalog_has_ten_actions_with_stable_ids() {
+fn the_catalog_has_stable_ids() {
     let ids: Vec<String> = SigningAction::iter()
         .map(|action| action.to_string())
         .collect();
@@ -51,9 +51,13 @@ fn the_catalog_has_ten_actions_with_stable_ids() {
             "generate-reports",
             "transmit-results",
             "approve-voter",
+            "authorize-manual-verification",
             "approve-configuration",
+            "change-signing-rules",
             "key-ceremony",
             "tally-key",
+            "publish-design",
+            "generate-vvpat",
         ]
     );
     for action in SigningAction::iter() {
@@ -64,7 +68,10 @@ fn the_catalog_has_ten_actions_with_stable_ids() {
 
 #[test]
 fn each_action_is_signed_under_sign_and_its_id() {
-    for action in SigningAction::iter() {
+    // Design Publish is signed by Publish's signers (below).
+    for action in SigningAction::iter()
+        .filter(|action| *action != SigningAction::PublishDesign)
+    {
         let permission = action.sign_permission();
         assert_eq!(permission.to_string(), format!("sign-{action}"));
         assert_eq!(
@@ -72,6 +79,30 @@ fn each_action_is_signed_under_sign_and_its_id() {
             Ok(permission)
         );
     }
+}
+
+#[test]
+fn design_publish_is_signed_and_ruled_like_publish_but_is_its_own_action() {
+    let design = SigningAction::PublishDesign;
+    let publish = SigningAction::ApproveConfiguration;
+    assert_eq!(
+        design.sign_permission(),
+        Permissions::SIGN_APPROVE_CONFIGURATION
+    );
+    assert_eq!(design.rule_action(), publish);
+    assert_eq!(design.scope(), publish.scope());
+    assert_ne!(design, publish);
+    assert_ne!(design.to_string(), publish.to_string());
+    // Every other action has its own rule.
+    for action in SigningAction::iter().filter(|action| *action != design) {
+        assert_eq!(action.rule_action(), action, "{action}");
+    }
+    // The permission still names Publish when read back.
+    assert_eq!(
+        SigningAction::iter().find(|action| action.sign_permission()
+            == Permissions::SIGN_APPROVE_CONFIGURATION),
+        Some(publish)
+    );
 }
 
 #[test]
@@ -131,9 +162,23 @@ fn actions_map_to_their_scope_mode_document_and_group() {
             G::Enrollment,
         ),
         (
+            SigningAction::AuthorizeManualVerification,
+            S::Post,
+            M::Deferred,
+            D::NoDocument,
+            G::Enrollment,
+        ),
+        (
             SigningAction::ApproveConfiguration,
             S::Event,
             M::Deferred,
+            D::NoDocument,
+            G::ConfigurationAndKeys,
+        ),
+        (
+            SigningAction::ChangeSigningRules,
+            S::Event,
+            M::Gate,
             D::NoDocument,
             G::ConfigurationAndKeys,
         ),
@@ -150,6 +195,20 @@ fn actions_map_to_their_scope_mode_document_and_group() {
             M::Gate,
             D::NoDocument,
             G::ConfigurationAndKeys,
+        ),
+        (
+            SigningAction::PublishDesign,
+            S::Event,
+            M::Deferred,
+            D::NoDocument,
+            G::ConfigurationAndKeys,
+        ),
+        (
+            SigningAction::GenerateVvpat,
+            S::Event,
+            M::Deferred,
+            D::NoDocument,
+            G::ResultsAndReports,
         ),
     ];
     assert_eq!(table.len(), SigningAction::iter().count());
@@ -424,6 +483,11 @@ fn request_and_certificate_enums_use_kebab_case_values() {
         (StaffCertificateStatus::Revoked, "revoked"),
     ]);
     assert_wire(&[
+        (MemberKeyStatus::Active, "active"),
+        (MemberKeyStatus::Disabled, "disabled"),
+    ]);
+    assert!("revoked".parse::<MemberKeyStatus>().is_err());
+    assert_wire(&[
         (CertificateAuthorityPurpose::VoterSignIn, "voter-sign-in"),
         (
             CertificateAuthorityPurpose::StaffSignatures,
@@ -437,6 +501,7 @@ fn request_and_certificate_enums_use_kebab_case_values() {
     assert_wire(&[
         (SignatureAlgorithm::RsaPkcs1Sha256, "rsa-pkcs1-sha256"),
         (SignatureAlgorithm::EcdsaP256Sha256, "ecdsa-p256-sha256"),
+        (SignatureAlgorithm::RsaPssSha256, "rsa-pss-sha256"),
     ]);
     assert_wire(&[
         (StaffCertificateRegistration::FirstUse, "first-use"),
@@ -522,9 +587,32 @@ fn subjects_serialize_to_the_documented_shapes() {
             application_id: "a".into(),
             applicant_registry_id: "r".into(),
             decision: ApplicationDecision::Approve,
+            rejection_reason: None,
+            rejection_message: None,
         })
         .unwrap(),
         json!({"application_id": "a", "applicant_registry_id": "r", "decision": "approve"})
+    );
+    // A subject signed before rejections were gated still reads.
+    assert_eq!(
+        serde_json::from_value::<ApproveVoterSubject>(
+            json!({"application_id": "a", "applicant_registry_id": "r", "decision": "approve"})
+        )
+        .unwrap()
+        .rejection_reason,
+        None
+    );
+    assert_eq!(
+        serde_json::to_value(ApproveVoterSubject {
+            application_id: "a".into(),
+            applicant_registry_id: "".into(),
+            decision: ApplicationDecision::Reject,
+            rejection_reason: Some("other".into()),
+            rejection_message: Some("m".into()),
+        })
+        .unwrap(),
+        json!({"application_id": "a", "applicant_registry_id": "", "decision": "reject",
+            "rejection_reason": "other", "rejection_message": "m"})
     );
     assert_eq!(
         serde_json::to_value(TransmitResultsSubject::new(

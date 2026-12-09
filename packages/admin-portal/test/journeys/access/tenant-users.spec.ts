@@ -90,6 +90,7 @@ test.describe("tenant administrator", () => {
                 first_name: null,
                 last_name: null,
                 attributes: null,
+                authorized_to_election_alias: null,
                 enabled: null,
                 email_verified: null,
                 has_voted: null,

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::services::access::document_extra_permissions;
-use crate::services::authorization::authorize;
+use crate::services::authorization::{authorize, authorize_document_elections};
 use crate::services::dependencies::HarvestServices;
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use anyhow::{anyhow, Result};
@@ -121,9 +121,22 @@ async fn fetch_document_url(
     .ok_or_else(|| (Status::NotFound, DOCUMENT_NOT_FOUND.to_string()))?;
     // Receipt UUIDs are delivered to the requesting voter. Administrative
     // document/task access must not turn them into an enumeration shortcut.
-    if document.is_ballot_receipt() {
+    // A signed manual-verification PDF is recognised by its issuance ledger
+    // binding too, so clearing its editable `purpose` does not open it.
+    let owner_access = windmill::services::signing::actions::manual_verification::may_read_document(
+        &hasura_transaction,
+        &document,
+        &crate::services::signing_gate::caller(&claims),
+    )
+    .await
+    .map_err(|_| (Status::ServiceUnavailable, "Document access policy unavailable.".to_owned()))?;
+    if !owner_access || document.is_ballot_receipt() {
         return Err((Status::NotFound, DOCUMENT_NOT_FOUND.to_string()));
     }
+    // A Post's document is downloaded only within the caller's Posts. After
+    // the receipt check: a 403 never confirms that a receipt exists.
+    authorize_document_elections(&hasura_transaction, &claims, &document)
+        .await?;
     let legacy_voter_export = document.election_event_id.is_some()
         && document.name.as_deref().is_some_and(|name| {
             name.starts_with("users-export-")

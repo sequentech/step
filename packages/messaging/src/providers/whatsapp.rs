@@ -349,6 +349,7 @@ mod tests {
             id: "wa-1".to_string(),
             channel: MessageChannel::WHATSAPP,
             sender: AccountSender::WHATSAPP_CLOUD_API {
+                provider_endpoint: Default::default(),
                 business_account_id: "waba-1".to_string(),
                 phone_number_id: "pn-1".to_string(),
                 display_phone_number: "+63 2 8123 4567".to_string(),
@@ -376,6 +377,7 @@ mod tests {
                 code: Some("123456".to_string()),
             },
             provider_template: Some("comelec_otp".to_string()),
+            template_buttons: None,
             idempotency_key: "key-1".to_string(),
             expires_at: Some(Utc::now() + Duration::minutes(5)),
             last_inbound_at: None,

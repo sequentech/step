@@ -5,6 +5,8 @@ import type {
     IAuditableSingleBallot,
     IBallotStyle,
     IDecodedVoteContest,
+    IVoterCredential,
+    IVoterCredentialIssuer,
 } from "@sequentech/ui-core"
 import {electionFixture, IDS} from "@sequentech/ui-test-kit/fixtures"
 import {sequentCore} from "./sequentCore"
@@ -108,6 +110,41 @@ export const multiContestBallot = (): RecordedBallot<IAuditableMultiBallot> => {
     }
 }
 
+export const VOTER_CREDENTIAL_ISSUER: IVoterCredentialIssuer = {
+    key_id: "voter-credential/issuer",
+    key_version: 1,
+    public_key: "voter-credential-issuer-public-key",
+}
+
+/**
+ * A single-contest ballot of an event whose voters sign with a credential:
+ * its ballot style names the issuer, which vouched for the key that signed it.
+ */
+export const credentialBallot = (): RecordedBallot<IAuditableSingleBallot> => {
+    const recorded = singleContestBallot()
+    const config = {...recorded.ballot.config, voter_credential_issuer: VOTER_CREDENTIAL_ISSUER}
+    return {
+        ...recorded,
+        ballot: {
+            ...recorded.ballot,
+            config,
+            voter_credential: {
+                statement: {
+                    tenant_id: config.tenant_id,
+                    election_event_id: config.election_event_id,
+                    voter_subject: "voter-subject",
+                    voter_signing_pk: "voter-signing-public-key",
+                    issued_at: 1_768_435_200,
+                    expires_at: 1_768_437_000,
+                    issuer_key_id: VOTER_CREDENTIAL_ISSUER.key_id,
+                    issuer_key_version: VOTER_CREDENTIAL_ISSUER.key_version,
+                },
+                signature,
+            },
+        },
+    }
+}
+
 /** What the WASM sample generator returns: a single-contest ballot without a voter signature. */
 export const sampleBallot = (): RecordedBallot<IAuditableSingleBallot> => {
     const config = ballotStyle()
@@ -124,14 +161,15 @@ export const sampleBallot = (): RecordedBallot<IAuditableSingleBallot> => {
     }
 }
 
-/** Flips one bit of the decoded signature, keeping valid base64, as the journeys do. */
-export function withModifiedSignature<Ballot extends AuditableBallot>(ballot: Ballot): Ballot {
-    const bytes = atob(ballot.voter_ballot_signature ?? "")
+/** Flips one bit of a base64 signature, keeping valid base64, as the journeys do. */
+export const flipLastBit = (base64: string): string => {
+    const bytes = atob(base64)
     const last = bytes.charCodeAt(bytes.length - 1) ^ 1
-    return {
-        ...ballot,
-        voter_ballot_signature: btoa(bytes.slice(0, -1) + String.fromCharCode(last)),
-    }
+    return btoa(bytes.slice(0, -1) + String.fromCharCode(last))
+}
+
+export function withModifiedSignature<Ballot extends AuditableBallot>(ballot: Ballot): Ballot {
+    return {...ballot, voter_ballot_signature: flipLastBit(ballot.voter_ballot_signature ?? "")}
 }
 
 /**
@@ -140,6 +178,8 @@ export function withModifiedSignature<Ballot extends AuditableBallot>(ballot: Ba
  * bindings reject each other's format, a recorded ballot's ciphertext is
  * reproduced from its plaintext and randomness, and a signature check returns
  * false without any signature, but throws for an incomplete or non-matching one.
+ * A credential's signature covers its whole statement, so its check throws for
+ * any change to a recorded credential, and for another issuer, event or key.
  */
 export function recordSequentCore(...records: RecordedBallot[]) {
     const recordOf = (ballot: AuditableBallot, multiple: boolean) => {
@@ -187,4 +227,27 @@ export function recordSequentCore(...records: RecordedBallot[]) {
             }
         )
     }
+    sequentCore.verify_voter_credential_js.mockImplementation(
+        (
+            credential: IVoterCredential,
+            issuer: IVoterCredentialIssuer,
+            tenantId: string,
+            electionEventId: string,
+            voterSigningPk: string
+        ) => {
+            const config = records.find(
+                ({ballot}) => JSON.stringify(ballot.voter_credential) === JSON.stringify(credential)
+            )?.ballot.config
+            if (
+                !config ||
+                JSON.stringify(issuer) !== JSON.stringify(config.voter_credential_issuer) ||
+                tenantId !== config.tenant_id ||
+                electionEventId !== config.election_event_id ||
+                voterSigningPk !== credential.statement.voter_signing_pk
+            ) {
+                throw "Error verifying the voter credential"
+            }
+            return true
+        }
+    )
 }

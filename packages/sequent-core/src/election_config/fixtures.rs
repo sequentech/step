@@ -197,7 +197,7 @@ mod tests {
         // `Code` does not compile until somebody says which side it belongs on. The
         // old hard-coded list left a new variant neither covered nor reported, which
         // is the opposite of what its comment claimed.
-        const EVERY_CODE: [Code; 19] = [
+        const EVERY_CODE: [Code; 22] = [
             Code::MissingField,
             Code::InvalidValue,
             Code::DanglingReference,
@@ -217,6 +217,9 @@ mod tests {
             Code::UntrustedSigner,
             Code::NotApproved,
             Code::Rollback,
+            Code::PasswordRequired,
+            Code::WrongPassword,
+            Code::UnsupportedEncryption,
         ];
 
         for code in EVERY_CODE {
@@ -240,6 +243,10 @@ mod tests {
                 Code::Unreadable
                 | Code::IncompatibleVersion
                 | Code::IntegrityMismatch => false,
+                // Raised while unlocking an encrypted workbook, before it is read.
+                Code::PasswordRequired
+                | Code::WrongPassword
+                | Code::UnsupportedEncryption => false,
                 // Raised when a signed configuration package is checked, about
                 // the package rather than the bundle inside it.
                 Code::Unsigned

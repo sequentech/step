@@ -2,7 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import {test, expect} from "../fixtures"
-import {EVENT_ID, EVENT_ROLES, FIXED_TIME, TENANT_ID, listOf, mockEvent} from "./data"
+import {
+    EVENT_ID,
+    EVENT_ROLES,
+    FIXED_TIME,
+    TENANT_ID,
+    electionEvent,
+    listOf,
+    mockEvent,
+} from "./data"
 import {election} from "./ivr-data"
 
 const ELECTION_ID = "50000000-0000-4000-8000-000000000001"
@@ -24,7 +32,9 @@ test("starts, pauses and closes only the selected election after gold login", as
     page,
     portal,
 }) => {
-    mockEvent(portal)
+    // The online channel's own Start, Pause and Stop. Under Seal at close (the default since
+    // #4445) an election's Stop also closes its other channels, which this mock doesn't model.
+    mockEvent(portal, electionEvent({}, {ballot_box_seal_policy: "do-not-seal"}))
     let votingStatus = "NOT_STARTED"
     const current = () => ({
         ...election(ELECTION_ID, "North council"),

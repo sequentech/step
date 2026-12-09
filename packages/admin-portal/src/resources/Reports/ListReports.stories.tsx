@@ -170,7 +170,11 @@ const meta = {
                     ...panel.request,
                     execution_result:
                         args.signing === SigningRequestStatus.Executed
-                            ? {document_id: DOCUMENT_IDS.plain, sha256: "ab".repeat(32)}
+                            ? {
+                                  document_id: DOCUMENT_IDS.plain,
+                                  sha256: "ab".repeat(32),
+                                  pdf_signatures_embedded: true,
+                              }
                             : null,
                 },
             })
@@ -302,8 +306,11 @@ const meta = {
 export default meta
 type Story = StoryObj<Scenario>
 
+/** The type label is literal text: "Statistical Report (Participation)" has parentheses. */
 const reportRow = (canvasElement: HTMLElement, type: string) =>
-    within(canvasElement).findByRole("row", {name: new RegExp(` ${type} `)})
+    within(canvasElement).findByRole("row", {
+        name: new RegExp(` ${type.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} `),
+    })
 
 /** The row's cells after its selection checkbox. */
 const cells = (row: HTMLElement) =>
@@ -335,10 +342,10 @@ export const Populated: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(await canvas.findByText("Reports")).toBeVisible()
-        const participation = await reportRow(canvasElement, "Participation Report")
+        const participation = await reportRow(canvasElement, "Statistical Report (Participation)")
         await within(participation).findByText("Participation summary")
         expect(cells(participation).slice(0, 3)).toEqual([
-            "Participation Report",
+            "Statistical Report (Participation)",
             "Participation summary",
             "Council",
         ])
@@ -370,12 +377,12 @@ export const EditAReport: Story = {
         ...drawerDefects(scheduleDefects.a11y, ` ${scheduleDefects.reason}`),
     },
     play: async ({canvasElement}) => {
-        await chooseAction(canvasElement, "Participation Report", "Edit")
+        await chooseAction(canvasElement, "Statistical Report (Participation)", "Edit")
         const drawer = within(document.body).getByRole("presentation")
         await waitFor(() => expect(within(drawer).getByText("Edit Report")).toBeVisible())
         await waitFor(() =>
             expect(within(drawer).getByRole("combobox", {name: "Type"})).toHaveValue(
-                "Participation Report"
+                "Statistical Report (Participation)"
             )
         )
     },
@@ -456,7 +463,7 @@ export const PreviewAnEncryptedReport: Story = {
         },
     },
     play: async ({canvasElement}) => {
-        await chooseAction(canvasElement, "Participation Report", "Preview")
+        await chooseAction(canvasElement, "Statistical Report (Participation)", "Preview")
         const dialog = await within(document.body).findByRole("dialog", {name: "Password"})
         await waitFor(() => expect(within(dialog).getByDisplayValue(PASSWORD)).toBeVisible())
         expect(downloads).toEqual([
@@ -540,7 +547,7 @@ const needsText = (n: number) => i18n.t("signing.results.needs", {n})
 
 /** Generates the participation report of its Post, to be signed. */
 async function generateParticipation(canvasElement: HTMLElement) {
-    await chooseAction(canvasElement, "Participation Report", "Generate")
+    await chooseAction(canvasElement, "Statistical Report (Participation)", "Generate")
     const dialog = await within(document.body).findByRole("dialog")
     await waitFor(() => expect(dialog).toBeVisible())
     await expect(
@@ -573,9 +580,9 @@ export const SignaturesColumnSaysWhatEachReportNeeds: Story = {
         await within(await reportRow(canvasElement, "Initialization Report")).findByText(
             needsText(2)
         )
-        await within(await reportRow(canvasElement, "Participation Report")).findByText(
-            needsText(2)
-        )
+        await within(
+            await reportRow(canvasElement, "Statistical Report (Participation)")
+        ).findByText(needsText(2))
         // Activity logs take no signatures.
         expect(cells(await reportRow(canvasElement, "Activity Logs"))).toContain("-")
         // The election returns and the initialization report are signed by the
@@ -647,9 +654,10 @@ export const AHeldReportOpensItsWaitingRequest: Story = {
     parameters: {expectedFailure: null},
     args: {roles: SIGNING_ROLES, signing: SigningRequestStatus.Waiting, heldRequest: true},
     play: async ({canvasElement}) => {
-        const row = await reportRow(canvasElement, "Participation Report")
+        const row = await reportRow(canvasElement, "Statistical Report (Participation)")
+        // The Signatures cell is one line: its pending request opens from "Sign".
         await userEvent.click(
-            await within(row).findByRole("button", {name: i18n.t("signing.results.openRequest")})
+            await within(row).findByRole("button", {name: i18n.t("signing.results.sign")})
         )
         await waitFor(() => expect(signingApi.getRequest).toHaveBeenCalledWith(REQUEST_ID))
         await expect(await within(document.body).findByTestId("signing-code")).toHaveTextContent(
@@ -662,7 +670,7 @@ export const AHeldReportOpensItsWaitingRequest: Story = {
 export const SignedEventWideReportExplainsTheRequiredPost: Story = {
     args: {roles: SIGNING_ROLES, signing: SigningRequestStatus.Waiting, eventWide: true},
     play: async ({canvasElement}) => {
-        await chooseAction(canvasElement, "Participation Report", "Generate")
+        await chooseAction(canvasElement, "Statistical Report (Participation)", "Generate")
         await expect(
             await within(document.body).findByText(
                 "Select a Post to generate this report when signatures are required."

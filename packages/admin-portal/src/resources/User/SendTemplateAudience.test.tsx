@@ -6,6 +6,7 @@ import React from "react"
 import {render, screen, within} from "@testing-library/react"
 import "@testing-library/jest-dom"
 import {EMessageChannel} from "@/types/messaging"
+import {ELocalProviderReason} from "@/services/messaging"
 import {SendTemplateAudience} from "./SendTemplateAudience"
 
 let mockAnswer: {data?: unknown; loading?: boolean; error?: Error} = {}
@@ -87,6 +88,7 @@ describe("Send Notification's each voter's channel", () => {
                             voters: 12500,
                             not_offered: 2500,
                             sends_from: "ACCOUNT",
+                            account_id: "simulated-whatsapp",
                             account_name: "Staff Association WhatsApp",
                         },
                         {channel: "VIBER", voters: 1, not_offered: 0, sends_from: "NONE"},
@@ -96,10 +98,13 @@ describe("Send Notification's each voter's channel", () => {
                 },
             },
         }
-        renderTable()
+        renderTable({
+            localProviderReasons: new Map([["simulated-whatsapp", ELocalProviderReason.CHANNEL]]),
+        })
         expect(rows()).toEqual(["WHATSAPP", "VIBER", "SMS", "NONE"])
         const whatsapp = within(screen.getAllByRole("row")[1])
         expect(whatsapp.getByText("Staff Association WhatsApp")).toBeInTheDocument()
+        expect(whatsapp.getByText("messaging.providerChoice.local")).toBeVisible()
         expect(whatsapp.getByText("12,500")).toBeInTheDocument()
         expect(
             whatsapp.getByText(/messaging.audience.notOffered .*"notOffered":"2,500"/)
@@ -109,6 +114,7 @@ describe("Send Notification's each voter's channel", () => {
         expect(viber.getByText(/messaging.audience.noAccountHelp/)).toBeInTheDocument()
         const sms = within(screen.getAllByRole("row")[3])
         expect(sms.getByText("messaging.send.environment")).toBeInTheDocument()
+        expect(sms.queryByText("messaging.providerChoice.local")).toBeNull()
         const none = within(screen.getAllByRole("row")[4])
         expect(none.getByText("messaging.reason.NO_CONTACT_CHANNEL")).toBeInTheDocument()
         expect(none.getByText("messaging.audience.notSent")).toBeInTheDocument()

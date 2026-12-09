@@ -174,6 +174,58 @@ class StoreUserDataNotesTest {
     assertFalse(Utils.isFormNote(field, Set.of(field)));
   }
 
+  /**
+   * Only the form chooses the second factor: a new form drops the factor an earlier one chose and
+   * the authenticator app set up for it, so choosing the app and going back to a code on a channel
+   * leaves no app behind.
+   */
+  @Test
+  void aNewFormForgetsTheSecondFactorAndTheAppAnEarlierFormChose() {
+    MultivaluedMap<String, String> formData = new MultivaluedHashMap<>();
+    formData.add(UserModel.EMAIL, "maria.santos@example.com");
+
+    AuthenticationSessionModel authSession =
+        storeNotes(
+            formData, EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS_AND_AUTHENTICATOR_APP);
+
+    verify(authSession).removeAuthNote(SecondFactor.FORM_FIELD);
+    verify(authSession).removeAuthNote(EnrollmentAuthenticatorApp.NOTE_SECRET);
+    verify(authSession).removeAuthNote(EnrollmentAuthenticatorApp.NOTE_CONFIRMED);
+    verify(authSession, never()).setAuthNote(eq(SecondFactor.FORM_FIELD), anyString());
+  }
+
+  /** The browser can't set the app's secret or claim the app was confirmed. */
+  @Test
+  void theFormCanChooseTheAppButNotSetItUp() {
+    MultivaluedMap<String, String> formData = new MultivaluedHashMap<>();
+    formData.add(SecondFactor.FORM_FIELD, SecondFactor.AUTHENTICATOR_APP.name());
+    formData.add(EnrollmentAuthenticatorApp.NOTE_SECRET, "known-secret");
+    formData.add(EnrollmentAuthenticatorApp.NOTE_CONFIRMED, "true");
+
+    AuthenticationSessionModel authSession =
+        storeNotes(
+            formData, EnrollmentChannels.ChannelChoicePolicy.OTP_CHANNELS_AND_AUTHENTICATOR_APP);
+
+    verify(authSession).setAuthNote(SecondFactor.FORM_FIELD, SecondFactor.AUTHENTICATOR_APP.name());
+    verify(authSession, never())
+        .setAuthNote(eq(EnrollmentAuthenticatorApp.NOTE_SECRET), anyString());
+    verify(authSession, never())
+        .setAuthNote(eq(EnrollmentAuthenticatorApp.NOTE_CONFIRMED), anyString());
+    verify(authSession).setAuthNote("keyUserdata", SecondFactor.FORM_FIELD);
+  }
+
+  /** A form that offers no choice can't choose the app either. */
+  @Test
+  void aFormWithoutAChoiceCanNotChooseTheApp() {
+    MultivaluedMap<String, String> formData = new MultivaluedHashMap<>();
+    formData.add(SecondFactor.FORM_FIELD, SecondFactor.AUTHENTICATOR_APP.name());
+
+    AuthenticationSessionModel authSession = storeNotes(formData);
+
+    verify(authSession, never()).setAuthNote(eq(SecondFactor.FORM_FIELD), anyString());
+    verify(authSession).setAuthNote("keyUserdata", "");
+  }
+
   /** An empty stored field list reads back as no fields, not as one field with an empty name. */
   @Test
   void emptyFieldListReadsBackAsNoFields() {
@@ -186,6 +238,12 @@ class StoreUserDataNotesTest {
   }
 
   private static AuthenticationSessionModel storeNotes(MultivaluedMap<String, String> formData) {
+    return storeNotes(formData, EnrollmentChannels.ChannelChoicePolicy.NONE);
+  }
+
+  private static AuthenticationSessionModel storeNotes(
+      MultivaluedMap<String, String> formData,
+      EnrollmentChannels.ChannelChoicePolicy channelChoice) {
     FormContext context = mock(FormContext.class);
     HttpRequest request = mock(HttpRequest.class);
     AuthenticationSessionModel authSession = mock(AuthenticationSessionModel.class);
@@ -208,8 +266,7 @@ class StoreUserDataNotesTest {
     config.setAttributes(List.of());
     when(session.getProvider(UserProfileProvider.class)).thenReturn(profile);
     when(profile.getConfiguration()).thenReturn(config);
-    Utils.storeUserDataInAuthSessionNotes(
-        context, List.of(UserModel.FIRST_NAME), EnrollmentChannels.ChannelChoicePolicy.NONE);
+    Utils.storeUserDataInAuthSessionNotes(context, List.of(UserModel.FIRST_NAME), channelChoice);
     return authSession;
   }
 }

@@ -88,6 +88,124 @@ class AuthorizedElectionsUserAttributeMapperTest {
             .get(AuthorizedElectionsUserAttributeMapper.HASURA_ELECTION_EVENT_ID));
   }
 
+  /**
+   * meta#15602: enrollment binds a voter to an area only (it writes no election assignment), and
+   * the Post's area holds both its official and its TEST election, so the enrolled voter's token
+   * names both.
+   */
+  @Test
+  void setClaim_enrolledVoterOfAPostAreaGetsItsOfficialAndTestElections() throws Exception {
+    doReturn(
+            Map.of(
+                "bangkok-area", List.of("bangkok", "bangkok-test"),
+                "canberra-area", List.of("canberra", "canberra-test")))
+        .when(mapper)
+        .getElectionsByArea(EVENT_ID, TENANT_ID);
+    doReturn(
+            Map.of(
+                "bangkok:ext", "bangkok",
+                "bangkok:test:ext", "bangkok-test",
+                "canberra:ext", "canberra",
+                "canberra:test:ext", "canberra-test"))
+        .when(mapper)
+        .getAllElectionsFromElectionEvent(EVENT_ID, TENANT_ID);
+    // What enrollment leaves on the voter: the area and the verification, no elections.
+    attributes.put("area-id", List.of("bangkok-area"));
+    attributes.put("embassy", List.of("BANGKOK PE"));
+    IDToken token = new IDToken();
+
+    mapper.setClaim(token, mappingModel, userSession);
+
+    @SuppressWarnings("unchecked")
+    List<String> elections = (List<String>) token.getOtherClaims().get(AUTHORIZED_ELECTIONS);
+    assertEquals(List.of("bangkok", "bangkok-test"), elections.stream().sorted().toList());
+  }
+
+  /**
+   * meta#15784: an election assignment holding only blank values assigns nothing, the same as a
+   * missing one, so the voter's area decides.
+   */
+  @Test
+  void setClaim_blankElectionAssignmentsLeaveItToTheArea() throws Exception {
+    attributes.put("area-id", List.of("area-1"));
+    for (List<String> blank : List.of(List.of(""), List.of(" "), List.of("", "\t "))) {
+      attributes.put(AUTHORIZED_ELECTIONS, blank);
+      IDToken token = new IDToken();
+
+      mapper.setClaim(token, mappingModel, userSession);
+
+      assertEquals(
+          List.of("election-1", "election-2"),
+          token.getOtherClaims().get(AUTHORIZED_ELECTIONS),
+          "assignment " + quoted(blank));
+    }
+  }
+
+  @Test
+  void setClaim_blankValuesBesideAnExplicitAssignmentAreIgnored() throws Exception {
+    attributes.put("area-id", List.of("area-1"));
+    attributes.put(AUTHORIZED_ELECTIONS, List.of("", "external-3", " "));
+    IDToken token = new IDToken();
+
+    mapper.setClaim(token, mappingModel, userSession);
+
+    assertEquals(List.of("election-3"), token.getOtherClaims().get(AUTHORIZED_ELECTIONS));
+    verify(mapper, never()).getElectionsByArea(anyString(), anyString());
+  }
+
+  @Test
+  void setClaim_aBlankAreaCountsAsNoArea() throws Exception {
+    attributes.put("area-id", List.of(" "));
+    IDToken token = new IDToken();
+
+    mapper.setClaim(token, mappingModel, userSession);
+
+    assertAllElections(token);
+    verify(mapper, never()).getElectionsByArea(anyString(), anyString());
+  }
+
+  /**
+   * meta#15784, the ERT event's shape: four Post areas, each linked to its Post's election and that
+   * election's TEST twin, and two voters per area that carry the area and no election of their own.
+   * Every one of them gets both elections of its Post and nothing else.
+   */
+  @Test
+  void setClaim_ertVotersGetBothElectionsOfTheirPost() throws Exception {
+    List<String> posts = List.of("bangkok", "canberra", "riyadh", "tokyo");
+    Map<String, List<String>> electionsByArea = new HashMap<>();
+    Map<String, String> electionsByExternalId = new HashMap<>();
+    for (String post : posts) {
+      electionsByArea.put(post + "-area", List.of(post, post + "-test"));
+      electionsByExternalId.put(post + ":e1", post);
+      electionsByExternalId.put(post + ":e1:test", post + "-test");
+    }
+    doReturn(electionsByArea).when(mapper).getElectionsByArea(EVENT_ID, TENANT_ID);
+    doReturn(electionsByExternalId)
+        .when(mapper)
+        .getAllElectionsFromElectionEvent(EVENT_ID, TENANT_ID);
+
+    for (String post : posts) {
+      // A voter whose blank cell left no attribute, and one that holds the blank value.
+      for (List<String> noElections : List.of(List.<String>of(), List.of(""))) {
+        attributes.clear();
+        attributes.put("area-id", List.of(post + "-area"));
+        if (!noElections.isEmpty()) {
+          attributes.put(AUTHORIZED_ELECTIONS, noElections);
+        }
+        IDToken token = new IDToken();
+
+        mapper.setClaim(token, mappingModel, userSession);
+
+        @SuppressWarnings("unchecked")
+        List<String> elections = (List<String>) token.getOtherClaims().get(AUTHORIZED_ELECTIONS);
+        assertEquals(
+            List.of(post, post + "-test"),
+            elections.stream().sorted().toList(),
+            post + " voter with " + quoted(noElections));
+      }
+    }
+  }
+
   @Test
   void setClaim_formatsAreaElectionsAsPostgresArrayWhenConfigured() throws Exception {
     attributes.put("area-id", List.of("area-1"));
@@ -146,6 +264,10 @@ class AuthorizedElectionsUserAttributeMapperTest {
 
     assertAllElections(token);
     verify(mapper).getElectionsByArea(EVENT_ID, TENANT_ID);
+  }
+
+  private static List<String> quoted(List<String> values) {
+    return values.stream().map(value -> "\"" + value + "\"").toList();
   }
 
   private static void assertAllElections(IDToken token) {

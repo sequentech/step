@@ -28,9 +28,10 @@ use super::payload::{
     UNKNOWN_KEY,
 };
 use super::sources::{
-    BuiltinDimension, DataSourceId, Measure, Producer, QueryTemplate,
-    VoterDimensions,
+    BuiltinDimension, DataSourceId, DetectionCategory, Measure, Producer,
+    QueryTemplate, VoterDimensions,
 };
+use strum::IntoEnumIterator;
 
 /// The days the sample series covers, in order.
 pub const SAMPLE_DAYS: [&str; 2] = ["2026-05-04", "2026-05-05"];
@@ -89,9 +90,6 @@ const REASONS: [(&str, &str); 12] = [
 
 const ISSUE_CATEGORIES: [&str; 4] =
     ["Sign-in", "Enrollment", "Ballot", "Other"];
-
-const ATTACK_CATEGORIES: [&str; 3] =
-    ["Credential stuffing", "Brute force", "Bot traffic"];
 
 /// Voters per hour of a day, relative: busier by day than by night.
 const HOURLY_SHAPE: [u64; 24] = [
@@ -205,7 +203,6 @@ const VOTER_FUNNEL: [(Measure, Option<Measure>); 7] = [
 /// The totals every source agrees on: the electorate's where there is one,
 /// and the applications the decisions add up to.
 fn event_totals(electorate: Option<&Cube>) -> Counts {
-    use strum::IntoEnumIterator;
     let mut totals: Counts = Measure::iter()
         .map(|measure| (measure, base(measure)))
         .collect();
@@ -433,13 +430,21 @@ fn group_keys(
         BuiltinDimension::Category
             if source == DataSourceId::AttackDetections =>
         {
-            own(&ATTACK_CATEGORIES)
+            DetectionCategory::iter()
+                .map(|category| {
+                    (category.to_string(), Some(category.label().to_string()))
+                })
+                .collect()
         }
         BuiltinDimension::Category => own(&ISSUE_CATEGORIES),
         BuiltinDimension::State => Vec::new(),
     };
-    // Every Post has a Post; anything else can be missing.
-    if dimension != BuiltinDimension::Post {
+    // Every Post has a Post and every detection or issue a category;
+    // anything else can be missing.
+    if !matches!(
+        dimension,
+        BuiltinDimension::Post | BuiltinDimension::Category
+    ) {
         keys.push((UNKNOWN_KEY.to_string(), None));
     }
     keys

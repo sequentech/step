@@ -162,6 +162,12 @@ export interface ILogEntryView {
     extra: Array<{name: string; value: string}>
     /** The admin key an AdminPublicKey entry publishes. */
     publicKey: string | null
+    /**
+     * SHA-256 of the public key (SPKI) that signed a recorded approval, as the
+     * approval recorded it: not its certificate's fingerprint, its signature,
+     * a key current today, or a key that signed the log entry.
+     */
+    approverKeyFingerprint: string | null
     signatures: ILogSignatures
 }
 
@@ -409,6 +415,56 @@ const auditDetails = (body: unknown): Json | null => {
     return parseObject(body.Audit.details_json)
 }
 
+/** The direct demo HSM proofs that record their signer's key at the top of the details. */
+const DIRECT_HSM_PROOF_KINDS: unknown[] = [
+    "initialize-voting-demo-pkcs11",
+    "direct-action-demo-pkcs11-v2",
+]
+
+const SHA256_HEX = /^[0-9a-f]{64}$/i
+
+const sha256Hex = (value: unknown): string | null =>
+    typeof value === "string" && SHA256_HEX.test(value) ? value : null
+
+/**
+ * The SHA-256 of the signer's public key (SPKI) that a recorded approval
+ * names, as the approval wrote it, or null. Only a SigningRequestSigned entry
+ * whose head and Signing body agree on that kind names one, in one of two
+ * shapes: a direct demo HSM proof (`proof_kind` and a top-level
+ * `spki_sha256`), or a standard HSM/SoftHSM server-held approval
+ * (`server_held_key.spki_sha256`). Anything else, or a record that mixes the
+ * shapes, names none: a certificate fingerprint, signature digest or the
+ * log's keys are never read as this key.
+ */
+const recordedApprovalKeyFingerprint = (
+    kind: string | null,
+    head: Json,
+    body: unknown
+): string | null => {
+    if (
+        kind !== "SigningRequestSigned" ||
+        head.kind !== kind ||
+        !isObject(body) ||
+        !isObject(body.Signing) ||
+        body.Signing.kind !== kind
+    ) {
+        return null
+    }
+    const proof = parseObject(body.Signing.details_json)
+    if (!proof) return null
+    const direct = "proof_kind" in proof
+    const serverHeld = "server_held_key" in proof
+    if (direct === serverHeld) return null
+    if (direct) {
+        return DIRECT_HSM_PROOF_KINDS.includes(proof.proof_kind)
+            ? sha256Hex(proof.spki_sha256)
+            : null
+    }
+    const key = proof.server_held_key
+    if (!isObject(key) || "spki_sha256" in proof || "certificate" in proof) return null
+    return sha256Hex(key.spki_sha256)
+}
+
 /**
  * The details of a TenantActivity body: a request Harvest recorded outside an
  * election event, or the opening of a tenant log.
@@ -440,6 +496,7 @@ const emptyView = (description: string, statementKind: string | null): ILogEntry
     writer: null,
     extra: [],
     publicKey: null,
+    approverKeyFingerprint: null,
     signatures: {signedBy: null, senderKey: null, senderSignature: null, systemSignature: null},
 })
 
@@ -478,6 +535,7 @@ export const logEntryView = (
             unknownAccount: unknownAccount(body),
         },
         signIn: kind === STATEMENT_KIND_KEYCLOAK_USER_EVENT ? signInOf(body) : null,
+        approverKeyFingerprint: recordedApprovalKeyFingerprint(kind, head, body),
         signatures: {
             signedBy: text(sender.name),
             senderKey: keyText(sender.pk),

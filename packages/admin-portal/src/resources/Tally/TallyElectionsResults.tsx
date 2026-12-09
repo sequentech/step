@@ -5,7 +5,6 @@ import React, {useContext, useEffect, useMemo, useState} from "react"
 import {useGetMany, useGetList} from "react-admin"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {getDefaultElectionLang} from "@/hooks/useDefaultElectionLang"
-import Chart, {Props} from "react-apexcharts"
 import CardChart from "@/components/dashboard/charts/Charts"
 import {Box} from "@mui/material"
 
@@ -27,9 +26,8 @@ import {useAtomValue} from "jotai"
 import {tallyQueryData} from "@/atoms/tally-candidates"
 import {
     Loader,
-    TALLY_RESULTS_PIE_HEIGHT,
     TALLY_RESULTS_PIE_PANEL_WIDTH,
-    withEscapedChartText,
+    TallyResultsPieChart,
 } from "@sequentech/ui-essentials"
 import {orderItemsByIds} from "./utils"
 
@@ -123,49 +121,24 @@ const GeneralInformationCharts: React.FC<GeneralInformationChartsProps> = ({
             ? representedChartData
             : [{label: t("tally.chart.nonVoters"), value: 100}]
 
-    const chartOptions: Props = {
-        options: withEscapedChartText({
-            labels: chartData.map((item) => item.label),
-            legend: {
-                position: "right",
-            },
-            responsive: [
-                {
-                    breakpoint: 480,
-                    options: {
-                        chart: {
-                            width: 200,
-                        },
-                        legend: {
-                            position: "bottom",
-                        },
-                    },
-                },
-            ],
-        }),
-        series: chartData.map((item) => item.value),
-    }
-
     return (
         <Box
             className="seq-admin-tally-results__general-information-chart"
             sx={{
                 display: "flex",
                 flexDirection: "column",
-                alignItems: "center",
                 mb: 2,
                 border: "1px solid #cccccc99",
-                maxWidth: {xs: "100%", lg: TALLY_RESULTS_PIE_PANEL_WIDTH},
+                boxSizing: "border-box",
+                width: "100%",
+                maxWidth: {xs: "100%", md: TALLY_RESULTS_PIE_PANEL_WIDTH},
             }}
         >
             <CardChart title={election_name} collapsible={true}>
-                <Chart
+                <TallyResultsPieChart
                     className="seq-admin-tally-results__general-information-pie"
-                    options={chartOptions.options}
-                    series={chartOptions.series}
-                    type="pie"
-                    width="100%"
-                    height={TALLY_RESULTS_PIE_HEIGHT}
+                    labels={chartData.map((item) => item.label)}
+                    series={chartData.map((item) => item.value)}
                 />
             </CardChart>
         </Box>
@@ -396,7 +369,12 @@ export const TallyElectionsResults: React.FC<TallyElectionsResultsProps> = (prop
                 >
                     <Box
                         className="seq-admin-tally-results__chart-column"
-                        sx={{flex: {xs: "1 1 auto", lg: "0 0 auto"}, mt: 2}}
+                        sx={{
+                            flex: {xs: "1 1 auto", lg: `0 0 ${TALLY_RESULTS_PIE_PANEL_WIDTH}px`},
+                            width: {xs: "100%", lg: TALLY_RESULTS_PIE_PANEL_WIDTH},
+                            maxWidth: "100%",
+                            mt: 2,
+                        }}
                     >
                         <GeneralInformationCharts
                             results={resultsData}
