@@ -71,6 +71,7 @@ fn facts(settings: &Settings, voters: Vec<VoterRow>) -> EventFacts {
             post(3, "Tokyo", Some("Asia"), PostState::NotInitialized),
         ],
         voters,
+        unlinked_applications: Vec::new(),
         area_elections: HashMap::new(),
         area_regions: HashMap::new(),
         logins: Vec::new(),
@@ -1246,4 +1247,55 @@ fn private_participation_counts_without_creating_a_voter_vote_time() {
         assert_eq!(counts.get(&Measure::Voted), Some(&1));
         assert!(events.iter().all(|(measure, _)| *measure != Measure::Voted));
     }
+}
+
+#[test]
+fn applications_stored_under_no_voter_count_for_enrollment_decisions_only() {
+    let settings = settings();
+    let mut ana = voter("ana", 1, "Europe", None);
+    ana.enrollment = Some(Enrollment::Accepted);
+    ana.enrollment_decided_at = Some(at(1, 9, 0));
+    let mut ben = voter("ben", 2, "Europe", None);
+    ben.enrollment = Some(Enrollment::Accepted);
+    ben.enrollment_decided_at = Some(at(1, 10, 0));
+    let mut facts = facts(&settings, vec![ana, ben]);
+    let area = id(100);
+    facts.area_elections.insert(area, vec![id(1), id(2)]);
+    let unlinked = |n: u128, enrollment: Enrollment, reason: Option<&str>| UnlinkedApplication {
+        id: id(n).to_string(),
+        area_id: area,
+        enrollment,
+        reason: reason.map(str::to_string),
+        decided_at: (enrollment != Enrollment::Pending).then(|| at(1, 11, 0)),
+    };
+    facts.unlinked_applications = vec![
+        unlinked(201, Enrollment::Pending, None),
+        unlinked(202, Enrollment::Pending, None),
+        unlinked(203, Enrollment::Rejected, Some("blurry")),
+        // An area no election votes in counts nowhere.
+        UnlinkedApplication {
+            area_id: id(999),
+            ..unlinked(204, Enrollment::Pending, None)
+        },
+    ];
+    let figures = produce(&facts, &[set(&[1, 2, 3])]);
+
+    let decisions = &scopes(&figures, DataSourceId::EnrollmentDecisions)["event"];
+    assert_eq!(decisions.totals[&Measure::Applications], 5);
+    assert_eq!(decisions.totals[&Measure::Approved], 2);
+    assert_eq!(decisions.totals[&Measure::Pending], 2);
+    assert_eq!(decisions.totals[&Measure::Disapproved], 1);
+    assert_eq!(decisions.groups["reason"][0].key, "blurry");
+    let rome =
+        &scopes(&figures, DataSourceId::EnrollmentDecisions)[&canonical(None, Some(id(2)), None)];
+    assert_eq!(rome.totals[&Measure::Applications], 4, "ben and the three");
+
+    let turnout = &scopes(&figures, DataSourceId::VoterTurnout)["event"];
+    assert_eq!(
+        turnout.totals[&Measure::Registered],
+        2,
+        "no applicant is a voter"
+    );
+    let credentials = &scopes(&figures, DataSourceId::VotingCredentials)["event"];
+    assert_eq!(credentials.totals[&Measure::Approved], 2);
 }
