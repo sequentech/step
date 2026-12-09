@@ -16,13 +16,16 @@ import static org.mockito.Mockito.when;
 import jakarta.ws.rs.core.MultivaluedHashMap;
 import jakarta.ws.rs.core.MultivaluedMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.keycloak.authentication.AuthenticationFlowContext;
 import org.keycloak.authentication.FormContext;
 import org.keycloak.authentication.forms.RegistrationPage;
+import org.keycloak.events.EventBuilder;
 import org.keycloak.http.HttpRequest;
+import org.keycloak.models.AuthenticatorConfigModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
@@ -110,48 +113,90 @@ class StoreUserDataNotesTest {
   }
 
   @Test
-  void hiddenLoginEmailUsesOnlyMatchedVotersSavedAddress() {
+  void lookupOnlyLoginUsesMatchedEmailForDeferredOtpAndNeverCopiesSubmittedEmail() {
     MultivaluedMap<String, String> formData = new MultivaluedHashMap<>();
-    formData.add(UserModel.FIRST_NAME, "Ana");
-    formData.add(UserModel.EMAIL, "submitted@example.test");
+    formData.putSingle(UserModel.FIRST_NAME, "Ana");
+    UserModel voter = mock(UserModel.class);
+    when(voter.getEmail()).thenReturn("roster@example.com");
 
-    AuthenticationSessionModel authSession = storeNotes(formData, true, "saved@example.test", true);
-
-    verify(authSession).setAuthNote(UserModel.EMAIL, "saved@example.test");
-    verify(authSession, never()).setAuthNote(UserModel.EMAIL, "submitted@example.test");
-    verify(authSession).setAuthNote("keyUserdata", UserModel.FIRST_NAME);
-    verify(authSession).setAuthNote("userId", "voter-id");
+    for (boolean emailSubmitted : List.of(false, true)) {
+      if (emailSubmitted) {
+        formData.putSingle(UserModel.EMAIL, "form@example.com");
+      }
+      AuthenticationSessionModel notes = storeNotes(formData, voter, "LOGIN", true, "locale,email");
+      verify(notes).setAuthNote(UserModel.EMAIL, "roster@example.com");
+      verify(notes, never()).setAuthNote(UserModel.EMAIL, "form@example.com");
+      verify(notes).setAuthNote("keyUserdata", UserModel.FIRST_NAME);
+      verify(notes).setAuthNote("userId", "voter-id");
+    }
+    verify(voter, never()).setFirstName(anyString());
+    verify(voter, never()).setLastName(anyString());
+    verify(voter, never()).setEmail(anyString());
   }
 
   @Test
-  void hiddenLoginEmailClearsStaleNoteWhenAddressOrMatchIsMissing() {
+  void missingRosterEmailOrNoMatchClearsDeferredOtpRecipient() {
     MultivaluedMap<String, String> formData = new MultivaluedHashMap<>();
-    formData.add(UserModel.FIRST_NAME, "Ana");
-    formData.add(UserModel.EMAIL, "submitted@example.test");
+    formData.putSingle(UserModel.FIRST_NAME, "Ana");
+    formData.putSingle(UserModel.EMAIL, "form@example.com");
+    UserModel voter = mock(UserModel.class);
+    when(voter.getEmail()).thenReturn(" ");
 
-    for (boolean matched : List.of(true, false)) {
-      AuthenticationSessionModel authSession = storeNotes(formData, true, " ", matched);
-      verify(authSession).removeAuthNote(UserModel.EMAIL);
-      verify(authSession, never()).setAuthNote(eq(UserModel.EMAIL), anyString());
+    for (AuthenticationSessionModel notes :
+        List.of(
+            storeNotes(formData, voter, "LOGIN", true, "email"),
+            storeNotes(formData, null, "LOGIN", true, "email"))) {
+      verify(notes).removeAuthNote(UserModel.EMAIL);
+      verify(notes, never()).setAuthNote(eq(UserModel.EMAIL), anyString());
+    }
+  }
+
+  @Test
+  void otherExecutionsDoNotDeriveAnOtpRecipientFromTheRoster() {
+    MultivaluedMap<String, String> formData = new MultivaluedHashMap<>();
+    formData.putSingle(UserModel.FIRST_NAME, "Ana");
+    UserModel voter = mock(UserModel.class);
+    when(voter.getEmail()).thenReturn("roster@example.com");
+
+    for (AuthenticationSessionModel notes :
+        List.of(
+            storeNotes(formData, voter, "REGISTRATION", true, "email"),
+            storeNotes(formData, voter, "LOGIN", false, "email"),
+            storeNotes(formData, voter, "LOGIN", true, "locale"))) {
+      verify(notes, never()).setAuthNote(eq(UserModel.EMAIL), anyString());
+      verify(notes, never()).removeAuthNote(UserModel.EMAIL);
     }
   }
 
   private static AuthenticationSessionModel storeNotes(MultivaluedMap<String, String> formData) {
-    return storeNotes(formData, false, null, true);
+    return storeNotes(formData, mock(UserModel.class), "REGISTRATION", false, "locale");
   }
 
   private static AuthenticationSessionModel storeNotes(
       MultivaluedMap<String, String> formData,
-      boolean useMatchedVoterEmail,
-      String savedEmail,
-      boolean match) {
+      UserModel user,
+      String mode,
+      boolean lookupNameInputs,
+      String hidden) {
     FormContext context = mock(FormContext.class);
     HttpRequest request = mock(HttpRequest.class);
     AuthenticationSessionModel authSession = mock(AuthenticationSessionModel.class);
     KeycloakSession session = mock(KeycloakSession.class);
     RealmModel realm = mock(RealmModel.class);
     UserProvider users = mock(UserProvider.class);
-    UserModel user = mock(UserModel.class);
+    AuthenticatorConfigModel config = new AuthenticatorConfigModel();
+    config.setConfig(
+        Map.of(
+            DeferredRegistrationUserCreation.FORM_MODE,
+            mode,
+            DeferredRegistrationUserCreation.LOGIN_NAME_LOOKUP_INPUTS,
+            Boolean.toString(lookupNameInputs),
+            DeferredRegistrationUserCreation.HIDDEN_PROFILE_ATTRIBUTES,
+            hidden,
+            DeferredRegistrationUserCreation.SEARCH_ATTRIBUTES,
+            UserModel.FIRST_NAME));
+    when(context.getAuthenticatorConfig()).thenReturn(config);
+    when(context.getEvent()).thenReturn(mock(EventBuilder.class));
 
     when(context.getHttpRequest()).thenReturn(request);
     when(request.getDecodedFormParameters()).thenReturn(formData);
@@ -159,17 +204,12 @@ class StoreUserDataNotesTest {
     when(context.getSession()).thenReturn(session);
     when(context.getRealm()).thenReturn(realm);
     when(session.users()).thenReturn(users);
-    when(users.searchForUserStream(eq(realm), anyMap()))
-        .thenReturn(match ? Stream.of(user) : Stream.empty());
-    when(user.getId()).thenReturn("voter-id");
-    when(user.getEmail()).thenReturn(savedEmail);
-
-    if (useMatchedVoterEmail) {
-      Utils.storeUserDataInAuthSessionNotes(context, List.of(UserModel.FIRST_NAME), true);
-    } else {
-      Utils.storeUserDataInAuthSessionNotes(context, List.of(UserModel.FIRST_NAME));
+    when(users.searchForUserStream(eq(realm), anyMap())).thenReturn(Stream.ofNullable(user));
+    if (user != null) {
+      when(user.getId()).thenReturn("voter-id");
     }
-    verify(user, never()).setEmail(anyString());
+
+    new DeferredRegistrationUserCreation().success(context);
     return authSession;
   }
 }

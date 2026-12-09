@@ -131,7 +131,7 @@ public class Utils {
   }
 
   static void storeUserDataInAuthSessionNotes(
-      FormContext context, List<String> searchAttributesList, boolean useMatchedVoterEmail) {
+      FormContext context, List<String> searchAttributesList, boolean useMatchedEmail) {
     log.info("storeUserDataInAuthSessionNotes: start");
     MultivaluedMap<String, String> formData = context.getHttpRequest().getDecodedFormParameters();
     AuthenticationSessionModel sessionModel = context.getAuthenticationSession();
@@ -145,7 +145,7 @@ public class Utils {
                 Collectors.partitioningBy(
                     key ->
                         isStoredFormField(key)
-                            && !(useMatchedVoterEmail && UserModel.EMAIL.equals(key))));
+                            && !(useMatchedEmail && UserModel.EMAIL.equals(key))));
     List<String> storedFields = fieldsByStored.get(true);
     List<String> ignoredFields = fieldsByStored.get(false);
 
@@ -166,16 +166,15 @@ public class Utils {
       log.warnv("storeUserDataInAuthSessionNotes: ignoring fields {0}", ignoredFields);
     }
 
-    if (useMatchedVoterEmail) {
-      // A hidden email field cannot supply a destination for deferred email OTP.
-      String savedEmail = user == null ? null : user.getEmail();
-      if (savedEmail == null || savedEmail.isBlank()) {
+    if (useMatchedEmail) {
+      // Deferred OTP reads this note. Only the same roster match that supplies USER_ID can set it.
+      String email = user == null ? null : user.getEmail();
+      if (email == null || email.isBlank()) {
         sessionModel.removeAuthNote(UserModel.EMAIL);
       } else {
-        sessionModel.setAuthNote(UserModel.EMAIL, savedEmail);
+        sessionModel.setAuthNote(UserModel.EMAIL, email);
       }
     }
-
     if (user != null) {
       sessionModel.setAuthNote(USER_ID, user.getId());
     } else {
