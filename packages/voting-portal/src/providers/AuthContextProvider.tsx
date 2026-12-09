@@ -18,6 +18,7 @@ import {IPermissions} from "../types/keycloak"
 import {appendLoginHints, enrollmentRedirectUrl, LoginHints} from "../utils/loginHints"
 import {getLogoutRedirectUrl, isKioskClientId} from "../utils/logoutRedirect"
 import {getKioskAwareUrl, getKioskPortalRedirectUrl} from "../utils/kioskUrls"
+import {cleanAddressBarBeforeInit, getCleanHref} from "../utils/cleanHref"
 
 /**
  * AuthContextValues defines the structure for the default values of the {@link AuthContext}.
@@ -410,17 +411,20 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
                     // Keycloak expects BCP 47 locale codes (e.g. "ca" for Catalan, not "cat")
                     locale: rawLocale ? toBCP47(rawLocale) : undefined,
                 }
+                // Leftover OIDC response parameters would make Keycloak refuse the redirect URI.
+                cleanAddressBarBeforeInit()
                 const isAuthenticatedResponse = await keycloak.init(keycloakInitOptions)
 
                 // If the authentication was not successfull the user is send back to the Keycloak login form
                 if (!isAuthenticatedResponse && authType) {
                     if (authType === "register") {
-                        const baseUrl = window.location.origin + window.location.pathname
-                        const queryString = window.location.search
+                        const cleanHref = getCleanHref()
+                        const {origin, pathname, search} = new URL(cleanHref)
                         const registerOptions = {
                             ...keycloakInitOptions,
                             // after successful enrollment, we should redirect to login
-                            redirectUri: enrollmentRedirectUrl(baseUrl, queryString),
+                            redirectUri:
+                                enrollmentRedirectUrl(origin + pathname, search) ?? cleanHref,
                             loginHint: loginHints.username,
                         }
 
@@ -435,6 +439,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
                         if (Object.keys(loginHints).length > 0) {
                             const loginUrl = await keycloak.createLoginUrl({
                                 ...keycloakInitOptions,
+                                redirectUri: getCleanHref(),
                                 // Stock username forms only understand the standard OIDC hint.
                                 loginHint: loginHints.username,
                             })
@@ -442,7 +447,10 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
                             return
                         }
 
-                        return await keycloak.login(keycloakInitOptions)
+                        return await keycloak.login({
+                            ...keycloakInitOptions,
+                            redirectUri: getCleanHref(),
+                        })
                     }
                 }
 
@@ -489,7 +497,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         await keycloak.login({
             acr: {essential: true, values: [IPermissions.GOLD_PERMISSION]},
             maxAge: 0,
-            redirectUri: redirectUri || window.location.href,
+            redirectUri: getCleanHref(redirectUri || window.location.href),
             locale: toBCP47(i18n.language),
         })
     }
@@ -499,7 +507,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
             await keycloak?.login({
                 action: CONTACT_CHANGE_ACTION,
                 maxAge: CONTACT_CHANGE_MAX_AGE_SECONDS,
-                redirectUri: window.location.href,
+                redirectUri: getCleanHref(),
                 locale: toBCP47(i18n.language),
             })
         } catch (error) {
@@ -637,7 +645,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
             return
         }
 
-        await keycloak.accountManagement()
+        window.location.assign(keycloak.createAccountUrl({redirectUri: getCleanHref()}))
     }
 
     const getExpiry = () => {

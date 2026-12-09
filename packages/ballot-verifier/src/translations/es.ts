@@ -26,7 +26,7 @@ const spanishTranslation: TranslationType = {
                 title: "Información: Su ID de papeleta",
                 ok: "OK",
                 content:
-                    "Por favor ingrese el ID de la papeleta proporcionado en el Portal de Votación.",
+                    "Por favor ingrese el ID de la papeleta que le mostró el Portal de Votación, ocho caracteres como QR9T-1M51. Las mayúsculas, minúsculas y el guion no importan.",
             },
             startButton: "Seleccione fichero",
             dragDropOption: "O arrastre el fichero aquí",
@@ -44,6 +44,8 @@ const spanishTranslation: TranslationType = {
                 "No se pudieron cargar las papeletas publicadas para este evento electoral, por lo que este voto auditable aún no se puede verificar. Por favor, inténtelo de nuevo.",
             styleErrorDescription:
                 "El estilo de voto de este voto auditable no es el publicado para la elección: su clave pública o sus contiendas y candidaturas difieren, o no está publicado. No se puede confiar en el voto.",
+            voterSignatureErrorDescription:
+                "Este evento electoral exige que cada voto lleve la firma y la credencial de su votante, y a este voto auditable le falta alguna de las dos. No se puede confiar en el voto.",
             legacyBallotWarning:
                 "Este voto auditable usa un formato anterior cuyo ID de voto no cubre el estilo de voto. Su ID de voto no puede confirmar que se cifró con la clave publicada de la elección.",
             useSampleLink: "Use voto de ejemplo",
@@ -92,6 +94,11 @@ const spanishTranslation: TranslationType = {
             blankBallot: "Papeleta en blanco",
             acclamationDescription:
                 "Esta votación se ha resuelto por aclamación. Sus candidaturas resultan elegidas sin votación, por lo que no se puede seleccionar ninguna opción ni se registra ningún voto.",
+            voterSignatureValid: "Firma del votante: válida",
+            voterCredentialValid:
+                "Credencial del votante: válida, emitida por el emisor de credenciales publicado para el evento",
+            voterCredentialDescription:
+                "En este evento electoral, el Portal de Votación firma cada voto con una clave del navegador no exportable, y la credencial vincula esa clave a un votante del evento. La credencial solo identifica al votante mediante un hash propio del evento, así que no muestra quién es.",
         },
         footer: {
             poweredBy: "Funciona con <1></1>",

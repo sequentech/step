@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React from "react"
+import React, {useContext} from "react"
 import {useGetList, useGetOne} from "react-admin"
 import {useQuery} from "@apollo/client"
 import {useTranslation} from "react-i18next"
@@ -10,11 +10,15 @@ import {Stack, Typography} from "@mui/material"
 import type {Sequent_Backend_Election, Sequent_Backend_Scheduled_Event} from "@/gql/graphql"
 import {IPermissions} from "@/types/keycloak"
 import {useTenantStore} from "@/providers/TenantContextProvider"
+import {SettingsContext} from "@/providers/SettingsContextProvider"
 import type {IFiredOutcome, IFiredPost, IRetainedSignedClose} from "@/types/lifecycle"
 import {useTimeZoneService} from "@/components/timezones/timeZoneService"
 import {useTimeZoneContext} from "@/components/timezones/useTimeZoneContext"
 import {GET_SCHEDULED_OUTCOMES, type GetScheduledOutcomesData} from "@/queries/Lifecycle"
-import {RetainedSignedCloses} from "@/components/timezones/RetainedSignedCloses"
+import {
+    RetainedSignedCloses,
+    shownRetainedCloses,
+} from "@/components/timezones/RetainedSignedCloses"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {ETransition, ScheduledTransitionCard} from "./ScheduledTransitionCard"
 
@@ -72,29 +76,36 @@ export const FiredTransitions: React.FC<{electionEventId: string; electionId: st
     electionId,
 }) => {
     const [tenantId] = useTenantStore()
+    const {globalSettings} = useContext(SettingsContext)
     const {t} = useTranslation()
     const aliasRenderer = useAliasRenderer()
-    const {data: election} = useGetOne<Sequent_Backend_Election>("sequent_backend_election", {
-        id: electionId,
-    })
+    const {data: election} = useGetOne<Sequent_Backend_Election>(
+        "sequent_backend_election",
+        {id: electionId},
+        {refetchInterval: globalSettings.QUERY_POLL_INTERVAL_MS}
+    )
     const {data: outcomeData, error: outcomesError} = useQuery<GetScheduledOutcomesData>(
         GET_SCHEDULED_OUTCOMES,
         {
             context: {headers: {"x-hasura-role": IPermissions.ELECTION_EVENT_READ}},
             variables: {electionEventId},
             skip: !electionEventId,
-            pollInterval: 30_000,
+            pollInterval: globalSettings.QUERY_POLL_INTERVAL_MS,
         }
     )
     const service = useTimeZoneService()
     const zones = useTimeZoneContext(electionEventId)
-    const {data} = useGetList<Sequent_Backend_Scheduled_Event>("sequent_backend_scheduled_event", {
-        pagination: {page: 1, perPage: 9999},
-        filter: {
-            tenant_id: tenantId,
-            election_event_id: electionEventId,
+    const {data} = useGetList<Sequent_Backend_Scheduled_Event>(
+        "sequent_backend_scheduled_event",
+        {
+            pagination: {page: 1, perPage: 9999},
+            filter: {
+                tenant_id: tenantId,
+                election_event_id: electionEventId,
+            },
         },
-    })
+        {refetchInterval: globalSettings.QUERY_POLL_INTERVAL_MS}
+    )
     const fired = firedAtElection(data ?? [], electionId)
     const retained = (outcomeData?.get_scheduled_outcomes?.retained_closes ?? []).filter(
         (close) => close.election_id === electionId
@@ -103,12 +114,16 @@ export const FiredTransitions: React.FC<{electionEventId: string; electionId: st
         (close) =>
             !close.fired_at || !fired.some((entry) => matchesRetainedClose(close, entry.post))
     )
-    if (!fired.length && !fallback.length && !outcomesError) return null
+    const electionOf = (id: string) => (id === electionId ? election : undefined)
+    if (!fired.length && !shownRetainedCloses(fallback, electionOf).length && !outcomesError) {
+        return null
+    }
     const zone = zones.zoneOf(electionId)
     return (
         <Stack spacing={1} sx={{mb: 2}} data-testid="fired-transitions">
             <RetainedSignedCloses
                 closes={fallback}
+                electionOf={electionOf}
                 zoneOf={zones.zoneOf}
                 nameOf={() =>
                     election ? aliasRenderer(election) : t("eventsScreen.fields.electionId")

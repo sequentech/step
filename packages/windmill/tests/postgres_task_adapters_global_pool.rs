@@ -312,6 +312,9 @@ fn insert_tasks_execution_commits_the_task_with_its_columns() {
                 "id": task.id,
                 "tenant_id": ids.id(1),
                 "election_event_id": ids.id(2),
+                // The Post a task acts on (sequentech/meta#15628): an export
+                // of the whole event has none.
+                "election_id": null,
                 "name": "Export event",
                 "type": "EXPORT_ELECTION_EVENT",
                 "execution_status": "IN_PROGRESS",
@@ -760,3 +763,6 @@ fn the_ballot_box_casts_no_ballot_for_an_area_it_does_not_know() {
         assert!(matches!(refused, Err(CastVoteError::AreaNotFound)));
     })
 }
+
+#[path = "support/imported_account_mfa.rs"]
+mod imported_account_mfa;

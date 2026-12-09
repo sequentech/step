@@ -237,6 +237,86 @@ fn ceremony_status_and_policies_reject_invalid_state_but_keep_safe_defaults() {
     assert_eq!(ceremony.policy(), CeremoniesPolicy::MANUAL_CEREMONIES);
 }
 
+/// Ceremonies stored before trustee keys could be sealed name no custody:
+/// their trustees hold their own keys. A self-held custody is left out when
+/// written, so those stored statuses keep their shape.
+#[test]
+fn ceremony_trustees_without_a_keys_custody_hold_their_own_keys() {
+    use sequent_core::types::ceremonies::{
+        KeysCeremonyStatus, TrusteeKeysCustody,
+    };
+    let status: KeysCeremonyStatus = serde_json::from_value(json!({
+        "logs": [],
+        "trustees": [
+            {"name": "alice", "status": "WAITING"},
+            {"name": "bob", "status": "WAITING", "keys_custody": "HSM_SEALED"},
+            {"name": "carol", "status": "WAITING", "keys_custody": "SELF_HELD"}
+        ]
+    }))
+    .unwrap();
+    let custody: Vec<TrusteeKeysCustody> = status
+        .trustees
+        .iter()
+        .map(|trustee| trustee.keys_custody)
+        .collect();
+    assert_eq!(
+        custody,
+        [
+            TrusteeKeysCustody::SELF_HELD,
+            TrusteeKeysCustody::HSM_SEALED,
+            TrusteeKeysCustody::SELF_HELD
+        ]
+    );
+    assert_eq!(
+        serde_json::to_value(&status).unwrap()["trustees"],
+        json!([
+            {"name": "alice", "status": "WAITING"},
+            {"name": "bob", "status": "WAITING", "keys_custody": "HSM_SEALED"},
+            {"name": "carol", "status": "WAITING"}
+        ])
+    );
+}
+
+/// A custody this version does not know is refused, never read as
+/// self-held.
+#[test]
+fn an_unknown_keys_custody_is_refused_rather_than_taken_as_self_held() {
+    use sequent_core::types::ceremonies::Trustee;
+    let mut trustee = json!({
+        "name": "alice", "status": "WAITING", "keys_custody": "HSM_SEALED"
+    });
+    serde_json::from_value::<Trustee>(trustee.clone()).unwrap();
+    for custody in [
+        json!("hsm_sealed"),
+        json!("SELF-HELD"),
+        json!("CLOUD"),
+        Value::Null,
+        json!(1),
+    ] {
+        trustee["keys_custody"] = custody.clone();
+        assert!(
+            serde_json::from_value::<Trustee>(trustee.clone()).is_err(),
+            "{custody}"
+        );
+    }
+}
+
+/// Trustee annotations record the custody by these names.
+#[test]
+fn keys_custody_names_are_stable() {
+    use sequent_core::types::ceremonies::TrusteeKeysCustody;
+    use std::str::FromStr;
+    assert_eq!(TrusteeKeysCustody::default(), TrusteeKeysCustody::SELF_HELD);
+    for (name, custody) in [
+        ("SELF_HELD", TrusteeKeysCustody::SELF_HELD),
+        ("HSM_SEALED", TrusteeKeysCustody::HSM_SEALED),
+    ] {
+        assert_eq!(custody.to_string(), name);
+        assert_eq!(TrusteeKeysCustody::from_str(name), Ok(custody));
+        assert_eq!(serde_json::to_value(custody).unwrap(), json!(name));
+    }
+}
+
 #[test]
 fn tally_configuration_accessors_do_not_drop_explicit_encryption_or_publication_policies(
 ) {

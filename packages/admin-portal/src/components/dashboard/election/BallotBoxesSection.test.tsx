@@ -72,7 +72,7 @@ describe("BallotBoxesSection", () => {
     })
 
     it("renders no switch and no card when the event doesn't seal", () => {
-        mockPolicy = "no-seal"
+        mockPolicy = "do-not-seal"
         renderSection()
         expect(screen.queryByRole("switch")).toBeNull()
         expect(card()).toBeNull()

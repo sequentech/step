@@ -17,9 +17,9 @@
 //! only in [`commit_rule`], last, right before the commit, and is put back
 //! when it or the commit fails.
 
-use super::guard::effective_rule;
 use super::log::{stage, LogStep, SystemOutcome};
 use super::requests::cancel_request;
+use super::settings_gate;
 use super::signers::{groups_by_id, list_signers, list_signing_groups, GroupChange, SigningGroup};
 use super::{
     action_title, allowed_by_permission, log_scope, InvalidReason, SigningCaller, SigningError,
@@ -39,8 +39,8 @@ use deadpool_postgres::Transaction;
 use electoral_log::messages::newtypes::SigningStatementKind;
 use sequent_core::services::keycloak::{get_tenant_realm, KeycloakAdminClient};
 use sequent_core::signing::{
-    CancelReason, RequesterSigning, SigningAction, SigningRequirement, SigningRule,
-    SigningRuleError, SigningScope, MAX_EXPIRES_MINUTES, MAX_SIGNATURES,
+    check_gate_floor, CancelReason, RequesterSigning, SigningAction, SigningRequirement,
+    SigningRule, SigningRuleError, SigningScope, MAX_EXPIRES_MINUTES, MAX_SIGNATURES,
 };
 use sequent_core::types::ceremonies::CeremoniesPolicy;
 use sequent_core::types::permissions::Permissions;
@@ -74,7 +74,9 @@ pub async fn list_rules(
     election_event_id: Uuid,
 ) -> Result<Vec<RuleView>> {
     let saved = list_signing_rules(hasura_transaction, tenant_id, election_event_id).await?;
+    // An action that applies another's rule has no rule of its own to list.
     Ok(SigningAction::iter()
+        .filter(|action| action.rule_action() == *action)
         .map(
             |action| match saved.iter().find(|row| row.rule.action == action) {
                 Some(row) => RuleView {
@@ -187,7 +189,13 @@ pub async fn capacity(
         }
         SigningScope::Event | SigningScope::Trustee => (signers.len(), vec![]),
     };
-    let saved = effective_rule(hasura_transaction, tenant_id, election_event_id, action).await?;
+    // Capacity is configuration, not authorization. The setup UI reads
+    // every action's roles before its first required rule is saved. The
+    // execution guard must still refuse a missing or off HSM rule.
+    let saved = get_signing_rule(hasura_transaction, tenant_id, election_event_id, action)
+        .await?
+        .map(|row| row.rule)
+        .unwrap_or_else(|| SigningRule::default_for(action));
     let signatures = usize::from(signatures.unwrap_or_else(|| saved.required()));
     let requester_out = requester_signing.unwrap_or(saved.requester_signing_effective())
         == RequesterSigning::NotAllowed
@@ -430,11 +438,8 @@ async fn event_ceremonies_policy(
         .unwrap_or(CeremoniesPolicy::MANUAL_CEREMONIES))
 }
 
-/// Makes every database change of a rule save; see the module
-/// documentation. The caller holds `signing-rules-write`, called
-/// [`SigningRoleAdmin::prepare`] before when the roles change, and ends
-/// with [`commit_rule`].
-#[instrument(skip(hasura_transaction, keycloak_transaction), err)]
+/// Makes every database change of a rule save without the settings gate:
+/// for seeding and tests. The save route uses [`save_signed_rule`].
 pub async fn save_rule(
     hasura_transaction: &Transaction<'_>,
     keycloak_transaction: &Transaction<'_>,
@@ -442,6 +447,57 @@ pub async fn save_rule(
     tenant_id: Uuid,
     election_event_id: Uuid,
     input: &SaveRuleInput,
+) -> SigningResult<SavedRule> {
+    save_rule_with(
+        hasura_transaction,
+        keycloak_transaction,
+        caller,
+        tenant_id,
+        election_event_id,
+        input,
+        None,
+    )
+    .await
+}
+
+/// [`save_rule`] applying the completed settings-change request
+/// `request_id`, which must sign exactly this change
+/// ([`settings_gate::consume`]); it is used up in the same transaction,
+/// under the same locks, so the change applies once.
+pub async fn save_signed_rule(
+    hasura_transaction: &Transaction<'_>,
+    keycloak_transaction: &Transaction<'_>,
+    caller: &SigningCaller,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    input: &SaveRuleInput,
+    request_id: Uuid,
+) -> SigningResult<SavedRule> {
+    save_rule_with(
+        hasura_transaction,
+        keycloak_transaction,
+        caller,
+        tenant_id,
+        election_event_id,
+        input,
+        Some(request_id),
+    )
+    .await
+}
+
+/// Makes every database change of a rule save; see the module
+/// documentation. The caller holds `signing-rules-write`, called
+/// [`SigningRoleAdmin::prepare`] before when the roles change, and ends
+/// with [`commit_rule`].
+#[instrument(skip(hasura_transaction, keycloak_transaction), err)]
+async fn save_rule_with(
+    hasura_transaction: &Transaction<'_>,
+    keycloak_transaction: &Transaction<'_>,
+    caller: &SigningCaller,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    input: &SaveRuleInput,
+    signed_by: Option<Uuid>,
 ) -> SigningResult<SavedRule> {
     let requested = input.roles.clone().unwrap_or_default();
     let changes_roles = !requested.add.is_empty() || !requested.remove.is_empty();
@@ -452,6 +508,17 @@ pub async fn save_rule(
         ));
     }
     let action = input.action;
+    // Design Publish has no rule of its own: it applies Publish's.
+    if action.rule_action() != action {
+        return Err(SigningError::invalid(
+            InvalidReason::Input,
+            format!(
+                "{} follows the rule of {}; change that rule instead.",
+                action_title(action),
+                action_title(action.rule_action())
+            ),
+        ));
+    }
     let rule = SigningRule {
         action,
         requirement: input.requirement,
@@ -461,6 +528,13 @@ pub async fn save_rule(
         revision: input.expected_revision,
     };
     validate(&rule)?;
+    // The settings gate can't switch itself off, signed or not.
+    check_gate_floor(settings_gate::GATE, &rule).map_err(settings_gate::refusal)?;
+    if super::operational_policy::direct_hsm_approval_build() && !rule.is_required() {
+        return Err(SigningError::Forbidden(
+            "This installation requires HSM approval for protected actions.".into(),
+        ));
+    }
     let realm = get_tenant_realm(&tenant_id.to_string());
     let added = resolve_groups(keycloak_transaction, &realm, action, &requested.add, false).await?;
     let removed = resolve_groups(
@@ -497,6 +571,20 @@ pub async fn save_rule(
             InvalidReason::LockedDown,
             "The election event is locked down; its signing rules can't change.",
         ));
+    }
+    // Under the event locks, before anything is written: the signed
+    // request for exactly this change, used up here.
+    if let Some(request_id) = signed_by {
+        let change = settings_gate::rule_change(tenant_id, election_event_id, input)?;
+        settings_gate::consume(
+            hasura_transaction,
+            caller,
+            tenant_id,
+            election_event_id,
+            request_id,
+            &change,
+        )
+        .await?;
     }
     // With automated ceremonies no trustee takes the step, so a rule that
     // needs their signature would be bypassed.
@@ -631,10 +719,15 @@ pub async fn save_rule(
     .ok_or_else(|| SigningError::Conflict("Another save came first.".into()))?;
 
     let mut cancelled = vec![];
-    for waiting in
-        list_waiting_signing_requests(hasura_transaction, tenant_id, election_event_id, action)
-            .await?
-    {
+    // The actions that apply this rule: Publish's also governs Design Publish.
+    let mut waiting_requests = vec![];
+    for ruled in SigningAction::iter().filter(|ruled| ruled.rule_action() == action) {
+        waiting_requests.extend(
+            list_waiting_signing_requests(hasura_transaction, tenant_id, election_event_id, ruled)
+                .await?,
+        );
+    }
+    for waiting in waiting_requests {
         let Some(locked) =
             lock_signing_request(hasura_transaction, tenant_id, election_event_id, waiting.id)
                 .await?

@@ -45,3 +45,13 @@ pub fn authorize(
     manifest.check_compatible()?;
     identity.require(manifest.operation(operation)?.permission)
 }
+
+/// Authorization for a host-only operation, which no gateway request can name.
+pub fn authorize_host(
+    manifest: &Manifest,
+    operation: &str,
+    identity: &Identity,
+) -> Result<(), PluginError> {
+    manifest.check_compatible()?;
+    identity.require(manifest.host_operation(operation)?.permission)
+}

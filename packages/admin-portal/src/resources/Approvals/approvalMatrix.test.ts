@@ -3,7 +3,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import i18next from "i18next"
+import cat from "@/translations/cat"
 import en from "@/translations/en"
+import es from "@/translations/es"
+import eu from "@/translations/eu"
+import fr from "@/translations/fr"
+import gl from "@/translations/gl"
+import nl from "@/translations/nl"
+import tl from "@/translations/tl"
 import {IApplicationsStatus} from "@/types/applications"
 import {
     EDifferingFields,
@@ -448,4 +455,69 @@ describe("rejectionReasonKey", () => {
             "approvalsScreen.reject.reasons.EMAIL_IN_USE"
         )
     })
+
+    it("reads the reason for details that differ by its name", () => {
+        expect(rejectionReasonKey("DETAILS_DIFFER")).toBe(
+            "approvalsScreen.matrix.reasons.DETAILS_DIFFER"
+        )
+        expect(t(rejectionReasonKey("DETAILS_DIFFER"))).toBe("Details differ")
+    })
+})
+
+describe("details that differ", () => {
+    const reviewed = (): IApprovalMatrix => {
+        const matrix = comelec()
+        matrix.rules[4].then = {decision: PENDING, reason: EMatrixReason.DETAILS_DIFFER}
+        return matrix
+    }
+
+    it("is a reason a rule can give", () => {
+        expect(readMatrix(JSON.parse(JSON.stringify(reviewed())))).toEqual(reviewed())
+        expect(validateMatrix(reviewed())).toEqual([])
+        expect(matrixChanges(comelec(), reviewed(), t)).toEqual(["Rule 5 changed"])
+    })
+
+    it("can't be the reason of a rejection", () => {
+        const matrix = comelec()
+        matrix.rules[4].then = {decision: REJECTED, reason: EMatrixReason.DETAILS_DIFFER}
+        matrix.otherwise = {decision: REJECTED, reason: EMatrixReason.DETAILS_DIFFER}
+
+        expect(validateMatrix(matrix)).toEqual([
+            {code: EMatrixError.REASON_NEEDS_REVIEW, rule: 5},
+            {code: EMatrixError.REASON_NEEDS_REVIEW, rule: null},
+        ])
+        expect(t(`approvalsScreen.matrix.errors.${EMatrixError.REASON_NEEDS_REVIEW}`)).toBe(
+            "This reason tells the voter that an election officer will review the enrollment, so the rule must send it to a person."
+        )
+    })
+
+    it("tells the voter that an officer reviews the enrollment", () => {
+        expect(t(`approvalsScreen.matrix.voterText.${EMatrixReason.DETAILS_DIFFER}`)).toBe(
+            "Some of your details do not match the voter registry, so an election officer will review your enrollment."
+        )
+    })
+})
+
+describe("reason texts", () => {
+    const text = (group: object, key: string): string =>
+        String((group as Record<string, unknown>)[key] ?? "").trim()
+
+    it.each(Object.entries({cat, en, es, eu, fr, gl, nl, tl}))(
+        "name every reason and what the voter is told in %s",
+        (_, language) => {
+            const {reasons, voterText} = language.translations.approvalsScreen.matrix
+            const missing = Object.values(EMatrixReason).filter(
+                (reason) => !text(reasons, reason) || !text(voterText, reason)
+            )
+            expect(missing).toEqual([])
+        }
+    )
+
+    it.each(Object.entries({cat, en, es, eu, fr, gl, nl, tl}))(
+        "explain every matrix error in %s",
+        (_, language) => {
+            const {errors} = language.translations.approvalsScreen.matrix
+            expect(Object.values(EMatrixError).filter((code) => !text(errors, code))).toEqual([])
+        }
+    )
 })

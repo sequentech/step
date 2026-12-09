@@ -4,12 +4,14 @@
 
 use crate::adapters::keys_ceremony::{ElectoralLogKeysCeremonyAudit, PgKeysCeremonyStore};
 use crate::adapters::system::{RandomIds, SystemClock};
-pub use crate::domain::keys_ceremony::CustodyRequestDownloadUnavailable;
 use crate::domain::keys_ceremony::{
     ceremony_policy, ceremony_settings, covers_permission_labels, parse_user_permission_labels,
     unique_permission_labels, validate_election_without_ceremony,
     validate_event_without_ceremonies, validate_new_ceremony_trustees,
     validate_no_default_ceremony, KeygenAuditEntry, NewKeysCeremony,
+};
+pub use crate::domain::keys_ceremony::{
+    may_create_all_elections_ceremony, CustodyRequestDownloadUnavailable,
 };
 use crate::domain::keys_ceremony::{next_board_step, KeysBoardStep};
 use crate::ports::clock::{Clock, IdGenerator};
@@ -18,18 +20,21 @@ use crate::ports::keys_ceremony::{
     KeysCeremonyAudit, KeysCeremonyElectionEvents, KeysCeremonyElections, KeysCeremonyTrustees,
 };
 use crate::postgres::keys_ceremony;
-use crate::postgres::trustee;
+use crate::postgres::trustee::{self, TrusteeRunnerBinding, TrusteeRunnerIdentity};
 use crate::services::ceremonies::serialize_logs::*;
 use crate::services::election_event_board::get_election_event_board;
+use crate::services::trustee_registration::TrusteeKeysError;
+use crate::services::trustee_updates::{ceremony_custody, sealed_keys_file};
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use protocol_board::{generate_manager, initial_trustees, Committee, DkgBoard, RawTrusteeRecord};
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::ceremonies::{
-    CeremoniesPolicy, KeysCeremonyExecutionStatus, KeysCeremonyStatus,
+    CeremoniesPolicy, KeysCeremonyExecutionStatus, KeysCeremonyStatus, TrusteeKeysCustody,
 };
 use sequent_core::types::hasura::core::KeysCeremony;
-use tracing::{event, info, instrument, Level};
+use std::collections::HashMap;
+use tracing::{event, info, instrument, warn, Level};
 
 /// Immutable custody challenge of a listed trustee. No private keys leave the runner.
 pub async fn custody_request(
@@ -65,7 +70,8 @@ pub async fn custody_request(
     })
 }
 
-/// Download the public challenge for the native trustee tool.
+/// Download the public challenge for the native trustee tool or, for a
+/// trustee whose keys are sealed, the sealed keys file its runner made.
 #[instrument(skip(transaction, claims), err)]
 pub async fn get_custody_request(
     transaction: &Transaction<'_>,
@@ -88,15 +94,31 @@ pub async fn get_custody_request(
     )
     .await?;
     let status = validate_custody_request_download(&ceremony, &name)?;
-    let request = custody_request(
-        transaction,
-        &tenant_id,
-        &election_event_id,
-        &name,
-        &ceremony,
-        None,
-    )
-    .await?;
+    let file = match ceremony_custody(&ceremony, &name)? {
+        TrusteeKeysCustody::SELF_HELD => serde_json::to_string_pretty(
+            &custody_request(
+                transaction,
+                &tenant_id,
+                &election_event_id,
+                &name,
+                &ceremony,
+                None,
+            )
+            .await?,
+        )?,
+        TrusteeKeysCustody::HSM_SEALED => {
+            let trustee = trustee::get_trustee_by_name(transaction, &tenant_id, &name).await?;
+            sealed_keys_file(
+                transaction,
+                &tenant_id,
+                &election_event_id,
+                &keys_ceremony_id,
+                &trustee.id,
+            )
+            .await?
+            .ok_or(TrusteeKeysError::SealedKeysPending)?
+        }
+    };
     let next = with_custody_request_retrieved(
         &status,
         &name,
@@ -111,7 +133,7 @@ pub async fn get_custody_request(
         &ceremony.execution_status()?.to_string(),
     )
     .await?;
-    Ok(serde_json::to_string_pretty(&request)?)
+    Ok(file)
 }
 
 /// Check a scoped native custody proof without recording a status change.
@@ -279,6 +301,54 @@ pub struct KeysCeremonyRequest<'a> {
     pub policy: CeremoniesPolicy,
 }
 
+/// Who holds the keys of `row` in a new keys ceremony: the HSM when a runner
+/// manages it (`identities`, written only by runners' registrations and kept
+/// across a reset) or when its annotations declare it; otherwise what its
+/// annotations say. Relabelling a runner-managed row SELF_HELD doesn't take
+/// it out of the runner's check.
+fn effective_custody(
+    row: &sequent_core::types::hasura::core::Trustee,
+    identities: &[TrusteeRunnerIdentity],
+) -> Result<TrusteeKeysCustody> {
+    let declared = trustee::trustee_custody(row)?;
+    if identities.iter().any(|identity| identity.manages(row)) {
+        return Ok(TrusteeKeysCustody::HSM_SEALED);
+    }
+    Ok(declared)
+}
+
+/// Refuses, with [`TrusteeKeysError::RunnerNotRegistered`], a ceremony whose
+/// runner-managed or HSM-declared trustees have rows that are not exactly
+/// what their runners registered: same tenant, trustee id and name, and both
+/// public keys. A tenant reset restores older rows and empties the bindings,
+/// and a row's public fields and annotations are editable, so only the
+/// runner's own registration says that it holds the keys. The runner
+/// registers its current keys again on its own, so the error asks to retry.
+fn check_runner_bindings(
+    trustees: &[sequent_core::types::hasura::core::Trustee],
+    custodies: &HashMap<Option<String>, TrusteeKeysCustody>,
+    bindings: &[TrusteeRunnerBinding],
+) -> Result<()> {
+    let unbound = trustees
+        .iter()
+        .filter(|row| custodies.get(&row.name) == Some(&TrusteeKeysCustody::HSM_SEALED))
+        .filter(|row| !bindings.iter().any(|binding| binding.binds(row)))
+        .map(|row| row.name.clone().unwrap_or_else(|| row.id.clone()))
+        .collect::<Vec<_>>();
+    if unbound.is_empty() {
+        return Ok(());
+    }
+    warn!(
+        trustees = ?unbound,
+        "a keys ceremony is refused until the HSM runners of these trustees register their current keys"
+    );
+    let error = anyhow::Error::new(TrusteeKeysError::RunnerNotRegistered);
+    Err(error.context(format!(
+        "trustees {}: their HSM runners have not registered the keys the platform holds for them; retry in a few minutes",
+        unbound.join(", ")
+    )))
+}
+
 /// Creates a keys ceremony, assigns it to its elections and records it in the
 /// electoral log. Returns the id of the new ceremony.
 pub async fn start_keys_ceremony<S, A, C, I>(
@@ -306,12 +376,44 @@ where
         policy,
     } = request;
 
+    // The reset fence comes first, tenant then trustees: a reset's claim
+    // waits for this transaction, and no ceremony starts while the tenant
+    // is RESETTING.
+    if store.hold_against_reset(tenant_id).await? {
+        return Err(TrusteeKeysError::TenantResetting.into());
+    }
+    // No runner registers new keys for these trustees until the ceremony is
+    // stored with the keys read here.
+    store.lock_trustee_registration_shared(tenant_id).await?;
     // verify trustee names and fetch their objects to get their ids
     let trustees = store
         .trustees_by_name(tenant_id, &trustee_names)
         .await
         .with_context(|| "can't find trustees")?;
     validate_new_ceremony_trustees(trustee_names.len(), trustees.len(), threshold)?;
+    // A trustee a runner manages, as its protected registration recorded,
+    // takes part as sealed whatever its editable annotations say.
+    let identities = store.runner_identities(tenant_id).await?;
+    let custodies = trustees
+        .iter()
+        .map(|row| Ok((row.name.clone(), effective_custody(row, &identities)?)))
+        .collect::<Result<HashMap<_, _>>>()?;
+    let sealed = custodies
+        .values()
+        .filter(|custody| **custody == TrusteeKeysCustody::HSM_SEALED)
+        .count();
+    if sealed > 0 && policy == CeremoniesPolicy::AUTOMATED_CEREMONIES {
+        return Err(TrusteeKeysError::AutomatedCeremony.into());
+    }
+    if sealed > 0 {
+        let sealed_ids = trustees
+            .iter()
+            .filter(|row| custodies.get(&row.name) == Some(&TrusteeKeysCustody::HSM_SEALED))
+            .map(|row| row.id.clone())
+            .collect::<Vec<_>>();
+        let bindings = store.runner_bindings(tenant_id, &sealed_ids).await?;
+        check_runner_bindings(&trustees, &custodies, &bindings)?;
+    }
 
     // get the election event
     let election_event = store.election_event(tenant_id, election_event_id).await?;
@@ -355,13 +457,26 @@ where
     let committee = Committee::new(&raw_trustees)?;
     let manager = generate_manager();
     let dkg = DkgBoard::new(&keys_ceremony_uuid, &manager, &committee, threshold)?;
+    let mut ceremony_trustees = initial_trustees(&committee);
+    for ceremony_trustee in &mut ceremony_trustees {
+        if let Some(custody) = custodies.get(&Some(ceremony_trustee.name.clone())) {
+            ceremony_trustee.keys_custody = *custody;
+        }
+    }
+    if sealed > 0 {
+        info!(
+            keys_ceremony_id = %keys_ceremony_id,
+            "starting a keys ceremony with {sealed} of its {} trustees' keys sealed to the HSM",
+            ceremony_trustees.len()
+        );
+    }
     let status = serde_json::to_value(KeysCeremonyStatus {
         stop_date: None,
         public_key: None,
         public_key_hash: None,
         failure: None,
         logs: generate_keys_initial_log_at(&trustee_names, clock.now()),
-        trustees: initial_trustees(&committee),
+        trustees: ceremony_trustees,
     })?;
     let is_default = election_id.is_none();
 

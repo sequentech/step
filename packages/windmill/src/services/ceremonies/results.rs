@@ -14,6 +14,11 @@ use crate::postgres::results_contest::insert_results_contests;
 use crate::postgres::results_contest_candidate::insert_results_contest_candidates;
 use crate::postgres::results_election::insert_results_elections;
 use crate::postgres::results_event::insert_results_event;
+use crate::postgres::tally_provenance::{
+    fallback_results_event, latest_session_results_event, record_results_documents_provenance,
+    record_tally_document_provenance, record_tally_results_provenance, TallyDocumentProvenance,
+    TallyFileKind,
+};
 use crate::services::ceremonies::result_documents::save_result_documents;
 use crate::services::documents::upload_and_return_document;
 use anyhow::{anyhow, Context, Result};
@@ -31,7 +36,7 @@ use std::cmp;
 use std::path::PathBuf;
 use tempfile::{NamedTempFile, TempPath};
 use tracing::info;
-use tracing::{event, instrument, Level};
+use tracing::{event, instrument, warn, Level};
 use uuid::Uuid;
 use velvet::cli::state::State;
 use velvet::pipes::generate_db::DATABASE_FILENAME;
@@ -368,6 +373,7 @@ pub async fn process_results_tables(
     tally_type_enum: TallyType,
     sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
     force_new_id: bool,
+    execution_complete: bool,
 ) -> Result<Option<String>> {
     let results_event_id_opt = generate_results_id_if_necessary(
         hasura_transaction,
@@ -381,35 +387,100 @@ pub async fn process_results_tables(
     )
     .await?;
 
-    if let (Some(results_event_id), Some(state)) = (results_event_id_opt.clone(), state_opt) {
-        if let Ok(results) = state.get_results(false) {
-            save_results(
+    if let (Some(results_event_id), Some(state)) = (results_event_id_opt.clone(), &state_opt) {
+        // The results event was created by this run: without its results no
+        // provenance is recorded and its SQLite would be left unrecorded, so
+        // the tally fails and rolls back instead.
+        let results = state
+            .get_results(false)
+            .with_context(|| format!("Error reading the results of {results_event_id}"))?;
+        save_results(
+            hasura_transaction,
+            results.clone(),
+            tenant_id,
+            election_event_id,
+            &results_event_id,
+        )
+        .await?;
+        // The results event's tally session and Posts, from this task
+        // and its results, in the transaction that inserted it: the
+        // tally session and execution rows are editable by admin-user.
+        // Recorded before the files, which are recorded as its own.
+        let tallied: Vec<String> = results
+            .iter()
+            .map(|result| result.election_id.clone())
+            .collect();
+        let recorded = !tallied.is_empty();
+        if recorded {
+            record_tally_results_provenance(
                 hasura_transaction,
-                results.clone(),
                 tenant_id,
                 election_event_id,
                 &results_event_id,
+                tally_session_id,
+                &tallied,
             )
             .await?;
-            save_result_documents(
+        } else {
+            warn!("Results event {results_event_id} counts no Post: no provenance recorded");
+        }
+        save_result_documents(
+            hasura_transaction,
+            results.clone(),
+            tenant_id,
+            election_event_id,
+            tally_session_id,
+            &results_event_id,
+            base_tally_path,
+            areas,
+            default_language,
+            tally_type_enum,
+            sqlite_transaction_opt,
+            execution_complete,
+        )
+        .await?;
+        // Every file the results rows of this results event now list (its
+        // archives, and each Post's, country's and contest's reports) is
+        // recorded as its file, with its Post, in this transaction.
+        if recorded {
+            record_results_documents_provenance(
                 hasura_transaction,
-                results.clone(),
                 tenant_id,
                 election_event_id,
-                tally_session_id,
                 &results_event_id,
-                base_tally_path,
-                areas,
-                default_language,
-                tally_type_enum,
-                sqlite_transaction_opt,
+                tally_session_id,
             )
             .await?;
         }
 
         Ok(results_event_id_opt)
     } else {
-        Ok(previous_execution.results_event_id)
+        // No results event was created: the run goes on with the newest one
+        // the tally worker recorded for this session, never with the one the
+        // last execution (editable by admin-user) names. Only a session with
+        // no recorded results (a legacy one) goes on with the execution's.
+        let recorded = latest_session_results_event(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            tally_session_id,
+        )
+        .await?;
+        let tallied: Option<Vec<String>> = match (&recorded, &state_opt) {
+            (Some(_), Some(state)) => {
+                let results = state
+                    .get_results(false)
+                    .context("Error reading the tally's results")?;
+                let posts = results.iter().map(|result| result.election_id.clone());
+                Some(posts.collect())
+            }
+            _ => None,
+        };
+        fallback_results_event(
+            recorded.as_ref(),
+            previous_execution.results_event_id.as_deref(),
+            tallied.as_deref(),
+        )
     }
 }
 
@@ -428,6 +499,7 @@ pub async fn populate_results_tables(
     tally_type_enum: TallyType,
     is_empty: bool,
     force_new_id: bool,
+    execution_complete: bool,
 ) -> Result<(Option<String>, Option<TallySessionDocuments>)> {
     let velvet_output_dir = base_tally_path.join("output");
     let base_database_path = velvet_output_dir.join(PipeNameOutputDir::GenerateDatabase.as_ref());
@@ -455,6 +527,7 @@ pub async fn populate_results_tables(
                         tally_type_enum,
                         Some(&sqlite_transaction),
                         force_new_id,
+                        execution_complete,
                     )
                     .await
                 })?;
@@ -480,6 +553,7 @@ pub async fn populate_results_tables(
                         tally_type_enum,
                         None,
                         force_new_id,
+                        execution_complete,
                     )
                     .await
                 })?;
@@ -505,6 +579,24 @@ pub async fn populate_results_tables(
             false,
         )
         .await?;
+
+        // The SQLite holds every Post of its results event: it is recorded
+        // as that results event's file, which must be of this tally session.
+        // It is left unrecorded only in a session with no recorded results
+        // (a legacy one); in any other session that fails the tally.
+        let provenance = record_tally_document_provenance(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            &document_id,
+            results_event_id,
+            tally_session_id,
+            TallyFileKind::Sqlite,
+        )
+        .await?;
+        if provenance == TallyDocumentProvenance::Legacy {
+            warn!("Tally session {tally_session_id} has no provenance: its SQLite is not recorded");
+        }
 
         let documents = TallySessionDocuments {
             sqlite: Some(document_id.to_string()),

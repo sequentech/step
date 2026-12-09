@@ -12,6 +12,11 @@ export const GENERATE_BALLOT_PUBLICATION = gql`
                 execution_status
                 logs
             }
+            skipped_elections {
+                election_id
+                election_name
+                reason
+            }
         }
     }
 `

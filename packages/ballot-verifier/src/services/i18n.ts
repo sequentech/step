@@ -8,6 +8,12 @@ import catalanTranslation from "../translations/cat"
 import frenchTranslation from "../translations/fr"
 import tagalogTranslation from "../translations/tl"
 import galegoTranslation from "../translations/gl"
+import {ballotFaceTranslations} from "../translations/ballotFace"
+import merge from "lodash/merge"
+
+// The verifier's own strings win over the ballot face's, which come from the voting portal.
+const withBallotFace = (lang: keyof typeof ballotFaceTranslations, own: object) =>
+    merge({}, {translations: ballotFaceTranslations[lang]}, own)
 
 export const getLanguageFromURL = () => {
     const params = new URLSearchParams(window.location.search)
@@ -16,12 +22,12 @@ export const getLanguageFromURL = () => {
 
 initializeLanguages(
     {
-        en: englishTranslation,
-        es: spanishTranslation,
-        cat: catalanTranslation,
-        fr: frenchTranslation,
-        tl: tagalogTranslation,
-        gl: galegoTranslation,
+        en: withBallotFace("en", englishTranslation),
+        es: withBallotFace("es", spanishTranslation),
+        cat: withBallotFace("cat", catalanTranslation),
+        fr: withBallotFace("fr", frenchTranslation),
+        tl: withBallotFace("tl", tagalogTranslation),
+        gl: withBallotFace("gl", galegoTranslation),
     },
     getLanguageFromURL(),
     ETranslationScope.BALLOT_VERIFIER

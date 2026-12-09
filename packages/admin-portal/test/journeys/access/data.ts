@@ -292,7 +292,10 @@ export function mockTenantScreen(portal: PortalServices, options: TenantScreenOp
 
 export async function openUsersAndRoles(page: Page, portal: PortalServices) {
     await page.goto(`${portal.origin}/user-roles?lang=en`)
-    await expect(page.getByText("Users and Roles", {exact: true})).toBeVisible()
+    // The screen's title, not the side menu's entry of the same name.
+    await expect(
+        page.locator("#main-content").getByText("Users and Roles", {exact: true})
+    ).toBeVisible()
 }
 
 export const PENDING_APPLICATION_ID = "99999999-9999-4999-8999-999999999901"

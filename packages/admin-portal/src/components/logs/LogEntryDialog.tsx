@@ -20,6 +20,7 @@ import {
     type LogValue,
 } from "./logEntryDetails"
 import {logFieldLabelKey, logObjectTypeKey} from "./logFieldLabels"
+import {EProviderEndpoint} from "@/types/messaging"
 import {ballotLogDetails, pseudonymResolution} from "./ballotLogDetails"
 import {BallotEntryProof} from "./BallotEntryProof"
 import {logMessage} from "./logMessage"
@@ -162,7 +163,13 @@ const Mono: React.FC<React.PropsWithChildren> = ({children}) => (
     </Box>
 )
 
-const valueText = (t: TFunction, value: LogValue): string => {
+const valueText = (t: TFunction, value: LogValue, messagingEndpoint: boolean): string => {
+    if (messagingEndpoint && value === EProviderEndpoint.FAKE_PROVIDER) {
+        return String(t("messaging.providerChoice.local"))
+    }
+    if (messagingEndpoint && value === EProviderEndpoint.PROVIDER) {
+        return String(t("messaging.providerChoice.real"))
+    }
     if (value === null) return String(t("logsScreen.entry.values.none"))
     if (typeof value === "boolean") {
         return String(t(value ? "logsScreen.entry.values.yes" : "logsScreen.entry.values.no"))
@@ -220,6 +227,9 @@ const ChangesTable: React.FC<{objectType: string | null; changes: ILogChange[]}>
             <tbody>
                 {changes.map((change) => {
                     const labelKey = logFieldLabelKey(objectType, change.path)
+                    const messagingEndpoint =
+                        objectType === "messaging_account" &&
+                        change.path.endsWith(".provider_endpoint")
                     return (
                         <tr key={change.path}>
                             <Box component="th" scope="row" sx={{...CELL, fontWeight: 400}}>
@@ -251,10 +261,10 @@ const ChangesTable: React.FC<{objectType: string | null; changes: ILogChange[]}>
                             ) : (
                                 <>
                                     <Box component="td" sx={CELL}>
-                                        {valueText(t, change.old)}
+                                        {valueText(t, change.old, messagingEndpoint)}
                                     </Box>
                                     <Box component="td" sx={CELL}>
-                                        {valueText(t, change.new)}
+                                        {valueText(t, change.new, messagingEndpoint)}
                                     </Box>
                                 </>
                             )}
@@ -823,6 +833,21 @@ const EntryContent: React.FC<{entry: ILogRow; log: ILogTarget; zone: string}> = 
                         ) : !ballot && signatures.systemSignature ? (
                             <Fact label={String(t("logsScreen.entry.signatures.systemSignature"))}>
                                 <Shortened value={signatures.systemSignature} />
+                            </Fact>
+                        ) : null}
+                        {log.kind === ELogScope.EVENT && view.approverKeyFingerprint ? (
+                            <Fact
+                                label={String(
+                                    t("logsScreen.entry.signatures.approverKeyFingerprint")
+                                )}
+                                detail={t(
+                                    "logsScreen.entry.signatures.approverKeyFingerprintDetail"
+                                )}
+                                wide
+                            >
+                                <Box component="code" sx={{...MONO, userSelect: "all"}}>
+                                    {view.approverKeyFingerprint}
+                                </Box>
                             </Fact>
                         ) : null}
                         {view.publicKey ? (

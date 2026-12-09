@@ -25,7 +25,10 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use tokio_postgres::error::SqlState;
 use uuid::Uuid;
+use windmill::adapters::keys_ceremony::PgKeysCeremonyStore;
+use windmill::ports::keys_ceremony::KeysCeremonyTrustees;
 use windmill::postgres::election as election_postgres;
+use windmill::postgres::trustee::{TrusteeRunnerBinding, TrusteeRunnerIdentity};
 use windmill::postgres::{
     keys_ceremony, tally_session, tally_session_contest, tally_session_execution, trustee,
 };
@@ -1070,6 +1073,353 @@ async fn get_all_trustees_returns_every_trustee_of_the_tenant_only() {
         sorted(trustees.into_iter().map(|trustee| trustee.id).collect()),
         [w.id(10), w.id(11)]
     );
+    tx.rollback().await.unwrap();
+}
+
+// trustee runners: what an HSM runner's authenticated registration recorded
+
+/// A trustee row with both public keys.
+async fn keyed_trustee_row(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    id: &str,
+    name: &str,
+    signing: &str,
+    share: &str,
+) {
+    tx.execute(
+        "INSERT INTO sequent_backend.trustee
+                 (id, tenant_id, name, public_key, share_encryption_public_key)
+             VALUES ($1::text::uuid, $2::text::uuid, $3, $4, $5)",
+        &[&id, &tenant, &name, &signing, &share],
+    )
+    .await
+    .unwrap();
+}
+
+fn binding(tenant: &str, id: &str, name: &str, signing: &str, share: &str) -> TrusteeRunnerBinding {
+    TrusteeRunnerBinding {
+        tenant_id: tenant.into(),
+        trustee_id: id.into(),
+        trustee_name: name.into(),
+        signing_public_key: signing.into(),
+        share_encryption_public_key: share.into(),
+    }
+}
+
+fn identity(tenant: &str, name: &str, id: &str) -> TrusteeRunnerIdentity {
+    TrusteeRunnerIdentity {
+        tenant_id: tenant.into(),
+        trustee_name: name.into(),
+        trustee_id: id.into(),
+    }
+}
+
+async fn trustee_by_id(tx: &Transaction<'_>, tenant: &str, id: &str) -> Trustee {
+    let mut rows = trustee::get_trustees_by_id(tx, tenant, &vec![id.to_string()])
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1, "trustee {id} of tenant {tenant}");
+    rows.remove(0)
+}
+
+#[tokio::test]
+async fn runner_bindings_return_what_the_runner_registered_for_those_trustees_of_the_tenant() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    let (carol, dave, other) = (w.id(10), w.id(11), w.id(12));
+    keyed_trustee_row(&tx, &w.tenant, &carol, "carol", "sign-c", "share-c").await;
+    keyed_trustee_row(&tx, &w.tenant, &dave, "dave", "sign-d", "share-d").await;
+    keyed_trustee_row(&tx, &w.other_tenant, &other, "carol", "sign-c", "share-c").await;
+    for stored in [
+        binding(&w.tenant, &carol, "carol", "sign-c", "share-c"),
+        binding(&w.tenant, &dave, "dave", "sign-d", "share-d"),
+        binding(&w.other_tenant, &other, "carol", "sign-c", "share-c"),
+    ] {
+        trustee::upsert_runner_binding(&tx, &stored).await.unwrap();
+    }
+    let store = PgKeysCeremonyStore { transaction: &tx };
+
+    // Only the requested trustees, and never another tenant's even when its
+    // id is asked for.
+    let bindings = store
+        .runner_bindings(&w.tenant, &[carol.clone(), other.clone()])
+        .await
+        .unwrap();
+
+    assert_eq!(
+        bindings,
+        [binding(&w.tenant, &carol, "carol", "sign-c", "share-c")]
+    );
+    assert!(store
+        .runner_bindings(&w.tenant, &[])
+        .await
+        .unwrap()
+        .is_empty());
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_runner_binding_registered_again_replaces_the_keys_it_registered_before() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    let carol = w.id(10);
+    keyed_trustee_row(&tx, &w.tenant, &carol, "carol", "sign-new", "share-new").await;
+    trustee::upsert_runner_binding(
+        &tx,
+        &binding(&w.tenant, &carol, "carol", "sign-old", "share-old"),
+    )
+    .await
+    .unwrap();
+    let row = trustee_by_id(&tx, &w.tenant, &carol).await;
+    let store = PgKeysCeremonyStore { transaction: &tx };
+
+    let before = store
+        .runner_bindings(&w.tenant, &[carol.clone()])
+        .await
+        .unwrap();
+    trustee::upsert_runner_binding(
+        &tx,
+        &binding(&w.tenant, &carol, "carol", "sign-new", "share-new"),
+    )
+    .await
+    .unwrap();
+    let after = store
+        .runner_bindings(&w.tenant, &[carol.clone()])
+        .await
+        .unwrap();
+
+    // The older keys don't bind the row; the ones registered again do, and
+    // they are the only binding of the trustee.
+    assert_eq!(before.len(), 1);
+    assert!(!before[0].binds(&row));
+    assert_eq!(
+        after,
+        [binding(&w.tenant, &carol, "carol", "sign-new", "share-new")]
+    );
+    assert!(after[0].binds(&row));
+    assert_eq!(count(&tx, "trustee_runner_binding", &w.tenant).await, 1);
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_runner_binding_binds_only_exactly_the_stored_trustee_and_keys() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    let carol = w.id(10);
+    keyed_trustee_row(&tx, &w.tenant, &carol, "carol", "sign-c", "share-c").await;
+    trustee::upsert_runner_binding(
+        &tx,
+        &binding(&w.tenant, &carol, "carol", "sign-c", "share-c"),
+    )
+    .await
+    .unwrap();
+    let store = PgKeysCeremonyStore { transaction: &tx };
+    let stored = store
+        .runner_bindings(&w.tenant, &[carol.clone()])
+        .await
+        .unwrap()
+        .remove(0);
+    let row = trustee_by_id(&tx, &w.tenant, &carol).await;
+    assert!(stored.binds(&row));
+
+    // Each field the row is checked on: one changed, the row isn't bound.
+    let changed = [
+        Trustee {
+            tenant_id: w.other_tenant.clone(),
+            ..row.clone()
+        },
+        Trustee {
+            id: w.id(11),
+            ..row.clone()
+        },
+        Trustee {
+            name: Some("dave".into()),
+            ..row.clone()
+        },
+        Trustee {
+            name: None,
+            ..row.clone()
+        },
+        Trustee {
+            public_key: Some("sign-other".into()),
+            ..row.clone()
+        },
+        Trustee {
+            public_key: None,
+            ..row.clone()
+        },
+        Trustee {
+            share_encryption_public_key: Some("share-other".into()),
+            ..row.clone()
+        },
+        Trustee {
+            share_encryption_public_key: None,
+            ..row.clone()
+        },
+    ];
+    for row in &changed {
+        assert!(!stored.binds(row), "{row:?}");
+    }
+    // Editable fields that say nothing of the keys don't matter.
+    assert!(stored.binds(&Trustee {
+        annotations: Some(json!({"keys_custody": "SELF_HELD"})),
+        labels: Some(json!({"team": "a"})),
+        ..row
+    }));
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_runner_binding_is_refused_for_a_trustee_that_does_not_exist() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+
+    // A reset deletes the bindings with their trustees, so none can outlive
+    // the row it was registered for.
+    let error = trustee::upsert_runner_binding(
+        &tx,
+        &binding(&w.tenant, &w.id(11), "carol", "sign-c", "share-c"),
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(sql_state(&error), Some(SqlState::FOREIGN_KEY_VIOLATION));
+    assert_eq!(
+        error.to_string(),
+        format!("Error recording the runner's keys of trustee {}", w.id(11))
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn runner_bindings_reject_an_invalid_trustee_id_before_reading() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    let store = PgKeysCeremonyStore { transaction: &tx };
+
+    let error = store
+        .runner_bindings(&w.tenant, &[w.id(10), "carol".into()])
+        .await
+        .unwrap_err();
+
+    assert!(error.to_string().starts_with("invalid UUID 'carol'"));
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn runner_identities_follow_the_name_to_the_row_registered_last_in_the_tenant() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    // No foreign key to the trustee: a reset deletes and restores the rows.
+    let (first, restored, other) = (w.id(10), w.id(11), w.id(12));
+    trustee::upsert_runner_identity(&tx, &identity(&w.tenant, "carol", &first))
+        .await
+        .unwrap();
+    trustee::upsert_runner_identity(&tx, &identity(&w.other_tenant, "carol", &other))
+        .await
+        .unwrap();
+    let store = PgKeysCeremonyStore { transaction: &tx };
+    assert_eq!(
+        store.runner_identities(&w.tenant).await.unwrap(),
+        [identity(&w.tenant, "carol", &first)]
+    );
+
+    trustee::upsert_runner_identity(&tx, &identity(&w.tenant, "carol", &restored))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        store.runner_identities(&w.tenant).await.unwrap(),
+        [identity(&w.tenant, "carol", &restored)]
+    );
+    assert_eq!(
+        store.runner_identities(&w.other_tenant).await.unwrap(),
+        [identity(&w.other_tenant, "carol", &other)]
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_runner_identity_manages_its_row_or_its_name_in_its_tenant_only() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    let (registered, renamed, imported, unrelated, other) =
+        (w.id(10), w.id(11), w.id(12), w.id(13), w.id(14));
+    keyed_trustee_row(&tx, &w.tenant, &registered, "carol", "s", "e").await;
+    trustee_row(&tx, &w.tenant, &unrelated, "dave").await;
+    trustee_row(&tx, &w.other_tenant, &other, "carol").await;
+    trustee::upsert_runner_identity(&tx, &identity(&w.tenant, "carol", &registered))
+        .await
+        .unwrap();
+    let store = PgKeysCeremonyStore { transaction: &tx };
+    let stored = store.runner_identities(&w.tenant).await.unwrap().remove(0);
+    let row = trustee_by_id(&tx, &w.tenant, &registered).await;
+
+    // The row it registered, even renamed, and another row put back under
+    // its name.
+    assert!(stored.manages(&row));
+    assert!(stored.manages(&Trustee {
+        id: renamed,
+        ..row.clone()
+    }));
+    assert!(stored.manages(&Trustee {
+        name: Some("carol-renamed".into()),
+        ..row.clone()
+    }));
+    assert!(stored.manages(&Trustee {
+        id: imported,
+        annotations: Some(json!({"keys_custody": "SELF_HELD"})),
+        ..row.clone()
+    }));
+    // Neither another trustee nor a trustee of another tenant.
+    assert!(!stored.manages(&trustee_by_id(&tx, &w.tenant, &unrelated).await));
+    assert!(!stored.manages(&trustee_by_id(&tx, &w.other_tenant, &other).await));
+    assert!(!stored.manages(&Trustee {
+        tenant_id: w.other_tenant.clone(),
+        ..row
+    }));
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_runner_identity_is_refused_without_a_name() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+
+    let error = trustee::upsert_runner_identity(&tx, &identity(&w.tenant, " ", &w.id(10)))
+        .await
+        .unwrap_err();
+
+    assert_eq!(sql_state(&error), Some(SqlState::CHECK_VIOLATION));
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_ceremony_store_holds_only_a_tenant_being_reset_against_its_reset() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    let store = PgKeysCeremonyStore { transaction: &tx };
+    assert!(!store.hold_against_reset(&w.tenant).await.unwrap());
+
+    tx.execute(
+        "INSERT INTO sequent_backend.tenant_reset_state (tenant_id) VALUES ($1::text::uuid)",
+        &[&w.tenant],
+    )
+    .await
+    .unwrap();
+
+    assert!(store.hold_against_reset(&w.tenant).await.unwrap());
+    assert!(!store.hold_against_reset(&w.other_tenant).await.unwrap());
     tx.rollback().await.unwrap();
 }
 

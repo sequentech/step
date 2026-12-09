@@ -33,11 +33,10 @@
 //!   materialises the fallback as text. A plan with an English-only candidate comes
 //!   back with that name in every language. Every screen and every ballot shows
 //!   exactly what it showed before; only the plan's shape differs.
-//! - Bytes never travel in a cell. A logo, a candidate's photograph and a support
-//!   material keep their *file names* and lose their contents, which is why the
-//!   wizard says so when a workbook is opened.
+//! - A small PNG can be supplied inline in a candidate's image_data_url column.
+//!   Other attachments use the plan's file workflow rather than workbook cells.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -55,10 +54,14 @@ use crate::election_config::policy::{
 };
 use crate::election_config::problem::{Code, Problem, Report};
 use crate::election_config::report::{ReportFormat, ReportType};
+use crate::election_config::schedule_scope::{
+    has_scope, resolve_rows, ScheduleTarget,
+};
 use crate::election_config::sheet::SHEET_REPORTS;
 use crate::election_config::sheet::{Origin, Row, Sheet, Workbook};
 use crate::election_config::time::Timestamp;
 use crate::types::ceremonies::CeremoniesPolicy;
+use crate::types::scheduled_event::EventProcessors;
 use std::str::FromStr;
 
 /// A plan read out of a workbook, and anything odd about it.
@@ -82,6 +85,10 @@ const PLATFORM_SHEETS: &[&str] = &[
     "permissions",
     "templates",
     "reports",
+    // The ERT event's synthetic roster, carried whole to the build, which
+    // writes it as the ERT census member. Whether there is an ERT event is the
+    // plan's companion policy, never this sheet.
+    super::sheet::SHEET_ERT_VOTERS,
 ];
 
 /// Read a workbook as a plan.
@@ -90,19 +97,34 @@ const PLATFORM_SHEETS: &[&str] = &[
 /// the same split [`super::build::build`] makes, so the wizard and the janitor
 /// treat a bad document the same way.
 pub fn plan_from_workbook(workbook: &Workbook) -> Result<ReadPlan, Report> {
+    super::demo_credentials::reject_ordinary_credentials(workbook.sheets())?;
+    super::portable_messaging::validate_workbook_sheets(
+        workbook.sheets(),
+        None,
+    )
+    .map_err(Report::from_problem)?;
+    super::parameter_scope::from_rows(
+        workbook.rows(super::sheet::SHEET_PARAMETERS),
+        None,
+    )?;
     let mut report = Report::default();
     let mut plan = Blueprint {
         version: BLUEPRINT_VERSION,
         ..Blueprint::default()
     };
 
-    read_event(workbook, &mut plan, &mut report);
+    // The event row as the build reads it, presentation whole and all.
+    let event = event_row(workbook);
+    read_event(workbook, event.as_ref(), &mut plan, &mut report);
+    plan.keycloak_messages = read_login_texts(workbook);
 
-    let areas = read_areas(workbook, &mut report);
-    let (mut elections, by_election) = read_elections(workbook, &mut report);
+    // The ballot's rows as the build reads them, presentations spread.
+    let entities = entity_sheets(workbook);
+    let areas = read_areas(&entities, &mut report);
+    let (mut elections, by_election) = read_elections(&entities, &mut report);
     let by_contest =
-        read_contests(workbook, &mut elections, &by_election, &mut report);
-    read_candidates(workbook, &mut elections, &by_contest, &mut report);
+        read_contests(&entities, &mut elections, &by_election, &mut report);
+    read_candidates(&entities, &mut elections, &by_contest, &mut report);
     read_area_contests(
         workbook,
         &areas,
@@ -120,20 +142,42 @@ pub fn plan_from_workbook(workbook: &Workbook) -> Result<ReadPlan, Report> {
     read_schedule(workbook, &mut plan, &mut report);
     read_ceremony(workbook, &mut plan, &mut report);
     plan.messages = read_messages(workbook, &mut report);
+    let (message_templates, problems) =
+        super::message_templates::read(workbook);
+    plan.message_templates = message_templates;
+    for problem in problems {
+        report.push(problem);
+    }
     plan.contacts = read_contacts(workbook);
     plan.trustees = read_trustees(workbook);
     plan.notes = read_notes(workbook);
     match super::signing_sheet::PlannedSigning::from_workbook(workbook) {
-        Ok(signing) => plan.signing = signing,
+        Ok(signing) => {
+            if let Some(problem) = signing.receiver_notice("SigningRules") {
+                report.push(problem);
+            }
+            plan.signing = signing;
+        }
         Err(problems) => {
             for problem in problems {
                 report.push(problem);
             }
         }
     }
-    let (reports, platform) = lift_reports(carried(workbook));
+    // The delivery project plan: absent tab, absent plan; a header-only tab,
+    // an explicit empty one. Every bad row is reported against its cell.
+    match super::project_tasks::from_workbook(workbook) {
+        Ok(tasks) => plan.project_tasks = tasks,
+        Err(problems) => {
+            for problem in problems {
+                report.push(problem);
+            }
+        }
+    }
+    let (reports, platform) =
+        lift_reports(without_read_parameters(carried(workbook)));
     plan.reports = reports;
-    plan.platform = platform;
+    plan.platform.extend(platform);
     if let Err(problem) = super::messaging_config::from_plan(&plan) {
         report.push(problem);
     }
@@ -141,7 +185,9 @@ pub fn plan_from_workbook(workbook: &Workbook) -> Result<ReadPlan, Report> {
     if report.has_errors() {
         return Err(report);
     }
-    carry_unread_columns(workbook, &mut plan);
+    carry_unread_columns(&entities, event.as_ref(), &mut plan);
+    // After, because carry_unread_columns replaces the event's columns.
+    carry_ballot_identity(event.as_ref(), &mut plan);
     Ok(ReadPlan {
         sources: crate::election_config::sources::Sources {
             census: (!voters.is_empty()).then(|| {
@@ -207,7 +253,7 @@ fn text(row: &Row, column: &str) -> String {
     }
 }
 
-fn flag(row: &Row, column: &str) -> Option<bool> {
+pub(super) fn flag(row: &Row, column: &str) -> Option<bool> {
     match row.get(column) {
         Some(Value::Bool(value)) => Some(*value),
         Some(Value::String(value)) => {
@@ -327,11 +373,316 @@ fn portal_texts(row: &Row) -> BTreeMap<String, BTreeMap<String, String>> {
         .collect()
 }
 
+// -- the event's presentation --------------------------------------------------
+
+/// The Parameters key that replaces the event's whole presentation, and the
+/// prefix of the keys that set one path inside it (`build.rs`,
+/// `parameter_patches("election_event.")`).
+const PRESENTATION_PARAMETER: &str = "election_event.presentation";
+
+/// The Parameters prefix of the sign-in page's wording, one row per locale and
+/// key, which `keycloak_message_rows` writes from `Blueprint::keycloak_messages`.
+const LOGIN_TEXTS_PARAMETER: &str = "keycloak_event_realm.localizationTexts.";
+
+/// The Parameters sheet's rows as `(key, value)`, in sheet order.
+fn parameters(workbook: &Workbook) -> Vec<(String, Value)> {
+    workbook
+        .rows(super::sheet::SHEET_PARAMETERS)
+        .iter()
+        .filter(|row| !has_scope(row))
+        .filter_map(|row| {
+            let key = row.text("key")?.trim().to_string();
+            let value = row.get("value").filter(|value| !blank(value))?;
+            Some((key, value.clone()))
+        })
+        .collect()
+}
+
+/// The path inside the presentation a Parameters key sets: `Some("")` for the
+/// whole of it, `None` for a key about something else.
+fn presentation_path(key: &str) -> Option<&str> {
+    let rest = key.strip_prefix(PRESENTATION_PARAMETER)?;
+    if rest.is_empty() {
+        return Some("");
+    }
+    rest.strip_prefix('.').filter(|path| !path.is_empty())
+}
+
+/// A JSON object held as text, which is how a cell the reader did not coerce
+/// carries one.
+fn as_object(value: &Value) -> Option<Value> {
+    match value {
+        Value::Object(_) => Some(value.clone()),
+        Value::String(text) => serde_json::from_str::<Value>(text.trim())
+            .ok()
+            .filter(Value::is_object),
+        _ => None,
+    }
+}
+
+/// The event's row with its presentation in the dotted columns the plan reads.
+///
+/// A workbook keeps the event's display settings as one JSON `presentation`
+/// cell (the demo workbook's `ElectionEvent!B2:L2`), and may replace it whole
+/// from Parameters (`election_event.presentation`, applied after the row, see
+/// meta#15573). The readers below look up `presentation.language_conf.…`,
+/// `presentation.css` and the rest one column each, so an event whose
+/// presentation arrived as an object opened with no languages, no CSS, no logo
+/// and no portal wording, and the build then restored them from the carried
+/// cell. Spreading the presentation the build applies into those columns makes
+/// the wizard show what the build makes.
+///
+/// `presentation.i18n.<lang>` stays one object per language: its keys are
+/// dotted (`votingPortal:breadcrumbSteps.electionList`), and the readers take
+/// it whole. A column the row states on its own wins over the object, as it
+/// does in the build, which applies it later.
+fn event_row(workbook: &Workbook) -> Option<Row> {
+    let mut row = workbook.rows("electionevent").first()?.clone();
+
+    let mut whole: Option<Value> = None;
+    let mut at = row
+        .cells
+        .iter()
+        .position(|(header, _)| header == "presentation");
+    if let Some(index) = at {
+        whole = as_object(&row.cells[index].1);
+    }
+    let mut patches: Vec<(String, Value)> = Vec::new();
+    for (key, value) in parameters(workbook) {
+        match presentation_path(&key) {
+            None => {}
+            Some("") => {
+                // The build replaces the presentation the row made, its own
+                // dotted columns included, and any path set before this one.
+                let Some(object) = as_object(&value) else {
+                    continue;
+                };
+                whole = Some(object);
+                patches.clear();
+                row.cells
+                    .retain(|(header, _)| !header.starts_with("presentation."));
+                at = row
+                    .cells
+                    .iter()
+                    .position(|(header, _)| header == "presentation");
+            }
+            Some(path) => {
+                patches.push((format!("presentation.{path}"), value));
+            }
+        }
+    }
+
+    if let Some(whole) = whole {
+        spread_into(&mut row, at, &whole, Languages::Whole);
+    }
+    for (path, value) in patches {
+        row.cells.retain(|(header, _)| header != &path);
+        row.cells.push((path, value));
+    }
+    Some(row)
+}
+
+/// How a presentation's `i18n.<lang>` objects become columns.
+#[derive(Clone, Copy, PartialEq)]
+enum Languages {
+    /// One object per language. The event's: its portal keys are dotted
+    /// (`votingPortal:breadcrumbSteps.electionList`) and are read whole.
+    Whole,
+    /// One column per text, `presentation.i18n.<lang>.<field>`, when no key of
+    /// that language has a dot: an election's, contest's or candidate's
+    /// `name`, `alias` and `description`, which the plan reads, or carries,
+    /// one column each.
+    Spread,
+}
+
+/// Replace the row's `presentation` object cell, at `at`, by its leaves as
+/// dotted columns. A column the row states on its own is kept and wins, as it
+/// does in the build, which applies it after the object.
+fn spread_into(
+    row: &mut Row,
+    at: Option<usize>,
+    whole: &Value,
+    languages: Languages,
+) {
+    let mut spread = Vec::new();
+    spread_presentation("presentation", whole, languages, &mut spread);
+    spread.retain(|(path, _)| row.get(path).is_none());
+    let index = at.unwrap_or(row.cells.len());
+    row.cells.retain(|(header, _)| header != "presentation");
+    let index = index.min(row.cells.len());
+    row.cells.splice(index..index, spread);
+}
+
+/// An entity row with its `presentation` object cell spread into the dotted
+/// columns the plan reads; any other row as it was.
+fn spread_entity(row: &Row) -> Row {
+    let mut row = row.clone();
+    let at = row
+        .cells
+        .iter()
+        .position(|(header, _)| header == "presentation");
+    if let Some(whole) = at.and_then(|index| as_object(&row.cells[index].1)) {
+        spread_into(&mut row, at, &whole, Languages::Spread);
+    }
+    row
+}
+
+/// The ballot's sheets with each row's presentation spread, as
+/// [`event_row`] does for the event.
+///
+/// A companion workbook keeps an election's, contest's or candidate's display
+/// settings as one JSON `presentation` cell too: its names in every language
+/// among them. Read only from columns, an election came back with its English
+/// name alone and wrote the English one into every other language.
+///
+/// Only these sheets are copied: the census can be large, and is read from
+/// the workbook as it is.
+fn entity_sheets(workbook: &Workbook) -> Workbook {
+    let sheets = ["elections", "contests", "candidates", "areas"]
+        .into_iter()
+        .filter_map(|key| workbook.sheet(key))
+        .map(|sheet| Sheet {
+            rows: sheet.rows.iter().map(spread_entity).collect(),
+            ..sheet.clone()
+        })
+        .collect();
+    Workbook::new(sheets).unwrap_or_default()
+}
+
+/// One object's leaves as dotted columns, `prefix` first.
+///
+/// An object whose keys have dots of their own is kept whole, since no column
+/// could name its leaves; so is each language under `i18n` unless
+/// `languages` says to spread it.
+fn spread_presentation(
+    prefix: &str,
+    value: &Value,
+    languages: Languages,
+    out: &mut Vec<(String, Value)>,
+) {
+    let dotless = |map: &serde_json::Map<String, Value>| {
+        map.keys().all(|key| !key.contains('.'))
+    };
+    match value {
+        Value::Null => {}
+        Value::Object(map) if prefix.ends_with(".i18n") => {
+            for (language, texts) in map {
+                let column = format!("{prefix}.{language}");
+                match texts {
+                    Value::Null => {}
+                    Value::Object(keys)
+                        if languages == Languages::Spread && dotless(keys) =>
+                    {
+                        for (key, text) in keys {
+                            if !text.is_null() {
+                                out.push((
+                                    format!("{column}.{key}"),
+                                    text.clone(),
+                                ));
+                            }
+                        }
+                    }
+                    other => out.push((column, other.clone())),
+                }
+            }
+        }
+        Value::Object(map) if !map.is_empty() && dotless(map) => {
+            for (key, value) in map {
+                spread_presentation(
+                    &format!("{prefix}.{key}"),
+                    value,
+                    languages,
+                    out,
+                );
+            }
+        }
+        other => out.push((prefix.to_string(), other.clone())),
+    }
+}
+
+/// The sign-in page's wording, from the Parameters rows that set it.
+///
+/// The writer puts `Blueprint::keycloak_messages` there, so reading them back
+/// is what lets the wizard's Login Page tabs show the workbook's wording and
+/// its login CSS. The CSS is stored escaped for `MessageFormat`; the plan holds
+/// it as a browser receives it, and the writer escapes it again.
+fn read_login_texts(
+    workbook: &Workbook,
+) -> BTreeMap<String, BTreeMap<String, String>> {
+    let mut texts: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for (key, value) in parameters(workbook) {
+        let Some((locale, name)) = key
+            .strip_prefix(LOGIN_TEXTS_PARAMETER)
+            .and_then(|rest| rest.split_once('.'))
+        else {
+            continue;
+        };
+        if locale.trim().is_empty() || name.trim().is_empty() {
+            continue;
+        }
+        let text = match &value {
+            Value::String(text) => text.clone(),
+            other => cell_text(other, false),
+        };
+        let text = if name.trim() == super::branding::LOGIN_CUSTOM_CSS_KEY {
+            super::branding::unescape_message_format(&text)
+        } else {
+            text
+        };
+        texts
+            .entry(locale.trim().to_string())
+            .or_default()
+            .insert(name.trim().to_string(), text);
+    }
+    texts
+}
+
+/// Whether a Parameters row says something the plan has read into fields of
+/// its own.
+fn read_parameter(key: &str) -> bool {
+    presentation_path(key).is_some()
+        || key
+            .strip_prefix(LOGIN_TEXTS_PARAMETER)
+            .and_then(|rest| rest.split_once('.'))
+            .is_some_and(|(locale, name)| {
+                !locale.trim().is_empty() && !name.trim().is_empty()
+            })
+}
+
+/// The carried sheets less the Parameters rows the plan now holds.
+///
+/// Kept, `election_event.presentation` would replace the presentation the
+/// wizard edited when the package is built, and the sign-in wording would be
+/// written twice. The plan writes both back, so nothing is lost.
+fn without_read_parameters(sheets: Vec<Sheet>) -> Vec<Sheet> {
+    sheets
+        .into_iter()
+        .filter_map(|mut sheet| {
+            if sheet.key != super::sheet::SHEET_PARAMETERS {
+                return Some(sheet);
+            }
+            sheet.rows.retain(|row| {
+                has_scope(row)
+                    || row.get("value").is_none_or(blank)
+                    || !row
+                        .text("key")
+                        .is_some_and(|key| read_parameter(key.trim()))
+            });
+            (!sheet.rows.is_empty()).then_some(sheet)
+        })
+        .collect()
+}
+
 // -- the sheets ----------------------------------------------------------------
 
-fn read_event(workbook: &Workbook, plan: &mut Blueprint, report: &mut Report) {
+fn read_event(
+    workbook: &Workbook,
+    event: Option<&Row>,
+    plan: &mut Blueprint,
+    report: &mut Report,
+) {
     let rows = workbook.rows("electionevent");
-    let Some(row) = rows.first() else {
+    let Some(row) = event else {
         // No row to point at, but there is a tab — which is what the screen
         // groups by, so a sheet-level complaint still belongs somewhere rather
         // than in a bucket labelled "somewhere".
@@ -457,6 +808,27 @@ const ENTITY_SHEETS: [&str; 5] = [
     "areas",
 ];
 
+/// The event's identity mode, carried whatever else happens.
+///
+/// A reopened event states its mode on the ElectionEvent row
+/// (`presentation.ballot_identity`, see `plan_from_event`), and a workbook made
+/// from it carries no base export. [`carry_unread_columns`] carries nothing
+/// when the writer refuses some other part of the plan, and the build would
+/// then make a legacy event pseudonymous. Identity is immutable, so this one
+/// column is kept on its own.
+fn carry_ballot_identity(event: Option<&Row>, plan: &mut Blueprint) {
+    const COLUMN: &str = "presentation.ballot_identity";
+    let Some(value) = event
+        .and_then(|row| row.get(COLUMN))
+        .filter(|value| !blank(value))
+    else {
+        return;
+    };
+    plan.columns
+        .entry(COLUMN.to_string())
+        .or_insert_with(|| value.clone());
+}
+
 /// Keep, on each entity, the columns of its row the plan did not take in.
 ///
 /// Decided by writing the plan back out and comparing, rather than by a list of
@@ -468,7 +840,11 @@ const ENTITY_SHEETS: [&str; 5] = [
 ///
 /// A plan the writer refuses carries nothing: it is opened as before and its
 /// problems are on the screens.
-fn carry_unread_columns(workbook: &Workbook, plan: &mut Blueprint) {
+fn carry_unread_columns(
+    workbook: &Workbook,
+    event: Option<&Row>,
+    plan: &mut Blueprint,
+) {
     let Ok(written) = crate::election_config::architect::to_workbook(
         plan,
         &crate::election_config::sources::Sources::default(),
@@ -489,10 +865,13 @@ fn carry_unread_columns(workbook: &Workbook, plan: &mut Blueprint) {
             .iter()
             .filter_map(|row| Some((key_of(sheet, row)?, row)))
             .collect();
-        for row in workbook.rows(sheet).iter().take(match sheet {
-            "electionevent" => 1,
-            _ => usize::MAX,
-        }) {
+        // The event's row as it was read: its presentation spread into the
+        // columns the plan reads, so only what the plan left is carried.
+        let rows: Vec<&Row> = match sheet {
+            "electionevent" => event.into_iter().collect(),
+            _ => workbook.rows(sheet).iter().collect(),
+        };
+        for row in rows {
             let Some(key) = key_of(sheet, row) else {
                 continue;
             };
@@ -533,6 +912,11 @@ fn carry_unread_columns(workbook: &Workbook, plan: &mut Blueprint) {
             contest.columns = take("contests", &contest.external_id);
             for candidate in &mut contest.candidates {
                 candidate.columns = take("candidates", &candidate.external_id);
+                if candidate.image.is_some() {
+                    // The canonical typed image is emitted as a document reference,
+                    // so comparison assumes its consumed raw cell is unread.
+                    candidate.columns.remove(super::workbook_photo::COLUMN);
+                }
             }
         }
     }
@@ -988,6 +1372,7 @@ fn read_candidates(
     by_contest: &BTreeMap<String, (usize, usize)>,
     report: &mut Report,
 ) {
+    let mut photos = super::workbook_photo::Budget::default();
     for row in in_sheet_order(workbook.rows("candidates")) {
         let contest_id = text(row, "contest.external_id");
         let Some(&(election, contest)) = by_contest.get(&contest_id) else {
@@ -999,6 +1384,14 @@ fn read_candidates(
                 format!("no contest is called '{contest_id}'"),
             );
             continue;
+        };
+
+        let image = match photos.read(row) {
+            Ok(image) => image,
+            Err(problem) => {
+                report.push(problem);
+                None
+            }
         };
 
         // A write-in row is a *slot*, not a candidate. Reading them as candidates
@@ -1035,10 +1428,7 @@ fn read_candidates(
                     .unwrap_or(false),
                 disabled: flag(row, "presentation.is_disabled")
                     .unwrap_or(false),
-                // Bytes never travel in a cell. The identifier the writer put
-                // here is the platform's, derived from the candidate, so there is
-                // nothing to keep: a photograph has to be chosen again.
-                image: None,
+                image,
                 annotations: annotations_of(row),
                 columns: Default::default(),
             },
@@ -1238,34 +1628,97 @@ fn read_schedule(
     plan: &mut Blueprint,
     report: &mut Report,
 ) {
-    for row in workbook.rows("scheduledevents") {
+    let Some(sheet) = workbook.sheet("scheduledevents") else {
+        read_milestones(workbook, plan);
+        return;
+    };
+    // A scoped voting row does not become the wizard's whole-event window, even
+    // when another scoped row happens to share its start or close instant. With
+    // one present, every voting row stays on the carried sheet, where
+    // `check_imported_schedule` refuses an event-wide one beside it.
+    let scoped_voting = sheet.rows.iter().any(|row| {
+        is_voting_transition(&text(row, "event_type"))
+            && (!text(row, "election.external_id").is_empty() || has_scope(row))
+    });
+    // Rows the wizard has no window for — `ALLOW_INIT_REPORT` and the
+    // enrollment period — are kept on the platform sheet with the plan rather
+    // than left behind in the source file: dropping them here is what emptied
+    // the scheduled events of an Architect package (Meta #15465).
+    let mut carried = sheet.clone();
+    carried.rows.clear();
+    for row in &sheet.rows {
+        let scope = match ScheduleTarget::from_row(row) {
+            Ok(scope) => scope,
+            Err(problem) => {
+                report.push(problem);
+                continue;
+            }
+        };
         let kind = text(row, "event_type");
-        let when = text(row, "scheduled_datetime");
-        if when.is_empty() {
+        // Besides the wizard's own window, an event-wide row is carried too:
+        // Step applies it to every election. An election's
+        // END_ENROLLMENT_PERIOD is carried for `check_imported_schedule` to
+        // refuse rather than dropped with a warning.
+        let carry = if is_voting_transition(&kind) {
+            scoped_voting
+        } else {
+            carried_action(&kind).is_some()
+        };
+        if carry {
+            carried.rows.push(row.clone());
             continue;
         }
-        // Written as an instant, because the platform's scheduler parses it with
-        // `parse_from_rfc3339` and an offset-less value never fires. Read back the
-        // same way; a cell somebody typed by hand is a plain wall clock, so that
-        // is the fallback rather than a refusal.
-        let stamp = Timestamp::from_rfc3339(&when)
-            .unwrap_or_else(|_| Timestamp::utc(when.clone()));
-
-        match kind.as_str() {
-            "START_VOTING_PERIOD" => plan.schedule.voting_opens = Some(stamp),
-            "END_VOTING_PERIOD" => plan.schedule.voting_closes = Some(stamp),
-            other => warn_about(
+        if !is_voting_transition(&kind) {
+            // An explicit target is an instruction, never silently discard it.
+            if scope.is_some() {
+                refuse(report, row, "event_type", Code::InvalidValue,
+                    format!("'{kind}' is not a supported targeted action; expected {}", carried_action_names()));
+                continue;
+            }
+            warn_about(
                 report,
                 row,
                 "event_type",
                 format!(
-                    "'{other}' is not a voting-window event, so the wizard has \
-                     no screen for it. It is kept in the file it came from."
+                    "'{kind}' is not one of the scheduled actions the wizard \
+                     keeps ({}), so the build will not schedule it. It is kept \
+                     in the file it came from.",
+                    carried_action_names()
                 ),
-            ),
+            );
+            continue;
+        }
+        let when = text(row, "scheduled_datetime");
+        if when.is_empty() {
+            continue;
+        }
+        let stamp = Timestamp::from_rfc3339(&when)
+            .unwrap_or_else(|_| Timestamp::utc(when.clone()));
+        let slot = if kind == "START_VOTING_PERIOD" {
+            &mut plan.schedule.voting_opens
+        } else {
+            &mut plan.schedule.voting_closes
+        };
+        if slot.is_some() {
+            refuse(
+                report,
+                row,
+                "event_type",
+                Code::DuplicateId,
+                format!("the event already has a {kind} row"),
+            );
+        } else {
+            *slot = Some(stamp);
         }
     }
+    if !carried.rows.is_empty() {
+        check_imported_schedule(plan, &carried, report);
+        plan.platform.push(carried);
+    }
+    read_milestones(workbook, plan);
+}
 
+fn read_milestones(workbook: &Workbook, plan: &mut Blueprint) {
     plan.schedule.milestones = workbook
         .rows("milestones")
         .iter()
@@ -1274,6 +1727,272 @@ fn read_schedule(
             date: text(row, "date"),
         })
         .collect();
+}
+
+fn is_voting_transition(kind: &str) -> bool {
+    matches!(kind, "START_VOTING_PERIOD" | "END_VOTING_PERIOD")
+}
+
+/// What the carried sheet may hold: an election's voting transitions, the
+/// actions that allow an initialization report and the voting period's end,
+/// enrollment's opening and close, and the lockdown period's start and end.
+/// Step closes enrollment, and starts and ends lockdown, for the whole event
+/// only.
+const CARRIED_ACTIONS: [EventProcessors; 8] = [
+    EventProcessors::START_VOTING_PERIOD,
+    EventProcessors::END_VOTING_PERIOD,
+    EventProcessors::ALLOW_INIT_REPORT,
+    EventProcessors::ALLOW_VOTING_PERIOD_END,
+    EventProcessors::START_ENROLLMENT_PERIOD,
+    EventProcessors::END_ENROLLMENT_PERIOD,
+    EventProcessors::START_LOCKDOWN_PERIOD,
+    EventProcessors::END_LOCKDOWN_PERIOD,
+];
+
+/// The lockdown period's start or end: Step refuses one naming an election.
+fn is_lockdown(action: &EventProcessors) -> bool {
+    matches!(
+        action,
+        EventProcessors::START_LOCKDOWN_PERIOD
+            | EventProcessors::END_LOCKDOWN_PERIOD
+    )
+}
+
+/// `kind` as one of [`CARRIED_ACTIONS`], matched as written.
+fn carried_action(kind: &str) -> Option<EventProcessors> {
+    EventProcessors::from_str(kind)
+        .ok()
+        .filter(|action| CARRIED_ACTIONS.contains(action))
+}
+
+fn carried_action_names() -> String {
+    CARRIED_ACTIONS
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Check imported rows again after an edit: removing a Post, changing a
+/// target, or adding a shared voting window can invalidate its schedule.
+pub(super) fn check_imported_schedule(
+    plan: &Blueprint,
+    sheet: &super::sheet::Sheet,
+    report: &mut Report,
+) {
+    if !sheet.rows.iter().any(has_scope) {
+        check_effective_schedule(plan, &sheet.rows, report);
+        return;
+    }
+    // The wizard has one shared open/close window. Rows in the workbook may
+    // be event-wide in one event and per-Post in another. Validate each
+    // target independently, never borrowing another event's dates or scope.
+    let mut reported = BTreeSet::new();
+    for target in ScheduleTarget::ALL {
+        let mut result = Report::default();
+        match resolve_rows(&sheet.rows, target) {
+            Ok(rows) => check_effective_schedule(plan, &rows, &mut result),
+            Err(errors) => result.problems.extend(errors),
+        }
+        for problem in result.problems {
+            // A shared cell can be bad in all three targets: report it once.
+            if reported.insert((problem.path.clone(), problem.message.clone()))
+            {
+                report.push(problem);
+            }
+        }
+    }
+}
+
+fn check_effective_schedule(
+    plan: &Blueprint,
+    effective_rows: &[Row],
+    report: &mut Report,
+) {
+    let mut voting = effective_rows
+        .iter()
+        .filter(|row| is_voting_transition(&text(row, "event_type")))
+        .peekable();
+    let carries_voting = voting.peek().is_some();
+    let per_post_voting =
+        voting.any(|row| !text(row, "election.external_id").is_empty());
+    let has_window =
+        [&plan.schedule.voting_opens, &plan.schedule.voting_closes]
+            .into_iter()
+            .any(|at| at.as_ref().is_some_and(|at| !at.is_empty()));
+    if carries_voting && has_window {
+        report.push(Problem::error(
+            Code::InvalidValue,
+            "schedule",
+            "an imported per-election schedule is retained; clear the event-wide voting window to avoid overlapping it",
+        ));
+    }
+    let known: BTreeSet<_> = plan
+        .elections
+        .iter()
+        .map(|election| election.external_id.as_str())
+        .collect();
+    let mut rows = BTreeMap::new();
+    for row in effective_rows {
+        let kind = text(row, "event_type");
+        let Some(action) = carried_action(&kind) else {
+            refuse(
+                report,
+                row,
+                "event_type",
+                Code::InvalidValue,
+                format!(
+                    "'{kind}' is not a supported scheduled action; the imported \
+                     schedule may contain {}",
+                    carried_action_names()
+                ),
+            );
+            continue;
+        };
+        let election = text(row, "election.external_id");
+        if per_post_voting && election.is_empty() && is_voting_transition(&kind)
+        {
+            refuse(report, row, "election.external_id", Code::InvalidValue,
+                "an event-wide voting transition cannot be mixed with imported per-election transitions");
+            continue;
+        }
+        // Step would close enrollment for every election, not only this one.
+        if !election.is_empty()
+            && action == EventProcessors::END_ENROLLMENT_PERIOD
+        {
+            refuse(
+                report,
+                row,
+                "election.external_id",
+                Code::InvalidValue,
+                format!(
+                    "the enrollment close is event-wide, so {kind} cannot be \
+                     scheduled for '{election}'; schedule it once for the whole \
+                     event, naming no election"
+                ),
+            );
+            continue;
+        }
+        // Lockdown is the whole event's: Step's import refuses a row naming
+        // an election.
+        if !election.is_empty() && is_lockdown(&action) {
+            refuse(
+                report,
+                row,
+                "election.external_id",
+                Code::InvalidValue,
+                format!(
+                    "lockdown is event-wide, so {kind} cannot be scheduled for \
+                     '{election}'; schedule it once for the whole event, \
+                     naming no election"
+                ),
+            );
+            continue;
+        }
+        if !election.is_empty() && !known.contains(election.as_str()) {
+            refuse(
+                report,
+                row,
+                "election.external_id",
+                Code::DanglingReference,
+                format!(
+                    "'{election}' names no election in the Elections sheet"
+                ),
+            );
+            continue;
+        }
+        let when = text(row, "scheduled_datetime");
+        let Ok(at) = chrono::DateTime::parse_from_rfc3339(&when) else {
+            refuse(
+                report,
+                row,
+                "scheduled_datetime",
+                Code::InvalidValue,
+                format!(
+                    "{kind} needs an RFC3339 instant with a timezone offset"
+                ),
+            );
+            continue;
+        };
+        if let std::collections::btree_map::Entry::Vacant(entry) =
+            rows.entry((election.clone(), kind.clone()))
+        {
+            entry.insert((at, row));
+        } else {
+            refuse(
+                report,
+                row,
+                "event_type",
+                Code::DuplicateId,
+                if election.is_empty() {
+                    format!("{kind} is already scheduled for the whole event")
+                } else {
+                    format!("{kind} is already scheduled for '{election}'")
+                },
+            );
+        }
+    }
+    for ((election, kind), (end, row)) in &rows {
+        if kind != "END_VOTING_PERIOD" {
+            continue;
+        }
+        if let Some((start, _)) =
+            rows.get(&(election.clone(), "START_VOTING_PERIOD".to_string()))
+        {
+            if end <= start {
+                refuse(
+                    report,
+                    row,
+                    "scheduled_datetime",
+                    Code::InvalidValue,
+                    format!(
+                        "voting for '{election}' must close after it opens"
+                    ),
+                );
+            }
+        }
+    }
+    let starts = EventProcessors::START_LOCKDOWN_PERIOD.to_string();
+    let ends = EventProcessors::END_LOCKDOWN_PERIOD.to_string();
+    if let (Some((start, _)), Some((end, row))) = (
+        rows.get(&(String::new(), starts)),
+        rows.get(&(String::new(), ends)),
+    ) {
+        if end <= start {
+            refuse(
+                report,
+                row,
+                "scheduled_datetime",
+                Code::InvalidValue,
+                "lockdown must end after it starts",
+            );
+        }
+    }
+    // The close is the event's, so it comes after every opening: the event's
+    // own and each election's.
+    let opens = EventProcessors::START_ENROLLMENT_PERIOD.to_string();
+    let closes = EventProcessors::END_ENROLLMENT_PERIOD.to_string();
+    if let Some((end, row)) = rows.get(&(String::new(), closes)) {
+        if let Some(((election, _), _)) = rows
+            .iter()
+            .find(|((_, kind), (start, _))| *kind == opens && start >= end)
+        {
+            refuse(
+                report,
+                row,
+                "scheduled_datetime",
+                Code::InvalidValue,
+                if election.is_empty() {
+                    "enrollment must close after it opens".to_string()
+                } else {
+                    format!(
+                        "enrollment must close after it opens for \
+                         '{election}', because it closes for the whole event"
+                    )
+                },
+            );
+        }
+    }
 }
 
 fn read_ceremony(

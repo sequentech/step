@@ -567,6 +567,14 @@ fn biometric_patch(input: &PresetInput) -> RealmPatch {
                 "process": "ocr",
                 "type": "text",
             },
+            // The printed middle name, read by viz-ocr: the passport's
+            // machine readable zone has none.
+            {
+                "UserAttribute": "middleName",
+                "attributePath": "/middle_name",
+                "process": "viz",
+                "type": "text",
+            },
             {
                 "UserAttribute": "sequent.read-only.id-card-number",
                 "attributePath": "/document_number",
@@ -727,12 +735,15 @@ fn biometric_patch(input: &PresetInput) -> RealmPatch {
                          sequent.read-only.mobile-number,\
                          sequent.read-only.id-card-number,\
                          sequent.read-only.id-card-type",
+                    // Only the enrollment's own marker says a voter has
+                    // already enrolled: an email or mobile number an
+                    // election manager typed on the voter does not.
                     "unset-attributes":
-                        "email,sequent.read-only.mobile-number,\
-                         sequent.read-only.id-card-number-validated",
-                    // A voter the census does not match is held for an
-                    // administrator rather than refused.
-                    "no-matching-voter-policy": "PENDING_APPROVAL",
+                        "sequent.read-only.id-card-number-validated",
+                    // COMELEC Annex B: an identity the census does not
+                    // match is disapproved automatically, with a notice; the
+                    // approval matrix alone sends enrollments to review.
+                    "no-matching-voter-policy": "REJECT",
                     "reply-by-hours": "72",
                 },
             },
@@ -802,6 +813,11 @@ pub const PRESETS: &[AuthPreset] = &[
             "sequent.read-only.id-card-type",
             "sequent.read-only.id-card-number",
             "sequent.read-only.id-card-number-validated",
+            // How viz-ocr read the passport's middle name, for the
+            // verification matrix (PQRI Annex A).
+            "middleNameOcrTier",
+            "middleNameOcrPresent",
+            "middleNameSource",
         ],
         secrets: &[ConfigSecret {
             config_alias: SCANOVATE_CONFIG_ALIAS,
@@ -1266,6 +1282,26 @@ mod tests {
     }
 
     #[test]
+    fn the_passport_middle_name_is_read_with_viz_ocr() {
+        let patch = biometric(&[]);
+        let stored: Value = serde_json::from_str(
+            config(&patch, SCANOVATE_CONFIG_ALIAS)["attributes-to-store"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+
+        assert!(stored["philippinePassport"].as_array().unwrap().contains(
+            &json!({
+                "UserAttribute": "middleName",
+                "process": "viz",
+                "attributePath": "/middle_name",
+                "type": "text",
+            })
+        ));
+    }
+
+    #[test]
     fn biometric_registration_runs_its_steps_in_order() {
         let patch = biometric(&[]);
         assert_eq!(
@@ -1452,13 +1488,10 @@ mod tests {
     }
 
     #[test]
-    fn an_unmatched_biometric_enrollment_waits_for_approval() {
+    fn an_unmatched_biometric_enrollment_is_rejected() {
         let patch = biometric(&[]);
         let lookup = config(&patch, BIOMETRIC_LOOKUP_CONFIG);
-        assert_eq!(
-            lookup["no-matching-voter-policy"],
-            json!("PENDING_APPROVAL")
-        );
+        assert_eq!(lookup["no-matching-voter-policy"], json!("REJECT"));
         assert_eq!(
             lookup["update-attributes"],
             json!(
@@ -1468,6 +1501,52 @@ mod tests {
             )
         );
         assert_eq!(patch.patch["loginTheme"], json!("sequent-ui-voting"));
+    }
+
+    /// Every shipped realm source with a census lookup rejects an enrollment
+    /// that matches no voter (COMELEC Annex B row 3, meta#15626). A deployment
+    /// may still choose `PENDING_APPROVAL` on purpose, but no source shipped
+    /// here defaults to it. Embedded, so a moved file fails the build.
+    #[test]
+    fn every_shipped_realm_source_rejects_an_unmatched_enrollment() {
+        const KEY: &str = "\"no-matching-voter-policy\"";
+        let sources = [
+            (
+                "janitor COMELEC keycloak.hbs",
+                include_str!(
+                    "../../../windmill/external-bin/janitor/templates/COMELEC/keycloak.hbs"
+                ),
+            ),
+            (
+                "default_profile.json",
+                include_str!("presets/default_profile.json"),
+            ),
+            (
+                "step-cli scanovate-enrollment election-event.json",
+                include_str!(
+                    "../../../step-cli/data/scanovate-enrollment/election-event.json"
+                ),
+            ),
+        ];
+        for (name, text) in sources {
+            let policies: Vec<&str> = text
+                .match_indices(KEY)
+                .map(|(at, _)| {
+                    text[at + KEY.len()..]
+                        .trim_start()
+                        .trim_start_matches(':')
+                        .trim_start()
+                        .trim_start_matches('"')
+                        .split('"')
+                        .next()
+                        .unwrap_or_default()
+                })
+                .collect();
+            assert!(!policies.is_empty(), "{name} sets no policy");
+            for policy in policies {
+                assert_eq!(policy, "REJECT", "{name}");
+            }
+        }
     }
 
     #[test]

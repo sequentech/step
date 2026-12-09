@@ -19,6 +19,8 @@ use windmill::services::participation_authorization::{
     ParticipationAuthorization, ParticipationCommand,
     PARTICIPATION_AUTHORIZATION,
 };
+use windmill::services::signing::SigningCaller;
+use windmill::services::users::{voter_list_election_areas, ElectionArea};
 use windmill::tasks::export_users::ExportUsersOutput;
 use windmill::tasks::import_users::{ImportUsersBody, ImportUsersOutput};
 
@@ -119,6 +121,23 @@ pub async fn import_users_with(
     Ok(output)
 }
 
+/// The voters an event-level export reaches: those of the event-level voter
+/// list, as get-users scopes it for the caller. A caller limited to Posts
+/// that miss an election of the event is refused it.
+async fn event_voter_list_scope(
+    authorization: &impl UserTaskAuthorization,
+    claims: &JwtClaims,
+    event_id: &str,
+) -> UserTaskResult<Option<Vec<ElectionArea>>> {
+    let caller = SigningCaller::from_claims(claims);
+    if !caller.limited_to_posts() {
+        return Ok(None);
+    }
+    let links = authorization.election_area_links(claims, event_id).await?;
+    voter_list_election_areas(&caller, None, &links)
+        .map_err(|refusal| (Status::Forbidden, refusal.to_string()))
+}
+
 pub async fn export_users_with(
     ledger: &impl UserTaskLedger,
     authorization: &impl UserTaskAuthorization,
@@ -182,6 +201,15 @@ pub async fn export_users_with(
         }
         None => None,
     };
+    let election_areas = match (
+        body.election_event_id.as_deref(),
+        body.election_id.as_deref(),
+    ) {
+        (Some(event_id), None) => {
+            event_voter_list_scope(authorization, &claims, event_id).await?
+        }
+        _ => None,
+    };
 
     let document_id = documents.new_document_id();
     if let (true, Some(election_event_id)) = (
@@ -213,6 +241,7 @@ pub async fn export_users_with(
                 command: ParticipationCommand::VoterExport,
                 command_id: document_id.clone(),
                 election_ids: permitted_elections.clone().unwrap_or_default(),
+                election_areas,
             })
             .map_err(|error| {
                 (Status::InternalServerError, error.to_string())

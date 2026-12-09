@@ -183,11 +183,20 @@ export const LockedDownEvent: Story = {
     parameters: {expectedFailure: null},
     play: async ({canvasElement}) => {
         await expect(await within(canvasElement).findByText("Council")).toBeVisible()
-        // The Signatures tab stays, read-only, after lockdown.
+        // Lockdown freezes the setup only (meta#15671): texts, messaging, areas and Publish go;
+        // the operational tabs stay, and the Signatures tab stays read-only.
         expect(tabLabels(canvasElement)).toEqual([
-            ...labels("dashboard", "data", "voters"),
+            ...labels("dashboard", "data", "voters", "keys"),
             signatures(),
-            ...labels("logs", "reports"),
+            ...labels(
+                "tally",
+                "tallySheetImports",
+                "tasks",
+                "logs",
+                "events",
+                "reports",
+                "approvals"
+            ),
         ])
         await dashboardLoading(canvasElement)
     },

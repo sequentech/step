@@ -45,7 +45,10 @@ use wbraid::native::persistence::SqlitePersistence;
 use wbraid::session::Session;
 use wbraid::trustee::{ballot_encryption_context, Trustee};
 
+use super::BoardEntry;
 use super::{without_panics, BoardAccess, SessionSet, SessionStores};
+use crate::keyring::KeyRing;
+use crate::TrusteePublicKeys;
 
 const THRESHOLD: usize = 2;
 
@@ -1206,4 +1209,384 @@ async fn an_imported_parent_cannot_reuse_a_configuration_id_with_different_keys(
         .unwrap_err()
         .to_string()
         .contains("different configuration"));
+}
+
+// Trustees whose keys are sealed to the HSM: the identities a set takes part
+// with come from its ring.
+
+/// A deadline no test reaches.
+const DEADLINE: u64 = 1_900_000_000;
+
+impl Harness {
+    /// The member's view of the board service, and its store directory.
+    fn access(&self, member: usize) -> TestBoards {
+        let member = &self.members[member];
+        TestBoards {
+            boards: Rc::clone(&self.boards),
+            staged: Rc::clone(&member.staged),
+            faults: Rc::clone(&member.faults),
+            stores: SessionStores::new(member.stores.clone()).unwrap(),
+        }
+    }
+
+    /// The member's session set over the identities of `keyring`.
+    fn start_with(
+        &self,
+        member: usize,
+        keyring: KeyRing,
+    ) -> SessionSet<TestBoards> {
+        SessionSet::with_keyring(
+            self.members[member].name.clone(),
+            keyring,
+            self.access(member),
+        )
+    }
+
+    /// The messages a member posted on a board, of any type.
+    fn posted_by(&self, board: &BoardName, member: usize) -> usize {
+        let name = &self.members[member].name;
+        self.memory(board)
+            .snapshot()
+            .iter()
+            .filter(|message| message.sender.name == *name)
+            .count()
+    }
+}
+
+fn public_keys(secrets: &TrusteeSecrets) -> TrusteePublicKeys {
+    secrets.public_keys().unwrap()
+}
+
+/// The identity of the set's open session over `board`, if it has one.
+fn identity_on(
+    set: &SessionSet<TestBoards>,
+    board: &BoardName,
+) -> Option<TrusteePublicKeys> {
+    match set.entries.get(board) {
+        Some(BoardEntry::Open { identity, .. }) => Some(identity.clone()),
+        _ => None,
+    }
+}
+
+fn is_locked(set: &SessionSet<TestBoards>, board: &BoardName) -> bool {
+    matches!(set.entries.get(board), Some(BoardEntry::Locked { .. }))
+}
+
+/// A tally board for members 0 and 1 over a generated key, with the sets of
+/// all three members: member 0's restarted with its keys sealed and none of
+/// them held. Its stores of both boards are on its volume.
+async fn sealed_tally(
+    harness: &Harness,
+    payloads: &[ElementPayload],
+) -> (BoardName, BoardName, Vec<SessionSet<TestBoards>>) {
+    let parent = harness.board(1, &[0, 1, 2]);
+    let mut sets = harness.start_all();
+    generate_key(harness, &mut sets, &parent).await;
+    let board = harness.tally_board(&parent, &[0, 1], payloads);
+    sets[0] = harness.start_with(0, KeyRing::default());
+    (parent, board, sets)
+}
+
+/// A set takes part with the identity the board's Configuration lists, out of
+/// the ring's identities, and records it on the session.
+#[tokio::test]
+async fn join_uses_the_listed_identity_out_of_two() {
+    let harness = Harness::new(3);
+    let board = harness.board(1, &[0, 1, 2]);
+    let list = [dkg(&board)];
+    let mut ring = KeyRing::default();
+    ring.add_fresh(TrusteeSecrets::generate()).unwrap();
+    ring.add_fresh(harness.members[0].secrets.clone()).unwrap();
+    let mut sets = harness.start_all();
+    sets[0] = harness.start_with(0, ring);
+
+    for _ in 0..3 {
+        round(&mut sets, &list).await;
+    }
+
+    harness.assert_key_generated(&board);
+    assert_nothing_halted(&sets);
+    assert_eq!(
+        identity_on(&sets[0], &board),
+        Some(public_keys(&harness.members[0].secrets))
+    );
+}
+
+/// A tally board whose keys the ring doesn't hold waits locked, without
+/// posting, and is not tried again until the ring changes; once its keys are
+/// held, it opens and the tally completes.
+#[tokio::test]
+async fn a_tally_board_stays_locked_until_its_keys_are_held_then_opens() {
+    let harness = Harness::new(3);
+    let mut payloads = vec![payload(b"sealed"), payload(b"held")];
+    let (parent, board, mut sets) = sealed_tally(&harness, &payloads).await;
+    let list = [tally(&board, &parent)];
+
+    round(&mut sets, &list).await;
+    assert!(is_locked(&sets[0], &board));
+    // Opening it again now would meet this outage; a locked board is not
+    // opened again while the ring is unchanged.
+    harness.members[0].faults.fetch.set(true);
+    round(&mut sets, &list).await;
+    assert!(is_locked(&sets[0], &board));
+    harness.members[0].faults.fetch.set(false);
+    assert_eq!(harness.posted_by(&board, 0), 0);
+    assert_nothing_halted(&sets);
+
+    sets[0]
+        .keyring_mut()
+        .hold(harness.members[0].secrets.clone(), board.clone(), DEADLINE)
+        .unwrap();
+    rounds_until_quiet(&harness, &mut sets, &list).await;
+
+    payloads.sort();
+    for member in [0, 1] {
+        assert_eq!(harness.decrypted(&board, member), payloads);
+    }
+    assert_nothing_halted(&sets);
+}
+
+/// A tally board's session over keys held until a deadline closes once the
+/// hold expires, and the board waits locked again, with its stores kept.
+#[tokio::test]
+async fn a_hold_that_expires_locks_its_tally_board_again() {
+    let harness = Harness::new(3);
+    let (parent, board, mut sets) =
+        sealed_tally(&harness, &[payload(b"expires")]).await;
+    let list = [tally(&board, &parent)];
+    let set = &mut sets[0];
+    set.keyring_mut()
+        .hold(harness.members[0].secrets.clone(), board.clone(), 100)
+        .unwrap();
+    set.reconcile(&list).await;
+    assert!(identity_on(set, &board).is_some());
+
+    assert_eq!(set.keyring_mut().drop_expired(100), vec![board.clone()]);
+    set.reconcile(&list).await;
+    assert!(is_locked(set, &board));
+    assert!(set.pending_reports().is_empty());
+    for store in [&board, &parent] {
+        assert!(harness.members[0].store_file(store).exists());
+    }
+}
+
+/// Without a list to follow, `close_unheld` closes the sessions over keys
+/// the ring no longer holds, and keeps the others and the stores; the next
+/// reconcile locks the board again.
+#[tokio::test]
+async fn close_unheld_closes_only_the_sessions_whose_keys_are_no_longer_held() {
+    let harness = Harness::new(3);
+    let (parent, board, mut sets) =
+        sealed_tally(&harness, &[payload(b"unreachable")]).await;
+    let list = [tally(&board, &parent)];
+    let set = &mut sets[0];
+    set.keyring_mut()
+        .hold(harness.members[0].secrets.clone(), board.clone(), 100)
+        .unwrap();
+    set.reconcile(&list).await;
+    set.close_unheld();
+    assert!(identity_on(set, &board).is_some());
+
+    assert_eq!(set.keyring_mut().drop_expired(100), vec![board.clone()]);
+    set.close_unheld();
+    assert!(!set.entries.contains_key(&board));
+    assert!(set.pending_reports().is_empty());
+    for store in [&board, &parent] {
+        assert!(harness.members[0].store_file(store).exists());
+    }
+    set.reconcile(&list).await;
+    assert!(is_locked(set, &board));
+}
+
+/// `forget` closes the sessions of one identity, and the others go on; an
+/// identity that is dropped once its keys are sealed leaves its DKG board
+/// sealed.
+#[tokio::test]
+async fn forget_closes_the_sessions_of_that_identity_only() {
+    let harness = Harness::new(4);
+    let first = harness.board(1, &[0, 1, 2]);
+    let second = harness.board(2, &[1, 2, 3]);
+    let list = [dkg(&first), dkg(&second)];
+    let forgotten = public_keys(&harness.members[0].secrets);
+    let other = public_keys(&harness.members[3].secrets);
+    let mut ring = KeyRing::default();
+    ring.add_fresh(harness.members[0].secrets.clone()).unwrap();
+    ring.add_fresh(harness.members[3].secrets.clone()).unwrap();
+    let mut set = harness.start_with(0, ring);
+
+    set.reconcile(&list).await;
+    assert_eq!(identity_on(&set, &first), Some(forgotten.clone()));
+    assert_eq!(identity_on(&set, &second), Some(other.clone()));
+
+    set.forget(&forgotten);
+    assert!(!set.entries.contains_key(&first));
+    assert_eq!(identity_on(&set, &second), Some(other.clone()));
+
+    assert!(set.keyring_mut().drop_fresh(&forgotten));
+    set.reconcile_sealed(&list, std::slice::from_ref(&first))
+        .await;
+    assert!(matches!(set.entries.get(&first), Some(BoardEntry::Sealed)));
+    assert_eq!(identity_on(&set, &second), Some(other));
+    assert!(set.pending_reports().is_empty());
+}
+
+/// A DKG board whose keys this trustee has sealed has no session: nothing is
+/// posted or reported, its store stays, and it is forgotten once unlisted.
+#[tokio::test]
+async fn a_sealed_dkg_board_stays_quiet() {
+    let harness = Harness::new(3);
+    let board = harness.board(1, &[0, 1, 2]);
+    let mut sets = harness.start_all();
+    generate_key(&harness, &mut sets, &board).await;
+    let messages = harness.memory(&board).snapshot().len();
+    let mut sealed = harness.start_with(0, KeyRing::default());
+
+    for _ in 0..2 {
+        sealed
+            .reconcile_sealed(&[dkg(&board)], std::slice::from_ref(&board))
+            .await;
+        sealed.advance().await;
+    }
+    assert!(matches!(
+        sealed.entries.get(&board),
+        Some(BoardEntry::Sealed)
+    ));
+    assert!(sealed.pending_reports().is_empty());
+    assert_eq!(harness.memory(&board).snapshot().len(), messages);
+    assert!(harness.members[0].store_file(&board).exists());
+
+    sealed
+        .reconcile_sealed(&[], std::slice::from_ref(&board))
+        .await;
+    assert!(kept(&sealed).is_empty());
+}
+
+/// A DKG board this trustee never sealed, and that none of its identities
+/// takes part in, means its server restarted before sealing: the board halts
+/// with TRUSTEE_KEYS_LOST, which the platform records as the ceremony's
+/// failure.
+#[tokio::test]
+async fn an_unsealed_dkg_board_with_no_keys_halts_with_trustee_keys_lost() {
+    let harness = Harness::new(3);
+    let board = harness.board(1, &[0, 1, 2]);
+    let mut restarted = harness.start_with(0, KeyRing::default());
+
+    restarted.reconcile_sealed(&[dkg(&board)], &[]).await;
+    restarted.advance().await;
+
+    let reports = restarted.pending_reports();
+    assert_eq!(halted(&restarted), vec![board.clone()]);
+    assert_eq!(reports[0].kind, TrusteeReportKind::HALTED);
+    assert_eq!(
+        reports[0].detail,
+        "TRUSTEE_KEYS_LOST: this trustee server restarted before sealing its \
+         keys for this ceremony; start a new keys ceremony"
+    );
+    assert_eq!(harness.memory(&board).snapshot().len(), 1);
+}
+
+/// A trustee that keeps its keys file skips a board that doesn't list it, as
+/// it always has, whatever the sealed boards say.
+#[tokio::test]
+async fn a_permanent_ring_still_skips_a_board_that_does_not_list_it() {
+    let harness = Harness::new(3);
+    let board = harness.board(1, &[1, 2]);
+    let ring = KeyRing::permanent(harness.members[0].secrets.clone());
+    let mut outsider = harness.start_with(0, ring);
+
+    for sealed in [vec![], vec![board.clone()]] {
+        outsider.reconcile_sealed(&[dkg(&board)], &sealed).await;
+        outsider.advance().await;
+        assert!(matches!(
+            outsider.entries.get(&board),
+            Some(BoardEntry::Skipped)
+        ));
+        assert!(outsider.pending_reports().is_empty());
+    }
+    assert_eq!(harness.memory(&board).snapshot().len(), 1);
+}
+
+fn is_undecided(set: &SessionSet<TestBoards>, board: &BoardName) -> bool {
+    matches!(set.entries.get(board), Some(BoardEntry::Undecided))
+}
+
+/// Without the sealed boards, as an older platform or a fallback list
+/// answers, a DKG board none of the ring's identities takes part in is never
+/// halted: a halt would fail even a finished ceremony. It waits, quiet.
+#[tokio::test]
+async fn without_the_sealed_boards_an_unlisted_dkg_board_waits_unreported() {
+    let harness = Harness::new(3);
+    let board = harness.board(1, &[0, 1, 2]);
+    let list = [dkg(&board)];
+    let mut set = harness.start_with(0, KeyRing::default());
+
+    for _ in 0..3 {
+        set.reconcile(&list).await;
+        set.advance().await;
+        assert!(is_undecided(&set, &board));
+        assert!(set.pending_reports().is_empty());
+    }
+    assert_eq!(harness.memory(&board).snapshot().len(), 1);
+}
+
+/// An authoritative list that doesn't name the board decides it: its keys
+/// were lost.
+#[tokio::test]
+async fn an_undecided_dkg_board_missing_from_the_sealed_boards_halts_with_trustee_keys_lost(
+) {
+    let harness = Harness::new(3);
+    let board = harness.board(1, &[0, 1, 2]);
+    let list = [dkg(&board)];
+    let mut set = harness.start_with(0, KeyRing::default());
+    set.reconcile(&list).await;
+    assert!(is_undecided(&set, &board));
+
+    set.reconcile_sealed(&list, &[]).await;
+    let reports = set.pending_reports();
+    assert_eq!(halted(&set), vec![board.clone()]);
+    assert!(
+        reports[0].detail.starts_with("TRUSTEE_KEYS_LOST: "),
+        "{}",
+        reports[0].detail
+    );
+}
+
+/// An authoritative list that names the board decides it: its keys are
+/// sealed, and nothing is reported.
+#[tokio::test]
+async fn an_undecided_dkg_board_named_in_the_sealed_boards_becomes_sealed() {
+    let harness = Harness::new(3);
+    let board = harness.board(1, &[0, 1, 2]);
+    let mut sets = harness.start_all();
+    generate_key(&harness, &mut sets, &board).await;
+    let list = [dkg(&board)];
+    let mut set = harness.start_with(0, KeyRing::default());
+    set.reconcile(&list).await;
+    assert!(is_undecided(&set, &board));
+
+    set.reconcile_sealed(&list, std::slice::from_ref(&board))
+        .await;
+    set.advance().await;
+    assert!(matches!(set.entries.get(&board), Some(BoardEntry::Sealed)));
+    assert!(set.pending_reports().is_empty());
+}
+
+/// A trustee that keeps its keys file skips a board that doesn't list it
+/// with the plain reconcile too, as it always has.
+#[tokio::test]
+async fn a_permanent_ring_still_skips_with_the_plain_reconcile() {
+    let harness = Harness::new(3);
+    let board = harness.board(1, &[1, 2]);
+    let ring = KeyRing::permanent(harness.members[0].secrets.clone());
+    let mut outsider = harness.start_with(0, ring);
+
+    for _ in 0..2 {
+        outsider.reconcile(&[dkg(&board)]).await;
+        outsider.advance().await;
+        assert!(matches!(
+            outsider.entries.get(&board),
+            Some(BoardEntry::Skipped)
+        ));
+        assert!(outsider.pending_reports().is_empty());
+    }
 }
