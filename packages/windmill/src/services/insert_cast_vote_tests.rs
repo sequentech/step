@@ -330,6 +330,8 @@ fn jwt_auth_time_keeps_only_pre_close_sessions_eligible_after_manual_close() {
         voting_status: VotingStatus::CLOSED,
         ..Default::default()
     };
+    status.voting_period_dates.last_started_at =
+        Some((close - Duration::hours(2)).with_timezone(&chrono::Utc));
     status.voting_period_dates.last_stopped_at = Some(close.with_timezone(&chrono::Utc));
     let presentation = ElectionPresentation {
         grace_period_policy: Some(EGracePeriodPolicy::GRACE_PERIOD_WITHOUT_ALERT),
