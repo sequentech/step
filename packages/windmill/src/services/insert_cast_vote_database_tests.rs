@@ -243,6 +243,116 @@ async fn materialized_dates_match_schedule_contract_and_remain_tenant_scoped() {
     transaction.rollback().await.unwrap();
 }
 
+/// Adds an END_VOTING_PERIOD for `election`, or for the whole event of
+/// `fixture` when `election` is `None`, and returns its task name.
+async fn insert_end_schedule(
+    transaction: &Transaction<'_>,
+    fixture: &ElectionFixture,
+    election: Option<&str>,
+    payload: serde_json::Value,
+    date: &str,
+) -> String {
+    let task = generate_manage_date_task_name(
+        &fixture.tenant.to_string(),
+        &fixture.event.to_string(),
+        election,
+        &EventProcessors::END_VOTING_PERIOD,
+    );
+    transaction
+        .execute(
+            r#"
+        INSERT INTO sequent_backend.scheduled_event
+            (tenant_id, election_event_id, task_id, event_payload, cron_config)
+        VALUES ($1, $2, $3, $4, $5)
+        "#,
+            &[
+                &fixture.tenant,
+                &fixture.event,
+                &task,
+                &payload,
+                &json!({ "scheduled_date": date }),
+            ],
+        )
+        .await
+        .unwrap();
+    task
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn an_election_without_its_own_close_closes_with_its_event() {
+    let mut client = test_client().await;
+    let transaction = client.transaction().await.unwrap();
+    let fixture = ElectionFixture::create(&transaction).await;
+    let election = fixture.election.to_string();
+    let event_close = "2026-10-01T12:00:00Z";
+    let own_close = "2026-10-01T11:00:00Z";
+    let end_date = |loaded: CastVoteConfiguration| loaded.dates.end_date;
+
+    insert_end_schedule(
+        &transaction,
+        &fixture,
+        None,
+        json!({ "election_id": null, "voting_channels": ["ONLINE", "KIOSK"] }),
+        event_close,
+    )
+    .await;
+    assert_eq!(
+        end_date(fixture.load(&transaction).await).as_deref(),
+        Some(event_close)
+    );
+
+    // The election's own close wins; archiving it restores the event's.
+    let own = insert_end_schedule(
+        &transaction,
+        &fixture,
+        Some(&election),
+        json!({ "election_id": election }),
+        own_close,
+    )
+    .await;
+    assert_eq!(
+        end_date(fixture.load(&transaction).await).as_deref(),
+        Some(own_close)
+    );
+    transaction
+        .execute(
+            "UPDATE sequent_backend.scheduled_event SET archived_at = now() WHERE task_id = $1",
+            &[&own],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        end_date(fixture.load(&transaction).await).as_deref(),
+        Some(event_close)
+    );
+
+    // An event close without ONLINE, or an archived one, doesn't apply, and
+    // another event's close never does.
+    let kiosk_only = ElectionFixture::create_for_tenant(&transaction, fixture.tenant).await;
+    insert_end_schedule(
+        &transaction,
+        &kiosk_only,
+        None,
+        json!({ "voting_channels": ["KIOSK"] }),
+        event_close,
+    )
+    .await;
+    assert!(end_date(kiosk_only.load(&transaction).await).is_none());
+    let archived = ElectionFixture::create_for_tenant(&transaction, fixture.tenant).await;
+    let archived_task =
+        insert_end_schedule(&transaction, &archived, None, json!({}), event_close).await;
+    transaction
+        .execute(
+            "UPDATE sequent_backend.scheduled_event SET archived_at = now() WHERE task_id = $1",
+            &[&archived_task],
+        )
+        .await
+        .unwrap();
+    assert!(end_date(archived.load(&transaction).await).is_none());
+    transaction.rollback().await.unwrap();
+}
+
 #[tokio::test]
 #[ignore = "requires the disposable devenv database fixture"]
 async fn insert_preserves_response_and_maps_trigger_error_without_retrying() {
