@@ -49,7 +49,7 @@ use sequent_core::monitoring::revision::DashboardMode;
 use sequent_core::monitoring::scope::{election_set_key, ScopeKey};
 use sequent_core::monitoring::sources::{DataSourceId, PendingProducer, PostState};
 use sequent_core::monitoring::voter::dimension_value;
-use sequent_core::types::ceremonies::TallyExecutionStatus;
+use sequent_core::types::ceremonies::{TallyExecutionStatus, TallyType};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -77,7 +77,7 @@ pub const RECOUNT_EVERY: Duration = Duration::minutes(10);
 /// What reads the inputs and counts from them: a change to what a pass
 /// counts from, or to what the producers count (a new measure, say), bumps
 /// the leading number, so no run recorded before is trusted.
-const INPUTS_READER: &str = concat!("5/", env!("CARGO_PKG_VERSION"));
+const INPUTS_READER: &str = concat!("6/", env!("CARGO_PKG_VERSION"));
 
 /// What a pass counts from, recorded with the run it showed
 /// (`monitoring_snapshot_run.counted_inputs`). Two passes that find the same
@@ -867,7 +867,9 @@ const INPUT_DIGESTS: &str = "
         (SELECT md5(COALESCE(string_agg(md5(ROW(t.id, t.election_ids, t.execution_status,
                     t.is_execution_completed, t.annotations)::text), '' ORDER BY t.id), ''))
          FROM sequent_backend.tally_session t
-         WHERE t.tenant_id = $1 AND t.election_event_id = $2) AS tally_sessions,
+         WHERE t.tenant_id = $1 AND t.election_event_id = $2
+           AND COALESCE(t.tally_type, 'ELECTORAL_RESULTS') <> 'INITIALIZATION_REPORT')
+        AS tally_sessions,
         (SELECT md5(ROW(ee.presentation -> 'locked_down', ee.presentation -> 'ballot_identity')::text)
          FROM sequent_backend.election_event ee
          WHERE ee.tenant_id = $1 AND ee.id = $2) AS event,
@@ -1611,17 +1613,25 @@ pub fn is_tallied(execution_status: Option<&str>, is_execution_completed: bool) 
         && is_execution_completed
 }
 
+/// Whether a tally session of this type counts results. An initialization
+/// report tallies no votes, so it never makes its elections tallied. A
+/// session with no type counts results, as the column's default has it.
+pub fn counts_results(tally_type: Option<&str>) -> bool {
+    tally_type != Some(TallyType::INITIALIZATION_REPORT.to_string().as_str())
+}
+
 /// Where each election stands in counting and transmission: tallied once a
-/// tally session of it succeeded; transmitted once every package of it was
-/// received by as many servers as its threshold asks; failed while one
-/// was refused and not yet received enough.
+/// tally session of it that counts results succeeded; transmitted once
+/// every package of it was received by as many servers as its threshold
+/// asks; failed while one was refused and not yet received enough.
 async fn counting_states(
     transaction: &Transaction<'_>,
     event: EventRef,
 ) -> Result<HashMap<Uuid, PostState>> {
     let rows = transaction
         .query(
-            "SELECT election_ids, execution_status, is_execution_completed, annotations
+            "SELECT election_ids, execution_status, is_execution_completed, annotations,
+                    tally_type
              FROM sequent_backend.tally_session
              WHERE tenant_id = $1 AND election_event_id = $2",
             &[&event.tenant_id, &event.election_event_id],
@@ -1634,6 +1644,12 @@ async fn counting_states(
         let elections: Option<Vec<Uuid>> = row.get("election_ids");
         let status: Option<String> = row.get("execution_status");
         let completed: Option<bool> = row.get("is_execution_completed");
+        let tally_type: Option<String> = row.get("tally_type");
+        // An initialization report counts no votes: its elections are not
+        // tallied by it, and the input digest leaves it out too.
+        if !counts_results(tally_type.as_deref()) {
+            continue;
+        }
         // As a recount has it: a session that succeeded and completed. A
         // cancelled one is CANCELLED, and what it transmitted is not read.
         if !is_tallied(status.as_deref(), completed.unwrap_or(false)) {
@@ -1802,8 +1818,8 @@ pub async fn prune_snapshots(
 #[cfg(test)]
 mod tests {
     use super::{
-        copied_post, final_testing_window, is_tallied, CountedInputs, CountedVotingActivity,
-        RECOUNT_EVERY,
+        copied_post, counts_results, final_testing_window, is_tallied, CountedInputs,
+        CountedVotingActivity, RECOUNT_EVERY,
     };
     use chrono::{Duration, NaiveDate, TimeZone, Utc};
     use sequent_core::ballot::LifecycleWindowState;
@@ -1922,5 +1938,12 @@ mod tests {
         assert!(!is_tallied(Some("CANCELLED"), true), "cancelled");
         assert!(!is_tallied(Some("IN_PROGRESS"), true));
         assert!(!is_tallied(None, true));
+    }
+
+    #[test]
+    fn an_initialization_report_does_not_tally_its_elections() {
+        assert!(!counts_results(Some("INITIALIZATION_REPORT")));
+        assert!(counts_results(Some("ELECTORAL_RESULTS")));
+        assert!(counts_results(None), "no type counts results");
     }
 }
