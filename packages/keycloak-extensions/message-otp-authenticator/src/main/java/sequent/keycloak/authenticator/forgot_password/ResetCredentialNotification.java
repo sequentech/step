@@ -6,7 +6,9 @@ package sequent.keycloak.authenticator.forgot_password;
 
 import com.google.auto.service.AutoService;
 import jakarta.ws.rs.core.UriBuilder;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -45,6 +47,11 @@ public class ResetCredentialNotification implements Authenticator, Authenticator
   private static final Logger logger = Logger.getLogger(ResetCredentialNotification.class);
   public static final String PROVIDER_ID = "reset-credential-notification";
   public static final String RESET_LINK_MESSAGE_KEY = "forgotPassword.sms.text";
+
+  /** Keycloak's own password reset email, as {@code sendPasswordReset} sends it. */
+  static final String RESET_LINK_EMAIL_SUBJECT_KEY = "passwordResetSubject";
+
+  static final String RESET_LINK_EMAIL_FTL = "password-reset.ftl";
 
   /** "If an account exists, we sent the link to its contact." */
   static final String SUCCESS_NEUTRAL_MESSAGE_KEY = "forgotPassword.success.contact.message";
@@ -152,6 +159,17 @@ public class ResetCredentialNotification implements Authenticator, Authenticator
       AuthenticationFlowContext context, UserModel user, String link, long expirationInMinutes) {
     try {
       KeycloakSession session = context.getSession();
+      sequent.keycloak.authenticator.Utils.TemplatedEmail resetEmail =
+          new sequent.keycloak.authenticator.Utils.TemplatedEmail(
+              RESET_LINK_EMAIL_SUBJECT_KEY,
+              List.of(),
+              RESET_LINK_EMAIL_FTL,
+              () -> {
+                Map<String, Object> body = new HashMap<>();
+                body.put("link", link);
+                body.put("linkExpiration", expirationInMinutes);
+                return body;
+              });
       sequent.keycloak.authenticator.Utils.NoticeOutcome outcome =
           sequent.keycloak.authenticator.Utils.sendNotice(
               session,
@@ -163,7 +181,9 @@ public class ResetCredentialNotification implements Authenticator, Authenticator
               user.getFirstAttribute(TEL_USER_ATTRIBUTE),
               RESET_LINK_MESSAGE_KEY,
               () -> List.of(String.valueOf(expirationInMinutes), link),
-              context);
+              context,
+              null,
+              resetEmail);
       if (outcome.keycloak().isEmpty()) {
         if (!outcome.handedOver()) {
           logger.warnf("The reset link was not sent: %s", outcome.failureReason());

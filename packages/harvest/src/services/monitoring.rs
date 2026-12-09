@@ -26,12 +26,12 @@ use rocket::response::{self, Responder, Response};
 use rocket::serde::json::{self, Json};
 use rocket::Request;
 use sequent_core::ballot::{ElectionEventPresentation, LockedDown};
-use sequent_core::monitoring::compute::{evaluate, event_days, QueryResult};
+use sequent_core::monitoring::compute::QueryResult;
 use sequent_core::monitoring::config::{
     ConfigKind, ConfigSet, DimensionMapping, DimensionOrigin, ScopeSelector,
     Settings, Theme, Widget, DEFAULT_QUERY_NAME, DEFAULT_THEME,
 };
-use sequent_core::monitoring::payload::ScopePayload;
+use sequent_core::monitoring::payload::{Notice, ScopePayload};
 use sequent_core::monitoring::policy::{parse_theme, parse_widget};
 use sequent_core::monitoring::presets::SETTINGS_KEY;
 use sequent_core::monitoring::problem::Code;
@@ -55,7 +55,9 @@ use windmill::services::monitoring::config_store::{
     get_config_at_generation, get_live_config, Author, ConfigAtGeneration,
     EventRef, LiveConfig, StoredRevision,
 };
-use windmill::services::monitoring::snapshot::empty_payload;
+use windmill::services::monitoring::voting_activity::{
+    evaluate_scoped, scoped_days,
+};
 use windmill::services::time_zones::event_time_zone;
 
 // ---------------------------------------------------------------------------
@@ -1095,18 +1097,20 @@ pub async fn draw_widget(
             response.ignored_selectors = ignored;
             return Ok(response);
         }
-        ScopeRead::Empty => match plan.settings {
-            Some(settings) => empty_payload(source, settings),
-            // A counted event always has its settings.
-            None => {
-                let mut response =
-                    RenderResponse::state(RenderState::RenderFailed)
-                        .reason("NO_SETTINGS")
-                        .at(&head);
-                response.ignored_selectors = ignored;
-                return Ok(response);
+        ScopeRead::Empty | ScopeRead::EmptyPrivateVotingActivity { .. } => {
+            match plan.settings {
+                Some(settings) => read.empty_scope_payload(source, settings),
+                // A counted event always has its settings.
+                None => {
+                    let mut response =
+                        RenderResponse::state(RenderState::RenderFailed)
+                            .reason("NO_SETTINGS")
+                            .at(&head);
+                    response.ignored_selectors = ignored;
+                    return Ok(response);
+                }
             }
-        },
+        }
         ScopeRead::Payload { text, .. } => {
             match serde_json::from_str::<ScopePayload>(&text) {
                 Ok(payload) => payload,
@@ -1148,7 +1152,11 @@ pub async fn draw_widget(
     }
 
     let dynamic = DynamicOptionValues {
-        event_days: event_days(&payload),
+        event_days: scoped_days(
+            widget,
+            &payload,
+            std::iter::once(&plan.selector_values),
+        ),
     };
     let resolved = match resolve_widget(
         widget,
@@ -1165,7 +1173,7 @@ pub async fn draw_widget(
     };
     let mut data: IndexMap<String, QueryResult> = IndexMap::new();
     for (name, query) in &resolved.queries {
-        match evaluate(source, query, &payload, plan.settings) {
+        match evaluate_scoped(source, query, &payload, plan.settings) {
             Ok(result) => {
                 data.insert(name.clone(), result);
             }
@@ -1196,6 +1204,21 @@ pub async fn draw_widget(
                 notices.push(notice);
             }
         }
+    }
+
+    if data.values().all(|result| result.rows.is_empty())
+        && data
+            .values()
+            .flat_map(|result| &result.notices)
+            .any(Notice::private_vote_timing_unavailable)
+    {
+        // The source is not available at this scope, not a chart of zeroes.
+        // Keep its explanation and metadata without drawing an empty axis.
+        let mut response =
+            RenderResponse::state(RenderState::NotConnected).at(&head);
+        response.notices = notices;
+        response.ignored_selectors = ignored;
+        return Ok(response);
     }
 
     let board = build_board(widget, plan.theme, &data);

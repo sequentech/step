@@ -20,7 +20,7 @@ use tokio_postgres::{IsolationLevel, Transaction};
 use uuid::Uuid;
 use windmill::postgres::election_event::delete_election_event;
 
-const TABLES: [&str; 12] = [
+const TABLES: [&str; 13] = [
     "monitoring_event",
     "monitoring_config",
     "monitoring_config_head",
@@ -33,6 +33,7 @@ const TABLES: [&str; 12] = [
     "monitoring_voter",
     "monitoring_login_counter",
     "monitoring_login_counter_receipt",
+    "monitoring_helpdesk_issue",
 ];
 
 #[derive(Clone, Copy)]
@@ -3993,7 +3994,7 @@ async fn every_monitoring_row_goes_with_its_event() {
     .await
     .unwrap();
     end_run(&tx, s, revision, "COMPLETE").await.unwrap();
-    let statements: [(&str, &[&(dyn ToSql + Sync)]); 4] = [
+    let statements: [(&str, &[&(dyn ToSql + Sync)]); 5] = [
         (
             "UPDATE sequent_backend.monitoring_snapshot_state SET live_snapshot_revision = $3
              WHERE tenant_id = $1 AND election_event_id = $2",
@@ -4015,6 +4016,12 @@ async fn every_monitoring_row_goes_with_its_event() {
             "INSERT INTO sequent_backend.monitoring_login_counter_receipt (delivery_id, tenant_id, election_event_id)
              VALUES ($3, $1, $2)",
             &[&s.tenant, &s.event, &sha256("event:1")],
+        ),
+        (
+            "INSERT INTO sequent_backend.monitoring_helpdesk_issue
+                 (tenant_id, election_event_id, election_id, category)
+             VALUES ($1, $2, $3, 'Sign-in')",
+            &[&s.tenant, &s.event, &post],
         ),
     ];
     for (statement, params) in statements {
@@ -4039,5 +4046,106 @@ async fn every_monitoring_row_goes_with_its_event() {
         .unwrap();
     for (table, rows) in row_counts(&tx, s.event).await {
         assert_eq!(rows, 0, "{table}");
+    }
+}
+
+#[tokio::test]
+async fn a_helpdesk_issue_is_resolved_exactly_when_it_has_a_resolution_time() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let mut tx = client.transaction().await.unwrap();
+    let s = scope(&tx, line!()).await;
+    let other = scope(&tx, line!()).await;
+    let issue = "INSERT INTO sequent_backend.monitoring_helpdesk_issue
+                     (tenant_id, election_event_id, category, status, reported_at,
+                      resolved_at, external_id)
+                 VALUES ($1, $2, $3, $4, $5::text::timestamptz, $6::text::timestamptz, $7)";
+    let reported = "2026-05-04T10:00:00Z";
+    let before = Some("2026-05-04T09:00:00Z");
+    let none: Option<&str> = None;
+    let cases = [
+        (
+            " ",
+            "OPEN",
+            none,
+            none,
+            "monitoring_helpdesk_issue_category_check",
+        ),
+        (
+            "Sign-in",
+            "CLOSED",
+            none,
+            none,
+            "monitoring_helpdesk_issue_status_check",
+        ),
+        (
+            "Sign-in",
+            "RESOLVED",
+            none,
+            none,
+            "monitoring_helpdesk_issue_resolved_when_resolved",
+        ),
+        (
+            "Sign-in",
+            "OPEN",
+            Some(reported),
+            none,
+            "monitoring_helpdesk_issue_resolved_when_resolved",
+        ),
+        (
+            "Sign-in",
+            "RESOLVED",
+            before,
+            none,
+            "monitoring_helpdesk_issue_resolved_after_reported",
+        ),
+        (
+            "Sign-in",
+            "OPEN",
+            none,
+            Some(" "),
+            "monitoring_helpdesk_issue_external_id_check",
+        ),
+    ];
+    for (category, status, resolved, reference, constraint) in cases {
+        refused_by(
+            attempt(
+                &mut tx,
+                issue,
+                &[
+                    &s.tenant, &s.event, &category, &status, &reported, &resolved, &reference,
+                ],
+            )
+            .await,
+            constraint,
+            &format!("{category:?} {status} {resolved:?} {reference:?}"),
+        );
+    }
+
+    let resolved = Some(reported);
+    let reference = Some("HD-1");
+    for (at, category, status, resolved, reference, outcome) in [
+        (s, "Sign-in", "RESOLVED", resolved, reference, Ok(1)),
+        (
+            s,
+            "Ballot",
+            "OPEN",
+            none,
+            reference,
+            Err("monitoring_helpdesk_issue_external_id".to_owned()),
+        ),
+        (other, "Ballot", "OPEN", none, reference, Ok(1)),
+        (s, "Ballot", "IN_PROGRESS", none, none, Ok(1)),
+        (s, "Ballot", "OPEN", none, none, Ok(1)),
+    ] {
+        assert_eq!(
+            attempt(
+                &mut tx,
+                issue,
+                &[&at.tenant, &at.event, &category, &status, &reported, &resolved, &reference,],
+            )
+            .await,
+            outcome,
+            "{category} {status} {reference:?}: a reference names one issue of its event"
+        );
     }
 }

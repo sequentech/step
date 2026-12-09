@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {readFileSync} from "fs"
 import {resolve} from "path"
+import {parse} from "yaml"
 import {getOperationRole, getSchemaRoles, getTaskRole} from "./Permissions"
 import {ETasksExecution} from "@/types/tasksExecution"
 import {IPermissions} from "@/types/keycloak"
@@ -33,6 +34,7 @@ it.each([
     ["delete_sequent_backend_candidate", IPermissions.CANDIDATE_DELETE],
     ["sequent_backend_tally_results_publication", IPermissions.PUBLISH_RESULTS_READ],
     ["RevealVoterSecretAttribute", IPermissions.VOTER_READ],
+    ["GetElectionEventVoterListScope", IPermissions.VOTER_READ],
     ["MonitoringGetDashboard", IPermissions.MONITORING_VIEW],
     ["MonitoringRenderWidget", IPermissions.MONITORING_VIEW],
     ["MonitoringExport", IPermissions.MONITORING_VIEW],
@@ -274,6 +276,14 @@ describe("getOperationRole", () => {
     )
 
     it.each(["GenerateBallotPublication", "PublishBallot"])(
+        "runs %s as publish-election-write for election publishers without admin-user",
+        (operation) => {
+            const roles = [IPermissions.PUBLISH_READ, IPermissions.PUBLISH_ELECTION_WRITE]
+            expect(roleFor(operation, roles)).toBe(IPermissions.PUBLISH_ELECTION_WRITE)
+        }
+    )
+
+    it.each(["GenerateBallotPublication", "PublishBallot"])(
         "keeps %s on admin-user for admins",
         (operation) => {
             const roles = [IPermissions.ADMIN_USER, IPermissions.PUBLISH_WRITE]
@@ -286,6 +296,21 @@ describe("getOperationRole", () => {
         expect(roleFor("sequent_backend_election", roles)).toBe(IPermissions.ELECTION_READ)
         expect(roleFor("sequent_backend_contest", roles)).toBe(IPermissions.TRUSTEE_CEREMONY)
     })
+})
+
+test.each([
+    ["GenerateBallotPublication", "generate_ballot_publication"],
+    ["PublishBallot", "publish_ballot"],
+])("Hasura serves %s to both publish permissions", (_operation, action) => {
+    const metadata = parse(
+        readFileSync(resolve(REPO_ROOT, "hasura/metadata/actions.yaml"), "utf8")
+    ) as {actions: Array<{name: string; permissions?: Array<{role: string}>}>}
+    const roles = metadata.actions
+        .find(({name}) => name === action)
+        ?.permissions?.map(({role}) => role)
+    expect(roles).toEqual(
+        expect.arrayContaining([IPermissions.PUBLISH_WRITE, IPermissions.PUBLISH_ELECTION_WRITE])
+    )
 })
 
 test("forensic actions never fall back to the broad administrator role", () => {

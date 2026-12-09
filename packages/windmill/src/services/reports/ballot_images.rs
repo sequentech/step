@@ -48,6 +48,10 @@ impl TemplateRenderer for BallotImagesTemplate {
     type UserData = UserData;
     type SystemData = SystemData;
 
+    fn page_header_footer(&self) -> bool {
+        false
+    }
+
     fn get_report_type(&self) -> ReportType {
         ReportType::BALLOT_IMAGES
     }

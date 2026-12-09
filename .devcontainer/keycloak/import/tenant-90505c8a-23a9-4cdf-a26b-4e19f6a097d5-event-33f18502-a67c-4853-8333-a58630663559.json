@@ -3508,7 +3508,7 @@
     {
       "id": "6d0f4c52-8e1b-4f0a-9c3e-2b7a5d1e9f40",
       "alias": "message channel OTP",
-      "description": "Sends the sign-in code to the voter's contact channel, only for voters who have one",
+      "description": "The sign-in code, only for voters who have a contact channel: sent to that channel, or from the authenticator app the voter set up",
       "providerId": "basic-flow",
       "topLevel": false,
       "builtIn": false,
@@ -3526,8 +3526,16 @@
           "authenticatorConfig": "message-channel-otp",
           "authenticator": "message-otp-authenticator",
           "authenticatorFlow": false,
-          "requirement": "REQUIRED",
+          "requirement": "ALTERNATIVE",
           "priority": 1,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 2,
           "autheticatorFlow": false,
           "userSetupAllowed": false
         }
@@ -3536,7 +3544,7 @@
     {
       "id": "1de0700c-e091-478d-b713-a02ea5e86c19",
       "alias": "kiosk sequent browser flow message channel OTP",
-      "description": "Sends the sign-in code to the voter's contact channel, only for voters who have one",
+      "description": "The sign-in code, only for voters who have a contact channel: sent to that channel, or from the authenticator app the voter set up",
       "providerId": "basic-flow",
       "topLevel": false,
       "builtIn": false,
@@ -3554,8 +3562,16 @@
           "authenticatorConfig": "kiosk sequent browser flow message-channel-otp",
           "authenticator": "message-otp-authenticator",
           "authenticatorFlow": false,
-          "requirement": "REQUIRED",
+          "requirement": "ALTERNATIVE",
           "priority": 1,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 2,
           "autheticatorFlow": false,
           "userSetupAllowed": false
         }
@@ -4557,7 +4573,7 @@
         "doc-id-type": "sequent.read-only.id-card-type",
         "user-status": "sequent.read-only.id-card-number-validated",
         "attributes-to-validate": "{\n  \"default\": [\n    {\n      \"type\": \"isBeforeDateValue\",\n      \"isBeforeDateValue\": \"now\",\n      \"process\": \"ocr\",\n      \"attributePath\": \"/date_of_expiry\",\n      \"sourceDateFormat\": \"yyyy-MM-dd\",\n      \"errorMsg\": \"scanovateAttributesError\"\n    }\n  ]\n}",
-        "attributes-to-store": "{\n  \"default\": [\n    {\n      \"UserAttribute\": \"firstName\",\n      \"process\": \"ocr\",\n      \"attributePath\": \"/first_name_english\",\n      \"type\": \"text\"\n    },\n    {\n      \"UserAttribute\": \"lastName\",\n      \"process\": \"ocr\",\n      \"attributePath\": \"/last_name_english\",\n      \"type\": \"text\"\n    },\n    {\n      \"UserAttribute\": \"dateOfBirth\",\n      \"process\": \"ocr\",\n      \"attributePath\": \"/date_of_birth\",\n      \"type\": \"date\",\n      \"sourceDateFormat\": \"yyyy-MM-dd\",\n      \"storeDateFormat\": \"yyyy-MM-dd\"\n    }\n  ]\n}",
+        "attributes-to-store": "{\n  \"default\": [\n    {\n      \"UserAttribute\": \"firstName\",\n      \"process\": \"ocr\",\n      \"attributePath\": \"/first_name_english\",\n      \"type\": \"text\"\n    },\n    {\n      \"UserAttribute\": \"lastName\",\n      \"process\": \"ocr\",\n      \"attributePath\": \"/last_name_english\",\n      \"type\": \"text\"\n    },\n    {\n      \"UserAttribute\": \"middleName\",\n      \"process\": \"viz\",\n      \"attributePath\": \"/middle_name\",\n      \"type\": \"text\"\n    },\n    {\n      \"UserAttribute\": \"dateOfBirth\",\n      \"process\": \"ocr\",\n      \"attributePath\": \"/date_of_birth\",\n      \"type\": \"date\",\n      \"sourceDateFormat\": \"yyyy-MM-dd\",\n      \"storeDateFormat\": \"yyyy-MM-dd\"\n    }\n  ]\n}",
         "max-attempts": "3"
       }
     },

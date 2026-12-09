@@ -33,7 +33,8 @@ use sha2::{Digest, Sha256};
 use crate::signing::{canonical_json, crockford_code, SignatureAlgorithm};
 
 use super::archive::{zip, Artifact};
-use super::design::BallotDesign;
+use super::companion::CompanionEvent;
+use super::design::{BallotDesign, DesignDigestAlgorithm};
 use super::problem::{Code, Problem};
 
 pub const MANIFEST_MEMBER: &str = "manifest.json";
@@ -49,12 +50,17 @@ const NESTED_ZIP_SUFFIX: &str = ".zip";
 pub enum ManifestFormat {
     #[serde(rename = "sequent.configuration-manifest/1")]
     V1,
+    /// Approvals and the final signature are bound to the target tenant,
+    /// its policy digest and enrolled signer IDs.
+    #[serde(rename = "sequent.configuration-manifest/2")]
+    V2,
 }
 
 impl ManifestFormat {
     pub fn as_str(self) -> &'static str {
         match self {
             ManifestFormat::V1 => "sequent.configuration-manifest/1",
+            ManifestFormat::V2 => "sequent.configuration-manifest/2",
         }
     }
 }
@@ -64,12 +70,15 @@ impl ManifestFormat {
 pub enum ApprovalFormat {
     #[serde(rename = "sequent.configuration-approval/1")]
     V1,
+    #[serde(rename = "sequent.configuration-approval/2")]
+    V2,
 }
 
 impl ApprovalFormat {
     pub fn as_str(self) -> &'static str {
         match self {
             ApprovalFormat::V1 => "sequent.configuration-approval/1",
+            ApprovalFormat::V2 => "sequent.configuration-approval/2",
         }
     }
 }
@@ -88,6 +97,26 @@ pub struct Manifest {
     /// importer learns of a revoked key with the next package.
     #[serde(default)]
     pub revocation_lists: Vec<String>,
+    /// Format 2 only: what the final signature is bound to. Absent from a
+    /// format-1 manifest, which is written exactly as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing: Option<SigningBinding>,
+}
+
+/// Format 2: the tenant, policy and final signer a manifest is signed for.
+/// Covered by the final signature, as the whole manifest is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SigningBinding {
+    /// The tenant the package is for: another tenant refuses it.
+    pub tenant_id: String,
+    /// [`super::signing_policy::policy_sha256`] of the tenant's policy when
+    /// it was approved and signed.
+    pub policy_sha256: String,
+    /// The enrolled signer ID of the final signer.
+    pub final_signer_id: String,
+    /// Always `final-signer`, named so the signature says what it is.
+    pub role: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,7 +139,19 @@ pub struct PreviousRevision {
 pub struct Content {
     pub files: Vec<FileEntry>,
     pub ballot_designs: Vec<BallotDesign>,
+    /// Absent only for legacy V1; omitting it preserves the old signed
+    /// content hash. Unknown values and explicit null are rejected.
+    #[serde(default, skip_serializing_if = "DesignDigestAlgorithm::is_v1")]
+    pub ballot_design_digest_algorithm: DesignDigestAlgorithm,
     pub reports: Vec<ReportSetting>,
+    /// The events the importer creates from this same manifest beside the
+    /// configuration's own: its final test. Absent when there are none, so
+    /// the content hash of a package without companions is what it was. A
+    /// receiver that doesn't know this field drops it, recomputes another
+    /// content digest and refuses the package. Checked by
+    /// [`super::companion::companion_problems`] wherever a package verifies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub companion_events: Vec<CompanionEvent>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +176,13 @@ pub struct ReportSetting {
     /// The template's alias, when the report uses the organization's design.
     pub template: Option<String>,
     pub template_sha256: Option<String>,
+    /// The `external_id` of the election (Post) the row is set for, or
+    /// `None` for the event-wide row. Absent from manifests written before
+    /// rows named their election (meta#15660), and omitted when `None`, so
+    /// their content hashes are what they were: such a manifest's rows all
+    /// read as event-wide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub election: Option<String>,
 }
 
 /// One approver's signature over [`approval_payload`].
@@ -147,8 +195,11 @@ pub struct Approval {
     pub algorithm: SignatureAlgorithm,
     /// The approver's certificate and its issuers, PEM, leaf first.
     pub certificate_chain: String,
-    /// The signature, base64 DER.
+    /// The signature, base64: DER for ECDSA, the raw block for RSA.
     pub signature: String,
+    /// Format 2: the approver's enrolled signer ID, as its payload names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,6 +269,52 @@ pub fn approval_payload(
         "content_sha256": content_sha256,
     }))
     .map_err(|error| unwritable_content(error.to_string()))
+}
+
+/// The bytes a format-2 approval signs: the target tenant, the
+/// configuration's revision and content, the exact policy digest and the
+/// approver's signer ID and role. Unlike format 1 it differs per approver,
+/// so the code everyone compares is [`approval_code_v2`] of the shared part.
+pub fn approval_payload_v2(
+    binding: &ApprovalBinding,
+    signer_id: &str,
+) -> Result<String, Problem> {
+    canonical_json(&json!({
+        "format": ApprovalFormat::V2.as_str(),
+        "tenant_id": binding.tenant_id,
+        "external_id": binding.external_id,
+        "revision": binding.revision,
+        "content_sha256": binding.content_sha256,
+        "policy_sha256": binding.policy_sha256,
+        "signer_id": signer_id,
+        "role": "approver",
+    }))
+    .map_err(|error| unwritable_content(error.to_string()))
+}
+
+/// What every format-2 approval of a revision shares.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalBinding {
+    pub tenant_id: String,
+    pub external_id: String,
+    pub revision: u64,
+    pub content_sha256: String,
+    pub policy_sha256: String,
+}
+
+/// The code everyone who approves or signs a format-2 revision compares
+/// aloud: the same for all of them, from what they all bind to.
+pub fn approval_code_v2(binding: &ApprovalBinding) -> Result<String, Problem> {
+    let shared = canonical_json(&json!({
+        "format": ApprovalFormat::V2.as_str(),
+        "tenant_id": binding.tenant_id,
+        "external_id": binding.external_id,
+        "revision": binding.revision,
+        "content_sha256": binding.content_sha256,
+        "policy_sha256": binding.policy_sha256,
+    }))
+    .map_err(|error| unwritable_content(error.to_string()))?;
+    Ok(approval_code(&shared))
 }
 
 /// The payload's signing code: the first 40 bits of its SHA-256, as
@@ -292,31 +389,182 @@ pub fn report_stamp(
     report_type: &str,
     template: &str,
 ) -> Result<ConfigurationStamp, Problem> {
-    let template_sha256 = sha256_hex(template.as_bytes());
-    let designs: Vec<Option<&String>> = manifest
+    report_stamp_of_stored(
+        manifest,
+        manifest_sha256,
+        report_type,
+        template,
+        &[],
+        &[],
+    )
+}
+
+/// The digest a configuration signs for a report's design: that of its
+/// templates-file cell (`template.document`), as it was written. Signing
+/// and the check of the template a report is drawn with both use it.
+pub fn template_sha256(cell: &str) -> String {
+    sha256_hex(cell.as_bytes())
+}
+
+/// The digest a configuration approval signs for a stored template (its
+/// `template` column): that of the whole stored template as compact JSON
+/// with sorted keys, which is one of its [`signed_cells`] forms and holds
+/// its document and page setup, so a template edited after the approval
+/// matches it no longer. `None` for a template without a text `document`.
+///
+/// [`signed_cells`]: super::package_templates::signed_cells
+pub fn approved_template_sha256(stored: &serde_json::Value) -> Option<String> {
+    stored.get("document")?.as_str()?;
+    super::canonical::compact(stored)
+        .ok()
+        .map(|cell| template_sha256(&cell))
+}
+
+/// [`report_stamp`], given also the stored templates the configuration
+/// names for the report (the platform's `template` column). A template read
+/// from a stored-template JSON cell keeps only its inner document as the
+/// one it is drawn with, so the cell the configuration signed is rebuilt
+/// from the stored template whose document `template` is
+/// (`package_templates::signed_cells`).
+///
+/// `also_approved` are the digests the newest executed configuration
+/// approval covering the report signed for its templates
+/// ([`approved_template_sha256`], meta#15657): a template passes when one of
+/// its forms is a digest the package names, or one of those. With none, the
+/// package alone decides, as before.
+pub fn report_stamp_of_stored(
+    manifest: &Manifest,
+    manifest_sha256: &str,
+    report_type: &str,
+    template: &str,
+    stored: &[serde_json::Value],
+    also_approved: &[String],
+) -> Result<ConfigurationStamp, Problem> {
+    report_stamp_for_election(
+        manifest,
+        manifest_sha256,
+        report_type,
+        None,
+        template,
+        stored,
+        also_approved,
+    )
+}
+
+/// The settings of `report_type` that apply to a report of `election` (an
+/// election's `external_id`; `None` for a report of the whole event), the
+/// way the platform picks the row a report is drawn with: the election's own
+/// rows, or else the event-wide ones. When neither is set, every row of the
+/// type applies, so a report the configuration sets only for other
+/// elections is still drawn with one of their designs and never with one
+/// nobody approved. A manifest written before rows named their election has
+/// only event-wide rows, so every row of the type applies, as it always did.
+pub fn report_settings_for<'a>(
+    manifest: &'a Manifest,
+    report_type: &str,
+    election: Option<&str>,
+) -> Vec<&'a ReportSetting> {
+    let of_type: Vec<&'a ReportSetting> = manifest
         .content
         .reports
         .iter()
         .filter(|setting| setting.report_type == report_type)
-        .map(|setting| setting.template_sha256.as_ref())
         .collect();
-    let approved: Vec<&str> = designs
+    let scoped = |scope: Option<&str>| -> Vec<&'a ReportSetting> {
+        of_type
+            .iter()
+            .copied()
+            .filter(|setting| setting.election.as_deref() == scope)
+            .collect()
+    };
+    if let Some(election) = election {
+        let own = scoped(Some(election));
+        if !own.is_empty() {
+            return own;
+        }
+    }
+    let event_wide = scoped(None);
+    if event_wide.is_empty() {
+        return of_type;
+    }
+    event_wide
+}
+
+/// [`report_stamp_of_stored`] for a report of `election` (its
+/// `external_id`; `None` for a report of the whole event): the template is
+/// checked against the designs of the rows that apply to that election
+/// ([`report_settings_for`]), so one election's design never passes for
+/// another's. Every applicable row that names a design is checked: a row
+/// that leaves the design to the platform doesn't excuse a template the
+/// others name.
+pub fn report_stamp_for_election(
+    manifest: &Manifest,
+    manifest_sha256: &str,
+    report_type: &str,
+    election: Option<&str>,
+    template: &str,
+    stored: &[serde_json::Value],
+    also_approved: &[String],
+) -> Result<ConfigurationStamp, Problem> {
+    let drawn_sha256 = template_sha256(template);
+    let designs: Vec<Option<&String>> =
+        report_settings_for(manifest, report_type, election)
+            .into_iter()
+            .map(|setting| setting.template_sha256.as_ref())
+            .collect();
+    let packaged: Vec<&str> = designs
         .iter()
         .flatten()
         .map(|digest| digest.as_str())
         .collect();
-    if !approved.is_empty()
-        && approved.len() == designs.len()
-        && !approved.contains(&template_sha256.as_str())
+    let mut approved = packaged.clone();
+    approved.extend(also_approved.iter().map(String::as_str));
+    let mut forms = vec![drawn_sha256.clone()];
+    for cell in stored
+        .iter()
+        .filter(|stored| {
+            stored.get("document").and_then(serde_json::Value::as_str)
+                == Some(template)
+        })
+        .flat_map(super::package_templates::signed_cells)
     {
-        let approved = approved.join(", ");
+        let digest = template_sha256(&cell);
+        if !forms.contains(&digest) {
+            forms.push(digest);
+        }
+    }
+    let matched = forms
+        .iter()
+        .find(|digest| approved.contains(&digest.as_str()))
+        .cloned();
+    if !packaged.is_empty() && matched.is_none() {
+        let template_sha256 = drawn_sha256;
+        let packaged = packaged.join(", ");
+        let signed_approval = if also_approved.is_empty() {
+            "none".to_string()
+        } else {
+            also_approved.join(", ")
+        };
+        let approved = if also_approved.is_empty() {
+            packaged.clone()
+        } else {
+            format!("{packaged}, {signed_approval}")
+        };
+        let report = match election {
+            Some(election) => {
+                format!("{report_type} report of election '{election}'")
+            }
+            None => format!("{report_type} report"),
+        };
         return Err(Problem::error(
             Code::IntegrityMismatch,
             "reports",
             format!(
-                "the {report_type} report's template is not the one the \
+                "the {report}'s template is not the one the \
                  signed configuration approved: its digest is \
-                 {template_sha256}, and the configuration says {approved}"
+                 {template_sha256}, the configuration package says \
+                 {packaged}, and the newest executed configuration \
+                 approval says {signed_approval}"
             ),
         )
         .id("package.report-template-changed")
@@ -328,7 +576,7 @@ pub fn report_stamp(
         external_id: manifest.configuration.external_id.clone(),
         revision: manifest.configuration.revision,
         manifest_sha256: manifest_sha256.to_string(),
-        template_sha256,
+        template_sha256: matched.unwrap_or(drawn_sha256),
     })
 }
 
@@ -373,6 +621,19 @@ pub fn revision_content(
     compiled: &super::architect::Compiled,
     previous_designs: &[BallotDesign],
 ) -> Result<RevisionContent, super::problem::Report> {
+    revision_content_with_algorithm(
+        compiled,
+        previous_designs,
+        DesignDigestAlgorithm::V1,
+    )
+}
+
+/// Assemble the same signed files and reports with the specified design projection.
+pub fn revision_content_with_algorithm(
+    compiled: &super::architect::Compiled,
+    previous_designs: &[BallotDesign],
+    algorithm: DesignDigestAlgorithm,
+) -> Result<RevisionContent, super::problem::Report> {
     use super::problem::Report;
 
     let delivery = super::archive::delivery(&compiled.layout)
@@ -380,7 +641,10 @@ pub fn revision_content(
     let Payload { members, files } =
         expand(&delivery.bytes, "delivery", ArchiveLimits::PACKAGE)
             .map_err(Report::from_problem)?;
-    let digests = super::preview::ballot_design_digests(&compiled.bundle)?;
+    let digests = super::preview::ballot_design_digests_with_algorithm(
+        &compiled.bundle,
+        algorithm,
+    )?;
     let ballot_designs = super::design::versioned(previous_designs, digests);
     let reports = report_settings(&compiled.bundle)?;
 
@@ -390,15 +654,94 @@ pub fn revision_content(
         content: Content {
             files,
             ballot_designs,
+            ballot_design_digest_algorithm: algorithm,
             reports,
+            companion_events: Vec::new(),
         },
     })
+}
+
+impl RevisionContent {
+    /// The same revision, declaring the companion events `policy` asks for
+    /// beside configuration `external_id`. A [`CompanionEventsPolicy::None`]
+    /// leaves the content, and its digest, exactly as it was.
+    ///
+    /// [`CompanionEventsPolicy::None`]:
+    ///     super::companion::CompanionEventsPolicy::None
+    ///
+    /// An ERT companion's census is the revision's own `ert_census-` member,
+    /// bound by the digest its signed file entry carries. A revision without
+    /// exactly one such member declares the ERT companion without a census,
+    /// which every verifier refuses: it is never imported with the official
+    /// roster instead.
+    pub fn with_companion_events(
+        mut self,
+        policy: super::companion::CompanionEventsPolicy,
+        external_id: &str,
+    ) -> Self {
+        let census = ert_census_entry(&self.content.files).map(|entry| {
+            super::companion::CompanionCensus {
+                member: entry.path.clone(),
+                sha256: entry.sha256.clone(),
+            }
+        });
+        self.content.companion_events =
+            super::companion::companion_events_with_census(
+                policy,
+                external_id,
+                census,
+            );
+        self
+    }
+}
+
+/// The one ERT census member among the signed files, at any depth.
+fn ert_census_entry(files: &[FileEntry]) -> Option<&FileEntry> {
+    fn find<'a>(files: &'a [FileEntry], found: &mut Vec<&'a FileEntry>) {
+        for file in files {
+            let name = file.path.rsplit('/').next().unwrap_or(&file.path);
+            if name.starts_with(&format!(
+                "{}-",
+                super::companion::ERT_CENSUS_MEMBER_STEM
+            )) && name.ends_with(".csv")
+            {
+                found.push(file);
+            }
+            find(&file.members, found);
+        }
+    }
+    let mut found = Vec::new();
+    find(files, &mut found);
+    match found.as_slice() {
+        [one] => Some(one),
+        _ => None,
+    }
 }
 
 const REPORT_TYPE_COLUMN: &str = "report_type";
 const REPORT_TEMPLATE_COLUMN: &str = "template_alias";
 const REPORT_COPIES_COLUMN: &str = "copies";
 const REPORT_FORMATS_COLUMN: &str = "output_formats";
+const REPORT_ELECTION_COLUMN: &str = "election_id";
+
+/// The `external_id` of each election the bundle's event document holds,
+/// by the id the bundle gave it.
+fn election_external_ids(
+    bundle: &super::build::Bundle,
+) -> BTreeMap<String, String> {
+    bundle
+        .export
+        .get("elections")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|election| {
+            let id = election.get("id")?.as_str()?;
+            let external_id = election.get("external_id")?.as_str()?;
+            Some((id.to_string(), external_id.to_string()))
+        })
+        .collect()
+}
 
 /// How many copies a report prints when its row doesn't say.
 const DEFAULT_REPORT_COPIES: u32 = 1;
@@ -424,6 +767,7 @@ fn report_settings(
         (!text.is_empty()).then(|| text.to_string())
     };
 
+    let elections = election_external_ids(bundle);
     for (index, row) in table.rows.iter().enumerate() {
         let path = format!("reports[{index}]");
         let Some(report_type) = cell(row, REPORT_TYPE_COLUMN) else {
@@ -447,6 +791,23 @@ fn report_settings(
             .id("package.report-unreadable")
             .detail("report", &report_type)
             .detail("reason", reason)
+        };
+
+        // The election a row is set for, by the external id the workbook
+        // names it with: the importer gives the election a new id, so only
+        // that one names it in the signed configuration and on the platform.
+        let election = match cell(row, REPORT_ELECTION_COLUMN) {
+            None => None,
+            Some(id) => match elections.get(&id) {
+                Some(external_id) => Some(external_id.clone()),
+                None => {
+                    report.push(unreadable(format!(
+                        "its election {id} has no external id in the \
+                         configuration"
+                    )));
+                    continue;
+                }
+            },
         };
 
         let copies =
@@ -497,7 +858,7 @@ fn report_settings(
                     );
                     continue;
                 }
-                found.map(|template| sha256_hex(template.document.as_bytes()))
+                found.map(|template| template_sha256(&template.document))
             }
         };
 
@@ -507,6 +868,7 @@ fn report_settings(
             copies,
             template,
             template_sha256,
+            election,
         });
     }
 
@@ -593,11 +955,10 @@ pub fn changes(before: &Content, after: &Content) -> Vec<Change> {
     }
 
     for report in &after.reports {
-        match before
-            .reports
-            .iter()
-            .find(|old| old.report_type == report.report_type)
-        {
+        match before.reports.iter().find(|old| {
+            old.report_type == report.report_type
+                && old.election == report.election
+        }) {
             None => all.push(report_change(ChangeKind::Added, report)),
             Some(old) if old != report => {
                 all.push(report_change(ChangeKind::Changed, report))
@@ -606,11 +967,10 @@ pub fn changes(before: &Content, after: &Content) -> Vec<Change> {
         }
     }
     for old in &before.reports {
-        if !after
-            .reports
-            .iter()
-            .any(|report| report.report_type == old.report_type)
-        {
+        if !after.reports.iter().any(|report| {
+            report.report_type == old.report_type
+                && report.election == old.election
+        }) {
             all.push(report_change(ChangeKind::Removed, old));
         }
     }
@@ -621,7 +981,10 @@ fn report_change(kind: ChangeKind, report: &ReportSetting) -> Change {
     Change {
         subject: ChangeSubject::Report,
         kind,
-        name: report.report_type.clone(),
+        name: match &report.election {
+            Some(election) => format!("{} / {election}", report.report_type),
+            None => report.report_type.clone(),
+        },
         versions: None,
     }
 }
@@ -901,27 +1264,8 @@ fn read_members(
     budget: &mut Budget,
     wanted: impl Fn(&str) -> bool,
 ) -> Result<Vec<Artifact>, Problem> {
-    let names = central_directory_names(bytes, budget.members_left)
-        .map_err(|reason| unreadable_zip(what, reason))?;
-    if names.len() > budget.members_left {
-        return Err(budget.too_many_members(what));
-    }
-    let mut seen = std::collections::BTreeSet::new();
-    for name in &names {
-        if !seen.insert(name.as_str()) {
-            return Err(Problem::error(
-                Code::Unreadable,
-                what,
-                format!("'{name}' appears twice in {what}"),
-            )
-            .id("package.duplicate-member")
-            .detail("file", name)
-            .detail("archive", what));
-        }
-    }
-
-    let mut archive = ::zip::ZipArchive::new(Cursor::new(bytes))
-        .map_err(|error| unreadable_zip(what, error.to_string()))?;
+    let (mut archive, names) =
+        canonical_archive(bytes, what, budget.members_left)?;
     budget.take_members(archive.len().max(names.len()), what)?;
     let mut members: Vec<Artifact> = Vec::new();
     for index in 0..archive.len() {
@@ -972,6 +1316,15 @@ fn central_directory_names(
         .find(|at| bytes[*at..].starts_with(END_OF_CENTRAL_DIRECTORY))
         .ok_or_else(|| "it has no central directory".to_string())?;
 
+    if end + 22 + read(end + 20, 2)? as usize != bytes.len()
+        || read(end + 4, 2)? != 0
+        || read(end + 6, 2)? != 0
+        || read(end + 8, 2)? != read(end + 10, 2)?
+    {
+        return Err("inconsistent archive end or multiple disks".into());
+    }
+    let mut directory_end = end;
+    let mut directory_size = read(end + 12, 4)?;
     let mut count = read(end + 10, 2)?;
     let mut offset = read(end + 16, 4)?;
     if count == u64::from(u16::MAX) || offset == u64::from(u32::MAX) {
@@ -986,12 +1339,28 @@ fn central_directory_names(
         }) {
             return Err("its zip64 directory is missing".to_string());
         }
+        if read(zip64 + 16, 4)? != 0
+            || read(zip64 + 20, 4)? != 0
+            || read(zip64 + 24, 8)? != read(zip64 + 32, 8)?
+            || read(locator + 4, 4)? != 0
+            || read(locator + 16, 4)? != 1
+            || zip64.checked_add(12).and_then(|at| {
+                at.checked_add(usize::try_from(read(zip64 + 4, 8).ok()?).ok()?)
+            }) != Some(locator)
+        {
+            return Err("inconsistent zip64 directory".into());
+        }
+        directory_end = zip64;
+        directory_size = read(zip64 + 40, 8)?;
         count = read(zip64 + 32, 8)?;
         offset = read(zip64 + 48, 8)?;
     }
 
     let mut at = usize::try_from(offset)
         .map_err(|_| "its central directory is out of range".to_string())?;
+    if offset.checked_add(directory_size) != Some(directory_end as u64) {
+        return Err("inconsistent central directory size".into());
+    }
     let mut names = Vec::new();
     for _ in 0..count {
         if names.len() > most {
@@ -1009,8 +1378,18 @@ fn central_directory_names(
         let name = bytes
             .get(at + 46..at + 46 + name_length)
             .ok_or_else(|| "it ends early".to_string())?;
-        names.push(String::from_utf8_lossy(name).into_owned());
-        at += 46 + name_length + extra_length + comment_length;
+        names.push(
+            std::str::from_utf8(name)
+                .map_err(|_| "non-UTF8 member name")?
+                .to_string(),
+        );
+        at = at
+            .checked_add(46 + name_length + extra_length + comment_length)
+            .filter(|at| *at <= directory_end)
+            .ok_or("directory entry out of range")?;
+    }
+    if names.len() <= most && at != directory_end {
+        return Err("central directory count does not match its size".into());
     }
     Ok(names)
 }
@@ -1139,12 +1518,131 @@ fn expand(
     what: &str,
     limits: ArchiveLimits,
 ) -> Result<Payload, Problem> {
+    expand_where(bytes, what, limits, |name| !is_signature_member(name))
+}
+
+fn expand_where(
+    bytes: &[u8],
+    what: &str,
+    limits: ArchiveLimits,
+    wanted: impl Fn(&str) -> bool,
+) -> Result<Payload, Problem> {
     let mut budget = Budget::new(limits);
-    let members = read_members(bytes, what, &mut budget, |name| {
-        !is_signature_member(name)
-    })?;
+    let members = read_members(bytes, what, &mut budget, wanted)?;
     let files = entries_at(&members, 1, &mut budget)?;
     Ok(Payload { members, files })
+}
+
+/// Every member name in a package's central directory, as stored: nothing
+/// is expanded. For a verifier deciding which kind of signature a package
+/// carries before it reads any of it.
+pub fn member_names(bytes: &[u8]) -> Result<Vec<String>, Problem> {
+    let (_, names) = canonical_archive(bytes, PACKAGE, MAX_PACKAGE_MEMBERS)?;
+    for name in &names {
+        let base = name
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(name)
+            .to_ascii_lowercase();
+        if [MANIFEST_MEMBER, SIGNATURE_MEMBER, CHAIN_MEMBER]
+            .contains(&base.as_str())
+            && name != &base
+        {
+            return Err(Problem::error(
+                Code::Unreadable,
+                PACKAGE,
+                "signature metadata must use its one exact root member name",
+            )
+            .id("package.ambiguous-signature-member")
+            .detail("file", name));
+        }
+    }
+    Ok(names)
+}
+
+/// One validated directory view for dispatch and expansion. The reader must
+/// agree exactly with the bounded raw directory, including duplicates, before
+/// any member is classified. Preambles and inconsistent directories are refused.
+fn canonical_archive<'a>(
+    bytes: &'a [u8],
+    what: &str,
+    most: usize,
+) -> Result<(::zip::ZipArchive<Cursor<&'a [u8]>>, Vec<String>), Problem> {
+    let names = central_directory_names(bytes, most)
+        .map_err(|reason| unreadable_zip(what, reason))?;
+    if names.len() > most {
+        return Err(Budget::new(ArchiveLimits::PACKAGE).too_many_members(what));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for name in &names {
+        if !seen.insert(name.as_str()) {
+            return Err(Problem::error(
+                Code::Unreadable,
+                what,
+                format!("'{name}' appears twice in {what}"),
+            )
+            .id("package.duplicate-member")
+            .detail("file", name)
+            .detail("archive", what));
+        }
+    }
+    let mut archive = ::zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|error| unreadable_zip(what, error.to_string()))?;
+    if archive.offset() != 0 || archive.len() != names.len() {
+        return Err(unreadable_zip(what, "ambiguous archive directory".into()));
+    }
+    for (index, name) in names.iter().enumerate() {
+        let entry = archive
+            .by_index(index)
+            .map_err(|error| unreadable_zip(what, error.to_string()))?;
+        if entry.name() != name || entry.name_raw() != name.as_bytes() {
+            return Err(unreadable_zip(
+                what,
+                "archive readers disagree about member names".into(),
+            ));
+        }
+    }
+    Ok((archive, names))
+}
+
+/// Non-ZIP legacy uploads (for example tar.gz) retain their old admission.
+/// Any recognizable ZIP must first pass canonical metadata validation.
+pub fn admission_member_names(
+    bytes: &[u8],
+) -> Result<Option<Vec<String>>, Problem> {
+    // Bounded recognition only: never ask the ZIP parser to allocate from
+    // attacker-controlled counts before checking our own directory budget.
+    let tail = &bytes[bytes.len().saturating_sub(22 + u16::MAX as usize)..];
+    if bytes.starts_with(b"PK")
+        || tail.windows(4).any(|part| part == END_OF_CENTRAL_DIRECTORY)
+    {
+        member_names(bytes).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+/// Reads exactly the members named in `wanted` (small ones: a manifest and
+/// its signature envelope), within [`ArchiveLimits::SIGNATURE`], before the
+/// delivery is expanded. A name that appears twice is refused, as always.
+pub fn named_members(
+    bytes: &[u8],
+    wanted: &[&str],
+) -> Result<Vec<Artifact>, Problem> {
+    let mut budget = Budget::new(ArchiveLimits::SIGNATURE);
+    read_members(bytes, PACKAGE, &mut budget, |name| wanted.contains(&name))
+}
+
+/// [`payload`] without the members `signature` names as the package's
+/// signature (besides the three of format 1 and 2, which are never part of
+/// a delivery either).
+pub fn payload_without(
+    bytes: &[u8],
+    signature: &[&str],
+) -> Result<Payload, Problem> {
+    expand_where(bytes, PACKAGE, ArchiveLimits::PACKAGE, |name| {
+        !is_signature_member(name) && !signature.contains(&name)
+    })
 }
 
 /// The signed package: the delivery's members, then the manifest, its

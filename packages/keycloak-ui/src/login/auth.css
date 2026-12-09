@@ -1,24 +1,26 @@
 /* SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
  * SPDX-License-Identifier: AGPL-3.0-only */
+/* optional: a font that is not there for the first paint never swaps in later and re-wraps the
+ * text. The next page has it from the cache. */
 @font-face {
     font-family: "Sequent Sans";
     font-style: normal;
     font-weight: 400;
-    font-display: swap;
+    font-display: optional;
     src: url("../../../admin-portal/public/roboto/Roboto_latin_400.woff2") format("woff2");
 }
 @font-face {
     font-family: "Sequent Sans";
     font-style: normal;
     font-weight: 700;
-    font-display: swap;
+    font-display: optional;
     src: url("../../../admin-portal/public/roboto/Roboto_latin_700.woff2") format("woff2");
 }
 @font-face {
     font-family: "Sequent Sans";
     font-style: normal;
     font-weight: 900;
-    font-display: swap;
+    font-display: optional;
     src: url("../../../admin-portal/public/roboto/Roboto_latin_900.woff2") format("woff2");
 }
 
@@ -239,6 +241,9 @@
 .sequent-auth .auth-code-inputs .MuiInputBase-root {
     min-height: 60px;
 }
+.sequent-auth .auth-resend {
+    font-variant-numeric: tabular-nums;
+}
 .sequent-auth .auth-resend.Mui-disabled {
     color: #5b6e7b;
     background: #f4f7f8;
@@ -300,6 +305,16 @@
     font-weight: 600;
     text-align: center;
     cursor: pointer;
+}
+/* The authenticator app's label is the long one: next to it, a tile is never narrower than its
+   longest word, so labels break between words only. */
+.sequent-auth .auth-channel-choice:has(#otp-channel-AUTHENTICATOR_APP) {
+    display: flex;
+    flex-wrap: wrap;
+}
+.sequent-auth .auth-channel-choice:has(#otp-channel-AUTHENTICATOR_APP) .auth-channel-option {
+    flex: 1 1 0;
+    overflow-wrap: normal;
 }
 .sequent-auth .auth-channel-option input {
     position: absolute;
@@ -690,6 +705,24 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     font-weight: 700;
     line-height: 1.5;
 }
+.sequent-auth .auth-summary div.review {
+    background: #fff8e1;
+    box-shadow: inset 4px 0 0 #f5a623;
+}
+.sequent-auth .auth-summary dd small {
+    display: block;
+    color: #8a5a00;
+    font-size: 0.8125rem;
+    font-weight: 400;
+}
+.sequent-auth .auth-review-check {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin: 0 0 14px;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+}
 .sequent-auth .auth-summary dd.empty {
     color: #5b6e7b;
     font-style: italic;
@@ -911,16 +944,116 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     height: 100%;
     border: 0;
 }
-/* Whose page this is, over a corner of the camera (Template, fullscreen layout). */
+/*
+ * The document scan: Scanovate's page takes the whole window, and its camera
+ * as much of it as the frame the document goes in allows (fillFrame).
+ * Scanovate's title and close button are across the top of the window. The
+ * mark is only its symbol there, at the top left, and the camera switch is at
+ * the top right, beside the close button; on phones both are above Scanovate's
+ * title. A note, when there is one, takes a strip of its own under the camera.
+ * The camera fades to black under Scanovate's title; where it doesn't reach,
+ * the window is black too.
+ */
+.sequent-auth .scanovate-window-document {
+    display: flex;
+    flex-direction: column;
+    background: #000000;
+}
+.sequent-auth .scanovate-window-document .scanovate-frame {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
+}
+/*
+ * The mark's symbol alone, none of its text: a realm's seal, which its CSS
+ * draws before the text, or the theme's logo. The seal is as big as the camera
+ * switch across from it, so that it stays above Scanovate's title on a phone,
+ * and bigger on a tablet.
+ */
+.sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand {
+    top: max(8px, env(safe-area-inset-top));
+    bottom: auto;
+    display: flex;
+    gap: 0;
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+}
+.sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand::before {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    background-size: 92% 92%;
+}
+.sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand::after,
+.sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand .auth-fullscreen-brand-context {
+    display: none;
+}
+.sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand img {
+    box-sizing: content-box;
+    padding: 14px 12px;
+    border-radius: 10px;
+    background: rgba(23, 52, 73, 0.88);
+}
+@media (min-width: 600px) and (min-height: 600px) {
+    .sequent-auth .scanovate-window-document ~ .auth-fullscreen-brand::before {
+        width: 80px;
+        height: 80px;
+    }
+}
+.sequent-auth .scanovate-window-document .scanovate-camera-switch {
+    top: max(8px, env(safe-area-inset-top));
+    right: calc(max(16px, env(safe-area-inset-right)) + 48px);
+    left: auto;
+    width: 48px;
+    height: 48px;
+}
+.sequent-auth .scanovate-window-document .scanovate-camera-switch svg {
+    width: 26px;
+    height: 26px;
+}
+.sequent-auth .scanovate-window-document .scanovate-window-note {
+    position: static;
+    flex: none;
+    align-self: center;
+    margin: 12px 16px max(12px, env(safe-area-inset-bottom));
+    transform: none;
+}
+/* A phone held sideways has little height: the note stays over the bottom of the camera. */
+@media (max-height: 500px) {
+    .sequent-auth .scanovate-window-document .scanovate-window-note {
+        position: absolute;
+        bottom: max(16px, env(safe-area-inset-bottom));
+        margin: 0;
+        transform: translateX(-50%);
+    }
+}
+/*
+ * The face check keeps the whole window (ID R&D needs it): nothing of ours over
+ * it. Hidden but still laid out, so that what Template measured of the mark
+ * holds for the next step without waiting for it to be measured again.
+ */
+.sequent-auth .scanovate-window-face ~ .auth-fullscreen-brand {
+    visibility: hidden;
+}
+/*
+ * Whose page this is, over a corner of the camera (Template, fullscreen layout).
+ * As wide as what a realm's CSS puts in it, short of the close button across
+ * the top; Template measures it as drawn (fullscreenBrand.ts), and the
+ * camera's controls keep clear of it.
+ */
 .sequent-auth .auth-fullscreen-brand {
     position: fixed;
-    top: 16px;
-    left: 16px;
+    top: max(16px, env(safe-area-inset-top));
+    left: max(16px, env(safe-area-inset-left));
     z-index: 1301;
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     gap: 10px;
-    max-width: calc(50% - 150px);
+    width: max-content;
+    max-width: calc(100% - 100px);
     padding: 8px 12px;
     border-radius: 10px;
     background: rgba(23, 52, 73, 0.88);
@@ -937,13 +1070,15 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     height: 20px;
 }
 .sequent-auth .auth-fullscreen-brand-context {
+    min-width: 0;
+    overflow-wrap: anywhere;
     padding-inline-start: 10px;
     border-inline-start: 1px solid rgba(255, 255, 255, 0.35);
 }
-/* What Keycloak has to say before the scan, out of the way of Scanovate's page. */
+/* What Keycloak has to say before the scan, under the frame the document goes in. */
 .sequent-auth .scanovate-window-note {
     position: absolute;
-    bottom: 16px;
+    bottom: max(16px, calc(var(--auth-fullscreen-brand-bottom, 0px) + 12px));
     left: 50%;
     z-index: 1;
     box-sizing: border-box;
@@ -964,12 +1099,77 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
 .sequent-auth .scanovate-window-note p + p {
     margin-top: 4px;
 }
+/* The rest of a note lets taps through to the camera page; its buttons take them. */
+.sequent-auth .scanovate-window-note button {
+    pointer-events: auto;
+}
+/* How to turn off the desktop site, in the order the voter does it. */
+.sequent-auth .scanovate-desktop-site-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding-inline-start: 1.25rem;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+}
+/*
+ * The other camera, in the same corner of every camera step that has a choice,
+ * however the device is held. Under the mark of whose page it is, which is
+ * drawn over the camera window, as far down as Template measured it reach
+ * (until it has, as tall as a realm says it is, with the variable). Placed in
+ * the window and not in the camera's box, and on a layer of its own, so that
+ * a browser that draws the camera late, after a turn of the device, does not
+ * draw it over the switch.
+ */
+.sequent-auth .scanovate-camera-switch {
+    position: fixed;
+    top: max(
+        10px,
+        env(safe-area-inset-top),
+        calc(
+            var(
+                    --auth-fullscreen-brand-top,
+                    calc(16px + var(--auth-fullscreen-brand-height, 40px))
+                ) +
+                8px
+        )
+    );
+    left: max(16px, env(safe-area-inset-left));
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(23, 52, 73, 0.88);
+    color: #ffffff;
+    cursor: pointer;
+    transform: translateZ(0);
+}
+.sequent-auth .scanovate-camera-switch:disabled {
+    opacity: 0.5;
+}
+.sequent-auth .scanovate-camera-switch svg {
+    width: 30px;
+    height: 30px;
+}
+.sequent-auth .scanovate-camera-switch:focus-visible {
+    outline: 3px solid #43e3a1;
+    outline-offset: 2px;
+}
 /* The page's own camera for the photo holding the ID (HoldingCamera). */
 .sequent-auth .scanovate-holding {
     position: absolute;
     inset: 0;
 }
-/* The whole image, as it is sent: nothing of the photo is cropped away. */
+/*
+ * The camera covers the window, as Scanovate's do; the photo is taken from the
+ * camera whole. The photo taken shows whole, as it is sent: nothing of it is
+ * cropped away.
+ */
 .sequent-auth .scanovate-holding video,
 .sequent-auth .scanovate-holding img {
     display: block;
@@ -977,22 +1177,64 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     height: 100%;
     object-fit: contain;
 }
-/* A mirror, as voters expect of a front camera; the photo itself is not mirrored. */
 .sequent-auth .scanovate-holding video {
+    object-fit: cover;
+}
+/* Darker at the top and the bottom, under the title, the close button and the status. */
+.sequent-auth .scanovate-holding-view::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+        linear-gradient(rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0) 180px),
+        linear-gradient(to top, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0) 180px);
+    pointer-events: none;
+}
+/*
+ * A mirror, as voters expect of a front camera (and of a computer's webcam,
+ * which tells no side); a rear camera shows what it sees. The photo itself is
+ * never mirrored. The box around the video is mirrored, not the video: Safari
+ * on an iPad showed the front camera unmirrored with the video's own
+ * transform.
+ */
+.sequent-auth .scanovate-holding-view {
+    position: absolute;
+    inset: 0;
+}
+.sequent-auth .scanovate-holding-view.mirrored {
     transform: scaleX(-1);
 }
 .sequent-auth .scanovate-holding video[hidden] {
     display: none;
 }
+/*
+ * The step's title and instructions, under the mark and between the switch and
+ * the close button, on a panel that reads over any picture and lets the camera
+ * show through.
+ */
 .sequent-auth .scanovate-window-heading {
     position: absolute;
-    top: 0;
+    top: max(
+        12px,
+        env(safe-area-inset-top),
+        calc(
+            var(
+                    --auth-fullscreen-brand-top,
+                    calc(16px + var(--auth-fullscreen-brand-height, 40px))
+                ) +
+                8px
+        )
+    );
     left: 50%;
     box-sizing: border-box;
-    width: min(720px, 100% - 380px);
-    padding: 20px 0 28px;
+    width: max-content;
+    max-width: min(640px, calc(100% - 168px));
+    padding: 12px 20px 14px;
+    border-radius: 12px;
+    background: rgba(23, 52, 73, 0.72);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
     text-align: center;
-    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
     transform: translateX(-50%);
     pointer-events: none;
 }
@@ -1006,6 +1248,33 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     margin: 6px 0 0;
     font-size: 16px;
     line-height: 1.4;
+}
+/*
+ * A phone held sideways has room across and little up and down: the title
+ * goes up beside the mark, between it and the close button, and leaves the
+ * height to the camera.
+ */
+@media (max-height: 500px) {
+    .sequent-auth .scanovate-window-heading {
+        top: max(12px, env(safe-area-inset-top));
+        right: 82px;
+        left: max(
+            calc(max(16px, env(safe-area-inset-left)) + 68px),
+            calc(var(--auth-fullscreen-brand-right, 0px) + 12px)
+        );
+        width: fit-content;
+        max-width: none;
+        margin: 0 auto;
+        padding: 8px 16px 10px;
+        transform: none;
+    }
+    .sequent-auth .scanovate-window-heading h1 {
+        font-size: 20px;
+    }
+    .sequent-auth .scanovate-window-heading p {
+        margin-top: 4px;
+        font-size: 14px;
+    }
 }
 .sequent-auth .scanovate-holding-close {
     position: absolute;
@@ -1034,7 +1303,7 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
 .sequent-auth .scanovate-holding-status,
 .sequent-auth .scanovate-holding-actions {
     position: absolute;
-    bottom: 24px;
+    bottom: max(24px, calc(var(--auth-fullscreen-brand-bottom, 0px) + 12px));
     left: 50%;
     box-sizing: border-box;
     width: max-content;
@@ -1045,7 +1314,7 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
 .sequent-auth .scanovate-holding-status {
     overflow: hidden;
     border-radius: 5px;
-    background: rgba(13, 121, 106, 0.85);
+    background: rgba(13, 121, 106, 0.95);
     text-align: center;
 }
 .sequent-auth .scanovate-holding-status p {
@@ -1065,6 +1334,46 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     background: #43e3a1;
     transition: width 100ms linear;
 }
+/*
+ * Where the face and the document go (HoldingGuide): thin, faint outlines
+ * between the title and the status. A dark halo keeps them in sight on a light
+ * background.
+ */
+.sequent-auth .scanovate-holding-guide {
+    position: absolute;
+    top: 32%;
+    left: 7%;
+    width: 86%;
+    height: 46%;
+    overflow: visible;
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.8);
+    stroke-width: 2px;
+    filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.55));
+    pointer-events: none;
+    animation: scanovate-holding-guide-in 0.4s ease-out;
+}
+.sequent-auth .scanovate-holding-guide-detail {
+    stroke: rgba(255, 255, 255, 0.55);
+    stroke-width: 1.5px;
+}
+@keyframes scanovate-holding-guide-in {
+    from {
+        opacity: 0;
+    }
+}
+/* A phone held sideways: the title and the status take more of the height. */
+@media (max-height: 500px) {
+    .sequent-auth .scanovate-holding-guide {
+        top: 36%;
+        height: 40%;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .sequent-auth .scanovate-holding-guide {
+        animation: none;
+    }
+}
 .sequent-auth .scanovate-holding-actions {
     width: min(420px, calc(100% - 32px));
     padding: 16px;
@@ -1072,27 +1381,11 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     background: #ffffff;
     box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
 }
-/* Narrow windows: Scanovate's titles take the top, so the mark goes to the bottom. */
+/* Narrow windows: the title, between the switch and the close button, and the status are smaller. */
 @media (max-width: 720px) {
-    .sequent-auth .auth-fullscreen-brand {
-        top: auto;
-        bottom: max(12px, env(safe-area-inset-bottom));
-        left: 50%;
-        max-width: calc(100% - 24px);
-        transform: translateX(-50%);
-    }
-    /* Above the mark: a realm with a taller one says how tall, with the variable. */
-    .sequent-auth .scanovate-window-note,
-    .sequent-auth .scanovate-holding-status,
-    .sequent-auth .scanovate-holding-actions {
-        bottom: calc(
-            max(12px, env(safe-area-inset-bottom)) + var(--auth-fullscreen-brand-height, 40px) +
-                12px
-        );
-    }
     .sequent-auth .scanovate-window-heading {
-        width: calc(100% - 140px);
-        padding-top: 14px;
+        max-width: calc(100% - 152px);
+        padding: 10px 14px 12px;
     }
     .sequent-auth .scanovate-window-heading h1 {
         font-size: 20px;
@@ -1114,4 +1407,44 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     .sequent-auth .spin {
         animation-duration: 3s;
     }
+}
+/* The authenticator app's set-up: numbered steps, the apps, the QR code and the key. */
+.sequent-auth .auth-app-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    margin: 0;
+    padding-inline-start: 22px;
+    line-height: 1.6;
+}
+.sequent-auth .auth-app-steps > li::marker {
+    color: #0d796a;
+    font-weight: 700;
+}
+.sequent-auth .auth-app-steps > li > * + * {
+    margin-top: 10px;
+}
+.sequent-auth .auth-app-names {
+    margin: 0;
+    padding-inline-start: 20px;
+    font-weight: 700;
+}
+.sequent-auth .auth-app-qr {
+    width: fit-content;
+}
+.sequent-auth .auth-app-key {
+    margin-top: 0;
+}
+.sequent-auth .auth-app-key .auth-summary {
+    margin: 0;
+    background: #ffffff;
+}
+.sequent-auth .auth-credential-choice {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
 }

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import React, {useContext, PropsWithChildren, useState, useEffect, useRef} from "react"
 import {ApolloClient, InMemoryCache, createHttpLink} from "@apollo/client"
+import {boundedQueryLink} from "../services/queryTimeoutLink"
 import {setContext} from "@apollo/client/link/context"
 import {AuthContext} from "./AuthContextProvider"
 import {ApolloProvider} from "@apollo/client/react"
@@ -49,7 +50,7 @@ export const ApolloWrapper: React.FC<PropsWithChildren> = ({children}) => {
         })
 
         const apolloClient = new ApolloClient({
-            link: authLink.concat(httpLink),
+            link: authLink.concat(boundedQueryLink).concat(httpLink),
             cache: new InMemoryCache(),
         })
 

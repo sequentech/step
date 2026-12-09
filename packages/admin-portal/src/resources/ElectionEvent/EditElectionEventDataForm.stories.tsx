@@ -42,7 +42,15 @@ let boundaries: ReturnType<typeof eventDataBoundaries>
 
 // The edit view provides the record and the save; like EditBase, the save applies the
 // button's transform before writing.
-function Fixture({transform, saved, saveError, neverOpened, sealAtClose}: Scenario) {
+function Fixture({
+    transform,
+    saved,
+    saveError,
+    neverOpened,
+    sealAtClose,
+    presentation,
+    externalId,
+}: Scenario) {
     const {permissions, tenant} = useStoryGlobals()
     const save: SaveHandler<RaRecord> = async (values, options) => {
         const data = options?.transform ? await options.transform(values) : values
@@ -58,7 +66,15 @@ function Fixture({transform, saved, saveError, neverOpened, sealAtClose}: Scenar
         >
             <WidgetsContextProvider>
                 <ResourceContextProvider value="sequent_backend_election_event">
-                    <RecordContextProvider value={eventDataEvent(false, neverOpened, sealAtClose)}>
+                    <RecordContextProvider
+                        value={eventDataEvent(
+                            false,
+                            neverOpened,
+                            sealAtClose,
+                            presentation ?? {},
+                            externalId
+                        )}
+                    >
                         <SaveContextProvider
                             value={{save, saving: false, mutationMode: "pessimistic"}}
                         >
@@ -70,6 +86,9 @@ function Fixture({transform, saved, saveError, neverOpened, sealAtClose}: Scenar
         </AdminStoryProvider>
     )
 }
+
+/** An event that says it doesn't seal: without a policy, an event seals at close (#4445). */
+const DO_NOT_SEAL = {presentation: {ballot_box_seal_policy: "do-not-seal"}}
 
 const JSON_CONTRAST = "The JSON editors' item counts are light grey below the contrast minimum."
 
@@ -299,6 +318,7 @@ export const LockedDownAdministrator: Story = {
         const canvas = await loaded(canvasElement)
         // Without the event write permission there is nothing to save.
         expect(canvas.getByRole("textbox", {name: field("name")})).toBeDisabled()
+        expect(canvas.getByRole("textbox", {name: field("externalId")})).toBeDisabled()
         expect(canvas.queryByRole("button", {name: "Save"})).toBeNull()
         await openSection(canvasElement, "advancedConfigurations")
         await expect(canvas.getByRole("combobox", {name: results("policyAccess")})).toBeVisible()
@@ -365,6 +385,65 @@ export const SaveTheEvent: Story = {
     },
 }
 
+export const ExternalIdIsReadOnlyOnceSet: Story = {
+    args: {externalId: "legacy-seat-v1:11"},
+    play: async ({canvasElement}) => {
+        const canvas = await loaded(canvasElement)
+        const externalId = canvas.getByRole("textbox", {name: field("externalId")})
+        await expect(externalId).toBeVisible()
+        expect(externalId).toHaveValue("legacy-seat-v1:11")
+        expect(externalId).toHaveAttribute("readonly")
+        // It sits above the language tabs: one ID for the event, not one per language.
+        expect(externalId.compareDocumentPosition(canvas.getByRole("tab", {name: "English"}))).toBe(
+            Node.DOCUMENT_POSITION_FOLLOWING
+        )
+    },
+}
+
+export const SetTheExternalIdWhileEmpty: Story = {
+    parameters: {widgets: ["EventSaveButton", "ResultsWebsitePolicyFields"]},
+    play: async ({canvasElement, args}) => {
+        const canvas = await loaded(canvasElement)
+        const externalId = canvas.getByRole("textbox", {name: field("externalId")})
+        expect(externalId).toHaveValue("")
+        expect(externalId).not.toHaveAttribute("readonly")
+        await userEvent.type(externalId, "  council-2026 ")
+        await userEvent.click(saveButton(canvasElement))
+        await waitFor(() => expect(args.saved).toHaveBeenCalledTimes(1))
+        // The ID is stored without the blanks around it.
+        expect(args.transform.mock.calls[0][0]).toMatchObject({external_id: "council-2026"})
+    },
+}
+
+export const SaveKeepsTheStoredExternalId: Story = {
+    args: {externalId: " legacy-seat-v1:11 "},
+    parameters: {widgets: ["EventSaveButton", "ResultsWebsitePolicyFields"]},
+    play: async ({canvasElement, args}) => {
+        await editDescription(canvasElement)
+        await userEvent.click(saveButton(canvasElement))
+        await waitFor(() => expect(args.saved).toHaveBeenCalledTimes(1))
+        // It is read-only once set: an unrelated save keeps it exactly as stored.
+        expect(args.transform.mock.calls[0][0]).toMatchObject({
+            external_id: " legacy-seat-v1:11 ",
+        })
+    },
+}
+
+export const SaveWithoutAnExternalId: Story = {
+    parameters: {widgets: ["EventSaveButton", "ResultsWebsitePolicyFields"]},
+    play: async ({canvasElement, args}) => {
+        await editDescription(canvasElement)
+        const externalId = within(canvasElement).getByRole("textbox", {
+            name: field("externalId"),
+        })
+        await userEvent.type(externalId, "   ")
+        await userEvent.click(saveButton(canvasElement))
+        await waitFor(() => expect(args.saved).toHaveBeenCalledTimes(1))
+        // A blank ID stays empty, so it can still be set later.
+        expect(args.transform.mock.calls[0][0]).toMatchObject({external_id: null})
+    },
+}
+
 export const SaveFails: Story = {
     args: {saveError: "Synthetic service unavailable"},
     parameters: {widgets: ["EventSaveButton"]},
@@ -412,6 +491,8 @@ export const AuthenticatedAreaResults: Story = {
 }
 
 export const WeightedVotingConflicts: Story = {
+    // With Seal at close the weighted voting policy is locked once voting opened.
+    args: DO_NOT_SEAL,
     parameters: openedSection,
     play: async ({canvasElement, args}) => {
         await loaded(canvasElement)
@@ -534,6 +615,7 @@ export const BallotBoxSealPolicyBeforeVoting: Story = {
 
 /** VOTE-FREEZE: once voting has opened, the policy is read-only, as the database requires. */
 export const BallotBoxSealPolicyLockedAfterVoting: Story = {
+    args: DO_NOT_SEAL,
     parameters: openedSection,
     play: async ({canvasElement}) => {
         await loaded(canvasElement)
@@ -602,7 +684,7 @@ const PUBLIC_HELP =
  * saved.
  */
 export const SealRecordPolicyBeforeVoting: Story = {
-    args: {neverOpened: true},
+    args: {neverOpened: true, ...DO_NOT_SEAL},
     parameters: openedSection,
     play: async ({canvasElement, args}) => {
         await loaded(canvasElement)

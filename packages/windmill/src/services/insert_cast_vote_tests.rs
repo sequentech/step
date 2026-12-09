@@ -912,3 +912,21 @@ fn early_voting_does_not_open_unstarted_kiosk_or_telephone_channels() {
         );
     }
 }
+
+#[test]
+fn the_demo_refusal_is_final_and_named() {
+    assert!(matches!(
+        skip_or_propagate(CastVoteError::DemoPublication),
+        Ok(InsertCastVoteResult::SkipRetryFailure(
+            CastVoteError::DemoPublication
+        ))
+    ));
+    assert_eq!(
+        serde_json::to_value(CastVoteError::DemoPublication).unwrap(),
+        serde_json::json!("demo_publication")
+    );
+    assert_eq!(
+        CastVoteError::DemoPublication.to_string(),
+        "demo_publication"
+    );
+}

@@ -10,6 +10,7 @@ import {
     EMessagePurpose,
     EMessagingProvider,
     EProviderApproval,
+    EProviderEndpoint,
     EReadinessPolicy,
     IMessagingAccount,
 } from "@/types/messaging"
@@ -20,6 +21,7 @@ export const WHATSAPP_ACCOUNT_ID = storyId(6, 3)
 export const VIBER_ACCOUNT_ID = storyId(6, 4)
 export const MESSENGER_ACCOUNT_ID = storyId(6, 5)
 export const PARTNER_ACCOUNT_ID = storyId(6, 6)
+export const INFOBIP_WHATSAPP_ACCOUNT_ID = storyId(6, 8)
 
 const checked = (approvedTemplates: Partial<Record<EMessagePurpose, string[]>> = {}) => ({
     connected: true,
@@ -106,7 +108,7 @@ export const whatsappAccount = (): IMessagingAccount => ({
     is_default: true,
 })
 
-export const viberAccount = (): IMessagingAccount => ({
+export const viberAccount = (providerEndpoint?: EProviderEndpoint): IMessagingAccount => ({
     ...base,
     id: VIBER_ACCOUNT_ID,
     channel: EMessageChannel.VIBER,
@@ -116,11 +118,50 @@ export const viberAccount = (): IMessagingAccount => ({
         provider: EMessagingProvider.VIBER_INFOBIP,
         base_url: "https://council.api.infobip.admin-story.invalid",
         sender: "Council",
+        provider_endpoint: providerEndpoint,
         approved_templates: {OTP: {en: "88213", es: "88214"}, NOTICE: {en: "88215"}},
     },
     credentials: {API_KEY: {replaced_at: FIXED_TIME}},
     status: checked({OTP: ["en", "es"], NOTICE: ["en"]}),
     is_default: true,
+})
+
+/** WhatsApp through Infobip, checked: the sender's templates come from Infobip. */
+export const infobipWhatsAppAccount = (): IMessagingAccount => ({
+    ...base,
+    id: INFOBIP_WHATSAPP_ACCOUNT_ID,
+    channel: EMessageChannel.WHATSAPP,
+    provider: EMessagingProvider.WHATSAPP_INFOBIP,
+    name: "Council WhatsApp (Infobip)",
+    sender: {
+        provider: EMessagingProvider.WHATSAPP_INFOBIP,
+        base_url: "https://council.api.infobip.admin-story.invalid",
+        sender_number: "447700900123",
+        display_name: "Council Elections",
+    },
+    credentials: {API_KEY: {replaced_at: FIXED_TIME}},
+    status: {
+        ...checked({OTP: ["en"], NOTICE: ["en"]}),
+        details: {
+            partner_login: {accepted: true, reason: null},
+            templates: [
+                {
+                    name: "council_code",
+                    language: "en",
+                    category: "AUTHENTICATION",
+                    status: "APPROVED",
+                },
+                {
+                    name: "council_code",
+                    language: "es",
+                    category: "AUTHENTICATION",
+                    status: "PENDING",
+                },
+                {name: "council_notice", language: "en", category: "UTILITY", status: "APPROVED"},
+            ],
+        },
+    },
+    is_default: false,
 })
 
 export const messengerAccount = (): IMessagingAccount => ({
@@ -162,14 +203,23 @@ export const partnerAccount = (): IMessagingAccount => ({
  * The account's full callback URL at the webhook component, as
  * messaging_account_callback_url returns it (a 64 hex key).
  */
-export const callbackUrl = (provider: "meta" | "viber" | "aws", accountId: string): string =>
+export const callbackUrl = (
+    provider: "meta" | "viber" | "aws" | "infobip",
+    accountId: string
+): string =>
     `https://callbacks.example.org/webhooks/${provider}/${accountId.replace(/-/g, "").padEnd(64, "0")}`
 
 /** The callback URL action's handler for stories: one URL per account. */
 export const callbackUrlHandler = ({variables}: {variables?: Record<string, unknown>}) => {
     const accountId = String(variables?.accountId ?? "")
     const provider =
-        accountId === VIBER_ACCOUNT_ID ? "viber" : accountId === EMAIL_ACCOUNT_ID ? "aws" : "meta"
+        accountId === VIBER_ACCOUNT_ID
+            ? "viber"
+            : accountId === INFOBIP_WHATSAPP_ACCOUNT_ID
+              ? "infobip"
+              : accountId === EMAIL_ACCOUNT_ID
+                ? "aws"
+                : "meta"
     return {
         data: {
             messaging_account_callback_url: {

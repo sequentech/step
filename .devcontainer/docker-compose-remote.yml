@@ -274,6 +274,14 @@ services:
     ]
 
   graphql-engine:
+    healthcheck:
+      # The cli-migrations entrypoint applies metadata and migrations before it
+      # serves on 8080, so healthy means the schema Harvest/Windmill check exists.
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 3s
+      timeout: 5s
+      retries: 100
+      start_period: 30s
     profiles: ["full", "base"]
     image: hasura/graphql-engine:v2.33.1.cli-migrations-v3
     container_name: hasura
@@ -419,6 +427,8 @@ services:
       "run"
     ]
     depends_on:
+      graphql-engine:
+        condition: service_healthy
       task-queues-setup:
         condition: service_started
     environment:
@@ -742,6 +752,8 @@ services:
     volumes:
       - ..:/workspaces/step:z
     depends_on:
+      graphql-engine:
+        condition: service_healthy
       task-queues-setup:
         condition: service_started
       postgres-keycloak:
@@ -775,6 +787,7 @@ services:
       # Role of the backups, granted read access to each election event's database.
       ELECTORAL_LOG_PG_BACKUP_USER: ${ELECTORAL_LOG_PG_BACKUP_USER:-}
       ELECTORAL_LOG_PG_SSLMODE: ${ELECTORAL_LOG_PG_SSLMODE}
+      ELECTORAL_LOG_TENANT_SIGNER_POLICY: ${ELECTORAL_LOG_TENANT_SIGNER_POLICY:-software}
       ELECTORAL_LOG_PG_SSLROOTCERT: ${ELECTORAL_LOG_PG_SSLROOTCERT:-}
       AWS_S3_PRIVATE_URI: ${AWS_S3_PRIVATE_URI}
       AWS_S3_PUBLIC_URI: ${AWS_S3_PUBLIC_URI}
@@ -852,6 +865,17 @@ services:
       WBRAID_B4_URL: http://b4v6:3005
       WBRAID_BOARD_DATABASE_URL: postgres://postgres@postgres-b4v6:5432/wbraid_board
       WBRAID_B4_PG_PASSWORD: ${WBRAID_B4_PG_PASSWORD}
+      # b4 keeps its message bodies in the tenant bucket (see b4v6 below),
+      # which a tenant reset deletes with the tenant's boards.
+      WBRAID_B4_S3_BUCKET: ${AWS_S3_BUCKET}
+      WBRAID_B4_S3_ENDPOINT_URL: ${AWS_S3_PRIVATE_URI}
+      WBRAID_B4_S3_ACCESS_KEY_ID: ${AWS_S3_ACCESS_KEY}
+      WBRAID_B4_S3_SECRET_ACCESS_KEY: ${AWS_S3_ACCESS_SECRET}
+      # Custom URLs, which deleting an election event or resetting a tenant
+      # removes (harvest creates them with the same settings).
+      CLOUDFLARE_ZONE: ${CLOUDFLARE_ZONE}
+      CLOUDFLARE_API_KEY: ${CLOUDFLARE_API_KEY}
+      CUSTOM_URLS_IP_DNS_CONTENT: ${CUSTOM_URLS_IP_DNS_CONTENT}
       DOC_RENDERER_BACKEND: ${DOC_RENDERER_BACKEND}
       BALLOT_VERIFIER_URL: ${BALLOT_VERIFIER_URL}
       ENV_SLUG: ${ENV_SLUG}
@@ -966,6 +990,7 @@ services:
         DEFAULT_TENANT_ID: ${SUPER_ADMIN_TENANT_ID}
         ONLINE_VOTING_CLIENT_ID: admin-portal
         QUERY_POLL_INTERVAL_MS: 30000
+        QUERY_FAST_POLL_INTERVAL_MS: 5000
         ACTIVATE_MIRU_EXPORT: "true"
         CUSTOM_URLS_DOMAIN_NAME: ${DOMAIN}
 

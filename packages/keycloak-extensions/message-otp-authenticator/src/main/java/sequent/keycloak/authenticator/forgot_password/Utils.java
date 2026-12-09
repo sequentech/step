@@ -412,6 +412,17 @@ public class Utils {
     log.info("sendNewPasswordNotification(): start");
     RealmModel realm = session.getContext().getRealm();
     String realmName = getRealmName(realm);
+    sequent.keycloak.authenticator.Utils.TemplatedEmail newPassword =
+        new sequent.keycloak.authenticator.Utils.TemplatedEmail(
+            NEW_PASSWORD_EMAIL_SUBJECT,
+            List.of(realmName),
+            NEW_PASSWORD_EMAIL_FTL,
+            () -> {
+              Map<String, Object> body = Maps.newHashMap();
+              body.put("realmName", realmName);
+              body.put("temporaryPassword", temporaryPassword);
+              return body;
+            });
     sequent.keycloak.authenticator.Utils.NoticeOutcome outcome =
         sequent.keycloak.authenticator.Utils.sendNotice(
             session,
@@ -423,7 +434,9 @@ public class Utils {
             user.getFirstAttribute(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD),
             NEW_PASSWORD_MESSAGE_KEY,
             () -> List.of(realmName, temporaryPassword),
-            null);
+            null,
+            null,
+            newPassword);
     if (outcome.keycloak().isEmpty()) {
       return outcome.handedOver() ? Optional.empty() : Optional.of(outcome.failureReason());
     }

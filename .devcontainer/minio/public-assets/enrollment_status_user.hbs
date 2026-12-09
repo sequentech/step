@@ -1,0 +1,72 @@
+{{!--
+  SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+
+  SPDX-License-Identifier: AGPL-3.0-only
+--}}
+<div class="report">
+  <div class="date_printed">Date printed: {{execution_annotations.date_printed}}</div>
+  <p class="main-title">Enrollment Status List{{#if all_posts}} (All Posts){{/if}}</p>
+  {{#if election_event_name}}
+  <p class="election-name">{{election_event_name}}</p>
+  {{/if}}
+  <table class="stats-table">
+    <tr><td class="key">Applications</td><td class="value">{{total}}</td></tr>
+    <tr><td class="key">APPROVED</td><td class="value">{{approved}}</td></tr>
+    <tr><td class="key" style="padding-left: 16px">by System</td><td class="value">{{approved_system}}</td></tr>
+    <tr><td class="key" style="padding-left: 16px">by OFOV</td><td class="value">{{approved_ofov}}</td></tr>
+    <tr><td class="key" style="padding-left: 16px">by SBEI</td><td class="value">{{approved_sbei}}</td></tr>
+    <tr><td class="key">MANUAL VERIFICATION</td><td class="value">{{manual_verification}}</td></tr>
+    <tr><td class="key">DISAPPROVED</td><td class="value">{{disapproved}}</td></tr>
+    {{#if disapproved_system}}
+    <tr><td class="key" style="padding-left: 16px">by System</td><td class="value">{{disapproved_system}}</td></tr>
+    {{/if}}
+    <tr><td class="key" style="padding-left: 16px">by OFOV</td><td class="value">{{disapproved_ofov}}</td></tr>
+    <tr><td class="key" style="padding-left: 16px">by SBEI</td><td class="value">{{disapproved_sbei}}</td></tr>
+    <tr><td class="key">Decided manually</td><td class="value">{{decided_manually}}</td></tr>
+  </table>
+  {{#each areas}}
+  <p class="contest-title">{{post}} / {{area}}</p>
+  <p class="paragraph">APPROVED {{approved}}, MANUAL VERIFICATION {{manual_verification}}, DISAPPROVED {{disapproved}}</p>
+  <p class="paragraph">APPROVED by System {{approved_system}}, by OFOV {{approved_ofov}}, by SBEI {{approved_sbei}}; DISAPPROVED {{#if disapproved_system}}by System {{disapproved_system}}, {{/if}}by OFOV {{disapproved_ofov}}, by SBEI {{disapproved_sbei}}; Decided manually {{decided_manually}}</p>
+  {{#if sbei_members}}
+  <p class="paragraph">SBEI: {{#each sbei_members}}{{name}} ({{role}}){{#unless @last}}, {{/unless}}{{/each}}</p>
+  {{/if}}
+  <table class="table-section">
+    <tr>
+      <td><strong>No.</strong></td>
+      <td><strong>Applicant</strong></td>
+      <td><strong>Status</strong></td>
+      <td><strong>Portal</strong></td>
+      <td><strong>Mode of approval</strong></td>
+      <td><strong>Reason</strong></td>
+      <td><strong>Decided by</strong></td>
+      <td><strong>Decided at</strong></td>
+    </tr>
+    {{#each rows}}
+    <tr>
+      <td>{{number}}</td>
+      <td>{{applicant}}</td>
+      <td>{{status}}</td>
+      <td>{{portal}}</td>
+      <td>{{approval_mode}}</td>
+      <td>{{reason}}</td>
+      <td>{{decided_by}}</td>
+      <td>{{#if decided_at}}{{datetime_zone decided_at}}{{else}}-{{/if}}</td>
+    </tr>
+    {{/each}}
+  </table>
+  {{/each}}
+  <table class="sys-info">
+    <tr><td><div>
+      Report hash: {{execution_annotations.report_hash}}<br />
+      {{#if execution_annotations.configuration_revision}}
+      Configuration revision {{execution_annotations.configuration_revision}}, manifest SHA-256 {{execution_annotations.configuration_manifest_sha256}}<br />
+      {{/if}}
+      {{#if execution_annotations.copy_total}}
+      Copy {{sanitize_html execution_annotations.copy_number}} of {{sanitize_html execution_annotations.copy_total}}<br />
+      {{/if}}
+      Software version: {{execution_annotations.software_version}}<br />
+      App hash: {{execution_annotations.app_hash}}
+    </div></td></tr>
+  </table>
+</div>
