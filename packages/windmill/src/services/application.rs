@@ -971,7 +971,7 @@ pub(crate) fn middle_names_match(applicant: Option<&str>, registry: Option<&str>
     fold_middle_name(applicant) == fold_middle_name(registry)
 }
 
-#[instrument(err)]
+#[instrument(skip_all, err)]
 fn check_mismatches(
     user: &User,
     applicant_data: &HashMap<String, String>,
@@ -2032,7 +2032,7 @@ fn to_unaccented_without_hyphen(word: Option<String>) -> Option<String> {
 }
 
 /// Assumes that the inputs are already lowercase
-#[instrument]
+#[instrument(skip_all)]
 fn is_fuzzy_match(applicant_value: Option<String>, user_value: Option<String>) -> bool {
     let applicant_value_s = applicant_value.clone().unwrap_or_default();
     let user_value_s = user_value.clone().unwrap_or_default();
