@@ -80,6 +80,8 @@ const galegoTranslation: TranslationType = {
                     "O número de opcións seleccionadas {{numSelected}} supera o máximo {{max}}",
                 selectedMin:
                     "O número de opcións seleccionadas {{numSelected}} é menor que o mínimo {{min}}",
+                selectedDisabledCandidate:
+                    "Voto non válido! Seleccionouse un candidato deshabilitado.",
             },
             explicit: {
                 notAllowed: "Papeleta marcada como inválida pero a pregunta non o permite",

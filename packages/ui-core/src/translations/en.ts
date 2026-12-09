@@ -78,6 +78,7 @@ const englishTranslation = {
                     "Number of selected choices {{numSelected}} is more than the maximum {{max}}",
                 selectedMin:
                     "Number of selected choices {{numSelected}} is less than the minimum {{min}}",
+                selectedDisabledCandidate: "Invalid vote! A disabled candidate was selected.",
             },
             explicit: {
                 notAllowed: "Ballot marked explicitly invalid but question doesn't allow it",

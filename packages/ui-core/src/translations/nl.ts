@@ -80,6 +80,8 @@ const dutchTranslation: TranslationType = {
                     "Number of selected choices {{numSelected}} is more than the maximum {{max}}",
                 selectedMin:
                     "Number of selected choices {{numSelected}} is less than the minimum {{min}}",
+                selectedDisabledCandidate:
+                    "Ongeldige stem! Er is een uitgeschakelde kandidaat geselecteerd.",
             },
             explicit: {
                 notAllowed: "Ballot marked explicitly invalid but question doesn't allow it",

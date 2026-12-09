@@ -80,6 +80,8 @@ const tagalogTranslation: TranslationType = {
                     "Overvote: Ang bilang ng mga pinili {{numSelected}} ay higit sa maximum {{max}}",
                 selectedMin:
                     "Ang bilang ng mga pinili {{numSelected}} ay mas mababa kaysa sa minimum {{min}}",
+                selectedDisabledCandidate:
+                    "Di-wastong boto! May napiling kandidatong hindi pinagana.",
             },
             explicit: {
                 notAllowed:

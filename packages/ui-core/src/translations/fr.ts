@@ -80,6 +80,8 @@ const frenchTranslation: TranslationType = {
                     "Le nombre d'options sélectionnées {{numSelected}} est supérieur au maximum {{max}}",
                 selectedMin:
                     "Le nombre d'options sélectionnées {{numSelected}} est inférieur au minimum {{min}}",
+                selectedDisabledCandidate:
+                    "Vote invalide! Un candidat désactivé a été sélectionné.",
             },
             explicit: {
                 notAllowed:
