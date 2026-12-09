@@ -778,24 +778,34 @@ async fn get_electoral_log(
     Ok((electoral_log?, sk.clone()))
 }
 
+/// Whether voting ran without a pause from its last start until it stopped.
+/// Only such a close can be extended by the grace period: a channel paused
+/// before it was closed, by hand or by an event-wide schedule, gets none.
+fn was_running_until_stopped(dates: &PeriodDates) -> bool {
+    dates
+        .last_started_at
+        .is_some_and(|started| dates.last_paused_at.map_or(true, |paused| paused < started))
+}
+
 /// Whether voting was running at the scheduled close, so the grace period
-/// can extend it: it is still OPEN, or it is CLOSED after being started, was
-/// not paused after its last start, and stopped at or after the close (the
-/// scheduled end). Voting closed by hand before the close, paused at it, or
-/// never started gets no grace period, even when a later automatic close
-/// records a new stop time.
+/// can extend it: it is still OPEN and was last started by the close, or it is
+/// CLOSED after running from a start by the close until a stop at or after
+/// the close (the scheduled end). Voting closed by hand before the close,
+/// paused at it, resumed or started after it, or never started gets no grace
+/// period, even when a later automatic close records a new stop time.
 fn was_open_at_scheduled_close(
     current_voting_status: &VotingStatus,
     dates: &PeriodDates,
     close_date: DateTime<Local>,
 ) -> bool {
+    let started_by_close = dates
+        .last_started_at
+        .map_or(true, |started| started.with_timezone(&Local) <= close_date);
     match current_voting_status {
-        VotingStatus::OPEN => true,
+        VotingStatus::OPEN => started_by_close,
         VotingStatus::CLOSED => {
-            let Some(started) = dates.last_started_at else {
-                return false;
-            };
-            dates.last_paused_at.map_or(true, |paused| paused < started)
+            was_running_until_stopped(dates)
+                && started_by_close
                 && dates
                     .last_stopped_at
                     .is_some_and(|stopped| stopped.with_timezone(&Local) >= close_date)
@@ -997,9 +1007,14 @@ async fn check_status(
             .last_stopped_at
             .map(|val| val.with_timezone(&Local));
 
+        // Without a scheduled close, grace extends only voting that was running
+
+        // when it was closed, not voting paused before the close.
+
         let allow_grace_period_voting = match last_stopped_at {
             Some(close_date) => {
                 apply_grace_period
+                    && was_running_until_stopped(&dates_by_channel)
                     && (now < (close_date + grace_period_duration))
                     && auth_time_local < close_date
             }

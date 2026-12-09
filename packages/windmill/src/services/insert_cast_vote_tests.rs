@@ -20,8 +20,12 @@ fn grace_applies_only_to_voting_open_at_the_scheduled_close() {
         |status: VotingStatus, d: PeriodDates| was_open_at_scheduled_close(&status, &d, close);
 
     // Still open, or started and closed by the scheduled end at or after the
-    // close, also after a pause it was resumed from.
+    // close, also after a pause it was resumed from before the close.
     assert!(open_at_close(VotingStatus::OPEN, dates(None, None, None)));
+    assert!(open_at_close(
+        VotingStatus::OPEN,
+        dates(Some(-30), Some(-60), None)
+    ));
     assert!(open_at_close(
         VotingStatus::CLOSED,
         dates(Some(-120), None, Some(0))
@@ -62,6 +66,39 @@ fn grace_applies_only_to_voting_open_at_the_scheduled_close() {
         VotingStatus::PAUSED,
         dates(Some(-120), Some(-1), None)
     ));
+    // Paused before the close and resumed after it, still open or closed
+    // again; or started only after the close.
+    assert!(!open_at_close(
+        VotingStatus::OPEN,
+        dates(Some(1), Some(-60), None)
+    ));
+    assert!(!open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(1), Some(-60), Some(2))
+    ));
+    assert!(!open_at_close(
+        VotingStatus::OPEN,
+        dates(Some(1), None, None)
+    ));
+    assert!(!open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(1), None, Some(2))
+    ));
+
+    // Without a scheduled close, grace extends only voting running when it
+    // was closed: not voting paused before an event-wide or manual close.
+    assert!(was_running_until_stopped(&dates(Some(-120), None, Some(0))));
+    assert!(was_running_until_stopped(&dates(
+        Some(-30),
+        Some(-60),
+        Some(0)
+    )));
+    assert!(!was_running_until_stopped(&dates(
+        Some(-120),
+        Some(-60),
+        Some(0)
+    )));
+    assert!(!was_running_until_stopped(&dates(None, None, Some(0))));
 }
 
 /// The contests of a cast ballot have to be exactly those of a ballot style
