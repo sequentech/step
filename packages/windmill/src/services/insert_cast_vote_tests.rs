@@ -102,13 +102,18 @@ fn grace_applies_only_to_voting_open_at_the_scheduled_close() {
 }
 
 #[test]
-fn an_election_without_its_own_close_closes_with_its_event() {
-    let (tenant, event, election) = ("tenant", "event", "election");
-    let end_schedule = |election_id: Option<&str>, date: &str| ScheduledEvent {
+fn event_close_date_is_the_latest_event_wide_end() {
+    let (tenant, event) = ("tenant", "event");
+    let end_schedule = |election_id: Option<&str>, created_min: i64, date: &str| ScheduledEvent {
         id: format!("{election_id:?}-{date}"),
         tenant_id: Some(tenant.to_string()),
         election_event_id: Some(event.to_string()),
-        created_at: None,
+        created_at: Some(
+            ISO8601::to_date("2026-01-01T00:00:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc)
+                + Duration::minutes(created_min),
+        ),
         stopped_at: None,
         archived_at: None,
         labels: None,
@@ -126,28 +131,51 @@ fn an_election_without_its_own_close_closes_with_its_event() {
             &EventProcessors::END_VOTING_PERIOD,
         )),
     };
-    let end_date = |schedules: Vec<ScheduledEvent>| {
-        scheduled_voting_period_dates(schedules, tenant, event, election).end_date
-    };
-    let event_close = "2026-01-01T12:00:00Z";
-    let own_close = "2026-01-01T11:00:00Z";
+    let older = end_schedule(None, 0, "2026-01-01T12:00:00Z");
+    let newer = end_schedule(None, 10, "2026-01-01T14:00:00Z");
+    for schedules in [
+        vec![older.clone(), newer.clone()],
+        vec![newer.clone(), older.clone()],
+    ] {
+        assert_eq!(
+            event_close_date(&schedules, tenant, event).as_deref(),
+            Some("2026-01-01T14:00:00Z")
+        );
+    }
+    // An election's own close isn't the event's.
+    let own = end_schedule(Some("election"), 20, "2026-01-01T11:00:00Z");
+    assert_eq!(event_close_date(&[own], tenant, event), None);
+    assert_eq!(event_close_date(&[], tenant, event), None);
+}
 
-    assert_eq!(
-        end_date(vec![end_schedule(None, event_close)]).as_deref(),
-        Some(event_close)
-    );
-    // The election's own close wins over the event's.
-    assert_eq!(
-        end_date(vec![
-            end_schedule(None, event_close),
-            end_schedule(Some(election), own_close),
-        ])
-        .as_deref(),
-        Some(own_close)
-    );
-    // Another election's close doesn't apply.
-    assert_eq!(end_date(vec![end_schedule(Some("other"), own_close)]), None);
-    assert_eq!(end_date(vec![]), None);
+#[test]
+fn event_close_decides_the_grace_of_a_closed_election_without_its_own() {
+    let close = ISO8601::to_date("2026-01-01T12:00:00Z").unwrap();
+    let at = |s: i64| close + Duration::seconds(s);
+    let dates = |started: Option<i64>, paused: Option<i64>, stopped: i64| PeriodDates {
+        last_started_at: started.map(|s| at(s).with_timezone(&chrono::Utc)),
+        last_paused_at: paused.map(|s| at(s).with_timezone(&chrono::Utc)),
+        last_stopped_at: Some(at(stopped).with_timezone(&chrono::Utc)),
+        ..Default::default()
+    };
+    let grace = Duration::seconds(120);
+    let applies = |now: i64, d: &PeriodDates, event_close: bool| {
+        unscheduled_grace_applies(at(now), at(-300), d, event_close.then_some(close), grace)
+    };
+
+    // Closed by hand 30 seconds before the event's close: the stop-time grace
+    // would accept a cast 30 seconds after it, the event's close doesn't.
+    let by_hand = dates(Some(-7200), None, -30);
+    assert!(applies(30, &by_hand, false));
+    assert!(!applies(-10, &by_hand, true));
+    assert!(!applies(30, &by_hand, true));
+    // Closed by the event's close: grace until the close plus the grace.
+    let by_the_event = dates(Some(-7200), None, 0);
+    assert!(applies(30, &by_the_event, true));
+    assert!(!applies(121, &by_the_event, true));
+    // Paused at the event's close, or resumed after it: no grace.
+    assert!(!applies(30, &dates(Some(-7200), Some(-60), 0), true));
+    assert!(!applies(30, &dates(Some(10), Some(-60), 20), true));
 }
 
 /// The contests of a cast ballot have to be exactly those of a ballot style

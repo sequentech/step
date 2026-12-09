@@ -778,29 +778,67 @@ async fn get_electoral_log(
     Ok((electoral_log?, sk.clone()))
 }
 
-/// The voting period dates of an election from its schedules. Without an
-/// END_VOTING_PERIOD of its own, the election closes with its event's, which
-/// the scheduler applies to every election of the event.
-fn scheduled_voting_period_dates(
-    scheduled_events: Vec<ScheduledEvent>,
+/// The close date of the event's END_VOTING_PERIOD: the latest one created,
+/// as event-wide task names aren't unique.
+fn event_close_date(
+    scheduled_events: &[ScheduledEvent],
     tenant_id: &str,
     election_event_id: &str,
-    election_id: &str,
-) -> VotingPeriodDates {
-    let mut dates = generate_voting_period_dates(
-        scheduled_events.clone(),
+) -> Option<String> {
+    let task = generate_manage_date_task_name(
         tenant_id,
         election_event_id,
-        Some(election_id),
-    )
-    .unwrap_or_default();
-    if dates.end_date.is_none() {
-        dates.end_date =
-            generate_voting_period_dates(scheduled_events, tenant_id, election_event_id, None)
-                .ok()
-                .and_then(|event_dates| event_dates.end_date);
+        None,
+        &EventProcessors::END_VOTING_PERIOD,
+    );
+    scheduled_events
+        .iter()
+        .filter(|schedule| {
+            schedule.tenant_id.as_deref() == Some(tenant_id)
+                && schedule.election_event_id.as_deref() == Some(election_event_id)
+                && schedule.task_id.as_deref() == Some(task.as_str())
+                && schedule.event_payload.as_ref().is_some_and(|payload| {
+                    payload
+                        .get("election_id")
+                        .map_or(true, serde_json::Value::is_null)
+                })
+        })
+        .min_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| a.id.cmp(&b.id))
+        })
+        .and_then(|schedule| schedule.cron_config.as_ref()?.scheduled_date.clone())
+}
+
+/// Whether a CLOSED channel of an election without a close of its own still
+/// takes a ballot in the grace period. When its event has a close, that is
+/// the scheduled close: grace extends only voting open at it, so voting closed
+/// by hand before it gets none. Otherwise grace runs from the stop, for voting
+/// that was running until then.
+fn unscheduled_grace_applies(
+    now: DateTime<Local>,
+    auth_time: DateTime<Local>,
+    dates: &PeriodDates,
+    event_close_date: Option<DateTime<Local>>,
+    grace_period: Duration,
+) -> bool {
+    match event_close_date {
+        Some(close) => {
+            now > close
+                && now <= close + grace_period
+                && auth_time <= close
+                && was_open_at_scheduled_close(&VotingStatus::CLOSED, dates, close)
+        }
+        None => dates
+            .last_stopped_at
+            .map(|stopped| stopped.with_timezone(&Local))
+            .is_some_and(|stopped| {
+                was_running_until_stopped(dates)
+                    && now < stopped + grace_period
+                    && auth_time < stopped
+            }),
     }
-    dates
 }
 
 /// Whether voting ran without a pause from its last start until it stopped.
@@ -900,12 +938,18 @@ async fn check_status(
 
     // these dates are used to check by scheduled event date
     // (even if the even hasn't been executed)
-    let mut dates = scheduled_voting_period_dates(
-        scheduled_events,
+    let mut dates: VotingPeriodDates = generate_voting_period_dates(
+        scheduled_events.clone(),
         &tenant_id,
         &election_event_id,
-        election_id,
-    );
+        Some(election_id),
+    )
+    .unwrap_or(Default::default());
+    // The event-wide close decides the grace period of a closed election
+    // without a close of its own (see `unscheduled_grace_applies`).
+    let event_close_date = event_close_date(&scheduled_events, tenant_id, election_event_id)
+        .filter(|_| voting_channel == VotingStatusChannel::ONLINE)
+        .and_then(|date| ISO8601::to_date(&date).ok());
 
     if VotingStatusChannel::ONLINE != voting_channel.clone() {
         dates.end_date = None;
@@ -1027,23 +1071,14 @@ async fn check_status(
 
     // if there's no closing date, election needs to be open to cast a vote
     } else {
-        let last_stopped_at = dates_by_channel
-            .last_stopped_at
-            .map(|val| val.with_timezone(&Local));
-
-        // Without a scheduled close, grace extends only voting that was running
-
-        // when it was closed, not voting paused before the close.
-
-        let allow_grace_period_voting = match last_stopped_at {
-            Some(close_date) => {
-                apply_grace_period
-                    && was_running_until_stopped(&dates_by_channel)
-                    && (now < (close_date + grace_period_duration))
-                    && auth_time_local < close_date
-            }
-            None => false,
-        };
+        let allow_grace_period_voting = apply_grace_period
+            && unscheduled_grace_applies(
+                now,
+                auth_time_local,
+                &dates_by_channel,
+                event_close_date,
+                grace_period_duration,
+            );
 
         match current_voting_status {
             VotingStatus::NOT_STARTED | VotingStatus::PAUSED => {
