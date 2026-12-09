@@ -512,10 +512,14 @@ fn apply_event_status_to_election(
     channel: VotingStatusChannel,
     new_status: &VotingStatus,
 ) {
+    // Early voting closes with any event-wide online open or close, even for
+    // an election whose online channel is already in the new status.
+    if status.status_by_channel(VotingStatusChannel::EARLY_VOTING) != VotingStatus::CLOSED {
+        status.close_early_voting_if_online_status_change(channel, new_status.clone());
+    }
     if status.status_by_channel(channel) == *new_status {
         return;
     }
-    status.close_early_voting_if_online_status_change(channel, new_status.clone());
     status.set_status_by_channel(channel, new_status.clone());
 }
 
@@ -764,6 +768,49 @@ mod event_status_tests {
 
         assert_eq!(status.voting_status, VotingStatus::CLOSED);
         assert_eq!(status.voting_period_dates.last_stopped_at, Some(stopped));
+    }
+
+    #[test]
+    fn event_online_close_closes_early_voting_of_an_election_closed_by_hand() {
+        let stopped = Utc::now() - Duration::hours(1);
+        let mut status = ElectionStatus {
+            voting_status: VotingStatus::CLOSED,
+            early_voting_status: VotingStatus::OPEN,
+            ..Default::default()
+        };
+        status.voting_period_dates.last_stopped_at = Some(stopped);
+
+        apply_event_status_to_election(
+            &mut status,
+            VotingStatusChannel::ONLINE,
+            &VotingStatus::CLOSED,
+        );
+
+        assert_eq!(status.early_voting_status, VotingStatus::CLOSED);
+        assert_eq!(status.voting_period_dates.last_stopped_at, Some(stopped));
+    }
+
+    #[test]
+    fn event_online_close_keeps_the_stop_time_of_closed_early_voting() {
+        let stopped = Utc::now() - Duration::hours(1);
+        let mut status = ElectionStatus {
+            voting_status: VotingStatus::OPEN,
+            early_voting_status: VotingStatus::CLOSED,
+            ..Default::default()
+        };
+        status.early_voting_period_dates.last_stopped_at = Some(stopped);
+
+        apply_event_status_to_election(
+            &mut status,
+            VotingStatusChannel::ONLINE,
+            &VotingStatus::CLOSED,
+        );
+
+        assert_eq!(status.voting_status, VotingStatus::CLOSED);
+        assert_eq!(
+            status.early_voting_period_dates.last_stopped_at,
+            Some(stopped)
+        );
     }
 
     #[test]
