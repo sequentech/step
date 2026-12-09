@@ -113,7 +113,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
   public static final String INVALID_INPUT = "Invalid input";
 
   public static final String MISSING_FIELDS_ERROR = "error_user_attribute_required";
-  private static final String LOGIN_NAME_LOOKUP_INPUTS = "login-name-lookup-inputs";
+  static final String LOGIN_NAME_LOOKUP_INPUTS = "login-name-lookup-inputs";
   public static final String HIDDEN_PROFILE_ATTRIBUTES = "hidden-profile-attributes";
   public static final String HIDDEN_PROFILE_ATTRIBUTES_DEFAULT = UserModel.LOCALE;
   public static final String CHANNEL_CHOICE_POLICY = "channel-choice-policy";
@@ -748,8 +748,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     form.setAttribute("passwordRequired", passwordRequired);
     form.setAttribute("formMode", formMode);
     form.setAttribute("hiddenProfileAttributes", hiddenProfileAttributes);
-    if (FormMode.LOGIN.getValue().equals(formMode)
-        && Boolean.parseBoolean(configMap.get(LOGIN_NAME_LOOKUP_INPUTS))) {
+    if (loginNameLookupEnabled(configMap)) {
       List<String> configuredSearchAttributes =
           parseAttributesList(configMap.get(SEARCH_ATTRIBUTES));
       form.setAttribute(
@@ -765,6 +764,11 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     }
     log.infov("buildPage(): formMode = {0}", formMode);
     checkNotOtherUserAuthenticating(context);
+  }
+
+  private static boolean loginNameLookupEnabled(Map<String, String> configMap) {
+    return FormMode.LOGIN.getValue().equals(configMap.get(FORM_MODE))
+        && Boolean.parseBoolean(configMap.get(LOGIN_NAME_LOOKUP_INPUTS));
   }
 
   /** Marks the locked login hints, and returns the hints the form starts with. */
@@ -888,7 +892,11 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     // information is then retrieved at a later time to create the user
     // account.
     EnrollmentChannels.ChannelChoicePolicy channelChoice = formChannelChoice(configMap);
-    Utils.storeUserDataInAuthSessionNotes(context, searchAttributesList, channelChoice);
+    boolean useMatchedEmail =
+        loginNameLookupEnabled(configMap)
+            && getHiddenProfileAttributes(configMap).contains(UserModel.EMAIL);
+    Utils.storeUserDataInAuthSessionNotes(
+        context, searchAttributesList, channelChoice, useMatchedEmail);
 
     if (channelChoice.asksForChannel()) {
       EnrollmentChannels.recordConsent(
