@@ -388,6 +388,8 @@ fn scheduled_grace_preserves_deadline_and_authentication_boundaries() {
             };
             if seconds_after_close > 0 {
                 // Closed by the scheduled end.
+                status.voting_period_dates.last_started_at =
+                    Some((close - Duration::hours(2)).into());
                 status.voting_period_dates.last_stopped_at = Some(close.into());
             }
             let result = check_status_with_loaded_election(
@@ -419,6 +421,7 @@ fn manual_grace_preserves_strict_stop_and_authentication_boundaries() {
         voting_status: VotingStatus::CLOSED,
         ..Default::default()
     };
+    status.voting_period_dates.last_started_at = Some((close - Duration::hours(2)).into());
     status.voting_period_dates.last_stopped_at = Some(close.into());
     let presentation = ElectionPresentation {
         grace_period_policy: Some(EGracePeriodPolicy::GRACE_PERIOD_WITHOUT_ALERT),
@@ -468,6 +471,8 @@ fn grace_cannot_override_pause_disabled_policy_or_other_channels() {
                         telephone_voting_status: state,
                         ..Default::default()
                     };
+                    status.voting_period_dates.last_started_at =
+                        Some((close - Duration::hours(2)).into());
                     status.voting_period_dates.last_stopped_at = Some(close.into());
                     status.kiosk_voting_period_dates.last_stopped_at = Some(close.into());
                     status.telephone_voting_period_dates.last_stopped_at = Some(close.into());
@@ -513,6 +518,7 @@ fn jwt_authentication_seconds_preserve_grace_eligibility() {
         voting_status: VotingStatus::CLOSED,
         ..Default::default()
     };
+    status.voting_period_dates.last_started_at = Some((close - Duration::hours(2)).into());
     status.voting_period_dates.last_stopped_at = Some(close.into());
     for offset in [-1, 1] {
         let authenticated = close + Duration::seconds(offset);
@@ -959,6 +965,7 @@ fn grace_rejects_voting_closed_by_hand_before_the_scheduled_close() {
         voting_status: VotingStatus::CLOSED,
         ..Default::default()
     };
+    status.voting_period_dates.last_started_at = Some((close - Duration::hours(2)).into());
     status.voting_period_dates.last_stopped_at = Some((close - Duration::hours(1)).into());
 
     let result = check_status_with_loaded_election(
@@ -1017,6 +1024,59 @@ fn grace_accepts_voting_still_open_after_the_scheduled_close() {
     );
 
     assert_eq!(result.unwrap(), VotingStatusChannel::ONLINE);
+}
+
+fn grace_result(status: &ElectionStatus) -> Result<VotingStatusChannel, CastVoteError> {
+    let close = ISO8601::to_date("2026-01-01T12:00:00Z").unwrap();
+    check_status_with_loaded_election(
+        close + Duration::seconds(30),
+        close - Duration::hours(3),
+        VotingStatusChannel::ONLINE,
+        false,
+        scheduled_close_dates(),
+        status,
+        &grace_presentation(),
+        "election",
+    )
+}
+
+fn closed_at_the_scheduled_close(started: Option<i64>, paused: Option<i64>) -> ElectionStatus {
+    // Offsets in minutes from the scheduled close; the stop is the close.
+    let close = ISO8601::to_date("2026-01-01T12:00:00Z").unwrap();
+    let mut status = ElectionStatus {
+        voting_status: VotingStatus::CLOSED,
+        ..Default::default()
+    };
+    let dates = &mut status.voting_period_dates;
+    dates.last_started_at = started.map(|m| (close + Duration::minutes(m)).into());
+    dates.last_paused_at = paused.map(|m| (close + Duration::minutes(m)).into());
+    dates.last_stopped_at = Some(close.into());
+    status
+}
+
+#[test]
+fn grace_rejects_voting_paused_at_the_scheduled_close() {
+    // Paused by hand, then closed by the scheduled end.
+    let status = closed_at_the_scheduled_close(Some(-120), Some(-60));
+    assert!(matches!(
+        grace_result(&status),
+        Err(CastVoteError::CheckStatusFailed(_))
+    ));
+}
+
+#[test]
+fn grace_rejects_voting_closed_by_the_schedule_without_starting() {
+    let status = closed_at_the_scheduled_close(None, None);
+    assert!(matches!(
+        grace_result(&status),
+        Err(CastVoteError::CheckStatusFailed(_))
+    ));
+}
+
+#[test]
+fn grace_accepts_voting_resumed_before_the_scheduled_close() {
+    let status = closed_at_the_scheduled_close(Some(-30), Some(-60));
+    assert_eq!(grace_result(&status).unwrap(), VotingStatusChannel::ONLINE);
 }
 
 #[test]
