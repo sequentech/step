@@ -79,6 +79,9 @@ class StackIsolationTests(unittest.TestCase):
             )
         model = json.loads(result)
         services = model["services"]
+        self.assertEqual(
+            services["beat"]["depends_on"]["rabbitmq"]["condition"], "service_healthy"
+        )
         pending = [
             "harvest",
             "windmill",

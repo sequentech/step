@@ -168,6 +168,8 @@ services:
     image: *runtime
     volumes: [*binaries]
     command: ["/opt/step-e2e/bin/beat"]
+    depends_on:
+      rabbitmq: {condition: service_healthy}
   driver:
     profiles: ["e2e"]
     image: *runtime
