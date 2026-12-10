@@ -112,7 +112,7 @@ fn validate_valid_votes(
         )
         .into());
     };
-    let candidate_marks: u128 = content
+    let ordinary_candidate_votes: Vec<(&str, u128)> = content
         .candidate_results
         .values()
         .filter(|candidate_result| {
@@ -122,10 +122,26 @@ fn validate_valid_votes(
                     !candidate.is_explicit_blank() && !candidate.is_explicit_invalid()
                 })
         })
-        .map(|candidate_result| u128::from(candidate_result.total_votes.unwrap_or(0)))
-        .sum();
-    let max_marks = u128::try_from(contest.max_votes).unwrap_or(0).max(1);
+        .map(|candidate_result| {
+            (
+                candidate_result.candidate_id.as_str(),
+                u128::from(candidate_result.total_votes.unwrap_or(0)),
+            )
+        })
+        .collect();
+    // A cumulative ballot may give one candidate several points.
+    let points_per_candidate = if contest.get_counting_algorithm() == "cumulative" {
+        u128::from(contest.cumulative_number_of_checkboxes().max(1))
+    } else {
+        1
+    };
     let lower_bound = u128::from(non_blank_valid_votes);
+    let candidate_bound = lower_bound * points_per_candidate;
+    let candidate_marks: u128 = ordinary_candidate_votes
+        .iter()
+        .map(|(_, votes)| votes)
+        .sum();
+    let max_marks = u128::try_from(contest.max_votes).unwrap_or(0).max(1) * points_per_candidate;
     if candidate_marks < lower_bound || candidate_marks > lower_bound * max_marks {
         return Err(anyhow!(
             "Invalid tally sheet {:?}, candidate votes ({}) must be between {} and {} ({} non-blank valid votes, up to {} per ballot)",
@@ -135,6 +151,21 @@ fn validate_valid_votes(
             lower_bound * max_marks,
             non_blank_valid_votes,
             max_marks
+        )
+        .into());
+    }
+    if let Some((candidate_id, votes)) = ordinary_candidate_votes
+        .iter()
+        .find(|(_, votes)| *votes > candidate_bound)
+    {
+        return Err(anyhow!(
+            "Invalid tally sheet {:?}, candidate {} votes ({}) must not be greater than {} ({} non-blank valid votes, up to {} per ballot)",
+            tally_sheet,
+            candidate_id,
+            votes,
+            candidate_bound,
+            non_blank_valid_votes,
+            points_per_candidate
         )
         .into());
     }
@@ -283,6 +314,23 @@ mod tests {
         content.total_blank_votes = Some(0);
         set_votes(&mut content, [("candidate-a", 3), ("candidate-b", 2)]);
         assert!(validation_error(content).contains("candidate votes (5) must be between 0 and 0"));
+    }
+
+    #[test]
+    fn refuses_a_candidate_with_more_votes_than_ballots() {
+        // 2 valid ballots cannot give one candidate 3 votes, even though
+        // 3 marks fit 2 ballots of up to 2 marks each.
+        let mut content = content();
+        content.total_votes = Some(3);
+        content.total_valid_votes = Some(2);
+        content.total_blank_votes = Some(0);
+        set_votes(&mut content, [("candidate-a", 3), ("candidate-b", 0)]);
+        let mut contest = contest();
+        contest.max_votes = 2;
+        let error = validate_tally_sheet(&tally_sheet(content), &contest)
+            .map(|_| "the sheet should be refused".to_string())
+            .unwrap_or_else(|error| format!("{error:?}"));
+        assert!(error.contains("candidate candidate-a votes (3) must not be greater than 2"));
     }
 
     #[test]

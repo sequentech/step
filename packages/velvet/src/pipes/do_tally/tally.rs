@@ -143,12 +143,25 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
             .map(|candidate_result| candidate_result.total_count),
         "candidate votes",
     )?;
-    let count_valid = match content.total_valid_votes {
-        Some(total_valid_votes) => total_valid_votes,
-        None => checked_count_sum(
+    // Without the sheet's valid-ballot total, take its ballot total minus the
+    // invalid ballots. Marks count ballots only when a ballot holds one mark.
+    let count_valid: u64 = match (content.total_valid_votes, content.total_votes) {
+        (Some(total_valid_votes), _) => total_valid_votes,
+        (None, Some(total_votes)) => total_votes.checked_sub(count_invalid).ok_or_else(|| {
+            format!(
+                "tally sheet total_votes ({total_votes}) is smaller than its invalid votes ({count_invalid})"
+            )
+        })?,
+        (None, None) if contest.max_votes <= 1 => checked_count_sum(
             [votes_for_ordinary_candidates, count_blank],
             "total_valid_votes",
         )?,
+        (None, None) => {
+            return Err(
+                "tally sheet has no total_valid_votes or total_votes, and a ballot may mark several candidates in this contest"
+                    .into(),
+            )
+        }
     };
 
     let total_votes = checked_count_sum([count_valid, count_invalid], "total_votes")?;
@@ -333,6 +346,39 @@ mod tests {
         assert_eq!(result.total_votes, 1);
         assert_eq!(percentage_of(&result, "candidate-a"), 100.0);
         assert_eq!(percentage_of(&result, "candidate-b"), 100.0);
+    }
+
+    #[test]
+    fn process_tally_sheet_without_valid_votes_takes_the_ballot_total_minus_invalid_votes() {
+        // 1 valid ballot marking both candidates and 1 invalid ballot.
+        let mut sheet = tally_sheet([1, 1], 0, 1);
+        let content = sheet.content.as_mut().expect("content");
+        content.total_votes = Some(2);
+        let mut contest = contest();
+        contest.max_votes = 2;
+
+        let result = process_tally_sheet(&sheet, &contest).expect("the sheet should be processed");
+
+        assert_eq!(result.total_valid_votes, 1);
+        assert_eq!(result.total_votes, 2);
+    }
+
+    #[test]
+    fn process_tally_sheet_without_any_total_rejects_a_multi_selection_sheet() {
+        // Marks do not count ballots when a ballot may hold several.
+        let sheet = tally_sheet([1, 1], 0, 0);
+        let mut contest = contest();
+        contest.max_votes = 2;
+
+        assert!(process_tally_sheet(&sheet, &contest).is_err());
+    }
+
+    #[test]
+    fn process_tally_sheet_rejects_fewer_votes_than_invalid_votes() {
+        let mut sheet = tally_sheet([1, 1], 0, 1);
+        sheet.content.as_mut().expect("content").total_votes = Some(0);
+
+        assert!(process_tally_sheet(&sheet, &contest()).is_err());
     }
 
     #[test]
