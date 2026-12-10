@@ -411,3 +411,29 @@ fn verify_reads_every_page_from_a_server_without_truncated_flag() {
 
     assert!(output.status.success(), "{}", combined_output(&output));
 }
+
+#[test]
+fn verify_fails_when_plaintexts_are_missing() {
+    let messages: Vec<GrpcB3Message> = published_board()
+        .messages
+        .iter()
+        .filter(|m| kind_of(m) != StatementType::Plaintexts)
+        .cloned()
+        .collect();
+
+    let output = verify(
+        StaticBoard {
+            messages,
+            page_size: usize::MAX,
+            reports_truncation: true,
+        },
+        &[],
+    );
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        combined_output(&output)
+    );
+}
