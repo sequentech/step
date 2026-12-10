@@ -130,7 +130,10 @@ Kiosk and Telephone voting ballots never count as early votes: those channels
 must be Open themselves.
 
 Starting or closing Online, by hand, for the whole Election Event or by a
-schedule, also closes Early voting. Early voting can't start once Online has
+schedule, also closes Early voting that has started; Early voting that never
+started stays Not started. With Seal at close, an enabled Early voting that never
+started holds the ballot box seal until you close it: see
+[Ballot box seal](#ballot-box-seal). Early voting can't start once Online has
 started, and a single Start Voting Period can't open Online and Early voting
 together.
 
