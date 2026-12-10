@@ -159,8 +159,12 @@ impl<C: Ctx> Verifier<C> {
         let messages = self.board.get_all_messages(&self.board_name, -1).await?;
         let messages: Vec<(Message, i64)> = messages
             .iter()
-            .map(|m| (Message::strand_deserialize(&m.message).unwrap(), m.id))
-            .collect();
+            .map(|m| {
+                Message::strand_deserialize(&m.message)
+                    .map(|message| (message, m.id))
+                    .map_err(|e| anyhow!("Could not deserialize board message {}: {}", m.id, e))
+            })
+            .collect::<Result<_>>()?;
 
         verify_messages(
             &mut self.trustee,
@@ -192,15 +196,19 @@ fn verify_messages<C: Ctx>(
         .map(|m| &m.0)
         .collect();
 
-    assert_eq!(cfg_message.len(), 1);
-
+    let cfg_message = match cfg_message.as_slice() {
+        [m] => *m,
+        _ => {
+            return Err(anyhow!(
+                "Board must have exactly one Configuration message, found {}",
+                cfg_message.len()
+            ))
+        }
+    };
     let cfg_bytes = cfg_message
-        .first()
-        .as_ref()
-        .unwrap()
         .artifact
         .as_ref()
-        .unwrap();
+        .ok_or_else(|| anyhow!("Configuration message has no artifact"))?;
     let cfg_h = strand::hash::hash_to_array(&cfg_bytes)?;
     let cfg = Configuration::<C>::strand_deserialize(&cfg_bytes)?;
     let cfg_hex = hex::encode(cfg_h);
