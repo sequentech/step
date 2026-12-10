@@ -4,7 +4,7 @@
 
 # Run the backend E2E journeys on a fresh, isolated compose stack.
 #
-#   scripts/e2e/run.sh [--keep] [--skip-images] [--skip-build] [--build-only] [-k PATTERN]
+#   scripts/e2e/run.sh [--suite journeys|robot|all] [--keep] [--skip-images] [--skip-build] [--build-only] [-k PATTERN]
 #
 #   --keep          leave the stack running (tear it down with --down)
 #   --down          remove the explicitly named STEP_E2E_PROJECT and its volumes
@@ -12,6 +12,8 @@
 #   --skip-build    reuse the binaries already in STEP_E2E_BIN_DIR
 #   --build-only    build the images and binaries, then stop without starting a stack
 #   --bootstrap-only prepare services and the administrator for another driver
+#   --suite         run Python journeys (default), the Robot election, or both
+#   STEP_ROBOT_ELECTORATE sets eligible voters for the five-ballot Robot case (default 5)
 #   -k PATTERN      run through the last matching journey, including prerequisites
 #
 # Environment:
@@ -64,6 +66,7 @@ INSTRUMENTED=(harvest messaging-webhooks windmill beat b4v6 trustee1 trustee2)
 
 original_args=("$@")
 keep=false images=true build=true build_only=false down_only=false bootstrap_only=false pattern=()
+suite=journeys
 while (($#)); do
     case "$1" in
         --keep) keep=true ;;
@@ -72,6 +75,11 @@ while (($#)); do
         --skip-build) build=false ;;
         --build-only) build_only=true ;;
         --bootstrap-only) bootstrap_only=true ;;
+        --suite)
+            case "${2:-}" in
+                journeys|robot|all) suite=$2; shift ;;
+                *) echo '--suite requires journeys, robot or all' >&2; exit 2 ;;
+            esac ;;
         -k)
             [[ $# -ge 2 && -n "$2" ]] || { echo '-k requires a pattern' >&2; exit 2; }
             pattern=(-k "$2"); shift ;;
@@ -80,6 +88,10 @@ while (($#)); do
     esac
     shift
 done
+if [[ "$suite" == robot && ${#pattern[@]} -gt 0 ]]; then
+    echo '-k selects Python journeys; use --suite robot without -k' >&2
+    exit 2
+fi
 
 # Resolve caller-relative overrides before builds, ownership checks or cleanup.
 if [[ -n "${STEP_E2E_COMPOSE_OVERLAY:-}" ]]; then
@@ -269,11 +281,30 @@ if $bootstrap_only; then
     exit 0
 fi
 
-phase "Running the journeys"
-set +e
-compose run --rm --no-deps driver test ${pattern[@]+"${pattern[@]}"}
-status=$?
-set -e
+# Only the Robot driver needs this pure-Python dependency. The service images
+# and the host Python environment are shared with other developer workflows.
+run_robot() (
+    local libraries
+    libraries=$(mktemp -d) || exit 1
+    trap 'rm -rf -- "$libraries"' EXIT
+    python3 -m pip install --disable-pip-version-check --only-binary=:all: \
+        --no-deps --no-compile --require-hashes --target "$libraries" \
+        -r "$ROOT/scripts/e2e/robot/requirements.txt" || exit 1
+    compose run --rm --no-deps --volume "$libraries:/opt/robot-framework:ro" \
+        --env PYTHONPATH=/opt/robot-framework --entrypoint python3 driver \
+        -m robot --pythonpath . --outputdir /out/robot \
+        --variable "ELECTORATE:${STEP_ROBOT_ELECTORATE:-5}" scripts/e2e/robot/plurality.robot
+)
+
+status=0
+if [[ "$suite" != journeys ]]; then
+    phase "Running the Robot election"
+    run_robot || status=$?
+fi
+if [[ "$suite" != robot ]]; then
+    phase "Running the journeys"
+    compose run --rm --no-deps driver test ${pattern[@]+"${pattern[@]}"} || status=$?
+fi
 if $coverage; then
     phase "Stopping the services so they write their coverage profiles"
     reported=0

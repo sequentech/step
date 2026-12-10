@@ -622,7 +622,9 @@ class CombinedBallotInputContracts(unittest.TestCase):
                 return_value=MagicMock(stdout='{"ballotId":"native"}\n'),
             ):
                 self.assertEqual(
-                    portal.encrypt(style, {"council": "Bob", "chair": "Carol"}),
+                    portal.encrypt(
+                        style, {"council": ["Alice", "Bob"], "chair": "Carol"}
+                    ),
                     {"ballotId": "native"},
                 )
             choices = json.loads((Path(directory) / "choices.json").read_text())
@@ -632,10 +634,15 @@ class CombinedBallotInputContracts(unittest.TestCase):
                     for c in choices
                 ],
                 [
-                    ("council", [("alice", -1), ("bob", 0)]),
+                    ("council", [("alice", 0), ("bob", 0)]),
                     ("chair", [("carol", 0), ("dave", -1)]),
                 ],
             )
+            for invalid in (["Alice", "Alice"], ["Alice", "Eve"]):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                    AssertionError, "Invalid selections"
+                ):
+                    portal.encrypt(style, {"council": invalid, "chair": "Carol"})
 
 
 class VoterRealmReadinessContracts(unittest.TestCase):

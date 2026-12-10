@@ -206,7 +206,7 @@ jobs:
       - name: Run the isolated backend journeys
         run: |
           install -m 0755 .cache/backend-e2e/release-bin/trustee .cache/backend-e2e/release-bin/b4v6 "$STEP_E2E_BIN_DIR/"
-          scripts/e2e/run.sh --skip-images --skip-build
+          scripts/e2e/run.sh --skip-images --skip-build --suite all
 
       - name: Restore ownership for cache upload
         if: always()
@@ -242,6 +242,7 @@ jobs:
             .cache/backend-e2e/run/summary.md
             .cache/backend-e2e/run/journeys.json
             .cache/backend-e2e/run/bootstrap.json
+            .cache/backend-e2e/run/robot/
             .cache/backend-e2e/run/coverage/summary.json
             .cache/backend-e2e/run/coverage/summary.md
           retention-days: 30

@@ -9,6 +9,8 @@ The backend journeys use real PostgreSQL (with the electoral log's databases
 and the task queues), Hasura, Keycloak, MinIO, B4 and two trustees. They exercise administrator commands and the voting
 portal's GraphQL protocol, including ballot encryption and tallying.
 
+Run `scripts/e2e/run.sh --suite robot` for the [five-ballot Robot Framework case and coverage plan](./robot-election-tests.md).
+
 From the repository root, with Python 3, `flock`, Docker Engine and Compose 2.24.4 or newer:
 
 ```bash

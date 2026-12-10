@@ -115,9 +115,11 @@ class Portal:
         choices = []
         for contest in style["contests"]:
             selected = selections[contest["id"]]
+            if isinstance(selected, str):
+                selected = [selected]
             names = [candidate_name(c) for c in contest["candidates"]]
-            if selected not in names:
-                raise AssertionError(f"{selected} is not on the ballot: {names}")
+            if set(selected).difference(names) or len(set(selected)) != len(selected):
+                raise AssertionError(f"Invalid selections {selected} for ballot {names}")
             choices.append(
                 {
                     "contest_id": contest["id"],
@@ -129,7 +131,7 @@ class Portal:
                     "choices": [
                         {
                             "id": c["id"],
-                            "selected": 0 if name == selected else -1,
+                            "selected": 0 if name in selected else -1,
                             "write_in_text": None,
                         }
                         for c, name in zip(contest["candidates"], names)

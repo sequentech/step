@@ -67,7 +67,7 @@ def display_name(item):
     )
 
 
-def election_event(voting_portal_url, tag):
+def election_event(voting_portal_url, tag, *, area_specs=AREAS):
     """Return the import document for a fresh event, with the fixture's translations."""
     event = json.loads(TEMPLATE.read_text())
     main = event["elections"][0]
@@ -100,7 +100,7 @@ def election_event(voting_portal_url, tag):
     grace["presentation"]["grace_period_secs"] = GRACE_PERIOD_SECONDS
 
     areas, contests, candidates, links = [], [], [], []
-    for spec in AREAS:
+    for spec in area_specs:
         area = copy.deepcopy(template_area)
         area.update(id=str(uuid.uuid4()), name=spec.name)
         contest = copy.deepcopy(template_contest)
@@ -128,7 +128,9 @@ def election_event(voting_portal_url, tag):
         )
 
     event.update(
-        elections=[main, grace],
+        elections=[
+            elections[key] for key in dict.fromkeys(s.election for s in area_specs)
+        ],
         areas=areas,
         contests=contests,
         candidates=candidates,
