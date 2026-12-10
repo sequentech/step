@@ -745,6 +745,19 @@ pub async fn save_result_documents(
     tally_type_enum: TallyType,
     sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
 ) -> Result<()> {
+    // The area rows are written after the report documents are uploaded, so
+    // check every area's blank-ballot count first: a count the results tables
+    // cannot store must fail the export before any document is stored.
+    for election_report in &results {
+        for area in election_report
+            .reports
+            .iter()
+            .filter_map(|report| report.area.as_ref())
+        {
+            area_blank_ballots(election_report, &area.id)?;
+        }
+    }
+
     let rename_map = generate_ids_map(&results, areas, default_language)?;
     let event_document_paths = results.get_document_paths(None, base_tally_path);
     results
@@ -814,42 +827,9 @@ pub async fn save_result_documents(
                 base_tally_path,
             );
 
-            // election_report.blank_ballots is None when the policy is
-            // disabled, or Some when enabled (already resolved by
-            // generate_reports.rs against the tally session
-            // configuration) -- reuse that gate rather than re-deriving
-            // the policy check here. Matched by area id, not the first
-            // report found: a MULTIPLE_CONTESTS election's contests can
-            // have non-identical area coverage.
-            let area_blank_ballots = election_report.blank_ballots.and_then(|_| {
-                election_report
-                    .reports
-                    .iter()
-                    .find(|report| {
-                        report.area.as_ref().map(|report_area| &report_area.id) == Some(&area.id)
-                    })
-                    .and_then(|report| report.contest_result.as_ref())
-                    .and_then(|contest_result| {
-                        contest_result.extended_metrics.as_ref().map(|metrics| {
-                            (metrics.total_blank_ballots, contest_result.total_votes)
-                        })
-                    })
-            });
-            // The results tables store this count as a 32-bit integer.
-            let area_blank_ballots_count = area_blank_ballots
-                .map(|(count, _)| {
-                    i32::try_from(count).map_err(|_| {
-                        anyhow!(
-                            "Area {}: blank ballots ({count}) does not fit the results tables",
-                            area.id
-                        )
-                    })
-                })
-                .transpose()?;
-            // Percentage over total votes cast, not census: a blank ballot
-            // is a valid cast ballot, matching results.rs/generate_db.rs.
-            let area_blank_ballots_percent = area_blank_ballots
-                .map(|(count, total_votes)| (count as f64) / (cmp::max(total_votes, 1) as f64));
+            let blank_ballots = area_blank_ballots(&election_report, &area.id)?;
+            let area_blank_ballots_count = blank_ballots.map(|(count, _)| count);
+            let area_blank_ballots_percent = blank_ballots.map(|(_, percent)| percent);
 
             save_area_documents(
                 hasura_transaction,
@@ -869,6 +849,44 @@ pub async fn save_result_documents(
         }
     }
     Ok(())
+}
+
+/// An area's blank-ballot count and its share of the votes cast, or None
+/// when the blank-ballot policy is disabled. The results tables store the
+/// count as a 32-bit integer, so a larger count is an error.
+fn area_blank_ballots(
+    election_report: &ElectionReportDataComputed,
+    area_id: &str,
+) -> Result<Option<(i32, f64)>> {
+    // election_report.blank_ballots is None when the policy is disabled, or
+    // Some when enabled (already resolved by generate_reports.rs against the
+    // tally session configuration) -- reuse that gate rather than
+    // re-deriving the policy check here. Matched by area id, not the first
+    // report found: a MULTIPLE_CONTESTS election's contests can have
+    // non-identical area coverage.
+    if election_report.blank_ballots.is_none() {
+        return Ok(None);
+    }
+    election_report
+        .reports
+        .iter()
+        .find(|report| report.area.as_ref().map(|area| area.id.as_str()) == Some(area_id))
+        .and_then(|report| report.contest_result.as_ref())
+        .and_then(|contest_result| {
+            contest_result
+                .extended_metrics
+                .as_ref()
+                .map(|metrics| (metrics.total_blank_ballots, contest_result.total_votes))
+        })
+        .map(|(count, total_votes)| {
+            let stored = i32::try_from(count).map_err(|_| {
+                anyhow!("Area {area_id}: blank ballots ({count}) does not fit the results tables")
+            })?;
+            // Percentage over total votes cast, not census: a blank ballot
+            // is a valid cast ballot, matching results.rs/generate_db.rs.
+            Ok((stored, (count as f64) / (cmp::max(total_votes, 1) as f64)))
+        })
+        .transpose()
 }
 
 fn get_area_document_paths(
@@ -972,6 +990,7 @@ async fn save_area_documents(
 mod tests {
     use super::*;
     use sequent_core::ballot::Contest;
+    use velvet::pipes::do_tally::{ContestResult, ExtendedMetricsContest};
 
     fn make_test_result(
         election_name: &str,
@@ -1040,6 +1059,45 @@ mod tests {
             blank_ballots: None,
             reports: vec![report],
         }
+    }
+
+    fn with_area_blank_ballots(total_blank_ballots: u64) -> ElectionReportDataComputed {
+        let mut result = make_test_result("Election", "", "election-1", "contest-1", "Contest");
+        result.blank_ballots = Some(total_blank_ballots);
+        result.reports[0].area = Some(BasicArea {
+            id: "area-1".to_string(),
+            name: "Area 1".to_string(),
+        });
+        result.reports[0].contest_result = Some(ContestResult {
+            total_votes: 4,
+            extended_metrics: Some(ExtendedMetricsContest {
+                total_blank_ballots,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        result
+    }
+
+    #[test]
+    fn area_blank_ballots_take_their_share_of_the_votes_cast() {
+        let result = with_area_blank_ballots(1);
+
+        assert_eq!(
+            area_blank_ballots(&result, "area-1").unwrap(),
+            Some((1, 0.25))
+        );
+        assert_eq!(area_blank_ballots(&result, "area-2").unwrap(), None);
+    }
+
+    #[test]
+    fn area_blank_ballots_beyond_the_results_tables_fail() {
+        let count = u64::try_from(i32::MAX).unwrap() + 1;
+        let result = with_area_blank_ballots(count);
+
+        let error = area_blank_ballots(&result, "area-1")
+            .expect_err("the results tables store a 32-bit count");
+        assert!(error.to_string().contains("area-1"), "{error}");
     }
 
     // Verifies the prefix-length math is correct and self-consistent.
