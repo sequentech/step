@@ -8,7 +8,7 @@
 
 use crate::services::vote_notifications::backoff::{retry_delay, MAX_DELAY};
 use crate::services::vote_notifications::contract::{
-    contract_for, Contract, Outcome, Request, Response,
+    contract_for, Contract, Outcome, Request, Response, Signer,
 };
 use crate::services::vote_notifications::keys::KeyRing;
 use crate::services::vote_notifications::settings;
@@ -52,7 +52,7 @@ pub fn http_client() -> Result<reqwest::Client> {
 /// What an election event's notifications are sent with.
 struct Bound {
     contract: Arc<dyn Contract>,
-    keys: KeyRing,
+    keys: Arc<dyn Signer>,
 }
 
 struct Attempt {
@@ -171,8 +171,10 @@ impl Deliverer {
             .await?
             .ok_or_else(|| anyhow!("The election event has no vote notification settings"))?;
         Ok(Bound {
-            contract: contract_for(&settings),
-            keys: KeyRing::load(&transaction, tenant_id, election_event_id, &settings.keys).await?,
+            contract: contract_for(&settings).await?,
+            keys: Arc::new(
+                KeyRing::load(&transaction, tenant_id, election_event_id, &settings.keys).await?,
+            ),
         })
     }
 

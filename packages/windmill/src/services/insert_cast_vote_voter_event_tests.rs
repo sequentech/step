@@ -11,7 +11,7 @@ use super::tests::database::electoral_log_outbox::{open_election, remove};
 use super::tests::database::{test_client, ElectionFixture};
 use super::*;
 use crate::services::vote_notifications::settings::ANNOTATION;
-use crate::services::vote_notifications::webhook;
+use crate::services::vote_notifications::tests::{load_example_plugin, EXAMPLE_PLUGIN};
 use crate::services::voter_event_outbox::{relay_voter_events, VoterEvent};
 use deadpool_postgres::Client as DbClient;
 use serde_json::json;
@@ -19,8 +19,8 @@ use std::time::Duration;
 use uuid::Uuid;
 
 const DAY: Duration = Duration::from_secs(86_400);
-const SETTINGS: &str = r#"{"webhook": {"endpoint": "https://receiver.invalid/v1",
-    "issuer": "voting", "audience": "receiver"}}"#;
+const SETTINGS: &str = r#"{"plugin": "vote-notification-example", "config":
+    {"endpoint": "https://receiver.invalid/v1", "issuer": "voting", "audience": "receiver"}}"#;
 
 /// An election event as the cast vote path reads it, with or without the
 /// vote notification annotation.
@@ -60,7 +60,7 @@ async fn notified(client: &DbClient, fixture: &ElectionFixture) -> Vec<String> {
         .query(
             "SELECT key FROM sequent_backend.notification_outbox \
              WHERE plugin = $1 AND election_event_id = $2 ORDER BY key",
-            &[&webhook::NAME, &fixture.event],
+            &[&EXAMPLE_PLUGIN, &fixture.event],
         )
         .await
         .unwrap()
@@ -70,6 +70,7 @@ async fn notified(client: &DbClient, fixture: &ElectionFixture) -> Vec<String> {
 }
 
 async fn relay(client: &mut DbClient, max_wait: Duration) -> Vec<VoterEvent> {
+    load_example_plugin().await;
     relay_voter_events(client, max_wait, 500).await.unwrap()
 }
 
@@ -398,7 +399,7 @@ async fn a_voter_is_notified_once_every_election_published_for_the_area_has_a_vo
 
 #[tokio::test]
 #[ignore = "requires the disposable database fixture"]
-async fn events_wait_for_settings_that_cannot_be_read_and_leave_when_there_are_none() {
+async fn events_wait_for_settings_or_a_plugin_that_cannot_be_read_and_leave_when_there_are_none() {
     let mut client = test_client().await;
     let fixture = open_election(&mut client).await;
     publish_styles(&client, &fixture, true, &[(fixture.election, fixture.area)]).await;
@@ -412,6 +413,16 @@ async fn events_wait_for_settings_that_cannot_be_read_and_leave_when_there_are_n
     .await;
 
     configure(&client, &fixture, "not the settings").await;
+    assert!(relay(&mut client, DAY).await.is_empty());
+    assert_eq!(outbox_rows(&client, &fixture).await, 1);
+
+    // Nor is an event lost while the plugin of the settings is not loaded.
+    configure(
+        &client,
+        &fixture,
+        &SETTINGS.replace(EXAMPLE_PLUGIN, "plugin-not-loaded"),
+    )
+    .await;
     assert!(relay(&mut client, DAY).await.is_empty());
     assert_eq!(outbox_rows(&client, &fixture).await, 1);
 

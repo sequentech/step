@@ -1,0 +1,10 @@
+package plugins-manager:vote-notification-example;
+
+world vote-notification-example {
+    import plugins-manager:signing/jws;
+    export plugins-manager:common/plugin-common;
+    export vote-notification-key: func(input: string) -> result<string, string>;
+    export vote-notification-request: func(input: string) -> result<string, string>;
+    export vote-notification-response: func(input: string) -> result<string, string>;
+    export vote-notification-reconciliation: func(input: string) -> result<string, string>;
+}

@@ -4,8 +4,10 @@
 
 //! Vote notifications against a real PostgreSQL and a mock endpoint, with
 //! synthetic data: settings in an election event's annotation, keys in the
-//! secrets, delivery, retries and reconciliation. Run with
-//! `CAST_VOTE_TEST_DATABASE_URL=… cargo test -p windmill --lib
+//! secrets, delivery, retries and reconciliation, with the example plugin
+//! (`packages/plugins/vote_notification_example`) as the contract. Run with
+//! `CAST_VOTE_TEST_DATABASE_URL=… VOTE_NOTIFICATIONS_TEST_PLUGIN_WASM=…
+//! cargo test -p windmill --lib
 //! services::vote_notifications::tests -- --include-ignored
 //! --test-threads=1`. The tests share the notification table, so they must
 //! not run in parallel.
@@ -15,7 +17,7 @@ use super::keys::{generate_and_store, secret_name, KeyAlgorithm, KeyConfig, Publ
 use super::reconcile::reconcile;
 use super::settings::{self, ANNOTATION};
 use super::store::{self, AttemptDetail, AttemptResult, Store};
-use super::webhook;
+use crate::services::plugins_manager::plugin_manager::init_plugin_manager_with;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use deadpool_postgres::Pool;
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
@@ -29,6 +31,19 @@ use uuid::Uuid;
 
 const MASTER_SECRET: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 const DAY: u64 = 86_400;
+/// The name of the example plugin, and so of its contract.
+pub(crate) const EXAMPLE_PLUGIN: &str = "vote-notification-example";
+/// Seconds a notification signed by the example plugin is valid for.
+const SIGNATURE_LIFETIME_SECS: i64 = 300;
+
+/// Loads the built example plugin into the plugins manager, in place of the
+/// plugins of the buckets.
+pub(crate) async fn load_example_plugin() {
+    let path = std::env::var("VOTE_NOTIFICATIONS_TEST_PLUGIN_WASM")
+        .expect("the path of the built example plugin");
+    let wasm = std::fs::read(&path).expect("the built example plugin");
+    init_plugin_manager_with(vec![(path, wasm)]).await.unwrap();
+}
 
 struct Received {
     head: String,
@@ -123,6 +138,7 @@ impl Fixture {
     /// A clean notification table and an election event whose annotation
     /// sends to `url`, with `keys` generated and stored in the secrets.
     async fn new(url: &str, keys: Vec<KeyConfig>, retry_window_secs: u64) -> Self {
+        load_example_plugin().await;
         std::env::set_var("SECRETS_BACKEND", "EnvVarMasterSecret");
         std::env::set_var("MASTER_SECRET", MASTER_SECRET);
         let mut config = deadpool_postgres::Config::new();
@@ -161,7 +177,8 @@ impl Fixture {
         let settings = json!({
             "retry_window_secs": retry_window_secs,
             "keys": keys,
-            "webhook": {"endpoint": url, "issuer": "voting", "audience": "receiver"},
+            "plugin": EXAMPLE_PLUGIN,
+            "config": {"endpoint": url, "issuer": "voting", "audience": "receiver"},
         });
         fixture
             .client
@@ -200,7 +217,7 @@ impl Fixture {
         });
         store::insert(
             &self.client,
-            webhook::NAME,
+            EXAMPLE_PLUGIN,
             &self.tenant,
             &self.event,
             voter,
@@ -258,7 +275,7 @@ impl Fixture {
                 "SELECT status, attempts, last_http_status, last_code \
                  FROM sequent_backend.notification_outbox \
                  WHERE plugin = $1 AND election_event_id = $2 AND key = $3",
-                &[&webhook::NAME, &self.event, &voter],
+                &[&EXAMPLE_PLUGIN, &self.event, &voter],
             )
             .await
             .unwrap();
@@ -351,7 +368,7 @@ async fn a_notification_is_signed_posted_and_delivered_once_per_voter() {
         );
         assert_eq!(
             claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap(),
-            webhook::SIGNATURE_LIFETIME_SECS
+            SIGNATURE_LIFETIME_SECS
         );
         voters.push(claims["voter_id"].as_str().unwrap().to_string());
     }
@@ -562,6 +579,48 @@ async fn a_new_key_signs_from_its_active_from() {
         .map(|jws| decode_header(jws).unwrap().kid.unwrap())
         .collect();
     assert_eq!(kids, ["key-1", "key-2"]);
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable database fixture"]
+async fn election_events_sign_with_their_own_keys_through_the_one_plugin() {
+    let endpoints = [
+        MockEndpoint::start(&[]).await,
+        MockEndpoint::start(&[]).await,
+    ];
+    // Two election events with the same plugin and a key of the same name.
+    let first = Fixture::new(&endpoints[0].url, one_key(), DAY).await;
+    let second = Fixture::new(&endpoints[1].url, one_key(), DAY).await;
+    for voter in 0..8 {
+        first.notify(&format!("first-{voter}")).await;
+        second.notify(&format!("second-{voter}")).await;
+    }
+    // One delivery run takes both events' notifications, several at a time.
+    first.deliverer().run_once().await.unwrap();
+    first.deliver_all().await;
+
+    let decodes = |jws: &str, key: &PublicKey| {
+        let mut validation = Validation::new(Algorithm::ES256);
+        validation.set_audience(&["receiver"]);
+        decode::<Value>(
+            jws,
+            &DecodingKey::from_ec_pem(key.pem.as_bytes()).unwrap(),
+            &validation,
+        )
+        .is_ok()
+    };
+    for (endpoint, own, other) in [
+        (&endpoints[0], &first, &second),
+        (&endpoints[1], &second, &first),
+    ] {
+        let bodies = endpoint.bodies();
+        assert_eq!(bodies.len(), 8);
+        for jws in &bodies {
+            let claims = verified_claims(jws, &own.public_keys[0]);
+            assert_eq!(claims["election_event_id"], json!(own.event));
+            assert!(!decodes(jws, &other.public_keys[0]));
+        }
+    }
 }
 
 #[tokio::test]

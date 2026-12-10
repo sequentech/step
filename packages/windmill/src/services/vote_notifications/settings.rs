@@ -6,7 +6,6 @@
 //! `vote_notification` annotation. Annotations are not readable by voters.
 
 use crate::services::vote_notifications::keys::KeyConfig;
-use crate::services::vote_notifications::webhook::WebhookConfig;
 use anyhow::{bail, Context, Result};
 use deadpool_postgres::GenericClient;
 use sequent_core::types::hasura::core::ElectionEvent;
@@ -39,8 +38,11 @@ pub struct Settings {
     /// The signing keys. Their private keys are in the platform's secrets.
     #[serde(default)]
     pub keys: Vec<KeyConfig>,
-    /// The built-in contract's settings.
-    pub webhook: WebhookConfig,
+    /// The plugin that holds the contract with the receiver.
+    pub plugin: String,
+    /// The plugin's own settings, passed to it as they are.
+    #[serde(default)]
+    pub config: Value,
 }
 
 impl Settings {
@@ -106,8 +108,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const WEBHOOK: &str =
-        r#""webhook": {"endpoint": "https://receiver.invalid/v1", "issuer": "i", "audience": "a"}"#;
+    const PLUGIN: &str =
+        r#""plugin": "p", "config": {"endpoint": "https://receiver.invalid/v1", "issuer": "i"}"#;
 
     fn election_event(annotations: Option<Value>) -> ElectionEvent {
         serde_json::from_value(json!({
@@ -125,7 +127,7 @@ mod tests {
         assert!(!is_enabled(&election_event(None)));
         assert!(!is_enabled(&election_event(Some(json!({"other": "x"})))));
         assert!(is_enabled(&election_event(Some(
-            json!({ ANNOTATION: format!("{{{WEBHOOK}}}") })
+            json!({ ANNOTATION: format!("{{{PLUGIN}}}") })
         ))));
         // Settings that cannot be read must not leave votes without events.
         assert!(is_enabled(&election_event(Some(
@@ -136,21 +138,23 @@ mod tests {
     #[test]
     fn settings_are_read_from_a_string_or_an_object_with_a_default_window() {
         let text = format!(
-            r#"{{{WEBHOOK}, "keys": [{{"kid": "k", "alg": "ES256", "active_from": "2026-01-01T00:00:00Z"}}]}}"#
+            r#"{{{PLUGIN}, "keys": [{{"kid": "k", "alg": "ES256", "active_from": "2026-01-01T00:00:00Z"}}]}}"#
         );
         let from_string = Settings::parse(&json!(text)).unwrap();
         assert_eq!(from_string.retry_window_secs, DEFAULT_RETRY_WINDOW_SECS);
         assert_eq!(from_string.keys[0].kid, "k");
         let object: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(Settings::parse(&object).unwrap().webhook.issuer, "i");
+        let from_object = Settings::parse(&object).unwrap();
+        assert_eq!(from_object.plugin, "p");
+        assert_eq!(from_object.config["issuer"], "i");
     }
 
     #[test]
     fn refuses_unknown_fields_and_a_window_the_store_could_not_keep() {
-        let window = |secs: u64| json!(format!(r#"{{{WEBHOOK}, "retry_window_secs": {secs}}}"#));
+        let window = |secs: u64| json!(format!(r#"{{{PLUGIN}, "retry_window_secs": {secs}}}"#));
         assert!(Settings::parse(&window(MAX_RETRY_WINDOW_SECS)).is_ok());
         assert!(Settings::parse(&window(MAX_RETRY_WINDOW_SECS + 1)).is_err());
-        assert!(Settings::parse(&json!(format!(r#"{{{WEBHOOK}, "extra": 1}}"#))).is_err());
+        assert!(Settings::parse(&json!(format!(r#"{{{PLUGIN}, "extra": 1}}"#))).is_err());
         assert!(Settings::parse(&json!("{}")).is_err());
     }
 }

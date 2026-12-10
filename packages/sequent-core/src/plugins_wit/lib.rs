@@ -42,3 +42,17 @@ pub mod authorization_bindings {
         require_store_data_send: true,
     });
 }
+
+pub mod signing_bindings {
+    wasmtime::component::bindgen!({
+        path: "src/plugins_wit/signing/signing-world.wit",
+        world: "signing",
+        imports: {
+            default: async,
+        },
+        exports: {
+            default: async,
+        },
+        require_store_data_send: true,
+    });
+}

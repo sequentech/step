@@ -17,7 +17,7 @@
 use crate::services::cast_votes::CastVoteStatus;
 use crate::services::database::get_hasura_pool;
 use crate::services::electoral_log_outbox::within;
-use crate::services::vote_notifications::contract::contract_for;
+use crate::services::vote_notifications::contract::{contract_for, Refused};
 use crate::services::vote_notifications::settings::{self, Settings};
 use crate::services::vote_notifications::store;
 use anyhow::{Context, Result};
@@ -185,7 +185,8 @@ async fn decide(transaction: &Transaction<'_>, row: &OutboxRow) -> Result<Outbox
 enum Offered {
     /// The row can be removed: the notification is stored, or none is due.
     Done,
-    /// The row must wait: the election event's settings cannot be read.
+    /// The row must wait: the election event's settings cannot be read, or
+    /// its contract cannot be asked.
     Wait,
 }
 
@@ -210,7 +211,14 @@ async fn offer(
     let Some(Some(settings)) = settings.get(&event.election_event_id) else {
         return Ok(Offered::Done);
     };
-    let contract = contract_for(settings);
+    let contract = match contract_for(settings).await {
+        Ok(contract) => contract,
+        Err(err) => {
+            error!(election_event_id = %event.election_event_id, error = %format!("{err:#}"),
+                "Voter events wait: the vote notification contract is not available");
+            return Ok(Offered::Wait);
+        }
+    };
     match contract.notification_key(event).await {
         Ok(Some(key)) => {
             store::insert(
@@ -226,9 +234,15 @@ async fn offer(
         }
         Ok(None) => {}
         // The contract would refuse the event the next time too.
-        Err(err) => error!(event_id = %event.event_id, contract = contract.name(),
-            error = %format!("{err:#}"),
+        Err(err) if err.is::<Refused>() => error!(event_id = %event.event_id,
+            contract = contract.name(), error = %format!("{err:#}"),
             "The contract refused a voter event; no notification is stored"),
+        Err(err) => {
+            error!(event_id = %event.event_id, contract = contract.name(),
+                error = %format!("{err:#}"),
+                "Voter events wait: the vote notification contract could not be asked");
+            return Ok(Offered::Wait);
+        }
     }
     Ok(Offered::Done)
 }

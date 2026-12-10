@@ -9,10 +9,15 @@ use once_cell::sync::OnceCell;
 use sequent_core::plugins_wit::lib::plugin_bindings::plugins_manager::common::types::{
     Manifest, PluginRoute,
 };
-use sequent_core::services::s3::{get_files_names_bytes_from_s3, get_public_bucket};
+use sequent_core::services::s3::{
+    get_files_names_bytes_from_s3, get_private_bucket, get_public_bucket,
+};
 use serde_json::Value;
 use std::sync::Arc;
 use wasmtime::{Config, Engine};
+
+/// Where plugins are in a bucket.
+pub const PLUGINS_PREFIX: &str = "plugins/";
 
 pub struct PluginManager {
     pub plugins: DashMap<String, Arc<Plugin>>,
@@ -36,12 +41,23 @@ impl PluginManager {
         })
     }
 
-    /// Loads all plugin WASM files from the S3 bucket, initializes them, and registers their hooks, routes, and tasks.
+    /// Loads all plugin WASM files from the S3 buckets, initializes them, and registers their hooks, routes, and tasks.
+    /// A plugin that must not be downloadable is in the private bucket, under the same prefix.
     pub async fn load_plugins(&self) -> Result<()> {
-        let bucket: String = get_public_bucket().context("failed to get public S3 bucket")?;
-        let wasms_files: Vec<(String, Vec<u8>)> =
-            get_files_names_bytes_from_s3(bucket, "plugins/".to_string()).await?;
+        let public_bucket: String =
+            get_public_bucket().context("failed to get public S3 bucket")?;
+        let private_bucket: String =
+            get_private_bucket().context("failed to get private S3 bucket")?;
+        let mut wasms_files: Vec<(String, Vec<u8>)> =
+            get_files_names_bytes_from_s3(public_bucket, PLUGINS_PREFIX.to_string()).await?;
+        wasms_files.extend(
+            get_files_names_bytes_from_s3(private_bucket, PLUGINS_PREFIX.to_string()).await?,
+        );
+        self.register_plugins(wasms_files).await
+    }
 
+    /// Initializes plugins from their WASM files and registers their hooks, routes, and tasks.
+    pub async fn register_plugins(&self, wasms_files: Vec<(String, Vec<u8>)>) -> Result<()> {
         for (file_name, wasm) in wasms_files {
             let plugin: Option<Plugin> =
                 Plugin::init_plugin_from_wasm_bytes(&self.engine, wasm, file_name).await?;
@@ -87,6 +103,14 @@ impl PluginManager {
         }
 
         Ok(())
+    }
+
+    /// The plugin with this name, for a hook that is called on one plugin
+    /// instead of on every plugin that registered for it.
+    pub fn plugin(&self, plugin_name: &str) -> Option<Arc<Plugin>> {
+        self.plugins
+            .get(plugin_name)
+            .map(|plugin| plugin.value().clone())
     }
 
     /// Calls a hook by name on all plugins that registered for it, passing arguments and expected result values.
@@ -249,6 +273,19 @@ pub async fn init_plugin_manager() -> Result<()> {
     PLUGIN_MANAGER
         .set(plugin_manager)
         .map_err(|_| anyhow!("PluginManager already initialized"))
+}
+
+/// Initializes the global PluginManager with these WASM files instead of
+/// the buckets' ones, for tests. Does nothing once it is initialized.
+#[cfg(test)]
+pub(crate) async fn init_plugin_manager_with(wasms_files: Vec<(String, Vec<u8>)>) -> Result<()> {
+    if PLUGIN_MANAGER.get().is_some() {
+        return Ok(());
+    }
+    let plugin_manager = PluginManager::new()?;
+    plugin_manager.register_plugins(wasms_files).await?;
+    let _ = PLUGIN_MANAGER.set(plugin_manager);
+    Ok(())
 }
 
 pub use super::plugins_hooks::PluginHooks;

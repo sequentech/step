@@ -5,12 +5,13 @@
 //! The reconciliation document of an election event, built by its contract
 //! from the notifications on record and signed with its active key.
 
-use crate::services::vote_notifications::contract::contract_for;
+use crate::services::vote_notifications::contract::{contract_for, Signer};
 use crate::services::vote_notifications::keys::KeyRing;
 use crate::services::vote_notifications::settings;
 use crate::services::vote_notifications::store::Store;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Pool;
+use std::sync::Arc;
 use uuid::Uuid;
 
 pub async fn reconcile(pool: &Pool, tenant_id: &Uuid, election_event_id: &Uuid) -> Result<Vec<u8>> {
@@ -19,8 +20,9 @@ pub async fn reconcile(pool: &Pool, tenant_id: &Uuid, election_event_id: &Uuid) 
     let settings = settings::load(&transaction, tenant_id, election_event_id)
         .await?
         .ok_or_else(|| anyhow!("The election event has no vote notification settings"))?;
-    let keys = KeyRing::load(&transaction, tenant_id, election_event_id, &settings.keys).await?;
-    let contract = contract_for(&settings);
+    let keys: Arc<dyn Signer> =
+        Arc::new(KeyRing::load(&transaction, tenant_id, election_event_id, &settings.keys).await?);
+    let contract = contract_for(&settings).await?;
     let records = Store::new(pool.clone())
         .records(contract.name(), election_event_id)
         .await?;
