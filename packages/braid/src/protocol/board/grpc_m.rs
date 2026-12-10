@@ -38,8 +38,12 @@ impl GrpcB3 {
         GrpcB3 { client }
     }
 
-    /// Returns every message with an id greater than last_id, requesting
-    /// further pages while the board reports a truncated reply.
+    /// Returns every message with an id greater than last_id.
+    ///
+    /// Requests further pages, each after the highest id received so far,
+    /// until the board returns an empty reply. The board's `truncated` flag
+    /// is not relied on to stop, because a server that predates the flag
+    /// reports `false` even when it truncates its reply.
     pub async fn get_all_messages(
         &self,
         board: &str,
@@ -50,21 +54,19 @@ impl GrpcB3 {
             let reply = self.client.get_messages(board, last_id).await?;
             let reply = reply.into_inner();
             let page_last_id = reply.messages.iter().map(|m| m.id).max();
-            messages.extend(reply.messages);
 
-            if !reply.truncated {
-                return Ok(messages);
-            }
-            last_id = match page_last_id {
-                Some(id) if id > last_id => id,
+            match page_last_id {
+                None if !reply.truncated => return Ok(messages),
+                Some(id) if id > last_id => last_id = id,
                 _ => {
                     return Err(anyhow!(
-                        "Truncated reply for board '{}' did not advance past id {}",
+                        "Reply for board '{}' did not advance past id {}",
                         board,
                         last_id
                     ))
                 }
-            };
+            }
+            messages.extend(reply.messages);
         }
     }
 }

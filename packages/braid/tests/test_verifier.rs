@@ -145,6 +145,8 @@ fn run_protocol() -> PublishedBoard {
 struct StaticBoard {
     messages: Vec<GrpcB3Message>,
     page_size: usize,
+    /// false behaves like a b3 server that predates `truncated`.
+    reports_truncation: bool,
 }
 
 #[tonic::async_trait]
@@ -169,7 +171,7 @@ impl B3 for StaticBoard {
             .filter(|m| m.id > last_id)
             .cloned()
             .collect();
-        let truncated = remaining.len() > self.page_size;
+        let truncated = self.reports_truncation && remaining.len() > self.page_size;
         let messages = remaining.into_iter().take(self.page_size).collect();
 
         Ok(Response::new(GetMessagesReply {
@@ -231,6 +233,7 @@ fn complete_board() -> StaticBoard {
     StaticBoard {
         messages: published_board().messages.clone(),
         page_size: usize::MAX,
+        reports_truncation: true,
     }
 }
 
@@ -268,6 +271,7 @@ fn verify_fails_when_mixes_are_missing() {
         StaticBoard {
             messages,
             page_size: usize::MAX,
+            reports_truncation: true,
         },
         &[],
     );
@@ -314,6 +318,7 @@ fn verify_reads_every_page_of_a_truncated_reply() {
     let board = StaticBoard {
         messages: published_board().messages.clone(),
         page_size: 1,
+        reports_truncation: true,
     };
 
     let output = verify(board, &[]);
@@ -335,6 +340,7 @@ fn assert_fails_with(messages: Vec<GrpcB3Message>, expected: &str) {
         StaticBoard {
             messages,
             page_size: usize::MAX,
+            reports_truncation: true,
         },
         &[],
     );
@@ -388,4 +394,17 @@ fn verify_reports_undecodable_message() {
         messages,
         &format!("Could not deserialize board message {}", garbage.id),
     );
+}
+
+#[test]
+fn verify_reads_every_page_from_a_server_without_truncated_flag() {
+    let board = StaticBoard {
+        messages: published_board().messages.clone(),
+        page_size: 1,
+        reports_truncation: false,
+    };
+
+    let output = verify(board, &[]);
+
+    assert!(output.status.success(), "{}", combined_output(&output));
 }
