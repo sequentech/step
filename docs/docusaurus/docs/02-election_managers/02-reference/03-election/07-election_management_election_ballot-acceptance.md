@@ -111,8 +111,9 @@ vote while:
 - the voter's Area allows early voting,
 - Early voting is Open for the Election,
 - Online is Not started for the Election, and
-- the Election has no scheduled close of its own (an Election Event End Voting
-  Period doesn't count here).
+- the Election's scheduled close, if it has one, hasn't passed.
+
+The grace period doesn't extend early voting.
 
 Kiosk and Telephone voting ballots never count as early votes: those channels
 must be Open themselves.
