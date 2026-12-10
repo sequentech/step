@@ -27,6 +27,8 @@ All publications and their respective changes can be viewed in the table using t
 - **Stop Election**: End the Election Event.
 - **Publish Changes**: Apply any changes to this Election Event.  
 
+Start, Pause and Stop leave Elections already in the new status as they are. What each status means for ballots: [When Ballots Are Accepted](../03-election/07-election_management_election_ballot-acceptance.md).
+
 ---
 
 ## Publish Changes / Preview
