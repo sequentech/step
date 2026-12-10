@@ -17,7 +17,9 @@
 use crate::services::cast_votes::CastVoteStatus;
 use crate::services::database::get_hasura_pool;
 use crate::services::electoral_log_outbox::within;
-use crate::services::vote_notifications::contract::{contract_for, Refused};
+use crate::services::vote_notifications::contract::{
+    load_contracts, loaded_contract_for, Contract, Refused,
+};
 use crate::services::vote_notifications::settings::{self, Settings};
 use crate::services::vote_notifications::store;
 use anyhow::{Context, Result};
@@ -26,13 +28,16 @@ use deadpool_postgres::{Client as DbClient, Transaction};
 use sequent_core::types::hasura::core::ElectionEvent;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use strum_macros::{Display, EnumString};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
-/// Most events one relay run resolves.
+/// Most events one relay transaction resolves.
 pub const VOTER_EVENT_RELAY_BATCH: i64 = 500;
+/// A relay run takes no new batch after this long; the next run goes on.
+pub const VOTER_EVENT_RELAY_BUDGET: Duration = Duration::from_secs(10);
 /// Longest a relay run waits for its connection and for its rows.
 pub const VOTER_EVENT_RELAY_STEP_TIMEOUT: Duration = Duration::from_secs(5);
 /// An event whose vote has not become valid after this long is dropped: the
@@ -190,34 +195,59 @@ enum Offered {
     Wait,
 }
 
+/// What a relay run keeps from one batch to the next.
+#[derive(Default)]
+struct Run {
+    /// The settings and the contract of each election event met, read once.
+    /// `None` for an election event whose settings were removed.
+    targets: HashMap<Uuid, Option<(Settings, Arc<dyn Contract>)>>,
+    /// The election events whose settings cannot be read or whose contract
+    /// is not available. Their rows wait until the next run: they are asked
+    /// about once, and later batches do not select them.
+    waiting: Vec<Uuid>,
+    /// The last row selected. The next batch starts after it, so a row that
+    /// waits is not selected again in the run.
+    last: Option<(DateTime<Utc>, Uuid)>,
+}
+
+impl Run {
+    /// Sets the election event's rows to wait for the rest of the run.
+    fn wait(&mut self, election_event_id: Uuid) -> Offered {
+        self.waiting.push(election_event_id);
+        Offered::Wait
+    }
+}
+
 /// Offers a voter event to its election event's contract and stores the
 /// notification the contract asks for, in the relay's transaction.
 async fn offer(
     transaction: &Transaction<'_>,
     event: &VoterEvent,
-    settings: &mut HashMap<Uuid, Option<Settings>>,
+    run: &mut Run,
 ) -> Result<Offered> {
-    if !settings.contains_key(&event.election_event_id) {
-        match settings::load(transaction, &event.tenant_id, &event.election_event_id).await {
-            Ok(loaded) => settings.insert(event.election_event_id, loaded),
+    let election_event_id = event.election_event_id;
+    if !run.targets.contains_key(&election_event_id) {
+        let target = match settings::load(transaction, &event.tenant_id, &election_event_id).await {
+            Ok(Some(settings)) => match loaded_contract_for(&settings) {
+                Ok(contract) => Some((settings, contract)),
+                Err(err) => {
+                    error!(%election_event_id, error = %format!("{err:#}"),
+                        "Voter events wait: the vote notification contract is not available");
+                    return Ok(run.wait(election_event_id));
+                }
+            },
+            Ok(None) => None,
             Err(err) => {
-                error!(election_event_id = %event.election_event_id, error = %format!("{err:#}"),
+                error!(%election_event_id, error = %format!("{err:#}"),
                     "Voter events wait: the vote notification settings cannot be read");
-                return Ok(Offered::Wait);
+                return Ok(run.wait(election_event_id));
             }
         };
+        run.targets.insert(election_event_id, target);
     }
     // An election event whose settings were removed has no notifications.
-    let Some(Some(settings)) = settings.get(&event.election_event_id) else {
+    let Some(Some((settings, contract))) = run.targets.get(&election_event_id) else {
         return Ok(Offered::Done);
-    };
-    let contract = match contract_for(settings).await {
-        Ok(contract) => contract,
-        Err(err) => {
-            error!(election_event_id = %event.election_event_id, error = %format!("{err:#}"),
-                "Voter events wait: the vote notification contract is not available");
-            return Ok(Offered::Wait);
-        }
     };
     match contract.notification_key(event).await {
         Ok(Some(key)) => {
@@ -237,6 +267,7 @@ async fn offer(
         Err(err) if err.is::<Refused>() => error!(event_id = %event.event_id,
             contract = contract.name(), error = %format!("{err:#}"),
             "The contract refused a voter event; no notification is stored"),
+        // This event only: the contract may answer for the others.
         Err(err) => {
             error!(event_id = %event.event_id, contract = contract.name(),
                 error = %format!("{err:#}"),
@@ -247,37 +278,44 @@ async fn offer(
     Ok(Offered::Done)
 }
 
-/// Resolves the outbox rows, oldest first: builds each one's event, offers it
-/// to the contract and removes the row, all in one transaction. A row is
-/// taken once its vote is no longer in progress, or once it has waited
-/// `max_wait`; rows that are still waiting are not selected, so they never
-/// fill a run and hold back the events of valid votes. Rows are locked while
-/// they are resolved, so concurrent relays take different events. Returns the
-/// events of the rows it removed.
-pub async fn relay_voter_events(
+/// Resolves one batch of outbox rows in one transaction, oldest first after
+/// the run's last row: builds each one's event, offers it to the contract
+/// and removes the row. Returns the events of the rows it removed and how
+/// many rows it selected.
+async fn relay_batch(
     client: &mut DbClient,
     max_wait: Duration,
     limit: i64,
-) -> Result<Vec<VoterEvent>> {
+    run: &mut Run,
+) -> Result<(Vec<VoterEvent>, usize)> {
+    let (last_created_at, last_id) = run.last.unzip();
+    let waiting = &run.waiting;
     let (transaction, rows) = within(VOTER_EVENT_RELAY_STEP_TIMEOUT, async move {
         let transaction = client.transaction().await?;
         let rows = transaction
             .query(
                 "SELECT outbox.id, outbox.tenant_id, outbox.election_event_id, \
                         outbox.election_id, outbox.area_id, outbox.voter_id, outbox.username, \
-                        vote.status, vote.created_at \
+                        vote.status, vote.created_at, outbox.created_at \
                  FROM sequent_backend.voter_event_outbox AS outbox \
                  LEFT JOIN sequent_backend.cast_vote AS vote ON \
                      vote.id = outbox.cast_vote_id AND \
                      vote.tenant_id = outbox.tenant_id AND \
                      vote.election_event_id = outbox.election_event_id \
-                 WHERE vote.status IS DISTINCT FROM $3 \
-                    OR outbox.created_at < now() - make_interval(secs => $1) \
-                 ORDER BY outbox.created_at LIMIT $2 FOR UPDATE OF outbox SKIP LOCKED",
+                 WHERE (vote.status IS DISTINCT FROM $3 \
+                        OR outbox.created_at < now() - make_interval(secs => $1)) \
+                   AND outbox.election_event_id <> ALL($4) \
+                   AND ($5::timestamptz IS NULL \
+                        OR (outbox.created_at, outbox.id) > ($5::timestamptz, $6::uuid)) \
+                 ORDER BY outbox.created_at, outbox.id LIMIT $2 \
+                 FOR UPDATE OF outbox SKIP LOCKED",
                 &[
                     &max_wait.as_secs_f64(),
                     &limit,
                     &CastVoteStatus::InProgress.to_string(),
+                    waiting,
+                    &last_created_at,
+                    &last_id,
                 ],
             )
             .await
@@ -285,10 +323,11 @@ pub async fn relay_voter_events(
         Ok((transaction, rows))
     })
     .await?;
-    let mut settings = HashMap::new();
-    let mut finished = Vec::with_capacity(rows.len());
+    let selected = rows.len();
+    let mut finished = Vec::with_capacity(selected);
     let mut events = Vec::new();
     for row in rows {
+        run.last = Some((row.try_get(9)?, row.try_get(0)?));
         let row = OutboxRow {
             id: row.try_get(0)?,
             tenant_id: row.try_get(1)?,
@@ -301,9 +340,13 @@ pub async fn relay_voter_events(
                 .try_get::<_, Option<String>>(7)?
                 .zip(row.try_get::<_, Option<DateTime<Utc>>>(8)?),
         };
+        // Selected before its election event was found to be waiting.
+        if run.waiting.contains(&row.election_event_id) {
+            continue;
+        }
         match decide(&transaction, &row).await? {
             OutboxDecision::Event(event) => {
-                if let Offered::Wait = offer(&transaction, &event, &mut settings).await? {
+                if let Offered::Wait = offer(&transaction, &event, run).await? {
                     continue;
                 }
                 events.push(event);
@@ -322,6 +365,42 @@ pub async fn relay_voter_events(
         .await
         .context("Error removing resolved voter events from the outbox")?;
     transaction.commit().await?;
+    Ok((events, selected))
+}
+
+/// Resolves the outbox rows, oldest first, in batches of `limit` rows, each
+/// in its own transaction, until a batch is not full or the run's time is
+/// up. A row is taken once its vote is no longer in progress, or once it has
+/// waited `max_wait`; rows whose vote is still in progress are not selected,
+/// so they never fill a batch and hold back the events of valid votes. Rows
+/// are locked while they are resolved, so concurrent relays take different
+/// events. Returns the events of the rows it removed.
+///
+/// Rows that cannot be resolved now wait for the next run without holding
+/// back the others: every batch starts after the last row of the one before,
+/// and an election event whose settings or contract fail is asked about
+/// once and left out of the batches that follow.
+pub async fn relay_voter_events(
+    client: &mut DbClient,
+    max_wait: Duration,
+    limit: i64,
+) -> Result<Vec<VoterEvent>> {
+    // Before any row is locked: the first time, this reads the plugins from
+    // the buckets and compiles them.
+    if let Err(err) = load_contracts().await {
+        error!(error = %format!("{err:#}"), "The vote notification contracts cannot be loaded");
+    }
+    let started = Instant::now();
+    let mut run = Run::default();
+    let mut events = Vec::new();
+    loop {
+        let (resolved, selected) = relay_batch(client, max_wait, limit, &mut run).await?;
+        events.extend(resolved);
+        let full = i64::try_from(selected).is_ok_and(|selected| selected >= limit);
+        if !full || started.elapsed() >= VOTER_EVENT_RELAY_BUDGET {
+            break;
+        }
+    }
     if !events.is_empty() {
         info!("Resolved {} voter events from the outbox", events.len());
     }

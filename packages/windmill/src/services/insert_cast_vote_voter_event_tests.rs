@@ -629,3 +629,46 @@ async fn waiting_events_do_not_hold_back_those_of_valid_votes() {
 
     clean(&client, &fixture).await;
 }
+
+#[tokio::test]
+#[ignore = "requires the disposable database fixture"]
+async fn an_election_event_that_waits_does_not_hold_back_another() {
+    let mut client = test_client().await;
+    let notifies = || election_event(true);
+
+    // The older rows are of an election event whose plugin is not loaded,
+    // and there are more of them than a batch takes.
+    let waiting = open_election(&mut client).await;
+    configure(
+        &client,
+        &waiting,
+        &SETTINGS.replace(EXAMPLE_PLUGIN, "plugin-not-loaded"),
+    )
+    .await;
+    for voter in ["voter-1", "voter-2", "voter-3", "voter-4", "voter-5"] {
+        cast(&mut client, &waiting, waiting.election, voter, notifies()).await;
+    }
+    let fixture = open_election(&mut client).await;
+    configure(&client, &fixture, SETTINGS).await;
+    publish_styles(&client, &fixture, true, &[(fixture.election, fixture.area)]).await;
+    cast(
+        &mut client,
+        &fixture,
+        fixture.election,
+        "voter-6",
+        notifies(),
+    )
+    .await;
+
+    load_example_plugin().await;
+    let events = relay_voter_events(&mut client, DAY, 2).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].voter_id, "voter-6");
+    assert_eq!(notified(&client, &fixture).await, ["voter-6"]);
+    assert_eq!(outbox_rows(&client, &fixture).await, 0);
+    // Nothing of the other election event is lost.
+    assert_eq!(outbox_rows(&client, &waiting).await, 5);
+
+    clean(&client, &waiting).await;
+    clean(&client, &fixture).await;
+}

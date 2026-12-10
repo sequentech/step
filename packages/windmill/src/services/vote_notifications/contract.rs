@@ -6,6 +6,7 @@
 //! what is sent and how the answer is read. Storing, signing keys, sending
 //! and retrying are not the contract's; they are the same for any contract.
 
+use crate::services::plugins_manager::plugin_manager::get_plugin_manager;
 use crate::services::vote_notifications::plugin::PluginContract;
 use crate::services::vote_notifications::settings::Settings;
 use crate::services::vote_notifications::store::Record;
@@ -101,4 +102,20 @@ pub async fn contract_for(settings: &Settings) -> Result<Arc<dyn Contract>> {
     Ok(Arc::new(
         PluginContract::load(&settings.plugin, settings.config.clone()).await?,
     ))
+}
+
+/// Loads the contracts, which takes reading the plugins from the buckets
+/// and compiling them the first time. For a caller that then asks for
+/// contracts with [`loaded_contract_for`], where it cannot wait.
+pub async fn load_contracts() -> Result<()> {
+    get_plugin_manager().await.map(|_| ())
+}
+
+/// [`contract_for`] that never loads contracts: it fails when they are not
+/// loaded, instead of loading them.
+pub fn loaded_contract_for(settings: &Settings) -> Result<Arc<dyn Contract>> {
+    Ok(Arc::new(PluginContract::loaded(
+        &settings.plugin,
+        settings.config.clone(),
+    )?))
 }

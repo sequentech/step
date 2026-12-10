@@ -10,7 +10,9 @@
 //! is answered with the election event's keys.
 
 use crate::services::plugins_manager::plugin::{HookValue, Plugin};
-use crate::services::plugins_manager::plugin_manager::get_plugin_manager;
+use crate::services::plugins_manager::plugin_manager::{
+    get_plugin_manager, loaded_plugin_manager, PluginManager,
+};
 use crate::services::vote_notifications::contract::{
     Contract, Outcome, Refused, Request, Response, Signer,
 };
@@ -84,8 +86,18 @@ impl PluginContract {
     /// The contract of the loaded plugin called `name`. Plugins are loaded
     /// when the process starts.
     pub async fn load(name: &str, config: Value) -> Result<Self> {
-        let plugin = get_plugin_manager()
-            .await?
+        Self::of(get_plugin_manager().await?, name, config)
+    }
+
+    /// The same, without loading plugins: fails when they are not loaded.
+    pub fn loaded(name: &str, config: Value) -> Result<Self> {
+        let manager =
+            loaded_plugin_manager().ok_or_else(|| anyhow!("The plugins are not loaded"))?;
+        Self::of(manager, name, config)
+    }
+
+    fn of(manager: &PluginManager, name: &str, config: Value) -> Result<Self> {
+        let plugin = manager
             .plugin(name)
             .ok_or_else(|| anyhow!("The plugin {name} is not loaded"))?;
         for hook in HOOKS {

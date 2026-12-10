@@ -271,6 +271,12 @@ pub async fn get_plugin_manager() -> Result<&'static PluginManager> {
         .context("Failed to initialize PluginManager")
 }
 
+/// The global PluginManager singleton when it is initialized. Never loads
+/// plugins, for callers that must not wait for the buckets.
+pub fn loaded_plugin_manager() -> Option<&'static PluginManager> {
+    PLUGIN_MANAGER.get()
+}
+
 /// Initializes the global PluginManager singleton and loads all plugins from S3.
 pub async fn init_plugin_manager() -> Result<()> {
     get_plugin_manager().await.map(|_| ())
