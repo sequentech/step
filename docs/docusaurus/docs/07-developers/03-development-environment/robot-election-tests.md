@@ -7,6 +7,8 @@ title: Run the Robot election on release/10.1
 
 The [Robot case](https://github.com/sequentech/step/blob/release/10.1/scripts/e2e/robot/plurality.robot) follows one two-seat council election from census import to the stored tally. Five different voters cast Alice and Bob, Alice and Bob, Alice and Carol, Bob, and Alice. Five valid ballots produce eight selections. The test expects Alice 4, Bob 3 and Carol 1, with Alice first and Bob second.
 
+The [election configuration test plan](./testing/election-configuration-batteries.md) gives named admin, voting portal, ballot and tally scenarios. Its [field index](./testing/election-configuration-fields.md) traces the branch-specific configuration surface.
+
 ## Run the election
 
 From the repository root on Linux, use Python 3.11 or newer with pip, `flock`, Docker Engine and Compose 2.24.4 or newer.

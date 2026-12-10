@@ -39,6 +39,9 @@ jobs:
           cp .devcontainer/.env.development .devcontainer/.env
           python3 -m unittest scripts.e2e.test_robot -v
 
+      - name: Verify the configuration plan covers its feasible pairs and named scenarios
+        run: python3 -m unittest discover -s scripts/e2e/robot/planning -v
+
       - name: Check the Robot story and cache its wheel
         run: |
           wheelhouse="$RUNNER_TEMP/robot-wheels"
