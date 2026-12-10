@@ -370,27 +370,31 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
         })
         .collect::<Result<Vec<CandidateResult>>>()?;
 
-    let votes_for_candidates = candidate_results
+    // Every candidate count is added up again when the results aggregate.
+    candidate_results
         .iter()
         .try_fold(0, |sum, candidate_result| {
             add_count(sum, candidate_result.total_count, "candidate votes")
         })?;
+    // Explicit blank and invalid candidates are left out: their votes are
+    // already in the blank and invalid counts.
+    let candidate_marks = candidate_results
+        .iter()
+        .filter(|candidate_result| {
+            !candidate_result.candidate.is_explicit_blank()
+                && !candidate_result.candidate.is_explicit_invalid()
+        })
+        .try_fold(0, |sum, candidate_result| {
+            add_count(sum, candidate_result.total_count, "valid marks")
+        })?;
     let count_valid = match content.total_valid_votes {
         Some(total_valid_votes) => total_valid_votes,
-        None => add_count(votes_for_candidates, count_blank, "valid votes")?,
+        None => add_count(candidate_marks, count_blank, "valid votes")?,
     };
     // The candidate percentage base, in the unit the electronic tally sums into total_weight:
     // marks for plurality, one per non-blank ballot for instant runoff.
     let total_weight: u64 = match contest.get_counting_algorithm() {
-        CountingAlgType::PluralityAtLarge => candidate_results
-            .iter()
-            .filter(|candidate_result| {
-                !candidate_result.candidate.is_explicit_blank()
-                    && !candidate_result.candidate.is_explicit_invalid()
-            })
-            .try_fold(0, |sum, candidate_result| {
-                add_count(sum, candidate_result.total_count, "valid marks")
-            })?,
+        CountingAlgType::PluralityAtLarge => candidate_marks,
         CountingAlgType::InstantRunoff => count_valid.saturating_sub(count_blank),
         _ => 0,
     };
@@ -681,6 +685,25 @@ mod tests {
             assert_eq!(result.candidate_result[0].total_count, 0);
             assert_eq!(result.process_results, None);
         }
+    }
+
+    #[test]
+    fn process_tally_sheet_without_valid_votes_counts_explicit_blank_votes_once() {
+        let mut contest = multi_selection_contest();
+        contest.candidates[1].presentation = Some(sequent_core::ballot::CandidatePresentation {
+            is_explicit_blank: Some(true),
+            ..Default::default()
+        });
+        // 2 marks for candidate-a and 1 explicit blank vote, also counted as blank.
+        let mut sheet = multi_selection_tally_sheet();
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+            content.total_blank_votes = Some(1);
+        }
+
+        let result = process_tally_sheet(&sheet, &contest).expect("the sheet should be processed");
+
+        assert_eq!(result.total_valid_votes, 3);
     }
 
     #[test]
