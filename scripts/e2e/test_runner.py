@@ -261,6 +261,17 @@ class SummaryContracts(DriverOutput):
             summary.main()
         self.assertIn("No journey results", (self.output / "summary.md").read_text())
 
+    def test_robot_failure_is_visible_in_the_job_summary(self):
+        report = self.output / "robot/output.xml"
+        report.parent.mkdir()
+        report.write_text(
+            '<robot><suite><test name="Council"><status status="FAIL" elapsed="1.2"/>'
+            "</test></suite></robot>"
+        )
+        self.assertIn("**FAIL** Council (1.2 s)", summary.render(self.output))
+        report.write_text("<robot>")
+        self.assertIn("Robot report is incomplete", summary.render(self.output))
+
     def test_ci_summarizes_and_uploads_results_after_every_outcome(self):
         workflow = (ROOT / ".github/workflows/backend-e2e.yml").read_text()
         step = workflow[workflow.index("name: Summarize the journey results") :]

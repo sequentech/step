@@ -10,6 +10,7 @@ coverage/summary.md. Prints the Markdown and saves it as summary.md.
 
 import json
 import sys
+import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
@@ -23,9 +24,12 @@ def cell(text, limit=160):
 def render(output):
     lines = ["## Backend E2E journeys", ""]
     journeys = output / "journeys.json"
+    robot = output / "robot/output.xml"
     if not journeys.is_file():
         lines.append(
-            "No journey results: the run stopped before the journeys finished."
+            "No journey results were recorded for the Python suite."
+            if robot.is_file()
+            else "No journey results: the run stopped before the journeys finished."
             " The job log and the uploaded service logs show why."
         )
     else:
@@ -55,6 +59,18 @@ def render(output):
             f"**{'Passed' if passed else 'Failed'}:** {len(records)} journeys"
             f" ({counts or 'none run'}) in {total:.1f} s.",
         ]
+    if robot.is_file():
+        lines += ["", "## Robot Framework election", ""]
+        try:
+            tests = ET.parse(robot).findall(".//test")
+            for test in tests:
+                status = test.find("status")
+                lines.append(
+                    f"- **{status.attrib['status']}** {cell(test.attrib['name'])} "
+                    f"({float(status.attrib['elapsed']):.1f} s)"
+                )
+        except ET.ParseError:
+            lines.append("The Robot report is incomplete. See the driver log.")
     coverage = output / "coverage/summary.md"
     if coverage.is_file():
         lines += ["", coverage.read_text().strip()]

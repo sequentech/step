@@ -69,6 +69,7 @@ def display_name(item):
 
 def election_event(voting_portal_url, tag, *, area_specs=AREAS):
     """Return the import document for a fresh event, with the fixture's translations."""
+    area_specs = tuple(area_specs)
     event = json.loads(TEMPLATE.read_text())
     main = event["elections"][0]
     template_contest = event["contests"][0]

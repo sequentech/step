@@ -13,10 +13,10 @@
 #   --build-only    build the images and binaries, then stop without starting a stack
 #   --bootstrap-only prepare services and the administrator for another driver
 #   --suite         run Python journeys (default), the Robot election, or both
-#   STEP_ROBOT_ELECTORATE sets eligible voters for the five-ballot Robot case (default 5)
 #   -k PATTERN      run through the last matching journey, including prerequisites
 #
 # Environment:
+#   STEP_ROBOT_ELECTORATE eligible voters for the five-ballot Robot case (default 5)
 #   DOCKER                 docker command (default "docker", e.g. "sudo docker")
 #   STEP_E2E_PROJECT       compose project name (default unique per invocation)
 #   STEP_E2E_OUTPUT_DIR    logs/results (default .cache/backend-e2e/<project>)
@@ -83,7 +83,7 @@ while (($#)); do
         -k)
             [[ $# -ge 2 && -n "$2" ]] || { echo '-k requires a pattern' >&2; exit 2; }
             pattern=(-k "$2"); shift ;;
-        -h | --help) sed -n '5,34p' "$0"; exit 0 ;;
+        -h | --help) sed -n '5,/^set -/{ /^#/p; }' "$0"; exit 0 ;;
         *) echo "Unknown option $1" >&2; exit 2 ;;
     esac
     shift

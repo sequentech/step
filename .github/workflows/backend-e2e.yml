@@ -145,6 +145,15 @@ jobs:
       - name: Check journey runner outcome and ownership contracts
         run: python3 -m unittest scripts.e2e.test_runner scripts.e2e.test_run_safety -v
 
+      - name: Check Robot keywords before building the stack
+        run: |
+          wheelhouse="$RUNNER_TEMP/robot-wheels"
+          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
+            -r scripts/e2e/robot/requirements.txt --dest "$wheelhouse"
+          wheels=("$wheelhouse"/robotframework-*.whl)
+          PYTHONPATH="${wheels[0]}" python3 -m robot --dryrun --pythonpath . \
+            --output NONE --log NONE --report NONE scripts/e2e/robot/plurality.robot
+
       - name: Make room for the backend build
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
@@ -206,7 +215,8 @@ jobs:
       - name: Run the isolated backend journeys
         run: |
           install -m 0755 .cache/backend-e2e/release-bin/trustee .cache/backend-e2e/release-bin/b4v6 "$STEP_E2E_BIN_DIR/"
-          scripts/e2e/run.sh --skip-images --skip-build --suite all
+          PIP_NO_INDEX=1 PIP_FIND_LINKS="$RUNNER_TEMP/robot-wheels" \
+            scripts/e2e/run.sh --skip-images --skip-build --suite all
 
       - name: Restore ownership for cache upload
         if: always()

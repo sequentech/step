@@ -33,7 +33,10 @@ class PluralityElection:
             client.ENV["VOTING_PORTAL_URL"], tag, area_specs=(fixtures.AREA["A"],)
         )
         (election,) = document["elections"]
-        election["voting_channels"].update(online=True, kiosk=False, telephone=False)
+        channels = dict(online=True, kiosk=False, telephone=False, early_voting=False)
+        for entity in (document["election_event"], election):
+            entity["voting_channels"] = channels.copy()
+        election["num_allowed_revotes"] = 1
         (contest,) = document["contests"]
         contest.update(
             counting_algorithm="plurality-at-large",
@@ -49,7 +52,7 @@ class PluralityElection:
 
         entities = self.admin.query(
             """query ($event: uuid!) {
-              elections: sequent_backend_election(where: {election_event_id: {_eq: $event}}) { id }
+              elections: sequent_backend_election(where: {election_event_id: {_eq: $event}}) { id voting_channels }
               contests: sequent_backend_contest(where: {election_event_id: {_eq: $event}}) {
                 id counting_algorithm min_votes max_votes winning_candidates_num
               }
@@ -57,7 +60,9 @@ class PluralityElection:
             }""",
             {"event": self.event},
         )
-        (self.election,) = [row["id"] for row in entities["elections"]]
+        (imported_election,) = entities["elections"]
+        self.election = imported_election["id"]
+        self._equal(imported_election["voting_channels"], channels, "Voting channels")
         (actual,) = entities["contests"]
         self.contest = actual.pop("id")
         expected = dict(
@@ -90,9 +95,10 @@ class PluralityElection:
             "GET", f"{realm}/users/count?search=e2e-{tag}-a"
         )
         self._equal(census_count, size, "Imported synthetic voters")
+        self.electorate = size
         self.voters = voters[:5]
         logger.info(
-            f"Imported one election, one contest, two seats and {census_count} synthetic voters."
+            f"Imported one election, one contest, two seats and {census_count:,} synthetic voters."
         )
 
     def _step(self, *args):
@@ -146,6 +152,11 @@ class PluralityElection:
         )
         if not row["status"].get("public_key"):
             raise AssertionError("The completed ceremony supplied no public key")
+        self._equal(
+            sorted((t["name"], t["status"]) for t in row["status"]["trustees"]),
+            [(name, "KEY_GENERATED") for name in self.bootstrap.TRUSTEES],
+            "Trustee confirmations",
+        )
 
     def _set_voting(self, status):
         self._step(
@@ -157,6 +168,19 @@ class PluralityElection:
             "--voting-channel",
             "ONLINE",
         )
+        rows = self.admin.query(
+            """query ($event: uuid!) {
+              events: sequent_backend_election_event(where: {id: {_eq: $event}}) { status }
+              elections: sequent_backend_election(where: {election_event_id: {_eq: $event}}) { status }
+            }""",
+            {"event": self.event},
+        )
+        for scope in ("events", "elections"):
+            self._equal(
+                [row["status"]["voting_status"] for row in rows[scope]],
+                [status],
+                f"Online voting status on {scope}",
+            )
 
     @keyword("the administrator publishes the ballot and opens online voting")
     def open_voting(self):
@@ -179,6 +203,15 @@ class PluralityElection:
                 )
             self._equal(receipt["election_id"], self.election, "Receipt election")
             self._equal(receipt["ballot_id"], ballot["ballotId"], "Receipt ballot")
+            own_votes = self.portal.status(token)["cast_votes"]
+            self._equal(
+                [
+                    (v["id"], v["election_event_id"], v["election_id"], v["status"])
+                    for v in own_votes
+                ],
+                [(receipt["id"], self.event, self.election, "valid")],
+                "Voter's stored ballot",
+            )
             receipts.add(receipt["ballot_id"])
         self._equal(len(receipts), len(ballots), "Distinct accepted receipts")
         logger.info(
@@ -210,7 +243,7 @@ class PluralityElection:
         self.results = self.admin.query(
             """query ($result: uuid!, $contest: uuid!) {
               contests: sequent_backend_results_contest(where: {results_event_id: {_eq: $result}, contest_id: {_eq: $contest}}) {
-                total_votes total_valid_votes total_blank_votes total_invalid_votes
+                eligible: elegible_census total_votes total_valid_votes total_blank_votes total_invalid_votes
               }
               candidates: sequent_backend_results_contest_candidate(where: {results_event_id: {_eq: $result}, contest_id: {_eq: $contest}}) {
                 candidate_id cast_votes winning_position
@@ -227,6 +260,7 @@ class PluralityElection:
         self._equal(
             totals,
             dict(
+                eligible=self.electorate,
                 total_votes=valid + blank + invalid,
                 total_valid_votes=valid,
                 total_blank_votes=blank,
@@ -234,7 +268,11 @@ class PluralityElection:
             ),
             "Persisted ballot totals",
         )
-        logger.info(f"Actual contest totals: {totals}")
+        logger.info(
+            f"The tally recorded {totals['total_votes']} ballots from {totals['eligible']:,} "
+            f"eligible voters. It classified {totals['total_valid_votes']} as valid, "
+            f"{totals['total_blank_votes']} as blank and {totals['total_invalid_votes']} as invalid."
+        )
 
     @keyword("the candidate totals should be")
     def check_candidates(self, **expected: int):
@@ -242,7 +280,11 @@ class PluralityElection:
         self._equal(len(rows), len(expected), "Candidate result rows")
         totals = {self.names[row["candidate_id"]]: row["cast_votes"] for row in rows}
         self._equal(totals, expected, "Persisted candidate totals")
-        logger.info(f"Actual candidate totals: {totals}")
+        logger.info(
+            "Candidate totals were "
+            + ", ".join(f"{name} {totals[name]}" for name in sorted(totals))
+            + "."
+        )
 
     @keyword("the elected candidates in order should be")
     def check_winners(self, *expected):
@@ -254,7 +296,11 @@ class PluralityElection:
         self._equal(
             winners, list(enumerate(expected, start=1)), "Persisted winner positions"
         )
-        logger.info(f"Actual winner positions: {winners}")
+        logger.info(
+            "The recorded winners were "
+            + ", ".join(f"{name} (seat {rank})" for rank, name in winners)
+            + "."
+        )
 
     @keyword("remove the local voter fixture and CLI session")
     def cleanup(self):
