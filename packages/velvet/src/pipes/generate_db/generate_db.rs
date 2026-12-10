@@ -368,7 +368,6 @@ pub async fn generate_results_id_if_necessary(
     Ok(results_event_id)
 }
 
-#[instrument(skip_all)]
 /// The results database stores counts as i64: a larger count fails the export
 /// instead of being written as a negative number.
 fn db_count(count: u64, field: &str) -> anyhow::Result<i64> {
@@ -376,6 +375,7 @@ fn db_count(count: u64, field: &str) -> anyhow::Result<i64> {
         .map_err(|_| anyhow::anyhow!("{field} ({count}) does not fit the results database"))
 }
 
+#[instrument(skip_all)]
 pub async fn save_results(
     sqlite_transaction: &SqliteTransaction<'_>,
     results: Vec<ElectionReportDataComputed>,
