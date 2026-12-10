@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">When Ballots Are Accepted | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4158/docs/election_managers/reference/election/election_management_election_ballot_acceptance"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="When Ballots Are Accepted | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4158/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4158/docs/election_managers/reference/election/election_management_election_ballot_acceptance"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4158/docs/election_managers/reference/election/election_management_election_ballot_acceptance" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4158/docs/election_managers/reference/election/election_management_election_ballot_acceptance" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"When Ballots Are Accepted","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4158/docs/election_managers/reference/election/election_management_election_ballot_acceptance"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4158/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4158/assets/js/runtime~main.ca4e4f2b.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4158/assets/js/runtime~main.8f14c8a8.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4158/assets/js/main.d7cb8560.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -70,11 +70,13 @@ accepted.</li>
 <p>It applies only to Online ballots. A ballot is accepted in the grace period
 when all of these hold:</p>
 <ol>
-<li class="">The voter signed in before the close. With a scheduled close, signing in
-at that exact time still counts.</li>
-<li class="">The ballot arrives within the grace period after the close. With a
-scheduled close, it can arrive at the close plus the grace period exactly;
-without one, it must arrive before that.</li>
+<li class="">The voter signed in before the close. When the close is a scheduled close
+or an Election Event End Voting Period, signing in at that exact time still
+counts.</li>
+<li class="">The ballot arrives within the grace period after the close. When the close
+is a scheduled close or an Election Event End Voting Period, it can arrive
+at the close plus the grace period exactly; when it is the time Online was
+stopped, it must arrive before that.</li>
 <li class="">Online voting was running at the close: started before it and not paused
 since.</li>
 </ol>
