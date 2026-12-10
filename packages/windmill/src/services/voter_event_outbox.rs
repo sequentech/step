@@ -195,12 +195,15 @@ enum Offered {
     Wait,
 }
 
+/// The settings and the contract of an election event, or nothing when its
+/// settings were removed.
+type Target = Option<(Settings, Arc<dyn Contract>)>;
+
 /// What a relay run keeps from one batch to the next.
 #[derive(Default)]
 struct Run {
-    /// The settings and the contract of each election event met, read once.
-    /// `None` for an election event whose settings were removed.
-    targets: HashMap<Uuid, Option<(Settings, Arc<dyn Contract>)>>,
+    /// The target of each election event met, read once.
+    targets: HashMap<Uuid, Target>,
     /// The election events whose settings cannot be read or whose contract
     /// is not available. Their rows wait until the next run: they are asked
     /// about once, and later batches do not select them.

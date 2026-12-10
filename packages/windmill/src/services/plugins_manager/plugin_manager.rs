@@ -313,6 +313,8 @@ fn plugin_files(objects: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
+pub use super::plugins_hooks::PluginHooks;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,5 +358,3 @@ mod tests {
         }
     }
 }
-
-pub use super::plugins_hooks::PluginHooks;
