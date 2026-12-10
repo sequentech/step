@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">When Ballots Are Accepted | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4158/docs/election_managers/reference/election/election_management_election_ballot_acceptance"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="When Ballots Are Accepted | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4158/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4158/docs/election_managers/reference/election/election_management_election_ballot_acceptance"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4158/docs/election_managers/reference/election/election_management_election_ballot_acceptance" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4158/docs/election_managers/reference/election/election_management_election_ballot_acceptance" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"When Ballots Are Accepted","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4158/docs/election_managers/reference/election/election_management_election_ballot_acceptance"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4158/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4158/assets/js/runtime~main.26679009.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4158/assets/js/runtime~main.ca4e4f2b.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4158/assets/js/main.d7cb8560.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -49,9 +49,10 @@ as described below.</p>
 scheduled event, when that schedule includes Online. A schedule with no
 channel selection counts as Online and Kiosk. Archived schedules don&#x27;t count.</p>
 <p>An End Voting Period for the whole Election Event (no Election selected)
-closes each Election when it runs. For an Election without a scheduled close
-of its own, its date also decides the grace period (see below). Until the
-schedule runs, that date alone doesn&#x27;t end Early voting or open voting.</p>
+closes each Election when it runs. When it includes Online and an Election
+has no scheduled close of its own, its date also decides the grace period
+(see below). Until the schedule runs, that date alone doesn&#x27;t end Early voting
+or open voting.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="online-ballots">Online ballots<a href="#online-ballots" class="hash-link" aria-label="Direct link to Online ballots" title="Direct link to Online ballots" translate="no">​</a></h2>
 <table><thead><tr><th>Online status when the ballot arrives</th><th>Before the scheduled close, or with no scheduled close</th><th>After the scheduled close</th></tr></thead><tbody><tr><td>Open</td><td>Accepted</td><td>Refused, unless the grace period applies</td></tr><tr><td>Paused</td><td>Refused</td><td>Refused</td></tr><tr><td>Not started</td><td>Refused, except <a href="#early-voting" class="">Early voting</a></td><td>Refused</td></tr><tr><td>Closed</td><td>Refused, unless the grace period applies (only without a scheduled close)</td><td>Refused, unless the grace period applies</td></tr></tbody></table>
 <p>With an Election&#x27;s own scheduled close, reopening voting after it doesn&#x27;t
