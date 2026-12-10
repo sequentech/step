@@ -77,6 +77,7 @@ airgapped-artifacts
 
 # Locally generated voting-flow benchmark evidence
 /.cache/voting-flow/
+/.cache/robot-election/
 
 # Private E2E traces, credentials and pinned local browser tools.
 .cache/voting-e2e/

@@ -1,0 +1,35 @@
+---
+title: Run the Robot election on release/10.1
+---
+
+<!-- SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io> -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+
+The [Robot case](https://github.com/sequentech/step/blob/release/10.1/scripts/e2e/robot/plurality.robot) follows one two-seat council election from census import to the stored tally. Five different voters cast Alice and Bob, Alice and Bob, Alice and Carol, Bob, and Alice. Five valid ballots produce eight selections. The test expects Alice 4, Bob 3 and Carol 1, with Alice first and Bob second.
+
+## Run the election
+
+From the repository root on Linux, use Python 3.11 or newer with pip, `flock`, Docker Engine and Compose 2.24.4 or newer.
+
+```bash
+scripts/e2e/run.sh --suite robot
+```
+
+The runner builds this checkout’s binaries and starts a fresh Compose network, databases, MinIO, Keycloak and Hasura. Harvest and Windmill use RabbitMQ and ImmuDB. Two Braid trustees carry out the automatic ceremony on the gRPC B3 board. The driver runs Robot and step-cli on the network. Each voter signs in, downloads the published ballot style, encrypts through the release’s native encoder and submits the portal’s GraphQL operation. Its authenticated vote history must contain one valid entry matching that voter’s receipt. The final assertions read the eligible census, ballot categories, candidate counts and seats from the tally session that the case started.
+
+The default census has five eligible voters. To register 1,000 while keeping five actual casts, use the same checkout and its cached service images and binaries.
+
+```bash
+STEP_ROBOT_ELECTORATE=1000 scripts/e2e/run.sh --suite robot --skip-images --skip-build
+```
+
+The runner prints the project and output directory. Open `robot/log.html` for the individual steps or `robot/report.html` for the summary. CI archives those files with `output.xml`. The default output is `.cache/robot-election/<project>`. Docker removes the test containers and volumes when the run finishes. To keep a run for inspection, set a fresh project name and use `--keep`.
+
+```bash
+export STEP_E2E_PROJECT=step-robot-10-1-inspect
+scripts/e2e/run.sh --suite robot --keep
+docker ps --filter "label=com.docker.compose.project=$STEP_E2E_PROJECT"
+scripts/e2e/run.sh --down
+```
+
+`STEP_E2E_OUTPUT_DIR` selects the output directory. Keep it set to the same path for teardown. `STEP_E2E_COMPOSE_OVERLAY` can supply locally built service images on a development host. For an offline Python install, provide the pinned wheel using `PIP_NO_INDEX=1` and `PIP_FIND_LINKS`. The same five-ballot story also runs on OVCS with its native trustees and B4. [Cross-branch coverage plan](https://github.com/sequentech/step/blob/81ac583fcaf0778980d3923477117957d6df8766/docs/docusaurus/docs/07-developers/03-development-environment/testing/robot-election-tests.md)
