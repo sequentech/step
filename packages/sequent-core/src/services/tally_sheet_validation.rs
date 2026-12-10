@@ -24,6 +24,27 @@ pub struct TallySheetValidationError {
 /// validation rejects it first.
 pub const MAX_TALLY_COUNT: u64 = (1 << 53) - 1;
 
+/// Error code for a count that follows the contest's voting rules but is
+/// larger than tally processing can hold.
+pub const TALLY_COUNT_OUT_OF_RANGE: &str = "tally_count_out_of_range";
+
+fn tally_count_out_of_range(
+    field: &str,
+    count: u128,
+) -> TallySheetValidationError {
+    error(
+        TALLY_COUNT_OUT_OF_RANGE,
+        format!(
+            "{field} ({count}) must not be greater than {MAX_TALLY_COUNT}, the largest count a tally holds"
+        ),
+        field,
+        HashMap::from([
+            ("count".to_string(), count.to_string()),
+            ("limit".to_string(), MAX_TALLY_COUNT.to_string()),
+        ]),
+    )
+}
+
 /// Computes the maximum number of candidate marks a single non-blank
 /// ballot can legitimately contribute, given a contest's `max_votes` and
 /// counting algorithm. Absent or non-positive `max_votes` defaults to `1`
@@ -152,10 +173,8 @@ pub fn validate_area_contest_results(
         total_valid_votes.saturating_sub(total_blank_votes);
     let max_marks = max_marks_per_ballot.unwrap_or(1).max(1);
     let lower_bound = u128::from(non_blank_valid_votes);
-    // Tally processing rejects a sum of marks past MAX_TALLY_COUNT, so
-    // validation rejects it first instead of failing the tally later.
-    let upper_bound =
-        (lower_bound * u128::from(max_marks)).min(u128::from(MAX_TALLY_COUNT));
+    // A product of two u64 values fits in u128.
+    let upper_bound = lower_bound * u128::from(max_marks);
 
     if candidate_votes_sum < lower_bound || candidate_votes_sum > upper_bound {
         errors.push(error(
@@ -172,16 +191,22 @@ pub fn validate_area_contest_results(
                 ("maxMarks".to_string(), max_marks.to_string()),
             ]),
         ));
+    } else if candidate_votes_sum > u128::from(MAX_TALLY_COUNT) {
+        // Tally processing rejects a sum of marks past MAX_TALLY_COUNT, so
+        // validation rejects it first instead of failing the tally later.
+        errors.push(tally_count_out_of_range(
+            "total_valid_votes",
+            candidate_votes_sum,
+        ));
     }
 
     if u128::from(total_votes)
         != u128::from(total_valid_votes) + u128::from(total_invalid)
-        || total_votes > MAX_TALLY_COUNT
     {
         errors.push(error(
             "invalid_total_votes",
             format!(
-                "total_votes ({total_votes}) must equal total_valid_votes ({total_valid_votes}) + total_invalid ({total_invalid}) and not exceed {MAX_TALLY_COUNT}"
+                "total_votes ({total_votes}) must equal total_valid_votes ({total_valid_votes}) + total_invalid ({total_invalid})"
             ),
             "total_votes",
             HashMap::from([
@@ -189,6 +214,11 @@ pub fn validate_area_contest_results(
                 ("totalValidVotes".to_string(), total_valid_votes.to_string()),
                 ("totalInvalid".to_string(), total_invalid.to_string()),
             ]),
+        ));
+    } else if total_votes > MAX_TALLY_COUNT {
+        errors.push(tally_count_out_of_range(
+            "total_votes",
+            u128::from(total_votes),
         ));
     }
 
@@ -732,8 +762,22 @@ mod tests {
         let total = MAX_TALLY_COUNT + 1;
         let content = sheet_with_candidate_votes(total, total, &[total]);
 
-        assert!(error_codes(&content, None)
-            .contains(&"invalid_total_votes".to_string()));
+        // The totals add up, so only the range is reported.
+        let codes = error_codes(&content, None);
+        assert!(codes.contains(&"tally_count_out_of_range".to_string()));
+        assert!(!codes.contains(&"invalid_total_votes".to_string()));
+    }
+
+    #[test]
+    fn reports_only_the_range_for_a_consistent_all_blank_sheet_beyond_it() {
+        let total = MAX_TALLY_COUNT + 1;
+        let mut content = sheet_with_candidate_votes(total, total, &[]);
+        content.total_blank_votes = Some(total);
+
+        assert_eq!(
+            error_codes(&content, None),
+            vec!["tally_count_out_of_range"]
+        );
     }
 
     #[test]
@@ -774,10 +818,11 @@ mod tests {
             &[MAX_TALLY_COUNT, 1],
         );
 
-        // Tally processing cannot represent this sum, whatever the mark bound.
+        // Two marks per ballot allow this sum, but tally processing cannot
+        // hold it; one mark per ballot does not allow it.
         assert_eq!(
             error_codes(&content, Some(2)),
-            vec!["invalid_total_valid_votes"]
+            vec!["tally_count_out_of_range"]
         );
         assert_eq!(
             error_codes(&content, Some(1)),
