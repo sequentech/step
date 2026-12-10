@@ -27,4 +27,7 @@ Allows the automation of an Election Event by scheduling key actions to occur au
 > - Start Date and Time for **Start Voting Period** is the time the voting period starts.
 > - Start Date and Time for **Stop Voting Period** is the time the voting period ends.  
 
+How these schedules combine with starting and stopping voting by hand, the
+grace period and early voting: [When Ballots Are Accepted](../03-election/07-election_management_election_ballot-acceptance.md).
+
 

@@ -13,7 +13,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 Manage data related to the Election. This tab allows configuration of core settings for an individual Election, similar in structure to the Election Event Data tab but scoped to this specific Election.
 
 - **General**: Set up basic details and multilingual names.
-- **Dates**: Configure start and end dates/times.
+- **Dates**: Where the voting period is set.
 - **Language**: Define supported and default languages.
 - **Voting Channels Allowed**: Specify applicable voting methods.
 - **Ballot Design**: Manage presentation and ordering of contests and audit options.
@@ -38,11 +38,11 @@ Setup basic details and configure multilingual names for this Election. This mir
 
 ## Dates
 
-Set the start and end dates for your Election.
-
-- **Start Date & Time**: Commence the voting period for this Election.
-- **End Date & Time**: Conclude the voting period for this Election.
-- Use the calendar/date-time pickers to select the exact timestamps.
+The voting period of an Election is set with **Start Voting Period** and
+**End Voting Period** [scheduled events](../02-election-event/12-election_management_election-event_scheduled-events.md),
+for this Election or for the whole Election Event. How they combine with
+starting and stopping voting by hand, the grace period and early voting:
+[When Ballots Are Accepted](./07-election_management_election_ballot-acceptance.md).
 
 ---
 
@@ -84,6 +84,7 @@ Specify which voting channels (methods) are applicable for this Election.
   - When the Election Event starts the **EARLY_VOTING** channel (Publish tab), only voters in eligible Areas can vote early.
   - The **Online** channel governs Early Voting lifecycle: starting or closing Online will automatically close Early Voting; Early Voting cannot be started once Online has been started.
 - **Kiosk**: In-person voting at kiosks; its status is independent from Online/Early Voting.
+- Which ballots each channel accepts, and when: [When Ballots Are Accepted](./07-election_management_election_ballot-acceptance.md).
 - If a channel that has already been started is later manually disallowed in this section, no immediate action is taken; action buttons remain disabled until the channel is allowed again.
 
 ---
@@ -119,6 +120,11 @@ Import advanced settings for this Election and define vote limits, confirmations
 - **Number of Allowed Votes**:  
   - Specify how many times a voter may revote (e.g., allow re-submissions up to N times).  
   - If unlimited revotes are not permitted, set the maximum count here.
+
+- **Grace Period**:  
+  - **Grace Period Policy**: **No grace period** (default) or **Grace period without alert**.  
+  - **Grace period in seconds**: how long after voting closes Online ballots from voters who signed in before the close are still accepted.  
+  - When it applies: [When Ballots Are Accepted](./07-election_management_election_ballot-acceptance.md#the-grace-period).
 
 - **Permission Label**:  
   - Assign a permission label to this Election, controlling which Admin Portal users can access/manage this Election.  
