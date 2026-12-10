@@ -270,9 +270,10 @@ pub async fn init_plugin_manager() -> Result<()> {
         .await
         .context("Failed to load plugins")?;
 
-    PLUGIN_MANAGER
-        .set(plugin_manager)
-        .map_err(|_| anyhow!("PluginManager already initialized"))
+    // Loading takes long enough for two callers to get here together; the
+    // first one's plugins stay.
+    let _ = PLUGIN_MANAGER.set(plugin_manager);
+    Ok(())
 }
 
 /// Initializes the global PluginManager with these WASM files instead of
