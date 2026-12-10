@@ -320,3 +320,72 @@ fn verify_reads_every_page_of_a_truncated_reply() {
 
     assert!(output.status.success(), "{}", combined_output(&output));
 }
+
+fn kind_of(message: &GrpcB3Message) -> StatementType {
+    Message::strand_deserialize(&message.message)
+        .unwrap()
+        .statement
+        .get_kind()
+}
+
+/// Runs verify on the given messages and checks it fails through its error
+/// path (exit 1, not a panic) with the given message.
+fn assert_fails_with(messages: Vec<GrpcB3Message>, expected: &str) {
+    let output = verify(
+        StaticBoard {
+            messages,
+            page_size: usize::MAX,
+        },
+        &[],
+    );
+    let text = combined_output(&output);
+    assert_eq!(output.status.code(), Some(1), "{}", text);
+    assert!(text.contains(expected), "{}", text);
+}
+
+#[test]
+fn verify_reports_missing_configuration() {
+    let messages = published_board()
+        .messages
+        .iter()
+        .filter(|m| kind_of(m) != StatementType::Configuration)
+        .cloned()
+        .collect();
+
+    assert_fails_with(
+        messages,
+        "Board must have exactly one Configuration message, found 0",
+    );
+}
+
+#[test]
+fn verify_reports_duplicate_configuration() {
+    let mut messages = published_board().messages.clone();
+    let next_id = messages.iter().map(|m| m.id).max().unwrap() + 1;
+    let mut duplicate = messages
+        .iter()
+        .find(|m| kind_of(m) == StatementType::Configuration)
+        .unwrap()
+        .clone();
+    duplicate.id = next_id;
+    messages.push(duplicate);
+
+    assert_fails_with(
+        messages,
+        "Board must have exactly one Configuration message, found 2",
+    );
+}
+
+#[test]
+fn verify_reports_undecodable_message() {
+    let mut messages = published_board().messages.clone();
+    let mut garbage = messages[0].clone();
+    garbage.id = messages.iter().map(|m| m.id).max().unwrap() + 1;
+    garbage.message = vec![0xff; 8];
+    messages.push(garbage.clone());
+
+    assert_fails_with(
+        messages,
+        &format!("Could not deserialize board message {}", garbage.id),
+    );
+}
