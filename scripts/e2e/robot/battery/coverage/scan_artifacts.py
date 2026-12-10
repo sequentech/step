@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Refuse to publish a results directory that holds credentials or tokens.
 
-Scans the text files CI uploads (Robot output.xml, coverage reports, service
-lists, bootstrap timings) for the stack's configured secret values and for
-token shapes. Robot's log.html and report.html compress their text, so their
+Scans the files CI uploads (Robot outputs, screenshots, coverage reports,
+service lists, bootstrap timings): text for the stack's configured secret
+values, token shapes and auditable-ballot openings, every file name for
+auditable-ballot downloads. Robot's log.html and report.html compress their text, so their
 source, output.xml, is what is checked. Exit 1 names each file and finding,
 never the secret itself.
 """
@@ -23,7 +24,11 @@ PATTERNS = {
     "Hasura admin secret header": re.compile(r"x-hasura-admin-secret\s*[\"':=]", re.I),
     "session cookie": re.compile(r"(KEYCLOAK_SESSION|KEYCLOAK_IDENTITY|AUTH_SESSION_ID)=[^;\s]{8,}"),
 }
-TEXT = {".xml", ".json", ".md", ".txt", ".log", ".csv", ".yml", ".yaml"}
+# A downloaded auditable ballot (sequent-core AuditableBallot) opens its choices.
+BALLOT_OPENING = [re.compile(r'"issue_date"\s*:'), re.compile(r'"ballot_hash"\s*:'), re.compile(r'"config"\s*:')]
+RANDOMNESS = re.compile(r'"randomness"\s*:')
+OPENING_NAME = re.compile(r"auditable[-_ ]?ballot|ballot[-_ ]?opening", re.I)
+TEXT = {".xml", ".json", ".md", ".txt", ".log", ".csv", ".yml", ".yaml", ".html"}
 MINIMUM_SECRET = 8
 
 
@@ -41,9 +46,17 @@ def configured_secrets(path=ENV_FILE):
 
 def findings(directory, secrets):
     for path in sorted(Path(directory).rglob("*")):
-        if not path.is_file() or path.suffix.lower() not in TEXT:
+        if not path.is_file():
+            continue
+        if OPENING_NAME.search(path.name):
+            yield path, "file named like an auditable ballot"
+        if path.suffix.lower() not in TEXT:
             continue
         text = path.read_text(errors="replace")
+        if all(pattern.search(text) for pattern in BALLOT_OPENING):
+            yield path, "auditable ballot"
+        if RANDOMNESS.search(text):
+            yield path, "ballot encryption randomness"
         for value, name in secrets.items():
             if value in text:
                 yield path, f"value of {name}"

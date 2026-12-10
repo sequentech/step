@@ -1,0 +1,247 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+*** Settings ***
+Documentation    Election settings on the release stack: what import stores, which values
+...              import refuses, and the settings that decide whether voting may open, the
+...              tally may start and the ballot may be published again.
+...
+...              Read-back cases are an import and persistence contract: the value authored
+...              in the import file is read from the stored election row. They do not show
+...              voter-facing behaviour.
+Library          ../common/BatteryElection.py
+Library          ElectionStack.py
+Test Teardown    Remove the local fixture and CLI session
+Test Tags        lane-stack
+
+*** Test Cases ***
+Import stores the election's labels, annotations, EML and permission label
+    [Tags]    scope:election    field:labels    field:annotations    field:eml    field:permission_label    layer:import-persistence-publication-contract
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "labels" is {"district": "north"}
+    And the election setting "annotations" is {"ivr:i18n": "{\\"en\\":{}}", "note": "synthetic"}
+    And the election setting "eml" is "<EML>synthetic</EML>"
+    And the election setting "permission_label" is "north-team"
+    When the administrator imports the election event
+    Then the stored election setting "labels" should be {"district": "north"}
+    And the stored election setting "annotations" should be {"ivr:i18n": "{\\"en\\":{}}", "note": "synthetic"}
+    And the stored election setting "eml" should be "<EML>synthetic</EML>"
+    And the stored election setting "permission_label" should be "north-team"
+
+Import stores the election IVR translation annotation as text
+    [Tags]    scope:election.annotations    field:ivr:i18n    layer:import-persistence-publication-contract
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "annotations" is {"ivr:i18n": "{\\"fr\\":{\\"name\\":\\"Conseil\\"}}"}
+    When the administrator imports the election event
+    Then the stored election setting "annotations" should be {"ivr:i18n": "{\\"fr\\":{\\"name\\":\\"Conseil\\"}}"}
+
+Import stores the election description, external id and image reference
+    [Tags]    scope:election    field:description    field:external_id    field:image_document_id    layer:import-persistence-publication-contract
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "description" is "Two councillors for the north"
+    And the election setting "image_document_id" is "council-banner"
+    And the election setting "external_id" is "north-council-2026"
+    When the administrator imports the election event
+    Then the stored election setting "description" should be "Two councillors for the north"
+    And the stored election setting "image_document_id" should be "council-banner"
+    And the stored election setting "external_id" should be "north-council-2026"
+
+Import stores consolidated ballot encoding switched on
+    [Tags]    scope:election    field:is_consolidated_ballot_encoding    value:true    layer:import-persistence-publication-contract
+    [Template]    Import stores the election setting
+    is_consolidated_ballot_encoding    true
+
+Import stores consolidated ballot encoding switched off
+    [Tags]    scope:election    field:is_consolidated_ballot_encoding    value:false    layer:import-persistence-publication-contract
+    [Template]    Import stores the election setting
+    is_consolidated_ballot_encoding    false
+
+Import stores the spoil ballot option switched on
+    [Tags]    scope:election    field:spoil_ballot_option    value:true    layer:import-persistence-publication-contract
+    [Template]    Import stores the election setting
+    spoil_ballot_option    true
+
+Import stores the spoil ballot option switched off
+    [Tags]    scope:election    field:spoil_ballot_option    value:false    layer:import-persistence-publication-contract
+    [Template]    Import stores the election setting
+    spoil_ballot_option    false
+
+Import stores a kiosk election
+    [Tags]    scope:election    field:is_kiosk    value:true    layer:import-persistence-publication-contract
+    [Template]    Import stores the election setting
+    is_kiosk    true
+
+Import stores an election that is not a kiosk election
+    [Tags]    scope:election    field:is_kiosk    value:false    layer:import-persistence-publication-contract
+    [Template]    Import stores the election setting
+    is_kiosk    false
+
+Import stores the receipt channels of the election
+    [Tags]    scope:election    field:receipts    layer:import-persistence-publication-contract
+    [Template]    Import stores the election setting
+    receipts    {"SMS": {"allowed": false, "template": null}, "EMAIL": {"allowed": true, "template": "Your ballot was received"}, "DOCUMENT": {"allowed": false, "template": null}}
+
+Import stores the election's voting channels
+    [Tags]    scope:election    field:voting_channels    layer:import-persistence-publication-contract
+    [Template]    Import stores the election setting
+    voting_channels    {"online": true, "kiosk": true, "telephone": false, "early_voting": false}
+
+Import refuses a keys ceremony reference that is not a UUID
+    [Tags]    scope:election    field:keys_ceremony_id    layer:expected-refusal
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "keys_ceremony_id" is "first-ceremony"
+    Then importing the election event should be refused
+
+Import refuses an unknown election presentation policy
+    [Tags]    scope:election.presentation    field:audit_button_cfg    layer:expected-refusal
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "presentation.audit_button_cfg" is "sometimes"
+    Then importing the election event should be refused
+    And the refusal should mention "unknown variant `sometimes`"
+
+Import keeps the tally permission allowed
+    [Tags]    scope:election.status    field:allow_tally    value:allowed    layer:import-persistence-publication-contract
+    [Template]    Import keeps the tally permission
+    allowed
+
+Import keeps the tally permission disallowed
+    [Tags]    scope:election.status    field:allow_tally    value:disallowed    layer:import-persistence-publication-contract
+    [Template]    Import keeps the tally permission
+    disallowed
+
+Import keeps the tally permission that waits for the voting period to end
+    [Tags]    scope:election.status    field:allow_tally    value:requires-voting-period-end    layer:import-persistence-publication-contract
+    [Template]    Import keeps the tally permission
+    requires-voting-period-end
+
+A tally is refused when the election disallows tallying
+    [Tags]    scope:election.status    field:allow_tally    value:disallowed    layer:service-behaviour
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "status.allow_tally" is "disallowed"
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    And voter 1 casts a ballot for Alice
+    And the administrator sets online voting to CLOSED
+    When the administrator tries to start the tally
+    Then the refusal should mention "tallying is disabled by its configuration"
+
+A tally is refused while voting is open when it must wait for the voting period to end
+    [Tags]    scope:election.status    field:allow_tally    value:requires-voting-period-end    layer:service-behaviour
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "status.allow_tally" is "requires-voting-period-end"
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    And voter 1 casts a ballot for Alice
+    When the administrator tries to start the tally
+    Then the refusal should mention "end its voting period and stop all active voting channels before tallying"
+
+A tally that waits for the voting period to end runs once voting is closed
+    [Tags]    scope:election.status    field:allow_tally    value:requires-voting-period-end    layer:tally-behaviour
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "status.allow_tally" is "requires-voting-period-end"
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    And voter 1 casts a ballot for Alice
+    When the administrator closes voting and completes the tally
+    Then the candidate totals should be    Alice=1    Bob=0    Carol=0
+
+Opening voting is refused while a required initialization report is missing
+    [Tags]    scope:election.presentation    field:initialization_report_policy    value:required    layer:service-behaviour
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "presentation.initialization_report_policy" is "required"
+    And the administrator imports the election event
+    And the trustees complete the automatic key ceremony
+    And the administrator publishes the ballot
+    When the administrator tries to set online voting of the election to OPEN
+    Then the status change should be refused
+    And the refusal should mention "initialization report must be generated before opening the election"
+
+Opening voting is accepted when no initialization report is required
+    [Tags]    scope:election.presentation    field:initialization_report_policy    value:not-required    layer:service-behaviour
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "presentation.initialization_report_policy" is "not-required"
+    And the administrator imports the election event
+    And the trustees complete the automatic key ceremony
+    And the administrator publishes the ballot
+    When the administrator tries to set online voting of the election to OPEN
+    Then the status change should be accepted
+    And the stored online voting status of the election should be OPEN
+
+Closing voting is refused when ending the voting period is disallowed
+    [Tags]    scope:election.presentation    field:voting_period_end    value:disallowed    layer:service-behaviour
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "presentation.voting_period_end" is "disallowed"
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    When the administrator tries to set online voting of the election to CLOSED
+    Then the status change should be refused
+    And the refusal should mention "has the voting period end disallowed"
+
+Closing voting is accepted when ending the voting period is allowed
+    [Tags]    scope:election.presentation    field:voting_period_end    value:allowed    layer:service-behaviour
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "presentation.voting_period_end" is "allowed"
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    When the administrator tries to set online voting of the election to CLOSED
+    Then the status change should be accepted
+    And the stored online voting status of the election should be CLOSED
+
+Import stores the slate configuration as election annotation text
+    [Tags]    scope:election.annotations.sequent.slates    field:slates    layer:import-persistence-publication-contract
+    Given a synthetic election event with 1 eligible voters
+    And the election slate configuration is    {"version": 1, "slates": [{"id": "blue", "name": {"en": "Blue team"}, "members": {"{contest}": ["{Alice}"]}}, {"id": "green", "name": {"en": "Green team"}, "members": {"{contest}": ["{Bob}"]}}]}
+    When the administrator imports the election event
+    Then the stored slate configuration should list slates blue and green
+
+Import refuses a slate configuration that names a candidate twice
+    [Tags]    scope:slate    field:members    layer:expected-refusal
+    Given a synthetic election event with 1 eligible voters
+    And the election slate configuration is    {"version": 1, "slates": [{"id": "blue", "name": {"en": "Blue team"}, "members": {"{contest}": ["{Alice}"]}}, {"id": "green", "name": {"en": "Green team"}, "members": {"{contest}": ["{Alice}"]}}]}
+    Then importing the election event should be refused
+    And the refusal should mention "a candidate belongs to one slate at most"
+
+Publishing again is refused when a slate changed after voting started
+    [Tags]    scope:election.annotations.sequent.slates    field:slates    layer:expected-refusal
+    Given a synthetic election event with 1 eligible voters
+    And the election slate configuration is    {"version": 1, "slates": [{"id": "blue", "name": {"en": "Blue team"}, "members": {"{contest}": ["{Alice}", "{Bob}"]}}]}
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    When the administrator stores a slate blue with only Alice
+    And the administrator tries to publish the ballot again
+    Then the refusal should mention "the slate configuration changed after voting started for this election"
+
+Publishing again is refused when a contest becomes acclaimed after voting started
+    [Tags]    scope:contest    field:is_acclaimed    layer:expected-refusal
+    Given a synthetic election event with 1 eligible voters
+    And the contest setting "is_acclaimed" is false
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    When the administrator stores true as the contest's is_acclaimed
+    And the administrator tries to publish the ballot again
+    Then the refusal should mention "changed is_acclaimed from false to true after voting started"
+
+Publishing again is accepted when the acclamation value is unchanged after voting started
+    [Tags]    scope:contest    field:is_acclaimed    layer:service-behaviour
+    Given a synthetic election event with 1 eligible voters
+    And the contest setting "is_acclaimed" is false
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    When the administrator stores "Elect one councillor" as the contest's description
+    And the administrator tries to publish the ballot again
+    Then the status change outcome should be accepted
+
+*** Keywords ***
+Import stores the election setting
+    [Arguments]    ${field}    ${value}
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "${field}" is ${value}
+    When the administrator imports the election event
+    Then the stored election setting "${field}" should be ${value}
+
+Import keeps the tally permission
+    [Arguments]    ${value}
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "status.allow_tally" is "${value}"
+    When the administrator imports the election event
+    Then the stored election setting "status.allow_tally" should be "${value}"

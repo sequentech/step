@@ -3,54 +3,68 @@
 
 # Ballot meaning and encryption battery
 
-The Robot suites in this directory check what a ballot *means* after the release code encodes,
-encrypts, opens, decrypts and decodes it, under five ballot settings. They use one fixed set of
-voter intentions, written in the `.robot` files, for every row.
+The Robot suites in this directory check what a ballot *means* after the release code publishes
+the ballot style, encodes, encrypts, opens, decrypts and decodes it, under five ballot settings.
+One fixed set of voter intentions, written in `ballot-meaning.robot`, is used in every row.
 
-## `step-ballot-audit`: the audit-ballot tool
+## `battery_audit_ballot`: the audit-ballot example
 
-`audit-tool/` is a small test-support binary. It links the release `sequent-core` and `strand`
-crates and calls the functions the voting portal reaches through WASM
-(`packages/sequent-core/src/wasm/wasm.rs`) and the function windmill uses to publish a ballot
-style (`sequent_core::ballot_style::create_ballot_style`). It is not part of the product and is not
-in the `packages/` Cargo workspace.
-
-Build (from `packages/`, so the workspace's Cargo configuration applies):
+`packages/sequent-core/examples/battery_audit_ballot/` is a test-support cargo example of the
+release `sequent-core` crate. It only deserialises its request, calls `sequent-core` and `strand`,
+and serialises what they return. Build it from `packages/` with the release lock:
 
 ```bash
 cd packages
 CARGO_TARGET_DIR=../.cache/battery-target CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \
-  cargo build --offline --locked \
-  --manifest-path ../scripts/e2e/robot/battery/ballot/audit-tool/Cargo.toml
-# binary: ../.cache/battery-target/debug/step-ballot-audit
+  cargo build --locked -p sequent-core --features default_features --example battery_audit_ballot
+# binary: ../.cache/battery-target/debug/examples/battery_audit_ballot
 ```
 
-The Robot library finds the binary through `STEP_BALLOT_AUDIT_BIN`, then
-`<checkout>/.cache/battery-target/debug/step-ballot-audit`.
+`BallotAudit.py` looks for the binary in `$STEP_BALLOT_AUDIT_BIN`, then
+`$STEP_E2E_BIN_DIR/battery_audit_ballot`, then `.cache/battery-target/debug/examples/`.
 
-### Interface
+### Calling convention
 
 ```bash
-step-ballot-audit <command> < request.json > response.json
+battery_audit_ballot <command> [--in request.json] --out response.json
 ```
 
-Every command reads one JSON object on standard input and writes one JSON object on standard
-output. The exit status is 0 whenever a response was written, including a failed verification or a
-refused ballot. It is 2 when the request cannot be read; the response is then
-`{"error": "<message>"}`. Field names below are stable.
+The request is one JSON object, read from `--in` or standard input. The response file holds
+exactly one JSON document: `{"ok": true, "result": {...}}`, or `{"ok": false, "error": "..."}`
+when the request could not be served. Exit status: 0 with `ok: true`, 1 with `ok: false`, 2 when
+the arguments are wrong or the response cannot be written. Standard output and standard error are
+diagnostics only (release code prints to them); never parse them. A failed verification or a
+refused ballot is a normal result (`ok: true`).
 
-#### `verify`: open an audit ballot downloaded from the voting portal
+Callers must not log the private key, the revealed plaintext or randomness of a ballot, or the
+opening of anything that is cast. Only the semantic decode and verdicts below are for logs.
+
+### Commands and the release functions behind them
+
+Line numbers are on release/10.1 at the battery's base commit.
+
+| Command | Request | Result | Release code |
+| --- | --- | --- | --- |
+| `keygen` | `{}` | `public_key`, `private_key` (base64, synthetic test key) | `strand/src/elgamal.rs:185` `PrivateKey::gen` |
+| `publish` | `style_id`, `area`, `election_event`, `election`, `contests`, `candidates` (Hasura rows), `public_key` | `ballot_style`, `refusal` | `sequent-core/src/ballot_style.rs:40` `create_ballot_style`, as windmill publishes |
+| `screen` | `ballot_style`, `selections`, optional `layout` | `layout`, `refusal`, `next_refused`, `warning_dialog`, `contests` | Re-encoding as `interpretContestSelection` (`wasm/wasm.rs:754`, `ballot_codec/bigint.rs:112,135`, `util/normalize_vote.rs:14`) or `interpretMultiContestSelection` (`ballot_codec/multi_ballot.rs:1336`); then `util/voting_screen.rs:19` and `:142` |
+| `encrypt` | `ballot_style`, `selections`, optional `layout` | `layout`, `encrypted`, `refusal`, `ballot_id`, `auditable_ballot` | `encrypt.rs:467` `encrypt_decoded_contest` / `encrypt.rs:439` `encrypt_decoded_multi_contest` |
+| `verify` | `auditable_ballot`, optional `ballot_style`, optional `expected_ballot_id` | see below | `encrypt.rs:150` / `:174` (re-encryption check), `encrypt.rs:565` / `:647` (ballot ID), `plaintext.rs:215` / `:310` (decode) |
+| `decrypt` | `auditable_ballot`, `private_key` | `layout`, `plaintexts_match`, `contests`, `decode_error` | `strand/src/elgamal.rs:155` `PrivateKey::decrypt`, then the decode of `verify` |
+| `tamper` | `auditable_ballot`, `part` (`plaintext` or `randomness`) | `auditable_ballot` with the first revealed opening changed | Negative control for `verify` on disposable challenge ballots |
+
+`layout` is `single-contest` or `multiple-contests`. When absent it follows the style's
+`election_event_presentation.contest_encryption_policy`, the rule of the voting portal and
+`step-cli load encrypt` (absent policy means single-contest). `refusal` holds the release error.
+
+`selections` is the `DecodedVoteContest` list the voting portal's ballot selection holds: one
+entry per contest, every candidate with `selected` 0 or -1, the contest's `is_explicit_invalid`
+mark, and the `is_decline_to_vote` / `is_blank_ballot` marks the portal sets on every contest.
+
+### `verify`: open an audit ballot downloaded from the voting portal
 
 The portal's audit screen downloads `JSON.stringify(auditableBallot)` (`AuditScreen.tsx`). Pass
-that object unchanged.
-
-```json
-{
-  "auditable_ballot": { "...": "the downloaded file, parsed" },
-  "ballot_style": { "...": "optional: the published ballot style (ballot_eml) the voter received" },
-  "expected_ballot_id": "optional: the ballot ID the review screen showed"
-}
-```
+that object unchanged as `auditable_ballot`.
 
 ```json
 {
@@ -80,75 +94,26 @@ that object unchanged.
 ```
 
 - `layout` follows the file: `contests` is a list for single-contest ballots and one string for
-  packed multiple-contests ballots.
+  packed ballots.
 - `ciphertext_verified` re-encrypts the revealed plaintext with the revealed randomness under the
-  ballot's public key and compares (`verify_auditable_ballot_ciphertexts` /
-  `verify_auditable_multi_ballot_ciphertext`, the functions behind
-  `verify_auditable_ballot_ciphertext_js`). A structural problem (bad key, contests that do not
-  match the style) gives `false` with the reason in `verification_error`.
-- `ballot_id` is `hash_ballot` / `hash_multi_ballot` over the ballot, as the portal computes it.
-  `ballot_id_matches_expected` and `ballot_style_matches` are `null` when the optional input is
-  absent. `ballot_style_matches` compares the style embedded in the file with `ballot_style`.
-- `contests` decodes the revealed plaintext against the embedded style
-  (`decode_auditable_ballot_js` / `decode_auditable_multi_ballot_js`). Only selected candidates
-  appear in `selected_candidate_ids`, sorted. `invalid_errors` and `invalid_alerts` are the
-  message keys the product reports. An explicit blank or explicit invalid *candidate* is listed
-  among the selections when the product decodes it as selected.
-
-#### `encrypt`: make a synthetic audit ballot with the release encoder
-
-```json
-{
-  "ballot_style": { "...": "a BallotStyle" },
-  "selections": [ { "...": "DecodedVoteContest, as the portal's ballot selection holds it" } ],
-  "layout": "optional: single-contest | multiple-contests"
-}
-```
-
-`layout` defaults to the style's `election_event_presentation.contest_encryption_policy`, the rule
-the portal and `step-cli load encrypt` use (absent means single-contest). Response:
-`{"layout", "encrypted": true, "refusal": null, "auditable_ballot": {...}, "ballot_id"}`, or
-`{"layout", "encrypted": false, "refusal": "<product error>"}` when the release encoder refuses.
-
-#### `tamper`: negative control
-
-`{"auditable_ballot": {...}, "part": "plaintext | randomness"}` returns
-`{"auditable_ballot": {...}}` with the first contest's revealed plaintext (one bit) or randomness
-(a fresh value) changed and everything else, including the ciphertext, kept.
-
-#### `keygen`, `publish` and `decrypt`
-
-- `keygen` (`{}`) returns `{"public_key", "private_key"}`: a fresh Ristretto ElGamal key pair,
-  base64 as the ballot style stores keys. Synthetic, for tests only.
-- `publish` builds the ballot style from Hasura-shaped rows with `create_ballot_style`:
-  `{"style_id", "area", "election_event", "election", "contests", "candidates", "public_key"}` →
-  `{"ballot_style": {...}}` or `{"refusal": "<product error>"}`.
-- `decrypt` (`{"auditable_ballot", "private_key"}`) decrypts every ciphertext with the private key
-  as a trustee would and returns `{"layout", "plaintexts_match", "contests"}`: whether the decrypted
-  plaintexts equal the revealed ones, and the decoding of the *decrypted* plaintexts.
-
-#### `screen`: what the voting screen decides
-
-`{"ballot_style", "selections", "layout"?}` re-encodes the selections as the portal's
-`interpretContestSelection` / `interpretMultiContestSelection` do, then asks
-`check_voting_not_allowed_next_util` and `check_voting_error_dialog_util`:
-
-```json
-{"layout": "...", "refusal": null, "next_refused": false, "warning_dialog": true, "contests": [ ... ]}
-```
-
-`next_refused` means the voter must change the ballot before continuing; `warning_dialog` means a
-confirmation is shown first. `refusal` is the product error when the selection cannot be encoded.
+  ballot's public key and compares. A ballot that cannot be checked gives `false` with the reason
+  in `verification_error`.
+- `ballot_id_matches_expected` and `ballot_style_matches` are `null` without the optional input.
+  `ballot_style_matches` compares the style inside the file with the published `ballot_style`.
+- `contests` lists, sorted, the candidates the release decoder reports as selected. With the
+  packed layout the decoder lists an explicit invalid mark's candidate among the selections; with
+  the single-contest layout it reports only `is_explicit_invalid`. `invalid_errors` and
+  `invalid_alerts` are the release message keys.
 
 ## Suites
 
 | Suite | Lane | What it checks |
 | --- | --- | --- |
-| `ballot-meaning.robot` | `lane-core` | The five-voter table under each configured row: decoded meaning, flags, voting-screen decision |
-| `ballot-refusals.robot` | `lane-core` | Ballots the release encoder refuses, each as its own case |
-| `audit-verification.robot` | `lane-core` | Ciphertext verification, ballot ID and tamper controls |
+| `ballot-meaning.robot` | `lane-core` | The fixed voters under 29 setting rows: voting screen decision, encryption, opened and decrypted meaning, tamper control |
+| `audit-verification.robot` | `lane-core` | Verification and ballot ID of challenge ballots in both layouts, changed openings, another trustee key |
+| `ballot-stack.robot` | `lane-stack` | Encryption x decline corners on the isolated stack: ordinary unopened casts (`BatteryElection.py`, `BallotStack.py`) and the release tally's literal counts |
 
-Run the core lane (no stack):
+Run the core lane (no stack), after building the example:
 
 ```bash
 python3 -m pip install --target "$SCRATCH/robot" -r scripts/e2e/robot/requirements.txt
@@ -157,5 +122,5 @@ PYTHONPATH="$SCRATCH/robot" python3 -m robot --pythonpath . --include lane-core 
 ```
 
 `family.json` lists the factors, levels, fixed intentions, rows, pairs, matched controls,
-interactions and refusals. `evidence.json` maps each inventory field and value to the case that
-observes it.
+interactions and what is unreachable in this lane. `evidence.json` maps inventory fields and
+values to the cases that observe them.

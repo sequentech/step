@@ -8,43 +8,46 @@ Documentation    Five tally settings, one fixed set of voters, counted by the re
 ...              North's area weight (1 or 3), the counting algorithm (plurality or instant runoff),
 ...              whether South's paper count is approved, and the channel it was entered for
 ...              (PAPER or POSTAL). Only approved, reviewed sheets reach velvet
-...              (windmill/src/postgres/tally_sheet.rs:56-73), so a pending sheet is a row
-...              without a sheet here; the status filter itself is observed in the stack suite.
+...              (windmill/src/postgres/tally_sheet.rs:56-73), so velvet receives no sheet in a
+...              pending row; the status filter itself is observed in family_stack.robot.
 ...              Every expected figure was counted by hand (see fixed_intention.resource).
 ...              Rows tagged characterization record behaviour whose intended result is not
 ...              settled: paper counts in an instant-runoff contest are added to the final round,
 ...              and a Region roll-up of ranked ballots lists the paper totals as its only candidate totals.
 Resource         fixed_intention.resource
 Library          VelvetCount.py
+Library          String
 Test Template    Count the fixed voters
 Test Teardown    Remove the count's working files
-Test Tags        lane-core    family:tally-rollup    scope:area    scope:area.annotations    scope:tally_sheet
+Test Tags        layer:tally-behaviour    lane-core    family:tally-rollup    scope:area    scope:area.annotations    scope:tally_sheet
 
 *** Test Cases ***                                                                    STRUCTURE       NORTH WEIGHT    ALGORITHM             PAPER        CONTEST                       WINNER    NORTH ALONE              REGION
-F01 Plurality, areas side by side, weight 1, paper count pending                      side by side    1               plurality-at-large    pending      Alice 4, Bob 3, Carol 2       Alice     Alice 3, Bob 1, Carol 0    none
-F02 Plurality, areas side by side, weight 1, approved PAPER count                     side by side    1               plurality-at-large    PAPER        Alice 4, Bob 5, Carol 2       Bob       Alice 3, Bob 1, Carol 0    none
-F03 Plurality, areas side by side, weight 1, approved POSTAL count                    side by side    1               plurality-at-large    POSTAL       Alice 4, Bob 5, Carol 2       Bob       Alice 3, Bob 1, Carol 0    none
-F04 Plurality, areas side by side, North weight 3, paper count pending                side by side    3               plurality-at-large    pending      Alice 10, Bob 5, Carol 2      Alice     Alice 9, Bob 3, Carol 0    none
-F05 Plurality, areas side by side, North weight 3, approved PAPER count               side by side    3               plurality-at-large    PAPER        Alice 10, Bob 7, Carol 2      Alice     Alice 9, Bob 3, Carol 0    none
-F06 Plurality, areas side by side, North weight 3, approved POSTAL count              side by side    3               plurality-at-large    POSTAL       Alice 10, Bob 7, Carol 2      Alice     Alice 9, Bob 3, Carol 0    none
-F07 Plurality, areas inside Region, weight 1, paper count pending                     inside Region   1               plurality-at-large    pending      Alice 4, Bob 3, Carol 2       Alice     Alice 3, Bob 1, Carol 0    Alice 4, Bob 3, Carol 2
-F08 Plurality, areas inside Region, weight 1, approved PAPER count                    inside Region   1               plurality-at-large    PAPER        Alice 4, Bob 5, Carol 2       Bob       Alice 3, Bob 1, Carol 0    Alice 4, Bob 5, Carol 2
-F09 Plurality, areas inside Region, weight 1, approved POSTAL count                   inside Region   1               plurality-at-large    POSTAL       Alice 4, Bob 5, Carol 2       Bob       Alice 3, Bob 1, Carol 0    Alice 4, Bob 5, Carol 2
-F10 Plurality, areas inside Region, North weight 3, paper count pending               inside Region   3               plurality-at-large    pending      Alice 10, Bob 5, Carol 2      Alice     Alice 9, Bob 3, Carol 0    Alice 10, Bob 5, Carol 2
-F11 Plurality, areas inside Region, North weight 3, approved PAPER count              inside Region   3               plurality-at-large    PAPER        Alice 10, Bob 7, Carol 2      Alice     Alice 9, Bob 3, Carol 0    Alice 10, Bob 7, Carol 2
-F12 Plurality, areas inside Region, North weight 3, approved POSTAL count             inside Region   3               plurality-at-large    POSTAL       Alice 10, Bob 7, Carol 2      Alice     Alice 9, Bob 3, Carol 0    Alice 10, Bob 7, Carol 2
-F13 Instant runoff, areas side by side, weight 1, paper count pending                 side by side    1               instant-runoff        pending      Alice 4, Bob 5, Carol 0       Bob       no candidate totals      none
-F14 Instant runoff, areas side by side, North weight 3, paper count pending           side by side    3               instant-runoff        pending      Alice 10, Bob 5, Carol 2      Alice     no candidate totals      none
-F15 Instant runoff, areas inside Region, weight 1, paper count pending                inside Region   1               instant-runoff        pending      Alice 4, Bob 5, Carol 0       Bob       no candidate totals      no candidate totals
-F16 Instant runoff, areas inside Region, North weight 3, paper count pending          inside Region   3               instant-runoff        pending      Alice 10, Bob 5, Carol 2      Alice     no candidate totals      no candidate totals
-F17 Instant runoff, areas side by side, weight 1, approved PAPER count adds to the final round    side by side    1    instant-runoff    PAPER    Alice 4, Bob 7, Carol 0    Bob    no candidate totals    none
+F01 Velvet counts plurality, areas side by side, weight 1, PAPER count still pending                      side by side    1               plurality-at-large    pending PAPER    Alice 4, Bob 3, Carol 2       Alice     Alice 3, Bob 1, Carol 0    none
+F02 Velvet counts plurality, areas side by side, weight 1, approved PAPER count                     side by side    1               plurality-at-large    approved PAPER    Alice 4, Bob 5, Carol 2       Bob       Alice 3, Bob 1, Carol 0    none
+F03 Velvet counts plurality, areas side by side, weight 1, approved POSTAL count                    side by side    1               plurality-at-large    approved POSTAL    Alice 4, Bob 5, Carol 2       Bob       Alice 3, Bob 1, Carol 0    none
+F04 Velvet counts plurality, areas side by side, North weight 3, PAPER count still pending                side by side    3               plurality-at-large    pending PAPER    Alice 10, Bob 5, Carol 2      Alice     Alice 9, Bob 3, Carol 0    none
+F05 Velvet counts plurality, areas side by side, North weight 3, approved PAPER count               side by side    3               plurality-at-large    approved PAPER    Alice 10, Bob 7, Carol 2      Alice     Alice 9, Bob 3, Carol 0    none
+F06 Velvet counts plurality, areas side by side, North weight 3, approved POSTAL count              side by side    3               plurality-at-large    approved POSTAL    Alice 10, Bob 7, Carol 2      Alice     Alice 9, Bob 3, Carol 0    none
+F07 Velvet counts plurality, areas inside Region, weight 1, PAPER count still pending                     inside Region   1               plurality-at-large    pending PAPER    Alice 4, Bob 3, Carol 2       Alice     Alice 3, Bob 1, Carol 0    Alice 4, Bob 3, Carol 2
+F08 Velvet counts plurality, areas inside Region, weight 1, approved PAPER count                    inside Region   1               plurality-at-large    approved PAPER    Alice 4, Bob 5, Carol 2       Bob       Alice 3, Bob 1, Carol 0    Alice 4, Bob 5, Carol 2
+F09 Velvet counts plurality, areas inside Region, weight 1, approved POSTAL count                   inside Region   1               plurality-at-large    approved POSTAL    Alice 4, Bob 5, Carol 2       Bob       Alice 3, Bob 1, Carol 0    Alice 4, Bob 5, Carol 2
+F10 Velvet counts plurality, areas inside Region, North weight 3, POSTAL count still pending               inside Region   3               plurality-at-large    pending POSTAL    Alice 10, Bob 5, Carol 2      Alice     Alice 9, Bob 3, Carol 0    Alice 10, Bob 5, Carol 2
+F11 Velvet counts plurality, areas inside Region, North weight 3, approved PAPER count              inside Region   3               plurality-at-large    approved PAPER    Alice 10, Bob 7, Carol 2      Alice     Alice 9, Bob 3, Carol 0    Alice 10, Bob 7, Carol 2
+F12 Velvet counts plurality, areas inside Region, North weight 3, approved POSTAL count             inside Region   3               plurality-at-large    approved POSTAL    Alice 10, Bob 7, Carol 2      Alice     Alice 9, Bob 3, Carol 0    Alice 10, Bob 7, Carol 2
+F13 Velvet counts instant runoff, areas side by side, weight 1, PAPER count still pending                 side by side    1               instant-runoff        pending PAPER    Alice 4, Bob 5, Carol 0       Bob       no candidate totals      none
+F14 Velvet counts instant runoff, areas side by side, North weight 3, PAPER count still pending           side by side    3               instant-runoff        pending PAPER    Alice 10, Bob 5, Carol 2      Alice     no candidate totals      none
+F15 Velvet counts instant runoff, areas inside Region, weight 1, POSTAL count still pending                inside Region   1               instant-runoff        pending POSTAL    Alice 4, Bob 5, Carol 0       Bob       no candidate totals      no candidate totals
+F16 Velvet counts instant runoff, areas inside Region, North weight 3, POSTAL count still pending          inside Region   3               instant-runoff        pending POSTAL    Alice 10, Bob 5, Carol 2      Alice     no candidate totals      no candidate totals
+F17 Recorded behaviour: velvet counts instant runoff, areas side by side, weight 1, approved PAPER count adds to the final round    side by side    1    instant-runoff    approved PAPER    Alice 4, Bob 7, Carol 0    Bob    no candidate totals    none
     [Tags]    characterization
-F18 Instant runoff, areas side by side, North weight 3, approved POSTAL count adds to the final round    side by side    3    instant-runoff    POSTAL    Alice 10, Bob 7, Carol 2    Alice    no candidate totals    none
+F18 Recorded behaviour: velvet counts instant runoff, areas side by side, North weight 3, approved POSTAL count adds to the final round    side by side    3    instant-runoff    approved POSTAL    Alice 10, Bob 7, Carol 2    Alice    no candidate totals    none
     [Tags]    characterization
-F19 Instant runoff, areas inside Region, weight 1, approved POSTAL count is the only candidate total in the Region roll-up    inside Region    1    instant-runoff    POSTAL    Alice 4, Bob 7, Carol 0    Bob    no candidate totals    Alice 0, Bob 2, Carol 0
+F19 Recorded behaviour: velvet counts instant runoff, areas inside Region, weight 1, approved POSTAL count is the only candidate total in the Region roll-up    inside Region    1    instant-runoff    approved POSTAL    Alice 4, Bob 7, Carol 0    Bob    no candidate totals    Alice 0, Bob 2, Carol 0
     [Tags]    characterization
-F20 Instant runoff, areas inside Region, North weight 3, approved PAPER count is the only candidate total in the Region roll-up    inside Region    3    instant-runoff    PAPER    Alice 10, Bob 7, Carol 2    Alice    no candidate totals    Alice 0, Bob 2, Carol 0
+F20 Recorded behaviour: velvet counts instant runoff, areas inside Region, North weight 3, approved PAPER count is the only candidate total in the Region roll-up    inside Region    3    instant-runoff    approved PAPER    Alice 10, Bob 7, Carol 2    Alice    no candidate totals    Alice 0, Bob 2, Carol 0
     [Tags]    characterization
+
+F21 Velvet counts plurality, areas side by side, weight 1, POSTAL count still pending                side by side    1               plurality-at-large    pending POSTAL    Alice 4, Bob 3, Carol 2       Alice     Alice 3, Bob 1, Carol 0    none
 
 *** Keywords ***
 Count the fixed voters
@@ -71,8 +74,9 @@ The areas are arranged ${structure}
     END
 
 South's paper count is ${paper}
-    IF    $paper != 'pending'
-        South has an approved ${paper} tally sheet counting    &{SOUTH PAPER COUNT}
+    ${status}    ${channel}=    Split String    ${paper}
+    IF    $status == 'approved'
+        South has an approved ${channel} tally sheet counting    &{SOUTH PAPER COUNT}
     END
 
 North's own results read ${north}
@@ -92,8 +96,9 @@ The Region roll-up is ${region}
     END
 
 The paper count appears in the contest breakdown only when ${paper}
-    IF    $paper == 'pending'
+    ${status}    ${channel}=    Split String    ${paper}
+    IF    $status == 'pending'
         The contest has no tally sheet breakdown
     ELSE
-        The ${paper} tally sheet breakdown of the contest is    &{SOUTH PAPER COUNT}
+        The ${channel} tally sheet breakdown of the contest is    &{SOUTH PAPER COUNT}
     END

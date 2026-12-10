@@ -9,22 +9,32 @@ HEX_ID = re.compile(r"\b[0-9a-f]{16,}\b")
 COUNT = re.compile(r"(\d+)\s+of\s+(\d+)")
 
 
-def origin(url):
-    parts = urllib.parse.urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc}"
+def launch_options():
+    """Chromium options for the lane: headless, Playwright's bundled Chromium."""
+    return {"headless": True}
 
 
-def launch_options(*urls):
-    """Chromium options: plain-HTTP stack origins count as secure contexts.
+SECRET_MARKERS = ("code=", "state=", "token", "session_state", "password")
 
-    keycloak-js needs Web Crypto (PKCE, random state), which browsers only offer
-    to secure contexts. The isolated stack is plain HTTP on Compose host names.
+
+def capture_refusal(url, keycloak_url, password_fields):
+    """Why a screenshot of this page must not be taken, or None when it may.
+
+    Never on a Keycloak page, never with a password field on screen, never while
+    the address carries OAuth parameters. The reason never repeats the URL.
     """
-    origins = ",".join(sorted({origin(url) for url in urls}))
-    return {
-        "headless": True,
-        "args": [f"--unsafely-treat-insecure-origin-as-secure={origins}"],
-    }
+    page, keycloak = urllib.parse.urlsplit(url), urllib.parse.urlsplit(keycloak_url)
+    if keycloak.netloc and page.netloc == keycloak.netloc:
+        return "the page is served by Keycloak"
+    if "/realms/" in page.path or "/protocol/openid-connect" in page.path:
+        return "the page is a Keycloak realm page"
+    if password_fields:
+        return "a password field is on the page"
+    if any(marker in (page.query + page.fragment).lower() for marker in SECRET_MARKERS):
+        return "the address carries authentication parameters"
+    if page.scheme not in ("http", "https"):
+        return "the page is not a portal page"
+    return None
 
 
 def ballot_id(text):

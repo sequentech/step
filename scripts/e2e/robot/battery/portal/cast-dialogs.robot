@@ -19,8 +19,9 @@ Documentation    Voter portal review family, covering rows PC-01 to PC-08.
 ...              confirmation appears when the election asks for it; otherwise the ballot is cast.
 ...              See README.md and family.json.
 Resource         voter-review.resource
+Test Timeout     10 minutes
 Test Teardown    Close the voter session and the fixture
-Test Tags        lane-browser    family:portal-review    nightly
+Test Tags        lane-browser    family:portal-review    nightly    layer:portal-behaviour
 ...              scope:contest    scope:contest.presentation    scope:election.presentation
 
 
@@ -206,19 +207,22 @@ PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetica
     When the administrator imports the event, prepares it and opens online voting
     Then the published ballot should carry    2    warn-and-confirm-in-review    true    show-in-help    alphabetical
     When the voter signs in to the voting portal
-    And the voter starts voting
+    Then a screenshot named demo-PC-08/01-after-login-election-list is saved
+    When the voter starts voting
     Then the candidates should be listed as    Alice    Bob    Carol
-    And a screenshot named PC-08-alphabetical-order is saved
+    And a screenshot named demo-PC-08/02-voting-screen-candidates is saved
     When the voter selects only Alice and continues to review
     Then no warning should appear before the review
     And the review should show only Alice
+    And a screenshot named demo-PC-08/03-review is saved
     And the audit button should be placed in the ballot ID help
-    And the voter challenges one ballot for Alice and it opens correctly    PC-08-audit-screen
+    And a screenshot of the ballot ID help named demo-PC-08/04-ballot-id-help-audit is saved
+    And the voter challenges one ballot for Alice and it opens correctly    demo-PC-08/05-audit-screen
     And the review should have flagged the council contest as under-voted: yes
     When the voter starts again and reviews Alice alone
     And the voter casts the ballot
     Then the dialog at cast should be unfilled positions: Council seats 1 of 2
-    And a screenshot named PC-08-unfilled-dialog is saved
+    And a screenshot named demo-PC-08/06-unfilled-positions-dialog is saved
     When the voter accepts the dialog
     Then the ballot should be cast without a second confirmation
-    And the fresh ballot is stored once and counted for Alice
+    And the fresh ballot is stored once and counted for Alice    demo-PC-08/07-receipt

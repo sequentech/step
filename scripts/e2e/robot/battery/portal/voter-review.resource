@@ -73,10 +73,10 @@ The voter challenges one ballot for Alice and it opens correctly
     [Documentation]    Observations O5 to O8: the challenged ballot is opened with the release
     ...                sequent-core code outside the portal session.
     The voter challenges the ballot and downloads it
-    IF    $screenshot    A screenshot named ${screenshot} is saved
     The downloaded ballot should open correctly against the published election key
     Its plaintext should select only Alice, ranked first, with no blank, invalid or declined flag
     Its ballot ID should be the one the review screen displayed
+    IF    $screenshot    A screenshot named ${screenshot} is saved
     A copy with an altered opening should fail verification
     No ballot should be stored for the voter
 
@@ -87,9 +87,11 @@ The voter starts again and reviews Alice alone
     The review should show only Alice
 
 The fresh ballot is stored once and counted for Alice
+    [Arguments]    ${screenshot}=${EMPTY}
     [Documentation]    Observations O10 and O11. The cast ballot is never opened: the tally counts it.
     The receipt should show a ballot ID
     Exactly one ballot should be stored: the fresh one on the receipt
+    IF    $screenshot    A screenshot named ${screenshot} is saved
     The administrator closes voting and completes the tally
     There should be 1 valid ballots, 0 blank ballots and 0 invalid ballots
     The candidate totals should be    Alice=1    Bob=0    Carol=0

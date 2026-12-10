@@ -2,15 +2,21 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Join the reviewed field index, the battery evidence maps and Robot verdicts.
 
-The denominator is every release/10.1 row of election-configuration-fields.md.
-Each evidence entry names a Robot case; its verdict comes from the executed
-output.xml files: PASS, FAIL, SKIP, NOT RUN (the case exists but no output
-holds it) or MISSING (no such case). Only PASS counts as verified. Observed,
-read-back and unreachable are reported apart and never merged.
+The denominator is every release/10.1 row of election-configuration-fields.md,
+read at run time. Each evidence entry names a Robot case; its verdict comes from
+the executed output.xml files: PASS, FAIL, SKIP, NOT RUN (the case exists but
+no output holds it, or no library keyword below it ran, as in a --dryrun
+output) or MISSING (no such case).
 
---strict fails on: denominator drift, schema errors, MISSING cases, index rows
-without an observed/read-back/unreachable entry, discrete values without an
-entry, and invalid family.json files. NOT RUN alone never fails it.
+A row is verified only by a PASS of an observed or read-back case. Unreachable
+rows are their own class, never verified. Cases outside the declared run scope
+(lanes not run, browser cases not tagged pr on a PR run) are NOT RUN in their
+own column.
+
+Denominator drift fails in every mode. --strict also fails on schema errors,
+MISSING cases, rows or discrete values without an entry, invalid family files,
+missing or empty lane outputs, and any in-scope case, row or value that did not
+PASS.
 """
 
 import argparse
@@ -19,25 +25,64 @@ import json
 import re
 import sys
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[5]
 INDEX = ROOT / "docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-fields.md"
 BATTERY = ROOT / "scripts/e2e/robot/battery"
-EXPECTED_ROWS, EXPECTED_SCOPES = 224, 34
+EXPECTED_ROWS, EXPECTED_SCOPES, EXPECTED_DOMAINS, EXPECTED_LEVELS = 224, 34, 96, 225
 LAYERS = {
     "portal-behaviour", "service-behaviour", "tally-behaviour", "core-library",
     "import-persistence-publication-contract", "admin-authoring", "expected-refusal",
 }  # fmt: skip
 STATES = ("observed", "read-back", "unreachable", "configured-only")
-COUNTING = {"observed", "read-back", "unreachable"}
+CASE_STATES = {"observed", "read-back"}
 KINDS = {"configurable", "container", "alias", "output", "immutable"}
+LANES = ("core", "stack", "browser")
+KEYWORD_TYPES = {"KEYWORD", "SETUP", "TEARDOWN"}
 VERDICTS = ("PASS", "FAIL", "SKIP", "NOT RUN", "MISSING")
+ROW_CLASSES = (
+    "verified", "unreachable", "known defect", "failed", "skipped", "not run in scope",
+    "outside run scope", "missing case", "no entry",
+)  # fmt: skip
 SOURCE_LINE = re.compile(r"[\w./-]+\.\w+:\d+")
-DISCRETE = re.compile(r"^`[^`]+`(?:,\s*`[^`]+`)+$")
+LEVEL = re.compile(r"`([^`]+)`")
 
 
-def index_rows(path=INDEX):
+@dataclass
+class RunScope:
+    """Which lanes this run executed, and which browser cases."""
+
+    lanes: tuple = LANES
+    browser_set: str = "all"
+
+    def label(self):
+        lanes = ", ".join(self.lanes) or "none"
+        if "browser" in self.lanes and self.browser_set == "pr":
+            return f"PR subset: lanes {lanes}; browser cases tagged pr only"
+        return f"lanes {lanes}" + ("; every browser case" if "browser" in self.lanes else "")
+
+    def includes(self, tags):
+        lane = next((tag[5:] for tag in tags if tag.startswith("lane-")), None)
+        if lane not in self.lanes:
+            return False
+        return lane != "browser" or self.browser_set == "all" or "pr" in tags
+
+
+@dataclass
+class Case:
+    verdict: str
+    tags: list = field(default_factory=list)
+    in_scope: bool = True
+
+    @property
+    def known_defect(self):
+        return "known-defect" in self.tags
+
+
+def index_rows(path=INDEX, excluded=None):
+    """Release/10.1 rows; rows found only on OVCS are counted into `excluded`."""
     rows, scope = [], None
     for line in path.read_text().splitlines():
         match = re.match(r"Scope `([^`]+)`", line)
@@ -48,11 +93,33 @@ def index_rows(path=INDEX):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
         if "[10.1]" not in cells[3]:
+            if excluded is not None:
+                excluded[scope] = excluded.get(scope, 0) + 1
             continue
         values = cells[1]
-        discrete = re.findall(r"`([^`]+)`", values) if DISCRETE.match(values) else []
-        rows.append(dict(scope=scope, field=cells[0].strip("`"), values=values, discrete=discrete))
+        discrete, note = release_levels(values)
+        rows.append(dict(scope=scope, field=cells[0].strip("`"), values=values,
+                         discrete=discrete, partition_note=note, source=cells[3]))  # fmt: skip
     return rows
+
+
+def release_levels(cell):
+    """The finite release/10.1 levels of a "Declared values" cell, and any prose beside them.
+
+    A branch-labelled cell ("10.1 `a`, `b` / OVCS `a`, `b`, `c`") keeps the 10.1
+    part. A single backticked name is a type, not a finite domain.
+    """
+    part = cell
+    if "/ OVCS" in cell:
+        part = cell.split("/ OVCS", 1)[0]
+    elif cell.startswith("OVCS") and "/ 10.1" in cell:
+        part = cell.split("/ 10.1", 1)[1]
+    part = re.sub(r"^10\.1\s*", "", part.strip())
+    levels = LEVEL.findall(part)
+    if len(levels) < 2:
+        return [], ""
+    note = LEVEL.sub("", part).replace(",", " ").strip(" ()")
+    return levels, re.sub(r"\s+", " ", note)
 
 
 def relative(source):
@@ -61,32 +128,91 @@ def relative(source):
     return text[marker:] if marker >= 0 else text
 
 
-def suite_cases(suite_path, cache={}):
+_SUITES = {}
+
+
+def suite_cases(suite_path):
     """Test names and tags in a suite file, read with Robot's own parser."""
-    if suite_path not in cache:
+    if suite_path not in _SUITES:
         from robot.api import TestSuite
 
         path = ROOT / suite_path
         if not path.is_file():
-            cache[suite_path] = None
+            _SUITES[suite_path] = None
         else:
             suite = TestSuite.from_file_system(str(path))
-            cache[suite_path] = {test.name: [str(tag) for tag in test.tags] for test in suite.all_tests}
-    return cache[suite_path]
+            _SUITES[suite_path] = {t.name: [str(tag) for tag in t.tags] for t in suite.all_tests}
+    return _SUITES[suite_path]
 
 
-def robot_verdicts(outputs):
+def read_outputs(outputs):
+    """Verdicts per (suite, case), and how many tests each output really executed.
+
+    A --dryrun output marks tests PASS while every keyword is NOT RUN; such a
+    test counts as NOT RUN.
+    """
     from robot.api import ExecutionResult
 
-    verdicts = {}
+    verdicts, executed = {}, {}
     for output in outputs:
         result = ExecutionResult(str(output))
+        count = 0
         for test in result.suite.all_tests:
-            steps = [item for item in test.body if hasattr(item, "status")]
-            dry_run = test.status == "PASS" and steps and all(s.status == "NOT RUN" for s in steps)
-            status = "NOT RUN" if dry_run else test.status
-            verdicts[(relative(test.source), test.name)] = (status, [str(t) for t in test.tags])
-    return verdicts
+            steps = [test.setup, *test.body, test.teardown]
+            status = test.status if any_leaf_ran(steps) else "NOT RUN"
+            count += status in ("PASS", "FAIL", "SKIP")
+            verdicts[(relative(test.source), test.name)] = status
+        executed[str(output)] = count
+    return verdicts, executed
+
+
+def any_leaf_ran(items):
+    """Whether any library keyword below these steps really ran.
+
+    In a --dryrun output user keywords and control structures report PASS while
+    every library keyword below them is NOT RUN; statements such as RETURN
+    report PASS too, so only keyword calls count.
+    """
+    for item in items:
+        if not item or not hasattr(item, "status"):
+            continue
+        children = [child for child in getattr(item, "body", []) if hasattr(child, "status")]
+        if children:
+            if any_leaf_ran(children):
+                return True
+        elif getattr(item, "type", "") in KEYWORD_TYPES and item.status in ("PASS", "FAIL", "SKIP"):
+            return True
+    return False
+
+
+def output_lane(path):
+    name = Path(path).parent.name
+    return name if name in LANES else None
+
+
+def output_problems(outputs, executed, scope):
+    problems = []
+    if not outputs:
+        problems.append("No Robot output.xml was given, so no case can be verified")
+    for output, count in executed.items():
+        if count == 0:
+            problems.append(f"{output} holds no executed test (empty or --dryrun)")
+    present = {output_lane(output) for output in outputs}
+    for lane in scope.lanes:
+        if lane not in present:
+            problems.append(f"Lane {lane} was required in this run but has no output.xml")
+    return problems
+
+
+def case_of(suite, case, verdicts, scope):
+    if not suite or not case:
+        return None
+    cases = suite_cases(suite)
+    if cases is None or case not in cases:
+        return Case("MISSING", in_scope=True)
+    tags = cases[case]
+    verdict = verdicts.get((suite, case), "NOT RUN")
+    return Case(verdict, tags, scope.includes(tags) or verdict != "NOT RUN")
 
 
 def load_evidence(base=BATTERY):
@@ -100,18 +226,15 @@ def load_evidence(base=BATTERY):
         if not isinstance(data, list):
             errors.append(f"{relative(path)}: must be a JSON list")
             continue
-        for number, entry in enumerate(data):
-            entry = dict(entry, origin=f"{relative(path)}#{number}")
-            entries.append(entry)
+        entries += [dict(entry, origin=f"{relative(path)}#{n}") for n, entry in enumerate(data)]
     return entries, errors
 
 
 def entry_errors(entry, known):
     where = entry["origin"]
-    errors = []
-    for key in ("scope", "field", "value", "layer", "state", "kind", "rationale"):
-        if not isinstance(entry.get(key), str):
-            errors.append(f"{where}: {key} must be text")
+    errors = [f"{where}: {key} must be text" for key in
+              ("scope", "field", "value", "layer", "state", "kind", "rationale")
+              if not isinstance(entry.get(key), str)]  # fmt: skip
     if errors:
         return errors
     if (entry["scope"], entry["field"]) not in known:
@@ -129,24 +252,38 @@ def entry_errors(entry, known):
     return errors
 
 
-def verdict_of(suite, case, verdicts):
-    if not suite or not case:
-        return "NONE", []
-    cases = suite_cases(suite)
-    if cases is None or case not in cases:
-        return "MISSING", []
-    if (suite, case) in verdicts:
-        return verdicts[(suite, case)]
-    return "NOT RUN", cases[case]
+def entry_class(entry):
+    """The class one evidence entry gives its row."""
+    if entry["state"] == "unreachable":
+        return "unreachable"
+    case = entry.get("case_result")
+    if entry["state"] not in CASE_STATES or case is None:
+        return "no entry"
+    if case.verdict == "MISSING":
+        return "missing case"
+    if not case.in_scope:
+        return "outside run scope"
+    if case.verdict == "PASS":
+        return "known defect" if case.known_defect else "verified"
+    if case.verdict == "FAIL":
+        return "known defect" if case.known_defect else "failed"
+    if case.verdict == "SKIP":
+        return "skipped"
+    return "not run in scope"
 
 
-def check_family(path, verdicts):
+def row_class(entries):
+    classes = {entry_class(entry) for entry in entries}
+    return next((name for name in ROW_CLASSES if name in classes), "no entry")
+
+
+def check_family(path, verdicts, scope):
     """Five real factors, all feasible pairs in rows, matched controls, four corners."""
-    errors, where = [], relative(path)
+    errors, failures, where = [], [], relative(path)
     try:
         family = json.loads(path.read_text())
     except json.JSONDecodeError as error:
-        return {"family": where, "errors": [f"{where}: not JSON ({error})"]}
+        return {"family": where, "errors": [f"{where}: not JSON ({error})"], "failures": []}
     factors = family.get("factors") or []
     names = [factor.get("name") for factor in factors]
     if len(factors) != 5 or len(set(names)) != 5:
@@ -159,8 +296,17 @@ def check_family(path, verdicts):
         errors.append(f"{where}: missing fixed_intention")
     suite = family.get("suite")
     rows = {row.get("id"): row for row in family.get("rows") or []}
-    settings = {}
-    row_verdicts = {}
+    settings, row_verdicts = {}, {}
+
+    def require(kind, identifier, case_suite, case):
+        result = case_of(case_suite, case, verdicts, scope)
+        if result is None or result.verdict == "MISSING":
+            errors.append(f"{where}: {kind} {identifier} names no existing case")
+            return "MISSING"
+        if result.in_scope and result.verdict != "PASS":
+            failures.append(f"{where}: {kind} {identifier} ({case}) is {result.verdict}")
+        return result.verdict if result.in_scope else "NOT RUN (outside run scope)"
+
     for identifier, row in rows.items():
         given = row.get("settings") or {}
         if set(given) != set(names):
@@ -173,10 +319,21 @@ def check_family(path, verdicts):
             errors.append(f"{where}: row {identifier} has no literal expected outcome")
         if row.get("state") not in ("configured", "read back", "observed", "unreachable"):
             errors.append(f"{where}: row {identifier} has state {row.get('state')!r}")
-        verdict, _ = verdict_of(row.get("suite", suite), row.get("case"), verdicts)
-        row_verdicts[identifier] = verdict
-        if verdict in ("MISSING", "NONE"):
-            errors.append(f"{where}: row {identifier} names no existing case")
+        row_verdicts[identifier] = require("row", identifier, row.get("suite", suite), row.get("case"))
+    open_settings, open_rules = {}, []
+    for row in family.get("open_rules") or []:
+        identifier, given = row.get("id"), row.get("settings") or {}
+        if identifier in rows or identifier in open_settings:
+            errors.append(f"{where}: open rule {identifier} repeats a row id")
+        if set(given) != set(names):
+            errors.append(f"{where}: open rule {identifier} must set every factor")
+        open_settings[identifier] = {k: json.dumps(v) for k, v in given.items()}
+        case = case_of(row.get("suite", suite), row.get("case"), verdicts, scope)
+        if case is None or case.verdict == "MISSING":
+            errors.append(f"{where}: open rule {identifier} names no existing case")
+        verdict = "MISSING" if case is None else case.verdict if case.in_scope else "NOT RUN (outside run scope)"
+        question = row.get("question") or row.get("expected") or ""
+        open_rules.append(dict(id=identifier, case=row.get("case"), question=question, verdict=verdict))
     infeasible = [
         {k: json.dumps(v) for k, v in item.get("factors", {}).items()}
         for item in family.get("infeasible_pairs") or []
@@ -185,13 +342,23 @@ def check_family(path, verdicts):
     pairs = []
     for first, second in itertools.combinations(names, 2):
         for a, b in itertools.product(levels.get(first, []), levels.get(second, [])):
-            present = sorted(i for i, s in settings.items() if s.get(first) == a and s.get(second) == b)
+            present = sorted(
+                (i for i, s in settings.items() if s.get(first) == a and s.get(second) == b),
+                key=lambda i: (len(i), i),
+            )
             excused = {first: a, second: b} in infeasible
-            pairs.append(dict(factors=[first, second], levels=[a, b], rows=present, infeasible=excused))
-            if not present and not excused:
+            undecided = sorted(
+                i for i, s in open_settings.items() if s.get(first) == a and s.get(second) == b
+            )
+            pairs.append(dict(factors=[first, second], levels=[a, b], rows=present,
+                              open_rules=undecided, infeasible=excused))  # fmt: skip
+            if not present and not excused and not undecided:
                 errors.append(f"{where}: pair {first}={a}, {second}={b} is in no row")
     for control in family.get("matched_controls") or []:
         one, two = settings.get(control.get("row")), settings.get(control.get("partner"))
+        if {control.get("row"), control.get("partner")} & set(open_settings):
+            errors.append(f"{where}: matched control {control.get('row')} uses an open-rule row")
+            continue
         if one is None or two is None:
             errors.append(f"{where}: matched control {control} names unknown rows")
             continue
@@ -214,28 +381,34 @@ def check_family(path, verdicts):
             errors.append(f"{where}: four-corner on {pair} must vary only those two factors over four cells")
     refusals = []
     for refusal in family.get("refusals") or []:
-        verdict, _ = verdict_of(refusal.get("suite", suite), refusal.get("case"), verdicts)
+        verdict = require("refusal", refusal.get("case"), refusal.get("suite", suite), refusal.get("case"))
         refusals.append(dict(refusal, verdict=verdict))
-        if verdict in ("MISSING", "NONE"):
-            errors.append(f"{where}: refusal case {refusal.get('case')!r} does not exist")
     return {
         "family": where, "name": family.get("name"), "factors": names, "errors": errors,
-        "rows": row_verdicts, "pairs": pairs, "refusals": refusals,
+        "failures": failures, "rows": row_verdicts, "pairs": pairs, "refusals": refusals,
+        "open_rules": open_rules,
     }  # fmt: skip
 
 
-def build_report(outputs):
-    rows = index_rows()
+def build_report(outputs, scope, base=BATTERY):
+    excluded = {}
+    rows = index_rows(excluded=excluded)
     known = {(row["scope"], row["field"]) for row in rows}
-    problems = []
     scopes = {row["scope"] for row in rows}
-    if (len(rows), len(scopes)) != (EXPECTED_ROWS, EXPECTED_SCOPES):
+    problems, failures = [], []
+    domains = [row for row in rows if row["discrete"]]
+    levels = sum(len(row["discrete"]) for row in domains)
+    if (len(rows), len(scopes), len(domains), levels) != (
+        EXPECTED_ROWS, EXPECTED_SCOPES, EXPECTED_DOMAINS, EXPECTED_LEVELS
+    ):  # fmt: skip
         problems.append(
-            f"The reviewed index now has {len(rows)} rows in {len(scopes)} scopes, "
-            f"not {EXPECTED_ROWS} in {EXPECTED_SCOPES}"
+            f"The reviewed index now has {len(rows)} rows in {len(scopes)} scopes with "
+            f"{len(domains)} finite domains and {levels} levels, not {EXPECTED_ROWS}, "
+            f"{EXPECTED_SCOPES}, {EXPECTED_DOMAINS} and {EXPECTED_LEVELS}"
         )
-    verdicts = robot_verdicts(outputs)
-    entries, errors = load_evidence()
+    verdicts, executed = read_outputs(outputs)
+    failures += output_problems(outputs, executed, scope)
+    entries, errors = load_evidence(base)
     problems += errors
     by_row = defaultdict(list)
     for entry in entries:
@@ -243,120 +416,190 @@ def build_report(outputs):
         problems += entry_problems
         if entry_problems:
             continue
-        verdict, tags = verdict_of(entry.get("suite"), entry.get("case"), verdicts)
-        entry["verdict"] = verdict
-        entry["known_defect"] = "known-defect" in tags
-        if verdict == "MISSING":
+        entry["case_result"] = case_of(entry.get("suite"), entry.get("case"), verdicts, scope)
+        entry["class"] = entry_class(entry)
+        if entry["class"] == "missing case":
             problems.append(f"{entry['origin']}: case {entry['case']!r} is not in {entry['suite']}")
+        elif entry["class"] in ("failed", "skipped", "not run in scope", "known defect"):
+            failures.append(f"{entry['origin']}: {entry['case']!r} is {entry['case_result'].verdict}")
         by_row[(entry["scope"], entry["field"])].append(entry)
     report_rows = []
     for row in rows:
         mine = by_row.get((row["scope"], row["field"]), [])
-        counting = [e for e in mine if e["state"] in COUNTING]
-        if not counting:
-            problems.append(f"{row['scope']}.{row['field']}: no observed, read-back or unreachable entry")
+        name = f"{row['scope']}.{row['field']}"
+        row["class"] = row_class(mine)
+        if not any(e["state"] in CASE_STATES | {"unreachable"} for e in mine):
+            problems.append(f"{name}: no observed, read-back or unreachable entry")
+        elif row["class"] not in ("verified", "unreachable", "outside run scope"):
+            failures.append(f"{name}: not verified ({row['class']})")
         field_unreachable = any(e["state"] == "unreachable" and e["value"] in ("", "*") for e in mine)
-        uncovered = [
-            value for value in row["discrete"]
-            if not field_unreachable and not any(e["value"] == value and e["state"] in COUNTING for e in mine)
-        ]  # fmt: skip
-        for value in uncovered:
-            problems.append(f"{row['scope']}.{row['field']}: value {value} has no case, refusal or rationale")
-        report_rows.append(dict(row, entries=mine, uncovered_values=uncovered))
-    families = [check_family(path, verdicts) for path in sorted(BATTERY.glob("*/family.json"))]
+        values = {}
+        for value in row["discrete"]:
+            matching = [e for e in mine if e["value"] == value]
+            values[value] = "unreachable" if field_unreachable else row_class(matching)
+            if values[value] == "no entry":
+                problems.append(f"{name}: value {value} has no case, refusal or rationale")
+            elif values[value] not in ("verified", "unreachable", "outside run scope"):
+                failures.append(f"{name}: value {value} not verified ({values[value]})")
+        report_rows.append(dict(row, entries=mine, value_classes=values))
+    families = [check_family(path, verdicts, scope) for path in sorted(base.glob("*/family.json"))]
     for family in families:
         problems += family["errors"]
-    return summarize(report_rows, families, problems, outputs)
+        failures += family["failures"]
+    report = summarize(report_rows, families, problems, failures, outputs, scope)
+    report["index"] = {
+        "path": str(INDEX.relative_to(ROOT)),
+        "release_rows": len(rows),
+        "release_scopes": len(scopes),
+        "finite_domains": len(domains),
+        "release_levels": levels,
+        "expected": {"rows": EXPECTED_ROWS, "scopes": EXPECTED_SCOPES,
+                     "domains": EXPECTED_DOMAINS, "levels": EXPECTED_LEVELS},  # fmt: skip
+        "excluded_ovcs_only_rows": sum(excluded.values()),
+        "rows_per_scope": dict(sorted(Counter(row["scope"] for row in rows).items())),
+    }
+    report["outputs"] = {str(path): executed.get(str(path), 0) for path in outputs}
+    return report
 
 
-def row_status(row):
-    entries = [e for e in row["entries"] if e["state"] in COUNTING]
-    return dict(
-        has_case=any(e.get("verdict") not in (None, "MISSING", "NONE") for e in entries),
-        executed=any(e.get("verdict") in ("PASS", "FAIL", "SKIP") for e in entries),
-        passed=any(e.get("verdict") == "PASS" and not e["known_defect"] for e in entries)
-        or any(e["state"] == "unreachable" and e.get("verdict") in (None, "NONE", "PASS") for e in entries),
-    )
-
-
-def summarize(rows, families, problems, outputs):
-    totals = Counter()
-    by_state = {state: Counter() for state in STATES}
+def summarize(rows, families, problems, failures, outputs, scope):
+    by_class = Counter(row["class"] for row in rows)
     by_scope = defaultdict(Counter)
+    by_state = {state: Counter() for state in STATES}
+    by_layer = {layer: Counter() for layer in sorted(LAYERS)}
     defects = []
     for row in rows:
-        status = row_status(row)
-        row.update(status)
-        for key, value in status.items():
-            totals[key] += value
-            by_scope[row["scope"]][key] += value
         by_scope[row["scope"]]["rows"] += 1
+        by_scope[row["scope"]][row["class"]] += 1
         for entry in row["entries"]:
-            by_state[entry["state"]][entry.get("verdict") or "NONE"] += 1
-            if entry["known_defect"] and entry.get("verdict") == "FAIL":
+            case = entry.get("case_result")
+            if case is None:
+                verdict = "no case"
+            elif case.in_scope:
+                verdict = case.verdict
+            else:
+                verdict = "outside run scope"
+            by_state[entry["state"]][verdict] += 1
+            by_layer[entry["layer"]][verdict] += 1
+            if case is not None and case.known_defect and case.verdict == "FAIL":
                 defects.append(entry)
+    totals = {
+        "has a case": sum(
+            1 for r in rows
+            if any(e.get("case_result") and e["case_result"].verdict != "MISSING" for e in r["entries"])
+        ),
+        "case executed": sum(
+            1 for r in rows
+            if any(e.get("case_result") and e["case_result"].verdict in ("PASS", "FAIL", "SKIP")
+                   for e in r["entries"])
+        ),
+        "verified (case passed)": by_class["verified"],
+        "unreachable (rationale only)": by_class["unreachable"],
+    }  # fmt: skip
     return {
         "denominator": len(rows),
-        "outputs": [str(path) for path in outputs],
-        "totals": dict(totals),
-        "entries_by_state_and_verdict": {state: dict(counts) for state, counts in by_state.items()},
-        "scopes": {scope: dict(counts) for scope, counts in sorted(by_scope.items())},
+        "scope": scope.label(),
+        "totals": totals,
+        "rows_by_class": {name: by_class.get(name, 0) for name in ROW_CLASSES},
+        "entries_by_state_and_verdict": {state: dict(c) for state, c in by_state.items()},
+        "entries_by_layer_and_verdict": {layer: dict(c) for layer, c in by_layer.items()},
+        "scopes": {s: dict(c) for s, c in sorted(by_scope.items())},
         "known_defects": [{k: e[k] for k in ("scope", "field", "value", "suite", "case")} for e in defects],
+        "open_rules": [dict(r, family=f["family"]) for f in families for r in f.get("open_rules", [])],
         "rows": rows,
         "families": families,
         "problems": problems,
+        "failures": failures,
     }
 
 
 def markdown(report):
-    totals = report["totals"]
+    index = report["index"]
     lines = [
         "# Configuration battery coverage", "",
-        f"Denominator: **{report['denominator']}** release/10.1 rows of the reviewed field index.", "",
-        f"Robot outputs joined: {len(report['outputs']) or 'none (every case is NOT RUN)'}.", "",
-        "| Rows with a case | Case executed | Case passed or unreachable with rationale |",
-        "| --- | --- | --- |",
-        f"| {totals.get('has_case', 0)} | {totals.get('executed', 0)} | {totals.get('passed', 0)} |", "",
-        "Only PASS counts as verified. Unreachable rows need a source rationale, not a run.", "",
-        "## Entries by declared state and verdict", "",
-        "| State | " + " | ".join(VERDICTS) + " | No case |",
-        "| --- |" + " --- |" * (len(VERDICTS) + 1),
+        f"Denominator: **{report['denominator']}** release/10.1 rows in {index['release_scopes']} scopes, "
+        f"with **{index['finite_domains']}** finite domains and **{index['release_levels']}** release "
+        f"levels, read at run time from `{index['path']}` (pinned {index['expected']['rows']} / "
+        f"{index['expected']['scopes']} / {index['expected']['domains']} / {index['expected']['levels']}; "
+        f"{index['excluded_ovcs_only_rows']} OVCS-only rows excluded). "
+        "Evidence entries never form a denominator.", "",
+        f"Run scope: **{report['scope']}**. Cases outside it are NOT RUN in their own column.", "",
+        "Robot outputs (executed tests): "
+        + (", ".join(f"`{p}` ({n})" for p, n in report["outputs"].items()) or "none") + ".", "",
+        "| " + " | ".join(report["totals"]) + " |",
+        "| --- " * len(report["totals"]) + "|",
+        "| " + " | ".join(str(v) for v in report["totals"].values()) + " |", "",
+        "A row is verified only by a passing observed or read-back case; unreachable rows are "
+        "counted apart and never verified.", "",
+        "## Rows by class", "",
+        "| " + " | ".join(ROW_CLASSES) + " |", "| --- " * len(ROW_CLASSES) + "|",
+        "| " + " | ".join(str(report["rows_by_class"][c]) for c in ROW_CLASSES) + " |", "",
+        "## Evidence entries by declared state and verdict", "",
     ]  # fmt: skip
+    columns = (*VERDICTS, "outside run scope", "no case")
+    lines += ["| State | " + " | ".join(columns) + " |", "| --- " * (len(columns) + 1) + "|"]
     for state, counts in report["entries_by_state_and_verdict"].items():
-        cells = [str(counts.get(v, 0)) for v in VERDICTS] + [str(counts.get("NONE", 0))]
-        lines.append(f"| {state} | " + " | ".join(cells) + " |")
-    lines += ["", "## Scopes", "", "| Scope | Rows | With a case | Executed | Passed |", "| --- | --- | --- | --- | --- |"]
+        lines.append(f"| {state} | " + " | ".join(str(counts.get(c, 0)) for c in columns) + " |")
+    lines += ["", "## Evidence entries by layer and verdict", "",
+              "| Layer | " + " | ".join(columns) + " |", "| --- " * (len(columns) + 1) + "|"]  # fmt: skip
+    for layer, counts in report["entries_by_layer_and_verdict"].items():
+        lines.append(f"| {layer} | " + " | ".join(str(counts.get(c, 0)) for c in columns) + " |")
+    lines += ["", "## Scopes", "", "| Scope | Rows | " + " | ".join(ROW_CLASSES) + " |",
+              "| --- " * (len(ROW_CLASSES) + 2) + "|"]  # fmt: skip
     for scope, counts in report["scopes"].items():
-        lines.append(
-            f"| `{scope}` | {counts.get('rows', 0)} | {counts.get('has_case', 0)} | "
-            f"{counts.get('executed', 0)} | {counts.get('passed', 0)} |"
-        )
+        cells = [str(counts.get("rows", 0))] + [str(counts.get(c, 0)) for c in ROW_CLASSES]
+        lines.append(f"| `{scope}` | " + " | ".join(cells) + " |")
     if report["known_defects"]:
-        lines += ["", "## Known defects (failing, not coverage)", ""]
-        lines += [f"- `{d['scope']}.{d['field']}` = {d['value']}: {d['case']} ({d['suite']})" for d in report["known_defects"]]
-    lines += ["", "## Fields", "", "| Scope | Field | Value | Layer | State | Verdict | Robot case |", "| --- | --- | --- | --- | --- | --- | --- |"]
+        lines += ["", "## Known functional defects (failing, not coverage)", ""]
+        lines += [f"- `{d['scope']}.{d['field']}` = {d['value']}: {d['case']} ({d['suite']})"
+                  for d in report["known_defects"]]  # fmt: skip
+    lines += ["", "## Fields", "",
+              "| Scope | Field | Row class | Value | Layer | State | Verdict | Robot case or rationale |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- |"]  # fmt: skip
     for row in report["rows"]:
+        head = f"| `{row['scope']}` | `{row['field']}` | {row['class']} "
         if not row["entries"]:
-            lines.append(f"| `{row['scope']}` | `{row['field']}` | | | **no entry** | | |")
+            lines.append(head + "| | | | | |")
         for entry in row["entries"]:
-            verdict = entry.get("verdict", "")
-            if entry["known_defect"]:
-                verdict += " (known defect)"
+            case = entry.get("case_result")
+            verdict = "" if case is None else (case.verdict if case.in_scope else "NOT RUN (outside run scope)")
+            detail = entry["rationale"] if entry["state"] == "unreachable" else entry.get("case", "")
             lines.append(
-                f"| `{row['scope']}` | `{row['field']}` | {entry['value']} | {entry['layer']} | "
-                f"{entry['state']} | {verdict} | {entry.get('case', '')} |"
+                head + f"| {entry['value']} | {entry['layer']} | {entry['state']} | {verdict} | {detail} |"
             )
+        for value, value_class in row["value_classes"].items():
+            if value_class not in ("verified", "unreachable"):
+                lines.append(head + f"| {value} | | | {value_class} | declared value |")
     for family in report["families"]:
         lines += ["", f"## Family {family.get('name') or family['family']}", "",
-                  "A pair listed with rows only co-occurs there; matched controls and four corners carry the effect evidence.", ""]
+                  "A pair listed with rows only co-occurs there; matched controls and four corners "
+                  "carry the effect evidence.", ""]  # fmt: skip
         lines += [f"- Row {row}: {verdict}" for row, verdict in family.get("rows", {}).items()]
         for pair in family.get("pairs", []):
-            state = "infeasible" if pair["infeasible"] else (", ".join(pair["rows"]) or "absent")
-            lines.append(f"- Pair {pair['factors'][0]}={pair['levels'][0]} with {pair['factors'][1]}={pair['levels'][1]}: {state}")
+            if pair["rows"]:
+                where = ", ".join(pair["rows"])
+            elif pair["open_rules"]:
+                where = "present, open rule (" + ", ".join(pair["open_rules"]) + ")"
+            else:
+                where = "infeasible" if pair["infeasible"] else "absent"
+            lines.append(f"- Pair {pair['factors'][0]}={pair['levels'][0]} with "
+                         f"{pair['factors'][1]}={pair['levels'][1]}: {where}")  # fmt: skip
         lines += [f"- Refusal: {r.get('case')}: {r['verdict']}" for r in family.get("refusals", [])]
-    lines += ["", f"## Problems ({len(report['problems'])})", ""]
+        if family.get("open_rules"):
+            lines += ["", "Needs a product decision (open rules: recorded behaviour, never coverage):", ""]
+            lines += [f"- {r['id']}: {r['question']} (case {r['case']!r}: {r['verdict']})"
+                      for r in family["open_rules"]]  # fmt: skip
+    lines += ["", f"## Structural problems ({len(report['problems'])})", ""]
     lines += [f"- {problem}" for problem in report["problems"]] or ["None."]
+    lines += ["", f"## Not verified in this run's scope ({len(report['failures'])})", ""]
+    lines += [f"- {failure}" for failure in report["failures"]] or ["None."]
     return "\n".join(lines) + "\n"
+
+
+def serializable(value):
+    if isinstance(value, Case):
+        return {"verdict": value.verdict, "in_scope": value.in_scope, "known_defect": value.known_defect}
+    return str(value)
 
 
 def main(arguments=None):
@@ -366,20 +609,35 @@ def main(arguments=None):
     mode.add_argument("--report-only", action="store_true")
     parser.add_argument("--report-dir", type=Path, required=True)
     parser.add_argument("--robot-output", type=Path, action="append", default=[])
+    parser.add_argument("--require-lanes", default=",".join(LANES),
+                        help="comma-separated lanes this run executed: core, stack, browser")  # fmt: skip
+    parser.add_argument("--browser-set", choices=("pr", "all"), default="all")
     options = parser.parse_args(arguments)
-    report = build_report([path for path in options.robot_output if path.is_file()])
+    lanes = tuple(lane for lane in options.require_lanes.split(",") if lane)
+    unknown = set(lanes) - set(LANES)
+    if unknown:
+        parser.error(f"unknown lanes {sorted(unknown)}")
+    scope = RunScope(lanes, options.browser_set)
+    report = build_report([p for p in options.robot_output if p.is_file()], scope)
     options.report_dir.mkdir(parents=True, exist_ok=True)
-    (options.report_dir / "coverage.json").write_text(json.dumps(report, indent=2, default=str))
+    (options.report_dir / "coverage.json").write_text(json.dumps(report, indent=2, default=serializable))
     (options.report_dir / "coverage.md").write_text(markdown(report))
     totals = report["totals"]
     print(
-        f"Coverage of {report['denominator']} rows: {totals.get('has_case', 0)} with a case, "
-        f"{totals.get('executed', 0)} executed, {totals.get('passed', 0)} passed; "
-        f"{len(report['problems'])} problems. Report: {options.report_dir / 'coverage.md'}"
+        f"Coverage of {report['denominator']} rows ({report['scope']}): "
+        + ", ".join(f"{value} {name}" for name, value in totals.items())
+        + f"; {len(report['problems'])} structural problems, {len(report['failures'])} not verified, "
+        f"{len(report['open_rules'])} open rules awaiting a product decision. "
+        f"Report: {options.report_dir / 'coverage.md'}"
     )
-    if options.strict and report["problems"]:
-        for problem in report["problems"]:
-            print(problem, file=sys.stderr)
+    index = report["index"]
+    actual = (index["release_rows"], index["release_scopes"], index["finite_domains"], index["release_levels"])
+    if actual != (EXPECTED_ROWS, EXPECTED_SCOPES, EXPECTED_DOMAINS, EXPECTED_LEVELS):
+        print(f"The reviewed index drifted: {index}", file=sys.stderr)
+        return 1
+    if options.strict and (report["problems"] or report["failures"]):
+        for line in report["problems"] + report["failures"]:
+            print(line, file=sys.stderr)
         return 1
     return 0
 

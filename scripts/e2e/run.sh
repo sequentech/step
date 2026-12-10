@@ -42,6 +42,13 @@ install_robot() {
     python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps \
         --no-compile --require-hashes --target "$1" -r scripts/e2e/robot/requirements.txt
 }
+# Playwright for the driver's interpreter (CPython 3.11, Linux x86_64), shared with portal-browser.
+install_browser() {
+    python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps \
+        --no-compile --require-hashes --python-version 3.11 --implementation cp \
+        --platform manylinux_2_28_x86_64 --platform manylinux1_x86_64 --upgrade \
+        --target "$1" -r "$battery/portal/requirements-browser.txt"
+}
 dry_run() {
     PYTHONPATH="$1" python3 -m robot --dryrun --pythonpath . --output NONE --log NONE \
         --report NONE --name 'Dry run' "${suites[@]}"
@@ -64,7 +71,7 @@ if $down && [[ -z ${STEP_E2E_PROJECT:-} ]]; then
 fi
 export STEP_E2E_PROJECT=${STEP_E2E_PROJECT:-step-robot-10-1-$(id -u)-$$-$RANDOM}
 if ! python3 scripts/e2e/project_lock.py --check "$STEP_E2E_PROJECT"; then
-    exec python3 scripts/e2e/project_lock.py "$STEP_E2E_PROJECT" "$root/scripts/e2e/run.sh" "${original[@]}"
+    exec python3 scripts/e2e/project_lock.py "$STEP_E2E_PROJECT" "$root/scripts/e2e/run.sh" ${original[@]+"${original[@]}"}
 fi
 
 export STEP_E2E_IMAGE_TAG=${STEP_E2E_IMAGE_TAG:-$(git rev-parse --short=12 HEAD)}
@@ -78,6 +85,10 @@ export STEP_E2E_UID=$(id -u) STEP_E2E_GID=$(id -g)
 marker="$STEP_E2E_OUTPUT_DIR/.robot-project"
 files=(-f .devcontainer/docker-compose.yml -f .devcontainer/docker-compose-robot.yml)
 if [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then files+=(-f "$STEP_E2E_COMPOSE_OVERLAY"); fi
+# Overlay services mount the Robot libraries, so they exist before any Compose call.
+libraries=$(mktemp -d)
+trap 'rm -rf -- "$libraries"' EXIT
+export STEP_E2E_ROBOT_LIBRARIES=$libraries
 compose() {
     docker compose -p "$STEP_E2E_PROJECT" --env-file .devcontainer/.env.development \
         --profile full --profile e2e "${files[@]}" "$@"
@@ -106,12 +117,23 @@ for resource in container network volume; do
     if [[ -n $found ]]; then echo "Compose project $STEP_E2E_PROJECT is in use" >&2; exit 1; fi
 done
 [[ -f .devcontainer/.env ]] || cp .devcontainer/.env.development .devcontainer/.env
-libraries=$(mktemp -d)
-trap 'rm -rf -- "$libraries"' EXIT
 install_robot "$libraries"
 dry_run "$libraries"
+if selected browser && [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then install_browser "$libraries"; fi
 
-if $images; then compose build postgres postgres-b3 configure-minio keycloak harvest immudb; fi
+# Services an overlay adds start with the stack unless STEP_E2E_EXTRA_SERVICES names them.
+if [[ -z ${STEP_E2E_EXTRA_SERVICES+set} && -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
+    base=$(docker compose -p "$STEP_E2E_PROJECT" --env-file .devcontainer/.env.development \
+        --profile full --profile e2e -f .devcontainer/docker-compose.yml \
+        -f .devcontainer/docker-compose-robot.yml config --services | sort)
+    STEP_E2E_EXTRA_SERVICES=$(comm -13 <(printf '%s\n' "$base") \
+        <(compose config --services | sort) | tr '\n' ' ')
+fi
+read -r -a extra_services <<< "${STEP_E2E_EXTRA_SERVICES:-}"
+
+if $images; then
+    compose build postgres postgres-b3 configure-minio keycloak harvest immudb ${extra_services[@]+"${extra_services[@]}"}
+fi
 stack_lanes=false
 for lane in plurality stack browser; do if selected "$lane"; then stack_lanes=true; fi; done
 if $build && $stack_lanes; then scripts/e2e/build.sh; elif $build; then scripts/e2e/build.sh --core-only; fi
@@ -123,7 +145,6 @@ fi
 services=(devcontainer postgres postgres-keycloak postgres-b3 minio configure-minio
           graphql-engine data-connector-agent keycloak rabbitmq immudb immudb-init
           b3 trustee1 trustee2 harvest windmill beat)
-read -r -a extra_services <<< "${STEP_E2E_EXTRA_SERVICES:-}"
 results="$STEP_E2E_OUTPUT_DIR/robot"
 failed=()
 robot_in() {
@@ -137,11 +158,11 @@ robot_in() {
 lane_filters() {
     local tag=$1
     if ((${#includes[@]})); then
-        for include in "${includes[@]}"; do printf '%s\n' --include "${tag}AND${include}"; done
+        for include in ${includes[@]+"${includes[@]}"}; do printf '%s\n' --include "${tag}AND${include}"; done
     else
         printf '%s\n' --include "$tag"
     fi
-    for filter in "${filters[@]}"; do printf '%s\n' "$filter"; done
+    for filter in ${filters[@]+"${filters[@]}"}; do printf '%s\n' "$filter"; done
 }
 report() {
     local outputs=()
@@ -152,10 +173,17 @@ report() {
         PYTHONPATH="$libraries" python3 -m robot.rebot --name 'Configuration battery' \
             --outputdir "$results/combined" --output output.xml --nostatusrc "${outputs[@]}" || true
     fi
-    local mode=--report-only
+    local mode=--report-only ran=() set=pr
     [[ ${STEP_E2E_COVERAGE:-report} == strict ]] && mode=--strict
+    $nightly && set=all
+    for lane in core stack browser; do
+        selected "$lane" || continue
+        [[ $lane == browser && -z ${STEP_E2E_COMPOSE_OVERLAY:-} ]] && continue
+        ran+=("$lane")
+    done
     PYTHONPATH="$libraries" python3 "$battery/coverage/coverage.py" "$mode" \
-        --report-dir "$STEP_E2E_OUTPUT_DIR/coverage" "${outputs[@]/#/--robot-output=}" \
+        --require-lanes "$(IFS=,; echo "${ran[*]}")" --browser-set "$set" \
+        --report-dir "$STEP_E2E_OUTPUT_DIR/coverage" ${outputs[@]+"${outputs[@]/#/--robot-output=}"} \
         || failed+=(coverage)
     python3 "$battery/coverage/scan_artifacts.py" "$STEP_E2E_OUTPUT_DIR" || failed+=(secret-scan)
 }
@@ -186,12 +214,13 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 if selected core; then
-    mapfile -t args < <(lane_filters lane-core)
+    args=()
+    while IFS= read -r arg; do args+=("$arg"); done < <(lane_filters lane-core)
     robot_in driver core --name 'Core lane' "${args[@]}" "$battery"
 fi
 $stack_lanes || exit 0
 
-compose up --detach --wait --wait-timeout 900 "${services[@]}" "${extra_services[@]}"
+compose up --detach --wait --wait-timeout 900 "${services[@]}" ${extra_services[@]+"${extra_services[@]}"}
 bootstrap() { compose run --rm --no-deps driver -m scripts.e2e.journeys.bootstrap; }
 if bootstrap; then
     :
@@ -203,13 +232,14 @@ else
     bootstrap
 fi
 if selected plurality; then
-    plain=("${filters[@]}")
-    for include in "${includes[@]}"; do plain+=(--include "$include"); done
-    robot_in driver plurality "${plain[@]}" \
+    plain=(${filters[@]+"${filters[@]}"})
+    for include in ${includes[@]+"${includes[@]}"}; do plain+=(--include "$include"); done
+    robot_in driver plurality ${plain[@]+"${plain[@]}"} \
         --variable "ELECTORATE:${STEP_ROBOT_ELECTORATE:-5}" scripts/e2e/robot/plurality.robot
 fi
 if selected stack; then
-    mapfile -t args < <(lane_filters lane-stack)
+    args=()
+    while IFS= read -r arg; do args+=("$arg"); done < <(lane_filters lane-stack)
     robot_in driver stack --name 'Stack lane' "${args[@]}" "$battery"
 fi
 if selected browser; then
@@ -218,7 +248,8 @@ if selected browser; then
     else
         scope='lane-browserANDpr'
         $nightly && scope='lane-browser'
-        mapfile -t args < <(lane_filters "$scope")
+        args=()
+        while IFS= read -r arg; do args+=("$arg"); done < <(lane_filters "$scope")
         robot_in "${STEP_E2E_BROWSER_DRIVER:-driver}" browser --name 'Browser lane' "${args[@]}" "$battery"
     fi
 fi

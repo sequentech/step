@@ -349,22 +349,23 @@ class ElectionRules:
         (contest,) = [c for c in self.result["contests"] if not c.get("acclaimed")]
         return contest
 
-    @keyword("the voter should ${outcome} before continuing")
+    @keyword("the ballot rules should ${outcome} the voter before continuing")
     def next_outcome(self, outcome):
+        """`stop` is the Next button rule, `warn` the warning dialog rule of the voting screen."""
         expected = {
-            "be stopped": (True, None),
-            "not be stopped": (False, None),
-            "be warned": (None, True),
-            "not be warned": (None, False),
+            "stop": (True, None),
+            "not stop": (False, None),
+            "warn": (None, True),
+            "not warn": (None, False),
         }[outcome]
         blocks, warns = expected
         if blocks is not None and self.result["blocks_next"] != blocks:
             raise AssertionError(
-                f"Expected the voter {outcome}; the next button rule returned {self.result['blocks_next']}"
+                f"Expected the rules to {outcome} the voter; the next button rule returned {self.result['blocks_next']}"
             )
         if warns is not None and self.result["warns_at_next"] != warns:
             raise AssertionError(
-                f"Expected the voter {outcome}; the warning dialog rule returned {self.result['warns_at_next']}"
+                f"Expected the rules to {outcome} the voter; the warning dialog rule returned {self.result['warns_at_next']}"
             )
 
     @keyword("the contest should count as ${state}")

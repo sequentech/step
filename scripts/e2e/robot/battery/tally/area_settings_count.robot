@@ -12,16 +12,16 @@ Test Teardown    Remove the count's working files
 Test Tags        lane-core
 
 *** Test Cases ***
-An area without tally settings counts every ballot once
-    [Tags]    scope:area.annotations
+Velvet counts every ballot of an area without tally settings once
+    [Tags]    scope:area.annotations    layer:tally-behaviour
     Given a plurality contest with the fixed voters in North and South side by side
     When the count runs
     Then the weight velvet applied to North is 1
     And the results of North alone read Alice 3, Bob 1, Carol 0
     And the contest totals read Alice 4, Bob 3, Carol 2
 
-Process all ballots gives an instant-runoff area its own candidate totals
-    [Tags]    scope:area.annotations
+Velvet gives an instant-runoff area set to process all ballots its own candidate totals
+    [Tags]    scope:area.annotations    layer:tally-behaviour
     Given an instant-runoff contest with the fixed voters in North and South side by side
     And North uses the area tally operation process-ballots-all
     When the count runs
@@ -29,8 +29,8 @@ Process all ballots gives an instant-runoff area its own candidate totals
     And the results of South list no candidate totals
     And the contest totals read Alice 4, Bob 5, Carol 0
 
-Skip candidate results hides a plurality area's candidate totals
-    [Tags]    scope:area.annotations
+Velvet hides the candidate totals of a plurality area set to skip candidate results
+    [Tags]    scope:area.annotations    layer:tally-behaviour
     Given a plurality contest with the fixed voters in North and South side by side
     And South uses the area tally operation skip-candidate-results
     When the count runs
@@ -38,20 +38,20 @@ Skip candidate results hides a plurality area's candidate totals
     And the results of North alone read Alice 3, Bob 1, Carol 0
     And the ballots counted for the contest are 9 valid out of 9
 
-Aggregate results is refused for a plurality area
-    [Tags]    scope:area.annotations    expected-refusal
+Velvet refuses the aggregate results operation for a plurality area
+    [Tags]    scope:area.annotations    expected-refusal    layer:expected-refusal
     Given a plurality contest with the fixed voters in North and South side by side
     And South uses the area tally operation aggregate-results
     Then the count is refused with a message containing "is not supported for PluralityAtLarge at Area level"
 
-Aggregate results is refused for an instant-runoff area
-    [Tags]    scope:area.annotations    expected-refusal
+Velvet refuses the aggregate results operation for an instant-runoff area
+    [Tags]    scope:area.annotations    expected-refusal    layer:expected-refusal
     Given an instant-runoff contest with the fixed voters in North and South side by side
     And South uses the area tally operation aggregate-results
     Then the count is refused with a message containing "is not supported for InstantRunoff at Area level"
 
-A parent area reports the roll-up of its children
-    [Tags]    scope:area
+Velvet reports a parent area's roll-up of its children
+    [Tags]    scope:area    layer:tally-behaviour
     Given a contest electing one of Alice, Bob and Carol by plurality-at-large
     And the areas North and South are children of Region
     And the voters of North prefer    @{NORTH VOTERS}
@@ -60,8 +60,8 @@ A parent area reports the roll-up of its children
     Then the Region roll-up of its child areas reads Alice 4, Bob 3, Carol 2
     And the results of Region alone read Alice 0, Bob 0, Carol 0
 
-An approved IN_PERSON paper count is reported under its own channel
-    [Tags]    scope:tally_sheet
+Velvet reports an approved IN_PERSON paper count under its own channel
+    [Tags]    scope:tally_sheet    layer:tally-behaviour
     Given a plurality contest with the fixed voters in North and South side by side
     And South has an approved IN_PERSON tally sheet counting    &{SOUTH PAPER COUNT}
     When the count runs
@@ -69,8 +69,8 @@ An approved IN_PERSON paper count is reported under its own channel
     And the contest participation by channel is    ONLINE=9    IN_PERSON=2
     And the contest totals read Alice 4, Bob 5, Carol 2
 
-Approved PAPER and POSTAL counts are reported under separate channels
-    [Tags]    scope:tally_sheet
+Velvet reports approved PAPER and POSTAL counts under separate channels
+    [Tags]    scope:tally_sheet    layer:tally-behaviour
     Given a plurality contest with the fixed voters in North and South side by side
     And South has an approved PAPER tally sheet counting    Alice=0    Bob=2    Carol=0
     And South has an approved POSTAL tally sheet counting    Alice=1    Bob=0    Carol=0

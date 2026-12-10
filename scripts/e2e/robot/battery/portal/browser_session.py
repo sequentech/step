@@ -1,0 +1,167 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+"""A real browser for Robot keyword libraries, shared by the portal and admin lanes.
+
+One browser process per Robot run (reached through PORTAL_BROWSER_WS_ENDPOINT,
+or launched locally); one fresh context, with no cookies or storage, per case.
+Credentials are passed to `keycloak_login` as Python values, never as Robot
+arguments, and nothing here logs a URL query, a field value or a header.
+"""
+
+import atexit
+import json
+import os
+import shutil
+import tempfile
+import time
+from pathlib import Path
+
+from robot.api import logger
+from robot.libraries.BuiltIn import BuiltIn
+
+from scripts.e2e.robot.battery.portal import observations as seen
+
+TRANSITION_MS = 90_000
+ACTION_MS = 30_000
+
+_shared = {}
+_staged = []
+
+
+def _stop():
+    browser, playwright = _shared.pop("browser", None), _shared.pop("playwright", None)
+    if browser is not None:
+        browser.close()
+    if playwright is not None:
+        playwright.stop()
+
+
+def browser():
+    """The run's browser, started on first use."""
+    if "browser" not in _shared:
+        from playwright.sync_api import sync_playwright
+
+        options = seen.launch_options()
+        playwright = sync_playwright().start()
+        endpoint = os.environ.get("PORTAL_BROWSER_WS_ENDPOINT")
+        if endpoint:
+            started = playwright.chromium.connect(
+                endpoint, headers={"x-playwright-launch-options": json.dumps(options)}
+            )
+        else:
+            started = playwright.chromium.launch(
+                executable_path=os.environ.get("CHROMIUM_EXECUTABLE_PATH") or None, **options
+            )
+        _shared.update(playwright=playwright, browser=started)
+        atexit.register(_stop)
+    return _shared["browser"]
+
+
+def new_page():
+    """A fresh context and page; close it with `close_page`."""
+    context = browser().new_context(
+        viewport={"width": 1280, "height": 900}, locale="en-US", accept_downloads=True
+    )
+    page = context.new_page()
+    page.set_default_timeout(ACTION_MS)
+    return page
+
+
+def close_page(page):
+    if page is not None:
+        try:
+            page.context.close()
+        except Exception as error:  # noqa: BLE001 - teardown keeps going
+            logger.warn(f"Closing the browser context failed: {type(error).__name__}")
+
+
+def path_of(page):
+    """The page path without query or fragment, which may carry OAuth codes."""
+    try:
+        return page.evaluate("window.location.pathname")
+    except Exception as error:  # noqa: BLE001 - diagnostics only
+        return f"unknown ({type(error).__name__})"
+
+
+def first_visible(page, choices, timeout_ms=TRANSITION_MS):
+    """Wait until one of {name: selector} is visible and return its name."""
+    deadline = time.monotonic() + timeout_ms / 1000
+    while time.monotonic() < deadline:
+        for name, selector in choices.items():
+            if page.locator(selector).first.is_visible():
+                return name
+        page.wait_for_timeout(250)
+    raise AssertionError(
+        f"None of {', '.join(choices)} appeared within {timeout_ms // 1000}s "
+        f"(page path {path_of(page)})"
+    )
+
+
+def keycloak_login(page, fields, password):
+    """Fill a Keycloak login page: named text fields, then the password and submit.
+
+    `fields` maps input names (for example `username`) to values. The password goes
+    into the plain field or the structured PIN field, whichever the realm renders.
+    """
+    page.locator("#kc-login").wait_for(timeout=TRANSITION_MS)
+    for name, value in fields.items():
+        box = page.locator(f'input[name="{name}"]')
+        if box.count():
+            box.fill(value)
+    pin = page.locator("#structured-password")
+    if pin.count() and pin.is_visible():
+        pin.click()
+        pin.press_sequentially(password)
+    else:
+        page.locator('input[name="password"]').fill(password)
+    page.locator("#kc-login").click()
+
+
+def screenshot(page, name, mask=()):
+    """Capture the visible page as <name>.png, kept only if the case passes.
+
+    Refused (an assertion error) on login pages and authentication addresses.
+    Each selector in `mask` must match exactly one element, which is painted over.
+    """
+    reason = seen.capture_refusal(
+        page.url,
+        os.environ.get("KEYCLOAK_URL", ""),
+        page.locator('input[type="password"]').count(),
+    )
+    if reason:
+        raise AssertionError(f"Screenshot {name} refused: {reason}")
+    covers = []
+    for selector in mask:
+        cover = page.locator(selector)
+        if cover.count() != 1:
+            raise AssertionError(f"Screenshot {name} refused: cannot mask {selector}")
+        covers.append(cover)
+    staged = Path(tempfile.mkdtemp(prefix="screenshot-")) / "page.png"
+    page.screenshot(path=str(staged), mask=covers, mask_color="#9e9e9e")
+    _staged.append((staged, name))
+
+
+def publish_screenshots(passed):
+    """Move the case's screenshots to <Robot output>/<name>.png when it passed."""
+    output = Path(BuiltIn().get_variable_value("${OUTPUT DIR}"))
+    for staged, name in _staged:
+        if passed:
+            target = output / f"{name}.png"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(staged), target)
+            link = f"{name}.png"
+            logger.info(f'{name}<br><a href="{link}"><img src="{link}" width="640"></a>', html=True)
+        shutil.rmtree(staged.parent, ignore_errors=True)
+    _staged.clear()
+
+
+def texts_by_role(page, role, name=None):
+    """Visible inner texts of the elements with an ARIA role (optionally an accessible name)."""
+    found = page.get_by_role(role, name=name) if name else page.get_by_role(role)
+    return [text.strip() for text in found.all_inner_texts()]
+
+
+def shows_text(page, text, exact=True):
+    """Whether some visible element carries the text."""
+    found = page.get_by_text(text, exact=exact)
+    return any(found.nth(i).is_visible() for i in range(found.count()))

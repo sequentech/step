@@ -11,21 +11,21 @@ Documentation    Which election settings reach the ballot voters download, which
 ...              builds the ballot style, and the case reads the value back from it. This is
 ...              not an observation of the voting portal screens.
 Resource         election.resource
-Test Tags        lane-core    layer:import-persistence-publication-contract
+Test Tags        lane-core
 
 *** Test Cases ***
-Audit button shown is published
-    [Tags]    scope:election.presentation    field:audit_button_cfg
+The published ballot carries: audit button shown
+    [Tags]    scope:election.presentation    field:audit_button_cfg    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     audit_button_cfg    show
 
-Audit button hidden is published
-    [Tags]    scope:election.presentation    field:audit_button_cfg
+The published ballot carries: audit button hidden
+    [Tags]    scope:election.presentation    field:audit_button_cfg    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     audit_button_cfg    not-show
 
-Audit button inside help is published
-    [Tags]    scope:election.presentation    field:audit_button_cfg
+The published ballot carries: audit button inside help
+    [Tags]    scope:election.presentation    field:audit_button_cfg    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     audit_button_cfg    show-in-help
 
@@ -34,13 +34,13 @@ An unknown audit button setting is refused at publication
     [Template]    The election presentation setting is refused at publication
     audit_button_cfg    sometimes    unknown variant `sometimes`
 
-Asking for cast confirmation is published
-    [Tags]    scope:election.presentation    field:cast_vote_confirm    value:true
+The published ballot carries: asking for cast confirmation
+    [Tags]    scope:election.presentation    field:cast_vote_confirm    value:true    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     cast_vote_confirm    true
 
-Not asking for cast confirmation is published
-    [Tags]    scope:election.presentation    field:cast_vote_confirm    value:false
+The published ballot carries: not asking for cast confirmation
+    [Tags]    scope:election.presentation    field:cast_vote_confirm    value:false    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     cast_vote_confirm    false
 
@@ -49,13 +49,13 @@ A cast confirmation that is not true or false is refused at publication
     [Template]    The election presentation setting is refused at publication
     cast_vote_confirm    "yes"    expected a boolean
 
-Gold level authentication for casting is published
-    [Tags]    scope:election.presentation    field:cast_vote_gold_level
+The published ballot carries: gold level authentication for casting
+    [Tags]    scope:election.presentation    field:cast_vote_gold_level    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     cast_vote_gold_level    gold-level
 
-No gold level for casting is published
-    [Tags]    scope:election.presentation    field:cast_vote_gold_level
+The published ballot carries: no gold level for casting
+    [Tags]    scope:election.presentation    field:cast_vote_gold_level    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     cast_vote_gold_level    no-gold-level
 
@@ -64,28 +64,28 @@ An unknown gold level policy is refused at publication
     [Template]    The election presentation setting is refused at publication
     cast_vote_gold_level    platinum    unknown variant `platinum`
 
-Generating the consolidated report is published
-    [Tags]    scope:election.presentation    field:consolidated_report_policy
+The published ballot carries: generating the consolidated report
+    [Tags]    scope:election.presentation    field:consolidated_report_policy    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     consolidated_report_policy    generate
 
-Not generating the consolidated report is published
-    [Tags]    scope:election.presentation    field:consolidated_report_policy
+The published ballot carries: not generating the consolidated report
+    [Tags]    scope:election.presentation    field:consolidated_report_policy    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     consolidated_report_policy    do-not-generate
 
-Alphabetical contest order is published
-    [Tags]    scope:election.presentation    field:contests_order
+The published ballot carries: alphabetical contest order
+    [Tags]    scope:election.presentation    field:contests_order    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     contests_order    alphabetical
 
-Custom contest order is published
-    [Tags]    scope:election.presentation    field:contests_order
+The published ballot carries: custom contest order
+    [Tags]    scope:election.presentation    field:contests_order    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     contests_order    custom
 
-Random contest order is published
-    [Tags]    scope:election.presentation    field:contests_order
+The published ballot carries: random contest order
+    [Tags]    scope:election.presentation    field:contests_order    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     contests_order    random
 
@@ -94,28 +94,28 @@ An unknown contest order is refused at publication
     [Template]    The election presentation setting is refused at publication
     contests_order    by-size    unknown variant `by-size`
 
-Election style sheet text is published
-    [Tags]    scope:election.presentation    field:css
+The published ballot carries: election style sheet text
+    [Tags]    scope:election.presentation    field:css    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     css    ".ballot { color: black; }"
 
-Election voting period dates are published
-    [Tags]    scope:election.presentation    field:dates
+The published ballot carries: election voting period dates
+    [Tags]    scope:election.presentation    field:dates    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     dates    {"start_date": "2026-11-02T08:00:00Z", "end_date": "2026-11-02T20:00:00Z"}
 
-Election translations are published
-    [Tags]    scope:election.presentation    field:i18n
+The published ballot carries: election translations
+    [Tags]    scope:election.presentation    field:i18n    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     i18n    {"en": {"name": "City council"}, "fr": {"name": "Conseil municipal"}}
 
-No grace period is published
-    [Tags]    scope:election.presentation    field:grace_period_policy
+The published ballot carries: no grace period
+    [Tags]    scope:election.presentation    field:grace_period_policy    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     grace_period_policy    no-grace-period
 
-A grace period without alert is published
-    [Tags]    scope:election.presentation    field:grace_period_policy
+The published ballot carries: a grace period without alert
+    [Tags]    scope:election.presentation    field:grace_period_policy    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     grace_period_policy    grace-period-without-alert
 
@@ -124,13 +124,13 @@ An unknown grace period policy is refused at publication
     [Template]    The election presentation setting is refused at publication
     grace_period_policy    grace-period-with-alert    unknown variant `grace-period-with-alert`
 
-A grace period of zero seconds is published
-    [Tags]    scope:election.presentation    field:grace_period_secs    value:0
+The published ballot carries: a grace period of zero seconds
+    [Tags]    scope:election.presentation    field:grace_period_secs    value:0    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     grace_period_secs    0
 
-A grace period of fifteen minutes is published
-    [Tags]    scope:election.presentation    field:grace_period_secs    value:900
+The published ballot carries: a grace period of fifteen minutes
+    [Tags]    scope:election.presentation    field:grace_period_secs    value:900    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     grace_period_secs    900
 
@@ -139,33 +139,33 @@ A negative grace period is refused at publication
     [Template]    The election presentation setting is refused at publication
     grace_period_secs    -1    invalid value: integer `-1`
 
-The grace period flag true is published
-    [Tags]    scope:election.presentation    field:is_grace_priod    value:true
+The published ballot carries: the grace period flag true
+    [Tags]    scope:election.presentation    field:is_grace_priod    value:true    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     is_grace_priod    true
 
-The grace period flag false is published
-    [Tags]    scope:election.presentation    field:is_grace_priod    value:false
+The published ballot carries: the grace period flag false
+    [Tags]    scope:election.presentation    field:is_grace_priod    value:false    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     is_grace_priod    false
 
-Allowing the initialization report is published
-    [Tags]    scope:election.presentation    field:init_report
+The published ballot carries: allowing the initialization report
+    [Tags]    scope:election.presentation    field:init_report    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     init_report    allowed
 
-Disallowing the initialization report is published
-    [Tags]    scope:election.presentation    field:init_report
+The published ballot carries: disallowing the initialization report
+    [Tags]    scope:election.presentation    field:init_report    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     init_report    disallowed
 
-Requiring the initialization report is published
-    [Tags]    scope:election.presentation    field:initialization_report_policy
+The published ballot carries: requiring the initialization report
+    [Tags]    scope:election.presentation    field:initialization_report_policy    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     initialization_report_policy    required
 
-Not requiring the initialization report is published
-    [Tags]    scope:election.presentation    field:initialization_report_policy
+The published ballot carries: not requiring the initialization report
+    [Tags]    scope:election.presentation    field:initialization_report_policy    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     initialization_report_policy    not-required
 
@@ -173,77 +173,82 @@ An initialization report flag inside the election presentation is dropped at pub
     [Documentation]    The TypeScript ElectionPresentation declares initialization_report_generated,
     ...    but the release Rust ElectionPresentation has no such field, so publication drops it.
     ...    The real flag is the election column of the same name, set by windmill.
-    [Tags]    scope:election.presentation    field:initialization_report_generated
+    [Tags]    scope:election.presentation    field:initialization_report_generated    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is dropped at publication
     initialization_report_generated    required
 
-Manual start always allowed is published
-    [Tags]    scope:election.presentation    field:manual_start_voting_period
+An initialization report flag not-required inside the election presentation is dropped at publication
+    [Tags]    scope:election.presentation    field:initialization_report_generated    layer:import-persistence-publication-contract
+    [Template]    The election presentation setting is dropped at publication
+    initialization_report_generated    not-required
+
+The published ballot carries: manual start always allowed
+    [Tags]    scope:election.presentation    field:manual_start_voting_period    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     manual_start_voting_period    allowed
 
-Manual start only after the initialization report is published
-    [Tags]    scope:election.presentation    field:manual_start_voting_period
+The published ballot carries: manual start only after the initialization report
+    [Tags]    scope:election.presentation    field:manual_start_voting_period    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     manual_start_voting_period    only-when-initialization-report-has-been-performed
 
-No security confirmation is published
-    [Tags]    scope:election.presentation    field:security_confirmation_policy
+The published ballot carries: no security confirmation
+    [Tags]    scope:election.presentation    field:security_confirmation_policy    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     security_confirmation_policy    none
 
-A mandatory security confirmation is published
-    [Tags]    scope:election.presentation    field:security_confirmation_policy
+The published ballot carries: a mandatory security confirmation
+    [Tags]    scope:election.presentation    field:security_confirmation_policy    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     security_confirmation_policy    mandatory
 
-The election position among elections is published
-    [Tags]    scope:election.presentation    field:sort_order
+The published ballot carries: the election position among elections
+    [Tags]    scope:election.presentation    field:sort_order    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     sort_order    3
 
-The election name as start screen title is published
-    [Tags]    scope:election.presentation    field:start_screen_title_policy
+The published ballot carries: the election name as start screen title
+    [Tags]    scope:election.presentation    field:start_screen_title_policy    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     start_screen_title_policy    election
 
-The event name as start screen title is published
-    [Tags]    scope:election.presentation    field:start_screen_title_policy
+The published ballot carries: the event name as start screen title
+    [Tags]    scope:election.presentation    field:start_screen_title_policy    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     start_screen_title_policy    election-event
 
-Tally always allowed is published
-    [Tags]    scope:election.presentation    field:tally
+The published ballot carries: tally always allowed
+    [Tags]    scope:election.presentation    field:tally    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     tally    always-allow
 
-Tally allowed when the voting period ends is published
-    [Tags]    scope:election.presentation    field:tally
+The published ballot carries: tally allowed when the voting period ends
+    [Tags]    scope:election.presentation    field:tally    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     tally    allow-when-voting-period-ends
 
-Ending the voting period allowed is published
-    [Tags]    scope:election.presentation    field:voting_period_end
+The published ballot carries: ending the voting period allowed
+    [Tags]    scope:election.presentation    field:voting_period_end    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     voting_period_end    allowed
 
-Ending the voting period disallowed is published
-    [Tags]    scope:election.presentation    field:voting_period_end
+The published ballot carries: ending the voting period disallowed
+    [Tags]    scope:election.presentation    field:voting_period_end    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     voting_period_end    disallowed
 
-Back from voting to the election list is published
-    [Tags]    scope:election.presentation    field:voting_screen_back_policy
+The published ballot carries: back from voting to the election list
+    [Tags]    scope:election.presentation    field:voting_screen_back_policy    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     voting_screen_back_policy    election-selection-screen
 
-Back from voting to the start screen is published
-    [Tags]    scope:election.presentation    field:voting_screen_back_policy
+The published ballot carries: back from voting to the start screen
+    [Tags]    scope:election.presentation    field:voting_screen_back_policy    layer:import-persistence-publication-contract
     [Template]    The election presentation setting is published unchanged
     voting_screen_back_policy    start-screen
 
 An election without presentation is published with the release defaults
-    [Tags]    scope:election    field:presentation    value:absent
+    [Tags]    scope:election    field:presentation    value:absent    layer:import-persistence-publication-contract
     Given A council contest with permissive policies where voters choose between 0 and 2 candidates
     And the election setting presentation is <absent>
     When the administrator publishes the ballot
@@ -272,7 +277,7 @@ English as the election's default language publishes the English contest name
     When the administrator publishes the ballot
     Then the published contest setting name should be Council
 
-Declining to vote is accepted when the election enables it
+Release ballot encryption accepts a declined ballot when the election enables declining
     [Tags]    scope:election.presentation    field:decline_to_vote_policy    value:enabled    layer:core-library
     Given A council contest with permissive policies where voters choose between 0 and 2 candidates
     And the event encrypts all contests of a ballot together
@@ -281,7 +286,7 @@ Declining to vote is accepted when the election enables it
     Then the published election presentation setting decline_to_vote_policy should be enabled
     And the ballot should be encrypted
 
-Declining to vote is refused when the election disables it
+Release ballot encryption refuses a declined ballot when the election disables declining
     [Tags]    scope:election.presentation    field:decline_to_vote_policy    value:disabled    layer:core-library
     Given A council contest with permissive policies where voters choose between 0 and 2 candidates
     And the event encrypts all contests of a ballot together
@@ -289,7 +294,7 @@ Declining to vote is refused when the election disables it
     When the voter declines to vote
     Then encryption should be refused because Decline to vote is not enabled for this election
 
-An entirely blank ballot is accepted when the election enables blank ballots
+Release ballot encryption accepts an entirely blank ballot when the election enables blank ballots
     [Tags]    scope:election.presentation    field:blank_ballots_policy    value:enabled    layer:core-library
     Given A council contest with permissive policies where voters choose between 0 and 2 candidates
     And the event encrypts all contests of a ballot together
@@ -298,7 +303,7 @@ An entirely blank ballot is accepted when the election enables blank ballots
     Then the published election presentation setting blank_ballots_policy should be enabled
     And the ballot should be encrypted
 
-An entirely blank ballot is refused when the election disables blank ballots
+Release ballot encryption refuses an entirely blank ballot when the election disables blank ballots
     [Tags]    scope:election.presentation    field:blank_ballots_policy    value:disabled    layer:core-library
     Given A council contest with permissive policies where voters choose between 0 and 2 candidates
     And the event encrypts all contests of a ballot together
@@ -306,33 +311,33 @@ An entirely blank ballot is refused when the election disables blank ballots
     When the voter casts an entirely blank ballot
     Then encryption should be refused because Blank ballots is not enabled for this election
 
-The election description is published
-    [Tags]    scope:election    field:description
+The published ballot carries: the election description
+    [Tags]    scope:election    field:description    layer:import-persistence-publication-contract
     [Template]    The election setting is published
     description    Elect two councillors    description    Elect two councillors
 
 Unlimited revotes are published as zero
-    [Tags]    scope:election    field:num_allowed_revotes    value:0
+    [Tags]    scope:election    field:num_allowed_revotes    value:0    layer:import-persistence-publication-contract
     [Template]    The election setting is published
     num_allowed_revotes    0    num_allowed_revotes    0
 
-Two allowed votes are published
-    [Tags]    scope:election    field:num_allowed_revotes    value:2
+The published ballot carries: two allowed votes
+    [Tags]    scope:election    field:num_allowed_revotes    value:2    layer:import-persistence-publication-contract
     [Template]    The election setting is published
     num_allowed_revotes    2    num_allowed_revotes    2
 
 A missing revote limit is published as missing
-    [Tags]    scope:election    field:num_allowed_revotes    value:absent
+    [Tags]    scope:election    field:num_allowed_revotes    value:absent    layer:import-persistence-publication-contract
     [Template]    The election setting is published
     num_allowed_revotes    <absent>    num_allowed_revotes    null
 
 Election annotations are published as text values
-    [Tags]    scope:election    field:annotations
+    [Tags]    scope:election    field:annotations    layer:import-persistence-publication-contract
     [Template]    The election setting is published
     annotations    {"ivr:i18n": "{\\"en\\":{}}"}    election_annotations    {"ivr:i18n": "{\\"en\\":{}}"}
 
 The IVR translation annotation of an election is published as text
-    [Tags]    scope:election.annotations    field:ivr:i18n
+    [Tags]    scope:election.annotations    field:ivr:i18n    layer:import-persistence-publication-contract
     [Template]    The election setting is published
     annotations    {"ivr:i18n": "{\\"fr\\":{\\"name\\":\\"Conseil\\"}}"}    election_annotations    {"ivr:i18n": "{\\"fr\\":{\\"name\\":\\"Conseil\\"}}"}
 

@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+*** Settings ***
+Documentation    Trustee key ceremonies as the administrator starts them with step-cli.
+...
+...              The isolated stack has two trustees. What the product stored is read back from
+...              sequent_backend.keys_ceremony; the refusals come from
+...              windmill/src/services/ceremonies/keys_ceremony.rs.
+Library          TallyStack.py
+Test Setup       An imported mayoral election
+Test Teardown    Remove the local fixture and CLI session
+Test Tags        lane-stack    scope:keys_ceremony
+
+*** Test Cases ***
+The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes
+    [Tags]    layer:service-behaviour
+    When the administrator starts an event-wide automatic key ceremony named "Mayoral keys" with threshold 2
+    Then the key ceremony should be started
+    And the stored key ceremony has    name=Mayoral keys    threshold=2    trustees=2
+    ...    policy=automated-ceremonies    event-wide=True    permission labels=[]
+    And the key ceremony completes
+
+The stored key ceremony started without the automatic option keeps the manual policy
+    [Tags]    layer:service-behaviour
+    When the administrator starts an event-wide manual key ceremony named "Manual keys" with threshold 2
+    Then the key ceremony should be started
+    And the stored key ceremony has    policy=manual-ceremonies    event-wide=True
+
+The stored key ceremony for one election is not marked event-wide
+    [Tags]    layer:service-behaviour
+    When the administrator starts an election automatic key ceremony named "Mayor only" with threshold 2
+    Then the key ceremony should be started
+    And the stored key ceremony has    name=Mayor only    event-wide=False
+
+The service refuses a key ceremony threshold of one trustee
+    [Tags]    expected-refusal    layer:expected-refusal
+    When the administrator starts an event-wide automatic key ceremony named "Too low" with threshold 1
+    Then the last request should be refused mentioning "invalid threshold"
+
+The service refuses a key ceremony threshold above the number of trustees
+    [Tags]    expected-refusal    layer:expected-refusal
+    When the administrator starts an event-wide automatic key ceremony named "Too high" with threshold 3
+    Then the last request should be refused mentioning "invalid threshold"
+
+The service refuses a second event-wide key ceremony
+    [Tags]    expected-refusal    layer:expected-refusal
+    Given the administrator starts an event-wide automatic key ceremony named "First" with threshold 2
+    And the key ceremony should be started
+    When the administrator starts an event-wide automatic key ceremony named "Second" with threshold 2
+    Then the last request should be refused mentioning "already an existing running ceremony for all elections"
+
+*** Keywords ***
+An imported mayoral election
+    A synthetic mayoral election counted by plurality-at-large
+    The areas North and South stand side by side
+    The administrator imports the election event

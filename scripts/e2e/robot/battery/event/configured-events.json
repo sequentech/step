@@ -1,0 +1,207 @@
+{
+  "A": {
+    "event": {
+      "presentation": {
+        "i18n": {"en": {"name": "Contract event A", "alias": "Event A"}, "fr": {"name": "Événement A"}},
+        "materials": {"policy": "off"},
+        "language_conf": {"enabled_language_codes": ["en", "fr"], "default_language_code": "fr", "language_detection_policy": "force-default"},
+        "logo_url": "https://example.invalid/robot/logo-a.png",
+        "redirect_finish_url": "https://example.invalid/robot/finished",
+        "kiosk_redirect_finish_url": "https://example.invalid/robot/kiosk-finished",
+        "css": ".robot-contract-a { color: #123456; }",
+        "skip_election_list": true,
+        "show_user_profile": true,
+        "show_cast_vote_logs": "show-logs-tab",
+        "elections_order": "random",
+        "voting_portal_countdown_policy": {"policy": "NO_COUNTDOWN"},
+        "custom_urls": {"login": "https://example.invalid/robot/login", "enrollment": "https://example.invalid/robot/enroll", "saml": "https://example.invalid/robot/saml"},
+        "keys_ceremony_policy": "ELECTION_EVENT",
+        "contest_encryption_policy": "multiple-contests",
+        "decoded_ballot_inclusion_policy": "included",
+        "locked_down": "not-locked-down",
+        "publish_policy": "always",
+        "enrollment": "enabled",
+        "otp": "enabled",
+        "voter_signing_policy": "with-signature",
+        "voter_certificate_policy": "enabled",
+        "weighted_voting_policy": "areas-weighted-voting",
+        "ceremonies_policy": "manual-ceremonies",
+        "delegated_voting_policy": "enabled",
+        "automatic_recount_policy": "enabled",
+        "results_website": "{\"status\":\"enabled\",\"access\":\"authenticated\",\"visibility_scope\":\"area_based\"}",
+        "voting_portal_datetime_format": "legacy-gb-24h",
+        "number_format_policy": "comma-period",
+        "favicon_url": "https://example.invalid/robot/favicon-a.ico",
+        "page_title": "Robot contract event A",
+        "platform_branding_policy": "show"
+      },
+      "annotations": {
+        "ivr:config": "{\"flow\":[{\"phase\":\"auth\"},{\"phase\":\"ballot_loop\"}]}",
+        "ivr:prompts": "{\"en\":{\"greeting\":\"Welcome to the synthetic election\"}}",
+        "ivr:phone-number": "+1 555 0100"
+      },
+      "labels": {"robot-label": "contract-a"},
+      "description": "Synthetic contract event A",
+      "encryption_protocol": "RSA256",
+      "external_id": "robot-event-a",
+      "is_audit": true,
+      "audit_election_event_id": "robot-not-a-uuid",
+      "voting_channels": {"online": true, "kiosk": false, "telephone": true, "paper": true, "early_voting": false}
+    },
+    "candidate Alice": {
+      "presentation": {
+        "i18n": {"en": {"name": "Alice", "description": "Synthetic candidate"}, "fr": {"name": "Alice FR"}},
+        "invalid_vote_position": "top",
+        "is_category_list": false,
+        "is_disabled": false,
+        "is_explicit_blank": false,
+        "is_explicit_invalid": false,
+        "is_write_in": false,
+        "sort_order": 0,
+        "subtype": "robot-subtype",
+        "urls": [{"url": "https://example.invalid/robot/alice.png", "kind": "image", "title": "Alice portrait", "is_image": true}]
+      },
+      "annotations": {"ivr:i18n": "{\"en\":{\"name\":\"Alice\"}}"},
+      "description": "Alice Example, synthetic candidate",
+      "type": "robot-person",
+      "external_id": "robot-alice-a",
+      "image_document_id": "robot-image-alice",
+      "is_public": true,
+      "labels": {"robot-label": "alice"}
+    },
+    "candidate Bob": {
+      "presentation": {
+        "i18n": {"en": {"name": "Bob"}},
+        "invalid_vote_position": "bottom",
+        "is_category_list": true,
+        "is_disabled": false,
+        "sort_order": 2,
+        "urls": [{"url": "https://example.invalid/robot/bob", "is_image": false}]
+      },
+      "annotations": null,
+      "description": null,
+      "type": null,
+      "external_id": null,
+      "image_document_id": null,
+      "is_public": false,
+      "labels": null
+    },
+    "candidate Carol": {
+      "presentation": {
+        "i18n": {"en": {"name": "Carol"}},
+        "is_disabled": true,
+        "sort_order": -1
+      },
+      "is_public": null
+    }
+  },
+  "B": {
+    "event": {
+      "presentation": {
+        "i18n": {"en": {"name": "Contract event B"}},
+        "materials": {"policy": "optional"},
+        "language_conf": {"enabled_language_codes": ["en"], "default_language_code": "en", "language_detection_policy": "browser-detect"},
+        "css": "",
+        "skip_election_list": false,
+        "show_user_profile": false,
+        "show_cast_vote_logs": "hide-logs-tab",
+        "elections_order": "custom",
+        "voting_portal_countdown_policy": {"policy": "COUNTDOWN", "countdown_anticipation_secs": 0, "countdown_alert_anticipation_secs": 0},
+        "custom_urls": {},
+        "keys_ceremony_policy": "ELECTION",
+        "contest_encryption_policy": "single-contest",
+        "decoded_ballot_inclusion_policy": "not-included",
+        "locked_down": "not-locked-down",
+        "publish_policy": "after-lockdown",
+        "enrollment": "disabled",
+        "otp": "disabled",
+        "voter_signing_policy": "no-signature",
+        "voter_certificate_policy": "disabled",
+        "weighted_voting_policy": "voters-weighted-voting",
+        "ceremonies_policy": "automated-ceremonies",
+        "delegated_voting_policy": "disabled",
+        "automatic_recount_policy": "disabled",
+        "results_website": {"status": "disabled", "access": "public", "visibility_scope": "full_event"},
+        "voting_portal_datetime_format": "iso-local",
+        "number_format_policy": "period-comma",
+        "platform_branding_policy": "hide"
+      },
+      "annotations": {"ivr:phone-number": ""},
+      "labels": null,
+      "description": null,
+      "encryption_protocol": "robot-protocol-b",
+      "external_id": null,
+      "is_audit": false,
+      "audit_election_event_id": "bdb79900-a46f-4539-8eb6-09c428b5e9c9",
+      "voting_channels": {"online": true, "kiosk": true, "telephone": false, "paper": false, "early_voting": true}
+    }
+  },
+  "C": {
+    "event": {
+      "presentation": {
+        "i18n": {"en": {"name": "Contract event C"}},
+        "materials": {"policy": "mandatory_for_voting"},
+        "elections_order": "alphabetical",
+        "voting_portal_countdown_policy": {"policy": "COUNTDOWN_WITH_ALERT", "countdown_anticipation_secs": 3600, "countdown_alert_anticipation_secs": 60},
+        "weighted_voting_policy": "disabled-weighted-voting",
+        "voting_portal_datetime_format": "us-12h",
+        "number_format_policy": "space-comma"
+      },
+      "is_audit": null,
+      "voting_channels": {"online": false, "kiosk": false, "telephone": false, "paper": false, "early_voting": false}
+    }
+  },
+  "D": {
+    "event": {
+      "presentation": {
+        "i18n": {"en": {"name": "Contract event D"}},
+        "voting_portal_datetime_format": "locale-medium",
+        "number_format_policy": "space-period"
+      }
+    }
+  },
+  "E": {
+    "event": {
+      "presentation": {
+        "i18n": {"en": {"name": "Contract event E"}},
+        "voting_portal_datetime_format": "date-only",
+        "number_format_policy": "apostrophe-period"
+      }
+    }
+  },
+  "F": {
+    "event": {
+      "presentation": {
+        "i18n": {"en": {"name": "Contract event F"}},
+        "voting_portal_datetime_format": {"custom": "yyyy-MM-dd HH:mm"}
+      }
+    }
+  },
+  "G": {
+    "event": {
+      "presentation": {
+        "i18n": {"en": {"name": "Contract event G"}},
+        "number_format_policy": "robot-dots",
+        "platform_branding_policy": "robot-sideways",
+        "robot_setting_from_a_newer_version": {"enabled": true}
+      }
+    },
+    "candidate Alice": {
+      "presentation": {"i18n": {"en": {"name": "Alice"}}, "invalid_vote_position": "middle"}
+    }
+  },
+  "H": {
+    "event": {
+      "presentation": {"i18n": {"en": {"name": "Contract event H"}}}
+    },
+    "candidate Alice": {
+      "presentation": {"i18n": {"en": {"name": "Alice"}}, "is_explicit_blank": true}
+    },
+    "candidate Bob": {
+      "presentation": {"i18n": {"en": {"name": "Bob"}}, "is_explicit_invalid": true}
+    },
+    "candidate Carol": {
+      "presentation": {"i18n": {"en": {"name": "Carol"}}, "is_write_in": true}
+    }
+  }
+}

@@ -6,5 +6,5 @@
 #   <package> <features or -> <example>[,<example>...]
 # Each example is installed as $STEP_E2E_BIN_DIR/<example>; a name written
 # bin:<name> is a release binary of the package instead.
-sequent-core default_features battery_rules
+sequent-core default_features battery_rules,battery_audit_ballot
 velvet - bin:velvet

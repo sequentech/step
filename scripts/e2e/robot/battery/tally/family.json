@@ -1,0 +1,589 @@
+{
+  "name": "tally roll-up",
+  "suite": "scripts/e2e/robot/battery/tally/family_count.robot",
+  "fixed_intention": "North: Alice, Alice, Alice, Bob. South: Alice, Bob, Bob, Carol then Bob, Carol then Bob. South's paper count: Alice 0, Bob 2, Carol 0. Plurality marks only the first preference.",
+  "factors": [
+    {
+      "name": "area structure",
+      "scope": "area",
+      "field": "parent_id",
+      "levels": [
+        "side by side",
+        "inside Region"
+      ],
+      "reader": "packages/velvet/src/pipes/do_tally/do_tally.rs:386"
+    },
+    {
+      "name": "North area weight",
+      "scope": "area.annotations",
+      "field": "weight",
+      "levels": [
+        1,
+        3
+      ],
+      "reader": "packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:241"
+    },
+    {
+      "name": "counting algorithm",
+      "scope": "contest",
+      "field": "counting_algorithm",
+      "levels": [
+        "plurality-at-large",
+        "instant-runoff"
+      ],
+      "reader": "packages/velvet/src/pipes/do_tally/tally.rs:429"
+    },
+    {
+      "name": "South paper count status",
+      "scope": "tally_sheet",
+      "field": "status",
+      "levels": [
+        "pending",
+        "approved"
+      ],
+      "reader": "packages/windmill/src/postgres/tally_sheet.rs:56"
+    },
+    {
+      "name": "paper count channel",
+      "scope": "tally_sheet",
+      "field": "channel",
+      "levels": [
+        "PAPER",
+        "POSTAL"
+      ],
+      "reader": "packages/velvet/src/pipes/do_tally/do_tally.rs:131"
+    }
+  ],
+  "rows": [
+    {
+      "id": "F01",
+      "case": "F01 Velvet counts plurality, areas side by side, weight 1, PAPER count still pending",
+      "settings": {
+        "area structure": "side by side",
+        "North area weight": 1,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "pending",
+        "paper count channel": "PAPER"
+      },
+      "expected": "contest Alice 4, Bob 3, Carol 2; winner Alice; North alone Alice 3, Bob 1, Carol 0; Region roll-up none",
+      "state": "observed"
+    },
+    {
+      "id": "F02",
+      "case": "F02 Velvet counts plurality, areas side by side, weight 1, approved PAPER count",
+      "settings": {
+        "area structure": "side by side",
+        "North area weight": 1,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "approved",
+        "paper count channel": "PAPER"
+      },
+      "expected": "contest Alice 4, Bob 5, Carol 2; winner Bob; North alone Alice 3, Bob 1, Carol 0; Region roll-up none",
+      "state": "observed"
+    },
+    {
+      "id": "F03",
+      "case": "F03 Velvet counts plurality, areas side by side, weight 1, approved POSTAL count",
+      "settings": {
+        "area structure": "side by side",
+        "North area weight": 1,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "approved",
+        "paper count channel": "POSTAL"
+      },
+      "expected": "contest Alice 4, Bob 5, Carol 2; winner Bob; North alone Alice 3, Bob 1, Carol 0; Region roll-up none",
+      "state": "observed"
+    },
+    {
+      "id": "F04",
+      "case": "F04 Velvet counts plurality, areas side by side, North weight 3, PAPER count still pending",
+      "settings": {
+        "area structure": "side by side",
+        "North area weight": 3,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "pending",
+        "paper count channel": "PAPER"
+      },
+      "expected": "contest Alice 10, Bob 5, Carol 2; winner Alice; North alone Alice 9, Bob 3, Carol 0; Region roll-up none",
+      "state": "observed"
+    },
+    {
+      "id": "F05",
+      "case": "F05 Velvet counts plurality, areas side by side, North weight 3, approved PAPER count",
+      "settings": {
+        "area structure": "side by side",
+        "North area weight": 3,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "approved",
+        "paper count channel": "PAPER"
+      },
+      "expected": "contest Alice 10, Bob 7, Carol 2; winner Alice; North alone Alice 9, Bob 3, Carol 0; Region roll-up none",
+      "state": "observed"
+    },
+    {
+      "id": "F06",
+      "case": "F06 Velvet counts plurality, areas side by side, North weight 3, approved POSTAL count",
+      "settings": {
+        "area structure": "side by side",
+        "North area weight": 3,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "approved",
+        "paper count channel": "POSTAL"
+      },
+      "expected": "contest Alice 10, Bob 7, Carol 2; winner Alice; North alone Alice 9, Bob 3, Carol 0; Region roll-up none",
+      "state": "observed"
+    },
+    {
+      "id": "F07",
+      "case": "F07 Velvet counts plurality, areas inside Region, weight 1, PAPER count still pending",
+      "settings": {
+        "area structure": "inside Region",
+        "North area weight": 1,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "pending",
+        "paper count channel": "PAPER"
+      },
+      "expected": "contest Alice 4, Bob 3, Carol 2; winner Alice; North alone Alice 3, Bob 1, Carol 0; Region roll-up Alice 4, Bob 3, Carol 2",
+      "state": "observed"
+    },
+    {
+      "id": "F08",
+      "case": "F08 Velvet counts plurality, areas inside Region, weight 1, approved PAPER count",
+      "settings": {
+        "area structure": "inside Region",
+        "North area weight": 1,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "approved",
+        "paper count channel": "PAPER"
+      },
+      "expected": "contest Alice 4, Bob 5, Carol 2; winner Bob; North alone Alice 3, Bob 1, Carol 0; Region roll-up Alice 4, Bob 5, Carol 2",
+      "state": "observed"
+    },
+    {
+      "id": "F09",
+      "case": "F09 Velvet counts plurality, areas inside Region, weight 1, approved POSTAL count",
+      "settings": {
+        "area structure": "inside Region",
+        "North area weight": 1,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "approved",
+        "paper count channel": "POSTAL"
+      },
+      "expected": "contest Alice 4, Bob 5, Carol 2; winner Bob; North alone Alice 3, Bob 1, Carol 0; Region roll-up Alice 4, Bob 5, Carol 2",
+      "state": "observed"
+    },
+    {
+      "id": "F10",
+      "case": "F10 Velvet counts plurality, areas inside Region, North weight 3, POSTAL count still pending",
+      "settings": {
+        "area structure": "inside Region",
+        "North area weight": 3,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "pending",
+        "paper count channel": "POSTAL"
+      },
+      "expected": "contest Alice 10, Bob 5, Carol 2; winner Alice; North alone Alice 9, Bob 3, Carol 0; Region roll-up Alice 10, Bob 5, Carol 2",
+      "state": "observed"
+    },
+    {
+      "id": "F11",
+      "case": "F11 Velvet counts plurality, areas inside Region, North weight 3, approved PAPER count",
+      "settings": {
+        "area structure": "inside Region",
+        "North area weight": 3,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "approved",
+        "paper count channel": "PAPER"
+      },
+      "expected": "contest Alice 10, Bob 7, Carol 2; winner Alice; North alone Alice 9, Bob 3, Carol 0; Region roll-up Alice 10, Bob 7, Carol 2",
+      "state": "observed"
+    },
+    {
+      "id": "F12",
+      "case": "F12 Velvet counts plurality, areas inside Region, North weight 3, approved POSTAL count",
+      "settings": {
+        "area structure": "inside Region",
+        "North area weight": 3,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "approved",
+        "paper count channel": "POSTAL"
+      },
+      "expected": "contest Alice 10, Bob 7, Carol 2; winner Alice; North alone Alice 9, Bob 3, Carol 0; Region roll-up Alice 10, Bob 7, Carol 2",
+      "state": "observed"
+    },
+    {
+      "id": "F13",
+      "case": "F13 Velvet counts instant runoff, areas side by side, weight 1, PAPER count still pending",
+      "settings": {
+        "area structure": "side by side",
+        "North area weight": 1,
+        "counting algorithm": "instant-runoff",
+        "South paper count status": "pending",
+        "paper count channel": "PAPER"
+      },
+      "expected": "contest Alice 4, Bob 5, Carol 0; winner Bob; North alone no candidate totals; Region roll-up none",
+      "state": "observed"
+    },
+    {
+      "id": "F14",
+      "case": "F14 Velvet counts instant runoff, areas side by side, North weight 3, PAPER count still pending",
+      "settings": {
+        "area structure": "side by side",
+        "North area weight": 3,
+        "counting algorithm": "instant-runoff",
+        "South paper count status": "pending",
+        "paper count channel": "PAPER"
+      },
+      "expected": "contest Alice 10, Bob 5, Carol 2; winner Alice; North alone no candidate totals; Region roll-up none",
+      "state": "observed"
+    },
+    {
+      "id": "F15",
+      "case": "F15 Velvet counts instant runoff, areas inside Region, weight 1, POSTAL count still pending",
+      "settings": {
+        "area structure": "inside Region",
+        "North area weight": 1,
+        "counting algorithm": "instant-runoff",
+        "South paper count status": "pending",
+        "paper count channel": "POSTAL"
+      },
+      "expected": "contest Alice 4, Bob 5, Carol 0; winner Bob; North alone no candidate totals; Region roll-up no candidate totals",
+      "state": "observed"
+    },
+    {
+      "id": "F16",
+      "case": "F16 Velvet counts instant runoff, areas inside Region, North weight 3, POSTAL count still pending",
+      "settings": {
+        "area structure": "inside Region",
+        "North area weight": 3,
+        "counting algorithm": "instant-runoff",
+        "South paper count status": "pending",
+        "paper count channel": "POSTAL"
+      },
+      "expected": "contest Alice 10, Bob 5, Carol 2; winner Alice; North alone no candidate totals; Region roll-up no candidate totals",
+      "state": "observed"
+    },
+    {
+      "id": "F21",
+      "case": "F21 Velvet counts plurality, areas side by side, weight 1, POSTAL count still pending",
+      "settings": {
+        "area structure": "side by side",
+        "North area weight": 1,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "pending",
+        "paper count channel": "POSTAL"
+      },
+      "expected": "contest Alice 4, Bob 3, Carol 2; winner Alice; North alone Alice 3, Bob 1, Carol 0; Region roll-up none",
+      "state": "observed"
+    },
+    {
+      "id": "S1",
+      "case": "S1 Full election on the stack: a pending paper count leaves side-by-side areas unchanged",
+      "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+      "settings": {
+        "area structure": "side by side",
+        "North area weight": 1,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "pending",
+        "paper count channel": "PAPER"
+      },
+      "expected": "stored contest Alice 4, Bob 3, Carol 2; winner Alice; South alone Alice 1, Bob 2, Carol 2; Region roll-up none",
+      "state": "observed"
+    },
+    {
+      "id": "S2",
+      "case": "S2 Full election on the stack: an approved paper count changes the winner for side-by-side areas",
+      "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+      "settings": {
+        "area structure": "side by side",
+        "North area weight": 1,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "approved",
+        "paper count channel": "PAPER"
+      },
+      "expected": "stored contest Alice 4, Bob 5, Carol 2; winner Bob; South alone Alice 1, Bob 4, Carol 2; Region roll-up none",
+      "state": "observed"
+    },
+    {
+      "id": "S3",
+      "case": "S3 Full election on the stack: a pending paper count leaves the Region roll-up unchanged",
+      "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+      "settings": {
+        "area structure": "inside Region",
+        "North area weight": 1,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "pending",
+        "paper count channel": "PAPER"
+      },
+      "expected": "stored contest Alice 4, Bob 3, Carol 2; winner Alice; South alone Alice 1, Bob 2, Carol 2; Region roll-up Alice 4, Bob 3, Carol 2",
+      "state": "observed"
+    },
+    {
+      "id": "S4",
+      "case": "S4 Full election on the stack: an approved paper count reaches the Region roll-up",
+      "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+      "settings": {
+        "area structure": "inside Region",
+        "North area weight": 1,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "approved",
+        "paper count channel": "PAPER"
+      },
+      "expected": "stored contest Alice 4, Bob 5, Carol 2; winner Bob; South alone Alice 1, Bob 4, Carol 2; Region roll-up Alice 4, Bob 5, Carol 2",
+      "state": "observed"
+    },
+    {
+      "id": "S5",
+      "case": "S5 Full election on the stack: north's weight of 3 outweighs an approved POSTAL count",
+      "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+      "settings": {
+        "area structure": "side by side",
+        "North area weight": 3,
+        "counting algorithm": "plurality-at-large",
+        "South paper count status": "approved",
+        "paper count channel": "POSTAL"
+      },
+      "expected": "stored contest Alice 10, Bob 7, Carol 2; winner Alice; South alone Alice 1, Bob 4, Carol 2; Region roll-up none",
+      "state": "observed"
+    }
+  ],
+  "infeasible_pairs": [
+    {
+      "factors": {
+        "counting algorithm": "instant-runoff",
+        "South paper count status": "approved"
+      },
+      "reason": "Not counted: the expected combination of a paper count with ranked ballots, and of the nested Region roll-up, needs a product decision; F17 to F20 record today's behaviour under open_rules."
+    }
+  ],
+  "open_rules": [
+    {
+      "id": "F17",
+      "case": "F17 Recorded behaviour: velvet counts instant runoff, areas side by side, weight 1, approved PAPER count adds to the final round",
+      "settings": {
+        "area structure": "side by side",
+        "North area weight": 1,
+        "counting algorithm": "instant-runoff",
+        "South paper count status": "approved",
+        "paper count channel": "PAPER"
+      },
+      "expected": "contest Alice 4, Bob 7, Carol 0; winner Bob; North alone no candidate totals; Region roll-up none",
+      "state": "open-rule"
+    },
+    {
+      "id": "F18",
+      "case": "F18 Recorded behaviour: velvet counts instant runoff, areas side by side, North weight 3, approved POSTAL count adds to the final round",
+      "settings": {
+        "area structure": "side by side",
+        "North area weight": 3,
+        "counting algorithm": "instant-runoff",
+        "South paper count status": "approved",
+        "paper count channel": "POSTAL"
+      },
+      "expected": "contest Alice 10, Bob 7, Carol 2; winner Alice; North alone no candidate totals; Region roll-up none",
+      "state": "open-rule"
+    },
+    {
+      "id": "F19",
+      "case": "F19 Recorded behaviour: velvet counts instant runoff, areas inside Region, weight 1, approved POSTAL count is the only candidate total in the Region roll-up",
+      "settings": {
+        "area structure": "inside Region",
+        "North area weight": 1,
+        "counting algorithm": "instant-runoff",
+        "South paper count status": "approved",
+        "paper count channel": "POSTAL"
+      },
+      "expected": "contest Alice 4, Bob 7, Carol 0; winner Bob; North alone no candidate totals; Region roll-up Alice 0, Bob 2, Carol 0",
+      "state": "open-rule"
+    },
+    {
+      "id": "F20",
+      "case": "F20 Recorded behaviour: velvet counts instant runoff, areas inside Region, North weight 3, approved PAPER count is the only candidate total in the Region roll-up",
+      "settings": {
+        "area structure": "inside Region",
+        "North area weight": 3,
+        "counting algorithm": "instant-runoff",
+        "South paper count status": "approved",
+        "paper count channel": "PAPER"
+      },
+      "expected": "contest Alice 10, Bob 7, Carol 2; winner Alice; North alone no candidate totals; Region roll-up Alice 0, Bob 2, Carol 0",
+      "state": "open-rule"
+    }
+  ],
+  "matched_controls": [
+    {
+      "row": "F02",
+      "partner": "F01",
+      "factor": "South paper count status",
+      "must_differ": [
+        "contest totals",
+        "winner",
+        "PAPER breakdown"
+      ],
+      "must_equal": [
+        "North alone",
+        "North weight"
+      ]
+    },
+    {
+      "row": "F04",
+      "partner": "F01",
+      "factor": "North area weight",
+      "must_differ": [
+        "contest totals",
+        "North alone"
+      ],
+      "must_equal": [
+        "winner",
+        "breakdown"
+      ]
+    },
+    {
+      "row": "F07",
+      "partner": "F01",
+      "factor": "area structure",
+      "must_differ": [
+        "Region roll-up"
+      ],
+      "must_equal": [
+        "contest totals",
+        "winner",
+        "North alone"
+      ]
+    },
+    {
+      "row": "F13",
+      "partner": "F01",
+      "factor": "counting algorithm",
+      "must_differ": [
+        "contest totals",
+        "winner",
+        "North candidate totals"
+      ],
+      "must_equal": [
+        "breakdown"
+      ]
+    },
+    {
+      "row": "F03",
+      "partner": "F02",
+      "factor": "paper count channel",
+      "must_differ": [
+        "breakdown channel"
+      ],
+      "must_equal": [
+        "contest totals",
+        "winner",
+        "North alone"
+      ]
+    },
+    {
+      "row": "S2",
+      "partner": "S1",
+      "factor": "South paper count status",
+      "must_differ": [
+        "stored contest totals",
+        "stored winner",
+        "South alone"
+      ],
+      "must_equal": [
+        "no Region results",
+        "published North weight"
+      ]
+    },
+    {
+      "row": "S3",
+      "partner": "S1",
+      "factor": "area structure",
+      "must_differ": [
+        "Region roll-up stored"
+      ],
+      "must_equal": [
+        "stored contest totals",
+        "stored winner",
+        "South alone"
+      ]
+    }
+  ],
+  "four_corners": [
+    {
+      "factors": [
+        "area structure",
+        "South paper count status"
+      ],
+      "rows": [
+        "S1",
+        "S2",
+        "S3",
+        "S4"
+      ],
+      "interaction": "On the stack the approved count changes the winner in both structures and reaches the Region roll-up only when the areas are nested."
+    },
+    {
+      "factors": [
+        "area structure",
+        "South paper count status"
+      ],
+      "rows": [
+        "F01",
+        "F02",
+        "F07",
+        "F08"
+      ],
+      "interaction": "In velvet the approved count reaches the Region roll-up only when the areas are nested."
+    },
+    {
+      "factors": [
+        "North area weight",
+        "counting algorithm"
+      ],
+      "rows": [
+        "F01",
+        "F04",
+        "F13",
+        "F14"
+      ],
+      "interaction": "Weight 3 leaves the plurality winner Alice but turns the instant-runoff winner from Bob to Alice."
+    },
+    {
+      "factors": [
+        "North area weight",
+        "South paper count status"
+      ],
+      "rows": [
+        "F01",
+        "F02",
+        "F04",
+        "F05"
+      ],
+      "interaction": "The approved count makes Bob win at weight 1 but not at weight 3."
+    }
+  ],
+  "refusals": [
+    {
+      "case": "Velvet refuses the aggregate results operation for a plurality area",
+      "suite": "scripts/e2e/robot/battery/tally/area_settings_count.robot",
+      "refused": "area tally operation aggregate-results"
+    },
+    {
+      "case": "Velvet refuses the aggregate results operation for an instant-runoff area",
+      "suite": "scripts/e2e/robot/battery/tally/area_settings_count.robot",
+      "refused": "area tally operation aggregate-results"
+    },
+    {
+      "case": "The tally service refuses voter-weighted voting while an approved paper count exists",
+      "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+      "refused": "voter-weighted tally with an approved paper count"
+    },
+    {
+      "case": "The tally service refuses voter-weighted voting while a published area still carries a weight",
+      "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+      "refused": "voter-weighted tally with an area weight"
+    },
+    {
+      "case": "The tally service refuses voter-weighted voting for an instant-runoff contest",
+      "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+      "refused": "voter-weighted tally of an instant-runoff contest"
+    }
+  ]
+}

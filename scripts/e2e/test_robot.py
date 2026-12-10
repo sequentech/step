@@ -1,10 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
 
+import contextlib
 import csv
+import importlib.util
+import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -120,3 +124,299 @@ class StackIsolationTests(unittest.TestCase):
             {"immudb", "immudb-init", "rabbitmq", "b3", "postgres-b3", "postgres"}
             <= visited
         )
+
+
+class BatterySettingsTests(unittest.TestCase):
+    def setUp(self):
+        from scripts.e2e.robot.battery.common import settings
+
+        self.settings = settings
+
+    def test_case_values_are_json_when_they_parse(self):
+        literal = self.settings.literal
+        self.assertEqual(literal("2"), 2)
+        self.assertIs(literal("true"), True)
+        self.assertIsNone(literal("null"))
+        self.assertEqual(literal('"2"'), "2")
+        self.assertEqual(literal("no-grace-period"), "no-grace-period")
+
+    def test_paths_reach_lists_named_items_and_embedded_json(self):
+        doc = fixtures.election_event("http://localhost:3000", "paths")
+        event = doc["election_event"]
+        settings = self.settings
+        self.assertEqual(settings.read(event, "presentation.results_website.status"), "disabled")
+        settings.write(event, "presentation.results_website.status", "enabled")
+        self.assertIsInstance(event["presentation"]["results_website"], str)
+        self.assertEqual(settings.read(event, "presentation.results_website.status"), "enabled")
+        bob = settings.read(doc, "candidates[Bob]")
+        self.assertEqual(fixtures.display_name(bob), "Bob")
+        self.assertEqual(settings.read(doc, "contests.0.max_votes"), 1)
+        self.assertIs(settings.read(doc, "contests.5.max_votes"), settings.MISSING)
+        settings.write(doc, "elections.0.presentation.grace_period_secs", settings.MISSING)
+        self.assertNotIn("grace_period_secs", doc["elections"][0]["presentation"])
+
+    def test_writing_below_a_null_creates_the_object(self):
+        item = {"presentation": None}
+        self.settings.write(item, "presentation.voting_period_end", "allowed")
+        self.assertEqual(item, {"presentation": {"voting_period_end": "allowed"}})
+
+
+class ArtifactScanTests(unittest.TestCase):
+    def test_tokens_and_configured_secrets_are_refused(self):
+        from scripts.e2e.robot.battery.coverage import scan_artifacts
+
+        secrets = scan_artifacts.configured_secrets()
+        self.assertIn("API_KEY_CLIENT_SECRET", secrets.values())
+        secret = next(v for v, k in secrets.items() if k == "API_KEY_CLIENT_SECRET")
+        token = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ2b3RlciJ9.c2lnbmF0dXJl"
+        with tempfile.TemporaryDirectory() as directory:
+            clean = Path(directory) / "clean"
+            clean.mkdir()
+            (clean / "output.xml").write_text("<msg>Voter 1 signed in.</msg>")
+            self.assertEqual(list(scan_artifacts.findings(clean, secrets)), [])
+            opening = '{"version":1,"issue_date":"x","config":{},"contests":[],"ballot_hash":"ab"}'
+            for name, text in (
+                ("token.xml", token),
+                ("secret.log", f"x {secret} y"),
+                ("download.json", opening),
+                ("auditable-ballot.png", ""),
+                ("choice.xml", '{"randomness": "12"}'),
+            ):
+                dirty = Path(directory) / name.split(".")[0]
+                dirty.mkdir()
+                (dirty / name).write_text(text)
+                self.assertTrue(list(scan_artifacts.findings(dirty, secrets)), name)
+
+
+class CoverageIndexTests(unittest.TestCase):
+    def test_the_reviewed_index_pins_rows_scopes_domains_and_levels(self):
+        from scripts.e2e.robot.battery.coverage import coverage
+
+        excluded = {}
+        rows = coverage.index_rows(excluded=excluded)
+        domains = [row for row in rows if row["discrete"]]
+        self.assertEqual(len(rows), 224)
+        self.assertEqual(len({row["scope"] for row in rows}), 34)
+        self.assertEqual(len(domains), 96)
+        self.assertEqual(sum(len(row["discrete"]) for row in domains), 225)
+        self.assertEqual(sum(excluded.values()), 31)
+
+    def test_mixed_prose_and_branch_labelled_cells_keep_their_release_levels(self):
+        from scripts.e2e.robot.battery.coverage import coverage
+
+        levels = {(r["scope"], r["field"]): r["discrete"] for r in coverage.index_rows()}
+        self.assertEqual(
+            levels[("event.presentation", "number_format_policy")],
+            ["comma-period", "period-comma", "space-comma", "space-period", "apostrophe-period"],
+        )
+        self.assertEqual(
+            levels[("event.presentation", "voter_signing_policy")], ["no-signature", "with-signature"]
+        )
+        self.assertEqual(
+            levels[("event.presentation", "voting_portal_datetime_format")],
+            ["legacy-gb-24h", "iso-local", "us-12h", "locale-medium", "date-only", "custom"],
+        )
+        self.assertEqual(
+            levels[("contest", "counting_algorithm")], ["plurality-at-large", "instant-runoff"]
+        )
+        self.assertEqual(levels[("election", "num_allowed_revotes")], [])
+        self.assertEqual(coverage.release_levels("`object`"), ([], ""))
+
+    def test_the_runner_scripts_run_under_bash_3_2(self):
+        from scripts.e2e.robot.battery.coverage import check_harness
+
+        self.assertEqual(check_harness.bash_problems(), [])
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "run.sh"
+            script.write_text('mapfile -t a < f\ndeclare -A seen\necho "${name,,}"\n# mapfile in a comment\n')
+            found = check_harness.bash_problems([script])
+        self.assertEqual([p.split(": ", 1)[1] for p in found],
+                         ["mapfile or readarray needs Bash 4", "associative array needs Bash 4",
+                          "case conversion expansion needs Bash 4"])  # fmt: skip
+
+    def test_no_standalone_cargo_workspace_under_the_harness(self):
+        from scripts.e2e.robot.battery.coverage import check_harness
+
+        self.assertEqual(check_harness.stray_workspaces(), [])
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "Cargo.lock").write_text("")
+            self.assertEqual(len(check_harness.stray_workspaces(Path(directory))), 1)
+
+
+STRICTNESS_SUITE = """*** Test Cases ***
+Audit button shown
+    [Tags]    lane-core
+    The audit button is shown
+Audit button not shown
+    [Tags]    lane-core
+    Skip    not reachable here
+Audit button in help
+    [Tags]    lane-core
+    Fail    the help dialog has no button
+
+*** Keywords ***
+The audit button is shown
+    IF    True
+        Log    shown
+        RETURN
+    END
+"""
+
+
+@unittest.skipUnless(importlib.util.find_spec("robot"), "needs Robot Framework on PYTHONPATH")
+class CoverageStrictnessTests(unittest.TestCase):
+    """Genuine Robot outputs: an executed run, a --dryrun and a run with no test."""
+
+    @classmethod
+    def setUpClass(cls):
+        from scripts.e2e.robot.battery.coverage import coverage
+
+        cls.coverage = coverage
+        cls.directory = tempfile.TemporaryDirectory()
+        base = Path(cls.directory.name)
+        cls.suite = base / "audit.robot"
+        cls.suite.write_text(STRICTNESS_SUITE)
+        cls.outputs = {}
+        for name, extra in (("run", []), ("dry", ["--dryrun"]), ("empty", ["--include", "none"])):
+            lane = base / name / "core"
+            lane.mkdir(parents=True)
+            subprocess.run(
+                [sys.executable, "-m", "robot", "--output", str(lane / "output.xml"), "--log", "NONE",
+                 "--report", "NONE", "--runemptysuite", "--console", "none", *extra, str(cls.suite)],
+                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, check=False,
+            )  # fmt: skip
+            cls.outputs[name] = lane / "output.xml"
+        battery = base / "battery"
+        (battery / "probe").mkdir(parents=True)
+        entry = dict(scope="election.presentation", field="audit_button_cfg", layer="portal-behaviour",
+                     state="observed", kind="configurable", suite=str(cls.suite), rationale="probe")  # fmt: skip
+        evidence = [
+            dict(entry, value="show", case="Audit button shown"),
+            dict(entry, value="not-show", case="Audit button not shown"),
+            dict(entry, value="show-in-help", case="Audit button in help"),
+            dict(scope="election", field="eml", value="*", layer="service-behaviour",
+                 state="unreachable", kind="output", rationale="packages/windmill/src/x.rs:1"),  # fmt: skip
+        ]
+        (battery / "probe" / "evidence.json").write_text(json.dumps(evidence))
+        cls.battery = battery
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.directory.cleanup()
+
+    def report(self, outputs, lanes=("core",), browser_set="all"):
+        scope = self.coverage.RunScope(tuple(lanes), browser_set)
+        report = self.coverage.build_report(outputs, scope, base=self.battery)
+        rows = {(r["scope"], r["field"]): r for r in report["rows"]}
+        return report, rows
+
+    def test_executed_verdicts_keep_pass_skip_and_fail_apart(self):
+        report, rows = self.report([self.outputs["run"]])
+        values = rows[("election.presentation", "audit_button_cfg")]["value_classes"]
+        self.assertEqual(values, {"show": "verified", "not-show": "skipped", "show-in-help": "failed"})
+        failures = "\n".join(report["failures"])
+        self.assertIn("value not-show not verified (skipped)", failures)
+        self.assertIn("value show-in-help not verified (failed)", failures)
+        self.assertNotIn("value show not verified", failures)
+
+    def test_a_genuine_dry_run_output_verifies_nothing(self):
+        report, rows = self.report([self.outputs["dry"]])
+        values = rows[("election.presentation", "audit_button_cfg")]["value_classes"]
+        self.assertEqual(set(values.values()), {"not run in scope"})
+        self.assertEqual(report["totals"]["verified (case passed)"], 0)
+        self.assertTrue(any("holds no executed test" in f for f in report["failures"]))
+
+    def test_an_output_without_tests_and_a_missing_lane_fail(self):
+        report, _ = self.report([self.outputs["empty"]], lanes=("core", "stack"))
+        self.assertTrue(any("holds no executed test" in f for f in report["failures"]))
+        self.assertTrue(any("Lane stack was required" in f for f in report["failures"]))
+        report, _ = self.report([])
+        self.assertTrue(any("No Robot output.xml" in f for f in report["failures"]))
+
+    def test_unreachable_is_never_verified(self):
+        report, rows = self.report([self.outputs["run"]])
+        self.assertEqual(rows[("election", "eml")]["class"], "unreachable")
+        self.assertEqual(report["totals"]["verified (case passed)"], 1)
+        self.assertEqual(report["totals"]["unreachable (rationale only)"], 1)
+
+    def test_cases_outside_the_declared_scope_are_reported_not_failed(self):
+        report, rows = self.report([], lanes=("stack",))
+        values = rows[("election.presentation", "audit_button_cfg")]["value_classes"]
+        self.assertEqual(set(values.values()), {"outside run scope"})
+        self.assertFalse(any("audit_button_cfg" in f for f in report["failures"]))
+        self.assertIn("lanes stack", report["scope"])
+
+    def test_pr_browser_scope_excludes_untagged_browser_cases(self):
+        scope = self.coverage.RunScope(("browser",), "pr")
+        self.assertTrue(scope.includes(["lane-browser", "pr"]))
+        self.assertFalse(scope.includes(["lane-browser", "nightly"]))
+        self.assertIn("PR subset", scope.label())
+        self.assertTrue(self.coverage.RunScope(("browser",), "all").includes(["lane-browser"]))
+
+    def test_strict_mode_exits_non_zero_without_outputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                status = self.coverage.main(["--strict", "--require-lanes", "core", "--report-dir", directory])
+        self.assertEqual(status, 1)
+
+
+class PortalOverlayTests(unittest.TestCase):
+    OVERLAY = ".devcontainer/docker-compose-robot-portal.yml"
+
+    def config(self, environment, overlay):
+        files = ["-f", ".devcontainer/docker-compose.yml", "-f", ".devcontainer/docker-compose-robot.yml"]
+        if overlay:
+            files += ["-f", self.OVERLAY]
+        return subprocess.run(
+            ["docker", "compose", "-p", "robot-overlay-test", "--env-file", ".devcontainer/.env.development",
+             "--profile", "full", "--profile", "e2e", *files, "config", "--format", "json"],
+            cwd=fixtures.ROOT, env=environment, capture_output=True, text=True, check=False,
+        )  # fmt: skip
+
+    def test_every_compose_call_in_run_sh_follows_the_libraries_export(self):
+        script = (fixtures.ROOT / "scripts/e2e/run.sh").read_text()
+        export = script.index("export STEP_E2E_ROBOT_LIBRARIES=$libraries")
+        first_call = min(script.index(call) for call in ("\ncompose ", " compose ", "docker compose -p"))
+        self.assertLess(export, first_call)
+        self.assertNotIn("/nonexistent", script)
+
+    @unittest.skipUnless((fixtures.ROOT / OVERLAY).is_file(), "the portal overlay is not in this tree")
+    def test_the_browser_service_mounts_the_real_robot_libraries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            environment = {**os.environ, "STEP_E2E_BIN_DIR": directory, "STEP_E2E_OUTPUT_DIR": directory}
+            environment.pop("STEP_E2E_ROBOT_LIBRARIES", None)
+            self.assertEqual(self.config(environment, overlay=False).returncode, 0)
+            self.assertNotEqual(self.config(environment, overlay=True).returncode, 0)
+            environment["STEP_E2E_ROBOT_LIBRARIES"] = directory
+            result = self.config(environment, overlay=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        services = json.loads(result.stdout)["services"]
+        libraries = [m for m in services["portal-browser"]["volumes"] if m["target"] == "/opt/robot-framework"]
+        self.assertEqual([m["source"] for m in libraries], [directory])
+        self.assertIn("voting-portal", services)
+
+
+class FamilyOpenRuleTests(unittest.TestCase):
+    def test_open_rules_cover_a_pair_without_counting_as_coverage(self):
+        from scripts.e2e.robot.battery.coverage import coverage
+
+        factors = [dict(name=n, levels=["a", "b"]) for n in "PQRST"]
+        base = dict(zip("PQRST", "aaaaa"))
+        rows = [dict(id=f"R{n}", case="none", settings=dict(base, **{k: "b" for k in flip}),
+                     expected="x", state="observed")
+                for n, flip in enumerate(["", "PQ", "PRS", "QRT", "PST", "QS", "RT", "PT", "QT", "RS"])]
+        family = dict(name="probe", suite="nowhere.robot", fixed_intention="x", factors=factors,
+                      rows=[r for r in rows if not (r["settings"]["P"] == "b" and r["settings"]["Q"] == "b")],
+                      open_rules=[dict(id="O1", case="none", settings=dict(base, P="b", Q="b"),
+                                       question="Should a ranked count include the paper count?")],
+                      four_corners=[{"factors": ["P", "Q"], "rows": ["R0", "R0", "R0", "R0"]}])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "family.json"
+            path.write_text(json.dumps(family))
+            result = coverage.check_family(path, {}, coverage.RunScope(("core",), "all"))
+        pair = next(p for p in result["pairs"] if p["factors"] == ["P", "Q"] and p["levels"] == ['"b"', '"b"'])
+        self.assertEqual((pair["rows"], pair["open_rules"], pair["infeasible"]), ([], ["O1"], False))
+        self.assertFalse(any("pair P=" in e and 'Q="b"' in e for e in result["errors"]))
+        self.assertEqual([r["id"] for r in result["open_rules"]], ["O1"])
+        self.assertNotIn("O1", result["rows"])
+        self.assertFalse(any("O1" in f for f in result["failures"]))

@@ -12,7 +12,7 @@ Test Tags        lane-stack    scope:election    family:access
 
 *** Test Cases ***
 The import keeps the authored revote limit and the fixture's own cast confirmation
-    [Tags]    scope:election.presentation
+    [Tags]    scope:election.presentation    layer:import-persistence-publication-contract
     Given a synthetic election event with 1 eligible voters
     And the election setting "num_allowed_revotes" is 2
     When the administrator imports the election event
@@ -24,6 +24,7 @@ The import keeps the authored revote limit and the fixture's own cast confirmati
     And the effective configuration is recorded in the log
 
 The published ballot carries the revote limit and the grace period policy
+    [Tags]    layer:import-persistence-publication-contract
     Given a synthetic election event with 1 eligible voters
     And the election setting "num_allowed_revotes" is 2
     When the administrator imports the election event
@@ -34,6 +35,7 @@ The published ballot carries the revote limit and the grace period policy
     And the published ballot style setting "contests.0.max_votes" should be 1
 
 A voter allowed two ballots replaces the first and is refused a third
+    [Tags]    layer:service-behaviour
     Given a synthetic election event with 2 eligible voters
     And the election setting "num_allowed_revotes" is 2
     And the administrator imports the election event

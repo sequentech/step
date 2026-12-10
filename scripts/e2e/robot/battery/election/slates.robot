@@ -10,35 +10,35 @@ Documentation    Slates: named groups of candidates a voter can choose in one st
 ...              sequent-core. `{Alice}` in a configuration stands for Alice's candidate id
 ...              and `{contest}` for the council contest id.
 Resource         election.resource
-Test Tags        lane-core    layer:core-library
+Test Tags        lane-core
 
 *** Variables ***
 ${BLUE}          {"id": "blue", "name": {"en": "Blue team"}, "members": {"{contest}": ["{Alice}", "{Bob}"]}}
 ${GREEN}         {"id": "green", "name": {"en": "Green team"}, "members": {"{contest}": ["{Carol}"]}}
 
 *** Test Cases ***
-Choosing a slate replaces the voter's marks with the slate's candidates
-    [Tags]    scope:election.annotations.sequent.slates    field:slates
+The release slate rules replace the voter's marks with the slate's candidates
+    [Tags]    scope:election.annotations.sequent.slates    field:slates    layer:core-library
     Given a two-seat contest with the slates    ${BLUE}, ${GREEN}
     When the voter chooses slate blue after marking Carol
     Then the selection should become Alice and Bob
     And choosing the slate should remove a mark the voter made
 
-Choosing a slate the voter already matches removes nothing
-    [Tags]    scope:slate    field:members
+The release slate rules remove nothing when the voter's marks already match the slate
+    [Tags]    scope:slate    field:members    layer:core-library
     Given a two-seat contest with the slates    ${BLUE}, ${GREEN}
     When the voter chooses slate green after marking Carol
     Then the selection should become Carol
     And choosing the slate should keep a mark the voter made
 
 Slates are published in the order they are configured
-    [Tags]    scope:slate    field:id
+    [Tags]    scope:slate    field:id    layer:core-library
     Given a two-seat contest with the slates    ${GREEN}, ${BLUE}
     When the voter chooses slate blue after marking nothing
     Then the published slates should be green and blue
 
 Version 1 of the slate configuration is accepted
-    [Tags]    scope:election.annotations.sequent.slates    field:version    value:1
+    [Tags]    scope:election.annotations.sequent.slates    field:version    value:1    layer:core-library
     Given a two-seat contest with the slate configuration    {"version": 1, "slates": [${BLUE}]}
     When the administrator publishes the ballot
     Then publication should succeed
@@ -55,20 +55,20 @@ A slate configuration without a version is refused at publication
     When the administrator publishes the ballot
     Then publication should be refused because the slate configuration version must be 1, found none
 
-Phone candidate lists start collapsed when configured collapsed
-    [Tags]    scope:election.annotations.sequent.slates    field:mobile_candidate_lists    value:collapsed
+The published slates ask phone candidate lists to start collapsed when configured collapsed
+    [Tags]    scope:election.annotations.sequent.slates    field:mobile_candidate_lists    value:collapsed    layer:core-library
     Given a two-seat contest with the slate configuration    {"version": 1, "mobile_candidate_lists": "collapsed", "slates": [${BLUE}]}
     When the voter chooses slate blue after marking nothing
     Then the phone candidate lists should start collapsed
 
-Phone candidate lists start expanded when configured expanded
-    [Tags]    scope:election.annotations.sequent.slates    field:mobile_candidate_lists    value:expanded
+The published slates ask phone candidate lists to start expanded when configured expanded
+    [Tags]    scope:election.annotations.sequent.slates    field:mobile_candidate_lists    value:expanded    layer:core-library
     Given a two-seat contest with the slate configuration    {"version": 1, "mobile_candidate_lists": "expanded", "slates": [${BLUE}]}
     When the voter chooses slate blue after marking nothing
     Then the phone candidate lists should start expanded
 
-Phone candidate lists start collapsed when not configured
-    [Tags]    scope:election.annotations.sequent.slates    field:mobile_candidate_lists    value:absent
+The published slates ask phone candidate lists to start collapsed when not configured
+    [Tags]    scope:election.annotations.sequent.slates    field:mobile_candidate_lists    value:absent    layer:core-library
     Given a two-seat contest with the slate configuration    {"version": 1, "slates": [${BLUE}]}
     When the voter chooses slate blue after marking nothing
     Then the phone candidate lists should start collapsed
@@ -116,7 +116,7 @@ A candidate in two slates is refused at publication
     Then publication should be refused because a candidate belongs to one slate at most
 
 A slate alias is published
-    [Tags]    scope:slate    field:alias
+    [Tags]    scope:slate    field:alias    layer:core-library
     Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "alias": "Blues", "members": {"{contest}": ["{Alice}"]}}
     When the voter chooses slate blue after marking nothing
     Then the published slate blue should have alias Blues
@@ -135,7 +135,7 @@ A slate alias on two lines is refused at publication
     Then publication should be refused because the alias of slate 'blue' must be plain text on one line
 
 A slate description on two lines is published
-    [Tags]    scope:slate    field:description
+    [Tags]    scope:slate    field:description    layer:core-library
     Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "description": "Two members\\nfor the council", "members": {"{contest}": ["{Alice}"]}}
     When the voter chooses slate blue after marking nothing
     Then the published slate blue should have description "Two members\\nfor the council"
@@ -148,7 +148,7 @@ A slate description of 1001 characters is refused at publication
     Then publication should be refused because the description of slate 'blue' is longer than 1000 characters
 
 A slate external identifier is published
-    [Tags]    scope:slate    field:external_id
+    [Tags]    scope:slate    field:external_id    layer:core-library
     Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "external_id": "EA-0042", "members": {"{contest}": ["{Alice}"]}}
     When the voter chooses slate blue after marking nothing
     Then the published slate blue should have external_id EA-0042
@@ -161,7 +161,7 @@ A slate external identifier of 256 characters is refused at publication
     Then publication should be refused because the external_id of slate 'blue' is longer than 255 characters
 
 A slate name is published per language
-    [Tags]    scope:slate    field:name
+    [Tags]    scope:slate    field:name    layer:core-library
     Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team", "fr": "Équipe bleue"}, "members": {"{contest}": ["{Alice}"]}}
     When the voter chooses slate blue after marking nothing
     Then the published slate blue should have name {"en": "Blue team", "fr": "Équipe bleue"}

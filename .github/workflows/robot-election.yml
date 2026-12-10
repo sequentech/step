@@ -6,10 +6,11 @@ name: Robot election integration
 on:
   workflow_dispatch:
     inputs:
-      nightly:
-        description: Run every browser-lane case, not only those tagged pr
-        type: boolean
-        default: false
+      browser_set:
+        description: Browser-lane cases to run (all = every combination, pr = those tagged pr)
+        type: choice
+        options: [all, pr]
+        default: all
   schedule:
     - cron: '17 2 * * *'
   pull_request:
@@ -33,8 +34,10 @@ concurrency:
 jobs:
   election:
     runs-on: ubuntu-24.04
-    timeout-minutes: 175
+    timeout-minutes: 340
     env:
+      # Pull requests, the schedule and the default dispatch run every browser combination.
+      BROWSER_SET: ${{ inputs.browser_set || 'all' }}
       STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}
       STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/results
       STEP_E2E_CARGO_CACHE: ${{ github.workspace }}/.cache/robot-election/cargo
@@ -55,13 +58,20 @@ jobs:
           wheelhouse="$RUNNER_TEMP/robot-wheels"
           python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
             -r scripts/e2e/robot/requirements.txt --dest "$wheelhouse"
+          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
+            --python-version 3.11 --implementation cp \
+            --platform manylinux_2_28_x86_64 --platform manylinux1_x86_64 \
+            -r scripts/e2e/robot/battery/portal/requirements-browser.txt --dest "$wheelhouse"
           wheels=("$wheelhouse"/robotframework-*.whl)
           echo "ROBOT_WHEEL=${wheels[0]}" >> "$GITHUB_ENV"
           PYTHONPATH="${wheels[0]}" python3 -m unittest scripts.e2e.robot.test_turnout -v
           PYTHONPATH="${wheels[0]}" python3 -m robot --dryrun --pythonpath . --name 'Dry run' \
             --output NONE --log NONE --report NONE \
             scripts/e2e/robot/plurality.robot scripts/e2e/robot/battery
-          PYTHONPATH="${wheels[0]}" python3 scripts/e2e/robot/battery/coverage/check_harness.py
+          rustup component add rustfmt
+          PYTHONPATH="${wheels[0]}" python3 -m unittest scripts.e2e.test_robot -v
+          PYTHONPATH="${wheels[0]}" python3 scripts/e2e/robot/battery/coverage/check_harness.py \
+            --require-rustfmt
 
       - name: Make room for the 10.1 stack
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
@@ -69,16 +79,15 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/robot-election/cargo
-          key: robot-10-1-${{ runner.os }}-${{ hashFiles('packages/Cargo.lock', 'packages/Dockerfile.cargo-packages', 'rust-toolchain.toml', 'scripts/e2e/build.sh') }}
+          key: robot-10-1-${{ runner.os }}-${{ hashFiles('packages/Cargo.lock', 'packages/Dockerfile.cargo-packages', 'rust-toolchain.toml', 'scripts/e2e/robot/battery/common/core-tools.txt') }}
+          restore-keys: robot-10-1-${{ runner.os }}-
 
       - name: Run the release election and the configuration battery
-        env:
-          NIGHTLY: ${{ github.event_name == 'schedule' || inputs.nightly == true }}
         run: |
           overlay=.devcontainer/docker-compose-robot-portal.yml
           if [[ -f $overlay ]]; then export STEP_E2E_COMPOSE_OVERLAY=$overlay; fi
           args=(--suite robot)
-          if [[ $NIGHTLY == true ]]; then args+=(--nightly); fi
+          if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi
           PIP_NO_INDEX=1 PIP_FIND_LINKS="$RUNNER_TEMP/robot-wheels" \
             scripts/e2e/run.sh "${args[@]}"
 
@@ -105,9 +114,11 @@ jobs:
       - name: Require every reviewed configuration row to be accounted for
         if: always()
         run: |
-          outputs=()
-          for output in "$STEP_E2E_OUTPUT_DIR"/robot/{core,plurality,stack,browser}/output.xml; do
+          outputs=() lanes=core,stack
+          if [[ -f .devcontainer/docker-compose-robot-portal.yml ]]; then lanes+=,browser; fi
+          for output in "$STEP_E2E_OUTPUT_DIR"/robot/{core,stack,browser}/output.xml; do
             if [[ -f $output ]]; then outputs+=(--robot-output "$output"); fi
           done
-          PYTHONPATH="$ROBOT_WHEEL" python3 scripts/e2e/robot/battery/coverage/coverage.py \
-            --strict --report-dir "$RUNNER_TEMP/coverage-strict" "${outputs[@]}"
+          PYTHONPATH="$ROBOT_WHEEL" python3 scripts/e2e/robot/battery/coverage/coverage.py --strict \
+            --require-lanes "$lanes" --browser-set "$BROWSER_SET" \
+            --report-dir "$RUNNER_TEMP/coverage-strict" "${outputs[@]}"

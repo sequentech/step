@@ -18,7 +18,7 @@ Documentation    Who may vote, when, and how often: five election settings, one 
 Resource         access-family.resource
 Test Template    Access row
 Test Teardown    Remove the local fixture and CLI session
-Test Tags        lane-stack    family:access    scope:election    scope:election.presentation    scope:voting_channels
+Test Tags        lane-stack    layer:service-behaviour    family:access    scope:election    scope:election.presentation    scope:voting_channels
 
 *** Test Cases ***    LIMIT    ONLINE    GRACE    PERIOD END    REPORT    OPENING    ALICE    BOB    CLOSING    CAROL    STORED
 A1 One ballot, online, no grace: only Alice is kept and the late ballot finds voting closed

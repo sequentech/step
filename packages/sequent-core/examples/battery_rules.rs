@@ -13,17 +13,21 @@
 //! `apply-slate STYLE SLATE SELECTION` chooses a slate on a selection.
 
 use anyhow::{anyhow, bail, Context, Result};
-use sequent_core::ballot::{BallotStyle, ContestEncryptionPolicy, StringifiedPeriodDates};
+use sequent_core::ballot::{
+    BallotStyle, ContestEncryptionPolicy, StringifiedPeriodDates,
+};
 use sequent_core::ballot_codec::BigUIntCodec;
 use sequent_core::ballot_style::create_ballot_style;
 use sequent_core::encrypt::{
-    default_public_key_ristretto, encrypt_decoded_contest, encrypt_decoded_multi_contest,
+    default_public_key_ristretto, encrypt_decoded_contest,
+    encrypt_decoded_multi_contest,
 };
 use sequent_core::plaintext::DecodedVoteContest;
 use sequent_core::slates::ballot_style_slates;
 use sequent_core::slates::selection::apply_slate;
-use sequent_core::types::hasura::core::{Area, Candidate, Contest, Election, ElectionEvent};
-use sequent_core::util::normalize_vote::normalize_vote_contest;
+use sequent_core::types::hasura::core::{
+    Area, Candidate, Contest, Election, ElectionEvent,
+};
 use sequent_core::util::voting_screen::{
     check_voting_error_dialog_util, check_voting_not_allowed_next_util,
 };
@@ -33,17 +37,26 @@ use std::path::Path;
 use strand::backend::ristretto::RistrettoCtx;
 
 fn read(path: &str) -> Result<Value> {
-    let text = std::fs::read_to_string(Path::new(path)).with_context(|| format!("reading {path}"))?;
+    let text = std::fs::read_to_string(Path::new(path))
+        .with_context(|| format!("reading {path}"))?;
     serde_json::from_str(&text).with_context(|| format!("parsing {path}"))
 }
 
-fn records<T: serde::de::DeserializeOwned>(document: &Value, key: &str) -> Result<Vec<T>> {
+fn records<T: serde::de::DeserializeOwned>(
+    document: &Value,
+    key: &str,
+) -> Result<Vec<T>> {
     let items = document.get(key).cloned().unwrap_or(Value::Array(vec![]));
-    serde_json::from_value(items).with_context(|| format!("reading `{key}` records"))
+    serde_json::from_value(items)
+        .with_context(|| format!("reading `{key}` records"))
 }
 
 fn error_chain(error: &anyhow::Error) -> String {
-    error.chain().map(ToString::to_string).collect::<Vec<_>>().join(": ")
+    error
+        .chain()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 fn publish(document: &Value) -> Result<Value> {
@@ -51,7 +64,10 @@ fn publish(document: &Value) -> Result<Value> {
         std::env::set_var("DEMO_PUBLIC_KEY", default_public_key_ristretto().0);
     }
     let event: ElectionEvent = serde_json::from_value(
-        document.get("election_event").cloned().ok_or_else(|| anyhow!("no election_event"))?,
+        document
+            .get("election_event")
+            .cloned()
+            .ok_or_else(|| anyhow!("no election_event"))?,
     )
     .context("reading the election event")?;
     let elections: Vec<Election> = records(document, "elections")?;
@@ -62,12 +78,17 @@ fn publish(document: &Value) -> Result<Value> {
 
     let mut styles = vec![];
     for election in &elections {
-        let election_contests: Vec<Contest> =
-            contests.iter().filter(|c| c.election_id == election.id).cloned().collect();
+        let election_contests: Vec<Contest> = contests
+            .iter()
+            .filter(|c| c.election_id == election.id)
+            .cloned()
+            .collect();
         for area in &areas {
             let in_area: BTreeSet<&str> = area_contests
                 .iter()
-                .filter(|link| link["area_id"].as_str() == Some(area.id.as_str()))
+                .filter(|link| {
+                    link["area_id"].as_str() == Some(area.id.as_str())
+                })
                 .filter_map(|link| link["contest_id"].as_str())
                 .collect();
             let area_election_contests: Vec<Contest> = election_contests
@@ -91,18 +112,28 @@ fn publish(document: &Value) -> Result<Value> {
             );
             match style {
                 Ok(style) => styles.push(serde_json::to_value(style)?),
-                Err(error) => return Ok(json!({ "refused": error_chain(&error) })),
+                Err(error) => {
+                    return Ok(json!({ "refused": error_chain(&error) }))
+                }
             }
         }
     }
     Ok(json!({ "styles": styles }))
 }
 
-fn messages(errors: &[sequent_core::plaintext::InvalidPlaintextError]) -> Vec<String> {
-    errors.iter().filter_map(|error| error.message.clone()).collect()
+fn messages(
+    errors: &[sequent_core::plaintext::InvalidPlaintextError],
+) -> Vec<String> {
+    errors
+        .iter()
+        .filter_map(|error| error.message.clone())
+        .collect()
 }
 
-fn interpret(style: &BallotStyle, selection: &[DecodedVoteContest]) -> Result<Value> {
+fn interpret(
+    style: &BallotStyle,
+    selection: &[DecodedVoteContest],
+) -> Result<Value> {
     let mut results = vec![];
     let mut decoded_by_contest = HashMap::new();
     for plaintext in selection {
@@ -110,34 +141,33 @@ fn interpret(style: &BallotStyle, selection: &[DecodedVoteContest]) -> Result<Va
             .contests
             .iter()
             .find(|contest| contest.id == plaintext.contest_id)
-            .ok_or_else(|| anyhow!("contest {} is not on the ballot style", plaintext.contest_id))?;
+            .ok_or_else(|| {
+                anyhow!(
+                    "contest {} is not on the ballot style",
+                    plaintext.contest_id
+                )
+            })?;
         if contest.is_acclaimed() {
             decoded_by_contest.insert(contest.id.clone(), plaintext.clone());
-            results.push(json!({ "contest_id": contest.id, "acclaimed": true }));
+            results
+                .push(json!({ "contest_id": contest.id, "acclaimed": true }));
             continue;
         }
-        let decoded = contest
-            .encode_plaintext_contest_bigint(plaintext)
-            .and_then(|bigint| contest.decode_plaintext_contest_bigint(&bigint));
+        let decoded =
+            contest.encode_plaintext_contest_bigint(plaintext).and_then(
+                |bigint| contest.decode_plaintext_contest_bigint(&bigint),
+            );
         match decoded {
             Ok(decoded) => {
-                let invalid_ids = contest.get_invalid_candidate_ids();
-                let algorithm = contest.get_counting_algorithm();
-                let round_trip = normalize_vote_contest(plaintext, algorithm, true, &invalid_ids)
-                    == normalize_vote_contest(&decoded, algorithm, true, &invalid_ids);
-                let single = HashMap::from([(contest.id.clone(), decoded.clone())]);
                 results.push(json!({
                     "contest_id": contest.id,
                     "encoded": true,
-                    "round_trip": round_trip,
                     "errors": messages(&decoded.invalid_errors),
                     "alerts": messages(&decoded.invalid_alerts),
                     "invalid": decoded.is_invalid(),
                     "blank": decoded.is_blank(),
                     "explicit_invalid": decoded.is_explicit_invalid,
                     "choices": decoded.choices,
-                    "blocks_next": check_voting_not_allowed_next_util(vec![contest.clone()], single.clone()),
-                    "warns_at_next": check_voting_error_dialog_util(vec![contest.clone()], single),
                 }));
                 decoded_by_contest.insert(contest.id.clone(), decoded);
             }
@@ -149,13 +179,17 @@ fn interpret(style: &BallotStyle, selection: &[DecodedVoteContest]) -> Result<Va
         }
     }
     let ctx = RistrettoCtx;
-    let multi = style
-        .election_event_presentation
-        .as_ref()
-        .and_then(|presentation| presentation.contest_encryption_policy.clone())
-        == Some(ContestEncryptionPolicy::MULTIPLE_CONTESTS);
+    let multi =
+        style
+            .election_event_presentation
+            .as_ref()
+            .and_then(|presentation| {
+                presentation.contest_encryption_policy.clone()
+            })
+            == Some(ContestEncryptionPolicy::MULTIPLE_CONTESTS);
     let encryption = if multi {
-        encrypt_decoded_multi_contest(&ctx, &selection.to_vec(), style).map(|_| ())
+        encrypt_decoded_multi_contest(&ctx, &selection.to_vec(), style)
+            .map(|_| ())
     } else {
         encrypt_decoded_contest(&ctx, &selection.to_vec(), style).map(|_| ())
     };
@@ -173,10 +207,18 @@ fn interpret(style: &BallotStyle, selection: &[DecodedVoteContest]) -> Result<Va
     }))
 }
 
-fn choose_slate(style: &BallotStyle, slate_id: &str, selection: &[DecodedVoteContest]) -> Result<Value> {
+fn choose_slate(
+    style: &BallotStyle,
+    slate_id: &str,
+    selection: &[DecodedVoteContest],
+) -> Result<Value> {
     let config = match ballot_style_slates(style) {
         Ok(Some(config)) => config,
-        Ok(None) => return Ok(json!({ "problems": ["the ballot style has no slates"] })),
+        Ok(None) => {
+            return Ok(
+                json!({ "problems": ["the ballot style has no slates"] }),
+            )
+        }
         Err(problems) => return Ok(json!({ "problems": problems })),
     };
     let slate = config

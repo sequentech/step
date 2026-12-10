@@ -17,8 +17,9 @@ Documentation    Voter portal review family, matched companions.
 ...              Turning confirmation on changes the dialog at cast when the maximum is 1 and
 ...              changes nothing when it is 2.
 Resource         voter-review.resource
+Test Timeout     10 minutes
 Test Teardown    Close the voter session and the fixture
-Test Tags        lane-browser    family:portal-review    nightly    pr
+Test Tags        lane-browser    family:portal-review    nightly    pr    layer:portal-behaviour
 ...              scope:contest    scope:contest.presentation    scope:election.presentation
 
 

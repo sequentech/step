@@ -14,7 +14,6 @@ import json
 import os
 import shutil
 import tempfile
-import time
 from pathlib import Path
 
 from robot.api import logger
@@ -22,16 +21,13 @@ from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
 from scripts.e2e.robot.battery.portal import audit_tool
+from scripts.e2e.robot.battery.portal import browser_session as session
 from scripts.e2e.robot.battery.portal import observations as seen
 
-TRANSITION_MS = 90_000
-ACTION_MS = 30_000
 UNDER_VOTE = "errors.implicit.underVote"
 
 # Selectors, each from the release source; README.md lists file and line.
 LOGIN_BUTTON = "#kc-login"
-LOGIN_PASSWORD = 'input[name="password"]'
-LOGIN_STRUCTURED_PIN = "#structured-password"
 CLICK_TO_VOTE = ".election-item .click-to-vote-button"
 START_VOTING = ".start-voting-button"
 DEMO_DIALOG = ".demo-dialog"
@@ -50,6 +46,7 @@ ROW_AUDIT_BUTTON = ".review-actions .actions-container .audit-button"
 AUDIT_CONFIRM = ".audit-ballot-dialog .ok-button"
 AUDIT_SCREEN_DOWNLOAD = ".audit-screen .download-auditable-ballot-button"
 RESTART = ".audit-screen .restart-voting-button"
+AUDIT_DATA = ".audit-screen .auditable-ballot-data"
 UNFILLED_OK = ".unfilled-contests-dialog .ok-button"
 UNFILLED_ITEM = ".unfilled-contests-dialog .unfilled-contest"
 CONFIRM_OK = ".confirm-cast-ballot-dialog .ok-button"
@@ -62,7 +59,7 @@ class PortalVoter:
     """Browser keywords; the election itself comes from BatteryElection."""
 
     def __init__(self):
-        self.playwright = self.browser = self.context = self.page = None
+        self.page = None
         self.private = None
         self.next_dialog = None
         self.cast_seen = None
@@ -78,83 +75,38 @@ class PortalVoter:
     def election(self):
         return BuiltIn().get_library_instance("BatteryElection")
 
-    def _env(self, name):
-        value = os.environ.get(name)
-        if not value:
-            raise AssertionError(f"{name} is not set for the browser lane")
-        return value.rstrip("/")
-
-    def _open_browser(self):
-        from playwright.sync_api import sync_playwright
-
-        portal = self._env("VOTING_PORTAL_URL")
-        options = seen.launch_options(portal, self._env("KEYCLOAK_URL"))
-        self.playwright = sync_playwright().start()
-        endpoint = os.environ.get("PORTAL_BROWSER_WS_ENDPOINT")
-        if endpoint:
-            self.browser = self.playwright.chromium.connect(
-                endpoint, headers={"x-playwright-launch-options": json.dumps(options)}
-            )
-        else:
-            self.browser = self.playwright.chromium.launch(
-                executable_path=os.environ.get("CHROMIUM_EXECUTABLE_PATH") or None, **options
-            )
-        self.context = self.browser.new_context(
-            viewport={"width": 1280, "height": 900}, locale="en-US", accept_downloads=True
-        )
-        self.page = self.context.new_page()
-        self.page.set_default_timeout(ACTION_MS)
-        self.private = Path(tempfile.mkdtemp(prefix="portal-voter-"))
-
-    def _first_visible(self, choices, timeout_ms=TRANSITION_MS):
-        """Wait until one of {name: selector} is visible and return its name."""
-        deadline = time.monotonic() + timeout_ms / 1000
-        while time.monotonic() < deadline:
-            for name, selector in choices.items():
-                if self.page.locator(selector).first.is_visible():
-                    return name
-            self.page.wait_for_timeout(250)
-        raise AssertionError(
-            f"None of {', '.join(choices)} appeared within {timeout_ms // 1000}s "
-            f"(page path {self._path()})"
-        )
-
-    def _path(self):
-        """The page path without query or fragment, which may carry OAuth codes."""
-        try:
-            return self.page.evaluate("window.location.pathname")
-        except Exception as error:  # noqa: BLE001 - diagnostics only
-            return f"unknown ({type(error).__name__})"
+    def _first_visible(self, choices, timeout_ms=session.TRANSITION_MS):
+        return session.first_visible(self.page, choices, timeout_ms)
 
     @keyword("a fresh browser session is opened for the voter")
     def fresh_session(self):
-        self._open_browser()
+        self.page = session.new_page()
+        self.private = Path(tempfile.mkdtemp(prefix="portal-voter-"))
         logger.info("Opened a new browser context with no cookies or storage.")
 
     @keyword("the browser session is closed")
     def close(self):
-        for closer in (self.context, self.browser):
-            if closer is not None:
-                try:
-                    closer.close()
-                except Exception as error:  # noqa: BLE001 - teardown keeps going
-                    logger.warn(f"Closing the browser failed: {type(error).__name__}")
-        if self.playwright is not None:
-            self.playwright.stop()
+        passed = BuiltIn().get_variable_value("${TEST STATUS}") == "PASS"
+        session.publish_screenshots(passed)
+        session.close_page(self.page)
         if self.private is not None:
             shutil.rmtree(self.private, ignore_errors=True)
-        self.playwright = self.browser = self.context = self.page = self.private = None
+        self.page = self.private = None
 
     @keyword("a screenshot named ${name} is saved")
     def screenshot(self, name):
-        """Save the visible page under portal/ in the Robot output directory."""
-        output = Path(BuiltIn().get_variable_value("${OUTPUT DIR}")) / "portal"
-        output.mkdir(parents=True, exist_ok=True)
-        target = output / f"{name}.png"
-        self.page.screenshot(path=str(target))
-        logger.info(
-            f'<a href="portal/{name}.png"><img src="portal/{name}.png" width="640"></a>', html=True
-        )
+        """Keep the visible page as browser/<name>.png in the Robot output, if the case passes.
+
+        On the audit screen the challenged ballot's revealed content is painted over.
+        """
+        mask = [AUDIT_DATA] if self.page.locator(".audit-screen").count() else []
+        session.screenshot(self.page, f"browser/{name}", mask)
+
+    @keyword("a screenshot of the ballot ID help named ${name} is saved")
+    def screenshot_help(self, name):
+        self._help_dialog_has_audit()
+        self.screenshot(name)
+        self._close_help_dialog()
 
     # Voter journey
 
@@ -163,24 +115,38 @@ class PortalVoter:
         election = self.election
         username = election.voter(1)
         tenant = os.environ["SUPER_ADMIN_TENANT_ID"]
-        portal = self._env("VOTING_PORTAL_URL")
+        portal = os.environ["VOTING_PORTAL_URL"].rstrip("/")
         self.page.goto(f"{portal}/tenant/{tenant}/event/{election.event}/login?lang=en")
         if self._first_visible({"login": LOGIN_BUTTON, "chooser": CLICK_TO_VOTE}) == "login":
-            username_box = self.page.locator('input[name="username"]')
-            if username_box.count():
-                username_box.fill(username)
-            pin = self.page.locator(LOGIN_STRUCTURED_PIN)
-            if pin.count() and pin.is_visible():
-                pin.click()
-                pin.press_sequentially(username)
-            else:
-                # The synthetic census sets each voter's password to the username.
-                self.page.locator(LOGIN_PASSWORD).fill(username)
-            self.page.locator(LOGIN_BUTTON).click()
+            # The synthetic census sets each voter's password to the username.
+            session.keycloak_login(self.page, {"username": username}, username)
         self._first_visible({"chooser": CLICK_TO_VOTE})
         if not self.page.evaluate("window.isSecureContext"):
             raise AssertionError("The portal did not run as a secure context")
         logger.info("Voter 1 signed in through the event realm's login form.")
+
+    @keyword("the voter opens the ballot")
+    def open_ballot(self):
+        """Sign in as the case's first voter and open the voting screen; returns the page."""
+        self.sign_in()
+        self.start_voting()
+        return self.page
+
+    @keyword("the ${role} elements should read")
+    def check_role_texts(self, role, *expected):
+        actual = session.texts_by_role(self.page, role)
+        if actual != list(expected):
+            raise AssertionError(f"{role} elements read {actual}, expected {list(expected)}")
+
+    @keyword('the page should show "${text}"')
+    def check_text(self, text):
+        if not session.shows_text(self.page, text):
+            raise AssertionError(f"No visible element reads {text!r} (page path {session.path_of(self.page)})")
+
+    @keyword('the page should not show "${text}"')
+    def check_no_text(self, text):
+        if session.shows_text(self.page, text):
+            raise AssertionError(f"A visible element reads {text!r}")
 
     @keyword("the voter starts voting")
     def start_voting(self):
@@ -192,7 +158,7 @@ class PortalVoter:
         if checkbox.count() and checkbox.is_visible():
             checkbox.check()
         self.page.locator(START_VOTING).click()
-        self.page.locator(VOTING_CANDIDATE).first.wait_for(timeout=TRANSITION_MS)
+        self.page.locator(VOTING_CANDIDATE).first.wait_for(timeout=session.TRANSITION_MS)
 
     def _voting_names(self):
         return [
@@ -280,7 +246,7 @@ class PortalVoter:
             self.page.locator(f"{HELP_DIALOG} .audit-button").click()
         self.page.locator(AUDIT_CONFIRM).click()
         download_button = self.page.locator(AUDIT_SCREEN_DOWNLOAD)
-        download_button.wait_for(timeout=TRANSITION_MS)
+        download_button.wait_for(timeout=session.TRANSITION_MS)
         with self.page.expect_download() as pending:
             download_button.click()
         target = self.private / "challenged-ballot.json"
@@ -421,7 +387,7 @@ class PortalVoter:
 
     @keyword("the receipt should show a ballot ID")
     def read_receipt(self):
-        self.page.locator(RECEIPT_ID).wait_for(timeout=TRANSITION_MS)
+        self.page.locator(RECEIPT_ID).wait_for(timeout=session.TRANSITION_MS)
         self.receipt_id = seen.ballot_id(self.page.locator(RECEIPT_ID).inner_text())
         logger.info(f"The receipt shows ballot ID {self.receipt_id}.")
 

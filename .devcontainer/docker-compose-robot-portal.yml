@@ -1,10 +1,23 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# The release voting portal and a headless browser for the Robot browser lane.
-# Use with docker-compose-robot.yml through STEP_E2E_COMPOSE_OVERLAY. Neither
-# service has a container name or a host port, so it cannot collide with a
-# developer stack.
+# The release voting and admin portals and a headless browser for the Robot browser
+# lane. Use with docker-compose-robot.yml through STEP_E2E_COMPOSE_OVERLAY.
+#
+# The browser shares the voting portal's network namespace, so it reaches the
+# portals as http://localhost:3000 and http://localhost:3002: the development
+# defaults of VOTING_PORTAL_URL and ADMIN_PORTAL_URL, which the realms already
+# accept, and secure contexts for keycloak-js. Keycloak, Hasura and MinIO keep
+# their Compose names. No container names and no host ports.
+
+x-portal-settings: &portal-settings
+  KEYCLOAK_URL: http://keycloak:8090/
+  HASURA_URL: http://graphql-engine:8080/v1/graphql
+  DEFAULT_TENANT_ID: ${SUPER_ADMIN_TENANT_ID}
+  PUBLIC_BUCKET_URL: http://minio:9000/public/
+  VOTING_PORTAL_URL: ${VOTING_PORTAL_URL}
+  APP_VERSION: robot
+  APP_HASH: robot
 
 services:
   voting-portal:
@@ -15,21 +28,38 @@ services:
       args:
         SPA_NAME: voting-portal
     environment:
-      KEYCLOAK_URL: http://keycloak:8090/
-      HASURA_URL: http://graphql-engine:8080/v1/graphql
-      DEFAULT_TENANT_ID: ${SUPER_ADMIN_TENANT_ID}
-      PUBLIC_BUCKET_URL: http://minio:9000/public/
-      BALLOT_VERIFIER_URL: http://voting-portal:8000/
-      APP_VERSION: robot
-      APP_HASH: robot
+      <<: *portal-settings
+      BALLOT_VERIFIER_URL: http://localhost:3001/
+    volumes:
+      - ../scripts/e2e/robot/battery/portal/nginx-voting-portal.conf:/etc/nginx/conf.d/default.conf:ro
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/global-settings.json"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/global-settings.json"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  admin-portal:
+    image: step-robot-10-1-admin-portal:${STEP_E2E_IMAGE_TAG:-local}
+    build:
+      context: ../packages
+      dockerfile: Dockerfile.prod
+      args:
+        SPA_NAME: admin-portal
+    network_mode: service:voting-portal
+    environment: *portal-settings
+    volumes:
+      - ../scripts/e2e/robot/battery/portal/nginx-admin-portal.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      voting-portal: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3002/global-settings.json"]
       interval: 3s
       timeout: 5s
       retries: 40
 
   portal-browser:
     image: mcr.microsoft.com/playwright/python:v1.65.3-noble@sha256:480ed4660a817474a498c4d4f8cd58871a6d4354e57aa048d8ed53c3f2cc17f6
+    network_mode: service:voting-portal
     init: true
     shm_size: 1gb
     volumes:
@@ -38,6 +68,8 @@ services:
       PYTHONPATH: /opt/robot-framework
       PYTHONDONTWRITEBYTECODE: "1"
     entrypoint: ["python3", "-m", "playwright", "run-server", "--host", "0.0.0.0", "--port", "3333"]
+    depends_on:
+      voting-portal: {condition: service_started}
     healthcheck:
       test: ["CMD", "bash", "-ec", ": >/dev/tcp/127.0.0.1/3333"]
       interval: 3s
@@ -46,5 +78,5 @@ services:
 
   driver:
     environment:
-      VOTING_PORTAL_URL: http://voting-portal:8000
-      PORTAL_BROWSER_WS_ENDPOINT: ws://portal-browser:3333/
+      ADMIN_PORTAL_URL: ${ADMIN_PORTAL_URL}
+      PORTAL_BROWSER_WS_ENDPOINT: ws://voting-portal:3333/
