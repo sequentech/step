@@ -88,9 +88,10 @@ RUN case "${TARGETARCH}" in \
     && update-alternatives --install /usr/bin/javac javac /usr/local/jdk-${JAVA_VERSION}/bin/javac 1 \
     && curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash
 
-# Copy the compiled binaries from the builder stage (beat + windmill:main)
+# Copy the compiled binaries from the builder stage (beat + windmill:main + vote_notifications)
 COPY --from=builder /app/target/release/main /usr/local/bin/main
 COPY --from=builder /app/target/release/beat /usr/local/bin/beat
+COPY --from=builder /app/target/release/vote_notifications /usr/local/bin/vote_notifications
 COPY --from=builder /usr/local/bin/ecies-tool.jar /usr/local/bin/ecies-tool.jar
 WORKDIR /usr/local/bin
 # Run the windmill binary, it's possible to run 'beat' as well
