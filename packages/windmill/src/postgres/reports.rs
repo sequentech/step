@@ -231,8 +231,10 @@ pub async fn update_report_last_document_time(
 }
 
 /// Claims a report's run for a tick that read `read` as the report's last
-/// document time: records the current time, in UTC, as its last document time.
-/// The claim is a single statement, committed on its own. It is skipped,
+/// document time: records as its last document time the run's `occurrence`, or
+/// the current time when that is later, in UTC. A tick that runs ahead of the
+/// occurrence thus records the occurrence itself, so the next tick moves on to
+/// the following one instead of finding the same occurrence due again. The claim is a single statement, committed on its own. It is skipped,
 /// returning None, when the report no longer has the time the tick read
 /// (another tick claimed the run), when another transaction holds the report's
 /// row (a later tick claims it instead of this one waiting), or when the report
@@ -243,6 +245,7 @@ pub async fn claim_report_run(
     tenant_id: &str,
     id: &str,
     read: Option<&str>,
+    occurrence: DateTime<Utc>,
 ) -> Result<Option<String>> {
     let tenant_uuid: Uuid =
         parse_uuid_v4(tenant_id).with_context(|| "Error parsing tenant_id as UUID")?;
@@ -264,7 +267,10 @@ pub async fn claim_report_run(
                 FOR UPDATE SKIP LOCKED
             ),
             run AS (
-                SELECT to_char(NOW() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS recorded
+                SELECT to_char(
+                    GREATEST(NOW(), $4::timestamptz) at time zone 'utc',
+                    'YYYY-MM-DD"T"HH24:MI:SS.US'
+                ) AS recorded
             )
             UPDATE
                 "sequent_backend".report AS report
@@ -284,7 +290,7 @@ pub async fn claim_report_run(
             RETURNING
                 run.recorded
             "#,
-            &[&tenant_uuid, &id_uuid, &read],
+            &[&tenant_uuid, &id_uuid, &read, &occurrence],
         )
         .await
         .map_err(|err| anyhow!("Error claiming the report's run: {err}"))?;
