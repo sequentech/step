@@ -13,6 +13,9 @@ CREATE TABLE sequent_backend.voter_event_outbox (
     area_id uuid NOT NULL,
     voter_id text NOT NULL,
     username text,
+    -- The elections the voter's session was authorized for, as a JSON array
+    -- of IDs; NULL when they were not known. Never sent.
+    authorized_election_ids text,
     -- The vote that stored the row. Never sent.
     cast_vote_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()

@@ -66,8 +66,10 @@ pub struct VoterEvent {
     pub voter_id: String,
     pub username: Option<String>,
     pub cast_at: DateTime<Utc>,
-    /// Whether the voter has a valid vote in every election with a published
-    /// ballot style for their area.
+    /// Whether the voter has a valid vote in every election they have a
+    /// ballot to cast in: those with a published ballot style for their
+    /// area, without the ones their session was not authorized for and the
+    /// ones whose contests are all acclaimed.
     pub all_ballots_cast: bool,
 }
 
@@ -79,6 +81,8 @@ pub fn records_voter_events(election_event: &ElectionEvent) -> bool {
 /// Stores the event of a vote in the outbox, in the vote's transaction.
 /// `cast_vote_id` is the ID the vote is inserted with: it ties the row to
 /// that vote and no other, and is not part of the event.
+/// `authorized_election_ids` are the elections the voter's session was
+/// authorized for, when the caller knows them.
 pub async fn store_voter_event(
     transaction: &Transaction<'_>,
     tenant_id: &Uuid,
@@ -88,13 +92,17 @@ pub async fn store_voter_event(
     voter_id: &str,
     username: &Option<String>,
     cast_vote_id: &Uuid,
+    authorized_election_ids: Option<&[String]>,
 ) -> Result<()> {
+    let authorized_election_ids = authorized_election_ids
+        .map(serde_json::to_string)
+        .transpose()?;
     transaction
         .execute(
             "INSERT INTO sequent_backend.voter_event_outbox \
              (tenant_id, election_event_id, election_id, area_id, voter_id, username, \
-              cast_vote_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+              cast_vote_id, authorized_election_ids) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             &[
                 tenant_id,
                 election_event_id,
@@ -103,6 +111,7 @@ pub async fn store_voter_event(
                 &voter_id,
                 username,
                 cast_vote_id,
+                &authorized_election_ids,
             ],
         )
         .await
@@ -126,53 +135,143 @@ struct OutboxRow {
     area_id: Uuid,
     voter_id: String,
     username: Option<String>,
+    /// The elections the voter's session was authorized for, as stored with
+    /// the vote: a JSON array of IDs, or nothing when they were not known.
+    authorized_election_ids: Option<String>,
     /// Status and time of the vote that stored the row, when it still exists.
     vote: Option<(String, DateTime<Utc>)>,
+}
+
+/// What the relay reads of a ballot style to tell whether it has a ballot
+/// to cast.
+#[derive(Deserialize)]
+struct StyleContests {
+    #[serde(default)]
+    contests: Vec<StyleContest>,
+}
+
+#[derive(Deserialize)]
+struct StyleContest {
+    #[serde(default)]
+    is_acclaimed: Option<bool>,
+}
+
+/// Whether a ballot style has a ballot to cast. It has none when it has
+/// contests and all of them are acclaimed, as the voting portal reads it: the
+/// voter is shown the election and no vote is cast. A style that cannot be
+/// read counts as having one, so a voter is never taken as finished early.
+fn has_ballot(ballot_eml: Option<&str>) -> bool {
+    let Some(style) = ballot_eml.and_then(|eml| serde_json::from_str::<StyleContests>(eml).ok())
+    else {
+        return true;
+    };
+    style.contests.is_empty()
+        || style
+            .contests
+            .iter()
+            .any(|contest| !contest.is_acclaimed.unwrap_or(false))
+}
+
+/// The elections with a ballot to cast for an area: those with a published
+/// ballot style for it, as the voting portal lists them, that has a ballot.
+async fn elections_with_ballot(
+    transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    area_id: &Uuid,
+) -> Result<Vec<Uuid>> {
+    let rows = transaction
+        .query(
+            "SELECT style.election_id, style.ballot_eml \
+             FROM sequent_backend.ballot_style AS style \
+             JOIN sequent_backend.ballot_publication AS publication ON \
+                 publication.id = style.ballot_publication_id AND \
+                 publication.tenant_id = style.tenant_id AND \
+                 publication.election_event_id = style.election_event_id \
+             WHERE style.tenant_id = $1 AND style.election_event_id = $2 \
+               AND style.area_id = $3 AND style.deleted_at IS NULL \
+               AND publication.is_generated IS TRUE \
+               AND publication.published_at IS NOT NULL \
+               AND publication.deleted_at IS NULL",
+            &[tenant_id, election_event_id, area_id],
+        )
+        .await
+        .context("Error reading the area's published ballot styles")?;
+    let mut elections = Vec::new();
+    for row in rows {
+        let election_id: Uuid = row.try_get(0)?;
+        let ballot_eml: Option<String> = row.try_get(1)?;
+        if has_ballot(ballot_eml.as_deref()) && !elections.contains(&election_id) {
+            elections.push(election_id);
+        }
+    }
+    Ok(elections)
 }
 
 /// Builds the event of an outbox row from its own vote. Another vote of the
 /// voter in the election, such as the one a revote replaces, never stands in
 /// for it.
-async fn decide(transaction: &Transaction<'_>, row: &OutboxRow) -> Result<OutboxDecision> {
+async fn decide(
+    transaction: &Transaction<'_>,
+    row: &OutboxRow,
+    run: &mut Run,
+) -> Result<OutboxDecision> {
     let valid = CastVoteStatus::Valid.to_string();
     let cast_at = match &row.vote {
         Some((status, cast_at)) if *status == valid => *cast_at,
         _ => return Ok(OutboxDecision::Drop),
     };
-    // The elections the voter can vote in are those with a published ballot
-    // style for their area, as the voting portal lists them.
-    let all_ballots_cast: bool = transaction
-        .query_one(
-            "WITH required AS ( \
-                 SELECT DISTINCT style.election_id \
-                 FROM sequent_backend.ballot_style AS style \
-                 JOIN sequent_backend.ballot_publication AS publication ON \
-                     publication.id = style.ballot_publication_id AND \
-                     publication.tenant_id = style.tenant_id AND \
-                     publication.election_event_id = style.election_event_id \
-                 WHERE style.tenant_id = $1 AND style.election_event_id = $2 \
-                   AND style.area_id = $3 AND style.deleted_at IS NULL \
-                   AND publication.is_generated IS TRUE \
-                   AND publication.published_at IS NOT NULL \
-                   AND publication.deleted_at IS NULL \
-             ) \
-             SELECT EXISTS (SELECT 1 FROM required) AND NOT EXISTS ( \
-                 SELECT 1 FROM required WHERE NOT EXISTS ( \
-                     SELECT 1 FROM sequent_backend.cast_vote AS vote \
-                     WHERE vote.tenant_id = $1 AND vote.election_event_id = $2 \
-                       AND vote.election_id = required.election_id \
-                       AND vote.voter_id_string = $4 AND vote.status = $5))",
-            &[
-                &row.tenant_id,
-                &row.election_event_id,
-                &row.area_id,
-                &row.voter_id,
-                &valid,
-            ],
+    let area = (row.election_event_id, row.area_id);
+    if !run.elections_with_ballot.contains_key(&area) {
+        let elections = elections_with_ballot(
+            transaction,
+            &row.tenant_id,
+            &row.election_event_id,
+            &row.area_id,
         )
-        .await
-        .context("Error reading the voter's remaining elections")?
-        .try_get(0)?;
+        .await?;
+        run.elections_with_ballot.insert(area, elections);
+    }
+    let mut required = run
+        .elections_with_ballot
+        .get(&area)
+        .cloned()
+        .unwrap_or_default();
+    // A voter authorized for some of the area's elections is not shown the
+    // others. A stored list that cannot be read restricts nothing.
+    if let Some(authorized) = row
+        .authorized_election_ids
+        .as_deref()
+        .and_then(|ids| serde_json::from_str::<Vec<String>>(ids).ok())
+    {
+        let authorized: Vec<Uuid> = authorized
+            .iter()
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .collect();
+        required.retain(|election_id| authorized.contains(election_id));
+    }
+    // With no election to vote in there is nothing to have finished.
+    let all_ballots_cast: bool = !required.is_empty()
+        && transaction
+            .query_one(
+                "SELECT NOT EXISTS ( \
+                     SELECT 1 FROM unnest($3::uuid[]) AS required(election_id) \
+                     WHERE NOT EXISTS ( \
+                         SELECT 1 FROM sequent_backend.cast_vote AS vote \
+                         WHERE vote.tenant_id = $1 AND vote.election_event_id = $2 \
+                           AND vote.election_id = required.election_id \
+                           AND vote.voter_id_string = $4 AND vote.status = $5))",
+                &[
+                    &row.tenant_id,
+                    &row.election_event_id,
+                    &required,
+                    &row.voter_id,
+                    &valid,
+                ],
+            )
+            .await
+            .context("Error reading the voter's remaining elections")?
+            .try_get(0)?;
     Ok(OutboxDecision::Event(VoterEvent {
         event_id: row.id,
         event_type: VoterEventType::VoteCast,
@@ -204,6 +303,9 @@ type Target = Option<(Settings, Arc<dyn Contract>)>;
 struct Run {
     /// The target of each election event met, read once.
     targets: HashMap<Uuid, Target>,
+    /// The elections with a ballot to cast for each election event and area
+    /// met, read once.
+    elections_with_ballot: HashMap<(Uuid, Uuid), Vec<Uuid>>,
     /// The election events whose settings cannot be read or whose contract
     /// is not available. Their rows wait until the next run: they are asked
     /// about once, and later batches do not select them.
@@ -299,7 +401,8 @@ async fn relay_batch(
             .query(
                 "SELECT outbox.id, outbox.tenant_id, outbox.election_event_id, \
                         outbox.election_id, outbox.area_id, outbox.voter_id, outbox.username, \
-                        vote.status, vote.created_at, outbox.created_at \
+                        vote.status, vote.created_at, outbox.created_at, \
+                        outbox.authorized_election_ids \
                  FROM sequent_backend.voter_event_outbox AS outbox \
                  LEFT JOIN sequent_backend.cast_vote AS vote ON \
                      vote.id = outbox.cast_vote_id AND \
@@ -339,6 +442,7 @@ async fn relay_batch(
             area_id: row.try_get(4)?,
             voter_id: row.try_get(5)?,
             username: row.try_get(6)?,
+            authorized_election_ids: row.try_get(10)?,
             vote: row
                 .try_get::<_, Option<String>>(7)?
                 .zip(row.try_get::<_, Option<DateTime<Utc>>>(8)?),
@@ -347,7 +451,7 @@ async fn relay_batch(
         if run.waiting.contains(&row.election_event_id) {
             continue;
         }
-        match decide(&transaction, &row).await? {
+        match decide(&transaction, &row, run).await? {
             OutboxDecision::Event(event) => {
                 if let Offered::Wait = offer(&transaction, &event, run).await? {
                     continue;

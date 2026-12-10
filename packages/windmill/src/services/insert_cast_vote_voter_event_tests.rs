@@ -106,6 +106,31 @@ async fn cast_as(
     status: CastVoteStatus,
     ballot_id: Option<&str>,
 ) -> Uuid {
+    cast_with(
+        client,
+        fixture,
+        election,
+        voter,
+        election_event,
+        status,
+        ballot_id,
+        None,
+    )
+    .await
+}
+
+/// As [`cast_as`], in a session authorized for `authorized` elections.
+#[allow(clippy::too_many_arguments)]
+async fn cast_with(
+    client: &mut DbClient,
+    fixture: &ElectionFixture,
+    election: Uuid,
+    voter: &str,
+    election_event: ElectionEvent,
+    status: CastVoteStatus,
+    ballot_id: Option<&str>,
+    authorized: Option<&[String]>,
+) -> Uuid {
     let tenant = fixture.tenant.to_string();
     let event = fixture.event.to_string();
     let election_id = election.to_string();
@@ -146,6 +171,7 @@ async fn cast_as(
             tenant_id: &tenant,
             voter_id: voter,
             area_id: &area,
+            authorized_election_ids: authorized,
         },
         signing_key.clone(),
         &Some(ISO8601::now().timestamp()),
@@ -233,6 +259,33 @@ async fn publish_styles(
             .await
             .unwrap();
     }
+}
+
+/// Sets the contests of the ballot styles of `election`, each acclaimed or
+/// not.
+async fn set_contests(
+    client: &DbClient,
+    fixture: &ElectionFixture,
+    election: Uuid,
+    acclaimed: &[bool],
+) {
+    let contests: Vec<_> = acclaimed
+        .iter()
+        .enumerate()
+        .map(|(index, is_acclaimed)| json!({"id": format!("contest-{index}"), "is_acclaimed": is_acclaimed}))
+        .collect();
+    client
+        .execute(
+            "UPDATE sequent_backend.ballot_style SET ballot_eml = $3 \
+             WHERE election_event_id = $1 AND election_id = $2",
+            &[
+                &fixture.event,
+                &election,
+                &json!({"contests": contests}).to_string(),
+            ],
+        )
+        .await
+        .unwrap();
 }
 
 async fn outbox_rows(client: &DbClient, fixture: &ElectionFixture) -> i64 {
@@ -393,6 +446,137 @@ async fn a_voter_is_notified_once_every_election_published_for_the_area_has_a_vo
     cast(&mut client, &fixture, second, "voter-1", notifies()).await;
     assert!(relay(&mut client, DAY).await[0].all_ballots_cast);
     assert_eq!(notified(&client, &fixture).await, ["voter-1"]);
+
+    clean(&client, &fixture).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable database fixture"]
+async fn a_voter_authorized_for_some_elections_is_notified_once_those_have_a_vote() {
+    let mut client = test_client().await;
+    let fixture = open_election(&mut client).await;
+    configure(&client, &fixture, SETTINGS).await;
+    let notifies = || election_event(true);
+    let first = fixture.election;
+    let second = add_election(&client, &fixture).await;
+    publish_styles(
+        &client,
+        &fixture,
+        true,
+        &[(first, fixture.area), (second, fixture.area)],
+    )
+    .await;
+    // The session of the first voter is authorized for one of the area's two
+    // elections, and for one that is not of the area; the IDs are compared
+    // as IDs, whatever their case.
+    let authorized = [first.to_string().to_uppercase(), Uuid::new_v4().to_string()];
+    cast_with(
+        &mut client,
+        &fixture,
+        first,
+        "scoped",
+        notifies(),
+        CastVoteStatus::Valid,
+        None,
+        Some(&authorized),
+    )
+    .await;
+    // A voter of the same area whose session is authorized for both, and one
+    // whose authorized elections are not known, still have one to vote in.
+    let both = [first.to_string(), second.to_string()];
+    cast_with(
+        &mut client,
+        &fixture,
+        first,
+        "authorized-for-both",
+        notifies(),
+        CastVoteStatus::Valid,
+        None,
+        Some(&both),
+    )
+    .await;
+    cast(&mut client, &fixture, first, "not-known", notifies()).await;
+    let finished: Vec<(String, bool)> = relay(&mut client, DAY)
+        .await
+        .into_iter()
+        .map(|event| (event.voter_id, event.all_ballots_cast))
+        .collect();
+    assert_eq!(
+        finished,
+        [
+            ("scoped".to_string(), true),
+            ("authorized-for-both".to_string(), false),
+            ("not-known".to_string(), false),
+        ]
+    );
+    assert_eq!(notified(&client, &fixture).await, ["scoped"]);
+
+    // A session authorized for none of the area's elections finishes nothing.
+    let none = [Uuid::new_v4().to_string()];
+    cast_with(
+        &mut client,
+        &fixture,
+        second,
+        "authorized-for-none",
+        notifies(),
+        CastVoteStatus::Valid,
+        None,
+        Some(&none),
+    )
+    .await;
+    assert!(!relay(&mut client, DAY).await[0].all_ballots_cast);
+
+    clean(&client, &fixture).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable database fixture"]
+async fn an_election_whose_contests_are_all_acclaimed_needs_no_vote() {
+    let mut client = test_client().await;
+    let fixture = open_election(&mut client).await;
+    configure(&client, &fixture, SETTINGS).await;
+    let notifies = || election_event(true);
+    let voted = fixture.election;
+    let acclaimed = add_election(&client, &fixture).await;
+    let partly = add_election(&client, &fixture).await;
+    publish_styles(
+        &client,
+        &fixture,
+        true,
+        &[
+            (voted, fixture.area),
+            (acclaimed, fixture.area),
+            (partly, fixture.area),
+        ],
+    )
+    .await;
+    set_contests(&client, &fixture, voted, &[false, false]).await;
+    set_contests(&client, &fixture, acclaimed, &[true, true]).await;
+    set_contests(&client, &fixture, partly, &[true, false]).await;
+
+    // The election with one contest left to vote on still needs its vote.
+    cast(&mut client, &fixture, voted, "voter-1", notifies()).await;
+    assert!(!relay(&mut client, DAY).await[0].all_ballots_cast);
+    assert!(notified(&client, &fixture).await.is_empty());
+
+    // The fully acclaimed one never has a vote, and is not waited for.
+    cast(&mut client, &fixture, partly, "voter-1", notifies()).await;
+    let events = relay(&mut client, DAY).await;
+    assert!(events[0].all_ballots_cast);
+    assert_eq!(events[0].election_id, partly);
+    assert_eq!(notified(&client, &fixture).await, ["voter-1"]);
+
+    // An election with no contests, or with a ballot style that cannot be
+    // read, is waited for: neither says there is no ballot.
+    let empty = add_election(&client, &fixture).await;
+    publish_styles(&client, &fixture, true, &[(empty, fixture.area)]).await;
+    set_contests(&client, &fixture, empty, &[]).await;
+    cast(&mut client, &fixture, voted, "voter-2", notifies()).await;
+    cast(&mut client, &fixture, partly, "voter-2", notifies()).await;
+    assert!(relay(&mut client, DAY)
+        .await
+        .iter()
+        .all(|event| !event.all_ballots_cast));
 
     clean(&client, &fixture).await;
 }

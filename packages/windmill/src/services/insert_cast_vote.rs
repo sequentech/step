@@ -289,6 +289,8 @@ struct CastVoteIds<'a> {
     tenant_id: &'a str,
     voter_id: &'a str,
     area_id: &'a str,
+    /// The elections the voter's session is authorized for, when known.
+    authorized_election_ids: Option<&'a [String]>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Display)]
@@ -386,6 +388,7 @@ pub async fn try_insert_cast_vote(
     voter_ip: &Option<String>,
     voter_country: &Option<String>,
     username: &Option<String>,
+    authorized_election_ids: Option<&[String]>,
 ) -> Result<InsertCastVoteResult, CastVoteError> {
     let mut hasura_db_client: DbClient = get_hasura_pool()
         .await
@@ -463,6 +466,7 @@ pub async fn try_insert_cast_vote(
         tenant_id,
         voter_id,
         area_id,
+        authorized_election_ids,
     };
 
     let voter_signing_policy = election_event
@@ -851,6 +855,7 @@ pub async fn insert_cast_vote_and_commit<'a>(
             ids.voter_id,
             audit.username,
             cast_vote_id,
+            ids.authorized_election_ids,
         )
         .await
         .map_err(|err| CastVoteError::InsertFailed(format!("{err:#}")))?;
