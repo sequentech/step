@@ -145,6 +145,9 @@ jobs:
       - name: Check journey runner outcome and ownership contracts
         run: python3 -m unittest scripts.e2e.test_runner scripts.e2e.test_run_safety -v
 
+      - name: Verify the configuration plan covers its feasible pairs and named scenarios
+        run: python3 -m unittest discover -s scripts/e2e/robot/planning -v
+
       - name: Check Robot keywords before building the stack
         run: |
           wheelhouse="$RUNNER_TEMP/robot-wheels"

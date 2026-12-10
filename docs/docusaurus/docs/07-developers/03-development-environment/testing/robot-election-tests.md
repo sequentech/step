@@ -5,6 +5,8 @@ title: Readable election integration tests
 <!-- SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io> -->
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
+The [election configuration test plan](./election-configuration-batteries.md) gives named admin, voting portal, ballot and tally scenarios. Its [field index](./election-configuration-fields.md) traces the branch-specific configuration surface.
+
 ## Run the first case
 
 Five synthetic voters elect two council members in one plurality-at-large contest. Each voter may select one or two candidates. The ballot list and the independently specified expected result live together in [the executable Robot case](https://github.com/sequentech/step/blob/ovcs/scripts/e2e/robot/plurality.robot).
@@ -47,4 +49,4 @@ Reuse cached images and binaries only when their inputs match the checkout. The 
 
 ## Branch rollout
 
-OVCS has the Python journey clients, the isolated Compose runner, and native trustee and B4 services used here. STEP `release/10.1` has the CLI ceremony commands, voting-load tooling and telephone scripts. Its Compose stack uses Braid trustees, B3, RabbitMQ and ImmuDB. Bring up a disposable 10.1 stack with its own trustees. Port the small fixture builder, voter authentication and published-style reader, multi-selection encoder, and event-scoped results queries. Exercise each adapter against that release’s CLI and GraphQL schema, then run the **same** five-ballot oracle before enabling a release check. Use the Beyond gitlink from each STEP checkout for reproducible IVR builds. Record both SHAs and the fixture on every comparison. [OVCS runner](https://github.com/sequentech/step/tree/ea40ef4f5d69ca3ba95b1da3f68fdcc968eaf5a7/scripts/e2e) · [10.1 service definitions](https://github.com/sequentech/step/blob/2842212ba2e5b77a2df12ef5e75a95e99bf82d43/.devcontainer/docker-compose-base.yml)
+The same five-ballot Robot story has an isolated runner on each branch. OVCS uses native trustees and B4. Release 10.1 uses Braid trustees and B3. The branch-specific adapters exercise the respective CLI and GraphQL schema. The baseline runs without Beyond. The optional telephone call-flow suite uses the Beyond revision pinned by the matching STEP checkout. [OVCS draft](https://github.com/sequentech/step/pull/4996) · [release/10.1 draft](https://github.com/sequentech/step/pull/4999)
