@@ -169,14 +169,12 @@ fn parse_cron_config_strictly(cron_config: Option<Value>) -> Result<Option<Repor
         .map_err(|err| anyhow!("Error deserializing cron_config: {err}"))
 }
 
-/// Records a report's run: sets its last document time to the transaction's
-/// time, in UTC, and returns the value stored.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn update_report_last_document_time(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     id: &str,
-) -> Result<String> {
+) -> Result<()> {
     let tenant_uuid: Uuid =
         parse_uuid_v4(tenant_id).with_context(|| "Error parsing tenant_id as UUID")?;
     let id_uuid: Uuid = parse_uuid_v4(id).with_context(|| "Error parsing id as UUID")?;
@@ -198,34 +196,104 @@ pub async fn update_report_last_document_time(
             WHERE
                 tenant_id = $1
                 AND id = $2
-            RETURNING
-                cron_config->>'last_document_produced'
             "#,
         )
         .await
         .map_err(|err| anyhow!("Error preparing query: {err}"))?;
 
-    let row = hasura_transaction
-        .query_opt(&statement, &[&tenant_uuid, &id_uuid])
+    let affected_rows = hasura_transaction
+        .execute(&statement, &[&tenant_uuid, &id_uuid])
         .await
-        .map_err(|err| anyhow!("Error updating report: {err}"))?
-        .ok_or_else(|| anyhow!("No report found with the given tenant_id and id"))?;
+        .map_err(|err| anyhow!("Error updating report: {err}"))?;
 
-    row.try_get(0)
+    if affected_rows == 0 {
+        return Err(anyhow!("No report found with the given tenant_id and id"));
+    }
+
+    Ok(())
+}
+
+/// The `cron_config` of a report whose pending dispatch is undone: its last
+/// document time goes back to the one the dispatch replaced (none, if it
+/// replaced none), and the marker is removed.
+const UNDO_PENDING_DISPATCH: &str = r#"
+    CASE
+        WHEN jsonb_typeof(cron_config->'pending_dispatch'->'previous') = 'string'
+        THEN jsonb_set(
+            cron_config - 'pending_dispatch',
+            '{last_document_produced}',
+            cron_config->'pending_dispatch'->'previous',
+            true
+        )
+        ELSE cron_config - 'pending_dispatch' - 'last_document_produced'
+    END
+"#;
+
+/// Claims a report's run for a tick that read `read` as its last document
+/// time: sets that time to the transaction's time, in UTC, and stores a
+/// `pending_dispatch` marker with the time it replaced, until the run's task
+/// is sent. Returns the time recorded, or None when the stored time is no
+/// longer `read` (another tick claimed the run) or the report is gone.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn claim_report_run(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    id: &str,
+    read: Option<&str>,
+) -> Result<Option<String>> {
+    let tenant_uuid: Uuid =
+        parse_uuid_v4(tenant_id).with_context(|| "Error parsing tenant_id as UUID")?;
+    let id_uuid: Uuid = parse_uuid_v4(id).with_context(|| "Error parsing id as UUID")?;
+
+    let row = hasura_transaction
+        .query_opt(
+            r#"
+            WITH run AS (
+                SELECT to_char(NOW() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS recorded
+            )
+            UPDATE
+                "sequent_backend".report
+            SET
+                cron_config = jsonb_set(
+                    jsonb_set(
+                        COALESCE(cron_config, '{}'::jsonb),
+                        '{last_document_produced}',
+                        to_jsonb(run.recorded),
+                        true
+                    ),
+                    '{pending_dispatch}',
+                    jsonb_build_object(
+                        'previous', cron_config->'last_document_produced',
+                        'recorded', run.recorded
+                    ),
+                    true
+                )
+            FROM run
+            WHERE
+                tenant_id = $1
+                AND id = $2
+                AND (cron_config->>'last_document_produced') IS NOT DISTINCT FROM $3::text
+            RETURNING
+                run.recorded
+            "#,
+            &[&tenant_uuid, &id_uuid, &read],
+        )
+        .await
+        .map_err(|err| anyhow!("Error claiming the report's run: {err}"))?;
+
+    row.map(|row| row.try_get(0))
+        .transpose()
         .map_err(|err| anyhow!("Error reading the recorded last document time: {err}"))
 }
 
-/// Puts back a report's last document time to `previous`, the value it had
-/// before the run recorded as `recorded`, when that run's task was not sent.
-/// A run recorded since then is kept. `previous` None removes the time, as
-/// before the report's first run. Returns whether the time was put back.
+/// Removes the `pending_dispatch` marker of the run recorded as `recorded`,
+/// once its task is sent. Returns whether the marker was removed.
 #[instrument(skip(hasura_transaction), err)]
-pub async fn restore_report_last_document_time(
+pub async fn finish_report_run(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     id: &str,
     recorded: &str,
-    previous: Option<&str>,
 ) -> Result<bool> {
     let tenant_uuid: Uuid =
         parse_uuid_v4(tenant_id).with_context(|| "Error parsing tenant_id as UUID")?;
@@ -237,21 +305,103 @@ pub async fn restore_report_last_document_time(
             UPDATE
                 "sequent_backend".report
             SET
-                cron_config = CASE
-                    WHEN $4::text IS NULL THEN cron_config - 'last_document_produced'
-                    ELSE jsonb_set(cron_config, '{last_document_produced}', to_jsonb($4::text), true)
-                END
+                cron_config = cron_config - 'pending_dispatch'
             WHERE
                 tenant_id = $1
                 AND id = $2
-                AND cron_config->>'last_document_produced' = $3
+                AND jsonb_typeof(cron_config) = 'object'
+                AND cron_config->'pending_dispatch'->>'recorded' = $3
             "#,
-            &[&tenant_uuid, &id_uuid, &recorded, &previous],
+            &[&tenant_uuid, &id_uuid, &recorded],
         )
         .await
-        .map_err(|err| anyhow!("Error restoring the report's last document time: {err}"))?;
+        .map_err(|err| anyhow!("Error finishing the report's run: {err}"))?;
 
     Ok(affected_rows > 0)
+}
+
+/// Undoes the run recorded as `recorded` when its task was not sent: puts back
+/// the last document time it replaced and removes its marker. A run recorded
+/// since is kept. Returns whether the run was undone.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn restore_report_run(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    id: &str,
+    recorded: &str,
+) -> Result<bool> {
+    let tenant_uuid: Uuid =
+        parse_uuid_v4(tenant_id).with_context(|| "Error parsing tenant_id as UUID")?;
+    let id_uuid: Uuid = parse_uuid_v4(id).with_context(|| "Error parsing id as UUID")?;
+
+    let affected_rows = hasura_transaction
+        .execute(
+            &format!(
+                r#"
+                UPDATE
+                    "sequent_backend".report
+                SET
+                    cron_config = {UNDO_PENDING_DISPATCH}
+                WHERE
+                    tenant_id = $1
+                    AND id = $2
+                    AND jsonb_typeof(cron_config) = 'object'
+                    AND jsonb_typeof(cron_config->'pending_dispatch') = 'object'
+                    AND cron_config->'pending_dispatch'->>'recorded' = $3
+                    AND cron_config->>'last_document_produced' = $3
+                "#
+            ),
+            &[&tenant_uuid, &id_uuid, &recorded],
+        )
+        .await
+        .map_err(|err| anyhow!("Error restoring the report's run: {err}"))?;
+
+    Ok(affected_rows > 0)
+}
+
+/// Undoes the runs whose tasks a tick recorded but never sent: those whose
+/// `pending_dispatch` marker is older than `stale_after_seconds`, because the
+/// tick that wrote it crashed, was cancelled, or could not restore it. Their
+/// reports are due again. A marker whose run was replaced since (the schedule
+/// was edited) is only removed. Returns the ids of the reports changed.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn restore_unsent_report_runs(
+    hasura_transaction: &Transaction<'_>,
+    stale_after_seconds: i64,
+) -> Result<Vec<String>> {
+    let rows = hasura_transaction
+        .query(
+            &format!(
+                r#"
+                UPDATE
+                    "sequent_backend".report
+                SET
+                    cron_config = CASE
+                        WHEN cron_config->>'last_document_produced'
+                            IS DISTINCT FROM cron_config->'pending_dispatch'->>'recorded'
+                        THEN cron_config - 'pending_dispatch'
+                        ELSE {UNDO_PENDING_DISPATCH}
+                    END
+                WHERE
+                    jsonb_typeof(cron_config) = 'object'
+                    AND jsonb_typeof(cron_config->'pending_dispatch') = 'object'
+                    AND COALESCE(cron_config->'pending_dispatch'->>'recorded', '') < to_char(
+                        (NOW() at time zone 'utc') - make_interval(secs => $1::bigint),
+                        'YYYY-MM-DD"T"HH24:MI:SS.US'
+                    )
+                RETURNING
+                    id::text
+                "#
+            ),
+            &[&stale_after_seconds],
+        )
+        .await
+        .map_err(|err| anyhow!("Error restoring unsent report runs: {err}"))?;
+
+    rows.iter()
+        .map(|row| row.try_get(0))
+        .collect::<std::result::Result<Vec<String>, _>>()
+        .map_err(|err| anyhow!("Error reading a restored report id: {err}"))
 }
 
 #[instrument(skip(hasura_transaction), err)]
