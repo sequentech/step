@@ -236,6 +236,7 @@ impl<C: Ctx> Verifier<C> {
         // Derive per-batch verification targets
 
         let mut predicates = vec![];
+        let mut ballot_batches = BTreeSet::new();
         // Skip the configuration message
         for message in vmessages
             .iter()
@@ -243,6 +244,9 @@ impl<C: Ctx> Verifier<C> {
         {
             let predicate =
                 Predicate::from_statement::<C>(&message.statement, message.signer_position, &cfg)?;
+            if let Predicate::Ballots(_, batch, _, _, _) = predicate {
+                ballot_batches.insert(batch);
+            }
             predicates.push(predicate);
         }
         predicates.push(Predicate::get_verifier_bootstrap_predicate(&cfg).unwrap());
@@ -253,6 +257,13 @@ impl<C: Ctx> Verifier<C> {
             let tvr = t.get_verification_result();
             info!("Add verification target [batch {}]", t.get_batch());
             vr.add_child(tvr);
+        }
+        // A batch with ballots but no target (no plaintexts) was not verified:
+        // report it with unpopulated, failing checks.
+        let target_batches: BTreeSet<BatchNumber> = targets.iter().map(|t| t.get_batch()).collect();
+        for batch in ballot_batches.difference(&target_batches) {
+            warn!("Batch {} has ballots but no plaintexts to verify", batch);
+            vr.add_child(batch_verification_result(*batch));
         }
 
         // Run verifying actions
@@ -297,18 +308,23 @@ impl<C: Ctx> Verifier<C> {
     }
 }
 
+/// The checks of one batch, all unpopulated (failing) until verified.
+fn batch_verification_result(batch: BatchNumber) -> VerificationResult {
+    let mut vr = VerificationResult::new(&batch.to_string());
+    vr.add_target(Check::BALLOTS_PK_VALID);
+    vr.add_target(Check::MIX_START_VALID);
+    vr.add_target(Check::MIX_END_VALID);
+    vr.add_target(Check::MIX_VALID);
+    vr.add_target(Check::MIX_UNIQUE_VALID);
+    vr.add_target(Check::DECRYPTION_VALID);
+    vr.add_target(Check::PLAINTEXTS_VALID);
+
+    vr
+}
+
 impl Target {
     fn get_verification_result(&self) -> VerificationResult {
-        let mut vr = VerificationResult::new(&self.get_batch().to_string());
-        vr.add_target(Check::BALLOTS_PK_VALID);
-        vr.add_target(Check::MIX_START_VALID);
-        vr.add_target(Check::MIX_END_VALID);
-        vr.add_target(Check::MIX_VALID);
-        vr.add_target(Check::MIX_UNIQUE_VALID);
-        vr.add_target(Check::DECRYPTION_VALID);
-        vr.add_target(Check::PLAINTEXTS_VALID);
-
-        vr
+        batch_verification_result(self.get_batch())
     }
     fn _get_cfg_h(&self) -> ConfigurationHash {
         self.0
@@ -411,7 +427,7 @@ impl Verified {
     }
 }
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 #[derive(Serialize)]
 struct VerificationResult {
     name: String,
