@@ -166,6 +166,8 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
             [votes_for_ordinary_candidates, count_blank],
             "total_valid_votes",
         )?,
+        // No marks and no blank votes: no valid ballots, whatever the mark limit.
+        (None, None) if votes_for_ordinary_candidates == 0 && count_blank == 0 => 0,
         (None, None) => {
             return Err(
                 "tally sheet has no total_valid_votes or total_votes, and a ballot may mark several candidates in this contest"
@@ -381,6 +383,23 @@ mod tests {
         contest.max_votes = 2;
 
         assert!(process_tally_sheet(&sheet, &contest).is_err());
+    }
+
+    #[test]
+    fn process_tally_sheet_without_any_total_counts_an_empty_multi_selection_sheet() {
+        // No marks and no blank votes mean no valid ballots, even when a
+        // ballot may hold several marks.
+        let mut sheet = tally_sheet([0, 0], 0, 1);
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_blank_votes = Some(0);
+        }
+        let mut contest = contest();
+        contest.max_votes = 2;
+
+        let result = process_tally_sheet(&sheet, &contest).expect("the sheet should be processed");
+
+        assert_eq!(result.total_valid_votes, 0);
+        assert_eq!(result.total_votes, 1);
     }
 
     #[test]
