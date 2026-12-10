@@ -60,9 +60,10 @@ scheduled event, when that schedule includes Online. A schedule with no
 channel selection counts as Online and Kiosk. Archived schedules don't count.
 
 An End Voting Period for the whole Election Event (no Election selected)
-closes each Election when it runs. For an Election without a scheduled close
-of its own, its date also decides the grace period (see below). Until the
-schedule runs, that date alone doesn't end Early voting or open voting.
+closes each Election when it runs. When it includes Online and an Election
+has no scheduled close of its own, its date also decides the grace period
+(see below). Until the schedule runs, that date alone doesn't end Early voting
+or open voting.
 
 ## Online ballots
 
