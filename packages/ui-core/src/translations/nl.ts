@@ -73,12 +73,15 @@ const dutchTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Error converting write-in from bytes to UTF-8 string: {{errorMessage}}",
                 ballotTooLarge: "Ballot larger than expected",
+                duplicatedSelection: "Dezelfde keuze is meer dan eens geselecteerd",
             },
             implicit: {
                 selectedMax:
                     "Number of selected choices {{numSelected}} is more than the maximum {{max}}",
                 selectedMin:
                     "Number of selected choices {{numSelected}} is less than the minimum {{min}}",
+                selectedDisabledCandidate:
+                    "Ongeldige stem! Er is een uitgeschakelde kandidaat geselecteerd.",
             },
             explicit: {
                 notAllowed: "Ballot marked explicitly invalid but question doesn't allow it",
