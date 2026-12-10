@@ -1902,6 +1902,58 @@ fn pending(previous: Value) -> Value {
 }
 
 #[tokio::test]
+async fn record_report_run_execution_names_the_execution_in_the_marker() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_with_cron_config(&tx, &w, pending(json!("2026-01-01T10:00:00.000000"))).await;
+
+    reports::record_report_run_execution(
+        &tx,
+        &w.tenant,
+        &w.id(10),
+        "2026-01-02T10:00:00.000000",
+        &w.id(20),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        cron_config(&tx, &w).await["pending_dispatch"],
+        json!({
+            "previous": "2026-01-01T10:00:00.000000",
+            "recorded": "2026-01-02T10:00:00.000000",
+            "task_execution_id": w.id(20),
+        })
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn record_report_run_execution_fails_without_the_run_marker() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_with_cron_config(&tx, &w, pending(json!("2026-01-01T10:00:00.000000"))).await;
+
+    let recorded = reports::record_report_run_execution(
+        &tx,
+        &w.tenant,
+        &w.id(10),
+        "2026-01-01T12:00:00.000000",
+        &w.id(20),
+    )
+    .await;
+
+    assert!(recorded.is_err());
+    assert_eq!(
+        cron_config(&tx, &w).await,
+        pending(json!("2026-01-01T10:00:00.000000"))
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
 async fn finish_report_run_removes_the_marker_of_the_sent_run() {
     let mut client = schema::pool().await.get().await.unwrap();
     let tx = client.transaction().await.unwrap();

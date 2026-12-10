@@ -8,9 +8,11 @@ use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Local, Utc};
 use deadpool_postgres::Transaction;
 use sequent_core::serialization::deserialize_with_path::{self, deserialize_value};
+use sequent_core::services::date::ISO8601;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
+use sequent_core::types::hasura::extra::TasksExecutionStatus;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use strum_macros::{Display, EnumString};
 use tokio_postgres::row::Row;
 use tracing::{info, instrument};
@@ -257,6 +259,52 @@ pub async fn claim_report_run(
         .map_err(|err| anyhow!("Error reading the recorded last document time: {err}"))
 }
 
+/// Stores in the marker of the run recorded as `recorded` the id of its task
+/// execution, so that a tick undoing the run can also fail the execution.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn record_report_run_execution(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    id: &str,
+    recorded: &str,
+    task_execution_id: &str,
+) -> Result<()> {
+    let tenant_uuid: Uuid =
+        parse_uuid_v4(tenant_id).with_context(|| "Error parsing tenant_id as UUID")?;
+    let id_uuid: Uuid = parse_uuid_v4(id).with_context(|| "Error parsing id as UUID")?;
+
+    let affected_rows = hasura_transaction
+        .execute(
+            r#"
+            UPDATE
+                "sequent_backend".report
+            SET
+                cron_config = jsonb_set(
+                    cron_config,
+                    '{pending_dispatch,task_execution_id}',
+                    to_jsonb($4::text),
+                    true
+                )
+            WHERE
+                tenant_id = $1
+                AND id = $2
+                AND jsonb_typeof(cron_config) = 'object'
+                AND jsonb_typeof(cron_config->'pending_dispatch') = 'object'
+                AND cron_config->'pending_dispatch'->>'recorded' = $3
+            "#,
+            &[&tenant_uuid, &id_uuid, &recorded, &task_execution_id],
+        )
+        .await
+        .map_err(|err| anyhow!("Error recording the run's task execution: {err}"))?;
+
+    if affected_rows != 1 {
+        return Err(anyhow!(
+            "Expected the run's marker on one report, found it on {affected_rows}"
+        ));
+    }
+    Ok(())
+}
+
 /// Removes the `pending_dispatch` marker of the run recorded as `recorded`,
 /// once its task is sent. Returns whether the marker was removed.
 #[instrument(skip(hasura_transaction), err)]
@@ -334,18 +382,61 @@ pub async fn restore_report_run(
 /// `pending_dispatch` marker is older than `stale_after_seconds`, because the
 /// tick that wrote it crashed, was cancelled, or could not restore it. Their
 /// reports are due again. A marker whose run was replaced since (the schedule
-/// was edited) is only removed. Returns the ids of the reports changed.
+/// was edited) is only removed. The task execution a marker names is marked
+/// failed if it is still in progress. Returns the ids of the reports changed.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn restore_unsent_report_runs(
     hasura_transaction: &Transaction<'_>,
     stale_after_seconds: i64,
 ) -> Result<Vec<String>> {
+    let log = json!([{
+        "created_date": ISO8601::to_string(&ISO8601::now()),
+        "log_text": "Error: The scheduler stopped before sending the scheduled report task; the report is due again",
+    }]);
     let rows = hasura_transaction
         .query(
             &format!(
                 r#"
+                WITH stale AS (
+                    SELECT
+                        id,
+                        tenant_id,
+                        cron_config->'pending_dispatch'->>'task_execution_id' AS task_execution_id
+                    FROM
+                        "sequent_backend".report
+                    WHERE
+                        jsonb_typeof(cron_config) = 'object'
+                        AND jsonb_typeof(cron_config->'pending_dispatch') = 'object'
+                        AND COALESCE(cron_config->'pending_dispatch'->>'recorded', '') < to_char(
+                            (NOW() at time zone 'utc') - make_interval(secs => $1::bigint),
+                            'YYYY-MM-DD"T"HH24:MI:SS.US'
+                        )
+                    FOR UPDATE
+                ),
+                failed AS (
+                    UPDATE
+                        "sequent_backend".tasks_execution AS execution
+                    SET
+                        execution_status = $3,
+                        end_at = NOW(),
+                        logs = (
+                            CASE
+                                WHEN jsonb_typeof(execution.logs::jsonb) = 'array'
+                                THEN execution.logs::jsonb
+                                ELSE '[]'::jsonb
+                            END || $2::jsonb
+                        )::json
+                    FROM
+                        stale
+                    WHERE
+                        execution.id::text = stale.task_execution_id
+                        AND execution.tenant_id = stale.tenant_id
+                        AND execution.execution_status = $4
+                    RETURNING
+                        execution.id
+                )
                 UPDATE
-                    "sequent_backend".report
+                    "sequent_backend".report AS report
                 SET
                     cron_config = CASE
                         WHEN cron_config->>'last_document_produced'
@@ -353,18 +444,21 @@ pub async fn restore_unsent_report_runs(
                         THEN cron_config - 'pending_dispatch'
                         ELSE {UNDO_PENDING_DISPATCH}
                     END
+                FROM
+                    stale
                 WHERE
-                    jsonb_typeof(cron_config) = 'object'
-                    AND jsonb_typeof(cron_config->'pending_dispatch') = 'object'
-                    AND COALESCE(cron_config->'pending_dispatch'->>'recorded', '') < to_char(
-                        (NOW() at time zone 'utc') - make_interval(secs => $1::bigint),
-                        'YYYY-MM-DD"T"HH24:MI:SS.US'
-                    )
+                    report.id = stale.id
+                    AND report.tenant_id = stale.tenant_id
                 RETURNING
-                    id::text
+                    report.id::text
                 "#
             ),
-            &[&stale_after_seconds],
+            &[
+                &stale_after_seconds,
+                &log,
+                &TasksExecutionStatus::FAILED.to_string(),
+                &TasksExecutionStatus::IN_PROGRESS.to_string(),
+            ],
         )
         .await
         .map_err(|err| anyhow!("Error restoring unsent report runs: {err}"))?;

@@ -5,8 +5,8 @@
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::reports::{
     claim_report_run, deactivate_report_schedule, finish_report_run, get_all_active_reports,
-    restore_report_run, restore_unsent_report_runs, update_report_last_document_time, Report,
-    ReportType,
+    record_report_run_execution, restore_report_run, restore_unsent_report_runs,
+    update_report_last_document_time, Report, ReportType,
 };
 use crate::postgres::signing_report_release::report_awaits_signatures;
 use crate::services::celery_app::get_celery_app;
@@ -621,7 +621,8 @@ async fn restore_unsent_runs(hasura_transaction: &mut Transaction<'_>) -> Result
 }
 
 /// Prepares a due report in its savepoint: claims its run, creates its task
-/// execution record and builds its task, which is not sent yet. Returns None
+/// execution record, names it in the run's marker and builds its task, which is
+/// not sent yet. Returns None
 /// for a report whose run another tick claimed since it was read.
 async fn prepare_report(
     savepoint: &Transaction<'_>,
@@ -654,6 +655,32 @@ async fn prepare_report(
         .create_execution(report, &cron_config.executer_username)
         .await
         .context("Error creating task execution record")?;
+
+    if let Err(err) = record_report_run_execution(
+        savepoint,
+        &report.tenant_id,
+        &report.id,
+        &recorded,
+        &task_execution.id,
+    )
+    .await
+    {
+        if let Err(fail_err) = dispatch
+            .fail_execution(
+                &task_execution,
+                "The scheduled report task could not be prepared",
+            )
+            .await
+        {
+            error!(
+                "Error marking task execution id={id} failed: {fail_err:?}",
+                id = task_execution.id
+            );
+        }
+        return Err(err
+            .context("Error recording the run's task execution")
+            .into());
+    }
 
     let document_id = Uuid::new_v4().to_string();
     let task = generate_report::new(
@@ -1424,11 +1451,56 @@ mod tests {
                 .expect("the report is updated");
         }
 
+        /// A task execution of this tenant in `status`, whose id it returns.
+        async fn task_execution(&self, status: TasksExecutionStatus) -> String {
+            let id = Uuid::new_v4().to_string();
+            let client = self.pool.get().await.expect("a database connection");
+            client
+                .execute(
+                    "INSERT INTO sequent_backend.tasks_execution (id, tenant_id,
+                         election_event_id, name, type, execution_status, executed_by_user)
+                     VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid,
+                         'Generate Report', $4, $5, 'admin')",
+                    &[
+                        &id,
+                        &self.id,
+                        &self.event,
+                        &ETasksExecution::GENERATE_REPORT.to_string(),
+                        &status.to_string(),
+                    ],
+                )
+                .await
+                .expect("a task execution");
+            id
+        }
+
+        /// The status and log texts of a task execution.
+        async fn task_execution_state(&self, id: &str) -> (String, Vec<String>) {
+            let client = self.pool.get().await.expect("a database connection");
+            let row = client
+                .query_one(
+                    "SELECT execution_status, COALESCE(logs::jsonb, '[]'::jsonb)
+                     FROM sequent_backend.tasks_execution WHERE id = $1::text::uuid",
+                    &[&id],
+                )
+                .await
+                .expect("the task execution");
+            let logs: Value = row.get(1);
+            let texts = logs
+                .as_array()
+                .expect("a log array")
+                .iter()
+                .map(|log| log["log_text"].as_str().expect("a log text").to_string())
+                .collect();
+            (row.get(0), texts)
+        }
+
         async fn delete(self) {
             let client = self.pool.get().await.expect("a database connection");
             client
                 .batch_execute(&format!(
                     "DELETE FROM sequent_backend.report WHERE tenant_id = '{id}';
+                     DELETE FROM sequent_backend.tasks_execution WHERE tenant_id = '{id}';
                      DELETE FROM sequent_backend.election_event WHERE tenant_id = '{id}';
                      DELETE FROM sequent_backend.tenant WHERE id = '{id}';",
                     id = self.id
@@ -1535,7 +1607,11 @@ mod tests {
         assert!(recorded.as_deref().is_some_and(|time| time > PREVIOUS));
         assert_eq!(
             tenant.pending_dispatch(&report).await,
-            json!({"previous": PREVIOUS, "recorded": recorded})
+            json!({
+                "previous": PREVIOUS,
+                "recorded": recorded,
+                "task_execution_id": format!("execution {}", report.id),
+            })
         );
         tenant.delete().await;
     }
@@ -1689,12 +1765,20 @@ mod tests {
     #[tokio::test]
     async fn a_later_tick_undoes_the_runs_left_unsent() {
         let tenant = Tenant::new().await;
+        let unsent_execution = tenant
+            .task_execution(TasksExecutionStatus::IN_PROGRESS)
+            .await;
+        let finished_execution = tenant.task_execution(TasksExecutionStatus::SUCCESS).await;
+        let in_flight_execution = tenant
+            .task_execution(TasksExecutionStatus::IN_PROGRESS)
+            .await;
         let unsent = tenant
             .report_with(json!({
                 "last_document_produced": "2026-01-02T08:00:00.000000",
                 "pending_dispatch": {
                     "previous": PREVIOUS,
                     "recorded": "2026-01-02T08:00:00.000000",
+                    "task_execution_id": unsent_execution,
                 },
             }))
             .await;
@@ -1704,6 +1788,7 @@ mod tests {
                 "pending_dispatch": {
                     "previous": null,
                     "recorded": "2026-01-02T08:00:00.000000",
+                    "task_execution_id": finished_execution,
                 },
             }))
             .await;
@@ -1722,6 +1807,7 @@ mod tests {
                 "pending_dispatch": {
                     "previous": PREVIOUS,
                     "recorded": "2999-01-01T08:00:00.000000",
+                    "task_execution_id": in_flight_execution,
                 },
             }))
             .await;
@@ -1750,6 +1836,25 @@ mod tests {
             Some("2999-01-01T08:00:00.000000")
         );
         assert!(tenant.pending_dispatch(&in_flight).await.is_object());
+        assert_eq!(
+            tenant.task_execution_state(&unsent_execution).await,
+            (
+                TasksExecutionStatus::FAILED.to_string(),
+                vec![
+                    "Error: The scheduler stopped before sending the scheduled report task; \
+                     the report is due again"
+                        .to_string()
+                ]
+            )
+        );
+        assert_eq!(
+            tenant.task_execution_state(&finished_execution).await,
+            (TasksExecutionStatus::SUCCESS.to_string(), vec![])
+        );
+        assert_eq!(
+            tenant.task_execution_state(&in_flight_execution).await,
+            (TasksExecutionStatus::IN_PROGRESS.to_string(), vec![])
+        );
         tenant.delete().await;
     }
 
