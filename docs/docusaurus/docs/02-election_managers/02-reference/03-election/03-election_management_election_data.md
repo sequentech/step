@@ -13,7 +13,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 Manage data related to the Election. This tab allows configuration of core settings for an individual Election, similar in structure to the Election Event Data tab but scoped to this specific Election.
 
 - **General**: Set up basic details and multilingual names.
-- **Dates**: Where the voting period is set.
+- **Dates**: The voting period isn't set in this tab but with scheduled events: see [Dates](#dates).
 - **Language**: Define supported and default languages.
 - **Voting Channels Allowed**: Specify applicable voting methods.
 - **Ballot Design**: Manage presentation and ordering of contests and audit options.
