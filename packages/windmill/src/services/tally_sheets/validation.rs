@@ -4,9 +4,9 @@
 use crate::types::error::Result;
 use anyhow::anyhow;
 use sequent_core::ballot::{Candidate, Contest};
-use sequent_core::services::tally_sheet_validation::validate_area_contest_results;
+use sequent_core::services::tally_sheet_validation::validate_area_contest_results_excluding;
 use sequent_core::types::hasura::core::TallySheet;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tracing::instrument;
 
 #[instrument(skip_all, err)]
@@ -31,7 +31,20 @@ pub fn validate_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resu
     // In particular the candidate-vote total is bounded by a range rather
     // than an equality, since a "vote for N" contest legitimately carries
     // more marks than ballots.
-    let errors = validate_area_contest_results(&content, Some(contest.max_marks_per_ballot()));
+    // Explicit blank and invalid candidates are counted in the sheet's blank
+    // and invalid totals, so velvet leaves them out of the candidate marks
+    // and the validation does the same.
+    let explicit_candidate_ids: HashSet<String> = contest
+        .candidates
+        .iter()
+        .filter(|candidate| candidate.is_explicit_blank() || candidate.is_explicit_invalid())
+        .map(|candidate| candidate.id.clone())
+        .collect();
+    let errors = validate_area_contest_results_excluding(
+        &content,
+        Some(contest.max_marks_per_ballot()),
+        &explicit_candidate_ids,
+    );
     if let Some(error) = errors.first() {
         return Err(anyhow!("Invalid {tally_sheet_ref}: {}", error.message).into());
     }
@@ -69,7 +82,7 @@ pub fn validate_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sequent_core::ballot::Contest as BallotContest;
+    use sequent_core::ballot::{CandidatePresentation, Contest as BallotContest};
     use sequent_core::types::ceremonies::CountingAlgType;
     use sequent_core::types::tally_sheets::{
         AreaContestResults, CandidateResults, InvalidVotes, TallySheetStatus,
@@ -176,6 +189,42 @@ mod tests {
 
         let bad = validate_tally_sheet(&tally_sheet(10, 10, 2, &[9]), &contest(1, 1));
         assert!(bad.is_err());
+    }
+
+    /// A single-choice contest of `cand-1`, `cand-2` and an explicit blank
+    /// option `cand-3`.
+    fn contest_with_explicit_blank_option() -> BallotContest {
+        let mut contest = contest(1, 3);
+        contest.candidates[2].presentation = Some(CandidatePresentation {
+            is_explicit_blank: Some(true),
+            ..Default::default()
+        });
+        contest
+    }
+
+    #[test]
+    fn accepts_votes_on_an_explicit_blank_option() {
+        // 3 ballots, one each for cand-1, cand-2 and the Blank vote option.
+        // The explicit option's vote is a blank vote, not a candidate mark.
+        let result = validate_tally_sheet(
+            &tally_sheet(3, 3, 1, &[1, 1, 1]),
+            &contest_with_explicit_blank_option(),
+        );
+
+        assert!(
+            result.is_ok(),
+            "sheet with a blank option rejected: {result:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_real_marks_above_the_ballots_with_an_explicit_blank_option() {
+        let result = validate_tally_sheet(
+            &tally_sheet(3, 3, 1, &[2, 1, 1]),
+            &contest_with_explicit_blank_option(),
+        );
+
+        assert!(result.is_err());
     }
 
     #[test]

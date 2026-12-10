@@ -45,7 +45,7 @@ use super::{
     diff::{classify_change, render_ballot_box_csv},
     errors::TallySheetImportError,
     hash::{hash_area_contest_results, hash_bytes},
-    validation::{validate_ballot_box_content, validate_import_content},
+    validation::{explicit_candidate_ids, validate_ballot_box_content, validate_import_content},
 };
 
 const DISPLAY_NAME_FALLBACK_LANG: &str = "en";
@@ -163,6 +163,7 @@ pub async fn preview_tally_sheet_import(
             &parsed_import.key.contest_external_id,
             &resolved.content,
             &resolved.contest,
+            &resolved.explicit_candidate_ids,
         ));
 
         resolved_sheets.push(ResolvedSheet {
@@ -690,6 +691,7 @@ struct ResolvedBallotBoxImport {
     content: AreaContestResults,
     candidate_names_by_id: HashMap<String, String>,
     candidate_external_ids_by_id: HashMap<String, String>,
+    explicit_candidate_ids: HashSet<String>,
     source_area_name: String,
     source_contest_external_id: String,
     source_candidate_external_ids: Vec<String>,
@@ -894,6 +896,7 @@ async fn resolve_ballot_box_import(
         content,
         candidate_names_by_id,
         candidate_external_ids_by_id,
+        explicit_candidate_ids: explicit_candidate_ids(&candidates),
         source_area_name: area_name.to_string(),
         source_contest_external_id: contest_external_id.to_string(),
         source_candidate_external_ids,
