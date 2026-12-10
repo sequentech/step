@@ -4,7 +4,7 @@
 
 use crate::services::area_tree::*;
 use crate::services::tally_sheet_validation::{
-    resolve_max_marks_per_ballot, validate_area_contest_results,
+    resolve_max_marks_per_ballot, validate_area_contest_results_excluding,
     validate_ballot_box_blank_ballots,
 };
 use crate::types::hasura::core::AreaContest;
@@ -77,6 +77,11 @@ struct ContestMarkBoundsInput {
     max_votes: Option<i64>,
     counting_algorithm: Option<String>,
     cumulative_number_of_checkboxes: Option<u64>,
+    /// Ids of the contest's explicit blank and explicit invalid candidates,
+    /// left out of the candidate marks. Optional, so callers that do not
+    /// send it keep counting every candidate.
+    #[serde(default)]
+    explicit_candidate_ids: HashSet<String>,
 }
 
 #[allow(clippy::all)]
@@ -111,9 +116,11 @@ pub fn validate_area_contest_results_js(
         bounds.counting_algorithm.as_deref(),
         bounds.cumulative_number_of_checkboxes,
     ) {
-        Ok(max_marks_per_ballot) => {
-            validate_area_contest_results(&content, Some(max_marks_per_ballot))
-        }
+        Ok(max_marks_per_ballot) => validate_area_contest_results_excluding(
+            &content,
+            Some(max_marks_per_ballot),
+            &bounds.explicit_candidate_ids,
+        ),
         Err(error) => vec![error],
     };
     let serializer = Serializer::json_compatible();
