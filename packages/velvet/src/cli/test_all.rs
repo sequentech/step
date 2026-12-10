@@ -1664,6 +1664,174 @@ mod tests {
     }
 
     #[test]
+    fn test_tally_sheet_is_added_to_the_electronic_results_across_the_full_pipeline() -> Result<()>
+    {
+        use crate::pipes::do_tally::INPUT_TALLY_SHEET_FILE;
+        use sequent_core::types::hasura::core::TallySheet;
+        use sequent_core::types::tally_sheets::{
+            AreaContestResults, CandidateResults, InvalidVotes, TallySheetStatus,
+        };
+
+        let fixture = TestFixture::new()?;
+        let election_event_id = Uuid::new_v4();
+        let mut election =
+            fixture.create_election_config(&election_event_id, vec![Uuid::new_v4()])?;
+        election.ballot_styles.clear();
+        let contest =
+            fixture.create_contest_config(&election.tenant_id, &election_event_id, &election.id)?;
+        let area_config = fixture.create_area_config(
+            &election.tenant_id,
+            &election_event_id,
+            &election.id,
+            &Uuid::from_str(&contest.id).unwrap(),
+            100,
+            0,
+            None,
+            election.areas.first().cloned().map(|val| val.id),
+        )?;
+        election.ballot_styles.push(generate_ballot_style(
+            &election.tenant_id,
+            &election.election_event_id,
+            &election.id,
+            &area_config.id,
+            vec![contest.clone()],
+        ));
+
+        // Electronic: 5 votes for the first candidate and 5 blank ballots.
+        let ballot_file = fixture
+            .input_dir_ballots
+            .join(format!("{PREFIX_ELECTION}{}", &election.id))
+            .join(format!("{PREFIX_CONTEST}{}", &contest.id))
+            .join(format!("{PREFIX_AREA}{}", area_config.id))
+            .join("ballots.csv");
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(ballot_file)?;
+        for i in 0..10 {
+            let mut plaintext = get_blank_decoded_contest_plurality(&contest);
+            if i < 5 {
+                plaintext.choices[0].selected = 0;
+            }
+            writeln!(
+                file,
+                "{}",
+                contest.encode_plaintext_contest_bigint(&plaintext).unwrap()
+            )?;
+        }
+
+        // Paper: an approved sheet with 3 + 2 candidate votes, 1 blank and 1
+        // explicit invalid vote.
+        let first_candidate = contest.candidates[0].id.clone();
+        let second_candidate = contest.candidates[1].id.clone();
+        let tally_sheet = TallySheet {
+            id: Uuid::new_v4().to_string(),
+            tenant_id: election.tenant_id.to_string(),
+            election_event_id: election_event_id.to_string(),
+            election_id: election.id.to_string(),
+            contest_id: contest.id.clone(),
+            area_id: area_config.id.to_string(),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            reviewed_at: None,
+            reviewed_by_user_id: None,
+            content: Some(AreaContestResults {
+                area_id: area_config.id.to_string(),
+                contest_id: contest.id.clone(),
+                total_votes: Some(7),
+                total_valid_votes: Some(6),
+                invalid_votes: Some(InvalidVotes {
+                    total_invalid: Some(1),
+                    implicit_invalid: Some(0),
+                    explicit_invalid: Some(1),
+                }),
+                total_blank_votes: Some(1),
+                blank_ballots: None,
+                census: Some(100),
+                candidate_results: [(&first_candidate, 3), (&second_candidate, 2)]
+                    .into_iter()
+                    .map(|(id, votes)| {
+                        (
+                            id.clone(),
+                            CandidateResults {
+                                candidate_id: id.clone(),
+                                total_votes: Some(votes),
+                            },
+                        )
+                    })
+                    .collect(),
+                annotations: None,
+            }),
+            channel: Some("PAPER".to_string()),
+            deleted_at: None,
+            created_by_user_id: "user".to_string(),
+            status: TallySheetStatus::APPROVED,
+            version: 1,
+            import_id: None,
+        };
+        let tally_sheet_dir = fixture
+            .root_dir
+            .join("tests")
+            .join("input-dir")
+            .join("default")
+            .join("tally_sheets")
+            .join(format!("{PREFIX_ELECTION}{}", &election.id))
+            .join(format!("{PREFIX_CONTEST}{}", &contest.id))
+            .join(format!("{PREFIX_AREA}{}", area_config.id))
+            .join(format!("tally_sheet__{}", tally_sheet.id));
+        fs::create_dir_all(&tally_sheet_dir)?;
+        fs::write(
+            tally_sheet_dir.join(INPUT_TALLY_SHEET_FILE),
+            serde_json::to_string(&tally_sheet)?,
+        )?;
+
+        let cli = CliRun {
+            stage: "main".to_string(),
+            pipe_id: "decode-ballots".to_string(),
+            config: fixture.config_path.clone(),
+            input_dir: fixture.root_dir.join("tests").join("input-dir"),
+            output_dir: fixture.root_dir.join("tests").join("output-dir"),
+        };
+        let config = cli.validate()?;
+        let mut state = State::new(&cli, &config)?;
+        state.exec_next()?; // DecodeBallots
+        state.exec_next()?; // BallotImages
+        state.exec_next()?; // DoTally
+        state.exec_next()?; // MarkWinners
+        state.exec_next()?; // GenerateReports
+        state.exec_next()?; // GenerateDatabase
+
+        let path = cli
+            .output_dir
+            .join("velvet-generate-reports")
+            .join(format!("{PREFIX_ELECTION}{}", &election.id))
+            .join(format!("{PREFIX_CONTEST}{}", &contest.id))
+            .join(format!("{PREFIX_AREA}{}", &area_config.id))
+            .join("report.json");
+        let reports: TemplateData = serde_json::from_reader(fs::File::open(&path)?)?;
+        let report = &reports.reports[0];
+        let contest_result = report.contest_result.clone().unwrap_or_default();
+        let count_of = |candidate_id: &str| {
+            report
+                .candidate_result
+                .iter()
+                .find(|candidate_result| candidate_result.candidate.id == candidate_id)
+                .map(|candidate_result| candidate_result.total_count)
+        };
+
+        assert_eq!(contest_result.total_votes, 17);
+        assert_eq!(contest_result.total_valid_votes, 16);
+        assert_eq!(contest_result.total_blank_votes, 6);
+        assert_eq!(contest_result.total_invalid_votes, 1);
+        assert_eq!(count_of(&first_candidate), Some(8));
+        assert_eq!(count_of(&second_candidate), Some(2));
+
+        Ok(())
+    }
+
+    #[test]
     fn test_explicit_blank_votes() -> Result<()> {
         let fixture = TestFixture::new()?;
 
