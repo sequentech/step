@@ -21,6 +21,7 @@ verify --server-url http://b3:50051 \
 | `--server-url` | URL of the B3 gRPC service | Yes |
 | `--board` | Name of the board to verify | Yes |
 | `--expected-cfg-hash` | Hex encoded hash of the configuration the board must use | No |
+| `--batches` | Comma-separated batch numbers that must be verified. Verification fails if any of them is not verified, or if a batch not in the list is verified | No |
 
 ## Configuration hash
 
@@ -30,6 +31,6 @@ When `--expected-cfg-hash` is given, the verifier stops with an error unless the
 
 ## Exit status
 
-The verifier exits with status `0` only when every check passes. It exits with a non-zero status when any check fails, when the configuration hash does not match `--expected-cfg-hash`, or when the board cannot be read. Scripts can rely on the exit status instead of parsing the report.
+The verifier exits with status `0` only when every check passes. It exits with a non-zero status when any check fails or is incomplete, when the configuration hash does not match `--expected-cfg-hash`, or when the board cannot be read. Scripts can rely on the exit status instead of parsing the report.
 
 When the B3 service splits a large board into several replies, the verifier requests the remaining messages until it has read the whole board.
