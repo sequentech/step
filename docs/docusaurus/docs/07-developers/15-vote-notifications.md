@@ -62,7 +62,10 @@ the settings name, never of every plugin that declares them.
 
 Plugins are loaded when a process starts, from the `plugins/` prefix of the
 public bucket and of the private bucket. A plugin with a contract that must
-not be downloadable goes in the private bucket. Every Windmill process that
+not be downloadable goes in the private bucket. Only files with a `.wasm`
+name are loaded. Plugin names are unique: the public bucket is read first,
+and a second file that registers a name already taken is not loaded and is
+reported in the log. Every Windmill process that
 runs the relay or delivery, and the `vote_notifications` command, loads them;
 a new or changed plugin file needs those processes restarted. While the
 plugin of an election event is not loaded, its voter events and notifications

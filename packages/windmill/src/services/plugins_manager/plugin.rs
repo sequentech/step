@@ -262,17 +262,18 @@ impl Plugin {
         let mut guard = self.instance.lock().await;
         let (store, instance) = &mut *guard;
         store.data_mut().plugin_signing.signer = signer;
-        let results = Self::call_locked(
+        // Cleared when the guard goes, also when the call panics or its
+        // future is dropped before it ends.
+        let signing = ClearSigner(store);
+        Self::call_locked(
             &self.component,
-            store,
+            &mut *signing.0,
             instance,
             hook,
             args,
             expected_result,
         )
-        .await;
-        store.data_mut().plugin_signing.signer = None;
-        results
+        .await
     }
 
     async fn call_locked(
@@ -305,6 +306,15 @@ impl Plugin {
             .into_iter()
             .map(HookValue::from_val)
             .collect::<Result<Vec<_>>>()
+    }
+}
+
+/// Removes the signer of a hook call from the plugin's store when dropped.
+struct ClearSigner<'a>(&'a mut Store<PluginStore>);
+
+impl Drop for ClearSigner<'_> {
+    fn drop(&mut self) {
+        self.0.data_mut().plugin_signing.signer = None;
     }
 }
 
