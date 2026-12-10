@@ -63,14 +63,14 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     let (tenant_id, election_event_id) = (cli.tenant_id, cli.election_event_id);
     let pool = get_hasura_pool().await;
-    let mut client = pool.get().await.context("Error getting DB pool")?;
-    let transaction = client.transaction().await?;
     match cli.command {
         Command::GenerateKey {
             kid,
             alg,
             active_from,
         } => {
+            let mut client = pool.get().await.context("Error getting DB pool")?;
+            let transaction = client.transaction().await?;
             let key = KeyConfig {
                 kid,
                 alg,
@@ -85,6 +85,8 @@ async fn main() -> Result<()> {
             );
         }
         Command::Keys => {
+            let mut client = pool.get().await.context("Error getting DB pool")?;
+            let transaction = client.transaction().await?;
             let settings = settings::load(&transaction, &tenant_id, &election_event_id)
                 .await?
                 .ok_or_else(|| anyhow!("The election event has no vote notification settings"))?;
@@ -92,8 +94,8 @@ async fn main() -> Result<()> {
                 KeyRing::load(&transaction, &tenant_id, &election_event_id, &settings.keys).await?;
             println!("{}", serde_json::to_string_pretty(&keys.public_keys())?);
         }
+        // Takes its own connections, one at a time.
         Command::Reconcile { output } => {
-            drop(transaction);
             let document = reconcile(&pool, &tenant_id, &election_event_id).await?;
             std::fs::write(&output, document)
                 .with_context(|| format!("Error writing {}", output.display()))?;
