@@ -326,9 +326,10 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
             .map(|candidate_result| candidate_result.total_count),
         "candidate votes",
     )?;
-    let count_valid: u64 = content
-        .total_valid_votes
-        .unwrap_or(votes_for_candidates.saturating_add(count_blank));
+    let count_valid: u64 = match content.total_valid_votes {
+        Some(total_valid_votes) => total_valid_votes,
+        None => checked_count_sum([votes_for_candidates, count_blank], "total_valid_votes")?,
+    };
     // The candidate percentage base, in the unit the electronic tally sums into total_weight:
     // marks for plurality, one per non-blank ballot for instant runoff. The plurality marks
     // are a subset of votes_for_candidates, so their sum fits in u64 as well.
@@ -751,5 +752,32 @@ mod tests {
 
         assert_percentage(candidate_percentage(&result, "candidate-a"), 60.0);
         assert_percentage(candidate_percentage(&result, "candidate-b"), 40.0);
+    }
+
+    #[test]
+    fn process_tally_sheet_without_valid_votes_counts_candidate_and_blank_votes() {
+        let mut sheet = tally_sheet(4, 2);
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+        }
+
+        let result =
+            process_tally_sheet(&sheet, &contest()).expect("the sheet should be processed");
+
+        assert_eq!(result.total_valid_votes, 6);
+    }
+
+    #[test]
+    fn process_tally_sheet_rejects_derived_valid_votes_beyond_the_counter_range() {
+        // Without total_valid_votes, candidate + blank votes would saturate.
+        let mut sheet = tally_sheet(4, 1);
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+            for candidate in content.candidate_results.values_mut() {
+                candidate.total_votes = Some(u64::MAX);
+            }
+        }
+
+        assert!(process_tally_sheet(&sheet, &contest()).is_err());
     }
 }
