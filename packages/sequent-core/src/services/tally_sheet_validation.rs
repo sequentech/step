@@ -201,28 +201,11 @@ pub fn validate_area_contest_results(
         })
         .sum();
 
-    // Both counters originate from u64, so this u128 sum cannot saturate.
-    // A sum beyond the tally's range is reported as such: no total_invalid
-    // could match it.
-    let expected_invalid = u128::from(implicit_invalid)
-        .saturating_add(u128::from(explicit_invalid));
-    if expected_invalid > u128::from(MAX_TALLY_COUNT) {
-        errors
-            .push(tally_count_out_of_range("total_invalid", expected_invalid));
-    } else if u128::from(total_invalid) != expected_invalid {
-        errors.push(error(
-            "invalid_total_invalid",
-            format!(
-                "total_invalid ({total_invalid}) must equal implicit_invalid ({implicit_invalid}) + explicit_invalid ({explicit_invalid})"
-            ),
-            "total_invalid",
-            HashMap::from([
-                ("totalInvalid".to_string(), total_invalid.to_string()),
-                ("implicitInvalid".to_string(), implicit_invalid.to_string()),
-                ("explicitInvalid".to_string(), explicit_invalid.to_string()),
-            ]),
-        ));
-    }
+    errors.extend(total_invalid_error(
+        total_invalid,
+        implicit_invalid,
+        explicit_invalid,
+    ));
 
     if total_blank_votes > total_valid_votes {
         errors.push(error(
@@ -272,24 +255,11 @@ pub fn validate_area_contest_results(
         ));
     }
 
-    let expected_total =
-        u128::from(total_valid_votes).saturating_add(u128::from(total_invalid));
-    if expected_total > u128::from(MAX_TALLY_COUNT) {
-        errors.push(tally_count_out_of_range("total_votes", expected_total));
-    } else if u128::from(total_votes) != expected_total {
-        errors.push(error(
-            "invalid_total_votes",
-            format!(
-                "total_votes ({total_votes}) must equal total_valid_votes ({total_valid_votes}) + total_invalid ({total_invalid})"
-            ),
-            "total_votes",
-            HashMap::from([
-                ("totalVotes".to_string(), total_votes.to_string()),
-                ("totalValidVotes".to_string(), total_valid_votes.to_string()),
-                ("totalInvalid".to_string(), total_invalid.to_string()),
-            ]),
-        ));
-    }
+    errors.extend(total_votes_error(
+        total_votes,
+        total_valid_votes,
+        total_invalid,
+    ));
 
     // Census is validated as a required field by the CSV import pipeline and the
     // manual entry form; skip this check rather than treating an absent census as 0.
@@ -310,6 +280,67 @@ pub fn validate_area_contest_results(
     }
 
     errors
+}
+
+/// Checks `total_invalid` against implicit plus explicit invalid votes.
+/// Both counters originate from u64, so their u128 sum cannot saturate. A sum
+/// beyond the tally's range is reported as such: no `total_invalid` could
+/// match it.
+fn total_invalid_error(
+    total_invalid: u64,
+    implicit_invalid: u64,
+    explicit_invalid: u64,
+) -> Option<TallySheetValidationError> {
+    let expected_invalid = u128::from(implicit_invalid)
+        .saturating_add(u128::from(explicit_invalid));
+    if expected_invalid > u128::from(MAX_TALLY_COUNT) {
+        return Some(tally_count_out_of_range(
+            "total_invalid",
+            expected_invalid,
+        ));
+    }
+    (u128::from(total_invalid) != expected_invalid).then(|| {
+        error(
+            "invalid_total_invalid",
+            format!(
+                "total_invalid ({total_invalid}) must equal implicit_invalid ({implicit_invalid}) + explicit_invalid ({explicit_invalid})"
+            ),
+            "total_invalid",
+            HashMap::from([
+                ("totalInvalid".to_string(), total_invalid.to_string()),
+                ("implicitInvalid".to_string(), implicit_invalid.to_string()),
+                ("explicitInvalid".to_string(), explicit_invalid.to_string()),
+            ]),
+        )
+    })
+}
+
+/// Checks `total_votes` against valid plus invalid votes, reporting a sum
+/// beyond the tally's range as such.
+fn total_votes_error(
+    total_votes: u64,
+    total_valid_votes: u64,
+    total_invalid: u64,
+) -> Option<TallySheetValidationError> {
+    let expected_total =
+        u128::from(total_valid_votes).saturating_add(u128::from(total_invalid));
+    if expected_total > u128::from(MAX_TALLY_COUNT) {
+        return Some(tally_count_out_of_range("total_votes", expected_total));
+    }
+    (u128::from(total_votes) != expected_total).then(|| {
+        error(
+            "invalid_total_votes",
+            format!(
+                "total_votes ({total_votes}) must equal total_valid_votes ({total_valid_votes}) + total_invalid ({total_invalid})"
+            ),
+            "total_votes",
+            HashMap::from([
+                ("totalVotes".to_string(), total_votes.to_string()),
+                ("totalValidVotes".to_string(), total_valid_votes.to_string()),
+                ("totalInvalid".to_string(), total_invalid.to_string()),
+            ]),
+        )
+    })
 }
 
 /// Builds the machine-readable and human-readable views of the same failure.
