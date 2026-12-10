@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.8.1">
 <title data-rh="true">When Ballots Are Accepted | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://your-docusaurus-site.example.com/docusaurus/pr-preview/pr-4301/docs/admin_portal/Reference/User-Manual/Election-Management/Election/Ballot-Acceptance/election_management_election_ballot_acceptance"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="When Ballots Are Accepted | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4301/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://your-docusaurus-site.example.com/docusaurus/pr-preview/pr-4301/docs/admin_portal/Reference/User-Manual/Election-Management/Election/Ballot-Acceptance/election_management_election_ballot_acceptance"><link data-rh="true" rel="alternate" href="https://your-docusaurus-site.example.com/docusaurus/pr-preview/pr-4301/docs/admin_portal/Reference/User-Manual/Election-Management/Election/Ballot-Acceptance/election_management_election_ballot_acceptance" hreflang="en"><link data-rh="true" rel="alternate" href="https://your-docusaurus-site.example.com/docusaurus/pr-preview/pr-4301/docs/admin_portal/Reference/User-Manual/Election-Management/Election/Ballot-Acceptance/election_management_election_ballot_acceptance" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"When Ballots Are Accepted","item":"https://your-docusaurus-site.example.com/docusaurus/pr-preview/pr-4301/docs/admin_portal/Reference/User-Manual/Election-Management/Election/Ballot-Acceptance/election_management_election_ballot_acceptance"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4301/assets/css/styles.53e65a5a.css">
-<script src="/docusaurus/pr-preview/pr-4301/assets/js/runtime~main.da0842aa.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4301/assets/js/runtime~main.8582f83c.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4301/assets/js/main.7622a18f.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -25,9 +25,9 @@ channel must also be enabled for the Election.</p>
 <li><strong>By hand, per Election</strong>: Start, Pause and Stop on the Election&#x27;s Publish
 tab.</li>
 <li><strong>By hand, for the whole Election Event</strong>: Start, Pause and Stop on the
-Election Event&#x27;s Publish tab. This changes every Election, except those
-already in the new status: an Election stopped by hand earlier keeps the
-time it was stopped.</li>
+Election Event&#x27;s Publish tab. Start and Stop change every Election, except those already in
+the new status: an Election stopped by hand earlier keeps the time it was
+stopped. Pause changes only the Election Event&#x27;s status, not the Elections&#x27;.</li>
 <li><strong>By a scheduled event</strong>: a Start Voting Period opens Online (and Kiosk, when
 the schedule is for one Election), and an End Voting Period closes Online.</li>
 </ul>
@@ -40,8 +40,8 @@ described below.</p>
 scheduled event. Archived schedules don&#x27;t count.</p>
 <p>An End Voting Period for the whole Election Event (no Election selected)
 closes Online in each Election when it runs. For an Election without a
-scheduled close of its own, it also decides the grace period (see below), but
-it doesn&#x27;t stop open voting.</p>
+scheduled close of its own, its date also decides the grace period (see
+below). Until the schedule runs, that date alone doesn&#x27;t stop open voting.</p>
 <h2 class="anchor anchorWithStickyNavbar_LWe7" id="online-ballots">Online ballots<a href="#online-ballots" class="hash-link" aria-label="Direct link to Online ballots" title="Direct link to Online ballots">​</a></h2>
 <table><thead><tr><th>Online status when the ballot arrives</th><th>Before the scheduled close, or with no scheduled close</th><th>After the scheduled close</th></tr></thead><tbody><tr><td>Open</td><td>Accepted</td><td>Refused, unless the grace period applies</td></tr><tr><td>Paused</td><td>Refused</td><td>Refused</td></tr><tr><td>Not started</td><td>Refused</td><td>Refused</td></tr><tr><td>Closed</td><td>Refused, unless the grace period applies (only without a scheduled close)</td><td>Refused, unless the grace period applies</td></tr></tbody></table>
 <p>With an Election&#x27;s own scheduled close, reopening voting after it doesn&#x27;t
@@ -59,13 +59,16 @@ accepted.</li>
 <p>It applies only to Online ballots. A ballot is accepted in the grace period
 when all of these hold:</p>
 <ol>
-<li>The voter signed in before the close.</li>
-<li>The ballot arrives no later than the close plus the grace period.</li>
+<li>The voter signed in before the close. With a scheduled close, signing in
+at that exact time still counts.</li>
+<li>The ballot arrives within the grace period after the close. With a
+scheduled close, it can arrive at the close plus the grace period exactly;
+without one, it must arrive before that.</li>
 <li>Online voting was running at the close: started before it and not paused
 since.</li>
 </ol>
 <p>Which close counts:</p>
-<table><thead><tr><th>The Election has</th><th>The close is</th><th>So there is no grace period when Online was</th></tr></thead><tbody><tr><td>Its own scheduled close</td><td>that date</td><td>stopped by hand before it, paused at it, resumed or started after it, or never started</td></tr><tr><td>No scheduled close of its own, but an Election Event End Voting Period</td><td>the Election Event&#x27;s End Voting Period date</td><td>the same as above</td></tr><tr><td>Neither</td><td>the time Online was stopped</td><td>paused when it was stopped, or never started</td></tr></tbody></table>
+<table><thead><tr><th>The Election has</th><th>The close is</th><th>So there is no grace period when Online was</th></tr></thead><tbody><tr><td>Its own scheduled close</td><td>that date</td><td>stopped by hand before it, paused at it, resumed or started after it, or never started</td></tr><tr><td>No scheduled close of its own, but an Election Event End Voting Period</td><td>the date of the Election Event&#x27;s End Voting Period that closed voting (with several, the latest one at or before the time Online was stopped, or else the earliest)</td><td>the same as above</td></tr><tr><td>Neither</td><td>the time Online was stopped</td><td>paused when it was stopped, or never started</td></tr></tbody></table>
 <h2 class="anchor anchorWithStickyNavbar_LWe7" id="kiosk-ballots">Kiosk ballots<a href="#kiosk-ballots" class="hash-link" aria-label="Direct link to Kiosk ballots" title="Direct link to Kiosk ballots">​</a></h2>
 <p>A Kiosk ballot is accepted only while Kiosk is Open for the Election. Kiosk
 has no grace period.</p>
