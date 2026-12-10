@@ -751,8 +751,8 @@ mod tests {
 
     #[test]
     fn calculate_percentages_handles_more_blank_than_valid_votes() {
-        // A tally sheet's valid votes are its candidate votes, so its blank
-        // votes may exceed them.
+        // Valid votes include the blank ones, so this result is inconsistent:
+        // the percentage base must neither panic (debug) nor wrap (release).
         let mut result = contest_result(3, 3);
         result.total_blank_votes = 10;
 
