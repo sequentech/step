@@ -1100,6 +1100,13 @@ fn check_status_with_close_dates(
         && voting_channel == VotingStatusChannel::ONLINE
         && current_voting_status != VotingStatus::PAUSED;
     let grace_period_duration = Duration::seconds(grace_period_secs as i64);
+    let allow_early_voting =
+        effective_voting_channel_for_status(voting_channel, is_early_voting_area, election_status)
+            == VotingStatusChannel::EARLY_VOTING;
+    // Before the scheduled close, Online must be Open, or Not started with
+    // early voting Open for the voter's Area.
+    let open_or_early = current_voting_status == VotingStatus::OPEN
+        || (current_voting_status == VotingStatus::NOT_STARTED && allow_early_voting);
 
     if let Some(close_date_esq_event) = close_date_esq_event_opt {
         let close_date_plus_grace_period = close_date_esq_event + grace_period_duration;
@@ -1111,7 +1118,7 @@ fn check_status_with_close_dates(
                 ));
             }
 
-            if now <= close_date_esq_event && current_voting_status != VotingStatus::OPEN {
+            if now <= close_date_esq_event && !open_or_early {
                 return Err(CastVoteError::CheckStatusFailed(
                     format!("Election voting status is not open (={current_voting_status:?}) while voting before the closing date of the election"),
                 ));
@@ -1139,20 +1146,13 @@ fn check_status_with_close_dates(
                 ));
             }
 
-            if current_voting_status != VotingStatus::OPEN {
+            if !open_or_early {
                 return Err(CastVoteError::CheckStatusFailed(format!(
                     "Election Voting Status for voting_channel={voting_channel:?} is {current_voting_status:?} instead of Open and grace_period_policy does not apply or is not set"
                 )));
             }
         }
     } else {
-        // Preserve the pre-ticket acceptance rule: this exception is only
-        // consulted when there is no configured online close date.
-        let allow_early_voting = effective_voting_channel_for_status(
-            voting_channel,
-            is_early_voting_area,
-            election_status,
-        ) == VotingStatusChannel::EARLY_VOTING;
         let allow_grace_period_voting = apply_grace_period
             && unscheduled_grace_applies(
                 now,

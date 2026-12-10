@@ -258,31 +258,65 @@ fn online_votes_in_open_early_voting_areas_use_early_voting_channel() {
 }
 
 #[test]
-fn online_close_date_keeps_existing_status_rejection_for_early_voting_area() {
-    let election_status = ElectionStatus {
+fn early_vote_is_accepted_until_the_scheduled_close() {
+    let close = ISO8601::to_date("2026-01-02T00:00:00Z").unwrap();
+    let dates = || VotingPeriodDates {
+        start_date: None,
+        end_date: Some("2026-01-02T00:00:00Z".to_string()),
+    };
+    let early_voting = ElectionStatus {
         voting_status: VotingStatus::NOT_STARTED,
         early_voting_status: VotingStatus::OPEN,
         ..Default::default()
     };
-    let now = ISO8601::to_date("2026-01-01T12:00:00Z").unwrap();
-    let auth_time = ISO8601::to_date("2026-01-01T11:00:00Z").unwrap();
-    let dates = VotingPeriodDates {
-        start_date: None,
-        end_date: Some("2026-01-02T00:00:00Z".to_string()),
+    let grace = ElectionPresentation {
+        grace_period_policy: Some(EGracePeriodPolicy::GRACE_PERIOD_WITHOUT_ALERT),
+        grace_period_secs: Some(120),
+        ..Default::default()
+    };
+    let check = |status: &ElectionStatus,
+                 early_area: bool,
+                 presentation: &ElectionPresentation,
+                 secs: i64| {
+        let now = close + Duration::seconds(secs);
+        check_status_with_loaded_election(
+            now,
+            now - Duration::minutes(1),
+            VotingStatusChannel::ONLINE,
+            early_area,
+            dates(),
+            status,
+            presentation,
+            "election-id",
+        )
     };
 
-    let result = check_status_with_loaded_election(
-        now,
-        auth_time,
-        VotingStatusChannel::ONLINE,
-        true,
-        dates,
-        &election_status,
-        &ElectionPresentation::default(),
-        "election-id",
-    );
-
-    assert!(matches!(result, Err(CastVoteError::CheckStatusFailed(_))));
+    for presentation in [&ElectionPresentation::default(), &grace] {
+        // Before and at the scheduled close, an early vote is accepted and
+        // labelled as such.
+        for secs in [-3600, 0] {
+            assert_eq!(
+                check(&early_voting, true, presentation, secs).unwrap(),
+                VotingStatusChannel::EARLY_VOTING,
+                "secs={secs}"
+            );
+        }
+        // After it, the grace period doesn't extend early voting.
+        assert!(check(&early_voting, true, presentation, 60).is_err());
+        // Areas without early voting, or early voting not open, still wait for Online.
+        assert!(check(&early_voting, false, presentation, -3600).is_err());
+        for early_voting_status in [
+            VotingStatus::NOT_STARTED,
+            VotingStatus::PAUSED,
+            VotingStatus::CLOSED,
+        ] {
+            let status = ElectionStatus {
+                early_voting_status,
+                ..early_voting.clone()
+            };
+            assert!(check(&status, true, presentation, -3600).is_err());
+        }
+    }
 }
 
 #[test]
