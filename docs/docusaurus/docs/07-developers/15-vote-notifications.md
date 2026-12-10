@@ -9,9 +9,15 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 An election event can tell a system outside the platform that a voter has
-finished voting. Windmill sends a signed HTTP request, the vote completion
-webhook, once per voter, when the voter has cast every ballot available to
-them.
+finished voting. Windmill sends a signed HTTP request when a plugin asks for
+one. What is sent, to whom, and how the answer is read are the plugin's: the
+contract with the receiver. Storing, signing keys, sending and retrying are
+Windmill's, and are the same for any plugin.
+
+A typical plugin notifies once per voter, when the voter has cast every
+ballot available to them. The example plugin in
+`packages/plugins/vote_notification_example` does so; see
+[Writing a vote notification plugin](./16-writing-a-vote-notification-plugin.md).
 
 The browser redirect at the end of voting is best effort, because the voter
 can close the tab before it happens. A notification does not depend on the
@@ -28,7 +34,8 @@ annotation. Its value is JSON, written as a string like any other annotation:
   "keys": [
     {"kid": "2026-01", "alg": "ES256", "active_from": "2026-01-01T00:00:00Z"}
   ],
-  "webhook": {
+  "plugin": "vote-notification-example",
+  "config": {
     "endpoint": "https://example.org/vote-notifications",
     "issuer": "voting",
     "audience": "receiver"
@@ -40,13 +47,31 @@ annotation. Its value is JSON, written as a string like any other annotation:
 |---|---|
 | `retry_window_secs` | How long a notification is retried, from when it was stored. Default 86,400 (24 hours), at most 10 years. |
 | `keys` | The signing keys, without their private part (see [Keys](#keys)). |
-| `webhook.endpoint` | Where notifications are posted. |
-| `webhook.issuer`, `webhook.audience` | The `iss` and `aud` claims of every signed document. |
+| `plugin` | The name of the plugin that holds the contract, as its manifest gives it. |
+| `config` | The plugin's own settings. Windmill passes them to the plugin as they are. |
 
 Unknown fields are refused. The settings are in the annotations and not in
 the presentation because voters can read the presentation.
 
-## The webhook
+## Plugins
+
+A vote notification plugin is a plugin of the
+[plugins manager](./10-tutorials/04-plugins-manager-guide.md) that declares
+the four vote notification hooks. Windmill calls the hooks of the one plugin
+the settings name, never of every plugin that declares them.
+
+Plugins are loaded when a process starts, from the `plugins/` prefix of the
+public bucket and of the private bucket. A plugin with a contract that must
+not be downloadable goes in the private bucket. Every Windmill process that
+runs the relay or delivery, and the `vote_notifications` command, loads them;
+a new or changed plugin file needs those processes restarted. While the
+plugin of an election event is not loaded, its voter events and notifications
+wait, and nothing is lost.
+
+A plugin never sees a private key. It asks the host to sign, and the host
+signs with the active key of the election event the hook was called for.
+
+## The example plugin's contract
 
 Each notification is a `POST` to the endpoint with `Content-Type:
 application/jose`. The body is a compact JWS signed with `RS256` or `ES256`,
@@ -106,13 +131,13 @@ that vote's time, once the vote is valid:
 - A vote that is still in progress keeps its row waiting. The row is dropped
   if the vote is discarded, or if it is still in progress after 24 hours.
   Waiting rows do not delay those of valid votes.
-- While the settings cannot be read, rows wait. If the annotation was
-  removed, they are dropped.
+- While the settings cannot be read or their plugin is not loaded, rows
+  wait. If the annotation was removed, they are dropped.
 
 A notification that is not delivered within the retry window becomes
 `expired`; so does one whose last attempt never reported back, once the
-window has ended. While the settings or a signing key cannot be read, the
-notification is retried every 15 minutes. Rows of `notification_outbox` are
+window has ended. While the settings or a signing key cannot be read, or the
+plugin is not loaded, the notification is retried every 15 minutes. Rows of `notification_outbox` are
 never deleted: they are the record a reconciliation is built from.
 
 Every attempt logs one line, `Delivery attempt`, with the notification ID,
@@ -155,7 +180,8 @@ vote_notifications --tenant-id <tenant> --election-event-id <election event> \
   reconcile --output reconciliation.jws
 ```
 
-The file is one compact JWS, signed like a notification, with `iss`, `aud`,
+The file is what the plugin's reconciliation hook answers. With the example
+plugin it is one compact JWS, signed like a notification, with `iss`, `aud`,
 `iat`, `reconciliation_id`, `election_event_id`, `realm`, `generated_at`,
 `total_voters` and `votes`: the `notification_id`, `voter_id` and `voted_at`
 of every notification on record for the election event, whatever its status.
@@ -165,7 +191,9 @@ of every notification on record for the election event, whatever its status.
 The tests need a disposable PostgreSQL database with the migrations of
 `hasura/migrations/backend-db` applied and the foreign keys of the
 `sequent_backend` schema dropped: their fixture inserts an election without
-its tenant. To drop them:
+its tenant. They also need the example plugin built (see
+[Writing a vote notification plugin](./16-writing-a-vote-notification-plugin.md)).
+To drop the foreign keys:
 
 ```sql
 DO $$ DECLARE r record; BEGIN
@@ -177,11 +205,14 @@ END $$;
 ```
 
 ```bash
+export CAST_VOTE_TEST_DATABASE_URL=…
+export VOTE_NOTIFICATIONS_TEST_PLUGIN_WASM=…/wasm32-wasip2/release/vote_notification_example.wasm
+
 # The vote's event and the relay
-CAST_VOTE_TEST_DATABASE_URL=… cargo test -p windmill --lib \
+cargo test -p windmill --lib \
   services::insert_cast_vote::voter_event_tests -- --include-ignored --test-threads=1
 
 # Keys, delivery to a mock endpoint and reconciliation
-CAST_VOTE_TEST_DATABASE_URL=… cargo test -p windmill --lib \
+cargo test -p windmill --lib \
   services::vote_notifications::tests -- --include-ignored --test-threads=1
 ```
