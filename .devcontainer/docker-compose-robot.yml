@@ -9,13 +9,10 @@ x-binaries: &binaries
   target: /opt/step-e2e/bin
   read_only: true
 
-x-private: &private
-  container_name: !reset null
-  ports: !reset []
-
 services:
   devcontainer:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
     image: *runtime
     init: true
     entrypoint: ["sleep", "infinity"]
@@ -24,47 +21,58 @@ services:
       - ..:/workspaces/step:ro
 
   postgres-volume-init:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
   postgres:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
     image: step-robot-10-1-postgres:${STEP_E2E_IMAGE_TAG:-local}
     depends_on:
       postgres-volume-init: {condition: service_completed_successfully}
   postgres-keycloak:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
     image: step-robot-10-1-postgres:${STEP_E2E_IMAGE_TAG:-local}
     depends_on:
       postgres-volume-init: {condition: service_completed_successfully}
   postgres-b3:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
     image: step-robot-10-1-postgres-b3:${STEP_E2E_IMAGE_TAG:-local}
     depends_on:
       postgres-volume-init: {condition: service_completed_successfully}
   minio:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
   configure-minio:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
     image: step-robot-10-1-configure-minio:${STEP_E2E_IMAGE_TAG:-local}
   data-connector-agent:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
   graphql-engine:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
       interval: 3s
       timeout: 5s
       retries: 100
   keycloak:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
     image: step-robot-10-1-keycloak:${STEP_E2E_IMAGE_TAG:-local}
     environment:
       KC_HOSTNAME: http://keycloak:8090
     volumes: !override
       - ./keycloak/import:/opt/keycloak/data/import:ro
   rabbitmq:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
   immudb:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
     image: step-robot-10-1-immudb:${STEP_E2E_IMAGE_TAG:-local}
     depends_on: !override {}
     healthcheck:
@@ -73,7 +81,8 @@ services:
       timeout: 5s
       retries: 45
   immudb-init:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
     image: *runtime
     restart: "no"
     env_file: !override [./.env.development]
@@ -84,7 +93,8 @@ services:
     entrypoint: ["/opt/step-e2e/bin/bb_helper"]
     command: ["--server-url", "${IMMUDB_SERVER_URL}", "--username", "${IMMUDB_USER}", "--password", "${IMMUDB_PASSWORD}", "--board-dbname", "${IMMUDB_BOARD_DB_NAME}", "--cache-dir", "/tmp/immu-board", "upsert-board-db"]
   b3:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
     image: *runtime
     volumes: [*binaries]
     entrypoint: ["/opt/step-e2e/bin/server"]
@@ -97,7 +107,8 @@ services:
       timeout: 5s
       retries: 60
   trustee1:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
     image: *runtime
     build: !reset null
     working_dir: /opt/braid
@@ -112,7 +123,8 @@ services:
     depends_on: !override
       b3: {condition: service_healthy}
   trustee2:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
     image: *runtime
     working_dir: /opt/braid
     volumes: !override
@@ -126,7 +138,8 @@ services:
     depends_on: !override
       b3: {condition: service_healthy}
   harvest:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
     image: *runtime
     volumes: [*binaries]
     command: ["/opt/step-e2e/bin/harvest"]
@@ -138,7 +151,8 @@ services:
       configure-minio: {condition: service_completed_successfully}
       immudb-init: {condition: service_completed_successfully}
   windmill:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
     image: *runtime
     volumes: [*binaries]
     command: ["/opt/step-e2e/bin/windmill", "consume", "-q", "beat", "short_queue", "tally_queue", "reports_queue", "communication_queue", "import_export_queue", "electoral_log_batch_queue", "electoral_log_beat_queue", "--prefetch-count", "1"]
@@ -149,7 +163,8 @@ services:
       postgres-keycloak: {condition: service_healthy}
       immudb-init: {condition: service_completed_successfully}
   beat:
-    <<: *private
+    container_name: !reset null
+    ports: !reset []
     image: *runtime
     volumes: [*binaries]
     command: ["/opt/step-e2e/bin/beat"]
