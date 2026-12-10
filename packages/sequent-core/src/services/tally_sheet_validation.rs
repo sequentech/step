@@ -147,9 +147,14 @@ pub fn validate_area_contest_results(
         })
         .sum();
 
-    if u128::from(total_invalid)
-        != u128::from(implicit_invalid) + u128::from(explicit_invalid)
-    {
+    // A sum beyond the tally's range is reported as such: no total_invalid
+    // could match it.
+    let invalid_votes_sum =
+        u128::from(implicit_invalid) + u128::from(explicit_invalid);
+    if invalid_votes_sum > u128::from(MAX_TALLY_COUNT) {
+        errors
+            .push(tally_count_out_of_range("total_invalid", invalid_votes_sum));
+    } else if u128::from(total_invalid) != invalid_votes_sum {
         errors.push(error(
             "invalid_total_invalid",
             format!(
@@ -200,9 +205,10 @@ pub fn validate_area_contest_results(
         ));
     }
 
-    if u128::from(total_votes)
-        != u128::from(total_valid_votes) + u128::from(total_invalid)
-    {
+    let votes_sum = u128::from(total_valid_votes) + u128::from(total_invalid);
+    if votes_sum > u128::from(MAX_TALLY_COUNT) {
+        errors.push(tally_count_out_of_range("total_votes", votes_sum));
+    } else if u128::from(total_votes) != votes_sum {
         errors.push(error(
             "invalid_total_votes",
             format!(
@@ -214,11 +220,6 @@ pub fn validate_area_contest_results(
                 ("totalValidVotes".to_string(), total_valid_votes.to_string()),
                 ("totalInvalid".to_string(), total_invalid.to_string()),
             ]),
-        ));
-    } else if total_votes > MAX_TALLY_COUNT {
-        errors.push(tally_count_out_of_range(
-            "total_votes",
-            u128::from(total_votes),
         ));
     }
 
@@ -387,7 +388,7 @@ mod tests {
 
     use super::{
         effective_max_marks_per_ballot_typed, validate_area_contest_results,
-        MAX_TALLY_COUNT,
+        MAX_TALLY_COUNT, TALLY_COUNT_OUT_OF_RANGE,
     };
 
     #[test]
@@ -793,7 +794,12 @@ mod tests {
             ..AreaContestResults::default()
         };
 
-        assert_eq!(error_codes(&content, None), vec!["invalid_total_invalid"]);
+        // No total_invalid could match a sum beyond the counter range.
+        let errors = validate_area_contest_results(&content, None);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].code, TALLY_COUNT_OUT_OF_RANGE);
+        assert_eq!(errors[0].field, "total_invalid");
+        assert_eq!(errors[0].params["count"], "18446744073709551616");
     }
 
     #[test]
@@ -806,8 +812,14 @@ mod tests {
             explicit_invalid: Some(0),
         });
 
-        assert!(error_codes(&content, None)
-            .contains(&"invalid_total_votes".to_string()));
+        // No total_votes could match a sum beyond the counter range; the
+        // candidate marks are beyond it too.
+        let errors = validate_area_contest_results(&content, None);
+        assert!(errors
+            .iter()
+            .all(|error| error.code == TALLY_COUNT_OUT_OF_RANGE));
+        assert!(errors.iter().any(|error| error.field == "total_votes"
+            && error.params["count"] == "18446744073709551616"));
     }
 
     #[test]

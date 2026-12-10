@@ -387,9 +387,22 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
         .try_fold(0, |sum, candidate_result| {
             add_count(sum, candidate_result.total_count, "valid marks")
         })?;
-    let count_valid = match content.total_valid_votes {
-        Some(total_valid_votes) => total_valid_votes,
-        None => add_count(candidate_marks, count_blank, "valid votes")?,
+    // Without the sheet's valid-ballot total, take its ballot total minus the
+    // invalid ballots. Marks count ballots only when a ballot holds one mark.
+    let count_valid: u64 = match (content.total_valid_votes, content.total_votes) {
+        (Some(total_valid_votes), _) => total_valid_votes,
+        (None, Some(total_votes)) => total_votes.checked_sub(count_invalid).ok_or_else(|| {
+            format!(
+                "tally sheet total_votes ({total_votes}) is smaller than its invalid votes ({count_invalid})"
+            )
+        })?,
+        (None, None) if contest.max_marks_per_ballot() <= 1 => add_count(candidate_marks, count_blank, "valid votes")?,
+        (None, None) => {
+            return Err(
+                "tally sheet has no total_valid_votes or total_votes, and a ballot may mark several candidates in this contest"
+                    .into(),
+            )
+        }
     };
     // The candidate percentage base, in the unit the electronic tally sums into total_weight:
     // marks for plurality, one per non-blank ballot for instant runoff.
@@ -688,8 +701,78 @@ mod tests {
     }
 
     #[test]
+    fn process_tally_sheet_without_any_total_counts_one_mark_per_ballot() {
+        let mut sheet = tally_sheet(4, 2);
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+            content.total_votes = None;
+        }
+
+        let result =
+            process_tally_sheet(&sheet, &contest()).expect("the sheet should be processed");
+
+        assert_eq!(result.total_valid_votes, 6);
+    }
+
+    #[test]
+    fn process_tally_sheet_without_valid_votes_takes_the_ballot_total_minus_invalid_votes() {
+        // Two ballots and three marks: one ballot marked both candidates.
+        let mut sheet = multi_selection_tally_sheet();
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+        }
+
+        let result = process_tally_sheet(&sheet, &multi_selection_contest())
+            .expect("the sheet should be processed");
+
+        assert_eq!(result.total_valid_votes, 2);
+        assert_eq!(result.total_votes, 2);
+    }
+
+    #[test]
+    fn process_tally_sheet_without_any_total_rejects_a_multi_selection_sheet() {
+        // Marks do not count ballots when a ballot may hold several.
+        let mut sheet = multi_selection_tally_sheet();
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+            content.total_votes = None;
+        }
+
+        assert!(process_tally_sheet(&sheet, &multi_selection_contest()).is_err());
+    }
+
+    #[test]
+    fn process_tally_sheet_rejects_fewer_votes_than_invalid_votes() {
+        let mut sheet = tally_sheet(4, 2);
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+            content.total_votes = Some(0);
+        }
+
+        assert!(process_tally_sheet(&sheet, &contest()).is_err());
+    }
+
+    #[test]
+    fn process_tally_sheet_rejects_derived_valid_votes_beyond_the_counter_range() {
+        // Without either total, candidate + blank votes would saturate.
+        // No invalid votes, so the later total-votes sum could not catch it.
+        let mut sheet = tally_sheet(4, 1);
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+            content.total_votes = None;
+            content.invalid_votes = None;
+            for candidate in content.candidate_results.values_mut() {
+                candidate.total_votes = Some(u64::MAX);
+            }
+        }
+
+        assert!(process_tally_sheet(&sheet, &contest()).is_err());
+    }
+
+    #[test]
     fn process_tally_sheet_without_valid_votes_counts_explicit_blank_votes_once() {
         let mut contest = multi_selection_contest();
+        contest.max_votes = 1;
         contest.candidates[1].presentation = Some(sequent_core::ballot::CandidatePresentation {
             is_explicit_blank: Some(true),
             ..Default::default()
@@ -698,6 +781,7 @@ mod tests {
         let mut sheet = multi_selection_tally_sheet();
         if let Some(content) = sheet.content.as_mut() {
             content.total_valid_votes = None;
+            content.total_votes = None;
             content.total_blank_votes = Some(1);
         }
 
