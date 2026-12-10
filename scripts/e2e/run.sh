@@ -2,24 +2,61 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# Run the Robot election on an isolated 10.1 stack. Use --keep to inspect it.
+# Run the Robot election and the configuration battery on one isolated 10.1 stack.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"
 original=("$@")
-keep=false down=false images=true build=true
+keep=false down=false images=true build=true dry_only=false nightly=false
+lanes=core,plurality,stack,browser
+filters=() includes=()
+usage='run.sh [--suite robot] [--lanes core,plurality,stack,browser] [--include TAG]
+       [--exclude TAG] [--test NAME] [--nightly] [--keep] [--skip-images] [--skip-build]
+       [--dry-run-only] | --down'
 while (($#)); do
     case "$1" in
         --suite) [[ ${2:-} == robot ]] || { echo 'Use --suite robot' >&2; exit 2; }; shift ;;
+        --lanes) lanes=${2:?--lanes needs a list}; shift ;;
+        --include) includes+=("${2:?--include needs a tag}"); shift ;;
+        --exclude) filters+=(--exclude "${2:?--exclude needs a tag}"); shift ;;
+        --test) filters+=(--test "${2:?--test needs a name}"); shift ;;
+        --nightly) nightly=true ;;
+        --dry-run-only) dry_only=true ;;
         --keep) keep=true ;;
         --down) down=true ;;
         --skip-images) images=false ;;
         --skip-build) build=false ;;
-        --help|-h) echo 'run.sh [--suite robot] [--keep] [--skip-images] [--skip-build] | --down'; exit 0 ;;
+        --help|-h) echo "$usage"; exit 0 ;;
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
 done
+selected() { [[ ",$lanes," == *",$1,"* ]]; }
+for lane in ${lanes//,/ }; do
+    case "$lane" in core|plurality|stack|browser) ;; *) echo "Unknown lane: $lane" >&2; exit 2 ;; esac
+done
+battery=scripts/e2e/robot/battery
+suites=(scripts/e2e/robot/plurality.robot "$battery")
+
+install_robot() {
+    python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps \
+        --no-compile --require-hashes --target "$1" -r scripts/e2e/robot/requirements.txt
+}
+dry_run() {
+    PYTHONPATH="$1" python3 -m robot --dryrun --pythonpath . --output NONE --log NONE \
+        --report NONE --name 'Dry run' "${suites[@]}"
+    PYTHONPATH="$1" python3 "$battery/coverage/check_harness.py"
+}
+
+if $dry_only; then
+    libraries=$(mktemp -d)
+    trap 'rm -rf -- "$libraries"' EXIT
+    install_robot "$libraries"
+    dry_run "$libraries"
+    PYTHONPATH="$libraries" python3 "$battery/coverage/coverage.py" --report-only \
+        --report-dir "${STEP_E2E_OUTPUT_DIR:-$root/.cache/robot-election/dry-run}/coverage"
+    exit 0
+fi
 
 if $down && [[ -z ${STEP_E2E_PROJECT:-} ]]; then
     echo '--down requires an explicit STEP_E2E_PROJECT' >&2
@@ -71,23 +108,69 @@ done
 [[ -f .devcontainer/.env ]] || cp .devcontainer/.env.development .devcontainer/.env
 libraries=$(mktemp -d)
 trap 'rm -rf -- "$libraries"' EXIT
-python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps \
-    --no-compile --require-hashes --target "$libraries" -r scripts/e2e/robot/requirements.txt
-PYTHONPATH="$libraries" python3 -m robot --dryrun --pythonpath . --output NONE --log NONE \
-    --report NONE scripts/e2e/robot/plurality.robot
+install_robot "$libraries"
+dry_run "$libraries"
 
 if $images; then compose build postgres postgres-b3 configure-minio keycloak harvest immudb; fi
-if $build; then scripts/e2e/build.sh; fi
-for binary in harvest windmill beat step-cli server bb_helper trustee gen_trustee_config; do
-    [[ -x "$STEP_E2E_BIN_DIR/$binary" ]] || { echo "Missing $STEP_E2E_BIN_DIR/$binary" >&2; exit 1; }
-done
+stack_lanes=false
+for lane in plurality stack browser; do if selected "$lane"; then stack_lanes=true; fi; done
+if $build && $stack_lanes; then scripts/e2e/build.sh; elif $build; then scripts/e2e/build.sh --core-only; fi
+if $stack_lanes; then
+    for binary in harvest windmill beat step-cli server bb_helper trustee gen_trustee_config; do
+        [[ -x "$STEP_E2E_BIN_DIR/$binary" ]] || { echo "Missing $STEP_E2E_BIN_DIR/$binary" >&2; exit 1; }
+    done
+fi
 services=(devcontainer postgres postgres-keycloak postgres-b3 minio configure-minio
           graphql-engine data-connector-agent keycloak rabbitmq immudb immudb-init
           b3 trustee1 trustee2 harvest windmill beat)
+read -r -a extra_services <<< "${STEP_E2E_EXTRA_SERVICES:-}"
+results="$STEP_E2E_OUTPUT_DIR/robot"
+failed=()
+robot_in() {
+    local service=$1 lane=$2
+    shift 2
+    mkdir -p "$results/$lane"
+    compose run --rm --no-deps --volume "$libraries:/opt/robot-framework:ro" \
+        --env PYTHONPATH=/opt/robot-framework "$service" -m robot --pythonpath . \
+        --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
+}
+lane_filters() {
+    local tag=$1
+    if ((${#includes[@]})); then
+        for include in "${includes[@]}"; do printf '%s\n' --include "${tag}AND${include}"; done
+    else
+        printf '%s\n' --include "$tag"
+    fi
+    for filter in "${filters[@]}"; do printf '%s\n' "$filter"; done
+}
+report() {
+    local outputs=()
+    for lane in core plurality stack browser; do
+        [[ -f "$results/$lane/output.xml" ]] && outputs+=("$results/$lane/output.xml")
+    done
+    if ((${#outputs[@]})); then
+        PYTHONPATH="$libraries" python3 -m robot.rebot --name 'Configuration battery' \
+            --outputdir "$results/combined" --output output.xml --nostatusrc "${outputs[@]}" || true
+    fi
+    local mode=--report-only
+    [[ ${STEP_E2E_COVERAGE:-report} == strict ]] && mode=--strict
+    PYTHONPATH="$libraries" python3 "$battery/coverage/coverage.py" "$mode" \
+        --report-dir "$STEP_E2E_OUTPUT_DIR/coverage" "${outputs[@]/#/--robot-output=}" \
+        || failed+=(coverage)
+    python3 "$battery/coverage/scan_artifacts.py" "$STEP_E2E_OUTPUT_DIR" || failed+=(secret-scan)
+}
 finish() {
     status=$?
     trap - EXIT
-    compose ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' > "$STEP_E2E_OUTPUT_DIR/services.txt" || true
+    if $stack_lanes; then
+        compose ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' \
+            > "$STEP_E2E_OUTPUT_DIR/services.txt" || true
+    fi
+    report
+    if ((${#failed[@]})); then
+        echo "Failed: ${failed[*]}" >&2
+        ((status)) || status=1
+    fi
     if $keep; then
         echo "Retained $STEP_E2E_PROJECT. Run STEP_E2E_PROJECT=$STEP_E2E_PROJECT scripts/e2e/run.sh --down to remove it."
     else
@@ -101,7 +184,14 @@ printf '%s\n' "$STEP_E2E_PROJECT" > "$marker"
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-compose up --detach --wait --wait-timeout 900 "${services[@]}"
+
+if selected core; then
+    mapfile -t args < <(lane_filters lane-core)
+    robot_in driver core --name 'Core lane' "${args[@]}" "$battery"
+fi
+$stack_lanes || exit 0
+
+compose up --detach --wait --wait-timeout 900 "${services[@]}" "${extra_services[@]}"
 bootstrap() { compose run --rm --no-deps driver -m scripts.e2e.journeys.bootstrap; }
 if bootstrap; then
     :
@@ -112,6 +202,23 @@ else
     compose up --detach --wait --wait-timeout 300 graphql-engine
     bootstrap
 fi
-compose run --rm --no-deps --volume "$libraries:/opt/robot-framework:ro" \
-    --env PYTHONPATH=/opt/robot-framework driver -m robot --pythonpath . --outputdir /out/robot \
-    --variable "ELECTORATE:${STEP_ROBOT_ELECTORATE:-5}" scripts/e2e/robot/plurality.robot
+if selected plurality; then
+    plain=("${filters[@]}")
+    for include in "${includes[@]}"; do plain+=(--include "$include"); done
+    robot_in driver plurality "${plain[@]}" \
+        --variable "ELECTORATE:${STEP_ROBOT_ELECTORATE:-5}" scripts/e2e/robot/plurality.robot
+fi
+if selected stack; then
+    mapfile -t args < <(lane_filters lane-stack)
+    robot_in driver stack --name 'Stack lane' "${args[@]}" "$battery"
+fi
+if selected browser; then
+    if [[ -z ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
+        echo 'Browser lane skipped: set STEP_E2E_COMPOSE_OVERLAY to the portal overlay.'
+    else
+        scope='lane-browserANDpr'
+        $nightly && scope='lane-browser'
+        mapfile -t args < <(lane_filters "$scope")
+        robot_in "${STEP_E2E_BROWSER_DRIVER:-driver}" browser --name 'Browser lane' "${args[@]}" "$battery"
+    fi
+fi

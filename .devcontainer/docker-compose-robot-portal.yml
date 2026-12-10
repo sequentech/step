@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The release voting portal and a headless browser for the Robot browser lane.
+# Use with docker-compose-robot.yml through STEP_E2E_COMPOSE_OVERLAY. Neither
+# service has a container name or a host port, so it cannot collide with a
+# developer stack.
+
+services:
+  voting-portal:
+    image: step-robot-10-1-voting-portal:${STEP_E2E_IMAGE_TAG:-local}
+    build:
+      context: ../packages
+      dockerfile: Dockerfile.prod
+      args:
+        SPA_NAME: voting-portal
+    environment:
+      KEYCLOAK_URL: http://keycloak:8090/
+      HASURA_URL: http://graphql-engine:8080/v1/graphql
+      DEFAULT_TENANT_ID: ${SUPER_ADMIN_TENANT_ID}
+      PUBLIC_BUCKET_URL: http://minio:9000/public/
+      BALLOT_VERIFIER_URL: http://voting-portal:8000/
+      APP_VERSION: robot
+      APP_HASH: robot
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/global-settings.json"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  portal-browser:
+    image: mcr.microsoft.com/playwright/python:v1.65.3-noble@sha256:480ed4660a817474a498c4d4f8cd58871a6d4354e57aa048d8ed53c3f2cc17f6
+    init: true
+    shm_size: 1gb
+    volumes:
+      - ${STEP_E2E_ROBOT_LIBRARIES:?}:/opt/robot-framework:ro
+    environment:
+      PYTHONPATH: /opt/robot-framework
+      PYTHONDONTWRITEBYTECODE: "1"
+    entrypoint: ["python3", "-m", "playwright", "run-server", "--host", "0.0.0.0", "--port", "3333"]
+    healthcheck:
+      test: ["CMD", "bash", "-ec", ": >/dev/tcp/127.0.0.1/3333"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  driver:
+    environment:
+      VOTING_PORTAL_URL: http://voting-portal:8000
+      PORTAL_BROWSER_WS_ENDPOINT: ws://portal-browser:3333/

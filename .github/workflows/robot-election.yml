@@ -5,6 +5,13 @@ name: Robot election integration
 
 on:
   workflow_dispatch:
+    inputs:
+      nightly:
+        description: Run every browser-lane case, not only those tagged pr
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 2 * * *'
   pull_request:
     branches: [release/10.1]
     paths:
@@ -13,6 +20,7 @@ on:
       - 'hasura/**'
       - 'packages/**'
       - 'scripts/e2e/**'
+      - 'docs/docusaurus/docs/07-developers/03-development-environment/testing/**'
       - 'rust-toolchain.toml'
 
 permissions:
@@ -25,7 +33,7 @@ concurrency:
 jobs:
   election:
     runs-on: ubuntu-24.04
-    timeout-minutes: 115
+    timeout-minutes: 175
     env:
       STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}
       STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/results
@@ -42,15 +50,18 @@ jobs:
       - name: Verify the configuration plan covers its feasible pairs and named scenarios
         run: python3 -m unittest discover -s scripts/e2e/robot/planning -v
 
-      - name: Check the Robot story and cache its wheel
+      - name: Check the Robot stories and cache their wheel
         run: |
           wheelhouse="$RUNNER_TEMP/robot-wheels"
           python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
             -r scripts/e2e/robot/requirements.txt --dest "$wheelhouse"
           wheels=("$wheelhouse"/robotframework-*.whl)
+          echo "ROBOT_WHEEL=${wheels[0]}" >> "$GITHUB_ENV"
           PYTHONPATH="${wheels[0]}" python3 -m unittest scripts.e2e.robot.test_turnout -v
-          PYTHONPATH="${wheels[0]}" python3 -m robot --dryrun --pythonpath . \
-            --output NONE --log NONE --report NONE scripts/e2e/robot/plurality.robot
+          PYTHONPATH="${wheels[0]}" python3 -m robot --dryrun --pythonpath . --name 'Dry run' \
+            --output NONE --log NONE --report NONE \
+            scripts/e2e/robot/plurality.robot scripts/e2e/robot/battery
+          PYTHONPATH="${wheels[0]}" python3 scripts/e2e/robot/battery/coverage/check_harness.py
 
       - name: Make room for the 10.1 stack
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
@@ -60,20 +71,43 @@ jobs:
           path: .cache/robot-election/cargo
           key: robot-10-1-${{ runner.os }}-${{ hashFiles('packages/Cargo.lock', 'packages/Dockerfile.cargo-packages', 'rust-toolchain.toml', 'scripts/e2e/build.sh') }}
 
-      - name: Run the release election
+      - name: Run the release election and the configuration battery
+        env:
+          NIGHTLY: ${{ github.event_name == 'schedule' || inputs.nightly == true }}
         run: |
+          overlay=.devcontainer/docker-compose-robot-portal.yml
+          if [[ -f $overlay ]]; then export STEP_E2E_COMPOSE_OVERLAY=$overlay; fi
+          args=(--suite robot)
+          if [[ $NIGHTLY == true ]]; then args+=(--nightly); fi
           PIP_NO_INDEX=1 PIP_FIND_LINKS="$RUNNER_TEMP/robot-wheels" \
-            scripts/e2e/run.sh --suite robot
+            scripts/e2e/run.sh "${args[@]}"
 
-      - name: Upload reports and service status
+      - name: Collect reports without credentials
+        id: collect
         if: always()
+        run: |
+          results="$STEP_E2E_OUTPUT_DIR" upload="$RUNNER_TEMP/robot-upload"
+          mkdir -p "$upload"
+          for item in robot coverage services.txt bootstrap.json down.log; do
+            if [[ -e $results/$item ]]; then cp -r "$results/$item" "$upload/"; fi
+          done
+          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$upload"
+
+      - name: Upload Robot logs, screenshots, coverage and service status
+        if: always() && steps.collect.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: robot-election-10-1
-          path: |
-            .cache/robot-election/results/robot/
-            .cache/robot-election/results/services.txt
-            .cache/robot-election/results/bootstrap.json
-            .cache/robot-election/results/down.log
-          if-no-files-found: ignore
+          path: ${{ runner.temp }}/robot-upload/
+          if-no-files-found: warn
           retention-days: 30
+
+      - name: Require every reviewed configuration row to be accounted for
+        if: always()
+        run: |
+          outputs=()
+          for output in "$STEP_E2E_OUTPUT_DIR"/robot/{core,plurality,stack,browser}/output.xml; do
+            if [[ -f $output ]]; then outputs+=(--robot-output "$output"); fi
+          done
+          PYTHONPATH="$ROBOT_WHEEL" python3 scripts/e2e/robot/battery/coverage/coverage.py \
+            --strict --report-dir "$RUNNER_TEMP/coverage-strict" "${outputs[@]}"

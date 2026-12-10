@@ -2,10 +2,17 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# Build the 10.1 service and driver binaries in their runtime image.
+# Build the 10.1 service and driver binaries, and the battery's release-crate
+# examples, in their runtime image. --core-only builds just the examples.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 : "${STEP_E2E_BIN_DIR:?}" "${STEP_E2E_RUNTIME_IMAGE:?}"
+services=true
+case "${1:-}" in
+    --core-only) services=false ;;
+    '') ;;
+    *) echo 'build.sh [--core-only]' >&2; exit 2 ;;
+esac
 cache=${STEP_E2E_CARGO_CACHE:-$root/.cache/robot-election/cargo}
 mkdir -p "$STEP_E2E_BIN_DIR" "$cache"/{target,registry,git}
 cache=$(cd -- "$cache" && pwd)
@@ -14,13 +21,35 @@ flock 8
 stage=$(mktemp -d "$STEP_E2E_BIN_DIR/.build-XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 
+# Cargo must run from packages/ so it finds packages/.cargo/config.toml and the
+# release lock file stays exactly as committed.
 docker run --rm --user "$(id -u):$(id -g)" --workdir /workspaces/step/packages \
     --volume "$root:/workspaces/step:ro" --volume "$stage:/out" \
     --volume "$cache/target:/target" --volume "$cache/registry:/usr/local/cargo/registry" \
     --volume "$cache/git:/usr/local/cargo/git" \
     --env HOME=/tmp --env CARGO_TARGET_DIR=/target --env CARGO_INCREMENTAL=0 \
     --env CARGO_PROFILE_DEV_DEBUG=0 --env CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
+    --env SERVICES="$services" \
     "$STEP_E2E_RUNTIME_IMAGE" bash -euc '
+        tools=/workspaces/step/scripts/e2e/robot/battery/common/core-tools.txt
+        while read -r package features examples; do
+            [[ -z $package || $package == \#* ]] && continue
+            flags=(--locked -p "$package")
+            [[ $features == - ]] || flags+=(--features "$features")
+            IFS=, read -r -a names <<< "$examples"
+            for name in "${names[@]}"; do
+                if [[ $name == bin:* ]]; then flags+=(--bin "${name#bin:}"); else flags+=(--example "$name"); fi
+            done
+            cargo build "${flags[@]}"
+            for name in "${names[@]}"; do
+                if [[ $name == bin:* ]]; then
+                    install "/target/debug/${name#bin:}" "/out/${name#bin:}"
+                else
+                    install "/target/debug/examples/$name" "/out/$name"
+                fi
+            done
+        done < "$tools"
+        $SERVICES || exit 0
         cargo build --locked -p harvest -p windmill -p step-cli -p immu-board -p b3 \
             --features b3/server,b3/sqlcopy --bin harvest --bin main --bin beat \
             --bin step-cli --bin bb_helper --bin server
@@ -32,4 +61,6 @@ docker run --rm --user "$(id -u):$(id -g)" --workdir /workspaces/step/packages \
         install /target/release/main /out/trustee
         install /target/release/gen_trustee_config /out/gen_trustee_config
     '
-mv -f -- "$stage"/* "$STEP_E2E_BIN_DIR/"
+shopt -s nullglob
+built=("$stage"/*)
+((${#built[@]} == 0)) || mv -f -- "${built[@]}" "$STEP_E2E_BIN_DIR/"
