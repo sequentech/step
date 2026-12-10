@@ -251,7 +251,7 @@ fn aggregation_rejects_every_counter_beyond_the_counter_range() {
 
 fn paper_sheet(
     candidate_votes: &[(&str, u64)],
-    total_valid_votes: u64,
+    total_valid_votes: Option<u64>,
     (explicit_invalid, implicit_invalid): (u64, u64),
 ) -> sequent_core::types::hasura::core::TallySheet {
     use sequent_core::types::tally_sheets::{
@@ -274,7 +274,7 @@ fn paper_sheet(
         content: Some(AreaContestResults {
             area_id: "area".into(),
             contest_id: CONTEST_ID.into(),
-            total_valid_votes: Some(total_valid_votes),
+            total_valid_votes,
             invalid_votes: Some(SheetInvalidVotes {
                 total_invalid: None,
                 implicit_invalid: Some(implicit_invalid),
@@ -304,12 +304,36 @@ fn paper_sheet(
 }
 
 #[test]
+fn a_tally_sheet_without_totals_leaves_explicit_invalid_votes_out_of_the_valid_votes() {
+    use velvet::pipes::do_tally::tally::process_tally_sheet;
+
+    // 3 + 2 ordinary votes and 4 explicit invalid votes, also cast for the
+    // explicit invalid candidate; the sheet gives neither valid nor total votes.
+    let sheet = paper_sheet(&[("ada", 3), ("bea", 2), ("invalid", 4)], None, (4, 0));
+
+    let mut single_mark = contest();
+    single_mark.max_votes = 1;
+    let result = process_tally_sheet(&sheet, &single_mark)
+        .expect("one mark per ballot: marks count the valid ballots");
+    assert_eq!(result.total_valid_votes, 5);
+    assert_eq!(result.total_invalid_votes, 4);
+    assert_eq!(result.total_votes, 9);
+
+    // With two marks per ballot, the marks do not tell how many ballots there were.
+    assert!(process_tally_sheet(&sheet, &contest()).is_err());
+}
+
+#[test]
 fn tally_sheet_totals_beyond_the_counter_range_fail_instead_of_wrapping() {
     use velvet::pipes::do_tally::tally::process_tally_sheet;
 
     let contest = contest();
     let exact = process_tally_sheet(
-        &paper_sheet(&[("ada", u64::MAX - 1), ("bea", 1)], u64::MAX - 1, (0, 1)),
+        &paper_sheet(
+            &[("ada", u64::MAX - 1), ("bea", 1)],
+            Some(u64::MAX - 1),
+            (0, 1),
+        ),
         &contest,
     )
     .expect("totals of exactly u64::MAX fit");
@@ -324,14 +348,17 @@ fn tally_sheet_totals_beyond_the_counter_range_fail_instead_of_wrapping() {
 
     for (sheet, counter) in [
         (
-            paper_sheet(&[("ada", u64::MAX), ("bea", 1)], 1, (0, 0)),
+            paper_sheet(&[("ada", u64::MAX), ("bea", 1)], Some(1), (0, 0)),
             "candidate votes",
         ),
         (
-            paper_sheet(&[("ada", 1)], 1, (u64::MAX, 1)),
+            paper_sheet(&[("ada", 1)], Some(1), (u64::MAX, 1)),
             "total_invalid",
         ),
-        (paper_sheet(&[("ada", 1)], u64::MAX, (0, 1)), "total_votes"),
+        (
+            paper_sheet(&[("ada", 1)], Some(u64::MAX), (0, 1)),
+            "total_votes",
+        ),
     ] {
         let error = process_tally_sheet(&sheet, &contest)
             .expect_err("a total beyond u64::MAX must fail instead of wrapping");
@@ -353,7 +380,7 @@ fn a_tally_sheet_cannot_wrap_the_electronic_candidate_total() {
     let area_with_sheet = |ada_paper_votes: u64| {
         let mut area = tally(vec![(ballot(&["ada"]), Weight::default()); 3]);
         area.tally_sheet_results = vec![process_tally_sheet(
-            &paper_sheet(&[("ada", ada_paper_votes)], ada_paper_votes, (0, 0)),
+            &paper_sheet(&[("ada", ada_paper_votes)], Some(ada_paper_votes), (0, 0)),
             &contest(),
         )
         .expect("a self-consistent sheet processes")];

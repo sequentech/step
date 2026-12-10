@@ -90,6 +90,26 @@ pub const MAX_TALLY_COUNT: u64 = u64::MAX;
 /// larger than tally processing can hold.
 pub const TALLY_COUNT_OUT_OF_RANGE: &str = "tally_count_out_of_range";
 
+/// A sum that follows the contest's voting rules but is larger than tally
+/// processing can hold. `field` names the sum: `total_valid_votes` for the
+/// candidate marks, `total_invalid` or `total_votes`.
+fn tally_count_out_of_range(
+    field: &str,
+    count: u128,
+) -> TallySheetValidationError {
+    error(
+        TALLY_COUNT_OUT_OF_RANGE,
+        format!(
+            "{field} ({count}) must not be greater than {MAX_TALLY_COUNT}, the largest count a tally holds"
+        ),
+        field,
+        HashMap::from([
+            ("count".to_string(), count.to_string()),
+            ("limit".to_string(), MAX_TALLY_COUNT.to_string()),
+        ]),
+    )
+}
+
 /// Message parameter naming the field whose bound was exceeded.
 const LIMIT_FIELD: &str = "limitField";
 /// Message parameter carrying that field's upper bound.
@@ -182,9 +202,14 @@ pub fn validate_area_contest_results(
         .sum();
 
     // Both counters originate from u64, so this u128 sum cannot saturate.
+    // A sum beyond the tally's range is reported as such: no total_invalid
+    // could match it.
     let expected_invalid = u128::from(implicit_invalid)
         .saturating_add(u128::from(explicit_invalid));
-    if u128::from(total_invalid) != expected_invalid {
+    if expected_invalid > u128::from(MAX_TALLY_COUNT) {
+        errors
+            .push(tally_count_out_of_range("total_invalid", expected_invalid));
+    } else if u128::from(total_invalid) != expected_invalid {
         errors.push(error(
             "invalid_total_invalid",
             format!(
@@ -241,22 +266,17 @@ pub fn validate_area_contest_results(
     } else if candidate_votes_sum > u128::from(MAX_TALLY_COUNT) {
         // Tally processing sums the marks in a u64, so a sum past
         // MAX_TALLY_COUNT is rejected here instead of failing the tally later.
-        errors.push(error(
-            TALLY_COUNT_OUT_OF_RANGE,
-            format!(
-                "candidate votes ({candidate_votes_sum}) must not be greater than {MAX_TALLY_COUNT}, the largest count a tally holds"
-            ),
+        errors.push(tally_count_out_of_range(
             "total_valid_votes",
-            HashMap::from([
-                ("count".to_string(), candidate_votes_sum.to_string()),
-                ("limit".to_string(), MAX_TALLY_COUNT.to_string()),
-            ]),
+            candidate_votes_sum,
         ));
     }
 
     let expected_total =
         u128::from(total_valid_votes).saturating_add(u128::from(total_invalid));
-    if u128::from(total_votes) != expected_total {
+    if expected_total > u128::from(MAX_TALLY_COUNT) {
+        errors.push(tally_count_out_of_range("total_votes", expected_total));
+    } else if u128::from(total_votes) != expected_total {
         errors.push(error(
             "invalid_total_votes",
             format!(

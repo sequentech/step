@@ -46,7 +46,10 @@ fn invalid_vote_components_cannot_wrap_to_a_plausible_declared_total() {
     };
     let errors = validate_area_contest_results(&sheet, None);
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].code, "invalid_total_invalid");
+    // No declared total could match a sum beyond the counter range.
+    assert_eq!(errors[0].code, "tally_count_out_of_range");
+    assert_eq!(errors[0].field, "total_invalid");
+    assert_eq!(errors[0].params["count"], "18446744073709551616");
 }
 
 #[test]
@@ -64,7 +67,10 @@ fn valid_and_invalid_ballots_cannot_wrap_to_a_zero_turnout() {
     };
     let errors = validate_area_contest_results(&sheet, None);
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].code, "invalid_total_votes");
+    // No declared total could match a sum beyond the counter range.
+    assert_eq!(errors[0].code, "tally_count_out_of_range");
+    assert_eq!(errors[0].field, "total_votes");
+    assert_eq!(errors[0].params["count"], "18446744073709551616");
 }
 
 #[test]

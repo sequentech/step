@@ -4855,6 +4855,12 @@ const spanishTranslation: TranslationType = {
                     "El total de votos ({{totalVotes}}) debe ser igual al total de votos válidos ({{totalValidVotes}}) más el total de votos inválidos ({{totalInvalid}})",
                 tallyCountOutOfRange:
                     "Este recuento ({{count}}) es mayor de lo que admite un escrutinio ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Los votos de los candidatos suman {{count}}, más de lo que admite un escrutinio ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Los votos inválidos implícitos más los explícitos suman {{count}}, más de lo que admite un escrutinio ({{limit}})",
+                totalVotesOutOfRange:
+                    "El total de votos válidos más el total de votos inválidos suma {{count}}, más de lo que admite un escrutinio ({{limit}})",
                 unknownCountingAlgorithm:
                     "El algoritmo de recuento de esta pregunta ({{countingAlgorithm}}) no se reconoce, por lo que no se puede determinar el número permitido de votos de candidatos. Revise la configuración de la pregunta.",
                 blankBallotsInconsistent:

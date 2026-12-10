@@ -46,6 +46,14 @@ const VALIDATION_ERROR_TRANSLATION_KEYS: Record<string, string> = {
         "tallysheet.inputError.unknownCountingAlgorithm",
 }
 
+// tally_count_out_of_range names the sum in its `field`, so the message can
+// say which counts to correct.
+const TALLY_COUNT_OUT_OF_RANGE_TRANSLATION_KEYS: Record<string, string> = {
+    total_valid_votes: "tallysheet.inputError.candidateVotesOutOfRange",
+    total_invalid: "tallysheet.inputError.totalInvalidOutOfRange",
+    total_votes: "tallysheet.inputError.totalVotesOutOfRange",
+}
+
 // `t` is typed loosely (matching react-i18next's `useTranslation().t`)
 // rather than importing i18next's TFunction, to avoid a new type
 // dependency for a single helper.
@@ -53,8 +61,14 @@ export const translateSharedValidationError = (
     t: ReturnType<typeof useTranslation>["t"],
     error: ISharedValidationError
 ): string => {
+    const fieldTranslationKey =
+        error.code === VALIDATION_ERROR_CODES.TALLY_COUNT_OUT_OF_RANGE && error.field
+            ? TALLY_COUNT_OUT_OF_RANGE_TRANSLATION_KEYS[error.field]
+            : undefined
     const translationKey =
-        VALIDATION_ERROR_TRANSLATION_KEYS[error.code] ?? `tallysheet.inputError.${error.code}`
+        fieldTranslationKey ??
+        VALIDATION_ERROR_TRANSLATION_KEYS[error.code] ??
+        `tallysheet.inputError.${error.code}`
     return String(
         t(translationKey, {
             ...(error.params ?? {}),
