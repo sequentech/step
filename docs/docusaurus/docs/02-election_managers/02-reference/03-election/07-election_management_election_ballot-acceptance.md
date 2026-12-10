@@ -39,8 +39,9 @@ The status changes in three ways:
   [Publish](./05-election_management_election_publish.md) tab.
 - **By hand, for the whole Election Event**: Start, Pause and Stop on the
   Election Event's [Publish](../02-election-event/09-election_management_election-event_publish.md)
-  tab. This changes every Election, except those already in the new status:
-  an Election stopped by hand earlier keeps the time it was stopped.
+  tab. Start and Stop change every Election, except those already in
+  the new status: an Election stopped by hand earlier keeps the time it was
+  stopped. Pause changes only the Election Event's status, not the Elections'.
 - **By a [scheduled event](../02-election-event/12-election_management_election-event_scheduled-events.md)**:
   a Start Voting Period opens the selected channels that are Not started or
   Paused, and an End Voting Period closes the selected channels that are Open
@@ -89,8 +90,11 @@ submit their ballot. Set it in the Election's **Data** tab, under
 It applies only to Online ballots. A ballot is accepted in the grace period
 when all of these hold:
 
-1. The voter signed in before the close.
-2. The ballot arrives no later than the close plus the grace period.
+1. The voter signed in before the close. With a scheduled close, signing in
+   at that exact time still counts.
+2. The ballot arrives within the grace period after the close. With a
+   scheduled close, it can arrive at the close plus the grace period exactly;
+   without one, it must arrive before that.
 3. Online voting was running at the close: started before it and not paused
    since.
 
@@ -99,7 +103,7 @@ Which close counts:
 | The Election has | The close is | So there is no grace period when Online was |
 | --- | --- | --- |
 | Its own scheduled close | that date | stopped by hand before it, paused at it, resumed or started after it, or never started |
-| No scheduled close of its own, but an Election Event End Voting Period | the Election Event's End Voting Period date | the same as above |
+| No scheduled close of its own, but an Election Event End Voting Period | the date of the Election Event's End Voting Period that closed voting (with several, the latest one at or before the time Online was stopped, or else the earliest) | the same as above |
 | Neither | the time Online was stopped | paused when it was stopped, or never started |
 
 ## Early voting

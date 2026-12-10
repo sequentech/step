@@ -287,8 +287,19 @@ async fn event_wide_close_is_read_next_to_the_election_close() {
     let election = fixture.election.to_string();
     let event_close = "2026-10-01T12:00:00Z";
     let own_close = "2026-10-01T11:00:00Z";
-    let closes = |loaded: CastVoteConfiguration| (loaded.dates.end_date, loaded.event_end_date);
+    // The cast check orders the event-wide closes itself.
+    let closes = |loaded: CastVoteConfiguration| {
+        let mut event_closes = loaded.event_end_dates;
+        event_closes.sort();
+        (loaded.dates.end_date, event_closes)
+    };
     let some = |date: &str| Some(date.to_string());
+    let all = |dates: &[&str]| {
+        dates
+            .iter()
+            .map(|date| date.to_string())
+            .collect::<Vec<_>>()
+    };
 
     insert_end_schedule(
         &transaction,
@@ -300,7 +311,7 @@ async fn event_wide_close_is_read_next_to_the_election_close() {
     .await;
     assert_eq!(
         closes(fixture.load(&transaction).await),
-        (None, some(event_close))
+        (None, all(&[event_close]))
     );
 
     // The election's own close is the close date; the event's stays apart.
@@ -314,7 +325,7 @@ async fn event_wide_close_is_read_next_to_the_election_close() {
     .await;
     assert_eq!(
         closes(fixture.load(&transaction).await),
-        (some(own_close), some(event_close))
+        (some(own_close), all(&[event_close]))
     );
     transaction
         .execute(
@@ -325,7 +336,15 @@ async fn event_wide_close_is_read_next_to_the_election_close() {
         .unwrap();
     assert_eq!(
         closes(fixture.load(&transaction).await),
-        (None, some(event_close))
+        (None, all(&[event_close]))
+    );
+
+    // Every event-wide close is read: each one runs.
+    let later_close = "2026-10-01T13:00:00Z";
+    insert_end_schedule(&transaction, &fixture, None, json!({}), later_close).await;
+    assert_eq!(
+        closes(fixture.load(&transaction).await),
+        (None, all(&[event_close, later_close]))
     );
 
     // An event close without ONLINE, or an archived one, doesn't apply, and
@@ -339,7 +358,10 @@ async fn event_wide_close_is_read_next_to_the_election_close() {
         event_close,
     )
     .await;
-    assert_eq!(closes(kiosk_only.load(&transaction).await), (None, None));
+    assert_eq!(
+        closes(kiosk_only.load(&transaction).await),
+        (None, all(&[]))
+    );
     let archived = ElectionFixture::create_for_tenant(&transaction, fixture.tenant).await;
     let archived_task =
         insert_end_schedule(&transaction, &archived, None, json!({}), event_close).await;
@@ -350,7 +372,7 @@ async fn event_wide_close_is_read_next_to_the_election_close() {
         )
         .await
         .unwrap();
-    assert_eq!(closes(archived.load(&transaction).await), (None, None));
+    assert_eq!(closes(archived.load(&transaction).await), (None, all(&[])));
     transaction.rollback().await.unwrap();
 }
 
