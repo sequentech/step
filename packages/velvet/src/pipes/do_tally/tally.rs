@@ -770,9 +770,11 @@ mod tests {
     #[test]
     fn process_tally_sheet_rejects_derived_valid_votes_beyond_the_counter_range() {
         // Without total_valid_votes, candidate + blank votes would saturate.
+        // No invalid votes, so the later total-votes sum could not catch it.
         let mut sheet = tally_sheet(4, 1);
         if let Some(content) = sheet.content.as_mut() {
             content.total_valid_votes = None;
+            content.invalid_votes = None;
             for candidate in content.candidate_results.values_mut() {
                 candidate.total_votes = Some(u64::MAX);
             }

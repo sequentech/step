@@ -130,16 +130,22 @@ fn parsed_vote_counts_summing_beyond_u64_are_rejected_by_shared_validation() {
         max_votes: Some(1),
         ..contest.clone()
     };
-    for contest in [&contest, &single_mark_contest] {
+    // Two marks per ballot allow the sum, so it is out of range; one mark per
+    // ballot does not, so it breaks the voting rules.
+    for (contest, code, sum_param) in [
+        (&contest, "tally_count_out_of_range", "count"),
+        (
+            &single_mark_contest,
+            "invalid_total_valid_votes",
+            "candidateVotesSum",
+        ),
+    ] {
         let errors =
             validate_import_content(&VotingChannel::PAPER, AREA, CONTEST, content, contest);
         assert_eq!(errors.len(), 1);
-        assert_eq!(errors[0].code, "invalid_total_valid_votes");
+        assert_eq!(errors[0].code, code);
         assert_eq!(errors[0].area_name.as_deref(), Some(AREA));
         assert_eq!(errors[0].contest_external_id.as_deref(), Some(CONTEST));
-        assert_eq!(
-            errors[0].params["candidateVotesSum"],
-            "18446744073709551616"
-        );
+        assert_eq!(errors[0].params[sum_param], "18446744073709551616");
     }
 }

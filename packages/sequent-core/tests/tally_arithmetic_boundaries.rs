@@ -76,16 +76,22 @@ fn candidate_mark_sums_above_u64_are_rejected_whatever_the_mark_bound() {
         ..Default::default()
     };
     // Tally processing cannot represent MAX + 1 marks, even when a two-mark
-    // contest would otherwise allow them, so the sheet is refused up front.
-    for max_marks in [Some(2), Some(1)] {
-        let errors = validate_area_contest_results(&sheet, max_marks);
-        assert_eq!(errors.len(), 1);
-        assert_eq!(errors[0].code, "invalid_total_valid_votes");
-        assert_eq!(
-            errors[0].params["candidateVotesSum"],
-            "18446744073709551616"
-        );
-    }
+    // contest would otherwise allow them, so the sheet is refused up front:
+    // as out of range when the voting rules allow the sum, and as a rules
+    // violation when they do not.
+    let errors = validate_area_contest_results(&sheet, Some(2));
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, "tally_count_out_of_range");
+    assert_eq!(errors[0].params["count"], "18446744073709551616");
+    assert_eq!(errors[0].params["limit"], u64::MAX.to_string());
+
+    let errors = validate_area_contest_results(&sheet, Some(1));
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].code, "invalid_total_valid_votes");
+    assert_eq!(
+        errors[0].params["candidateVotesSum"],
+        "18446744073709551616"
+    );
 }
 
 #[test]

@@ -83,6 +83,13 @@ pub const UNKNOWN_COUNTING_ALGORITHM: &str = "unknown_counting_algorithm";
 /// Error code for a blank-vote count that exceeds the bucket containing it.
 pub const INVALID_TOTAL_BLANK_VOTES: &str = "invalid_total_blank_votes";
 
+/// The largest count tally processing holds: it adds counts up in a u64.
+pub const MAX_TALLY_COUNT: u64 = u64::MAX;
+
+/// Error code for a count that follows the contest's voting rules but is
+/// larger than tally processing can hold.
+pub const TALLY_COUNT_OUT_OF_RANGE: &str = "tally_count_out_of_range";
+
 /// Message parameter naming the field whose bound was exceeded.
 const LIMIT_FIELD: &str = "limitField";
 /// Message parameter carrying that field's upper bound.
@@ -214,11 +221,7 @@ pub fn validate_area_contest_results(
     let max_marks = max_marks_per_ballot.unwrap_or(1).max(1);
     let lower_bound = u128::from(non_blank_valid_votes);
     // A product of two u64 values also fits in u128 without saturation.
-    // Tally processing sums the marks in a u64, so a sum past u64::MAX is
-    // rejected here instead of failing the tally later.
-    let upper_bound = lower_bound
-        .saturating_mul(u128::from(max_marks))
-        .min(u128::from(u64::MAX));
+    let upper_bound = lower_bound.saturating_mul(u128::from(max_marks));
 
     if candidate_votes_sum < lower_bound || candidate_votes_sum > upper_bound {
         errors.push(error(
@@ -233,6 +236,20 @@ pub fn validate_area_contest_results(
                 (UPPER_BOUND.to_string(), upper_bound.to_string()),
                 ("nonBlankValidVotes".to_string(), non_blank_valid_votes.to_string()),
                 ("maxMarks".to_string(), max_marks.to_string()),
+            ]),
+        ));
+    } else if candidate_votes_sum > u128::from(MAX_TALLY_COUNT) {
+        // Tally processing sums the marks in a u64, so a sum past
+        // MAX_TALLY_COUNT is rejected here instead of failing the tally later.
+        errors.push(error(
+            TALLY_COUNT_OUT_OF_RANGE,
+            format!(
+                "candidate votes ({candidate_votes_sum}) must not be greater than {MAX_TALLY_COUNT}, the largest count a tally holds"
+            ),
+            "total_valid_votes",
+            HashMap::from([
+                ("count".to_string(), candidate_votes_sum.to_string()),
+                ("limit".to_string(), MAX_TALLY_COUNT.to_string()),
             ]),
         ));
     }
@@ -665,7 +682,8 @@ mod tests {
             .map(|error| error.code)
             .collect::<Vec<_>>();
 
-        assert_eq!(codes, vec!["invalid_total_valid_votes"]);
+        // Two marks per ballot allow this sum, but the tally cannot hold it.
+        assert_eq!(codes, vec!["tally_count_out_of_range"]);
     }
 
     #[test]
