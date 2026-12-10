@@ -236,7 +236,7 @@ impl<C: Ctx> Verifier<C> {
         // Derive per-batch verification targets
 
         let mut predicates = vec![];
-        let mut ballot_batches = BTreeSet::new();
+        let mut board_batches = BTreeSet::new();
         // Skip the configuration message
         for message in vmessages
             .iter()
@@ -244,8 +244,8 @@ impl<C: Ctx> Verifier<C> {
         {
             let predicate =
                 Predicate::from_statement::<C>(&message.statement, message.signer_position, &cfg)?;
-            if let Predicate::Ballots(_, batch, _, _, _) = predicate {
-                ballot_batches.insert(batch);
+            if let Some(batch) = statement_batch(&predicate) {
+                board_batches.insert(batch);
             }
             predicates.push(predicate);
         }
@@ -258,11 +258,12 @@ impl<C: Ctx> Verifier<C> {
             info!("Add verification target [batch {}]", t.get_batch());
             vr.add_child(tvr);
         }
-        // A batch with ballots but no target (no plaintexts) was not verified:
-        // report it with unpopulated, failing checks.
+        // A batch that board statements name but that has no target (its
+        // ballots or plaintexts are missing) was not verified: report it with
+        // unpopulated, failing checks.
         let target_batches: BTreeSet<BatchNumber> = targets.iter().map(|t| t.get_batch()).collect();
-        for batch in ballot_batches.difference(&target_batches) {
-            warn!("Batch {} has ballots but no plaintexts to verify", batch);
+        for batch in board_batches.difference(&target_batches) {
+            warn!("Batch {} has messages but no verification target", batch);
             vr.add_child(batch_verification_result(*batch));
         }
 
@@ -305,6 +306,19 @@ impl<C: Ctx> Verifier<C> {
         info!("{}", vr);
 
         Ok(vr.outcome())
+    }
+}
+
+/// The batch a board statement belongs to, if any.
+fn statement_batch(predicate: &Predicate) -> Option<BatchNumber> {
+    match predicate {
+        Predicate::Ballots(_, batch, ..)
+        | Predicate::Mix(_, batch, ..)
+        | Predicate::MixSigned(_, batch, ..)
+        | Predicate::DecryptionFactors(_, batch, ..)
+        | Predicate::Plaintexts(_, batch, ..)
+        | Predicate::PlaintextsSigned(_, batch, ..) => Some(*batch),
+        _ => None,
     }
 }
 
