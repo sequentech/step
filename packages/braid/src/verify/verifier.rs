@@ -258,7 +258,7 @@ fn verify_messages<C: Ctx>(
     // Derive per-batch verification targets
 
     let mut predicates = vec![];
-    let mut ballot_batches = BTreeSet::new();
+    let mut board_batches = BTreeSet::new();
     // Skip the configuration message
     for message in vmessages
         .iter()
@@ -266,8 +266,8 @@ fn verify_messages<C: Ctx>(
     {
         let predicate =
             Predicate::from_statement::<C>(&message.statement, message.signer_position, &cfg)?;
-        if let Predicate::Ballots(_, batch, _, _, _) = predicate {
-            ballot_batches.insert(batch);
+        if let Some(batch) = statement_batch(&predicate) {
+            board_batches.insert(batch);
         }
         predicates.push(predicate);
     }
@@ -281,7 +281,7 @@ fn verify_messages<C: Ctx>(
         vr.add_child(tvr);
     }
     let target_batches: BTreeSet<BatchNumber> = targets.iter().map(|t| t.get_batch()).collect();
-    check_batches(&mut vr, &ballot_batches, &target_batches, expected_batches);
+    check_batches(&mut vr, &board_batches, &target_batches, expected_batches);
 
     // Run verifying actions
 
@@ -323,16 +323,30 @@ fn verify_messages<C: Ctx>(
     vr.ensure_complete()
 }
 
-/// Requires a verification target for every batch with ballots and, if given,
+/// The batch a board statement belongs to, if any.
+fn statement_batch(predicate: &Predicate) -> Option<BatchNumber> {
+    match predicate {
+        Predicate::Ballots(_, batch, ..)
+        | Predicate::Mix(_, batch, ..)
+        | Predicate::MixSigned(_, batch, ..)
+        | Predicate::DecryptionFactors(_, batch, ..)
+        | Predicate::Plaintexts(_, batch, ..)
+        | Predicate::PlaintextsSigned(_, batch, ..) => Some(*batch),
+        _ => None,
+    }
+}
+
+/// Requires a verification target for every batch that a board statement
+/// names (ballots, mixes, decryption factors, plaintexts) and, if given,
 /// for exactly the expected batches. Missing batches are added as children
 /// with unpopulated checks so that the report names them.
 fn check_batches(
     vr: &mut VerificationResult,
-    ballot_batches: &BTreeSet<BatchNumber>,
+    board_batches: &BTreeSet<BatchNumber>,
     target_batches: &BTreeSet<BatchNumber>,
     expected_batches: Option<&[BatchNumber]>,
 ) {
-    let mut required: BTreeSet<BatchNumber> = ballot_batches.clone();
+    let mut required: BTreeSet<BatchNumber> = board_batches.clone();
     let mut unexpected = BTreeSet::new();
     if let Some(expected) = expected_batches {
         let expected: BTreeSet<BatchNumber> = expected.iter().cloned().collect();
