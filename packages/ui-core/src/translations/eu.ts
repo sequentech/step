@@ -100,6 +100,9 @@ const basqueTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Errorea idatzitakoa byte-etatik UTF-8 kate-ra bihurtzerakoan: {{errorMessage}}",
                 ballotTooLarge: "Bozketa esperotakoa baino handiagoa",
+                duplicatedSelection: "Aukera bera behin baino gehiagotan hautatu da",
+                blankBallotWithSelections:
+                    "Bozketa zuri gisa markatu da baina galderak hautapenak ditu",
             },
             implicit: {
                 selectedMax:
@@ -117,6 +120,8 @@ const basqueTranslation: TranslationType = {
                     "Boto baliogabea! Lehentasunaren ordenak hutsune bat edo gehiago ditu.",
                 duplicatedPosition:
                     "Boto baliogabea! Posizio bera hautatu da bi kandidatu edo gehiagorentzat.",
+                selectedDisabledCandidate:
+                    "Boto baliogabea! Desgaitutako kandidatu bat hautatu da.",
             },
             explicit: {
                 notAllowed:
