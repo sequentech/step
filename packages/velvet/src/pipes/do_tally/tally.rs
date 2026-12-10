@@ -119,7 +119,8 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
         })
         .collect::<Result<Vec<CandidateResult>>>()?;
 
-    let votes_for_candidates = checked_count_sum(
+    // Every candidate count is added up again when the results aggregate.
+    checked_count_sum(
         candidate_results
             .iter()
             .map(|candidate_result| candidate_result.total_count),
@@ -129,8 +130,22 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
     // `ContestResult::calculate_percentages` subtracts them to get the
     // candidate percentage base. They are derived from the counts rather than
     // read from the sheet's own total, which validation does not compare with
-    // the candidate votes.
-    let count_valid = checked_count_sum([votes_for_candidates, count_blank], "total_valid_votes")?;
+    // the candidate votes. Explicit blank and invalid candidates are left out:
+    // their votes are already in the blank and invalid counts.
+    let votes_for_ordinary_candidates = checked_count_sum(
+        candidate_results
+            .iter()
+            .filter(|candidate_result| {
+                !candidate_result.candidate.is_explicit_blank()
+                    && !candidate_result.candidate.is_explicit_invalid()
+            })
+            .map(|candidate_result| candidate_result.total_count),
+        "candidate votes",
+    )?;
+    let count_valid = checked_count_sum(
+        [votes_for_ordinary_candidates, count_blank],
+        "total_valid_votes",
+    )?;
 
     let total_votes = checked_count_sum([count_valid, count_invalid], "total_votes")?;
 
@@ -199,7 +214,7 @@ pub fn create_tally(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sequent_core::ballot::Candidate;
+    use sequent_core::ballot::{Candidate, CandidatePresentation};
     use sequent_core::types::tally_sheets::{
         AreaContestResults, CandidateResults, InvalidVotes as TallySheetInvalidVotes,
     };
@@ -314,6 +329,24 @@ mod tests {
         assert_eq!(result.total_votes, 5);
         assert_eq!(percentage_of(&result, "candidate-a"), 60.0);
         assert_eq!(percentage_of(&result, "candidate-b"), 40.0);
+    }
+
+    #[test]
+    fn process_tally_sheet_counts_explicit_blank_candidate_votes_once() {
+        let mut contest = contest();
+        contest.candidates[1].presentation = Some(CandidatePresentation {
+            is_explicit_blank: Some(true),
+            ..CandidatePresentation::default()
+        });
+        // 4 ordinary votes and 1 explicit blank vote, also counted as blank.
+        let mut sheet = tally_sheet([4, 1], 0, 0);
+        sheet.content.as_mut().expect("content").total_blank_votes = Some(1);
+
+        let result = process_tally_sheet(&sheet, &contest).expect("the sheet should be processed");
+
+        assert_eq!(result.total_valid_votes, 5);
+        assert_eq!(result.total_votes, 5);
+        assert_eq!(percentage_of(&result, "candidate-a"), 100.0);
     }
 
     #[test]
