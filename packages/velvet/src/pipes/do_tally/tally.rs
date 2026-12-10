@@ -147,11 +147,21 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
     // invalid ballots. Marks count ballots only when a ballot holds one mark.
     let count_valid: u64 = match (content.total_valid_votes, content.total_votes) {
         (Some(total_valid_votes), _) => total_valid_votes,
-        (None, Some(total_votes)) => total_votes.checked_sub(count_invalid).ok_or_else(|| {
-            format!(
-                "tally sheet total_votes ({total_votes}) is smaller than its invalid votes ({count_invalid})"
-            )
-        })?,
+        (None, Some(total_votes)) => {
+            let valid_votes = total_votes.checked_sub(count_invalid).ok_or_else(|| {
+                format!(
+                    "tally sheet total_votes ({total_votes}) is smaller than its invalid votes ({count_invalid})"
+                )
+            })?;
+            // Blank ballots are valid ballots.
+            if valid_votes < count_blank {
+                return Err(format!(
+                    "tally sheet valid votes ({valid_votes}, total_votes minus invalid votes) are fewer than its blank votes ({count_blank})"
+                )
+                .into());
+            }
+            valid_votes
+        }
         (None, None) if contest.max_votes <= 1 => checked_count_sum(
             [votes_for_ordinary_candidates, count_blank],
             "total_valid_votes",
@@ -371,6 +381,17 @@ mod tests {
         contest.max_votes = 2;
 
         assert!(process_tally_sheet(&sheet, &contest).is_err());
+    }
+
+    #[test]
+    fn process_tally_sheet_rejects_fewer_valid_than_blank_votes() {
+        // 2 ballots, 1 invalid: the one valid ballot cannot hold 2 blank votes.
+        let mut sheet = tally_sheet([1, 1], 0, 1);
+        let content = sheet.content.as_mut().expect("content");
+        content.total_votes = Some(2);
+        content.total_blank_votes = Some(2);
+
+        assert!(process_tally_sheet(&sheet, &contest()).is_err());
     }
 
     #[test]

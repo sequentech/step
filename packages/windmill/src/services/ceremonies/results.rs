@@ -47,7 +47,6 @@ use uuid::Uuid;
 use velvet::cli::state::State;
 use velvet::pipes::generate_reports::ElectionReportDataComputed;
 
-#[instrument(skip_all)]
 /// The results tables store counts as i64: a larger count fails the save
 /// instead of being written as a negative number.
 fn db_count(count: u64, field: &str) -> anyhow::Result<i64> {
@@ -55,6 +54,7 @@ fn db_count(count: u64, field: &str) -> anyhow::Result<i64> {
         .map_err(|_| anyhow::anyhow!("{field} ({count}) does not fit the results tables"))
 }
 
+#[instrument(skip_all)]
 pub async fn save_results(
     hasura_transaction: &Transaction<'_>,
     sqlite_transaction: &SqliteTransaction<'_>,

@@ -141,14 +141,19 @@ fn validate_valid_votes(
         .iter()
         .map(|(_, votes)| votes)
         .sum();
-    let max_marks = u128::try_from(contest.max_votes).unwrap_or(0).max(1) * points_per_candidate;
-    if candidate_marks < lower_bound || candidate_marks > lower_bound * max_marks {
+    let max_marks = u128::try_from(contest.max_votes)
+        .unwrap_or(0)
+        .max(1)
+        .saturating_mul(points_per_candidate);
+    // Saturates only past any sum of u64 counts, so no decision changes.
+    let upper_bound = lower_bound.saturating_mul(max_marks);
+    if candidate_marks < lower_bound || candidate_marks > upper_bound {
         return Err(anyhow!(
             "Invalid tally sheet {:?}, candidate votes ({}) must be between {} and {} ({} non-blank valid votes, up to {} per ballot)",
             tally_sheet,
             candidate_marks,
             lower_bound,
-            lower_bound * max_marks,
+            upper_bound,
             non_blank_valid_votes,
             max_marks
         )
