@@ -102,7 +102,7 @@ fn grace_applies_only_to_voting_open_at_the_scheduled_close() {
 }
 
 #[test]
-fn event_close_date_is_the_latest_event_wide_end() {
+fn event_close_date_is_the_end_that_closed_voting() {
     let (tenant, event) = ("tenant", "event");
     let end_schedule = |election_id: Option<&str>, created_min: i64, date: &str| ScheduledEvent {
         id: format!("{election_id:?}-{date}"),
@@ -131,21 +131,36 @@ fn event_close_date_is_the_latest_event_wide_end() {
             &EventProcessors::END_VOTING_PERIOD,
         )),
     };
-    let older = end_schedule(None, 0, "2026-01-01T12:00:00Z");
-    let newer = end_schedule(None, 10, "2026-01-01T14:00:00Z");
+    let at = |time: &str| ISO8601::to_date(&format!("2026-01-01T{time}Z")).unwrap();
+    let stopped_at = |time: Option<&str>| PeriodDates {
+        last_stopped_at: time.map(|time| at(time).with_timezone(&chrono::Utc)),
+        ..Default::default()
+    };
+    // Two event-wide ENDs, at 12:00 and a newer one at 13:00: each one runs.
+    let noon = end_schedule(None, 0, "2026-01-01T12:00:00Z");
+    let one = end_schedule(None, 10, "2026-01-01T13:00:00Z");
     for schedules in [
-        vec![older.clone(), newer.clone()],
-        vec![newer.clone(), older.clone()],
+        vec![noon.clone(), one.clone()],
+        vec![one.clone(), noon.clone()],
     ] {
-        assert_eq!(
-            event_close_date(&schedules, tenant, event).as_deref(),
-            Some("2026-01-01T14:00:00Z")
-        );
+        let close = |stopped| event_close_date(&schedules, tenant, event, &stopped_at(stopped));
+        // Stopped by the 12:00 or the 13:00 END: that one is the close.
+        assert_eq!(close(Some("12:00:02")), Some(at("12:00:00")));
+        assert_eq!(close(Some("13:00:02")), Some(at("13:00:00")));
+        // Stopped by hand before both, or not stopped: the earliest.
+        assert_eq!(close(Some("11:59:30")), Some(at("12:00:00")));
+        assert_eq!(close(None), Some(at("12:00:00")));
     }
     // An election's own close isn't the event's.
     let own = end_schedule(Some("election"), 20, "2026-01-01T11:00:00Z");
-    assert_eq!(event_close_date(&[own], tenant, event), None);
-    assert_eq!(event_close_date(&[], tenant, event), None);
+    assert_eq!(
+        event_close_date(&[own], tenant, event, &stopped_at(None)),
+        None
+    );
+    assert_eq!(
+        event_close_date(&[], tenant, event, &stopped_at(None)),
+        None
+    );
 }
 
 #[test]
