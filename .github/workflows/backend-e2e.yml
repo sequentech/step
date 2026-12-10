@@ -154,6 +154,7 @@ jobs:
           python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
             -r scripts/e2e/robot/requirements.txt --dest "$wheelhouse"
           wheels=("$wheelhouse"/robotframework-*.whl)
+          PYTHONPATH="${wheels[0]}" python3 -m unittest scripts.e2e.robot.test_turnout -v
           PYTHONPATH="${wheels[0]}" python3 -m robot --dryrun --pythonpath . \
             --output NONE --log NONE --report NONE scripts/e2e/robot/plurality.robot
 

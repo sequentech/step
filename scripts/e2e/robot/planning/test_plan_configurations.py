@@ -19,10 +19,14 @@ class ElectionPlanTests(unittest.TestCase):
     def test_every_feasible_pair_level_and_named_case_is_planned(self):
         for branch in self.model["source_revisions"]:
             for battery in self.model["batteries"]:
+                if branch not in battery.get("branches", [branch]):
+                    continue
                 with self.subTest(branch=branch, battery=battery["id"]):
                     domains = dict(battery["factors"])
                     domains.update(battery.get("branch_factors", {}).get(branch, {}))
-                    rules = battery.get("exclude", [])
+                    rules = battery.get("exclude", []) + battery.get(
+                        "branch_exclude", {}
+                    ).get(branch, [])
                     feasible = []
                     for values in itertools.product(*domains.values()):
                         scenario = dict(zip(domains, values))
@@ -82,6 +86,32 @@ class ElectionPlanTests(unittest.TestCase):
             },
         )
         self.assertIn("No cast ballot", story["then"])
+
+    def test_full_tie_and_partial_tie_have_different_observations(self):
+        base = {
+            "duplicates": "allowed-warn-and-dialog",
+            "gaps": "allowed-warn-and-dialog",
+            "tie_breaking": "external-procedure",
+        }
+        partial = describe("ranks", {**base, "ballots": "partial-elimination-tie"})[
+            "then"
+        ]
+        full = describe("ranks", {**base, "ballots": "full-tie"})["then"]
+        self.assertIn("both leave", partial)
+        self.assertIn("waits for an external winner decision", full)
+
+    def test_individual_weights_distinguish_people_from_weighted_marks(self):
+        story = describe(
+            "weights",
+            {
+                "weighted_voting": "voters-weighted-voting",
+                "geography": "two-child-areas",
+                "turnout": "one-abstention",
+                "tally": "repeat",
+            },
+        )
+        self.assertIn("A receives 5, B receives 15", story["then"])
+        self.assertIn("10 distinct voters", story["then"])
 
     def test_combined_weighted_fixtures_count_people_and_paper_separately(self):
         base = {

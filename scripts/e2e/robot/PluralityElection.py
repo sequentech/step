@@ -261,7 +261,7 @@ class PluralityElection:
             totals,
             dict(
                 eligible=self.electorate,
-                total_votes=valid + blank + invalid,
+                total_votes=valid + invalid,
                 total_valid_votes=valid,
                 total_blank_votes=blank,
                 total_invalid_votes=invalid,
@@ -270,8 +270,8 @@ class PluralityElection:
         )
         logger.info(
             f"The tally recorded {totals['total_votes']} ballots from {totals['eligible']:,} "
-            f"eligible voters. It classified {totals['total_valid_votes']} as valid, "
-            f"{totals['total_blank_votes']} as blank and {totals['total_invalid_votes']} as invalid."
+            f"eligible voters. It classified {totals['total_valid_votes']} as valid, including "
+            f"{totals['total_blank_votes']} blank. It classified {totals['total_invalid_votes']} as invalid."
         )
 
     @keyword("the candidate totals should be")

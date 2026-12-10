@@ -62,7 +62,7 @@
     },
     {
       "id": "marks",
-      "fixture": "Plurality, min 2/max 3, four ordinary candidates, one explicit blank and one explicit invalid. Determine what can be selected before testing cast.",
+      "fixture": "Plurality, min 2/max 3, four ordinary candidates, one explicit blank and one explicit invalid. Determine what can be selected before testing cast. Use per-contest encryption for the selection-rule battery. Compare supported packed plurality outcomes separately.",
       "factors": {
         "invalid": ["allowed", "warn", "warn-invalid-implicit-and-explicit", "not-allowed", "allowed-with-exclusive-explicit"],
         "over": ["allowed", "allowed-with-msg", "allowed-with-msg-and-alert", "not-allowed-with-msg-and-alert", "not-allowed-with-msg-and-disable"],
@@ -111,16 +111,30 @@
       "factors": {
         "duplicates": ["allowed-warn-and-dialog", "not-allowed-warn-and-dialog"],
         "gaps": ["allowed-warn-and-dialog", "not-allowed-warn-and-dialog"],
-        "ballots": ["strict-transfer", "attempt-equal-ranks", "attempt-gap", "exhausted-ranking", "elimination-tie"],
+        "ballots": ["strict-transfer", "attempt-equal-ranks", "attempt-gap", "exhausted-ranking", "partial-elimination-tie", "full-tie"],
         "tie_breaking": ["random", "external-procedure"]
       },
       "must": [
         {
-          "id": "explicit-tie-resolution",
+          "id": "external-full-tie",
           "when": {
-            "ballots": "elimination-tie",
+            "ballots": "full-tie",
             "tie_breaking": "external-procedure",
             "gaps": "not-allowed-warn-and-dialog"
+          }
+        },
+        {
+          "id": "full-tie-by-lot",
+          "when": {
+            "ballots": "full-tie",
+            "tie_breaking": "random"
+          }
+        },
+        {
+          "id": "partial-tie-without-history",
+          "when": {
+            "ballots": "partial-elimination-tie",
+            "tie_breaking": "external-procedure"
           }
         }
       ]
@@ -182,11 +196,29 @@
             "gesture": "mark-one-contest-explicit-invalid"
           }
         }
+      ],
+      "exclude": [
+        {
+          "contest_set": "all-acclaimed",
+          "gesture": "leave-all-empty"
+        },
+        {
+          "contest_set": "all-acclaimed",
+          "gesture": "mark-one-contest-explicit-blank"
+        },
+        {
+          "contest_set": "all-acclaimed",
+          "gesture": "mark-one-contest-explicit-invalid"
+        },
+        {
+          "contest_set": "all-acclaimed",
+          "gesture": "ordinary-selection"
+        }
       ]
     },
     {
       "id": "slates",
-      "fixture": "Two valid slates with known, distinct member IDs across two plurality contests of the voter's area. Keep an independent expected set of marks after each gesture.",
+      "fixture": "Two valid slates with known, distinct member IDs across two plurality contests on one page in the voter's area. Keep an independent expected set of marks after each gesture.",
       "factors": {
         "mobile_candidate_lists": ["collapsed", "expanded"],
         "gesture": ["select-first", "replace-with-second", "edit-one-member", "clear-selection"],
@@ -274,7 +306,7 @@
     },
     {
       "id": "envelope",
-      "fixture": "Use genuine published synthetic fixtures for each codec. Only cast a new unopened ballot. Provision the signer/issuer required by the selected signing policy.",
+      "fixture": "Use genuine published synthetic fixtures for each codec. Only cast a new unopened ballot. Provision the signer/issuer required by the selected signing policy. For a new legacy style give every contest a not-allowed overvote setting. For expanded capacity allow overvotes with a message in one contest. Use an archived style for a missing encoding mode.",
       "factors": {
         "contest_encryption": ["single-contest", "multiple-contests"],
         "packed_capacity": ["not-applicable", "missing-legacy-style", "legacy", "expanded-capacity"],
@@ -341,7 +373,7 @@
       "id": "channel",
       "fixture": "An eligible synthetic voter attempts the channel's normal entry point. Use branch-specific clients and event/election status readback.",
       "factors": {
-        "channel": ["ONLINE", "KIOSK", "EARLY_VOTING", "TELEPHONE"],
+        "channel": ["ONLINE", "KIOSK", "TELEPHONE"],
         "channel_enabled": ["enabled", "disabled"],
         "window": ["NOT_STARTED", "OPEN", "PAUSED", "CLOSED"],
         "area_assignment": ["assigned", "unassigned"],
@@ -365,8 +397,41 @@
             "area_assignment": "unassigned",
             "publication": "published"
           }
+        },
+        {
+          "id": "telephone-signed-box-exemption",
+          "branches": ["ovcs"],
+          "when": {
+            "channel": "TELEPHONE",
+            "box_receipts": "signed-by-ballot-box",
+            "channel_enabled": "enabled",
+            "window": "OPEN",
+            "area_assignment": "assigned",
+            "publication": "published"
+          }
         }
-      ]
+      ],
+      "branch_factors": {
+        "ovcs": {
+          "box_receipts": ["disabled", "signed-by-ballot-box"]
+        }
+      },
+      "branch_exclude": {
+        "ovcs": [
+          {
+            "publication": "unpublished",
+            "window": "OPEN"
+          },
+          {
+            "publication": "unpublished",
+            "window": "PAUSED"
+          },
+          {
+            "publication": "unpublished",
+            "window": "CLOSED"
+          }
+        ]
+      }
     },
     {
       "id": "revotes",
@@ -388,7 +453,7 @@
       ],
       "must": [
         {
-          "id": "limit-counts-first-cast",
+          "id": "third-cast-refused-second-counts",
           "when": {
             "num_allowed_revotes": "2",
             "attempts": "A-then-B-then-C",
@@ -468,34 +533,13 @@
       "id": "system",
       "fixture": "Publish a two-contest election, cast through the chosen browser client, close and tally with the branch's own trustees. Use unit area weights for unweighted controls. In the IRV fixture, four voters rank A alone, three B alone, and two C then B. For two areas the C-first voters are in North, the rest in South.",
       "factors": {
-        "algorithm": [
-          "plurality-at-large",
-          "instant-runoff"
-        ],
-        "contest_encryption": [
-          "single-contest",
-          "multiple-contests"
-        ],
-        "geography": [
-          "one-area",
-          "parent-and-two-children"
-        ],
-        "weight": [
-          "unweighted",
-          "area-weighted"
-        ],
-        "paper_sheet": [
-          "none",
-          "approved"
-        ],
-        "browser_client": [
-          "online",
-          "kiosk"
-        ],
-        "ceremony": [
-          "automatic",
-          "manual-quorum"
-        ]
+        "algorithm": ["plurality-at-large", "instant-runoff"],
+        "contest_encryption": ["single-contest", "multiple-contests"],
+        "geography": ["one-area", "parent-and-two-children"],
+        "weight": ["unweighted", "area-weighted"],
+        "paper_sheet": ["none", "approved"],
+        "browser_client": ["online", "kiosk"],
+        "ceremony": ["automatic", "manual-quorum"]
       },
       "exclude": [
         {
@@ -569,19 +613,9 @@
       "id": "codec-guards",
       "fixture": "Synthetic non-acclaimed contests with one ordinary mark or a valid ranking. Exercise the real encoder in Rust and the browser WASM. A packed style with a ranked contest is a refusal case.",
       "factors": {
-        "contest_mix": [
-          "plurality-only",
-          "plurality-and-irv",
-          "irv-only"
-        ],
-        "encoding": [
-          "single-contest",
-          "multiple-contests"
-        ],
-        "consumer": [
-          "native-encoder",
-          "browser-wasm"
-        ]
+        "contest_mix": ["plurality-only", "plurality-and-irv", "irv-only"],
+        "encoding": ["single-contest", "multiple-contests"],
+        "consumer": ["native-encoder", "browser-wasm"]
       },
       "must": [
         {
@@ -598,6 +632,148 @@
             "contest_mix": "irv-only",
             "encoding": "single-contest",
             "consumer": "native-encoder"
+          }
+        }
+      ]
+    },
+    {
+      "id": "early-voting",
+      "fixture": "Use the real ONLINE client. Both channels are enabled, the voter has a published style, the area is assigned, and grace is zero. Use reachable channel transitions.",
+      "factors": {
+        "area_early": ["allowed", "ordinary-area"],
+        "early_status": ["NOT_STARTED", "OPEN", "CLOSED"],
+        "online_status": ["NOT_STARTED", "OPEN"]
+      },
+      "exclude": [
+        {
+          "early_status": "OPEN",
+          "online_status": "OPEN"
+        },
+        {
+          "early_status": "NOT_STARTED",
+          "online_status": "OPEN"
+        }
+      ],
+      "must": [
+        {
+          "id": "early-vote-before-ordinary-online",
+          "when": {
+            "area_early": "allowed",
+            "early_status": "OPEN",
+            "online_status": "NOT_STARTED"
+          }
+        },
+        {
+          "id": "online-after-early-closes",
+          "when": {
+            "area_early": "allowed",
+            "early_status": "CLOSED",
+            "online_status": "OPEN"
+          }
+        }
+      ]
+    },
+    {
+      "id": "anonymity",
+      "branches": ["ovcs"],
+      "fixture": "Use one area with an occupied cohort. Keep voter weights homogeneous so the occupied reference batch has exactly the stated size. Run the real ceremony.",
+      "factors": {
+        "policy": ["warn", "refuse"],
+        "cohort": ["1", "4", "5"],
+        "weight": ["unweighted", "individual"]
+      },
+      "must": [
+        {
+          "id": "four-unweighted-refused",
+          "when": {
+            "policy": "refuse",
+            "cohort": "4",
+            "weight": "unweighted"
+          }
+        },
+        {
+          "id": "five-weighted-allowed",
+          "when": {
+            "policy": "refuse",
+            "cohort": "5",
+            "weight": "individual"
+          }
+        }
+      ]
+    },
+    {
+      "id": "weight-guards",
+      "fixture": "One published plurality contest, individual voter weights, area weights one, decoded export off, delegation off and no approved sheets. Start a tally with each single change and observe whether a session and results appear.",
+      "factors": {
+        "change": ["control", "delegation", "included-decoded-ballots", "approved-sheet", "area-weight-three", "ranked-contest"],
+        "entry": ["step-cli", "admin-portal"]
+      },
+      "must": [
+        {
+          "id": "weighted-paper-refused",
+          "when": {
+            "change": "approved-sheet",
+            "entry": "step-cli"
+          }
+        }
+      ]
+    },
+    {
+      "id": "candidate-types",
+      "fixture": "A plurality contest allows two choices overall. Ada and Bo share a type, Cy has another. Set the maximum for Ada's type to one or omit the limit. Compare the browser and supported codecs independently.",
+      "factors": {
+        "type_limit": ["absent", "one"],
+        "selections": ["Ada-and-Bo", "Ada-and-Cy"],
+        "encoding": ["single-contest", "multiple-contests"]
+      },
+      "must": [
+        {
+          "id": "same-type-over-limit-single",
+          "when": {
+            "type_limit": "one",
+            "selections": "Ada-and-Bo",
+            "encoding": "single-contest"
+          }
+        },
+        {
+          "id": "same-type-over-limit-packed",
+          "when": {
+            "type_limit": "one",
+            "selections": "Ada-and-Bo",
+            "encoding": "multiple-contests"
+          }
+        }
+      ]
+    },
+    {
+      "id": "delegation",
+      "fixture": "A representative votes for Bo in one area. Use unit voter and area weights. Start from a known authorization list and read cast history separately from represented ballots.",
+      "factors": {
+        "delegation": ["off", "on"],
+        "delegators": ["0", "1", "2"],
+        "own_ballot": ["none", "one-for-Ada"]
+      },
+      "exclude": [
+        {
+          "delegators": "0",
+          "own_ballot": "one-for-Ada"
+        }
+      ],
+      "must": [
+        {
+          "id": "two-people-represented",
+          "when": {
+            "delegation": "on",
+            "delegators": "2",
+            "own_ballot": "none"
+          }
+        },
+        {
+          "id": "delegator-also-voted",
+          "when": {
+            "delegation": "on",
+            "delegators": "1",
+            "own_ballot": "one-for-Ada"
           }
         }
       ]

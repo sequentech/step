@@ -26,16 +26,47 @@ def words(value):
 
 
 def authoring(r):
-    item = r["scope"]
-    actor = "an editor" if r["actor"] == "editor" else "a view-only administrator"
-    entry = "the admin form" if r["entry"] == "admin-form" else "a fixture import"
-    given = f"{actor} opens a synthetic {item} before {words(r['publication'])}."
-    when = f"They try to change its public name to Cedar through {entry}."
+    # One public operation per scope keeps the four stories reviewable.
+    changes = {
+        "event": (
+            "skip the election chooser for one eligible election",
+            "the voter goes straight to the one eligible election",
+            "the voter still sees the chooser",
+        ),
+        "election": (
+            "require the security confirmation on the start screen",
+            "Start stays disabled until the voter confirms",
+            "Start is available without the confirmation",
+        ),
+        "contest": (
+            "forbid leaving Mayor blank",
+            "the voter must select a candidate before leaving Mayor",
+            "the voter can leave Mayor blank",
+        ),
+        "candidate": (
+            "disable candidate Ada",
+            "Ada is absent from the voter’s choices",
+            "Ada remains available to choose",
+        ),
+    }
+    scope = r["scope"]
+    actor = "An editor" if r["actor"] == "editor" else "A view-only administrator"
+    entry = (
+        "the admin form" if r["entry"] == "admin-form" else "an election fixture import"
+    )
+    change, changed, original = changes[scope]
+    publication = (
+        "An authorized publisher publishes the first ballot."
+        if r["publication"] == "first-publication"
+        else "An authorized publisher republishes after the attempt."
+    )
+    given = f"{actor} has a draft with one eligible election. The chooser is visible, Start is enabled, Mayor permits an empty vote, and Ada can be selected."
+    when = f"The administrator tries to {change} through {entry}. {publication}"
     if r["actor"] == "editor":
-        then = "Cedar survives reload and appears in the applicable published data after the publisher publishes."
+        expected = f"The saved setting survives reload and {changed}."
     else:
-        then = "The original name survives reload and the published data retains the original name."
-    return f"Who can rename the {item} before publication?", given, when, then
+        expected = f"The original setting survives reload and {original}."
+    return f"{actor} tries to {change}", given, when, expected
 
 
 def layout(r):
@@ -92,6 +123,19 @@ def marks(r):
         and r["invalid"] == "allowed-with-exclusive-explicit"
     ):
         expected = "Selecting Ada clears the explicit-invalid mark."
+    if r["gesture"] == "one-ordinary":
+        if r["invalid"] == "not-allowed":
+            expected = "Ada is selected but the voter must correct the below-minimum selection before continuing."
+        elif r["invalid"] in ("warn", "warn-invalid-implicit-and-explicit"):
+            expected = "A below-minimum warning appears. The voter can proceed after the warning."
+        else:
+            expected = "Ada remains selected and the below-minimum selection is an implicit ballot error."
+    if r["gesture"] == "two-ordinary":
+        expected = "Ada and Bo satisfy the minimum of two and remain selected."
+        if r["under"] == "warn-and-alert":
+            expected += " The voter sees the under-maximum warning before review."
+        if r["under"] == "warn-and-confirm-in-review":
+            expected += " The voter must confirm the unfilled choice on review."
     if r["gesture"] == "leave-empty" and r["blank"] == "not-allowed":
         expected = "The voter cannot advance with the empty contest."
     given = f"The contest requests two to three choices. Blank policy is {words(r['blank'])}, undervote is {words(r['under'])}, overvote is {words(r['over'])} and invalid vote is {words(r['invalid'])}."
@@ -126,12 +170,16 @@ def ranks(r):
                 else "The voter must correct the gap before continuing."
             ),
         ),
-        "elimination-tie": (
-            "two candidates tie for elimination",
+        "partial-elimination-tie": (
+            "four voters rank A alone, two B alone and two C alone",
+            "B and C tie for last in the first round and both leave. A wins with four active votes. No external or random tie decision is recorded.",
+        ),
+        "full-tie": (
+            "two voters rank A alone and two B alone",
             (
-                "The result records the tie and applies the external decision."
+                "The tally waits for an external winner decision. After the administrator chooses B from the tied set, the rerun should record B in the round and give B first position in the published results. Compare the two outputs."
                 if r["tie_breaking"] == "external-procedure"
-                else "The candidate selected for elimination belongs to the tied set."
+                else "The lottery records a winner from A and B. The stored winning position must belong to that same candidate."
             ),
         ),
     }
@@ -238,12 +286,22 @@ def review(r):
         if count == "one" and r["skip_election_list"] == "true"
         else "The chooser is shown."
     )
+    security = (
+        "Start is disabled until the voter checks the security confirmation."
+        if r["security_confirmation"] == "mandatory"
+        else "Start is available without a security confirmation."
+    )
     if r["action"] == "cast":
+        confirm = (
+            "A cast confirmation dialog appears and the voter confirms it."
+            if r["cast_confirm"] == "true"
+            else "Submission proceeds without a cast confirmation dialog."
+        )
         return (
-            "Can this voter finish a confirmed cast?",
+            "Can this voter finish the cast?",
             given,
-            "The voter selects Ada, completes required confirmations and submits once.",
-            f"{chooser} The voter receives one receipt for one accepted cast.",
+            "The voter selects Ada, completes the required confirmations and submits once.",
+            f"{chooser} {security} {confirm} The history contains one accepted ballot.",
         )
     access = {
         "show": "An audit action is visible on review.",
@@ -254,7 +312,7 @@ def review(r):
         "Where can this voter challenge the ballot?",
         given,
         f"The voter reaches review with audit access set to {words(r['audit_button'])}.",
-        f"{chooser} {access[r['audit_button']]}",
+        f"{chooser} {security} {access[r['audit_button']]}",
     )
 
 
@@ -267,11 +325,16 @@ def envelope(r):
         else "one packed ciphertext"
     )
     given = f"The style has {words(r['contest_set'])}, {words(r['contest_encryption'])} encryption, {words(r['signing'])} and {words(r['write_in'])} for write-in text. The packed-mode fixture is {words(r['packed_capacity'])}."
+    signing = {
+        "no-signature": "The voter signature and its public key are absent.",
+        "with-signature": "The envelope carries the voter public key and a verifiable voter signature.",
+        "with-credential": "The voter signature verifies and the envelope carries the credential from the configured issuer.",
+    }[r["signing"]]
     return (
         "Can the voter verify the ballot created on review?",
         given,
         "The voter challenges a disposable ballot with the fixture's choices.",
-        f"The opening verifies against {output}. The decoded IDs and write-in content match the fixture.",
+        f"The opening verifies against {output}. The decoded IDs and write-in content match the fixture. {signing}",
     )
 
 
@@ -289,10 +352,15 @@ def channel(r):
         and r["publication"] == "published"
     )
     result = (
-        "One cast is accepted and the voter receives its receipt."
+        "One cast is accepted and appears in the voter's history."
         if accepted
-        else "The attempt produces no accepted cast or cast receipt."
+        else "The attempt produces no accepted cast."
     )
+    if accepted and r.get("box_receipts") == "signed-by-ballot-box":
+        if r["channel"] == "TELEPHONE":
+            result += " Telephone voting is exempt from the ballot-box signed receipt prerequisite."
+        else:
+            result += " The ballot box receives the ballot at review and its signed receipt accompanies the cast."
     given = f"The {words(r['channel'])} channel is {r['channel_enabled']} and {words(r['window'])}, outside any grace interval. The election is {r['publication']} and the voter is {r['area_assignment']}."
     return (
         (
@@ -324,6 +392,13 @@ def revotes(r):
         "close-voting": "Voting closes after the first cast, with zero grace.",
     }
     steps = ", then ".join(choices)
+    if r["between_attempts"] == "reassign-area":
+        return (
+            "Changing area prevents a second accepted cast",
+            f"One voter is eligible and {limit_text}.",
+            f"The voter tries {steps}. The administrator moves the voter to another area after A.",
+            "The history contains only the accepted first cast. Later casts are refused. Record both area tallies for A as a characterization until the intended treatment of reassigned voters is established.",
+        )
     return (
         f"{accepted[-1]} counts after the voter tries {steps}",
         f"One voter is eligible and {limit_text}.",
@@ -340,7 +415,22 @@ def weights(r):
         3 if mode == "areas-weighted-voting" and r["geography"] == "single-area" else 1
     )
     weight_b = 1 if mode == "disabled-weighted-voting" else 3
-    given = f"Six South voters support A and five North voters support B. The fixture uses {words(mode)} and {words(r['geography'])}. For area weighting, the sole area or North has weight three. For individual weighting the five B voters have weight three."
+    area = (
+        "Everyone belongs to one area."
+        if r["geography"] == "single-area"
+        else "The A voters live in South and the B voters in North."
+    )
+    if mode == "areas-weighted-voting":
+        policy = (
+            "The only area has weight three."
+            if r["geography"] == "single-area"
+            else "North has weight three and South has weight one."
+        )
+    elif mode == "voters-weighted-voting":
+        policy = "The five B voters have weight three, everyone else has weight one, and every area has weight one."
+    else:
+        policy = "All voter and area weights are one."
+    given = f"Six voters support A and five support B. {area} {policy}"
     action = (
         "One A supporter abstains." if present_a == 5 else "All eleven voters turn out."
     )
@@ -348,7 +438,7 @@ def weights(r):
         "Do vote weights change totals while preserving turnout?",
         given,
         f"{action} The trustees complete the {words(r['tally'])} tally.",
-        f"A receives {present_a * weight_a}, B receives {5 * weight_b}, and {present_a + 5} people voted.",
+        f"A receives {present_a * weight_a}, B receives {5 * weight_b}, and the cast history shows {present_a + 5} distinct voters.",
     )
 
 
@@ -418,6 +508,15 @@ def system(r):
             )
         else:
             expected = "A receives 6 and B 5, with turnout eleven."
+    # Council is a separate one-seat plurality contest on every style. All electronic voters choose X.
+    council = (13 if children else 27) if ranked and weighted else (9 if ranked else 11)
+    if not ranked and weighted:
+        council = 21 if children else 33
+    if sheets_included:
+        # These paper sheets report only the first contest. The Council breakdown is purely electronic.
+        council = (11 if children else 15) if weighted else 5
+    when += " Every electronic voter also selects X for Council. The sheets apply only to the first contest."
+    expected += f" Council records X with {council}."
     return (
         "Does the full election produce the hand-counted result?",
         given,
@@ -454,6 +553,118 @@ def codec_guards(r):
     return "Both eligible contests survive encoding", given, when, expected
 
 
+def early_voting(r):
+    early = (
+        r["area_early"] == "allowed"
+        and r["early_status"] == "OPEN"
+        and r["online_status"] == "NOT_STARTED"
+    )
+    ordinary = r["online_status"] == "OPEN"
+    outcome = (
+        "The cast is accepted as early voting."
+        if early
+        else (
+            "The cast is accepted as ordinary online voting."
+            if ordinary
+            else "The voter receives no accepted cast."
+        )
+    )
+    return (
+        "Which voting period admits the online voter?",
+        f"The area is {words(r['area_early'])} for early voting. Early voting is {words(r['early_status'])} and ordinary online voting is {words(r['online_status'])}.",
+        "An assigned voter uses the online portal and submits one ballot.",
+        outcome,
+    )
+
+
+def anonymity(r):
+    size = int(r["cohort"])
+    given = f"An occupied batch contains {size} people, with {words(r['weight'])} weights. The small-batch policy is {r['policy']}."
+    if size >= 5:
+        outcome = "The cohort meets the five-person threshold and the tally proceeds."
+    elif r["policy"] == "refuse":
+        outcome = "The tally is refused because the occupied cohort has fewer than five people."
+    else:
+        outcome = "A small-batch warning is recorded and the tally proceeds."
+    return (
+        "Can the tally run with this many people in the batch?",
+        given,
+        "The trustees start the tally.",
+        outcome,
+    )
+
+
+def weight_guards(r):
+    changes = {
+        "control": "all safeguards remain satisfied",
+        "delegation": "delegated voting is enabled",
+        "included-decoded-ballots": "decoded ballots are included in the results",
+        "approved-sheet": "the election has an approved tally sheet",
+        "area-weight-three": "a published area has weight three",
+        "ranked-contest": "the published election contains a votable ranked contest",
+    }
+    outcome = (
+        "The tally can start and produce a result."
+        if r["change"] == "control"
+        else "Tally creation is refused for this combination, and this request produces no results."
+    )
+    return (
+        "Can the administrator combine this setting with individual voter weights?",
+        f"Voters have individual weights and {changes[r['change']]}.",
+        f"The administrator requests a tally through {words(r['entry'])}.",
+        outcome,
+    )
+
+
+def candidate_types(r):
+    restricted = r["type_limit"] == "one"
+    same = r["selections"] == "Ada-and-Bo"
+    given = "Mayor allows two selections overall. Ada and Bo share one candidate type and Cy belongs to another. "
+    given += (
+        "The type shared by Ada and Bo permits only one selection."
+        if restricted
+        else "There is no separate type limit."
+    )
+    action = f"The voter chooses {r['selections'].replace('-', ' ')} using {words(r['encoding'])} encryption."
+    if restricted and same:
+        if r["encoding"] == "single-contest":
+            expected = "Record the browser's warning. The per-contest decoder flags the type limit and the accepted reference ballot is implicitly invalid."
+        else:
+            expected = "Compare the browser's validation with packed decoding and the tally. Record any disagreement with the one-per-type rule as a characterization."
+    else:
+        expected = (
+            "Both selected IDs are retained and the type rule contributes no error."
+        )
+    return (
+        "Does the candidate-type limit agree across the portal and the tally?",
+        given,
+        action,
+        expected,
+    )
+
+
+def delegation(r):
+    count = int(r["delegators"])
+    enabled = r["delegation"] == "on"
+    own = r["own_ballot"] == "one-for-Ada"
+    given = f"Delegation is {r['delegation']}. The representative has {count} assigned delegators and every person and area has weight one."
+    action = "The representative casts for Bo. " + (
+        "One assigned delegator also casts for Ada."
+        if own
+        else "No assigned delegator casts a separate ballot."
+    )
+    if enabled and own:
+        expected = f"Record two accepted cast histories and one vote for Ada. On OVCS Bo receives {count}. Compare the release represented total with its eligibility query and record any discrepancy separately."
+    else:
+        expected = f"Bo receives {count + 1 if enabled else 1} and Ada receives {int(own)}. There are {1 + int(own)} accepted cast histories."
+    return (
+        "How many votes does the representative's ballot carry?",
+        given,
+        action,
+        expected,
+    )
+
+
 STORIES = {
     "authoring": authoring,
     "layout": layout,
@@ -470,6 +681,11 @@ STORIES = {
     "sheets": sheets,
     "system": system,
     "codec-guards": codec_guards,
+    "early-voting": early_voting,
+    "anonymity": anonymity,
+    "weight-guards": weight_guards,
+    "candidate-types": candidate_types,
+    "delegation": delegation,
 }
 
 
