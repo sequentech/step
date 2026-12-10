@@ -61,8 +61,8 @@ channel selection counts as Online and Kiosk. Archived schedules don't count.
 
 An End Voting Period for the whole Election Event (no Election selected)
 closes each Election when it runs. For an Election without a scheduled close
-of its own, it also decides the grace period (see below), but it doesn't end
-Early voting and doesn't stop open voting.
+of its own, its date also decides the grace period (see below). Until the
+schedule runs, that date alone doesn't end Early voting or open voting.
 
 ## Online ballots
 
@@ -123,7 +123,8 @@ Kiosk and Telephone voting ballots never count as early votes: those channels
 must be Open themselves.
 
 Starting or closing Online, by hand, for the whole Election Event or by a
-schedule, also closes Early voting. Early voting can't start once Online has
+schedule, also closes Early voting that has started; Early voting that never
+started stays Not started. Early voting can't start once Online has
 started, and a single Start Voting Period can't open Online and Early voting
 together.
 

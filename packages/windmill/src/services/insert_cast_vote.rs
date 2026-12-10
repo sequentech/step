@@ -1255,7 +1255,6 @@ async fn check_status(
             "Election event is archived".to_string(),
         ));
     }
-    let now = ISO8601::now();
 
     let auth_time_local = voter_authentication_time(*auth_time)?;
 
@@ -1276,6 +1275,9 @@ async fn check_status(
     )
     .await
     .map_err(|e| CastVoteError::CheckStatusInternalFailed(e.to_string()))?;
+    // Read the clock after the status: a close committed while it was being
+    // loaded must not find `now` still before that close.
+    let now = ISO8601::now();
     let election_presentation = parse_election_presentation(presentation)?;
 
     let election_status: ElectionStatus = status
