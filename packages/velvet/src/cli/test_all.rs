@@ -494,6 +494,7 @@ mod tests {
     use sequent_core::serialization::deserialize_with_path::deserialize_str;
     use sequent_core::types::ceremonies::CountingAlgType;
     use sequent_core::types::participation::{ParticipationChannel, VotesByChannel};
+    use sequent_core::types::tally_sheets::VotingChannel;
     use sequent_core::util::init_log;
     use std::fs;
     use std::io::Read;
@@ -1730,7 +1731,7 @@ mod tests {
         election: &ElectionConfig,
         contest: &Contest,
         area: &AreaConfig,
-        channel: &str,
+        channel: VotingChannel,
         candidate_votes: &[u64],
         blank: u64,
         invalid: u64,
@@ -1843,7 +1844,16 @@ mod tests {
         let (election, contest, areas) = tally_sheet_election(&fixture, 1)?;
         let area = &areas[0];
         // Paper: 3 + 2 candidate votes, 1 blank and 1 explicit invalid vote.
-        write_tally_sheet(&fixture, &election, &contest, area, "PAPER", &[3, 2], 1, 1)?;
+        write_tally_sheet(
+            &fixture,
+            &election,
+            &contest,
+            area,
+            VotingChannel::PAPER,
+            &[3, 2],
+            1,
+            1,
+        )?;
 
         let cli = tally_sheet_cli(&fixture);
         let config = cli.validate()?;
@@ -1896,7 +1906,7 @@ mod tests {
             &election,
             &contest,
             area,
-            "PAPER",
+            VotingChannel::PAPER,
             &[half, 0],
             0,
             0,
@@ -1906,7 +1916,7 @@ mod tests {
             &election,
             &contest,
             area,
-            "POSTAL",
+            VotingChannel::POSTAL,
             &[half, 0],
             0,
             0,
@@ -1938,7 +1948,7 @@ mod tests {
             &election,
             &contest,
             &areas[0],
-            "PAPER",
+            VotingChannel::PAPER,
             &[half, 0],
             0,
             0,
@@ -1948,7 +1958,7 @@ mod tests {
             &election,
             &contest,
             &areas[1],
-            "POSTAL",
+            VotingChannel::POSTAL,
             &[half, 0],
             0,
             0,

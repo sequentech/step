@@ -400,18 +400,18 @@ impl Pipe for DoTally {
                                     .join(OUTPUT_CONTEST_RESULT_AREA_CHILDREN_AGGREGATE_FOLDER);
                                 fs::create_dir_all(&base_aggregate_path)?;
 
-                                let census_size: u64 = children_areas
-                                    .iter()
-                                    .filter_map(|child_area| {
+                                let census_size: u64 = checked_count_sum(
+                                    children_areas.iter().filter_map(|child_area| {
                                         census_map.get(&child_area.id).copied()
-                                    })
-                                    .sum();
-                                let auditable_votes_size: u64 = children_areas
-                                    .iter()
-                                    .filter_map(|child_area| {
+                                    }),
+                                    "census",
+                                )?;
+                                let auditable_votes_size: u64 = checked_count_sum(
+                                    children_areas.iter().filter_map(|child_area| {
                                         auditable_votes_map.get(&child_area.id).copied()
-                                    })
-                                    .sum();
+                                    }),
+                                    "auditable votes",
+                                )?;
 
                                 let children_area_paths: Vec<(PathBuf, Weight)> = children_areas
                                     .iter()
@@ -632,8 +632,11 @@ impl Pipe for DoTally {
                     ) in collected_area_outputs
                     {
                         contest_ballot_files.push(ballot_file);
-                        sum_census += census;
-                        sum_auditable_votes += auditable_votes_val;
+                        sum_census = checked_count_sum([sum_census, census], "census")?;
+                        sum_auditable_votes = checked_count_sum(
+                            [sum_auditable_votes, auditable_votes_val],
+                            "auditable votes",
+                        )?;
                         tally_sheet_results_for_contest.extend(sheet_results);
                         area_tally_results_for_contest.push(area_tally_results);
                     }
