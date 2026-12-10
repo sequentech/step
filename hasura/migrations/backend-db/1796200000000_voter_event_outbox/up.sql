@@ -2,9 +2,9 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 
 -- Voter events of accepted votes, stored in the vote's transaction when the
--- election event publishes voter events, and removed once they are published
--- to the voter events queue. Tracked by Hasura for administrators to inspect,
--- with no permissions for any other role.
+-- election event has vote notification settings, and removed once windmill's
+-- relay has resolved them into notifications. Tracked by Hasura for
+-- administrators to inspect, with no permissions for any other role.
 CREATE TABLE sequent_backend.voter_event_outbox (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
@@ -13,7 +13,7 @@ CREATE TABLE sequent_backend.voter_event_outbox (
     area_id uuid NOT NULL,
     voter_id text NOT NULL,
     username text,
-    -- The vote that stored the row. Never published.
+    -- The vote that stored the row. Never sent.
     cast_vote_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );

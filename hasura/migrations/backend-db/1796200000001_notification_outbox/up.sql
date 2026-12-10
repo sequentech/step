@@ -1,8 +1,8 @@
 -- SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 -- SPDX-License-Identifier: AGPL-3.0-only
 
--- Notifications the notifier service delivers to external endpoints, one per
--- plugin, election event and key. Rows are kept after delivery: they are the
+-- Notifications windmill delivers to external endpoints, one per plugin,
+-- election event and key. Rows are kept after delivery: they are the
 -- record a reconciliation is built from. Tracked by Hasura for administrators
 -- to inspect, with no permissions for any other role.
 CREATE TABLE sequent_backend.notification_outbox (
