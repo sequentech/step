@@ -77,3 +77,4 @@ With **Allowed**, the admin portal lets you start the tally while voters can sti
 - [Election event: Data](../../Election-Event/Data/election_management_election-event_data.md)
 - [Election event: Tally](../../Election-Event/Tally/election_management_election-event_tally.md)
 - [Election event: Scheduled Events](../../Election-Event/Scheduled-Events/election_management_election-event_scheduled-events.md)
+- [When Ballots Are Accepted](../Ballot-Acceptance/election_management_election_ballot-acceptance.md)

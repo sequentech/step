@@ -3,6 +3,196 @@
 
 use super::*;
 
+#[test]
+fn grace_applies_only_to_voting_open_at_the_scheduled_close() {
+    let close = ISO8601::to_date("2026-01-01T12:00:00Z").unwrap();
+    // Offsets in minutes from the scheduled close.
+    let dates = |started: Option<i64>, paused: Option<i64>, stopped: Option<i64>| {
+        let at = |m: i64| (close + Duration::minutes(m)).with_timezone(&chrono::Utc);
+        PeriodDates {
+            last_started_at: started.map(at),
+            last_paused_at: paused.map(at),
+            last_stopped_at: stopped.map(at),
+            ..Default::default()
+        }
+    };
+    let open_at_close =
+        |status: VotingStatus, d: PeriodDates| was_open_at_scheduled_close(&status, &d, close);
+
+    // Still open, or started and closed by the scheduled end at or after the
+    // close, also after a pause it was resumed from before the close.
+    assert!(open_at_close(VotingStatus::OPEN, dates(None, None, None)));
+    assert!(open_at_close(
+        VotingStatus::OPEN,
+        dates(Some(-30), Some(-60), None)
+    ));
+    assert!(open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(-120), None, Some(0))
+    ));
+    assert!(open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(-120), None, Some(1))
+    ));
+    assert!(open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(-30), Some(-60), Some(0))
+    ));
+    // Closed by hand before the scheduled close.
+    assert!(!open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(-120), None, Some(-60))
+    ));
+    // Paused at the close, then closed by the scheduled end.
+    assert!(!open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(-120), Some(-60), Some(0))
+    ));
+    // Never started: not started, or closed without a start.
+    assert!(!open_at_close(
+        VotingStatus::NOT_STARTED,
+        dates(None, None, None)
+    ));
+    assert!(!open_at_close(
+        VotingStatus::CLOSED,
+        dates(None, None, Some(0))
+    ));
+    // Closed with no stop time, or paused now.
+    assert!(!open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(-120), None, None)
+    ));
+    assert!(!open_at_close(
+        VotingStatus::PAUSED,
+        dates(Some(-120), Some(-1), None)
+    ));
+    // Paused before the close and resumed after it, still open or closed
+    // again; or started only after the close.
+    assert!(!open_at_close(
+        VotingStatus::OPEN,
+        dates(Some(1), Some(-60), None)
+    ));
+    assert!(!open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(1), Some(-60), Some(2))
+    ));
+    assert!(!open_at_close(
+        VotingStatus::OPEN,
+        dates(Some(1), None, None)
+    ));
+    assert!(!open_at_close(
+        VotingStatus::CLOSED,
+        dates(Some(1), None, Some(2))
+    ));
+
+    // Without a scheduled close, grace extends only voting running when it
+    // was closed: not voting paused before an event-wide or manual close.
+    assert!(was_running_until_stopped(&dates(Some(-120), None, Some(0))));
+    assert!(was_running_until_stopped(&dates(
+        Some(-30),
+        Some(-60),
+        Some(0)
+    )));
+    assert!(!was_running_until_stopped(&dates(
+        Some(-120),
+        Some(-60),
+        Some(0)
+    )));
+    assert!(!was_running_until_stopped(&dates(None, None, Some(0))));
+}
+
+#[test]
+fn event_close_date_is_the_end_that_closed_voting() {
+    let (tenant, event) = ("tenant", "event");
+    let end_schedule = |election_id: Option<&str>, created_min: i64, date: &str| ScheduledEvent {
+        id: format!("{election_id:?}-{date}"),
+        tenant_id: Some(tenant.to_string()),
+        election_event_id: Some(event.to_string()),
+        created_at: Some(
+            ISO8601::to_date("2026-01-01T00:00:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc)
+                + Duration::minutes(created_min),
+        ),
+        stopped_at: None,
+        archived_at: None,
+        labels: None,
+        annotations: None,
+        event_processor: Some(EventProcessors::END_VOTING_PERIOD),
+        cron_config: Some(CronConfig {
+            cron: None,
+            scheduled_date: Some(date.to_string()),
+        }),
+        event_payload: Some(serde_json::json!({ "election_id": election_id })),
+        task_id: Some(generate_manage_date_task_name(
+            tenant,
+            event,
+            election_id,
+            &EventProcessors::END_VOTING_PERIOD,
+        )),
+    };
+    let at = |time: &str| ISO8601::to_date(&format!("2026-01-01T{time}Z")).unwrap();
+    let stopped_at = |time: Option<&str>| PeriodDates {
+        last_stopped_at: time.map(|time| at(time).with_timezone(&chrono::Utc)),
+        ..Default::default()
+    };
+    // Two event-wide ENDs, at 12:00 and a newer one at 13:00: each one runs.
+    let noon = end_schedule(None, 0, "2026-01-01T12:00:00Z");
+    let one = end_schedule(None, 10, "2026-01-01T13:00:00Z");
+    for schedules in [
+        vec![noon.clone(), one.clone()],
+        vec![one.clone(), noon.clone()],
+    ] {
+        let close = |stopped| event_close_date(&schedules, tenant, event, &stopped_at(stopped));
+        // Stopped by the 12:00 or the 13:00 END: that one is the close.
+        assert_eq!(close(Some("12:00:02")), Some(at("12:00:00")));
+        assert_eq!(close(Some("13:00:02")), Some(at("13:00:00")));
+        // Stopped by hand before both, or not stopped: the earliest.
+        assert_eq!(close(Some("11:59:30")), Some(at("12:00:00")));
+        assert_eq!(close(None), Some(at("12:00:00")));
+    }
+    // An election's own close isn't the event's.
+    let own = end_schedule(Some("election"), 20, "2026-01-01T11:00:00Z");
+    assert_eq!(
+        event_close_date(&[own], tenant, event, &stopped_at(None)),
+        None
+    );
+    assert_eq!(
+        event_close_date(&[], tenant, event, &stopped_at(None)),
+        None
+    );
+}
+
+#[test]
+fn event_close_decides_the_grace_of_a_closed_election_without_its_own() {
+    let close = ISO8601::to_date("2026-01-01T12:00:00Z").unwrap();
+    let at = |s: i64| close + Duration::seconds(s);
+    let dates = |started: Option<i64>, paused: Option<i64>, stopped: i64| PeriodDates {
+        last_started_at: started.map(|s| at(s).with_timezone(&chrono::Utc)),
+        last_paused_at: paused.map(|s| at(s).with_timezone(&chrono::Utc)),
+        last_stopped_at: Some(at(stopped).with_timezone(&chrono::Utc)),
+        ..Default::default()
+    };
+    let grace = Duration::seconds(120);
+    let applies = |now: i64, d: &PeriodDates, event_close: bool| {
+        unscheduled_grace_applies(at(now), at(-300), d, event_close.then_some(close), grace)
+    };
+
+    // Closed by hand 30 seconds before the event's close: the stop-time grace
+    // would accept a cast 30 seconds after it, the event's close doesn't.
+    let by_hand = dates(Some(-7200), None, -30);
+    assert!(applies(30, &by_hand, false));
+    assert!(!applies(-10, &by_hand, true));
+    assert!(!applies(30, &by_hand, true));
+    // Closed by the event's close: grace until the close plus the grace.
+    let by_the_event = dates(Some(-7200), None, 0);
+    assert!(applies(30, &by_the_event, true));
+    assert!(!applies(121, &by_the_event, true));
+    // Paused at the event's close, or resumed after it: no grace.
+    assert!(!applies(30, &dates(Some(-7200), Some(-60), 0), true));
+    assert!(!applies(30, &dates(Some(10), Some(-60), 20), true));
+}
+
 /// The contests of a cast ballot have to be exactly those of a ballot style
 /// published for the voter's area and election.
 mod ballot_style_contests {
@@ -228,6 +418,72 @@ mod ballot_style_contests {
             deserialize_and_check_ballot(&content, VOTER_ID, &published),
             Err(CastVoteError::BallotStyleMismatch(_))
         ));
+    }
+
+    /// The fixture ballot with its contest ciphertext also cast under
+    /// `OTHER_CONTEST_ID`, as a voter copying it into another contest would.
+    fn content_repeating_ciphertext_of(original: &HashableBallot) -> String {
+        let contest = original
+            .deserialize_contests::<RistrettoCtx>()
+            .unwrap()
+            .remove(0);
+        let contests = vec![
+            contest.clone(),
+            HashableBallotContest {
+                contest_id: OTHER_CONTEST_ID.to_string(),
+                ..contest
+            },
+        ];
+        serde_json::to_string(&HashableBallot {
+            contests: HashableBallot::serialize_contests::<RistrettoCtx>(&contests).unwrap(),
+            ..original.clone()
+        })
+        .unwrap()
+    }
+
+    /// A ciphertext copied into another ballot has the fingerprint of the
+    /// original, and a ciphertext repeated within a ballot is fingerprinted once.
+    #[test]
+    fn copied_ciphertext_keeps_its_fingerprint() {
+        let original = single_ballot();
+        let (_, _, original_fingerprints) = deserialize_and_check_ballot(
+            &serde_json::to_string(&original).unwrap(),
+            VOTER_ID,
+            &published_styles(),
+        )
+        .unwrap();
+        let copy = content_repeating_ciphertext_of(&original);
+        let published = vec![contest_ids(&[&get_test_contest().id, OTHER_CONTEST_ID])];
+        let (_, _, copy_fingerprints) =
+            deserialize_and_check_ballot(&copy, "other-voter", &published).unwrap();
+
+        assert_eq!(original_fingerprints.len(), 1);
+        assert_eq!(copy_fingerprints, original_fingerprints);
+        assert_ne!(
+            deserialize_and_check_ballot(&single_content(), VOTER_ID, &published_styles())
+                .unwrap()
+                .2,
+            original_fingerprints
+        );
+    }
+
+    /// A multi ballot has one ciphertext, so one fingerprint.
+    #[test]
+    fn multi_ballot_has_one_fingerprint() {
+        let (_, _, fingerprints) =
+            deserialize_and_check_multi_ballot(&multi_content(), VOTER_ID, &published_styles())
+                .unwrap();
+
+        assert_eq!(fingerprints.len(), 1);
+    }
+
+    /// The insert error is mapped by the message the cast_vote trigger raises.
+    #[test]
+    fn ciphertext_already_cast_message_matches_the_trigger() {
+        assert_eq!(
+            CastVoteError::CiphertextAlreadyCast.to_string(),
+            "ciphertext_already_cast"
+        );
     }
 
     /// A multi ballot with each contest of the published style is accepted.

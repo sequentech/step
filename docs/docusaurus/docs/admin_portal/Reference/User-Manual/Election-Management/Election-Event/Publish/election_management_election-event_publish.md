@@ -93,3 +93,4 @@ See [Before You Start](../../../../../00-before-you-start.md#sensitive-actions).
 - [Election: Publish](../../Election/Publish/election_management_election_publish.md)
 - [Scheduled Events](../Scheduled-Events/election_management_election-event_scheduled-events.md)
 - [Tally](../Tally/election_management_election-event_tally.md)
+- [When Ballots Are Accepted](../../Election/Ballot-Acceptance/election_management_election_ballot-acceptance.md)

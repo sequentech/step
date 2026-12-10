@@ -88,6 +88,7 @@ module.exports = {
                     'admin_portal/Reference/User-Manual/Election-Management/Election/Approvals/election_management_election_approvals',
                     'admin_portal/Reference/User-Manual/Election-Management/Election/Dashboard/election_management_election_dashboard',
                     'admin_portal/Reference/User-Manual/Election-Management/Election/Data/election_management_election_data',
+                    'admin_portal/Reference/User-Manual/Election-Management/Election/Ballot-Acceptance/election_management_election_ballot_acceptance',
                     'admin_portal/Reference/User-Manual/Election-Management/Election/Monitoring/election_management_election_monitoring',
                     'admin_portal/Reference/User-Manual/Election-Management/Election/Publish/election_management_election_publish',
                     'admin_portal/Reference/User-Manual/Election-Management/Election/Voters/election_management_election_voters',

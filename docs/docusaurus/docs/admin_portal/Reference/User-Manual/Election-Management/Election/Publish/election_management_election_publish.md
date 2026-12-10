@@ -51,3 +51,4 @@ In version 9.0 you cannot open the voting period of the election again after **S
 - [Publish and Manage the Voting Period](../../../../../procedures/05-publish.md)
 - [Election event: Publish](../../Election-Event/Publish/election_management_election-event_publish.md)
 - [Election: Data](../Data/election_management_election_data.md)
+- [When Ballots Are Accepted](../Ballot-Acceptance/election_management_election_ballot-acceptance.md)

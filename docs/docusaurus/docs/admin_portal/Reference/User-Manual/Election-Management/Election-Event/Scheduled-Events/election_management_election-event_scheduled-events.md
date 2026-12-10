@@ -88,3 +88,4 @@ delete the event and create a new one.
 - [Publish and Manage the Voting Period](../../../../../procedures/05-publish.md#7-schedule-the-voting-period-alternative)
 - [Publish](../Publish/election_management_election-event_publish.md)
 - [Setting Up An Automated Election](../../../../../Tutorials/admin_portal_tutorials_setting-up-an-automated-election.md)
+- [When Ballots Are Accepted](../../Election/Ballot-Acceptance/election_management_election_ballot-acceptance.md)
