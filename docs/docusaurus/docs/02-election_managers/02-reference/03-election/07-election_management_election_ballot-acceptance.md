@@ -41,7 +41,9 @@ The status changes in three ways:
   Election Event's [Publish](../02-election-event/09-election_management_election-event_publish.md)
   tab. Start and Stop change every Election, except those already in
   the new status: an Election stopped by hand earlier keeps the time it was
-  stopped. Pause changes only the Election Event's status, not the Elections'.
+  stopped. Start also leaves out the Elections it can't open, such as those
+  without published ballots, and lists them with the reason (see that page).
+  Pause changes only the Election Event's status, not the Elections'.
 - **By a [scheduled event](../02-election-event/12-election_management_election-event_scheduled-events.md)**:
   a Start Voting Period opens the selected channels that are Not started or
   Paused, and an End Voting Period closes the selected channels that are Open
@@ -58,13 +60,13 @@ as described below.
 ## The scheduled close
 
 An Election's **scheduled close** is the date of its own End Voting Period
-scheduled event, or, without one, the date of the Election Event's End Voting
-Period (no Election selected), when that schedule includes Online. A schedule
-with no channel selection counts as Online and Kiosk. Archived schedules don't
-count.
+scheduled event that includes Online, or, without one, the date of the
+Election Event's End Voting Period (no Election selected) that includes
+Online. A schedule with no channel selection counts as Online and Kiosk.
+Archived schedules don't count, except for a signed close (see below).
 
 A close signed by a configuration approval also counts, and the earlier of the
-two applies. When closing signatures are required and an unsigned close can't
+two applies. A signed close stays in effect when its schedule is archived. When closing signatures are required and an unsigned close can't
 run as system, only the signed close counts. See
 [Scheduled openings and closings with signatures](../02-election-event/18-signed-scheduled-transitions.md).
 
