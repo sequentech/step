@@ -636,6 +636,9 @@ fn convert_party_grouped(
         let (totals_by_party, candidates) =
             match resolve_contest_data_by_party(contest, &ballot_style_to_party) {
                 Ok(data) => data,
+                Err(error) if error.downcast_ref::<CountOverflow>().is_some() => {
+                    return Err(error);
+                }
                 Err(error) => {
                     validation_errors.push(xml_error(
                         &selected_channel,
@@ -1187,11 +1190,30 @@ fn required_attr(node: Node<'_, '_>, attribute: &str, context: &str) -> Result<S
         .ok_or_else(|| anyhow!("{context} is missing required attribute '{attribute}'"))
 }
 
+/// Counts read from the file whose sum does not fit in u64. Like a count
+/// that does not parse, it fails the whole conversion: a contest-level
+/// validation error would let the offline conversion write the remaining
+/// contests and report success.
+#[derive(Debug)]
+struct CountOverflow(String);
+
+impl std::fmt::Display for CountOverflow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{} add up to more than the supported count range",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for CountOverflow {}
+
 /// Adds two counts read from the file, failing the conversion when their sum
 /// does not fit in u64 instead of writing a wrapped count to the CSV.
 fn add_counts(left: u64, right: u64, what: &str) -> Result<u64> {
     left.checked_add(right)
-        .ok_or_else(|| anyhow!("{what} add up to more than the supported count range"))
+        .ok_or_else(|| CountOverflow(what.to_string()).into())
 }
 
 fn parse_u64_attr(node: Node<'_, '_>, attribute: &str, context: &str) -> Result<u64> {
@@ -1217,6 +1239,52 @@ mod tests {
             .expect_err("a sum beyond u64 must fail instead of wrapping");
         assert!(
             error.to_string().contains("PrecinctParty ballotsCast"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn split_vote_sums_beyond_the_counter_range_fail_the_whole_conversion() {
+        let xml = format!(
+            r#"
+            <ElectionReport>
+                <JurisdictionMap>
+                    <Precinct id="p1" name="Precinct 1">
+                        <PrecinctReportingGroup reportingGroupId="1" ballotsCast="4" blanksCast="0" />
+                        <PrecinctParty partyId="1" ballotsCast="4" blanksCast="0">
+                            <PrecinctPartySplit refBStyleId="b1" ballotsCast="4" blanksCast="0" />
+                        </PrecinctParty>
+                    </Precinct>
+                </JurisdictionMap>
+                <PartyMap>
+                    <Party id="1" name="Area A" />
+                </PartyMap>
+                <Contest altId1="contest-1">
+                    <Candidate altId1="cand-1" type="NORMAL">
+                        <CandidatePrecinctVotes refPrecinctId="p1" votes="4">
+                            <CandidatePrecinctSplitVotes refBStyleId="b1" votes="{}" />
+                            <CandidatePrecinctSplitVotes refBStyleId="b1" votes="1" />
+                        </CandidatePrecinctVotes>
+                    </Candidate>
+                </Contest>
+            </ElectionReport>
+            "#,
+            u64::MAX
+        );
+
+        // Not a contest warning: the offline conversion would otherwise
+        // write the remaining contests and report success.
+        let error = convert_for_test(
+            xml.as_bytes(),
+            VotingChannel::PAPER,
+            &single_choice_config(&["contest-1"]),
+            &party_area_names(),
+        )
+        .expect_err("a sum beyond u64 must fail the conversion");
+        assert!(
+            error
+                .to_string()
+                .contains("CandidatePrecinctSplitVotes votes"),
             "{error}"
         );
     }

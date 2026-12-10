@@ -51,7 +51,7 @@ import {createTree, getContestMatches} from "@/services/AreaService"
 import {styled} from "@mui/material/styles"
 import {IPermissions} from "@/types/keycloak"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
-import {normalizeAreaContestResults} from "./validation"
+import {normalizeAreaContestResults, outOfRangeCountErrors} from "./validation"
 
 const StyledError = styled(Typography)`
     color: ${({theme}) => theme.palette.red.main};
@@ -451,12 +451,24 @@ export const EditTallySheet: React.FC<EditTallySheetProps> = (props) => {
             candidate_results: candidateResultsForValidation,
         }
 
-        const contestPresentation = choosenContest?.presentation as IContestPresentation | undefined
-        const sharedValidationErrors = validateAreaContestResults(currentSheetForValidation, {
-            max_votes: choosenContest?.max_votes,
-            counting_algorithm: choosenContest?.counting_algorithm,
-            cumulative_number_of_checkboxes: contestPresentation?.cumulative_number_of_checkboxes,
+        // Checked on the entered values: normalization drops a count past
+        // Number.MAX_SAFE_INTEGER as missing.
+        const rangeErrors = outOfRangeCountErrors({
+            ...results,
+            total_votes: totalVotes,
+            invalid_votes: invalids,
+            candidate_results: candidateResultsForValidation,
         })
+        const contestPresentation = choosenContest?.presentation as IContestPresentation | undefined
+        const sharedValidationErrors = [
+            ...rangeErrors,
+            ...validateAreaContestResults(currentSheetForValidation, {
+                max_votes: choosenContest?.max_votes,
+                counting_algorithm: choosenContest?.counting_algorithm,
+                cumulative_number_of_checkboxes:
+                    contestPresentation?.cumulative_number_of_checkboxes,
+            }),
+        ]
 
         setSharedValidationErrors(sharedValidationErrors)
 
@@ -486,7 +498,9 @@ export const EditTallySheet: React.FC<EditTallySheetProps> = (props) => {
         // arithmetic (sharedValidationErrors) blocks submission.
         setIsButtonDisabled(sharedValidationErrors.length > 0)
 
-        if (JSON.stringify(finalResults) !== JSON.stringify(results)) {
+        // Writing the normalized values back would drop an out-of-range count
+        // and with it the error that blocks submission.
+        if (rangeErrors.length === 0 && JSON.stringify(finalResults) !== JSON.stringify(results)) {
             setResults(finalResults)
         }
     }
