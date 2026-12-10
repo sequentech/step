@@ -16,7 +16,7 @@ use super::delivery::{http_client, Deliverer};
 use super::keys::{generate_and_store, secret_name, KeyAlgorithm, KeyConfig, PublicKey};
 use super::reconcile::reconcile;
 use super::settings::{self, ANNOTATION};
-use super::store::{self, AttemptDetail, AttemptResult, Store};
+use super::store::{self, AttemptDetail, AttemptResult, Status, Store};
 use crate::services::plugins_manager::plugin_manager::init_plugin_manager_with;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use deadpool_postgres::Pool;
@@ -519,12 +519,73 @@ async fn a_late_report_of_a_settled_notification_is_not_recorded() {
         .store()
         .record(
             &first[0].id,
+            first[0].attempts,
             &AttemptResult::Failed,
             &AttemptDetail::default(),
         )
         .await
         .unwrap();
     assert_eq!(late, None);
+    assert_eq!(fixture.row("voter-1").await.0, "delivered");
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable database fixture"]
+async fn a_late_report_does_not_change_what_a_later_attempt_claimed() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    fixture.notify("voter-1").await;
+    let store = fixture.store();
+    let first = store.claim(10, Duration::from_millis(100)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // A second attempt claims it after the first one's lease, and is out.
+    let second = store.claim(10, Duration::from_secs(60)).await.unwrap();
+    assert_eq!((first[0].attempts, second[0].attempts), (1, 2));
+
+    // The first attempt's retry or failure, reported now, changes nothing:
+    // the notification stays claimed by the second attempt.
+    for result in [AttemptResult::Retry(Duration::ZERO), AttemptResult::Failed] {
+        let late = store
+            .record(
+                &first[0].id,
+                first[0].attempts,
+                &result,
+                &AttemptDetail::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(late, None);
+    }
+    assert_eq!(fixture.row("voter-1").await.0, "pending");
+    assert!(store
+        .claim(10, Duration::from_secs(60))
+        .await
+        .unwrap()
+        .is_empty());
+
+    // Its delivery is recorded: the receiver has the notification.
+    let late = store
+        .record(
+            &first[0].id,
+            first[0].attempts,
+            &AttemptResult::Delivered,
+            &AttemptDetail::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(late, Some(Status::Delivered));
+    assert_eq!(fixture.row("voter-1").await.0, "delivered");
+    // And the second attempt's own report finds it settled.
+    let superseded = store
+        .record(
+            &second[0].id,
+            second[0].attempts,
+            &AttemptResult::Failed,
+            &AttemptDetail::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(superseded, None);
     assert_eq!(fixture.row("voter-1").await.0, "delivered");
 }
 

@@ -226,7 +226,12 @@ impl Deliverer {
 
 async fn settle(store: &Store, claimed: &Claimed, attempt: Attempt) {
     let status = match store
-        .record(&claimed.id, &attempt.result, &attempt.detail)
+        .record(
+            &claimed.id,
+            claimed.attempts,
+            &attempt.result,
+            &attempt.detail,
+        )
         .await
     {
         Ok(Some(status)) => status,

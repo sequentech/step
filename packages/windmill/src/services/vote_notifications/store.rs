@@ -170,13 +170,19 @@ impl Store {
             .context("Error expiring notifications")
     }
 
-    /// Records how an attempt ended and returns the notification's status,
-    /// or nothing when another attempt, started after this one's lease
-    /// ended, already settled it. A retry that would start after the retry
-    /// window expires the notification instead.
+    /// Records how the attempt numbered `attempt`, as it was claimed, ended
+    /// and returns the notification's status, or nothing when the result is
+    /// not recorded. A later attempt, started after this one's lease ended,
+    /// owns the notification from then on: this one's result is recorded
+    /// only when it is a delivery and the notification is still pending,
+    /// since a delivery is final whichever attempt made it, while its retry
+    /// or failure must not move or end what the later attempt is doing. A
+    /// retry that would start after the retry window expires the
+    /// notification instead.
     pub async fn record(
         &self,
         id: &Uuid,
+        attempt: i32,
         result: &AttemptResult,
         detail: &AttemptDetail,
     ) -> Result<Option<Status>> {
@@ -196,7 +202,7 @@ impl Store {
                      next_attempt_at = now() + make_interval(secs => $3), \
                      delivered_at = CASE WHEN $2 = $8 THEN now() END, \
                      last_http_status = $4, last_code = $5, last_error = $9 \
-                 WHERE id = $1 AND status = $6 \
+                 WHERE id = $1 AND status = $6 AND (attempts = $10 OR $2 = $8) \
                  RETURNING status",
                 &[
                     id,
@@ -208,6 +214,7 @@ impl Store {
                     &Status::Expired.to_string(),
                     &Status::Delivered.to_string(),
                     &detail.error,
+                    &attempt,
                 ],
             )
             .await
