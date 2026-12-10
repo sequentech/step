@@ -30,6 +30,8 @@ export interface ApprovalServices {
     storedStatus?: string
     /** Looking voters up in the registry; default "records". */
     registry?: ReadState
+    /** The registry's voters; default REGISTRY_VOTERS. */
+    voters?: RaRecord[]
 }
 
 type Handlers = Parameters<typeof graphqlBoundary>[0]
@@ -44,11 +46,14 @@ const isLike = (value: unknown): value is {IsLike: string} =>
 
 /**
  * Whether a registry voter passes a lookup as the users service answers it:
- * `{IsLike}` finds the text inside a column, and `attributes` compares each
- * attribute's value.
+ * `{IsLike}` finds the text inside a column, `attributes` compares each
+ * attribute's value, and `user_ids` keeps the voters it names.
  */
 function voterMatches(voter: RaRecord, filter: Record<string, unknown> = {}) {
     return Object.entries(filter).every(([key, expected]) => {
+        if (key === "user_ids" && Array.isArray(expected)) {
+            return expected.includes(voter.id)
+        }
         if (isLike(expected)) {
             return String(voter[key] ?? "")
                 .toLowerCase()
@@ -69,9 +74,13 @@ export function withServiceFilters(provider: DataProvider): DataProvider {
         ...provider,
         getList: async (resource: string, params: GetListParams) => {
             if (resource === "user") {
-                const page = await provider.getList(resource, params)
-                const data = page.data.filter((voter) => voterMatches(voter, params.filter))
-                return {data, total: data.length}
+                const all = await provider.getList(resource, {
+                    ...params,
+                    pagination: {page: 1, perPage: Number.MAX_SAFE_INTEGER},
+                })
+                const data = all.data.filter((voter) => voterMatches(voter, params.filter))
+                const {page = 1, perPage = data.length} = params.pagination ?? {}
+                return {data: data.slice((page - 1) * perPage, page * perPage), total: data.length}
             }
             const page = await provider.getList(resource, {
                 ...params,
@@ -110,7 +119,7 @@ let data: ReturnType<typeof resourceBoundary>
 let preferences: Store
 
 export async function setUpApprovals(
-    {reads, empty, storedStatus, registry = "records"}: ApprovalServices,
+    {reads, empty, storedStatus, registry = "records", voters = REGISTRY_VOTERS}: ApprovalServices,
     operations: Handlers = {}
 ) {
     preferences = memoryStore(
@@ -121,7 +130,7 @@ export async function setUpApprovals(
             sequent_backend_applications: empty ? [] : applications(),
             sequent_backend_election: [electionRecord()],
             sequent_backend_area: areaRecords(),
-            user: REGISTRY_VOTERS,
+            user: voters,
         },
         {reads: {sequent_backend_applications: reads, user: registry}}
     )
@@ -140,14 +149,16 @@ export async function setUpApprovals(
 
 /**
  * The approval screens inside an election event, as the signed-in administrator
- * (`userId`, empty while the profile loads) sees them. `store` replaces the
- * preferences `storedStatus` prepared.
+ * (`userId`, empty while the profile loads) sees them; `permissionLabels`
+ * limits them to those Posts. `store` replaces the preferences `storedStatus`
+ * prepared.
  */
 export function ApprovalsScreen({
     children,
     store,
     userId = ADMIN_ID,
-}: PropsWithChildren<{store?: Store; userId?: string}>) {
+    permissionLabels,
+}: PropsWithChildren<{store?: Store; userId?: string; permissionLabels?: string[]}>) {
     const {permissions, tenant} = useStoryGlobals()
     return (
         <AdminStoryProvider
@@ -156,7 +167,7 @@ export function ApprovalsScreen({
             role={permissions}
             tenant={tenant}
             store={store ?? preferences}
-            auth={{userId}}
+            auth={permissionLabels ? {userId, permissionLabels} : {userId}}
         >
             {children}
         </AdminStoryProvider>

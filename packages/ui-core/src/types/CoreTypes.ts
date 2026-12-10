@@ -184,6 +184,7 @@ export interface IBallotStyle {
     election_annotations?: Record<string, string> | null
     multi_contest_encoding_mode?: EMultiContestEncodingMode
     ballot_box_key?: IBallotBoxKey
+    voter_credential_issuer?: IVoterCredentialIssuer
 }
 
 export interface IPublicKeyConfig {
@@ -198,6 +199,30 @@ export interface IPublicKeyConfig {
 export interface IBallotBoxKey {
     key_id: string
     public_key: string
+}
+
+// The key that signs an event's voter credentials, as ballot styles publish it.
+export interface IVoterCredentialIssuer {
+    key_id: string
+    key_version: number
+    public_key: string
+}
+
+export interface IVoterCredentialStatement {
+    tenant_id: string
+    election_event_id: string
+    voter_subject: string
+    voter_signing_pk: string
+    issued_at: number
+    expires_at: number
+    issuer_key_id: string
+    issuer_key_version: number
+}
+
+// The platform's signed statement that a voter's key is theirs in the event.
+export interface IVoterCredential {
+    statement: IVoterCredentialStatement
+    signature: string
 }
 
 // The ballot box's signed statement that it has stored a ballot.
@@ -233,6 +258,13 @@ export interface IAuditableBallot {
     ballot_hash: string
     voter_signing_pk?: string
     voter_ballot_signature?: string
+    voter_credential?: IVoterCredential
+    /**
+     * The ballot box's signed receipt for the audited ballot, so the ballot verifier can
+     * show and check the short Ballot ID the voter was given. Not part of the hashed
+     * ballot.
+     */
+    received_ballot?: IReceivedBallot
 }
 export interface IAuditableSingleBallot extends IAuditableBallot {
     contests: Array<string>
@@ -247,6 +279,7 @@ export interface IHashableBallot {
     config: string
     voter_signing_pk?: string
     voter_ballot_signature?: string
+    voter_credential?: IVoterCredential
 }
 export interface IHashableSingleBallot extends IHashableBallot {
     contests: Array<string>

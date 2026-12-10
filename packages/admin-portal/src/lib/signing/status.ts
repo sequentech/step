@@ -21,3 +21,17 @@ export function shownRequestStatus(
 
 /** The translation key of a status's label. */
 export const requestStatusKey = (status: SigningRequestStatus): string => `signing.status.${status}`
+
+/**
+ * The reasons a failed request's action was refused, as its result keeps them
+ * (`error.reasons`): the configuration checks it did not pass. Empty for any
+ * other failure, whose details only the service's log has.
+ */
+export function refusalReasons(result: Record<string, unknown> | null): string[] {
+    const error = result?.error
+    if (typeof error !== "object" || error === null || !("reasons" in error)) return []
+    const {reasons} = error
+    return Array.isArray(reasons)
+        ? reasons.filter((reason): reason is string => typeof reason === "string" && reason !== "")
+        : []
+}

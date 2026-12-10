@@ -202,6 +202,19 @@ fn a_decision_without_its_reason_is_refused() {
 }
 
 #[test]
+fn a_rule_cannot_reject_as_phone_or_passport_in_use() {
+    for reason in ["PHONE_IN_USE", "PASSPORT_IN_USE"] {
+        let mut value = comelec_version_1();
+        value["rules"][0]["then"] = json!({"decision": "REJECTED", "reason": reason});
+
+        assert_eq!(
+            codes(&matrix(value)),
+            vec![(MatrixErrorCode::UNEXPECTED_REASON, Some(1))]
+        );
+    }
+}
+
+#[test]
 fn a_rule_cannot_reject_as_email_in_use() {
     let mut value = comelec_version_1();
     value["rules"][0]["then"] = json!({"decision": "REJECTED", "reason": "EMAIL_IN_USE"});
@@ -209,6 +222,40 @@ fn a_rule_cannot_reject_as_email_in_use() {
     assert_eq!(
         codes(&matrix(value)),
         vec![(MatrixErrorCode::UNEXPECTED_REASON, Some(1))]
+    );
+}
+
+#[test]
+fn a_rule_can_send_details_that_differ_to_review() {
+    let mut value = comelec_version_1();
+    for rule in 4..7 {
+        value["rules"][rule]["then"] = json!({"decision": "PENDING", "reason": "DETAILS_DIFFER"});
+    }
+
+    let saved = matrix(value.clone());
+
+    for rule in &saved.rules[4..] {
+        assert_eq!(
+            rule.then,
+            RuleOutcome::pending(ApplicationRejectReason::DETAILS_DIFFER)
+        );
+    }
+    assert_eq!(saved.validate(), vec![]);
+    assert_eq!(serde_json::to_value(&saved).unwrap(), value);
+}
+
+#[test]
+fn a_rule_cannot_reject_as_details_differ() {
+    let mut value = comelec_version_1();
+    value["rules"][4]["then"] = json!({"decision": "REJECTED", "reason": "DETAILS_DIFFER"});
+    value["otherwise"] = json!({"decision": "REJECTED", "reason": "DETAILS_DIFFER"});
+
+    assert_eq!(
+        codes(&matrix(value)),
+        vec![
+            (MatrixErrorCode::REASON_NEEDS_REVIEW, Some(5)),
+            (MatrixErrorCode::REASON_NEEDS_REVIEW, None),
+        ]
     );
 }
 

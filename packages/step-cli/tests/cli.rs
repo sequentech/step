@@ -20,5 +20,6 @@ mod refresh_token_cli;
 mod tally_sheet_cli;
 mod upload_document_cli;
 mod verify_ballot_box_seal_cli;
+mod verify_ballot_database_seal_cli;
 mod verify_transmission_package_cli;
 mod voter_progress_cli;

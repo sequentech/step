@@ -45,12 +45,14 @@ default_bin=$ROOT/.cache/backend-e2e/bin
 $coverage && default_bin+=-coverage
 export STEP_E2E_BIN_DIR=${STEP_E2E_BIN_DIR:-$default_bin}
 DEVCONTAINER=$ROOT/.devcontainer
+# Harvest draws monitoring charts with monitoring-renderer: without it every
+# widget reports RENDERER_UNAVAILABLE (meta#15612).
 SERVICES=(
     devcontainer postgres postgres-keycloak postgres-b4v6 minio configure-minio task-queues-setup
     data-connector-agent graphql-engine keycloak harvest messaging-webhooks windmill beat b4v6
-    trustee1 trustee2 localstack configure-localstack
+    trustee1 trustee2 localstack configure-localstack monitoring-renderer
 )
-read -ra IMAGES <<< "${STEP_E2E_IMAGES:-postgres postgres-b4v6 minio configure-minio keycloak harvest}"
+read -ra IMAGES <<< "${STEP_E2E_IMAGES:-postgres postgres-b4v6 minio configure-minio keycloak harvest monitoring-renderer}"
 # Registry references are lowercase; GitHub owner and repository names may not be.
 STEP_E2E_BUILD_CACHE=$(printf '%s' "${STEP_E2E_BUILD_CACHE:-}" | tr '[:upper:]' '[:lower:]')
 if [[ -n "$STEP_E2E_BUILD_CACHE" && ! "$STEP_E2E_BUILD_CACHE" =~ ^[a-z0-9][a-z0-9.:/_-]*$ ]]; then

@@ -75,7 +75,6 @@ describe("recordedDecision", () => {
             invariant: null,
             approvedVoters: 0,
             candidates: 1,
-            jointNames: false,
             enrollment: {
                 identity: EIdentityMethod.MANUAL_ENTRY,
                 voter_found: true,
@@ -183,17 +182,16 @@ describe("recordedDecision", () => {
     })
 
     it.each([
-        ["a seaman's book", {[ID_CARD_TYPE]: "seamanBook", middleName: "Ann"}, true],
-        ["a driver's license", {[ID_CARD_TYPE]: "driversLicense"}, true],
-        ["a passport without a middle name", {[ID_CARD_TYPE]: "philippinePassport"}, true],
+        ["a seafarer's book", {[ID_CARD_TYPE]: "seamanBook", middleName: "Ann"}],
+        ["a driver's license", {[ID_CARD_TYPE]: "driversLicense"}],
+        ["a passport without a middle name", {[ID_CARD_TYPE]: "philippinePassport"}],
         [
             "a passport with a middle name",
             {[ID_CARD_TYPE]: "philippinePassport", middleName: "Ann"},
-            false,
         ],
-        ["another ID", {[ID_CARD_TYPE]: "iBP"}, false],
-    ])("compares first and middle name together for %s: %s", (_, data, joint) => {
-        expect(recorded({}, data).jointNames).toBe(joint)
+        ["another ID", {[ID_CARD_TYPE]: "iBP"}],
+    ])("reads the middle name's own result for %s", (_, data) => {
+        expect(recorded({}, data).enrollment?.fields.middleName).toBe(EFieldMatch.MATCHES)
     })
 })
 
@@ -204,42 +202,40 @@ describe("fieldState", () => {
     }
 
     it("shows a recorded result", () => {
-        expect(fieldState(enrollment, "lastName", EMatrixEntry.ENROLLMENT, false)).toBe(
+        expect(fieldState(enrollment, "lastName", EMatrixEntry.ENROLLMENT)).toBe(
             EFieldState.DIFFERS
         )
     })
 
     it("never turns a detail an enrollment didn't record into Same", () => {
-        expect(fieldState(enrollment, "dateOfBirth", EMatrixEntry.ENROLLMENT, false)).toBe(
+        expect(fieldState(enrollment, "dateOfBirth", EMatrixEntry.ENROLLMENT)).toBe(
             EFieldState.NOT_RECORDED
         )
     })
 
-    it("compares the middle name with the first name when the ID gives them together", () => {
-        expect(fieldState(enrollment, "middleName", EMatrixEntry.ENROLLMENT, true)).toBe(
-            EFieldState.WITH_FIRST_NAME
-        )
-        expect(fieldState(enrollment, "lastName", EMatrixEntry.ENROLLMENT, true)).toBe(
-            EFieldState.DIFFERS
-        )
-        expect(fieldState(enrollment, "middleName", EMatrixEntry.ENROLLMENT, false)).toBe(
+    it("gives the middle name a result of its own", () => {
+        expect(Object.values(EFieldState)).toEqual(["MATCHES", "DIFFERS", "NOT_RECORDED"])
+        const differs = {...enrollment, fields: {middleName: EFieldMatch.DIFFERS}}
+        expect(fieldState(differs, "middleName", EMatrixEntry.ENROLLMENT)).toBe(EFieldState.DIFFERS)
+        const same = {...enrollment, fields: {middleName: EFieldMatch.MATCHES}}
+        expect(fieldState(same, "middleName", EMatrixEntry.ENROLLMENT)).toBe(EFieldState.MATCHES)
+        // A record from before the middle name was compared on its own has no result for it.
+        expect(fieldState(enrollment, "middleName", EMatrixEntry.ENROLLMENT)).toBe(
             EFieldState.NOT_RECORDED
         )
     })
 
     it("treats every detail of the sample as the same unless chosen", () => {
-        expect(fieldState(enrollment, "dateOfBirth", EMatrixEntry.TOOLBAR, false)).toBe(
+        expect(fieldState(enrollment, "dateOfBirth", EMatrixEntry.TOOLBAR)).toBe(
             EFieldState.MATCHES
         )
-        expect(fieldState(enrollment, "lastName", EMatrixEntry.TOOLBAR, false)).toBe(
-            EFieldState.DIFFERS
-        )
+        expect(fieldState(enrollment, "lastName", EMatrixEntry.TOOLBAR)).toBe(EFieldState.DIFFERS)
     })
 })
 
 describe("enrollmentFor", () => {
     it("sends the sample's compared details as the same", () => {
-        expect(enrollmentFor(sampleEnrollment(), COMPARED, EMatrixEntry.TOOLBAR, false)).toEqual({
+        expect(enrollmentFor(sampleEnrollment(), COMPARED, EMatrixEntry.TOOLBAR)).toEqual({
             identity: EIdentityMethod.VERIFIED,
             voter_found: true,
             already_enrolled: false,
@@ -260,17 +256,14 @@ describe("enrollmentFor", () => {
             enrollmentFor(
                 {...enrollment, fields: {firstName: EFieldMatch.DIFFERS}},
                 COMPARED,
-                EMatrixEntry.ENROLLMENT,
-                true
+                EMatrixEntry.ENROLLMENT
             ).fields
         ).toEqual({firstName: EFieldMatch.DIFFERS})
     })
 
     it("only sends the compared details", () => {
         const enrollment = {...sampleEnrollment(), fields: {embassy: EFieldMatch.DIFFERS}}
-        expect(
-            enrollmentFor(enrollment, ["lastName"], EMatrixEntry.ENROLLMENT, false).fields
-        ).toEqual({})
+        expect(enrollmentFor(enrollment, ["lastName"], EMatrixEntry.ENROLLMENT).fields).toEqual({})
     })
 
     it("compares nothing, and nobody is enrolled, without a voter", () => {
@@ -280,7 +273,7 @@ describe("enrollmentFor", () => {
             already_enrolled: true,
             fields: {lastName: EFieldMatch.DIFFERS},
         }
-        expect(enrollmentFor(enrollment, COMPARED, EMatrixEntry.TOOLBAR, false)).toMatchObject({
+        expect(enrollmentFor(enrollment, COMPARED, EMatrixEntry.TOOLBAR)).toMatchObject({
             voter_found: false,
             already_enrolled: false,
             fields: {},
@@ -430,8 +423,9 @@ describe("historyComparison", () => {
         )
     })
 
-    it("counts a middle name compared with the first name as recorded", () => {
-        const joint = recorded(
+    it("doesn't count a middle name an older decision compared with the first name as recorded", () => {
+        // Decided while a seafarer's book's first and middle name were compared together.
+        const older = recorded(
             {
                 inputs: inputs({
                     fields: {firstName: "MATCHES", lastName: "DIFFERS", dateOfBirth: "MATCHES"},
@@ -439,7 +433,24 @@ describe("historyComparison", () => {
             },
             {[ID_CARD_TYPE]: "seamanBook"}
         )
-        expect(historyComparison(joint, replay(joint), COMPARED, PENDING)).toBe(
+        expect(historyComparison(older, replay(older), COMPARED, PENDING)).toBe(
+            EHistoryComparison.NOT_RECORDED
+        )
+        // Since, the middle name has its own result, like any other detail.
+        const separate = recorded(
+            {
+                inputs: inputs({
+                    fields: {
+                        firstName: "MATCHES",
+                        middleName: "DIFFERS",
+                        lastName: "MATCHES",
+                        dateOfBirth: "MATCHES",
+                    },
+                }),
+            },
+            {[ID_CARD_TYPE]: "seamanBook"}
+        )
+        expect(historyComparison(separate, replay(separate), COMPARED, PENDING)).toBe(
             EHistoryComparison.SAME
         )
     })

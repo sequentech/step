@@ -46,6 +46,49 @@ export const FILTERS_BY_TABLE: Record<ConsoleTable, FilterField[]> = {
     queue: ["election_id", "area_id"],
 }
 
+// The columns of each table, as Harvest selects them: the grid keeps them when a
+// page fails, so it shows the table rather than "No columns".
+export const TABLE_COLUMNS: Record<ConsoleTable, string[]> = {
+    records: [
+        "position",
+        "created",
+        "kind",
+        "user_id",
+        "username",
+        "election_id",
+        "area_id",
+        "ballot_id",
+        "delivery_id",
+        "sender_pk",
+        "version",
+        "log",
+    ],
+    ballots: [
+        "seq",
+        "id",
+        "ballot_id",
+        "election_id",
+        "area_id",
+        "voter_id",
+        "status",
+        "voting_channel",
+        "format",
+        "content_bytes",
+        "accepted_at",
+        "username",
+        "voter_ip",
+        "voter_country",
+    ],
+    voters: ["election_id", "voter_id", "area_id", "votes", "last_ballot_id", "updated_at"],
+    queue: ["seq", "ballot_id", "election_id", "area_id", "accepted_at"],
+}
+
+/** The columns of a table's page, or the table's own when there is no page. */
+export const pageColumns = (table: ConsoleTable, page: ConsoleRows | null): ConsoleRows => ({
+    columns: page?.columns ?? TABLE_COLUMNS[table],
+    rows: page?.rows ?? [],
+})
+
 export const BALLOT_STATUSES = ["valid", "pending", "rejected"]
 
 const DATE_FIELDS: FilterField[] = ["created_after", "created_before"]
@@ -110,7 +153,9 @@ export interface ConsoleRows {
 export interface ConsolePage extends ConsoleRows {
     // Cursor of the next page, or null at the end.
     next: string | null
-    estimated_rows: number
+    // Rows of the table for the whole event before filters; absent on a page
+    // of one election, as it would count the other elections' rows too.
+    estimated_rows?: number
     personal_columns: string[]
     personal_data: PersonalData
 }

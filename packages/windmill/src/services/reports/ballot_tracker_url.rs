@@ -18,7 +18,7 @@ pub(super) struct BallotTrackerPath<'a> {
     pub ballot_id: &'a str,
 }
 
-fn portal_base_url(base: &str, setting: &str) -> Result<Url> {
+pub(super) fn portal_base_url(base: &str, setting: &str) -> Result<Url> {
     let base = base.trim();
     let url = Url::parse(base).with_context(|| format!("Invalid {setting}"))?;
     if !matches!(url.scheme(), "http" | "https")

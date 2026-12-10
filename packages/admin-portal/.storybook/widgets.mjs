@@ -37,7 +37,7 @@ export default {
         return humanize(area.replace(/\.tsx?$/, ""))
     },
     excluded: {
-        "src/index.tsx#Portal":
+        "src/PortalEntrypoint.tsx#Portal":
             "Application root: wraps the providers and the app in the data router; the " +
             "production journeys render it.",
         "src/plugins/NavigationGuard.tsx#NavigationGuard":
@@ -59,7 +59,7 @@ export default {
         "src/App.tsx#App":
             "Application root: builds the Hasura data provider and registers the routes; " +
             "the production journeys' route matrix renders every route.",
-        "src/components/CustomLayout.tsx#CustomCssReader":
+        "src/components/TenantStyleGate.tsx#CustomCssReader":
             "Renders nothing: copies the tenant's custom CSS and languages into shared state; " +
             "the tenant global applies the same CSS in every story.",
         "src/components/ResetFilters.tsx#ResetFilters":

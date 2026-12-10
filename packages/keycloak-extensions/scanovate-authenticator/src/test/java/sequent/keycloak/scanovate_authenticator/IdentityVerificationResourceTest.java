@@ -5,6 +5,7 @@ package sequent.keycloak.scanovate_authenticator;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static sequent.keycloak.scanovate_authenticator.OnPremSessionsTest.JPEG;
@@ -95,6 +96,26 @@ class IdentityVerificationResourceTest {
     assertEquals(401, resource.verifyToken("liveness", token, "proc-1", "wrong").getStatus());
     assertEquals(401, resource.verifyToken("liveness", "other", "proc-1", SECRET).getStatus());
     assertEquals(401, resource.verifyToken("liveness", null, null, null).getStatus());
+  }
+
+  @Test
+  void tellsTheCapturePageTheVerdictOfItsFaceCheck() {
+    String passing = sessions.create("proc-1", SECRET);
+    String failing = sessions.create("proc-1", SECRET);
+    String waiting = sessions.create("proc-1", SECRET);
+    resource.callback(
+        "liveness", passing, SECRET, OnPremSessionsTest.result("completed", true, JPEG));
+    resource.callback(
+        "liveness", failing, SECRET, OnPremSessionsTest.result("completed", false, JPEG));
+
+    assertEquals("{\"result\":\"passed\"}", resource.livenessResult(passing).getEntity());
+    assertEquals("{\"result\":\"failed\"}", resource.livenessResult(failing).getEntity());
+    assertEquals("{\"result\":\"pending\"}", resource.livenessResult(waiting).getEntity());
+    assertEquals("{\"result\":\"pending\"}", resource.livenessResult("forged").getEntity());
+    assertEquals("{\"result\":\"pending\"}", resource.livenessResult(null).getEntity());
+    // Asking uses nothing up: the result is still there for the final evaluation.
+    assertFalse(sessions.awaitResult(failing, 0).orElseThrow().passed());
+    assertTrue(sessions.awaitResult(passing, 0).orElseThrow().passed());
   }
 
   @Test

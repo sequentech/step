@@ -10,7 +10,9 @@
     <script src="{{file_qrcode_lib}}"></script>
     <style>
       body {
-        font-family: Arial, sans-serif;
+        /* Arial; Liberation Sans is its metric-compatible stand-in
+           where Arial is not installed (the PDF renderer). */
+        font-family: Arial, "Liberation Sans", sans-serif;
         margin: auto;
         max-width: 1024px;
         padding: 0 30px;
@@ -19,7 +21,6 @@
       @media print {
         @page {
           size: auto;
-          margin: 0 0.6in;
         }
         body {
           width: 100%;
@@ -197,47 +198,65 @@
         text-align: left;
       }
 
-      .candidates {
-        border-spacing: 1px;
-        background-color: black;
+      /* Candidates: three columns per page, one small table per contest.
+         Real hairline cell borders (border-collapse) replace the old
+         1px border-spacing on a black background.
+         The votes column is sized by its own content: it never wraps
+         (white-space: nowrap) and takes exactly the width "VOTES" needs,
+         and the name column takes the rest and wraps long names. This
+         holds when a browser enlarges small text (a minimum font size)
+         or zooms, since the widths follow the text actually drawn. */
+      .candidate-columns {
+        column-count: 3;
+        column-gap: 10pt;
+        column-fill: balance;
         margin-top: 16px;
         margin-bottom: 16px;
       }
 
-
-      .candidates .first-col {
-        width: 70%;
-      }
-      .candidates .second-col {
-        width: 30%;
+      .candidates {
+        width: 100%;
+        table-layout: auto;
+        border-collapse: collapse;
+        margin: 0 0 5pt 0;
+        font-size: 8pt;
+        line-height: 1.2;
       }
 
       .candidates td {
+        box-sizing: border-box;
+        border: 0.6pt solid black;
+        padding: 1.2pt 3pt;
         background-color: white;
-      }
-
-      .candidates thead td {
-        background-color: #eeece1;
-      }
-
-      .candidates thead td {
-        text-transform: uppercase;
-        font-weight: bold;
-        font-size: 10pt;
-      }
-
-      .candidates tbody tr.contest-title {
-        font-weight: bold;
-      }
-
-      .candidates tbody td {
         text-align: left;
         vertical-align: top;
-         font-size: 10pt;
       }
 
-      .candidates .votes {
+      .candidates td.name {
+        width: 100%;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .candidates td.votes {
+        width: 1%;
+        white-space: nowrap;
         text-align: right;
+      }
+
+      .candidates tr {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+
+      /* The contest's header row. In print it repeats at the top of each
+         column or page the contest runs into. "VOTES" uses the same size
+         as the contest name, so the two line up. */
+      .candidates thead tr.contest-title td {
+        background-color: #eeece1;
+        font-weight: bold;
+        text-transform: uppercase;
+        vertical-align: baseline;
       }
 
       .paragraph {
@@ -343,6 +362,7 @@
         display: none;
       }
 
+      td, th { overflow-wrap: anywhere; } thead { display: table-header-group; } tfoot { display: table-footer-group; } tr { break-inside: avoid; page-break-inside: avoid; }
     </style>
   </head>
   <body>

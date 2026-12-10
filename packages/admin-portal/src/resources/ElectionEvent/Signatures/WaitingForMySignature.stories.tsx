@@ -56,7 +56,7 @@ const meta = {
     beforeEach: async ({args}) => {
         const organization = organizationOf(args.organization)
         signingApi = fakeApi(await makePanel({}))
-        graphql = graphqlBoundary(signingHandlers(organization))
+        graphql = graphqlBoundary(signingHandlers(organization, {roles: args.permissions}))
         data = signingRecords(organization)
         return applyOverrides(organization)
     },
@@ -99,10 +99,10 @@ async function openList(canvasElement: HTMLElement, toSign: number) {
 const rows = (list: ReturnType<typeof within>): HTMLElement[] =>
     list.getAllByRole("button").filter((row: HTMLElement) => !!row.dataset.request)
 
-/** The roles the list's queries were sent with: one per sign permission whose requests Hasura lists. */
+/** The roles the list's queries were sent with: any sign permission held sends it. */
 const queryRoles = () =>
     graphql.calls
-        .filter(({name}) => name === "GetWaitingSigningRequests")
+        .filter(({name}) => name === "SigningWaitingRequests")
         .map(({headers}) => headers["x-hasura-role"])
 
 export const Sbei: Story = {
@@ -142,10 +142,8 @@ export const Sbei: Story = {
             signedRow.getByText(label("requests.expires", {time: "May 8, 2028, 19:32 PhST"}))
         ).toBeVisible()
         await expect(signedRow.getByText(label("waiting.signedByYou"))).toBeVisible()
-        // One query per sign permission held whose requests Hasura lists, as that role.
-        expect(new Set(queryRoles())).toEqual(
-            new Set([IPermissions.SIGN_CLOSE_VOTING, IPermissions.SIGN_GENERATE_ELECTION_RETURNS])
-        )
+        // One query, as the first sign permission held: the server reads every role.
+        expect(new Set(queryRoles())).toEqual(new Set([IPermissions.SIGN_CLOSE_VOTING]))
 
         // A row opens the request's panel.
         await userEvent.click(rows(list)[1])

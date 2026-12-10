@@ -115,9 +115,15 @@ RUN set -eux; \
 # The same dependencies create system users, and useradd stamps /etc/shadow
 # with the day it runs: two builds on either side of midnight differ. With
 # SOURCE_DATE_EPOCH (a BuildKit built-in argument) it records that day instead.
+#
+# fonts-liberation gives Chromium Liberation Sans, Serif and Mono, which are
+# metric-compatible with Arial, Times New Roman and Courier New: fontconfig's
+# own 30-metric-aliases.conf maps those names to them, so a report styled in
+# Arial breaks lines as it does on a desktop. Without it, only DejaVu is
+# installed and Arial falls back to the wider DejaVu Sans (sequentech/meta#15620).
 ARG SOURCE_DATE_EPOCH
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libssl3 chromium ca-certificates wget software-properties-common \
+    && apt-get install -y --no-install-recommends libssl3 chromium fonts-liberation ca-certificates wget software-properties-common \
     && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/dpkg.log /var/log/alternatives.log \
         /var/cache/ldconfig/aux-cache /var/cache/fontconfig /var/log/fontconfig.log /etc/machine-id /var/lib/dbus/machine-id
 RUN update-ca-certificates

@@ -14,7 +14,8 @@ use rocket::{
     routes,
 };
 use sequent_core::services::connection::{
-    AuthHeaders, DatafixClaims, LastDatafixAccessToken, UserLocation,
+    AuthHeaders, BearerToken, DatafixClaims, LastDatafixAccessToken,
+    UserLocation,
 };
 use sequent_core::services::jwt::JwtClaims;
 use serde_json::{json, Value};
@@ -29,6 +30,14 @@ fn headers(auth: AuthHeaders) -> String {
 #[get("/claims")]
 fn claims(claims: JwtClaims) -> String {
     claims.hasura_claims.tenant_id
+}
+#[get("/bearer")]
+fn bearer(bearer: BearerToken) -> rocket::serde::json::Json<Value> {
+    rocket::serde::json::Json(json!({
+        "tenant": bearer.claims.hasura_claims.tenant_id,
+        "token": bearer.token(),
+        "debug": format!("{bearer:?}"),
+    }))
 }
 #[get("/location")]
 fn location(location: UserLocation) -> String {
@@ -98,6 +107,30 @@ fn voter_claims(issuer: &str) -> Value {
             "x-hasura-user-id": "voter", "x-hasura-allowed-roles": ["user"]}})
 }
 
+/// Authorization headers the bearer guards refuse: another scheme, no token,
+/// a malformed one, `claims` unsigned or expired, and a token from an
+/// untrusted issuer.
+fn refused_authorizations(claims: &Value) -> Vec<String> {
+    let unsigned = format!(
+        "fixture.{}.unsigned",
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).unwrap())
+    );
+    let untrusted = signing::token(&voter_claims(
+        "https://untrusted.example/realms/tenant-north",
+    ));
+    let mut stale = claims.clone();
+    stale["exp"] = json!(1);
+    vec![
+        "Basic synthetic".to_string(),
+        "Bearer".to_string(),
+        "Bearer malformed".to_string(),
+        "Bearer h.!.s".to_string(),
+        format!("Bearer {unsigned}"),
+        format!("Bearer {untrusted}"),
+        format!("Bearer {}", signing::token(&stale)),
+    ]
+}
+
 #[rocket::async_test]
 async fn claims_guard_requires_bearer_syntax_and_verified_claims() {
     let client = Client::tracked(
@@ -112,24 +145,7 @@ async fn claims_guard_requires_bearer_syntax_and_verified_claims() {
         Status::Unauthorized
     );
     let claims = voter_claims(&signing::issuer_of("north"));
-    let unsigned = format!(
-        "fixture.{}.unsigned",
-        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap())
-    );
-    let untrusted = signing::token(&voter_claims(
-        "https://untrusted.example/realms/tenant-north",
-    ));
-    let mut stale = claims.clone();
-    stale["exp"] = json!(1);
-    for authorization in [
-        "Basic synthetic".to_string(),
-        "Bearer".to_string(),
-        "Bearer malformed".to_string(),
-        "Bearer h.!.s".to_string(),
-        format!("Bearer {unsigned}"),
-        format!("Bearer {untrusted}"),
-        format!("Bearer {}", signing::token(&stale)),
-    ] {
+    for authorization in refused_authorizations(&claims) {
         assert_eq!(
             client
                 .get("/claims")
@@ -154,6 +170,55 @@ async fn claims_guard_requires_bearer_syntax_and_verified_claims() {
             .await
             .unwrap(),
         "north"
+    );
+}
+
+/// The bearer guard refuses what the claims guard refuses, and keeps the
+/// verified token exactly as sent, for a route to pass on. Its debug output,
+/// a logging boundary, shows neither the token nor the claims.
+#[rocket::async_test]
+async fn bearer_guard_keeps_the_verified_token_as_sent_and_hides_it_from_debug()
+{
+    let client = Client::tracked(
+        rocket::build()
+            .manage(signing::issuers())
+            .mount("/", routes![bearer]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        client.get("/bearer").dispatch().await.status(),
+        Status::Unauthorized
+    );
+    let claims = voter_claims(&signing::issuer_of("north"));
+    for authorization in refused_authorizations(&claims) {
+        assert_eq!(
+            client
+                .get("/bearer")
+                .header(Header::new("Authorization", authorization.clone()))
+                .dispatch()
+                .await
+                .status(),
+            Status::Unauthorized,
+            "{authorization}"
+        );
+    }
+    let token = signing::token(&claims);
+    let kept: Value = client
+        .get("/bearer")
+        .header(Header::new("Authorization", format!("Bearer {token}")))
+        .dispatch()
+        .await
+        .into_json()
+        .await
+        .unwrap();
+    assert_eq!(
+        kept,
+        json!({
+            "tenant": "north",
+            "token": token,
+            "debug": "BearerToken(<redacted>)",
+        })
     );
 }
 
