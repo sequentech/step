@@ -127,11 +127,10 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
     )?;
     // Valid votes include the blank ones, as in the electronic tally:
     // `ContestResult::calculate_percentages` subtracts them to get the
-    // candidate percentage base.
-    let count_valid = match content.total_valid_votes {
-        Some(total_valid_votes) => total_valid_votes,
-        None => checked_count_sum([votes_for_candidates, count_blank], "total_valid_votes")?,
-    };
+    // candidate percentage base. They are derived from the counts rather than
+    // read from the sheet's own total, which validation does not compare with
+    // the candidate votes.
+    let count_valid = checked_count_sum([votes_for_candidates, count_blank], "total_valid_votes")?;
 
     let total_votes = checked_count_sum([count_valid, count_invalid], "total_votes")?;
 
@@ -288,11 +287,9 @@ mod tests {
     }
 
     #[test]
-    fn process_tally_sheet_takes_the_sheet_valid_votes_and_excludes_blank_from_percentages() {
+    fn process_tally_sheet_excludes_blank_votes_from_candidate_percentages() {
         let mut sheet = tally_sheet([3, 2], 0, 0);
-        let content = sheet.content.as_mut().expect("content");
-        content.total_blank_votes = Some(10);
-        content.total_valid_votes = Some(15);
+        sheet.content.as_mut().expect("content").total_blank_votes = Some(10);
 
         let result =
             process_tally_sheet(&sheet, &contest()).expect("the sheet should be processed");
@@ -303,14 +300,18 @@ mod tests {
     }
 
     #[test]
-    fn process_tally_sheet_without_valid_votes_counts_candidate_and_blank_votes() {
+    fn process_tally_sheet_derives_valid_votes_instead_of_reading_the_sheet_total() {
         let mut sheet = tally_sheet([3, 2], 0, 0);
-        sheet.content.as_mut().expect("content").total_blank_votes = Some(10);
+        let content = sheet.content.as_mut().expect("content");
+        content.total_blank_votes = Some(0);
+        content.total_valid_votes = Some(0);
+        content.total_votes = Some(0);
 
         let result =
             process_tally_sheet(&sheet, &contest()).expect("the sheet should be processed");
 
-        assert_eq!(result.total_valid_votes, 15);
+        assert_eq!(result.total_valid_votes, 5);
+        assert_eq!(result.total_votes, 5);
         assert_eq!(percentage_of(&result, "candidate-a"), 60.0);
         assert_eq!(percentage_of(&result, "candidate-b"), 40.0);
     }
@@ -340,7 +341,9 @@ mod tests {
 
     #[test]
     fn process_tally_sheet_rejects_vote_totals_beyond_the_counter_range() {
-        let sheet = tally_sheet([u64::MAX, 0], 0, 1);
+        // Candidate and blank votes add up to u64::MAX, so only adding the
+        // invalid vote overflows.
+        let sheet = tally_sheet([u64::MAX - 1, 0], 0, 1);
 
         assert!(process_tally_sheet(&sheet, &contest()).is_err());
     }
