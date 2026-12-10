@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Vote notifications | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4681/docs/developers/vote_notifications"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Vote notifications | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4681/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4681/docs/developers/vote_notifications"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4681/docs/developers/vote_notifications" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4681/docs/developers/vote_notifications" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Vote notifications","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4681/docs/developers/vote_notifications"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4681/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4681/assets/js/runtime~main.02f13303.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4681/assets/js/runtime~main.e9095d61.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4681/assets/js/main.47d7bdda.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -37,7 +37,10 @@ the four vote notification hooks. Windmill calls the hooks of the one plugin
 the settings name, never of every plugin that declares them.</p>
 <p>Plugins are loaded when a process starts, from the <code>plugins/</code> prefix of the
 public bucket and of the private bucket. A plugin with a contract that must
-not be downloadable goes in the private bucket. Every Windmill process that
+not be downloadable goes in the private bucket. Only files with a <code>.wasm</code>
+name are loaded. Plugin names are unique: the public bucket is read first,
+and a second file that registers a name already taken is not loaded and is
+reported in the log. Every Windmill process that
 runs the relay or delivery, and the <code>vote_notifications</code> command, loads them;
 a new or changed plugin file needs those processes restarted. While the
 plugin of an election event is not loaded, its voter events and notifications
@@ -72,7 +75,8 @@ stores no second notification.</li>
 <code>--vote-notifications-interval</code>) claims the notifications that are due for
 a 120-second lease, sends each outside any transaction and records the
 result. A notification whose attempt never reported back is sent again
-when its lease ends.</li>
+when its lease ends. If the earlier attempt reports after that, only a
+delivery is recorded.</li>
 </ol>
 <p>The relay runs on the electoral log beat queue, like the other outbox relay.
 Delivery calls a system outside the platform, so it runs on the communication
@@ -84,7 +88,9 @@ that vote&#x27;s time, once the vote is valid:</p>
 if the vote is discarded, or if it is still in progress after 24 hours.
 Waiting rows do not delay those of valid votes.</li>
 <li class="">While the settings cannot be read or their plugin is not loaded, rows
-wait. If the annotation was removed, they are dropped.</li>
+wait. If the annotation was removed, they are dropped. The rows of an
+election event that waits do not delay those of other election events: a
+run reports the election event once and passes over its rows.</li>
 </ul>
 <p>A notification that is not delivered within the retry window becomes
 <code>expired</code>; so does one whose last attempt never reported back, once the
