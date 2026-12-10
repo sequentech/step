@@ -736,6 +736,12 @@ impl ExplicitImplicitCount {
         ExplicitImplicitCount { explicit, implicit }
     }
 
+    /// Adds `other` to these counts.
+    ///
+    /// # Errors
+    /// Fails when the explicit or implicit sum does not fit in u64, or when
+    /// both fit but their combined total, which [`Self::total`] adds up, does
+    /// not.
     pub fn aggregate(&self, other: &ExplicitImplicitCount) -> Result<ExplicitImplicitCount> {
         let aggregate = ExplicitImplicitCount {
             explicit: checked_count_sum([self.explicit, other.explicit], "explicit")?,
@@ -764,6 +770,10 @@ impl InvalidVotes {
         InvalidVotes(ExplicitImplicitCount::new(explicit, implicit))
     }
 
+    /// Adds `other` to these counts.
+    ///
+    /// # Errors
+    /// Fails as [`ExplicitImplicitCount::aggregate`] does.
     #[instrument]
     pub fn aggregate(&self, other: &InvalidVotes) -> Result<InvalidVotes> {
         Ok(InvalidVotes(self.0.aggregate(&other.0)?))
@@ -793,6 +803,10 @@ impl BlankVotes {
         BlankVotes(ExplicitImplicitCount::new(explicit, implicit))
     }
 
+    /// Adds `other` to these counts.
+    ///
+    /// # Errors
+    /// Fails as [`ExplicitImplicitCount::aggregate`] does.
     #[instrument]
     pub fn aggregate(&self, other: &BlankVotes) -> Result<BlankVotes> {
         Ok(BlankVotes(self.0.aggregate(&other.0)?))
@@ -837,6 +851,11 @@ pub struct ExtendedMetricsContest {
 }
 
 impl ExtendedMetricsContest {
+    /// Adds `other` to these metrics.
+    ///
+    /// # Errors
+    /// Fails when any summed metric, including the per-channel vote counts,
+    /// does not fit in u64.
     #[instrument(skip_all)]
     pub fn aggregate(&self, other: &ExtendedMetricsContest) -> Result<ExtendedMetricsContest> {
         let mut result = self.clone();
