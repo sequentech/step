@@ -72,11 +72,13 @@ submit their ballot. Set it in the Election's **Data** tab, under
 It applies only to Online ballots. A ballot is accepted in the grace period
 when all of these hold:
 
-1. The voter signed in before the close. With a scheduled close, signing in
-   at that exact time still counts.
-2. The ballot arrives within the grace period after the close. With a
-   scheduled close, it can arrive at the close plus the grace period exactly;
-   without one, it must arrive before that.
+1. The voter signed in before the close. When the close is a scheduled close
+   or an Election Event End Voting Period, signing in at that exact time still
+   counts.
+2. The ballot arrives within the grace period after the close. When the close
+   is a scheduled close or an Election Event End Voting Period, it can arrive
+   at the close plus the grace period exactly; when it is the time Online was
+   stopped, it must arrive before that.
 3. Online voting was running at the close: started before it and not paused
    since.
 
