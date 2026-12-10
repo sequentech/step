@@ -113,11 +113,11 @@ least once.
    accepted vote always has its event and a refused vote has none.
 2. **The relay.** The `relay_voter_event_outbox` beat task (every 2 seconds,
    `--voter-events-interval`) resolves each row from committed data and
-   deletes it. When the voter has a valid vote in every election that has a
-   published ballot style for the area they voted in, the same transaction
-   stores a row in `sequent_backend.notification_outbox`, unique per election
-   event and voter. A revote, or two votes committed at the same moment,
-   stores no second notification.
+   deletes it. When the voter has a valid vote in every election they have a
+   ballot to cast in (see below), the same transaction stores a row in
+   `sequent_backend.notification_outbox`, unique per election event and
+   voter. A revote, or two votes committed at the same moment, stores no
+   second notification.
 3. **Delivery.** The `deliver_vote_notifications` beat task (every 2 seconds,
    `--vote-notifications-interval`) claims the notifications that are due for
    a 120-second lease, sends each outside any transaction and records the
@@ -126,6 +126,25 @@ least once.
    delivery is recorded.
 
 The relay runs on the electoral log beat queue, like the other outbox relay.
+
+### When a voter has cast all their ballots
+
+The relay counts the elections the voting portal gives the voter a ballot
+for: those with a published ballot style for the area the voter voted in,
+without
+
+- the elections the voter's session was not authorized for. The elections
+  in the session's `authorized-election-ids` claim are stored with each
+  vote's row in the outbox, so a voter restricted to some of the area's
+  elections is finished once those have a vote;
+- the elections whose published ballot style has only acclaimed contests.
+  The voting portal shows such an election and casts no ballot for it.
+
+The voter has cast all their ballots when each of the remaining elections
+has a valid vote of theirs. The notification follows the last of those
+votes, so it can precede the voter's visit to an election with only
+acclaimed contests. An election whose ballot style has no contests, or
+cannot be read, is waited for.
 Delivery calls a system outside the platform, so it runs on the communication
 queue, where a slow endpoint cannot delay the relays.
 

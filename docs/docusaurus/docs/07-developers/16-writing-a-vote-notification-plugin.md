@@ -64,7 +64,9 @@ An `event` is:
 ```
 
 `all_ballots_cast` is true when the voter has a valid vote in every election
-with a published ballot style for their area. Each of `notifications` has
+they have a ballot to cast in, as
+[Vote notifications](./15-vote-notifications.md#when-a-voter-has-cast-all-their-ballots)
+defines it. Each of `notifications` has
 `notification_id`, `key`, `event`, `status` and `delivered_at`.
 
 What an error means depends on the hook:
