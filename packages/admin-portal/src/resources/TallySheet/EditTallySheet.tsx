@@ -643,11 +643,17 @@ export const EditTallySheet: React.FC<EditTallySheetProps> = (props) => {
             }
             candidatesResultsTemp[candidate.candidate_id] = candidateTemp
         }
-        const resultsTemp = normalizeAreaContestResults({
+        // Normalization drops a count past Number.MAX_SAFE_INTEGER as missing:
+        // never save the sheet without it, even when submitted with Enter.
+        const enteredResults = {
             ...results,
             invalid_votes: invalids,
             candidate_results: candidatesResultsTemp,
-        })
+        }
+        if (outOfRangeCountErrors(enteredResults).length > 0) {
+            return
+        }
+        const resultsTemp = normalizeAreaContestResults(enteredResults)
 
         const tallySheetData:
             | Sequent_Backend_Tally_Sheet
