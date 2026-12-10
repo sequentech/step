@@ -26,7 +26,9 @@ def build_candidates(battery, branch):
         if not levels or len(levels) != len(set(levels)):
             raise ValueError(f"{battery['id']}: empty or duplicate levels for {name}")
 
-    exclusions = battery.get("exclude", [])
+    exclusions = battery.get("exclude", []) + battery.get("branch_exclude", {}).get(
+        branch, []
+    )
     required = {
         case["id"]: case["when"]
         for case in battery.get("must", [])
@@ -101,6 +103,13 @@ def main():
         help="Replay one stable case ID, including rows outside the reduced plan",
     )
     args = parser.parse_args()
+    batteries = {
+        name: battery
+        for name, battery in batteries.items()
+        if args.branch in battery.get("branches", [args.branch])
+    }
+    if args.battery and args.battery not in batteries:
+        parser.error(f"{args.battery} is unavailable on {args.branch}")
     if args.format is None:
         args.format = "stories" if args.case else "summary"
     if args.case and args.format == "summary":
@@ -136,7 +145,6 @@ def main():
                     if sentence.startswith(
                         (
                             "The ",
-                            "A ",
                             "An ",
                             "One ",
                             "Two ",
