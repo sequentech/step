@@ -839,11 +839,13 @@ pub async fn save_result_documents(
             let area_blank_ballots_count = area_blank_ballots
                 .map(|(count, _)| {
                     i32::try_from(count).map_err(|_| {
-                        anyhow!("blank ballots ({count}) does not fit the results tables")
+                        anyhow!(
+                            "Area {}: blank ballots ({count}) does not fit the results tables",
+                            area.id
+                        )
                     })
                 })
-                .transpose()
-                .with_context(|| format!("Area {}", area.id))?;
+                .transpose()?;
             // Percentage over total votes cast, not census: a blank ballot
             // is a valid cast ballot, matching results.rs/generate_db.rs.
             let area_blank_ballots_percent = area_blank_ballots
