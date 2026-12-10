@@ -27,7 +27,7 @@ verify --server-url http://b3:50051 \
 
 Every message on a board refers to the board's configuration, which lists the protocol manager and trustee public keys and the threshold. The verifier always prints the full hex encoded hash of that configuration.
 
-When `--expected-cfg-hash` is given, the verifier stops with an error unless the board's configuration has exactly that hash. Obtain the expected value independently of the board being verified. Without the option, the verifier logs a warning with the board's configuration hash, which must then be compared by hand with its expected value.
+When `--expected-cfg-hash` is given, the verifier stops with an error unless the board's configuration has exactly that hash. Obtain the expected value independently of the board being verified. It is the SHA-512 digest of the serialized `Configuration` artifact that the protocol manager posts to the board, so whoever holds that artifact can compute it with `sha512sum`. Without the option, the verifier logs a warning with the board's configuration hash, which must then be compared by hand with its expected value.
 
 ## Exit status
 
