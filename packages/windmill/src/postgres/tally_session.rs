@@ -63,7 +63,13 @@ impl TryFrom<Row> for TallySessionWrapper {
     }
 }
 
-#[instrument(skip(hasura_transaction), err)]
+// `area_ids` and `annotations` grow with the number of areas, so the span
+// records how many areas there are instead of listing them.
+#[instrument(
+    skip(hasura_transaction, area_ids, annotations),
+    fields(area_ids = area_ids.len()),
+    err
+)]
 pub async fn insert_tally_session(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
