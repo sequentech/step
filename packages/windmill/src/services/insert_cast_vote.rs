@@ -898,7 +898,6 @@ async fn check_status(
             "Election event is archived".to_string(),
         ));
     }
-    let now = ISO8601::now();
 
     let auth_time_local: DateTime<Local> = if let Some(auth_time_int) = *auth_time {
         if let Ok(auth_time_parsed) = ISO8601::timestamp_ms_utc_to_date_opt(auth_time_int) {
@@ -941,6 +940,9 @@ async fn check_status(
     )
     .await
     .map_err(|e| CastVoteError::CheckStatusInternalFailed(e.to_string()))?;
+    // Read the clock after the status: a close committed while it was being
+    // loaded must not find `now` still before that close.
+    let now = ISO8601::now();
 
     // these dates are used to check by scheduled event date
     // (even if the even hasn't been executed)

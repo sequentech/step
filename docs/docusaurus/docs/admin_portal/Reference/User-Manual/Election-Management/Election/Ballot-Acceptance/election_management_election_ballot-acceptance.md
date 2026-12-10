@@ -43,8 +43,8 @@ scheduled event. Archived schedules don't count.
 
 An End Voting Period for the whole Election Event (no Election selected)
 closes Online in each Election when it runs. For an Election without a
-scheduled close of its own, it also decides the grace period (see below), but
-it doesn't stop open voting.
+scheduled close of its own, its date also decides the grace period (see
+below). Until the schedule runs, that date alone doesn't stop open voting.
 
 ## Online ballots
 
