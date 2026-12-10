@@ -1111,3 +1111,41 @@ fn the_demo_refusal_is_final_and_named() {
         "demo_publication"
     );
 }
+
+#[test]
+fn early_vote_needs_early_voting_enabled_in_the_election() {
+    let channels = |early_voting| VotingChannels {
+        online: Some(true),
+        early_voting,
+        ..Default::default()
+    };
+    for early_voting in [None, Some(false)] {
+        assert!(matches!(
+            check_effective_channel_enabled(
+                VotingStatusChannel::ONLINE,
+                VotingStatusChannel::EARLY_VOTING,
+                &channels(early_voting),
+            ),
+            Err(CastVoteError::VotingChannelNotEnabled(_))
+        ));
+    }
+    assert_eq!(
+        check_effective_channel_enabled(
+            VotingStatusChannel::ONLINE,
+            VotingStatusChannel::EARLY_VOTING,
+            &channels(Some(true)),
+        )
+        .unwrap(),
+        VotingStatusChannel::EARLY_VOTING
+    );
+    // A vote on its own channel was already checked against it.
+    assert_eq!(
+        check_effective_channel_enabled(
+            VotingStatusChannel::ONLINE,
+            VotingStatusChannel::ONLINE,
+            &channels(None),
+        )
+        .unwrap(),
+        VotingStatusChannel::ONLINE
+    );
+}

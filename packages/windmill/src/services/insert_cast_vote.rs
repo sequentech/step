@@ -1685,7 +1685,7 @@ pub(crate) async fn check_status(
     )
     .await?;
 
-    check_status_with_loaded_election(
+    let effective_voting_channel = check_status_with_loaded_election(
         now,
         auth_time_local,
         voting_channel,
@@ -1694,7 +1694,29 @@ pub(crate) async fn check_status(
         &election_status,
         &election_presentation,
         election_id,
+    )?;
+    check_effective_channel_enabled(
+        voting_channel,
+        effective_voting_channel,
+        &election_voting_channels,
     )
+}
+
+/// An early vote also needs Early voting enabled in the election: an
+/// event-wide Start opens it in every election of the event.
+fn check_effective_channel_enabled(
+    voting_channel: VotingStatusChannel,
+    effective_voting_channel: VotingStatusChannel,
+    election_voting_channels: &VotingChannels,
+) -> Result<VotingStatusChannel, CastVoteError> {
+    if effective_voting_channel != voting_channel
+        && effective_voting_channel.channel_from(election_voting_channels) != Some(true)
+    {
+        return Err(CastVoteError::VotingChannelNotEnabled(format!(
+            "Voting Channel {effective_voting_channel:?} is not enabled in the election"
+        )));
+    }
+    Ok(effective_voting_channel)
 }
 
 /// With the Ballot Box Seal Policy set to Seal at close, voting into a
