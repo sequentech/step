@@ -25418,6 +25418,7 @@ columns and relationships of "sequent_backend.voter_event_outbox"
 """
 type voter_event_outbox {
   area_id: uuid!
+  authorized_election_ids: String
   cast_vote_id: uuid!
   created_at: timestamptz!
   election_event_id: uuid!
@@ -25453,6 +25454,7 @@ input voter_event_outbox_bool_exp {
   _not: voter_event_outbox_bool_exp
   _or: [voter_event_outbox_bool_exp!]
   area_id: uuid_comparison_exp
+  authorized_election_ids: String_comparison_exp
   cast_vote_id: uuid_comparison_exp
   created_at: timestamptz_comparison_exp
   election_event_id: uuid_comparison_exp
@@ -25478,6 +25480,7 @@ input type for inserting data into table "sequent_backend.voter_event_outbox"
 """
 input voter_event_outbox_insert_input {
   area_id: uuid
+  authorized_election_ids: String
   cast_vote_id: uuid
   created_at: timestamptz
   election_event_id: uuid
@@ -25491,6 +25494,7 @@ input voter_event_outbox_insert_input {
 """aggregate max on columns"""
 type voter_event_outbox_max_fields {
   area_id: uuid
+  authorized_election_ids: String
   cast_vote_id: uuid
   created_at: timestamptz
   election_event_id: uuid
@@ -25504,6 +25508,7 @@ type voter_event_outbox_max_fields {
 """aggregate min on columns"""
 type voter_event_outbox_min_fields {
   area_id: uuid
+  authorized_election_ids: String
   cast_vote_id: uuid
   created_at: timestamptz
   election_event_id: uuid
@@ -25538,6 +25543,7 @@ Ordering options when selecting data from "sequent_backend.voter_event_outbox".
 """
 input voter_event_outbox_order_by {
   area_id: order_by
+  authorized_election_ids: order_by
   cast_vote_id: order_by
   created_at: order_by
   election_event_id: order_by
@@ -25562,6 +25568,8 @@ enum voter_event_outbox_select_column {
   """column name"""
   area_id
   """column name"""
+  authorized_election_ids
+  """column name"""
   cast_vote_id
   """column name"""
   created_at
@@ -25584,6 +25592,7 @@ input type for updating data in table "sequent_backend.voter_event_outbox"
 """
 input voter_event_outbox_set_input {
   area_id: uuid
+  authorized_election_ids: String
   cast_vote_id: uuid
   created_at: timestamptz
   election_event_id: uuid
@@ -25607,6 +25616,7 @@ input voter_event_outbox_stream_cursor_input {
 """Initial value of the column from where the streaming should start"""
 input voter_event_outbox_stream_cursor_value_input {
   area_id: uuid
+  authorized_election_ids: String
   cast_vote_id: uuid
   created_at: timestamptz
   election_event_id: uuid
@@ -25623,6 +25633,8 @@ update columns of table "sequent_backend.voter_event_outbox"
 enum voter_event_outbox_update_column {
   """column name"""
   area_id
+  """column name"""
+  authorized_election_ids
   """column name"""
   cast_vote_id
   """column name"""
