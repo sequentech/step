@@ -2,13 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sequent_core::services::tally_sheet_validation::{
-    resolve_max_marks_per_ballot, validate_area_contest_results, validate_ballot_box_blank_ballots,
-    TallySheetValidationError,
+    resolve_max_marks_per_ballot, validate_area_contest_results_excluding,
+    validate_ballot_box_blank_ballots, TallySheetValidationError,
 };
-use sequent_core::types::hasura::core::Contest;
+use sequent_core::types::hasura::core::{Candidate, Contest};
 use sequent_core::types::tally_sheet_import::TallySheetImportValidationError;
 use sequent_core::types::tally_sheets::{AreaContestResults, VotingChannel};
 use tracing::instrument;
@@ -35,6 +35,28 @@ pub fn contest_max_marks_per_ballot(contest: &Contest) -> Result<u64, TallySheet
     )
 }
 
+/// Ids of the contest's explicit blank and explicit invalid candidates. Their
+/// votes are counted in the sheet's blank and invalid totals, so they are left
+/// out of the candidate marks, as velvet's tally does.
+pub fn explicit_candidate_ids(candidates: &[Candidate]) -> HashSet<String> {
+    candidates
+        .iter()
+        .filter(|candidate| {
+            ["is_explicit_blank", "is_explicit_invalid"]
+                .iter()
+                .any(|key| {
+                    candidate
+                        .presentation
+                        .as_ref()
+                        .and_then(|presentation| presentation.get(*key))
+                        .and_then(|value| value.as_bool())
+                        .unwrap_or(false)
+                })
+        })
+        .map(|candidate| candidate.id.clone())
+        .collect()
+}
+
 #[instrument(skip_all)]
 pub fn validate_import_content(
     channel: &VotingChannel,
@@ -42,6 +64,7 @@ pub fn validate_import_content(
     contest_external_id: &str,
     content: &AreaContestResults,
     contest: &Contest,
+    explicit_candidate_ids: &HashSet<String>,
 ) -> Vec<TallySheetImportValidationError> {
     if contest.is_acclaimed.unwrap_or(false) {
         return vec![error(
@@ -64,9 +87,11 @@ pub fn validate_import_content(
     // error: running the bound checks against a guessed bound would bury it
     // under misleading arithmetic failures.
     let shared_errors = match contest_max_marks_per_ballot(contest) {
-        Ok(max_marks_per_ballot) => {
-            validate_area_contest_results(content, Some(max_marks_per_ballot))
-        }
+        Ok(max_marks_per_ballot) => validate_area_contest_results_excluding(
+            content,
+            Some(max_marks_per_ballot),
+            explicit_candidate_ids,
+        ),
         Err(error) => vec![error],
     };
     shared_errors
@@ -319,6 +344,7 @@ mod tests {
             "contest-1",
             &content,
             &contest(Some(3), Some("single-transferable-vote"), None),
+            &HashSet::new(),
         );
 
         let codes = errors
@@ -359,6 +385,7 @@ mod tests {
             "contest-1",
             &content,
             &contest(None, None, None),
+            &HashSet::new(),
         );
 
         assert!(errors.is_empty());
@@ -379,6 +406,7 @@ mod tests {
             "mayor",
             &content,
             &acclaimed,
+            &HashSet::new(),
         );
 
         assert_eq!(errors.len(), 1);
@@ -423,6 +451,7 @@ mod tests {
             "contest-1",
             &content,
             &contest(None, None, None),
+            &HashSet::new(),
         );
         let codes = errors
             .into_iter()
@@ -480,6 +509,7 @@ mod tests {
             "contest-1",
             &content,
             &contest(Some(2), Some("plurality-at-large"), None),
+            &HashSet::new(),
         );
 
         assert!(errors.is_empty());
@@ -525,6 +555,127 @@ mod tests {
             "contest-1",
             &content,
             &contest(Some(2), Some("plurality-at-large"), None),
+            &HashSet::new(),
+        );
+        let codes = errors
+            .into_iter()
+            .map(|error| error.code)
+            .collect::<Vec<_>>();
+
+        assert_eq!(codes, vec!["invalid_total_valid_votes"]);
+    }
+
+    fn explicit_option_content(ana: u64, blank_option: u64) -> AreaContestResults {
+        AreaContestResults {
+            area_id: "area-1".to_string(),
+            contest_id: "contest-1".to_string(),
+            total_votes: Some(3),
+            total_valid_votes: Some(3),
+            invalid_votes: Some(InvalidVotes {
+                total_invalid: Some(0),
+                implicit_invalid: Some(0),
+                explicit_invalid: Some(0),
+            }),
+            total_blank_votes: Some(1),
+            blank_ballots: None,
+            census: Some(3),
+            candidate_results: HashMap::from([
+                (
+                    "ana".to_string(),
+                    CandidateResults {
+                        candidate_id: "ana".to_string(),
+                        total_votes: Some(ana),
+                    },
+                ),
+                (
+                    "ben".to_string(),
+                    CandidateResults {
+                        candidate_id: "ben".to_string(),
+                        total_votes: Some(1),
+                    },
+                ),
+                (
+                    "blank-option".to_string(),
+                    CandidateResults {
+                        candidate_id: "blank-option".to_string(),
+                        total_votes: Some(blank_option),
+                    },
+                ),
+            ]),
+            annotations: None,
+        }
+    }
+
+    fn candidate(id: &str, presentation: Option<serde_json::Value>) -> Candidate {
+        Candidate {
+            id: id.to_string(),
+            tenant_id: "tenant-1".to_string(),
+            election_event_id: "event-1".to_string(),
+            contest_id: Some("contest-1".to_string()),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            description: None,
+            r#type: None,
+            presentation,
+            is_public: None,
+            image_document_id: None,
+            external_id: None,
+        }
+    }
+
+    #[test]
+    fn explicit_candidate_ids_picks_explicit_blank_and_invalid_candidates() {
+        let candidates = vec![
+            candidate("ana", Some(json!({"is_explicit_blank": false}))),
+            candidate("blank-option", Some(json!({"is_explicit_blank": true}))),
+            candidate("invalid-option", Some(json!({"is_explicit_invalid": true}))),
+            candidate("ben", None),
+        ];
+
+        assert_eq!(
+            explicit_candidate_ids(&candidates),
+            HashSet::from(["blank-option".to_string(), "invalid-option".to_string()])
+        );
+    }
+
+    #[test]
+    fn accepts_votes_on_an_explicit_blank_option() {
+        // 3 ballots, one each for Ana, Ben and the Blank vote option.
+        let candidates = vec![
+            candidate("ana", None),
+            candidate("ben", None),
+            candidate("blank-option", Some(json!({"is_explicit_blank": true}))),
+        ];
+
+        let errors = validate_import_content(
+            &VotingChannel::PAPER,
+            "Precinct 1",
+            "contest-1",
+            &explicit_option_content(1, 1),
+            &contest(Some(1), Some("plurality-at-large"), None),
+            &explicit_candidate_ids(&candidates),
+        );
+
+        assert!(errors.is_empty(), "sheet refused: {errors:?}");
+    }
+
+    #[test]
+    fn rejects_real_marks_above_the_ballots_with_an_explicit_blank_option() {
+        let candidates = vec![
+            candidate("ana", None),
+            candidate("ben", None),
+            candidate("blank-option", Some(json!({"is_explicit_blank": true}))),
+        ];
+
+        let errors = validate_import_content(
+            &VotingChannel::PAPER,
+            "Precinct 1",
+            "contest-1",
+            &explicit_option_content(2, 1),
+            &contest(Some(1), Some("plurality-at-large"), None),
+            &explicit_candidate_ids(&candidates),
         );
         let codes = errors
             .into_iter()
