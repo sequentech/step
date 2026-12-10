@@ -861,6 +861,24 @@ mod tests {
         assert_incomplete(verify_board::<RistrettoCtx>(without_batches, None));
     }
 
+    /// A batch whose Ballots message is missing has no verification target;
+    /// its mixes, decryption factors and plaintexts must still be required.
+    #[test]
+    fn verifier_requires_ballots_for_every_batch() {
+        let messages = run_board(RistrettoCtx, 2);
+
+        let without_ballots: Vec<(Message, i64)> = messages
+            .iter()
+            .filter(|(m, _)| {
+                !(m.statement.get_kind() == StatementType::Ballots
+                    && m.statement.get_batch_number() == 2)
+            })
+            .map(|(m, id)| (m.try_clone().unwrap(), *id))
+            .collect();
+        assert!(without_ballots.len() < messages.len());
+        assert_incomplete(verify_board::<RistrettoCtx>(without_ballots, None));
+    }
+
     /// The datalog verdict must depend on the verifier's own confirmation that
     /// it recomputed the plaintexts, not only on the published records.
     #[test]
