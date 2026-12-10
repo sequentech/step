@@ -12,7 +12,7 @@
 #[path = "support/schema.rs"]
 mod schema;
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Duration, Local, Utc};
 use deadpool_postgres::Transaction;
 use sequent_core::ballot::VotingStatusChannel;
 use sequent_core::types::hasura::core::{
@@ -1806,11 +1806,13 @@ async fn claim_report_run_records_the_transaction_time_in_utc() {
     let w = World::new(&tx, ids!()).await;
     report_with_cron_config(&tx, &w, produced_at(Some("2026-01-01T10:00:00.000000"))).await;
 
+    let an_hour_ago = now(&tx).await - Duration::hours(1);
     let recorded = reports::claim_report_run(
         &tx,
         &w.tenant,
         &w.id(10),
         Some("2026-01-01T10:00:00.000000"),
+        an_hour_ago,
     )
     .await
     .unwrap();
@@ -1822,13 +1824,37 @@ async fn claim_report_run_records_the_transaction_time_in_utc() {
 }
 
 #[tokio::test]
+async fn claim_report_run_ahead_of_the_occurrence_records_the_occurrence() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let w = World::new(&tx, ids!()).await;
+    report_with_cron_config(&tx, &w, produced_at(Some("2026-01-01T10:00:00.000000"))).await;
+    let occurrence = now(&tx).await + Duration::hours(1);
+
+    let recorded = reports::claim_report_run(
+        &tx,
+        &w.tenant,
+        &w.id(10),
+        Some("2026-01-01T10:00:00.000000"),
+        occurrence,
+    )
+    .await
+    .unwrap();
+
+    let occurrence = occurrence.format("%Y-%m-%dT%H:%M:%S%.6f").to_string();
+    assert_eq!(recorded.as_deref(), Some(occurrence.as_str()));
+    assert_eq!(cron_config(&tx, &w).await, produced_at(Some(&occurrence)));
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
 async fn claim_report_run_records_the_first_run_of_a_report_never_produced() {
     let mut client = schema::pool().await.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
     let w = World::new(&tx, ids!()).await;
     report_with_cron_config(&tx, &w, produced_at(None)).await;
 
-    let recorded = reports::claim_report_run(&tx, &w.tenant, &w.id(10), None)
+    let recorded = reports::claim_report_run(&tx, &w.tenant, &w.id(10), None, Utc::now())
         .await
         .unwrap()
         .unwrap();
@@ -1849,6 +1875,7 @@ async fn claim_report_run_skips_a_run_another_tick_recorded() {
         &w.tenant,
         &w.id(10),
         Some("2026-01-01T10:00:00.000000"),
+        Utc::now(),
     )
     .await
     .unwrap();
@@ -1868,7 +1895,7 @@ async fn claim_report_run_skips_a_report_of_another_tenant() {
     let w = World::new(&tx, ids!()).await;
     report_with_cron_config(&tx, &w, produced_at(None)).await;
 
-    let recorded = reports::claim_report_run(&tx, &w.other_tenant, &w.id(10), None)
+    let recorded = reports::claim_report_run(&tx, &w.other_tenant, &w.id(10), None, Utc::now())
         .await
         .unwrap();
 
