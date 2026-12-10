@@ -1,0 +1,30 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The reconciliation document of an election event, built by its contract
+//! from the notifications on record and signed with its active key.
+
+use crate::services::vote_notifications::contract::contract_for;
+use crate::services::vote_notifications::keys::KeyRing;
+use crate::services::vote_notifications::settings;
+use crate::services::vote_notifications::store::Store;
+use anyhow::{anyhow, Context, Result};
+use deadpool_postgres::Pool;
+use uuid::Uuid;
+
+pub async fn reconcile(pool: &Pool, tenant_id: &Uuid, election_event_id: &Uuid) -> Result<Vec<u8>> {
+    let mut client = pool.get().await.context("Error getting DB pool")?;
+    let transaction = client.transaction().await?;
+    let settings = settings::load(&transaction, tenant_id, election_event_id)
+        .await?
+        .ok_or_else(|| anyhow!("The election event has no vote notification settings"))?;
+    let keys = KeyRing::load(&transaction, tenant_id, election_event_id, &settings.keys).await?;
+    let contract = contract_for(&settings);
+    let records = Store::new(pool.clone())
+        .records(contract.name(), election_event_id)
+        .await?;
+    contract
+        .build_reconciliation(tenant_id, election_event_id, &records, &keys)
+        .await
+}

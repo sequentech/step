@@ -2,28 +2,30 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The signing keys the notifier holds for a plugin. A key has an
+//! The signing keys of an election event's vote notifications. A key has an
 //! `active_from`: the newest key whose time has come signs, so a new key can
 //! be configured, and its public key handed over, ahead of its first use.
-//! A private key is read from a file or from the platform's secrets.
+//! Private keys are kept in the platform's secrets (`sequent_backend.secret`,
+//! encrypted with the master secret of the configured secrets backend), under
+//! a name made of the tenant, the election event and the key ID.
 
-use crate::plugin::Signer;
-use crate::secrets::SecretStore;
+use crate::services::vault;
+use crate::services::vote_notifications::contract::Signer;
 use anyhow::{anyhow, bail, Context, Result};
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::rsa::KeySize;
 use aws_lc_rs::signature::{EcdsaKeyPair, KeyPair as _, ECDSA_P256_SHA256_FIXED_SIGNING};
 use chrono::{DateTime, Utc};
+use deadpool_postgres::Transaction;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
 use strum_macros::{Display, EnumString};
 use uuid::Uuid;
 
 const PKCS8_PEM_TAG: &str = "PRIVATE KEY";
 const SPKI_PEM_TAG: &str = "PUBLIC KEY";
-const SECRET_KEY_PREFIX: &str = "notifier_signing_key";
+const SECRET_KEY_PREFIX: &str = "vote_notification_signing_key";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Display, EnumString)]
 pub enum KeyAlgorithm {
@@ -40,63 +42,19 @@ impl From<KeyAlgorithm> for Algorithm {
     }
 }
 
-/// A private key kept in the platform's secrets (`sequent_backend.secret`,
-/// encrypted with the master secret of the configured secrets backend).
+/// A key as the election event's settings name it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SecretRef {
-    pub tenant_id: Uuid,
-    #[serde(default)]
-    pub election_event_id: Option<Uuid>,
-    /// The secret's key. Keys are unique across the platform.
-    pub key: String,
-}
-
-impl SecretRef {
-    /// The key under which `generate-key` stores the key `kid` of a plugin.
-    pub fn for_key(tenant_id: Uuid, election_event_id: Uuid, plugin: &str, kid: &str) -> Self {
-        Self {
-            tenant_id,
-            election_event_id: Some(election_event_id),
-            key: format!("{SECRET_KEY_PREFIX}-{tenant_id}-{election_event_id}-{plugin}-{kid}"),
-        }
-    }
-}
-
-/// Where a private key is read from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum KeySource {
-    File(PathBuf),
-    Secret(SecretRef),
-}
-
-/// A key as the configuration file names it. It has exactly one of
-/// `private_key_file` and `private_key_secret`.
-#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyConfig {
     pub kid: String,
     pub alg: KeyAlgorithm,
     pub active_from: DateTime<Utc>,
-    /// A PKCS#8 private key in PEM.
-    #[serde(default)]
-    pub private_key_file: Option<PathBuf>,
-    /// A PKCS#8 private key in PEM, kept in the platform's secrets.
-    #[serde(default)]
-    pub private_key_secret: Option<SecretRef>,
 }
 
-impl KeyConfig {
-    pub fn source(&self) -> Result<KeySource> {
-        match (&self.private_key_file, &self.private_key_secret) {
-            (Some(file), None) => Ok(KeySource::File(file.clone())),
-            (None, Some(secret)) => Ok(KeySource::Secret(secret.clone())),
-            _ => bail!(
-                "Key {} must have exactly one of private_key_file and private_key_secret",
-                self.kid
-            ),
-        }
-    }
+/// The name of the secret that holds the private key `kid` of an election
+/// event. Secret names are unique across the platform.
+pub fn secret_name(tenant_id: &Uuid, election_event_id: &Uuid, kid: &str) -> String {
+    format!("{SECRET_KEY_PREFIX}-{tenant_id}-{election_event_id}-{kid}")
 }
 
 struct SigningKey {
@@ -133,17 +91,24 @@ pub struct KeyRing {
 }
 
 impl KeyRing {
-    /// Reads every configured key from its source.
-    pub async fn load(configs: &[KeyConfig], secrets: &SecretStore) -> Result<Self> {
+    /// Reads every configured key of the election event from the secrets.
+    pub async fn load(
+        transaction: &Transaction<'_>,
+        tenant_id: &Uuid,
+        election_event_id: &Uuid,
+        configs: &[KeyConfig],
+    ) -> Result<Self> {
         let mut ring = Self::default();
         for config in configs {
-            let pem = match config.source()? {
-                KeySource::File(file) => std::fs::read_to_string(&file)
-                    .with_context(|| format!("Error reading key {}", file.display()))?,
-                KeySource::Secret(secret) => secrets.read(&secret).await.with_context(|| {
-                    format!("Error reading key {} from the secrets", config.kid)
-                })?,
-            };
+            let pem = vault::read_secret(
+                transaction,
+                &tenant_id.to_string(),
+                Some(&election_event_id.to_string()),
+                &secret_name(tenant_id, election_event_id, &config.kid),
+            )
+            .await
+            .with_context(|| format!("Error reading key {} from the secrets", config.kid))?
+            .ok_or_else(|| anyhow!("Key {} is not in the secrets", config.kid))?;
             ring.add(&config.kid, config.alg, config.active_from, &pem)
                 .with_context(|| format!("Error loading key {}", config.kid))?;
         }
@@ -267,7 +232,34 @@ pub fn generate_private_key(alg: KeyAlgorithm, rsa_size: KeySize) -> Result<Stri
     Ok(encode_pem(PKCS8_PEM_TAG, der))
 }
 
+/// Generates the key `config` names, stores its private key in the secrets
+/// and returns its public key. A key ID that already has a secret is an
+/// error, so a signing key is never replaced under the same name.
+pub async fn generate_and_store(
+    transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    config: &KeyConfig,
+) -> Result<PublicKey> {
+    let private_key = generate_private_key(config.alg, KeySize::Rsa3072)?;
+    let mut ring = KeyRing::default();
+    ring.add(&config.kid, config.alg, config.active_from, &private_key)?;
+    vault::save_secret(
+        transaction,
+        &tenant_id.to_string(),
+        Some(&election_event_id.to_string()),
+        &secret_name(tenant_id, election_event_id, &config.kid),
+        &private_key,
+    )
+    .await
+    .with_context(|| format!("Error storing key {} in the secrets", config.kid))?;
+    ring.public_keys()
+        .pop()
+        .ok_or_else(|| anyhow!("The generated key was not loaded"))
+}
+
 /// Keys generated for tests.
+#[cfg(test)]
 pub mod testing {
     use super::*;
 
@@ -370,47 +362,6 @@ mod tests {
         assert!(ring.jws_sign("[1]", None).is_err());
     }
 
-    fn key_config(sources: &str) -> KeyConfig {
-        serde_json::from_str(&format!(
-            r#"{{"kid": "k", "alg": "ES256", "active_from": "2026-01-01T00:00:00Z"{sources}}}"#
-        ))
-        .unwrap()
-    }
-
-    #[test]
-    fn a_key_has_exactly_one_source() {
-        let tenant = Uuid::new_v4();
-        let file = r#", "private_key_file": "/keys/k.pem""#;
-        let secret = format!(r#", "private_key_secret": {{"tenant_id": "{tenant}", "key": "s"}}"#);
-        assert_eq!(
-            key_config(file).source().unwrap(),
-            KeySource::File(PathBuf::from("/keys/k.pem"))
-        );
-        assert_eq!(
-            key_config(&secret).source().unwrap(),
-            KeySource::Secret(SecretRef {
-                tenant_id: tenant,
-                election_event_id: None,
-                key: "s".to_string()
-            })
-        );
-        assert!(key_config("").source().is_err());
-        assert!(key_config(&format!("{file}{secret}")).source().is_err());
-    }
-
-    #[tokio::test]
-    async fn a_key_in_the_secrets_needs_a_database() {
-        let secret = format!(
-            r#", "private_key_secret": {{"tenant_id": "{}", "key": "s"}}"#,
-            Uuid::new_v4()
-        );
-        let error = KeyRing::load(&[key_config(&secret)], &SecretStore::unavailable())
-            .await
-            .err()
-            .unwrap();
-        assert!(format!("{error:#}").contains("database"));
-    }
-
     #[test]
     fn generated_keys_load_and_their_secret_names_differ_per_key() {
         for alg in [KeyAlgorithm::RS256, KeyAlgorithm::ES256] {
@@ -418,9 +369,13 @@ mod tests {
             KeyRing::default().add("k", alg, Utc::now(), &pem).unwrap();
         }
         let (tenant, event) = (Uuid::new_v4(), Uuid::new_v4());
-        let first = SecretRef::for_key(tenant, event, "plugin", "2026-01");
-        let second = SecretRef::for_key(tenant, event, "plugin", "2026-02");
-        assert_ne!(first.key, second.key);
-        assert_eq!(first.election_event_id, Some(event));
+        assert_ne!(
+            secret_name(&tenant, &event, "2026-01"),
+            secret_name(&tenant, &event, "2026-02")
+        );
+        assert_ne!(
+            secret_name(&tenant, &event, "k"),
+            secret_name(&tenant, &Uuid::new_v4(), "k")
+        );
     }
 }

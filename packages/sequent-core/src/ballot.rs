@@ -1198,10 +1198,6 @@ pub struct ElectionEventPresentation {
     pub voter_signing_policy: Option<VoterSigningPolicy>,
     pub voter_certificate_policy: Option<VoterCertificatePolicy>,
     pub weighted_voting_policy: Option<WeightedVotingPolicy>,
-    /// Left out of Borsh for the same reason as the number format below.
-    #[borsh(skip)]
-    #[serde(default)]
-    pub voter_events_policy: Option<VoterEventsPolicy>,
     pub ceremonies_policy: Option<CeremoniesPolicy>,
     pub delegated_voting_policy: Option<DelegatedVotingPolicy>,
     #[borsh(skip)]
@@ -2876,33 +2872,6 @@ impl Area {
             })
             .transpose()
     }
-}
-
-/// Whether accepted votes publish a voter event to the voter events queue,
-/// for services outside the platform to consume.
-#[derive(
-    BorshSerialize,
-    BorshDeserialize,
-    Display,
-    Serialize,
-    Deserialize,
-    Debug,
-    PartialEq,
-    Eq,
-    Clone,
-    Copy,
-    EnumString,
-    Default,
-    JsonSchema,
-)]
-pub enum VoterEventsPolicy {
-    #[default]
-    #[strum(serialize = "disabled")]
-    #[serde(rename = "disabled")]
-    DISABLED,
-    #[strum(serialize = "publish")]
-    #[serde(rename = "publish")]
-    PUBLISH,
 }
 
 #[derive(

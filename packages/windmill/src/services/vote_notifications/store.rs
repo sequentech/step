@@ -2,11 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The notifications in `sequent_backend.notification_outbox`.
+//! The notifications in `sequent_backend.notification_outbox`. Its `plugin`
+//! column holds the name of the contract that produced the notification.
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use deadpool_postgres::{Client, Pool};
+use deadpool_postgres::{Client, GenericClient, Pool};
 use serde::Serialize;
 use std::time::Duration;
 use strum_macros::{Display, EnumString};
@@ -19,7 +20,7 @@ pub enum Status {
     /// Waiting for its first or next attempt.
     Pending,
     Delivered,
-    /// Refused for good by the endpoint or by the plugin.
+    /// Refused for good by the endpoint.
     Failed,
     /// Not delivered within the retry window.
     Expired,
@@ -29,7 +30,9 @@ pub enum Status {
 #[derive(Debug, Clone)]
 pub struct Claimed {
     pub id: Uuid,
-    pub plugin: String,
+    /// The name of the contract that produced it.
+    pub contract: String,
+    pub tenant_id: Uuid,
     pub election_event_id: Uuid,
     pub event: serde_json::Value,
     /// Attempts so far, this one included.
@@ -64,11 +67,37 @@ pub struct Record {
     pub delivered_at: Option<DateTime<Utc>>,
 }
 
-/// What a scrape reports about the notifications waiting.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct Backlog {
-    pub pending: i64,
-    pub oldest_pending_secs: f64,
+/// Stores a notification unless the contract already has one with this key
+/// for the election event. Returns whether it was stored. `client` is the
+/// relay's transaction, so the notification is stored as its voter event
+/// leaves the outbox.
+pub async fn insert(
+    client: &impl GenericClient,
+    contract: &str,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    key: &str,
+    event: &serde_json::Value,
+    retry_window: Duration,
+) -> Result<bool> {
+    let inserted = client
+        .execute(
+            "INSERT INTO sequent_backend.notification_outbox \
+             (plugin, tenant_id, election_event_id, key, event, expires_at) \
+             VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6)) \
+             ON CONFLICT ON CONSTRAINT notification_outbox_key DO NOTHING",
+            &[
+                &contract,
+                tenant_id,
+                election_event_id,
+                &key,
+                event,
+                &retry_window.as_secs_f64(),
+            ],
+        )
+        .await
+        .context("Error storing a notification")?;
+    Ok(inserted == 1)
 }
 
 #[derive(Clone)]
@@ -81,57 +110,8 @@ impl Store {
         Self { pool }
     }
 
-    pub fn connect(database_url: &str) -> Result<Self> {
-        let mut config = deadpool_postgres::Config::new();
-        config.url = Some(database_url.to_string());
-        let pool = config
-            .create_pool(
-                Some(deadpool_postgres::Runtime::Tokio1),
-                tokio_postgres::NoTls,
-            )
-            .context("Error creating the database pool")?;
-        Ok(Self::new(pool))
-    }
-
-    pub fn pool(&self) -> Pool {
-        self.pool.clone()
-    }
-
     async fn client(&self) -> Result<Client> {
         self.pool.get().await.context("Error getting DB pool")
-    }
-
-    /// Stores a notification unless the plugin already has one with this key
-    /// for the election event. Returns whether it was stored.
-    pub async fn insert(
-        &self,
-        plugin: &str,
-        tenant_id: &Uuid,
-        election_event_id: &Uuid,
-        key: &str,
-        event: &serde_json::Value,
-        retry_window: Duration,
-    ) -> Result<bool> {
-        let inserted = self
-            .client()
-            .await?
-            .execute(
-                "INSERT INTO sequent_backend.notification_outbox \
-                 (plugin, tenant_id, election_event_id, key, event, expires_at) \
-                 VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6)) \
-                 ON CONFLICT ON CONSTRAINT notification_outbox_key DO NOTHING",
-                &[
-                    &plugin,
-                    tenant_id,
-                    election_event_id,
-                    &key,
-                    event,
-                    &retry_window.as_secs_f64(),
-                ],
-            )
-            .await
-            .context("Error storing a notification")?;
-        Ok(inserted == 1)
     }
 
     /// Takes up to `limit` notifications that are due, counting an attempt on
@@ -151,8 +131,9 @@ impl Store {
                      SELECT id FROM sequent_backend.notification_outbox \
                      WHERE status = $2 AND next_attempt_at <= now() \
                      ORDER BY next_attempt_at LIMIT $3 FOR UPDATE SKIP LOCKED) \
-                 RETURNING outbox.id, outbox.plugin, outbox.election_event_id, outbox.event, \
-                           outbox.attempts, outbox.created_at",
+                 RETURNING outbox.id, outbox.plugin, outbox.tenant_id, \
+                           outbox.election_event_id, outbox.event, outbox.attempts, \
+                           outbox.created_at",
                 &[&lease.as_secs_f64(), &pending, &limit],
             )
             .await
@@ -161,11 +142,12 @@ impl Store {
             .map(|row| {
                 Ok(Claimed {
                     id: row.try_get(0)?,
-                    plugin: row.try_get(1)?,
-                    election_event_id: row.try_get(2)?,
-                    event: row.try_get(3)?,
-                    attempts: row.try_get(4)?,
-                    created_at: row.try_get(5)?,
+                    contract: row.try_get(1)?,
+                    tenant_id: row.try_get(2)?,
+                    election_event_id: row.try_get(3)?,
+                    event: row.try_get(4)?,
+                    attempts: row.try_get(5)?,
+                    created_at: row.try_get(6)?,
                 })
             })
             .collect()
@@ -174,21 +156,18 @@ impl Store {
     /// Expires the notifications that were attempted, are due again and
     /// whose retry window has ended: an attempt that never reported back must
     /// not be repeated after the window. A notification that was never
-    /// attempted is left for its first attempt. Returns each one's plugin.
-    pub async fn expire_overdue(&self) -> Result<Vec<String>> {
-        let rows = self
-            .client()
+    /// attempted is left for its first attempt. Returns how many expired.
+    pub async fn expire_overdue(&self) -> Result<u64> {
+        self.client()
             .await?
-            .query(
+            .execute(
                 "UPDATE sequent_backend.notification_outbox SET status = $1 \
                  WHERE status = $2 AND attempts > 0 \
-                   AND next_attempt_at <= now() AND expires_at <= now() \
-                 RETURNING plugin",
+                   AND next_attempt_at <= now() AND expires_at <= now()",
                 &[&Status::Expired.to_string(), &Status::Pending.to_string()],
             )
             .await
-            .context("Error expiring notifications")?;
-        rows.iter().map(|row| Ok(row.try_get(0)?)).collect()
+            .context("Error expiring notifications")
     }
 
     /// Records how an attempt ended and returns the notification's status,
@@ -237,8 +216,8 @@ impl Store {
             .transpose()
     }
 
-    /// The notifications of a plugin for an election event, oldest first.
-    pub async fn records(&self, plugin: &str, election_event_id: &Uuid) -> Result<Vec<Record>> {
+    /// The notifications of a contract for an election event, oldest first.
+    pub async fn records(&self, contract: &str, election_event_id: &Uuid) -> Result<Vec<Record>> {
         let rows = self
             .client()
             .await?
@@ -246,7 +225,7 @@ impl Store {
                 "SELECT id, key, event, status, delivered_at \
                  FROM sequent_backend.notification_outbox \
                  WHERE plugin = $1 AND election_event_id = $2 ORDER BY created_at, id",
-                &[&plugin, election_event_id],
+                &[&contract, election_event_id],
             )
             .await
             .context("Error reading notifications")?;
@@ -261,23 +240,5 @@ impl Store {
                 })
             })
             .collect()
-    }
-
-    pub async fn backlog(&self) -> Result<Backlog> {
-        let row = self
-            .client()
-            .await?
-            .query_one(
-                "SELECT count(*), \
-                        coalesce(extract(epoch FROM now() - min(created_at)), 0)::float8 \
-                 FROM sequent_backend.notification_outbox WHERE status = $1",
-                &[&Status::Pending.to_string()],
-            )
-            .await
-            .context("Error reading the notification backlog")?;
-        Ok(Backlog {
-            pending: row.try_get(0)?,
-            oldest_pending_secs: row.try_get(1)?,
-        })
     }
 }

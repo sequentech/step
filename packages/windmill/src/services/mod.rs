@@ -66,6 +66,7 @@ pub mod to_result;
 pub mod transmission;
 pub mod users;
 pub mod vault;
+pub mod vote_notifications;
 pub mod voter_event_outbox;
 pub mod voter_secret_attributes;
 pub mod voter_template_variables;

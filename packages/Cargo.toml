@@ -13,7 +13,6 @@ members = [
     "strand",
     "immu-board",
     "immudb-rs",
-    "notifier",
     "sequent-core",
     "velvet",
     "windmill",

@@ -1,37 +1,76 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Voter events of accepted votes against real PostgreSQL and RabbitMQ
-//! services, with synthetic data only. Run with
-//! `CAST_VOTE_TEST_DATABASE_URL=… ELECTORAL_LOG_TEST_AMQP_URL=… cargo test -p
-//! windmill --lib services::insert_cast_vote::voter_event_tests --
-//! --include-ignored --test-threads=1`.
+//! Voter events of accepted votes, and the notifications the relay stores
+//! for them, against a real PostgreSQL with synthetic data only. Run with
+//! `CAST_VOTE_TEST_DATABASE_URL=… cargo test -p windmill --lib
+//! services::insert_cast_vote::voter_event_tests -- --include-ignored
+//! --test-threads=1`.
 
 use super::tests::database::electoral_log_outbox::{open_election, remove};
 use super::tests::database::{test_client, ElectionFixture};
 use super::*;
+use crate::services::vote_notifications::settings::ANNOTATION;
+use crate::services::vote_notifications::webhook;
 use crate::services::voter_event_outbox::{relay_voter_events, VoterEvent};
 use deadpool_postgres::Client as DbClient;
-use lapin::{
-    options::{BasicAckOptions, BasicGetOptions, QueueDeleteOptions},
-    Connection, ConnectionProperties,
-};
 use serde_json::json;
 use std::time::Duration;
 use uuid::Uuid;
 
 const DAY: Duration = Duration::from_secs(86_400);
-const BUDGET: Duration = Duration::from_secs(10);
+const SETTINGS: &str = r#"{"webhook": {"endpoint": "https://receiver.invalid/v1",
+    "issuer": "voting", "audience": "receiver"}}"#;
 
-fn election_event(policy: Option<&str>) -> ElectionEvent {
+/// An election event as the cast vote path reads it, with or without the
+/// vote notification annotation.
+fn election_event(notifies: bool) -> ElectionEvent {
     serde_json::from_value(json!({
         "id": "event",
         "tenant_id": "tenant",
         "encryption_protocol": "protocol",
         "is_archived": false,
-        "presentation": policy.map(|policy| json!({ "voter_events_policy": policy })),
+        "annotations": notifies.then(|| json!({ ANNOTATION: SETTINGS })),
     }))
     .unwrap()
+}
+
+/// Stores the fixture's election event with `settings` in its annotation,
+/// for the relay to read.
+async fn configure(client: &DbClient, fixture: &ElectionFixture, settings: &str) {
+    client
+        .execute(
+            "INSERT INTO sequent_backend.election_event \
+             (id, tenant_id, encryption_protocol, annotations) \
+             VALUES ($1, $2, 'synthetic', $3) \
+             ON CONFLICT (id) DO UPDATE SET annotations = EXCLUDED.annotations",
+            &[
+                &fixture.event,
+                &fixture.tenant,
+                &json!({ ANNOTATION: settings }),
+            ],
+        )
+        .await
+        .unwrap();
+}
+
+/// The voters with a notification stored for the fixture's election event.
+async fn notified(client: &DbClient, fixture: &ElectionFixture) -> Vec<String> {
+    client
+        .query(
+            "SELECT key FROM sequent_backend.notification_outbox \
+             WHERE plugin = $1 AND election_event_id = $2 ORDER BY key",
+            &[&webhook::NAME, &fixture.event],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect()
+}
+
+async fn relay(client: &mut DbClient, max_wait: Duration) -> Vec<VoterEvent> {
+    relay_voter_events(client, max_wait, 500).await.unwrap()
 }
 
 /// Casts a synthetic vote of `voter` in `election` through the production
@@ -211,6 +250,7 @@ async fn clean(client: &DbClient, fixture: &ElectionFixture) {
     remove(client, fixture).await;
     for table in [
         "voter_event_outbox",
+        "notification_outbox",
         "ballot_style",
         "ballot_publication",
         "election",
@@ -223,61 +263,18 @@ async fn clean(client: &DbClient, fixture: &ElectionFixture) {
             .await
             .unwrap();
     }
-}
-
-struct Broker {
-    connection: Connection,
-    queue: String,
-}
-
-impl Broker {
-    async fn new() -> Self {
-        let url =
-            std::env::var("ELECTORAL_LOG_TEST_AMQP_URL").expect("ELECTORAL_LOG_TEST_AMQP_URL");
-        Self {
-            connection: Connection::connect(&url, ConnectionProperties::default())
-                .await
-                .unwrap(),
-            queue: format!("voter_event_test_{}", Uuid::new_v4()),
-        }
-    }
-
-    async fn relay(&self, client: &mut DbClient, max_wait: Duration) -> usize {
-        relay_voter_events(client, &self.connection, &self.queue, max_wait, 500, BUDGET)
-            .await
-            .unwrap()
-    }
-
-    /// The next message of the queue, as published and as parsed.
-    async fn next(&self) -> Option<(serde_json::Value, VoterEvent)> {
-        let channel = self.connection.create_channel().await.unwrap();
-        let message = channel
-            .basic_get(&self.queue, BasicGetOptions::default())
-            .await
-            .unwrap()?;
-        message.ack(BasicAckOptions::default()).await.unwrap();
-        assert_eq!(
-            message.properties.delivery_mode(),
-            &Some(2),
-            "the message is persistent"
-        );
-        Some((
-            serde_json::from_slice(&message.data).unwrap(),
-            serde_json::from_slice(&message.data).unwrap(),
-        ))
-    }
-
-    async fn delete(self) {
-        let channel = self.connection.create_channel().await.unwrap();
-        let _ = channel
-            .queue_delete(&self.queue, QueueDeleteOptions::default())
-            .await;
-    }
+    client
+        .execute(
+            "DELETE FROM sequent_backend.election_event WHERE id = $1",
+            &[&fixture.event],
+        )
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires the disposable database fixture"]
-async fn a_vote_stores_its_voter_event_only_when_the_event_publishes_them() {
+async fn a_vote_stores_its_voter_event_only_when_the_event_has_notifications() {
     let mut client = test_client().await;
     let fixture = open_election(&mut client).await;
 
@@ -286,15 +283,7 @@ async fn a_vote_stores_its_voter_event_only_when_the_event_publishes_them() {
         &fixture,
         fixture.election,
         "voter-1",
-        election_event(None),
-    )
-    .await;
-    cast(
-        &mut client,
-        &fixture,
-        fixture.election,
-        "voter-2",
-        election_event(Some("disabled")),
+        election_event(false),
     )
     .await;
     assert_eq!(outbox_rows(&client, &fixture).await, 0);
@@ -304,7 +293,7 @@ async fn a_vote_stores_its_voter_event_only_when_the_event_publishes_them() {
         &fixture,
         fixture.election,
         "voter-3",
-        election_event(Some("publish")),
+        election_event(true),
     )
     .await;
     let row = client
@@ -328,12 +317,12 @@ async fn a_vote_stores_its_voter_event_only_when_the_event_publishes_them() {
 }
 
 #[tokio::test]
-#[ignore = "requires the disposable database fixture and RabbitMQ"]
-async fn all_ballots_are_cast_once_every_election_published_for_the_area_has_a_vote() {
+#[ignore = "requires the disposable database fixture"]
+async fn a_voter_is_notified_once_every_election_published_for_the_area_has_a_vote() {
     let mut client = test_client().await;
     let fixture = open_election(&mut client).await;
-    let broker = Broker::new().await;
-    let publish = || election_event(Some("publish"));
+    configure(&client, &fixture, SETTINGS).await;
+    let notifies = || election_event(true);
     let first = fixture.election;
     let second = add_election(&client, &fixture).await;
     let elsewhere = add_election(&client, &fixture).await;
@@ -353,66 +342,112 @@ async fn all_ballots_are_cast_once_every_election_published_for_the_area_has_a_v
     .await;
     publish_styles(&client, &fixture, false, &[(unpublished, fixture.area)]).await;
 
-    cast(&mut client, &fixture, first, "voter-1", publish()).await;
-    assert_eq!(broker.relay(&mut client, DAY).await, 1);
-    let (raw, event) = broker.next().await.unwrap();
+    cast(&mut client, &fixture, first, "voter-1", notifies()).await;
+    let events = relay(&mut client, DAY).await;
+    assert_eq!(events.len(), 1);
+    let event = &events[0];
     assert!(!event.all_ballots_cast);
     assert_eq!(event.election_id, first);
     assert_eq!(event.tenant_id, fixture.tenant);
     assert_eq!(event.election_event_id, fixture.event);
     assert_eq!(event.voter_id, "voter-1");
     assert_eq!(event.username.as_deref(), Some("username-of-voter-1"));
-    assert_eq!(raw["type"], json!("vote_cast"));
-    let mut fields: Vec<&str> = raw
-        .as_object()
+    assert!(!serde_json::to_string(event)
         .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    fields.sort_unstable();
-    assert_eq!(
-        fields,
-        [
-            "all_ballots_cast",
-            "cast_at",
-            "election_event_id",
-            "election_id",
-            "event_id",
-            "tenant_id",
-            "type",
-            "username",
-            "voter_id"
-        ]
-    );
-    assert!(!raw.to_string().contains(&fixture.area.to_string()));
+        .contains(&fixture.area.to_string()));
 
     // Another voter's vote in the second election completes nobody.
-    cast(&mut client, &fixture, second, "voter-2", publish()).await;
-    assert_eq!(broker.relay(&mut client, DAY).await, 1);
-    assert!(!broker.next().await.unwrap().1.all_ballots_cast);
+    cast(&mut client, &fixture, second, "voter-2", notifies()).await;
+    assert!(!relay(&mut client, DAY).await[0].all_ballots_cast);
+    assert!(notified(&client, &fixture).await.is_empty());
 
-    cast(&mut client, &fixture, second, "voter-1", publish()).await;
-    assert_eq!(broker.relay(&mut client, DAY).await, 1);
-    let (_, event) = broker.next().await.unwrap();
-    assert!(event.all_ballots_cast);
-    assert_eq!(event.election_id, second);
+    cast(&mut client, &fixture, second, "voter-1", notifies()).await;
+    let events = relay(&mut client, DAY).await;
+    assert_eq!(events.len(), 1);
+    assert!(events[0].all_ballots_cast);
+    assert_eq!(events[0].election_id, second);
+    assert_eq!(notified(&client, &fixture).await, ["voter-1"]);
+    let stored: serde_json::Value = client
+        .query_one(
+            "SELECT event FROM sequent_backend.notification_outbox WHERE election_event_id = $1",
+            &[&fixture.event],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(stored, serde_json::to_value(&events[0]).unwrap());
 
-    // Published events left the outbox and each was published once.
+    // Resolved events left the outbox and each was resolved once.
     assert_eq!(outbox_rows(&client, &fixture).await, 0);
-    assert_eq!(broker.relay(&mut client, DAY).await, 0);
-    assert!(broker.next().await.is_none());
+    assert!(relay(&mut client, DAY).await.is_empty());
 
-    broker.delete().await;
+    // A revote completes the voter again and stores no second notification.
+    client
+        .execute(
+            "UPDATE sequent_backend.election SET num_allowed_revotes = 2 WHERE id = $1",
+            &[&second],
+        )
+        .await
+        .unwrap();
+    cast(&mut client, &fixture, second, "voter-1", notifies()).await;
+    assert!(relay(&mut client, DAY).await[0].all_ballots_cast);
+    assert_eq!(notified(&client, &fixture).await, ["voter-1"]);
+
     clean(&client, &fixture).await;
 }
 
 #[tokio::test]
-#[ignore = "requires the disposable database fixture and RabbitMQ"]
-async fn a_revote_in_progress_is_published_once_valid_with_its_own_time() {
+#[ignore = "requires the disposable database fixture"]
+async fn events_wait_for_settings_that_cannot_be_read_and_leave_when_there_are_none() {
     let mut client = test_client().await;
     let fixture = open_election(&mut client).await;
-    let broker = Broker::new().await;
-    let publish = || election_event(Some("publish"));
+    publish_styles(&client, &fixture, true, &[(fixture.election, fixture.area)]).await;
+    cast(
+        &mut client,
+        &fixture,
+        fixture.election,
+        "voter-1",
+        election_event(true),
+    )
+    .await;
+
+    configure(&client, &fixture, "not the settings").await;
+    assert!(relay(&mut client, DAY).await.is_empty());
+    assert_eq!(outbox_rows(&client, &fixture).await, 1);
+
+    configure(&client, &fixture, SETTINGS).await;
+    assert_eq!(relay(&mut client, DAY).await.len(), 1);
+    assert_eq!(notified(&client, &fixture).await, ["voter-1"]);
+
+    // With the annotation gone, an event left in the outbox notifies nobody.
+    cast(
+        &mut client,
+        &fixture,
+        fixture.election,
+        "voter-2",
+        election_event(true),
+    )
+    .await;
+    client
+        .execute(
+            "UPDATE sequent_backend.election_event SET annotations = NULL WHERE id = $1",
+            &[&fixture.event],
+        )
+        .await
+        .unwrap();
+    assert_eq!(relay(&mut client, DAY).await.len(), 1);
+    assert_eq!(outbox_rows(&client, &fixture).await, 0);
+    assert_eq!(notified(&client, &fixture).await, ["voter-1"]);
+
+    clean(&client, &fixture).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable database fixture"]
+async fn a_revote_in_progress_is_resolved_once_valid_with_its_own_time() {
+    let mut client = test_client().await;
+    let fixture = open_election(&mut client).await;
+    let notifies = || election_event(true);
     client
         .execute(
             "UPDATE sequent_backend.election SET num_allowed_revotes = 2 WHERE id = $1",
@@ -426,46 +461,41 @@ async fn a_revote_in_progress_is_published_once_valid_with_its_own_time() {
         &fixture,
         fixture.election,
         "voter-1",
-        publish(),
+        notifies(),
     )
     .await;
-    assert_eq!(broker.relay(&mut client, DAY).await, 1);
-    let first_cast_at = broker.next().await.unwrap().1.cast_at;
+    let first_cast_at = relay(&mut client, DAY).await[0].cast_at;
 
     // The revote is not valid yet: its event waits, and the first vote's
-    // time is not published in its place.
+    // time does not stand in for it.
     let revote = cast_as(
         &mut client,
         &fixture,
         fixture.election,
         "voter-1",
-        publish(),
+        notifies(),
         CastVoteStatus::InProgress,
         None,
     )
     .await;
-    assert_eq!(broker.relay(&mut client, DAY).await, 0);
+    assert!(relay(&mut client, DAY).await.is_empty());
     assert_eq!(outbox_rows(&client, &fixture).await, 1);
-    assert!(broker.next().await.is_none());
 
     let revote_cast_at = resolve(&client, &revote, CastVoteStatus::Valid).await;
-    assert_eq!(broker.relay(&mut client, DAY).await, 1);
-    let published = broker.next().await.unwrap().1.cast_at;
-    assert_eq!(published, revote_cast_at);
-    assert_ne!(published, first_cast_at);
+    let resolved = relay(&mut client, DAY).await[0].cast_at;
+    assert_eq!(resolved, revote_cast_at);
+    assert_ne!(resolved, first_cast_at);
     assert_eq!(outbox_rows(&client, &fixture).await, 0);
 
-    broker.delete().await;
     clean(&client, &fixture).await;
 }
 
 #[tokio::test]
-#[ignore = "requires the disposable database fixture and RabbitMQ"]
+#[ignore = "requires the disposable database fixture"]
 async fn the_same_ballot_cast_again_waits_for_its_own_vote() {
     let mut client = test_client().await;
     let fixture = open_election(&mut client).await;
-    let broker = Broker::new().await;
-    let publish = || election_event(Some("publish"));
+    let notifies = || election_event(true);
     client
         .execute(
             "UPDATE sequent_backend.election SET num_allowed_revotes = 2 WHERE id = $1",
@@ -480,46 +510,41 @@ async fn the_same_ballot_cast_again_waits_for_its_own_vote() {
         &fixture,
         fixture.election,
         "voter-1",
-        publish(),
+        notifies(),
         CastVoteStatus::Valid,
         Some(ballot),
     )
     .await;
-    assert_eq!(broker.relay(&mut client, DAY).await, 1);
-    broker.next().await.unwrap();
+    assert_eq!(relay(&mut client, DAY).await.len(), 1);
 
     // The same ballot again, in progress: the valid vote with that ballot ID
-    // does not publish the second vote's event.
+    // does not resolve the second vote's event.
     let again = cast_as(
         &mut client,
         &fixture,
         fixture.election,
         "voter-1",
-        publish(),
+        notifies(),
         CastVoteStatus::InProgress,
         Some(ballot),
     )
     .await;
-    assert_eq!(broker.relay(&mut client, DAY).await, 0);
+    assert!(relay(&mut client, DAY).await.is_empty());
     assert_eq!(outbox_rows(&client, &fixture).await, 1);
-    assert!(broker.next().await.is_none());
 
     resolve(&client, &again, CastVoteStatus::Discarded).await;
-    assert_eq!(broker.relay(&mut client, DAY).await, 0);
+    assert!(relay(&mut client, DAY).await.is_empty());
     assert_eq!(outbox_rows(&client, &fixture).await, 0);
-    assert!(broker.next().await.is_none());
 
-    broker.delete().await;
     clean(&client, &fixture).await;
 }
 
 #[tokio::test]
-#[ignore = "requires the disposable database fixture and RabbitMQ"]
-async fn a_vote_that_does_not_become_valid_publishes_nothing() {
+#[ignore = "requires the disposable database fixture"]
+async fn a_vote_that_does_not_become_valid_has_no_event() {
     let mut client = test_client().await;
     let fixture = open_election(&mut client).await;
-    let broker = Broker::new().await;
-    let publish = || election_event(Some("publish"));
+    let notifies = || election_event(true);
     let in_progress = CastVoteStatus::InProgress;
 
     // Discarded: dropped at once.
@@ -528,15 +553,15 @@ async fn a_vote_that_does_not_become_valid_publishes_nothing() {
         &fixture,
         fixture.election,
         "voter-1",
-        publish(),
+        notifies(),
         in_progress,
         None,
     )
     .await;
-    assert_eq!(broker.relay(&mut client, DAY).await, 0);
+    assert!(relay(&mut client, DAY).await.is_empty());
     assert_eq!(outbox_rows(&client, &fixture).await, 1);
     resolve(&client, &discarded, CastVoteStatus::Discarded).await;
-    assert_eq!(broker.relay(&mut client, DAY).await, 0);
+    assert!(relay(&mut client, DAY).await.is_empty());
     assert_eq!(outbox_rows(&client, &fixture).await, 0);
 
     // Never resolved: dropped when the wait ends.
@@ -545,27 +570,25 @@ async fn a_vote_that_does_not_become_valid_publishes_nothing() {
         &fixture,
         fixture.election,
         "voter-2",
-        publish(),
+        notifies(),
         in_progress,
         None,
     )
     .await;
-    assert_eq!(broker.relay(&mut client, DAY).await, 0);
+    assert!(relay(&mut client, DAY).await.is_empty());
     assert_eq!(outbox_rows(&client, &fixture).await, 1);
-    assert_eq!(broker.relay(&mut client, Duration::ZERO).await, 0);
+    assert!(relay(&mut client, Duration::ZERO).await.is_empty());
     assert_eq!(outbox_rows(&client, &fixture).await, 0);
 
-    broker.delete().await;
     clean(&client, &fixture).await;
 }
 
 #[tokio::test]
-#[ignore = "requires the disposable database fixture and RabbitMQ"]
+#[ignore = "requires the disposable database fixture"]
 async fn waiting_events_do_not_hold_back_those_of_valid_votes() {
     let mut client = test_client().await;
     let fixture = open_election(&mut client).await;
-    let broker = Broker::new().await;
-    let publish = || election_event(Some("publish"));
+    let notifies = || election_event(true);
 
     // The older row waits for its vote; the newer one's vote is valid.
     cast_as(
@@ -573,7 +596,7 @@ async fn waiting_events_do_not_hold_back_those_of_valid_votes() {
         &fixture,
         fixture.election,
         "voter-1",
-        publish(),
+        notifies(),
         CastVoteStatus::InProgress,
         None,
     )
@@ -583,25 +606,15 @@ async fn waiting_events_do_not_hold_back_those_of_valid_votes() {
         &fixture,
         fixture.election,
         "voter-2",
-        publish(),
+        notifies(),
     )
     .await;
 
-    // A run that takes one row takes the one that can be published.
-    let published = relay_voter_events(
-        &mut client,
-        &broker.connection,
-        &broker.queue,
-        DAY,
-        1,
-        BUDGET,
-    )
-    .await
-    .unwrap();
-    assert_eq!(published, 1);
-    assert_eq!(broker.next().await.unwrap().1.voter_id, "voter-2");
+    // A run that takes one row takes the one that can be resolved.
+    let events = relay_voter_events(&mut client, DAY, 1).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].voter_id, "voter-2");
     assert_eq!(outbox_rows(&client, &fixture).await, 1);
 
-    broker.delete().await;
     clean(&client, &fixture).await;
 }
