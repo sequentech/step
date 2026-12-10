@@ -27,7 +27,7 @@ All publications and their respective changes can be viewed in the table using t
 - **Stop Election**: End the Election Event.
 - **Publish Changes**: Apply any changes to this Election Event.  
 
-Start and Stop change every Election except those already in the new status, which stay as they are; Pause changes only the Election Event's status. What each status means for ballots: [When Ballots Are Accepted](../03-election/07-election_management_election_ballot-acceptance.md).
+Start and Stop change the selected channel in every Election except those where it is already in the new status, which keep it as it is. Starting or stopping Online also closes Early voting that has started, in every Election. Pause changes only the Election Event's status. What each status means for ballots: [When Ballots Are Accepted](../03-election/07-election_management_election_ballot-acceptance.md).
 
 ---
 
