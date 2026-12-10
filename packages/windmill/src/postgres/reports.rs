@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Local, Utc};
-use deadpool_postgres::Transaction;
+use deadpool_postgres::{GenericClient, Transaction};
 use sequent_core::serialization::deserialize_with_path::{self, deserialize_value};
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ use tokio_postgres::row::Row;
 use tracing::{info, instrument};
 use uuid::Uuid;
 
+use crate::postgres::skip_unparseable_rows;
 use crate::services::reports::template_renderer::EReportEncryption;
 
 #[derive(Serialize, Deserialize, Eq, PartialEq, Debug, Clone)]
@@ -101,6 +102,9 @@ impl TryFrom<Row> for ReportWrapper {
         let cron_config: Option<ReportCronConfig> = cron_config_js
             .map(|val| deserialize_with_path::deserialize_value(val).unwrap_or_default());
         info!("cron_config wrapper: {:?}", cron_config);
+        let encryption_policy: String = item
+            .try_get("encryption_policy")
+            .context("Error deserializing encryption_policy")?;
         Ok(ReportWrapper(Report {
             id: item.try_get::<_, Uuid>("id")?.to_string(),
             election_event_id: item.try_get::<_, Uuid>("election_event_id")?.to_string(),
@@ -108,20 +112,22 @@ impl TryFrom<Row> for ReportWrapper {
             election_id: item
                 .try_get::<_, Option<Uuid>>("election_id")?
                 .map(|val| val.to_string()),
-            report_type: item.get("report_type"),
-            template_alias: item.get("template_alias"),
+            report_type: item
+                .try_get("report_type")
+                .context("Error deserializing report_type")?,
+            template_alias: item
+                .try_get("template_alias")
+                .context("Error deserializing template_alias")?,
             cron_config: cron_config,
-            created_at: item.get("created_at"),
-            encryption_policy: EReportEncryption::from_str(
-                item.get::<_, String>("encryption_policy").as_str(),
-            )
-            .map_err(|err| {
-                anyhow!(
-                    "error deserializing encryption_policy: {err:?} {value:?}",
-                    value = item.get::<_, String>("encryption_policy").as_str()
-                )
+            created_at: item
+                .try_get("created_at")
+                .map_err(|err| anyhow!("Error deserializing created_at: {err}"))?,
+            encryption_policy: EReportEncryption::from_str(&encryption_policy).map_err(|err| {
+                anyhow!("error deserializing encryption_policy: {err:?} {encryption_policy:?}")
             })?,
-            permission_label: item.get::<_, Option<Vec<String>>>("permission_label"),
+            permission_label: item
+                .try_get::<_, Option<Vec<String>>>("permission_label")
+                .context("Error deserializing permission_label")?,
         }))
     }
 }
@@ -136,7 +142,7 @@ pub async fn get_all_active_reports(hasura_transaction: &Transaction<'_>) -> Res
             FROM
                 "sequent_backend".report
             WHERE
-                (cron_config->>'is_active')::boolean = true
+                cron_config @> '{"is_active": true}'::jsonb
             "#,
         )
         .await
@@ -147,14 +153,37 @@ pub async fn get_all_active_reports(hasura_transaction: &Transaction<'_>) -> Res
         .await
         .map_err(|err| anyhow!("Error running get_all_active_reports query: {err}"))?;
 
-    let reports = rows
-        .into_iter()
-        .map(|row| -> Result<Report> {
-            row.try_into().map(|res: ReportWrapper| -> Report { res.0 })
-        })
-        .collect::<Result<Vec<Report>>>()
-        .with_context(|| "Error converting rows into Report")?;
+    let reports = skip_unparseable_rows(rows.into_iter().map(|row| {
+        let id = row
+            .try_get::<_, Uuid>("id")
+            .map(|id| id.to_string())
+            .unwrap_or_default();
+        let cron_config = row
+            .try_get::<_, Option<Value>>("cron_config")
+            .map_err(|err| anyhow!("Error deserializing cron_config: {err}"))
+            .and_then(parse_cron_config_strictly);
+        cron_config
+            .and_then(|cron_config| {
+                ReportWrapper::try_from(row).map(|res| Report {
+                    cron_config,
+                    ..res.0
+                })
+            })
+            .with_context(|| format!("Skipping report id={id}"))
+    }));
     Ok(reports)
+}
+
+/// Reads a report's cron_config, failing on a value that is not a valid
+/// ReportCronConfig. ReportWrapper turns such a value into the default config,
+/// so that a bad schedule does not stop the report itself from being read;
+/// get_all_active_reports reads it with this instead, so that the row is
+/// logged and skipped.
+fn parse_cron_config_strictly(cron_config: Option<Value>) -> Result<Option<ReportCronConfig>> {
+    cron_config
+        .map(deserialize_value::<ReportCronConfig>)
+        .transpose()
+        .map_err(|err| anyhow!("Error deserializing cron_config: {err}"))
 }
 
 #[instrument(skip(hasura_transaction), err)]
@@ -199,6 +228,115 @@ pub async fn update_report_last_document_time(
     }
 
     Ok(())
+}
+
+/// Claims a report's run for a tick that read `read` as the report's last
+/// document time: records as its last document time the run's `occurrence`, or
+/// the current time when that is later, in UTC. A tick that runs ahead of the
+/// occurrence thus records the occurrence itself, so the next tick moves on to
+/// the following one instead of finding the same occurrence due again. The claim is a single statement, committed on its own. It is skipped,
+/// returning None, when the report no longer has the time the tick read
+/// (another tick claimed the run), when another transaction holds the report's
+/// row (a later tick claims it instead of this one waiting), or when the report
+/// is gone. Returns the time recorded.
+#[instrument(skip(client), err)]
+pub async fn claim_report_run(
+    client: &impl GenericClient,
+    tenant_id: &str,
+    id: &str,
+    read: Option<&str>,
+    occurrence: DateTime<Utc>,
+) -> Result<Option<String>> {
+    let tenant_uuid: Uuid =
+        parse_uuid_v4(tenant_id).with_context(|| "Error parsing tenant_id as UUID")?;
+    let id_uuid: Uuid = parse_uuid_v4(id).with_context(|| "Error parsing id as UUID")?;
+
+    let row = client
+        .query_opt(
+            r#"
+            WITH claimed AS (
+                SELECT
+                    id,
+                    tenant_id
+                FROM
+                    "sequent_backend".report
+                WHERE
+                    tenant_id = $1
+                    AND id = $2
+                    AND (cron_config->>'last_document_produced') IS NOT DISTINCT FROM $3::text
+                FOR UPDATE SKIP LOCKED
+            ),
+            run AS (
+                SELECT to_char(
+                    GREATEST(NOW(), $4::timestamptz) at time zone 'utc',
+                    'YYYY-MM-DD"T"HH24:MI:SS.US'
+                ) AS recorded
+            )
+            UPDATE
+                "sequent_backend".report AS report
+            SET
+                cron_config = jsonb_set(
+                    COALESCE(report.cron_config, '{}'::jsonb),
+                    '{last_document_produced}',
+                    to_jsonb(run.recorded),
+                    true
+                )
+            FROM
+                claimed,
+                run
+            WHERE
+                report.tenant_id = claimed.tenant_id
+                AND report.id = claimed.id
+            RETURNING
+                run.recorded
+            "#,
+            &[&tenant_uuid, &id_uuid, &read, &occurrence],
+        )
+        .await
+        .map_err(|err| anyhow!("Error claiming the report's run: {err}"))?;
+
+    row.map(|row| row.try_get(0))
+        .transpose()
+        .map_err(|err| anyhow!("Error reading the recorded last document time: {err}"))
+}
+
+/// Puts back a report's last document time to `previous`, the value it had
+/// before the run recorded as `recorded`, when that run's task was not sent.
+/// A run recorded since then is kept. `previous` None removes the time, as
+/// before the report's first run. Returns whether the time was put back.
+#[instrument(skip(client), err)]
+pub async fn restore_report_last_document_time(
+    client: &impl GenericClient,
+    tenant_id: &str,
+    id: &str,
+    recorded: &str,
+    previous: Option<&str>,
+) -> Result<bool> {
+    let tenant_uuid: Uuid =
+        parse_uuid_v4(tenant_id).with_context(|| "Error parsing tenant_id as UUID")?;
+    let id_uuid: Uuid = parse_uuid_v4(id).with_context(|| "Error parsing id as UUID")?;
+
+    let affected_rows = client
+        .execute(
+            r#"
+            UPDATE
+                "sequent_backend".report
+            SET
+                cron_config = CASE
+                    WHEN $4::text IS NULL THEN cron_config - 'last_document_produced'
+                    ELSE jsonb_set(cron_config, '{last_document_produced}', to_jsonb($4::text), true)
+                END
+            WHERE
+                tenant_id = $1
+                AND id = $2
+                AND cron_config->>'last_document_produced' = $3
+            "#,
+            &[&tenant_uuid, &id_uuid, &recorded, &previous],
+        )
+        .await
+        .map_err(|err| anyhow!("Error restoring the report's last document time: {err}"))?;
+
+    Ok(affected_rows > 0)
 }
 
 #[instrument(skip(hasura_transaction), err)]
@@ -520,4 +658,42 @@ pub async fn get_report_by_type(
         .map_err(|err| anyhow!("Error converting rows into Report: {err:?}"))?;
 
     Ok(reports.get(0).cloned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_cron_config_strictly_reads_a_valid_config() {
+        let cron_config = json!({
+            "is_active": true,
+            "cron_expression": "0 * * * *",
+            "email_recipients": ["admin@example.com"]
+        });
+        assert_eq!(
+            parse_cron_config_strictly(Some(cron_config)).unwrap(),
+            Some(ReportCronConfig {
+                is_active: true,
+                cron_expression: "0 * * * *".to_string(),
+                email_recipients: vec!["admin@example.com".to_string()],
+                ..Default::default()
+            })
+        );
+    }
+
+    #[test]
+    fn parse_cron_config_strictly_fails_on_a_malformed_config() {
+        let cron_config = json!({ "is_active": true, "cron_expression": 42 });
+        let err = parse_cron_config_strictly(Some(cron_config)).unwrap_err();
+        let err = err.to_string();
+        assert!(err.starts_with("Error deserializing cron_config"), "{err}");
+        assert!(err.contains("cron_expression"), "{err}");
+    }
+
+    #[test]
+    fn parse_cron_config_strictly_without_a_config() {
+        assert_eq!(parse_cron_config_strictly(None).unwrap(), None);
+    }
 }
