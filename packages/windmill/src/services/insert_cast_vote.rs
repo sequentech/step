@@ -966,6 +966,23 @@ fn was_running_until_stopped(dates: &PeriodDates) -> bool {
         .is_some_and(|started| dates.last_paused_at.map_or(true, |paused| paused < started))
 }
 
+/// The event-wide close that decides the grace period. Event-wide END
+/// schedules aren't unique and each one runs, so it is the latest one at or
+/// before the stop, which closed voting, or else the earliest one.
+fn event_close_for(event_end_dates: &[String], dates: &PeriodDates) -> Option<DateTime<Local>> {
+    let mut closes: Vec<DateTime<Local>> = event_end_dates
+        .iter()
+        .filter_map(|date| ISO8601::to_date(date).ok())
+        .collect();
+    closes.sort();
+    dates
+        .last_stopped_at
+        .map(|stopped| stopped.with_timezone(&Local))
+        .and_then(|stopped| closes.iter().rev().find(|close| **close <= stopped))
+        .or(closes.first())
+        .copied()
+}
+
 /// Whether a CLOSED channel of an election without a close of its own still
 /// takes a ballot in the grace period. When its event has a close, that is
 /// the scheduled close: grace extends only voting open at it, so voting closed
@@ -1041,7 +1058,7 @@ fn check_status_with_loaded_election(
         voting_channel,
         is_early_voting_area,
         dates,
-        None,
+        &[],
         election_status,
         election_presentation,
         election_id,
@@ -1052,7 +1069,7 @@ fn check_status_with_loaded_election(
 /// the election state. The requested channel continues to drive status, date,
 /// and grace-period checks; the effective channel is derived only after the
 /// vote has passed those checks so channel persistence cannot broaden access.
-/// The event-wide close (`event_end_date`) applies only to an election without
+/// The event-wide closes (`event_end_dates`) apply only to an election without
 /// a close of its own, and only to decide the grace period of a closed election.
 #[allow(clippy::too_many_arguments)]
 fn check_status_with_close_dates(
@@ -1061,14 +1078,19 @@ fn check_status_with_close_dates(
     voting_channel: VotingStatusChannel,
     is_early_voting_area: bool,
     mut dates: VotingPeriodDates,
-    event_end_date: Option<&str>,
+    event_end_dates: &[String],
     election_status: &ElectionStatus,
     election_presentation: &ElectionPresentation,
     election_id: &str,
 ) -> Result<VotingStatusChannel, CastVoteError> {
-    let event_close_date = event_end_date
-        .filter(|_| voting_channel == VotingStatusChannel::ONLINE)
-        .and_then(|date| ISO8601::to_date(date).ok());
+    let event_close_date = if voting_channel == VotingStatusChannel::ONLINE {
+        event_close_for(
+            event_end_dates,
+            &election_status.dates_by_channel(VotingStatusChannel::ONLINE),
+        )
+    } else {
+        None
+    };
     if voting_channel != VotingStatusChannel::ONLINE {
         dates.end_date = None;
     }
@@ -1245,7 +1267,7 @@ async fn check_status(
         status,
         voting_channels,
         dates,
-        event_end_date,
+        event_end_dates,
     } = get_cast_vote_configuration(
         hasura_transaction,
         tenant_id,
@@ -1278,17 +1300,39 @@ async fn check_status(
         )));
     }
 
-    check_status_with_close_dates(
+    let effective_voting_channel = check_status_with_close_dates(
         now,
         auth_time_local,
         voting_channel,
         is_early_voting_area,
         dates,
-        event_end_date.as_deref(),
+        &event_end_dates,
         &election_status,
         &election_presentation,
         election_id,
+    )?;
+    check_effective_channel_enabled(
+        voting_channel,
+        effective_voting_channel,
+        &election_voting_channels,
     )
+}
+
+/// An early vote also needs Early voting enabled in the election: an
+/// event-wide Start opens it in every election of the event.
+fn check_effective_channel_enabled(
+    voting_channel: VotingStatusChannel,
+    effective_voting_channel: VotingStatusChannel,
+    election_voting_channels: &VotingChannels,
+) -> Result<VotingStatusChannel, CastVoteError> {
+    if effective_voting_channel != voting_channel
+        && effective_voting_channel.channel_from(election_voting_channels) != Some(true)
+    {
+        return Err(CastVoteError::VotingChannelNotEnabled(format!(
+            "Voting Channel {effective_voting_channel:?} is not enabled in the election"
+        )));
+    }
+    Ok(effective_voting_channel)
 }
 
 /// Inspect the database error itself: tokio-postgres Display only says

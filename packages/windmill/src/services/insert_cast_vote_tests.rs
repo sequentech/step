@@ -1211,7 +1211,7 @@ fn event_close_result(
         VotingStatusChannel::ONLINE,
         is_early_voting_area,
         VotingPeriodDates::default(),
-        Some("2026-01-01T12:00:00Z"),
+        &["2026-01-01T12:00:00Z".to_string()],
         status,
         &grace_presentation(),
         "election",
@@ -1321,4 +1321,77 @@ fn early_voting_does_not_open_unstarted_kiosk_or_telephone_channels() {
             "channel={channel:?}"
         );
     }
+}
+
+#[test]
+fn event_close_is_the_end_that_closed_voting() {
+    // Two event-wide ENDs, at 12:00 and 13:00, both run; grace lasts 120 s.
+    let ends = [
+        "2026-01-01T13:00:00Z".to_string(),
+        "2026-01-01T12:00:00Z".to_string(),
+    ];
+    let close = ISO8601::to_date("2026-01-01T12:00:00Z").unwrap();
+    let cast = |status: &ElectionStatus, now_secs: i64, auth_secs: i64| {
+        check_status_with_close_dates(
+            close + Duration::seconds(now_secs),
+            close + Duration::seconds(auth_secs),
+            VotingStatusChannel::ONLINE,
+            false,
+            VotingPeriodDates::default(),
+            &ends,
+            status,
+            &grace_presentation(),
+            "election",
+        )
+    };
+
+    // Closed by the 12:00 END: grace runs from 12:00, not from 13:00.
+    let closed_at_noon = online_status(VotingStatus::CLOSED, Some(-7200), None, Some(2));
+    assert!(cast(&closed_at_noon, 30, -300).is_ok());
+    assert!(cast(&closed_at_noon, 121, -300).is_err());
+    // Closed by hand before both: no grace.
+    let closed_by_hand = online_status(VotingStatus::CLOSED, Some(-7200), None, Some(-30));
+    assert!(cast(&closed_by_hand, 30, -300).is_err());
+    // Reopened by hand at 12:30 and closed by the 13:00 END: grace runs from 13:00.
+    let closed_at_one = online_status(VotingStatus::CLOSED, Some(1800), None, Some(3602));
+    assert!(cast(&closed_at_one, 3630, 3300).is_ok());
+    assert!(cast(&closed_at_one, 3721, 3300).is_err());
+}
+
+#[test]
+fn early_vote_needs_early_voting_enabled_in_the_election() {
+    let channels = |early_voting| VotingChannels {
+        online: Some(true),
+        early_voting,
+        ..Default::default()
+    };
+    for early_voting in [None, Some(false)] {
+        assert!(matches!(
+            check_effective_channel_enabled(
+                VotingStatusChannel::ONLINE,
+                VotingStatusChannel::EARLY_VOTING,
+                &channels(early_voting),
+            ),
+            Err(CastVoteError::VotingChannelNotEnabled(_))
+        ));
+    }
+    assert_eq!(
+        check_effective_channel_enabled(
+            VotingStatusChannel::ONLINE,
+            VotingStatusChannel::EARLY_VOTING,
+            &channels(Some(true)),
+        )
+        .unwrap(),
+        VotingStatusChannel::EARLY_VOTING
+    );
+    // A vote on its own channel was already checked against it.
+    assert_eq!(
+        check_effective_channel_enabled(
+            VotingStatusChannel::ONLINE,
+            VotingStatusChannel::ONLINE,
+            &channels(None),
+        )
+        .unwrap(),
+        VotingStatusChannel::ONLINE
+    );
 }

@@ -30,10 +30,11 @@ SELECT election.presentation, election.status, election.voting_channels,
                   OR schedule.event_payload -> 'voting_channels' ? 'ONLINE')
              AND schedule.archived_at IS NULL
        ) AS end_date,
-       -- The event-wide END_VOTING_PERIOD. For an election without a close of
-       -- its own, it is the scheduled close that decides the grace period of a
-       -- closed election; it doesn't end early voting or open voting.
-       (
+       -- The event-wide END_VOTING_PERIOD dates. For an election without a
+       -- close of its own, the one that closed voting decides the grace period
+       -- of a closed election; they don't end early voting or open voting.
+       -- Event-wide task names aren't unique, and each schedule runs.
+       ARRAY(
            SELECT schedule.cron_config ->> 'scheduled_date'
            FROM sequent_backend.scheduled_event AS schedule
            WHERE schedule.tenant_id = election.tenant_id
@@ -47,10 +48,9 @@ SELECT election.presentation, election.status, election.voting_channels,
                   IN ('null'::jsonb, '[]'::jsonb)
                   OR schedule.event_payload -> 'voting_channels' ? 'ONLINE')
              AND schedule.archived_at IS NULL
-           -- Event-wide task names aren't unique: use the latest.
-           ORDER BY schedule.created_at DESC, schedule.id
-           LIMIT 1
-       ) AS event_end_date
+             AND schedule.cron_config ->> 'scheduled_date' IS NOT NULL
+           ORDER BY schedule.created_at, schedule.id
+       ) AS event_end_dates
 FROM sequent_backend.election AS election
 WHERE election.tenant_id = $1
   AND election.election_event_id = $2
