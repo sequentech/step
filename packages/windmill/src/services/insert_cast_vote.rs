@@ -34,6 +34,7 @@ use sequent_core::ballot::EGracePeriodPolicy;
 
 use sequent_core::ballot::ElectionPresentation;
 use sequent_core::ballot::ElectionStatus;
+use sequent_core::ballot::PeriodDates;
 use sequent_core::ballot::VoterSigningPolicy;
 use sequent_core::ballot::VotingPeriodDates;
 use sequent_core::ballot::VotingStatus;
@@ -777,6 +778,111 @@ async fn get_electoral_log(
     Ok((electoral_log?, sk.clone()))
 }
 
+/// The event-wide close that decides the grace period. Event-wide END
+/// schedules aren't unique and each one runs, so it is the latest one at or
+/// before the stop, which closed voting, or else the earliest one.
+fn event_close_date(
+    scheduled_events: &[ScheduledEvent],
+    tenant_id: &str,
+    election_event_id: &str,
+    dates: &PeriodDates,
+) -> Option<DateTime<Local>> {
+    let task = generate_manage_date_task_name(
+        tenant_id,
+        election_event_id,
+        None,
+        &EventProcessors::END_VOTING_PERIOD,
+    );
+    let mut closes: Vec<DateTime<Local>> = scheduled_events
+        .iter()
+        .filter(|schedule| {
+            schedule.tenant_id.as_deref() == Some(tenant_id)
+                && schedule.election_event_id.as_deref() == Some(election_event_id)
+                && schedule.task_id.as_deref() == Some(task.as_str())
+                && schedule.event_payload.as_ref().is_some_and(|payload| {
+                    payload
+                        .get("election_id")
+                        .map_or(true, serde_json::Value::is_null)
+                })
+        })
+        .filter_map(|schedule| schedule.cron_config.as_ref()?.scheduled_date.as_deref())
+        .filter_map(|date| ISO8601::to_date(date).ok())
+        .collect();
+    closes.sort();
+    dates
+        .last_stopped_at
+        .map(|stopped| stopped.with_timezone(&Local))
+        .and_then(|stopped| closes.iter().rev().find(|close| **close <= stopped))
+        .or(closes.first())
+        .copied()
+}
+
+/// Whether a CLOSED channel of an election without a close of its own still
+/// takes a ballot in the grace period. When its event has a close, that is
+/// the scheduled close: grace extends only voting open at it, so voting closed
+/// by hand before it gets none. Otherwise grace runs from the stop, for voting
+/// that was running until then.
+fn unscheduled_grace_applies(
+    now: DateTime<Local>,
+    auth_time: DateTime<Local>,
+    dates: &PeriodDates,
+    event_close_date: Option<DateTime<Local>>,
+    grace_period: Duration,
+) -> bool {
+    match event_close_date {
+        Some(close) => {
+            now > close
+                && now <= close + grace_period
+                && auth_time <= close
+                && was_open_at_scheduled_close(&VotingStatus::CLOSED, dates, close)
+        }
+        None => dates
+            .last_stopped_at
+            .map(|stopped| stopped.with_timezone(&Local))
+            .is_some_and(|stopped| {
+                was_running_until_stopped(dates)
+                    && now < stopped + grace_period
+                    && auth_time < stopped
+            }),
+    }
+}
+
+/// Whether voting ran without a pause from its last start until it stopped.
+/// Only such a close can be extended by the grace period: a channel paused
+/// before it was closed, by hand or by an event-wide schedule, gets none.
+fn was_running_until_stopped(dates: &PeriodDates) -> bool {
+    dates
+        .last_started_at
+        .is_some_and(|started| dates.last_paused_at.map_or(true, |paused| paused < started))
+}
+
+/// Whether voting was running at the scheduled close, so the grace period
+/// can extend it: it is still OPEN and was last started by the close, or it is
+/// CLOSED after running from a start by the close until a stop at or after
+/// the close (the scheduled end). Voting closed by hand before the close,
+/// paused at it, resumed or started after it, or never started gets no grace
+/// period, even when a later automatic close records a new stop time.
+fn was_open_at_scheduled_close(
+    current_voting_status: &VotingStatus,
+    dates: &PeriodDates,
+    close_date: DateTime<Local>,
+) -> bool {
+    let started_by_close = dates
+        .last_started_at
+        .map_or(true, |started| started.with_timezone(&Local) <= close_date);
+    match current_voting_status {
+        VotingStatus::OPEN => started_by_close,
+        VotingStatus::CLOSED => {
+            was_running_until_stopped(dates)
+                && started_by_close
+                && dates
+                    .last_stopped_at
+                    .is_some_and(|stopped| stopped.with_timezone(&Local) >= close_date)
+        }
+        VotingStatus::NOT_STARTED | VotingStatus::PAUSED => false,
+    }
+}
+
 #[instrument(skip_all, err)]
 async fn check_status(
     tenant_id: &str,
@@ -792,7 +898,6 @@ async fn check_status(
             "Election event is archived".to_string(),
         ));
     }
-    let now = ISO8601::now();
 
     let auth_time_local: DateTime<Local> = if let Some(auth_time_int) = *auth_time {
         if let Ok(auth_time_parsed) = ISO8601::timestamp_ms_utc_to_date_opt(auth_time_int) {
@@ -835,6 +940,9 @@ async fn check_status(
     )
     .await
     .map_err(|e| CastVoteError::CheckStatusInternalFailed(e.to_string()))?;
+    // Read the clock after the status: a close committed while it was being
+    // loaded must not find `now` still before that close.
+    let now = ISO8601::now();
 
     // these dates are used to check by scheduled event date
     // (even if the even hasn't been executed)
@@ -845,7 +953,6 @@ async fn check_status(
         Some(election_id),
     )
     .unwrap_or(Default::default());
-
     if VotingStatusChannel::ONLINE != voting_channel.clone() {
         dates.end_date = None;
     }
@@ -873,6 +980,18 @@ async fn check_status(
         .transpose()
         .map(|value| value.unwrap_or_default())
         .map_err(|e| CastVoteError::CheckStatusInternalFailed(e.to_string()))?;
+    // The event-wide close decides the grace period of a closed election
+    // without a close of its own (see `unscheduled_grace_applies`).
+    let event_close_date = if voting_channel == VotingStatusChannel::ONLINE {
+        event_close_date(
+            &scheduled_events,
+            tenant_id,
+            election_event_id,
+            &election_status.dates_by_channel(&VotingStatusChannel::ONLINE),
+        )
+    } else {
+        None
+    };
 
     let election_voting_channels: VotingChannels = election
         .voting_channels
@@ -930,6 +1049,21 @@ async fn check_status(
                     format!("Election voting status is not open (={current_voting_status:?}) while voting before the closing date of the election"),
                 ));
             }
+
+            // The grace period extends voting that was open at the scheduled
+            // close. Voting that was closed by hand before it, paused at it,
+            // or never opened, gets no grace.
+            if now > close_date_esq_event
+                && !was_open_at_scheduled_close(
+                    &current_voting_status,
+                    &dates_by_channel,
+                    close_date_esq_event,
+                )
+            {
+                return Err(CastVoteError::CheckStatusFailed(format!(
+                    "Voting for voting_channel={voting_channel:?} was not open at the scheduled close (status {current_voting_status:?}), so the grace period does not apply"
+                )));
+            }
         } else {
             // if grace period does not apply and there's a closing date, to
             // cast a vote you need to do it before the closing date
@@ -951,18 +1085,14 @@ async fn check_status(
 
     // if there's no closing date, election needs to be open to cast a vote
     } else {
-        let last_stopped_at = dates_by_channel
-            .last_stopped_at
-            .map(|val| val.with_timezone(&Local));
-
-        let allow_grace_period_voting = match last_stopped_at {
-            Some(close_date) => {
-                apply_grace_period
-                    && (now < (close_date + grace_period_duration))
-                    && auth_time_local < close_date
-            }
-            None => false,
-        };
+        let allow_grace_period_voting = apply_grace_period
+            && unscheduled_grace_applies(
+                now,
+                auth_time_local,
+                &dates_by_channel,
+                event_close_date,
+                grace_period_duration,
+            );
 
         match current_voting_status {
             VotingStatus::NOT_STARTED | VotingStatus::PAUSED => {

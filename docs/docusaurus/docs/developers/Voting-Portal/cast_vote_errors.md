@@ -135,6 +135,8 @@ The system also handles specific GraphQL error codes with dynamic error messages
 - Election status is closed or archived
 - Voting outside allowed time window
 
+The rules for channels, scheduled closes and the grace period are in [When Ballots Are Accepted](../../admin_portal/Reference/User-Manual/Election-Management/Election/Ballot-Acceptance/election_management_election_ballot-acceptance.md).
+
 #### CAST_VOTE_CheckStatusInternalFailed
 **Translation**: "An internal error occurred while checking election status. Please try again later or contact support for assistance."
 
