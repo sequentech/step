@@ -13,7 +13,7 @@ use rocket::http::Status;
 use rocket::serde::json::Json;
 use rocket::State;
 use sequent_core::services::jwt::JwtClaims;
-use sequent_core::services::tally_sheet_validation::validate_area_contest_results;
+use sequent_core::services::tally_sheet_validation::validate_area_contest_results_excluding;
 use sequent_core::types::ceremonies::{
     AutomaticRecountPolicy, TallyExecutionStatus,
 };
@@ -33,6 +33,7 @@ use std::collections::{HashMap, HashSet};
 use tracing::{event, instrument, Level};
 use windmill::postgres::{
     area::get_event_areas,
+    candidate::get_candidates_by_contest_id,
     contest::{export_contests, get_contest_by_id},
     document::get_document,
     election_event::get_election_event_by_id,
@@ -54,7 +55,7 @@ use windmill::services::{
         },
         errors::TallySheetImportError,
         hash::hash_bytes,
-        validation::contest_max_marks_per_ballot,
+        validation::{contest_max_marks_per_ballot, explicit_candidate_ids},
     },
 };
 use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
@@ -149,12 +150,22 @@ pub async fn create_new_tally_sheet(
         ));
     }
 
+    let contest_candidates = get_candidates_by_contest_id(
+        &hasura_transaction,
+        &claims.hasura_claims.tenant_id,
+        &input.election_event_id,
+        &input.contest_id,
+    )
+    .await
+    .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+
     // Mirrors the import path: an unresolvable counting algorithm is
     // reported on its own rather than validated against a guessed bound.
     let validation_errors = match contest_max_marks_per_ballot(&contest) {
-        Ok(max_marks_per_ballot) => validate_area_contest_results(
+        Ok(max_marks_per_ballot) => validate_area_contest_results_excluding(
             &input.content,
             Some(max_marks_per_ballot),
+            &explicit_candidate_ids(&contest_candidates),
         ),
         Err(error) => vec![error],
     };
