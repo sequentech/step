@@ -122,7 +122,8 @@ least once.
    `--vote-notifications-interval`) claims the notifications that are due for
    a 120-second lease, sends each outside any transaction and records the
    result. A notification whose attempt never reported back is sent again
-   when its lease ends.
+   when its lease ends. If the earlier attempt reports after that, only a
+   delivery is recorded.
 
 The relay runs on the electoral log beat queue, like the other outbox relay.
 Delivery calls a system outside the platform, so it runs on the communication
@@ -135,7 +136,9 @@ that vote's time, once the vote is valid:
   if the vote is discarded, or if it is still in progress after 24 hours.
   Waiting rows do not delay those of valid votes.
 - While the settings cannot be read or their plugin is not loaded, rows
-  wait. If the annotation was removed, they are dropped.
+  wait. If the annotation was removed, they are dropped. The rows of an
+  election event that waits do not delay those of other election events: a
+  run reports the election event once and passes over its rows.
 
 A notification that is not delivered within the retry window becomes
 `expired`; so does one whose last attempt never reported back, once the
