@@ -48,6 +48,13 @@ use velvet::cli::state::State;
 use velvet::pipes::generate_reports::ElectionReportDataComputed;
 
 #[instrument(skip_all)]
+/// The results tables store counts as i64: a larger count fails the save
+/// instead of being written as a negative number.
+fn db_count(count: u64, field: &str) -> anyhow::Result<i64> {
+    i64::try_from(count)
+        .map_err(|_| anyhow::anyhow!("{field} ({count}) does not fit the results tables"))
+}
+
 pub async fn save_results(
     hasura_transaction: &Transaction<'_>,
     sqlite_transaction: &SqliteTransaction<'_>,
@@ -71,8 +78,8 @@ pub async fn save_results(
             election_id: election.election_id.clone(),
             results_event_id: results_event_id.into(),
             name: None,
-            elegible_census: Some(election.census as i64),
-            total_voters: Some(election.total_votes as i64),
+            elegible_census: Some(db_count(election.census, "census")?),
+            total_voters: Some(db_count(election.total_votes, "total_votes")?),
             created_at: None,
             last_updated_at: None,
             labels: None,
@@ -116,34 +123,48 @@ pub async fn save_results(
                     contest_id: contest.contest.id.clone(),
                     area_id: area.id.clone(),
                     results_event_id: results_event_id.into(),
-                    elegible_census: Some(contest.contest_result.census as i64),
-                    total_votes: Some(contest.contest_result.total_votes as i64),
+                    elegible_census: Some(db_count(contest.contest_result.census, "census")?),
+                    total_votes: Some(db_count(contest.contest_result.total_votes, "total_votes")?),
                     total_votes_percent: Some(total_votes_percent.clamp(0.0, 1.0).try_into()?),
-                    total_auditable_votes: Some(contest.contest_result.auditable_votes as i64),
+                    total_auditable_votes: Some(db_count(
+                        contest.contest_result.auditable_votes,
+                        "auditable_votes",
+                    )?),
                     total_auditable_votes_percent: Some(
                         auditable_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
-                    total_valid_votes: Some(contest.contest_result.total_valid_votes as i64),
+                    total_valid_votes: Some(db_count(
+                        contest.contest_result.total_valid_votes,
+                        "total_valid_votes",
+                    )?),
                     total_valid_votes_percent: Some(
                         total_valid_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
-                    total_invalid_votes: Some(contest.contest_result.total_invalid_votes as i64),
+                    total_invalid_votes: Some(db_count(
+                        contest.contest_result.total_invalid_votes,
+                        "total_invalid_votes",
+                    )?),
                     total_invalid_votes_percent: Some(
                         total_invalid_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
-                    explicit_invalid_votes: Some(
-                        contest.contest_result.invalid_votes.explicit as i64,
-                    ),
+                    explicit_invalid_votes: Some(db_count(
+                        contest.contest_result.invalid_votes.explicit,
+                        "invalid_votes_explicit",
+                    )?),
                     explicit_invalid_votes_percent: Some(
                         explicit_invalid_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
-                    implicit_invalid_votes: Some(
-                        contest.contest_result.invalid_votes.implicit as i64,
-                    ),
+                    implicit_invalid_votes: Some(db_count(
+                        contest.contest_result.invalid_votes.implicit,
+                        "invalid_votes_implicit",
+                    )?),
                     implicit_invalid_votes_percent: Some(
                         implicit_invalid_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
-                    blank_votes: Some(contest.contest_result.total_blank_votes as i64),
+                    blank_votes: Some(db_count(
+                        contest.contest_result.total_blank_votes,
+                        "total_blank_votes",
+                    )?),
                     blank_votes_percent: Some(
                         total_blank_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
@@ -172,7 +193,7 @@ pub async fn save_results(
                         candidate_id: candidate.candidate.id.clone(),
                         results_event_id: results_event_id.into(),
                         area_id: area.id.clone(),
-                        cast_votes: Some(candidate.total_count as i64),
+                        cast_votes: Some(db_count(candidate.total_count, "total_count")?),
                         cast_votes_percent: Some(cast_votes_percent.clamp(0.0, 1.0).try_into()?),
                         winning_position: candidate.winning_position.map(|val| val as i64),
                         points: None,
@@ -191,15 +212,23 @@ pub async fn save_results(
                     election_id: election.election_id.clone(),
                     contest_id: contest.contest.id.clone(),
                     results_event_id: results_event_id.into(),
-                    elegible_census: Some(contest.contest_result.census as i64),
-                    total_valid_votes: Some(contest.contest_result.total_valid_votes as i64),
-                    explicit_invalid_votes: Some(
-                        contest.contest_result.invalid_votes.explicit as i64,
-                    ),
-                    implicit_invalid_votes: Some(
-                        contest.contest_result.invalid_votes.implicit as i64,
-                    ),
-                    blank_votes: Some(contest.contest_result.total_blank_votes as i64),
+                    elegible_census: Some(db_count(contest.contest_result.census, "census")?),
+                    total_valid_votes: Some(db_count(
+                        contest.contest_result.total_valid_votes,
+                        "total_valid_votes",
+                    )?),
+                    explicit_invalid_votes: Some(db_count(
+                        contest.contest_result.invalid_votes.explicit,
+                        "invalid_votes_explicit",
+                    )?),
+                    implicit_invalid_votes: Some(db_count(
+                        contest.contest_result.invalid_votes.implicit,
+                        "invalid_votes_implicit",
+                    )?),
+                    blank_votes: Some(db_count(
+                        contest.contest_result.total_blank_votes,
+                        "total_blank_votes",
+                    )?),
                     voting_type: contest.contest.voting_type.clone(),
                     counting_algorithm: contest.contest.counting_algorithm.clone(),
                     name: contest.contest.name.clone(),
@@ -207,7 +236,10 @@ pub async fn save_results(
                     last_updated_at: None,
                     labels: None,
                     annotations: Some(annotations),
-                    total_invalid_votes: Some(contest.contest_result.total_invalid_votes as i64),
+                    total_invalid_votes: Some(db_count(
+                        contest.contest_result.total_invalid_votes,
+                        "total_invalid_votes",
+                    )?),
                     total_invalid_votes_percent: Some(
                         total_invalid_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
@@ -223,10 +255,13 @@ pub async fn save_results(
                     blank_votes_percent: Some(
                         total_blank_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
-                    total_votes: Some(contest.contest_result.total_votes as i64),
+                    total_votes: Some(db_count(contest.contest_result.total_votes, "total_votes")?),
                     total_votes_percent: Some(total_votes_percent.clamp(0.0, 1.0).try_into()?),
                     documents: None,
-                    total_auditable_votes: Some(contest.contest_result.auditable_votes as i64),
+                    total_auditable_votes: Some(db_count(
+                        contest.contest_result.auditable_votes,
+                        "auditable_votes",
+                    )?),
                     total_auditable_votes_percent: Some(
                         auditable_votes_percent.clamp(0.0, 1.0).try_into()?,
                     ),
@@ -249,7 +284,7 @@ pub async fn save_results(
                         contest_id: contest.contest.id.clone(),
                         candidate_id: candidate.candidate.id.clone(),
                         results_event_id: results_event_id.into(),
-                        cast_votes: Some(candidate.total_count as i64),
+                        cast_votes: Some(db_count(candidate.total_count, "total_count")?),
                         winning_position: candidate.winning_position.map(|val| val as i64),
                         points: None,
                         created_at: None,

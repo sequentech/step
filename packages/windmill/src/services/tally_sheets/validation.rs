@@ -37,7 +37,6 @@ pub fn validate_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resu
     }
     let total_votes = content.total_votes.unwrap_or(0);
     let total_valid_votes = content.total_valid_votes.unwrap_or(0);
-    let total_blank_votes = content.total_blank_votes.unwrap_or(0);
     if total_invalid_votes.checked_add(total_valid_votes) != Some(total_votes) {
         return Err(anyhow!(
             "Invalid tally sheet {:?}, inconsistent total votes",
@@ -47,7 +46,7 @@ pub fn validate_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resu
     }
     // The candidate votes are added up again when the tally aggregates the
     // sheet, so their sum must fit a counter too.
-    let Some(total_valid_votes_calc) = content
+    let Some(_) = content
         .candidate_results
         .values()
         .try_fold(0u64, |sum, candidate_result| {
@@ -62,13 +61,6 @@ pub fn validate_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resu
         .into());
     };
 
-    /*if total_valid_votes != total_valid_votes_calc + total_blank_votes {
-        return Err(anyhow!(
-            "Invalid tally sheet {:?}, inconsistent total valid votes",
-            tally_sheet
-        )
-        .into());
-    }*/
     let candidates_map: HashMap<String, Candidate> = contest
         .candidates
         .clone()
@@ -94,12 +86,65 @@ pub fn validate_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resu
             .into());
         }
     }
+    validate_valid_votes(tally_sheet, contest, &candidates_map)?;
+    Ok(())
+}
+
+/// The tally reads the sheet's valid votes, so they must fit its candidate
+/// votes: blank ballots are valid ballots, and every other valid ballot marks
+/// between one and `max_votes` candidates. Explicit blank and invalid
+/// candidates are left out of the marks: their votes are in the blank and
+/// invalid counts.
+fn validate_valid_votes(
+    tally_sheet: &TallySheet,
+    contest: &Contest,
+    candidates_map: &HashMap<String, Candidate>,
+) -> Result<()> {
+    let Some(content) = tally_sheet.content.as_ref() else {
+        return Err(anyhow!("Invalid tally sheet {:?}, content missing", tally_sheet).into());
+    };
+    let total_valid_votes = content.total_valid_votes.unwrap_or(0);
+    let total_blank_votes = content.total_blank_votes.unwrap_or(0);
+    let Some(non_blank_valid_votes) = total_valid_votes.checked_sub(total_blank_votes) else {
+        return Err(anyhow!(
+            "Invalid tally sheet {:?}, more blank votes than valid votes",
+            tally_sheet
+        )
+        .into());
+    };
+    let candidate_marks: u128 = content
+        .candidate_results
+        .values()
+        .filter(|candidate_result| {
+            candidates_map
+                .get(&candidate_result.candidate_id)
+                .map_or(true, |candidate| {
+                    !candidate.is_explicit_blank() && !candidate.is_explicit_invalid()
+                })
+        })
+        .map(|candidate_result| u128::from(candidate_result.total_votes.unwrap_or(0)))
+        .sum();
+    let max_marks = u128::try_from(contest.max_votes).unwrap_or(0).max(1);
+    let lower_bound = u128::from(non_blank_valid_votes);
+    if candidate_marks < lower_bound || candidate_marks > lower_bound * max_marks {
+        return Err(anyhow!(
+            "Invalid tally sheet {:?}, candidate votes ({}) must be between {} and {} ({} non-blank valid votes, up to {} per ballot)",
+            tally_sheet,
+            candidate_marks,
+            lower_bound,
+            lower_bound * max_marks,
+            non_blank_valid_votes,
+            max_marks
+        )
+        .into());
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sequent_core::ballot::CandidatePresentation;
     use sequent_core::types::tally_sheets::{AreaContestResults, CandidateResults, InvalidVotes};
 
     fn contest() -> Contest {
@@ -217,5 +262,63 @@ mod tests {
                 .total_votes = Some(votes);
         }
         assert!(validation_error(content).contains("candidate votes add up to more than"));
+    }
+
+    fn set_votes(content: &mut AreaContestResults, votes: [(&str, u64); 2]) {
+        for (id, total_votes) in votes {
+            content
+                .candidate_results
+                .get_mut(id)
+                .expect("candidate")
+                .total_votes = Some(total_votes);
+        }
+    }
+
+    #[test]
+    fn refuses_candidate_votes_that_the_valid_votes_cannot_hold() {
+        // 3 + 2 candidate votes with no valid votes.
+        let mut content = content();
+        content.total_votes = Some(1);
+        content.total_valid_votes = Some(0);
+        content.total_blank_votes = Some(0);
+        set_votes(&mut content, [("candidate-a", 3), ("candidate-b", 2)]);
+        assert!(validation_error(content).contains("candidate votes (5) must be between 0 and 0"));
+    }
+
+    #[test]
+    fn refuses_more_blank_than_valid_votes() {
+        let mut content = content();
+        content.total_blank_votes = Some(10);
+        assert!(validation_error(content).contains("more blank votes than valid votes"));
+    }
+
+    #[test]
+    fn accepts_a_ballot_marking_several_candidates_when_the_contest_allows_it() {
+        // 1 valid ballot marking both candidates.
+        let mut content = content();
+        content.total_votes = Some(2);
+        content.total_valid_votes = Some(1);
+        content.total_blank_votes = Some(0);
+        set_votes(&mut content, [("candidate-a", 1), ("candidate-b", 1)]);
+        let mut contest = contest();
+        assert!(validate_tally_sheet(&tally_sheet(content.clone()), &contest).is_err());
+        contest.max_votes = 2;
+        assert!(validate_tally_sheet(&tally_sheet(content), &contest).is_ok());
+    }
+
+    #[test]
+    fn counts_explicit_blank_candidate_votes_as_blank_only() {
+        // 4 ordinary votes and 1 explicit blank vote, also in the blank count.
+        let mut content = content();
+        content.total_votes = Some(6);
+        content.total_valid_votes = Some(5);
+        content.total_blank_votes = Some(1);
+        set_votes(&mut content, [("candidate-a", 4), ("candidate-b", 1)]);
+        let mut contest = contest();
+        contest.candidates[1].presentation = Some(CandidatePresentation {
+            is_explicit_blank: Some(true),
+            ..CandidatePresentation::default()
+        });
+        assert!(validate_tally_sheet(&tally_sheet(content), &contest).is_ok());
     }
 }

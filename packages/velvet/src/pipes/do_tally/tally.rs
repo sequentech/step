@@ -126,12 +126,13 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
             .map(|candidate_result| candidate_result.total_count),
         "candidate votes",
     )?;
-    // Valid votes include the blank ones, as in the electronic tally:
-    // `ContestResult::calculate_percentages` subtracts them to get the
-    // candidate percentage base. They are derived from the counts rather than
-    // read from the sheet's own total, which validation does not compare with
-    // the candidate votes. Explicit blank and invalid candidates are left out:
-    // their votes are already in the blank and invalid counts.
+    // Valid votes count ballots and include the blank ones, as in the
+    // electronic tally: `ContestResult::calculate_percentages` subtracts them
+    // to get the candidate percentage base. Only the sheet knows how many
+    // ballots marked several candidates, so its total is used; windmill's
+    // `validate_tally_sheet` checks it against the candidate votes. Without
+    // it, valid votes are derived from the marks, leaving out explicit blank
+    // and invalid candidates, whose votes are in the blank and invalid counts.
     let votes_for_ordinary_candidates = checked_count_sum(
         candidate_results
             .iter()
@@ -142,10 +143,13 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
             .map(|candidate_result| candidate_result.total_count),
         "candidate votes",
     )?;
-    let count_valid = checked_count_sum(
-        [votes_for_ordinary_candidates, count_blank],
-        "total_valid_votes",
-    )?;
+    let count_valid = match content.total_valid_votes {
+        Some(total_valid_votes) => total_valid_votes,
+        None => checked_count_sum(
+            [votes_for_ordinary_candidates, count_blank],
+            "total_valid_votes",
+        )?,
+    };
 
     let total_votes = checked_count_sum([count_valid, count_invalid], "total_votes")?;
 
@@ -315,20 +319,20 @@ mod tests {
     }
 
     #[test]
-    fn process_tally_sheet_derives_valid_votes_instead_of_reading_the_sheet_total() {
-        let mut sheet = tally_sheet([3, 2], 0, 0);
+    fn process_tally_sheet_takes_the_valid_ballots_of_a_multi_selection_sheet() {
+        // 1 valid ballot marking both candidates, as in the electronic tally.
+        let mut sheet = tally_sheet([1, 1], 0, 0);
         let content = sheet.content.as_mut().expect("content");
         content.total_blank_votes = Some(0);
-        content.total_valid_votes = Some(0);
-        content.total_votes = Some(0);
+        content.total_valid_votes = Some(1);
 
         let result =
             process_tally_sheet(&sheet, &contest()).expect("the sheet should be processed");
 
-        assert_eq!(result.total_valid_votes, 5);
-        assert_eq!(result.total_votes, 5);
-        assert_eq!(percentage_of(&result, "candidate-a"), 60.0);
-        assert_eq!(percentage_of(&result, "candidate-b"), 40.0);
+        assert_eq!(result.total_valid_votes, 1);
+        assert_eq!(result.total_votes, 1);
+        assert_eq!(percentage_of(&result, "candidate-a"), 100.0);
+        assert_eq!(percentage_of(&result, "candidate-b"), 100.0);
     }
 
     #[test]
