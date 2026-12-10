@@ -206,6 +206,15 @@ class LoginError(AssertionError):
     pass
 
 
+class PasswordGrantError(LoginError):
+    def __init__(self, client_id, username, body):
+        self.code = body.get("error")
+        self.description = body.get("error_description")
+        super().__init__(
+            f"{client_id} password grant for {username}: {self.code} ({self.description})"
+        )
+
+
 class Keycloak:
     """Keycloak's OIDC endpoints and its admin REST API (master realm admin)."""
 
@@ -229,7 +238,7 @@ class Keycloak:
         response = Http().post(self.token_url(realm), form=form)
         body = response.json()
         if response.status != 200:
-            raise LoginError(f"{client_id} password grant for {username}: {body}")
+            raise PasswordGrantError(client_id, username, body)
         return body
 
     def admin_token(self):

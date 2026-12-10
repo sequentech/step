@@ -87,7 +87,7 @@ services=(devcontainer postgres postgres-keycloak postgres-b3 minio configure-mi
 finish() {
     status=$?
     trap - EXIT
-    compose ps --all > "$STEP_E2E_OUTPUT_DIR/services.txt" || true
+    compose ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' > "$STEP_E2E_OUTPUT_DIR/services.txt" || true
     if $keep; then
         echo "Retained $STEP_E2E_PROJECT. Run STEP_E2E_PROJECT=$STEP_E2E_PROJECT scripts/e2e/run.sh --down to remove it."
     else

@@ -15,7 +15,7 @@ From the repository root on Linux, use Python 3.11 or newer with pip, `flock`, D
 scripts/e2e/run.sh --suite robot
 ```
 
-The runner builds this checkout’s binaries and starts a fresh Compose network, databases, MinIO, Keycloak and Hasura. Harvest and Windmill use RabbitMQ and ImmuDB. Two Braid trustees carry out the automatic ceremony on the gRPC B3 board. The driver runs Robot and step-cli on the network. Each voter signs in, downloads the published ballot style, encrypts through the release’s native encoder and submits the portal’s GraphQL operation. Its authenticated vote history must contain one valid entry matching that voter’s receipt. The final assertions read the eligible census, ballot categories, candidate counts and seats from the tally session that the case started.
+The runner builds this checkout’s binaries and starts a fresh Compose network, databases, MinIO, Keycloak and Hasura. Harvest and Windmill use RabbitMQ and ImmuDB. Two Braid trustees carry out the automatic ceremony on the gRPC B3 board. Robot and step-cli run in a driver container on that network. The suite exercises the portal over its API. Running the React voting portal in a browser or voting by telephone requires a separate case. Each voter signs in, downloads the published ballot style, encrypts through the release’s native encoder and submits the portal’s GraphQL operation. Its authenticated vote history must contain one valid entry matching that voter’s receipt. The final assertions read the eligible census, ballot categories, candidate counts and seats from the tally session that the case started.
 
 The default census has five eligible voters. To register 1,000 while keeping five actual casts, use the same checkout and its cached service images and binaries.
 
@@ -23,7 +23,7 @@ The default census has five eligible voters. To register 1,000 while keeping fiv
 STEP_ROBOT_ELECTORATE=1000 scripts/e2e/run.sh --suite robot --skip-images --skip-build
 ```
 
-The runner prints the project and output directory. Open `robot/log.html` for the individual steps or `robot/report.html` for the summary. CI archives those files with `output.xml`. The default output is `.cache/robot-election/<project>`. Docker removes the test containers and volumes when the run finishes. To keep a run for inspection, set a fresh project name and use `--keep`.
+The runner prints the project and output directory. Open `robot/log.html` for the individual steps or `robot/report.html` for the summary. CI archives those files with `output.xml` and service status. If a ceremony stalls, the log shows its last observed state. The default output is `.cache/robot-election/<project>`. Docker removes the test containers and volumes when the run finishes. To keep a run for inspection, set a fresh project name and use `--keep`.
 
 ```bash
 export STEP_E2E_PROJECT=step-robot-10-1-inspect

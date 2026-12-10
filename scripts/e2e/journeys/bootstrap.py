@@ -8,9 +8,8 @@ rejects tenant tokens (scripts/e2e/run.sh then restarts graphql-engine once).
 """
 
 import json
-import time
-
 import shutil
+import time
 import tomllib
 
 from .client import (
@@ -22,6 +21,7 @@ from .client import (
     TENANT_REALM,
     Hasura,
     Keycloak,
+    PasswordGrantError,
     StepCli,
     http_get,
     wait_until,
@@ -45,11 +45,12 @@ def published_kids():
     response = http_get(
         f"{S3_URL}/{ENV['AWS_S3_PUBLIC_BUCKET']}/{ENV['AWS_S3_JWKS_CERTS_PATH']}"
     )
-    return (
-        {key["kid"] for key in response.json()["keys"]}
-        if response.status == 200
-        else set()
-    )
+    if response.status != 200:
+        return set()
+    try:
+        return {key["kid"] for key in response.json()["keys"]}
+    except json.JSONDecodeError:
+        return set()
 
 
 def tenant_row():
@@ -166,7 +167,16 @@ def enroll_mfa(keycloak, username, password):
 
 
 def enroll_admin_mfa(keycloak):
-    return enroll_mfa(keycloak, ENV["ADMIN_USERNAME"], ENV["ADMIN_PASSWORD"])
+    try:
+        admin_token(keycloak)
+    except PasswordGrantError as error:
+        if (error.code, error.description) != (
+            "invalid_grant",
+            "Account is not fully set up",
+        ):
+            raise
+        return enroll_mfa(keycloak, ENV["ADMIN_USERNAME"], ENV["ADMIN_PASSWORD"])
+    return False
 
 
 def configure_api_client(keycloak):
@@ -231,6 +241,11 @@ def seed_trustees(cli):
         {"tenant": TENANT_ID},
     )["sequent_backend_trustee"]
     keys = {row["name"]: row["public_key"] for row in existing}
+    unexpected = set(keys) - set(TRUSTEES)
+    if unexpected:
+        raise AssertionError(
+            f"Unexpected trustees in the isolated tenant: {sorted(unexpected)}"
+        )
     for name in TRUSTEES:
         with (ROOT / f"packages/braid/scripts/{name}.toml").open("rb") as config:
             key = tomllib.load(config)["signing_key_pk"]
@@ -263,7 +278,11 @@ def main():
     configure_api_client(keycloak)
     set_admin_password(keycloak)
     enrolled = enroll_admin_mfa(keycloak)
-    mark("administrator enrolled" if enrolled else "administrator already enrolled")
+    mark(
+        "administrator enrolled"
+        if enrolled
+        else "administrator already able to sign in"
+    )
     try:
         wait_until(
             "Hasura to accept an administrator token",

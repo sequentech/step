@@ -61,10 +61,15 @@ jobs:
           PIP_NO_INDEX=1 PIP_FIND_LINKS="$RUNNER_TEMP/robot-wheels" \
             scripts/e2e/run.sh --suite robot
 
-      - name: Upload the Robot election report
-        if: always() && hashFiles('.cache/robot-election/results/robot/output.xml') != ''
+      - name: Upload reports and service status
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: robot-election-10-1
-          path: .cache/robot-election/results/robot/
+          path: |
+            .cache/robot-election/results/robot/
+            .cache/robot-election/results/services.txt
+            .cache/robot-election/results/bootstrap.json
+            .cache/robot-election/results/down.log
+          if-no-files-found: ignore
           retention-days: 30

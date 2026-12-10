@@ -38,6 +38,7 @@ class PluralityElection:
         (contest,) = document["contests"]
         contest.update(
             counting_algorithm="plurality-at-large",
+            min_votes=1,
             max_votes=2,
             winning_candidates_num=2,
         )
@@ -50,7 +51,7 @@ class PluralityElection:
 
         entities = self.admin.query(
             """query ($event: uuid!) {
-              elections: sequent_backend_election(where: {election_event_id: {_eq: $event}}) { id voting_channels }
+              elections: sequent_backend_election(where: {election_event_id: {_eq: $event}}) { id external_id voting_channels }
               contests: sequent_backend_contest(where: {election_event_id: {_eq: $event}}) {
                 id counting_algorithm min_votes max_votes winning_candidates_num
               }
@@ -60,6 +61,11 @@ class PluralityElection:
         )
         (imported_election,) = entities["elections"]
         self.election = imported_election["id"]
+        self._equal(
+            imported_election["external_id"],
+            election["external_id"],
+            "Imported election external ID",
+        )
         self._equal(imported_election["voting_channels"], channels, "Voting channels")
         (actual,) = entities["contests"]
         self.contest = actual.pop("id")
@@ -78,7 +84,9 @@ class PluralityElection:
         )
 
         path = self.cli.directory / "census.csv"
-        voters = fixtures.write_census(path, tag, size, election["external_id"])
+        voters = fixtures.write_census(
+            path, tag, size, imported_election["external_id"]
+        )
         self._step(
             "import-voters",
             "--election-event-id",
@@ -112,14 +120,25 @@ class PluralityElection:
     def _completed(self, table, identifier, description, timeout):
         query = f"query ($id: uuid!) {{ rows: {table}(where: {{id: {{_eq: $id}}}}) {{ execution_status }} }}"
 
+        last_status = None
+
         def finished():
+            nonlocal last_status
             (row,) = self.admin.query(query, {"id": identifier})["rows"]
             status = row["execution_status"]
+            if last_status != status:
+                logger.info(f"{description} reached {status}.")
+                last_status = status
             if status in ("FAILED", "CANCELLED"):
                 raise AssertionError(f"{description} ended in {status}")
             return status == "SUCCESS"
 
-        self.client.wait_until(description, finished, timeout=timeout, interval=3)
+        try:
+            self.client.wait_until(description, finished, timeout=timeout, interval=3)
+        except TimeoutError as error:
+            raise AssertionError(
+                f"{error}. Last observed status was {last_status!r}."
+            ) from error
 
     @keyword("two trustees complete the automatic key ceremony")
     def generate_keys(self):
@@ -190,7 +209,11 @@ class PluralityElection:
         receipts = set()
         for voter, choices in zip(self.voters, ballots):
             token = self.portal.login(voter)
-            (file,) = self.portal.status(token)["get_ballot_files_urls"]["files"]
+            files = self.portal.status(token)["get_ballot_files_urls"]["files"]
+            self._equal(
+                len(files), 1, f"Published ballot styles for voter {len(receipts) + 1}"
+            )
+            (file,) = files
             style, _ = self.portal.ballot_style(file)
             ballot = self.portal.encrypt(style, {self.contest: choices.split(",")})
             receipt, errors = self.portal.cast(token, ballot)
@@ -200,6 +223,13 @@ class PluralityElection:
                 )
             self._equal(receipt["election_id"], self.election, "Receipt election")
             self._equal(receipt["ballot_id"], ballot["ballotId"], "Receipt ballot")
+            if (
+                receipt["content"] != ballot["content"]
+                or not receipt["cast_ballot_signature"]
+            ):
+                raise AssertionError(
+                    "The signed receipt did not match the submitted encrypted ballot"
+                )
             own_votes = self.portal.status(token)["sequent_backend_cast_vote"]
             self._equal(
                 [
