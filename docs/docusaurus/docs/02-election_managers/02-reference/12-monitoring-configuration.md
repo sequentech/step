@@ -358,7 +358,7 @@ counted. A threshold of 0 is refused. Changing the block, by resetting to a
 preset, recounts like any other settings change.
 
 The notice reads "Interim figures: detections are counted from sign-in
-events by Step's own rules until {owner}'s attack detection feed is
+events by Step's own rules until \{owner\}'s attack detection feed is
 connected." Without an owner it ends "until an attack detection feed is
 connected." The `comelec` preset names the owner; the `campus` preset leaves
 it out.
