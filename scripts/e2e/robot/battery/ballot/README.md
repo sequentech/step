@@ -111,6 +111,7 @@ that object unchanged as `auditable_ballot`.
 | --- | --- | --- |
 | `ballot-meaning.robot` | `lane-core` | The fixed voters under 29 setting rows: voting screen decision, encryption, opened and decrypted meaning, tamper control |
 | `audit-verification.robot` | `lane-core` | Verification and ballot ID of challenge ballots in both layouts, changed openings, another trustee key |
+| `ballot-backgrounds.robot` | `lane-core` | Non-interference: seeded display backgrounds (candidate order, listing order, audit button, cast confirmation) leave every voter's ballot meaning unchanged |
 | `ballot-stack.robot` | `lane-stack` | Encryption x decline corners on the isolated stack: ordinary unopened casts (`BatteryElection.py`, `BallotStack.py`) and the release tally's literal counts |
 
 Run the core lane (no stack), after building the example:
@@ -119,6 +120,14 @@ Run the core lane (no stack), after building the example:
 python3 -m pip install --target "$SCRATCH/robot" -r scripts/e2e/robot/requirements.txt
 PYTHONPATH="$SCRATCH/robot" python3 -m robot --pythonpath . --include lane-core \
   --outputdir "$SCRATCH/out" scripts/e2e/robot/battery/ballot
+```
+
+Replay the background suite with another seed (default 1; the seed is in the suite metadata, case
+names and tags):
+
+```bash
+PYTHONPATH="$SCRATCH/robot" python3 -m robot --pythonpath . --variable BACKGROUND_SEED:4711 \
+  --outputdir "$SCRATCH/out" scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot
 ```
 
 `family.json` lists the factors, levels, fixed intentions, rows, pairs, matched controls,

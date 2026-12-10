@@ -1196,7 +1196,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-presentation-details.robot",
   "case": "The published ballot keeps the telephone voting annotations as text",
-  "rationale": "Imported through step-cli, read back from the stored event row (Hasura) and from the published ballot style, which embeds the typed ElectionEventPresentation (sequent-core ballot_style.rs:60, :155); storage and publication contract, not voter UI behaviour."
+  "rationale": "Storage and publication contract only: the annotation is stored and published unchanged in the data an IVR service would receive (sequent-core ballot_style.rs:70-78, :225-270). Nothing reached or was used by a telephone system: the telephony gateway is not part of the release stack, and the only release readers are admin-portal forms (src/resources/ElectionEvent/IvrConfig.tsx:24-27, IvrPrompts.tsx:543, src/resources/Candidate/CandidateDataForm.tsx:340) and an emulator whose engine is fetched at run time."
  },
  {
   "scope": "event.annotations",
@@ -1207,7 +1207,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-presentation-details.robot",
   "case": "The published ballot keeps the telephone voting annotations as text",
-  "rationale": "Imported through step-cli, read back from the stored event row (Hasura) and from the published ballot style, which embeds the typed ElectionEventPresentation (sequent-core ballot_style.rs:60, :155); storage and publication contract, not voter UI behaviour."
+  "rationale": "Storage and publication contract only: the annotation is stored and published unchanged in the data an IVR service would receive (sequent-core ballot_style.rs:70-78, :225-270). Nothing reached or was used by a telephone system: the telephony gateway is not part of the release stack, and the only release readers are admin-portal forms (src/resources/ElectionEvent/IvrConfig.tsx:24-27, IvrPrompts.tsx:543, src/resources/Candidate/CandidateDataForm.tsx:340) and an emulator whose engine is fetched at run time."
  },
  {
   "scope": "event.annotations",
@@ -1218,7 +1218,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-presentation-details.robot",
   "case": "The published ballot keeps the telephone voting annotations as text",
-  "rationale": "Imported through step-cli, read back from the stored event row (Hasura) and from the published ballot style, which embeds the typed ElectionEventPresentation (sequent-core ballot_style.rs:60, :155); storage and publication contract, not voter UI behaviour."
+  "rationale": "Storage and publication contract only: the annotation is stored and published unchanged in the data an IVR service would receive (sequent-core ballot_style.rs:70-78, :225-270). Nothing reached or was used by a telephone system: the telephony gateway is not part of the release stack, and the only release readers are admin-portal forms (src/resources/ElectionEvent/IvrConfig.tsx:24-27, IvrPrompts.tsx:543, src/resources/Candidate/CandidateDataForm.tsx:340) and an emulator whose engine is fetched at run time."
  },
  {
   "scope": "event.annotations",
@@ -1229,7 +1229,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-presentation-details.robot",
   "case": "The published ballot keeps an empty telephone number empty",
-  "rationale": "Imported through step-cli, read back from the stored event row (Hasura) and from the published ballot style, which embeds the typed ElectionEventPresentation (sequent-core ballot_style.rs:60, :155); storage and publication contract, not voter UI behaviour."
+  "rationale": "Storage and publication contract only: the annotation is stored and published unchanged in the data an IVR service would receive (sequent-core ballot_style.rs:70-78, :225-270). Nothing reached or was used by a telephone system: the telephony gateway is not part of the release stack, and the only release readers are admin-portal forms (src/resources/ElectionEvent/IvrConfig.tsx:24-27, IvrPrompts.tsx:543, src/resources/Candidate/CandidateDataForm.tsx:340) and an emulator whose engine is fetched at run time."
  },
  {
   "scope": "presentation.language_conf",
@@ -1449,7 +1449,7 @@
   "kind": "container",
   "suite": "scripts/e2e/robot/battery/event/event-record.robot",
   "case": "The stored and published event keeps its annotations as a whole",
-  "rationale": "Imported, read back from the stored event and from the published ballot style's election_event_annotations (sequent-core ballot_style.rs:70-78, :158); storage and publication contract."
+  "rationale": "Storage and publication contract only: the annotation is stored and published unchanged in the data an IVR service would receive (sequent-core ballot_style.rs:70-78, :225-270). Nothing reached or was used by a telephone system: the telephony gateway is not part of the release stack, and the only release readers are admin-portal forms (src/resources/ElectionEvent/IvrConfig.tsx:24-27, IvrPrompts.tsx:543, src/resources/Candidate/CandidateDataForm.tsx:340) and an emulator whose engine is fetched at run time."
  },
  {
   "scope": "event",
@@ -1922,7 +1922,7 @@
   "kind": "container",
   "suite": "scripts/e2e/robot/battery/event/candidates.robot",
   "case": "The published ballot keeps the candidate's telephone names",
-  "rationale": "Imported through step-cli, read back from the stored candidate and from the published ballot style, which embeds the typed CandidatePresentation (sequent-core ballot_style.rs:225-270); storage and publication contract."
+  "rationale": "Storage and publication contract only: the annotation is stored and published unchanged in the data an IVR service would receive (sequent-core ballot_style.rs:70-78, :225-270). Nothing reached or was used by a telephone system: the telephony gateway is not part of the release stack, and the only release readers are admin-portal forms (src/resources/ElectionEvent/IvrConfig.tsx:24-27, IvrPrompts.tsx:543, src/resources/Candidate/CandidateDataForm.tsx:340) and an emulator whose engine is fetched at run time."
  },
  {
   "scope": "candidate",
@@ -1933,7 +1933,7 @@
   "kind": "container",
   "suite": "scripts/e2e/robot/battery/event/candidates.robot",
   "case": "The published ballot carries no candidate annotations when none are imported",
-  "rationale": "Imported through step-cli, read back from the stored candidate and from the published ballot style, which embeds the typed CandidatePresentation (sequent-core ballot_style.rs:225-270); storage and publication contract."
+  "rationale": "Storage and publication contract only: the annotation is stored and published unchanged in the data an IVR service would receive (sequent-core ballot_style.rs:70-78, :225-270). Nothing reached or was used by a telephone system: the telephony gateway is not part of the release stack, and the only release readers are admin-portal forms (src/resources/ElectionEvent/IvrConfig.tsx:24-27, IvrPrompts.tsx:543, src/resources/Candidate/CandidateDataForm.tsx:340) and an emulator whose engine is fetched at run time."
  },
  {
   "scope": "candidate.annotations",
@@ -1944,7 +1944,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/candidates.robot",
   "case": "The published ballot keeps the candidate's telephone names",
-  "rationale": "Imported through step-cli, read back from the stored candidate and from the published ballot style, which embeds the typed CandidatePresentation (sequent-core ballot_style.rs:225-270); storage and publication contract."
+  "rationale": "Storage and publication contract only: the annotation is stored and published unchanged in the data an IVR service would receive (sequent-core ballot_style.rs:70-78, :225-270). Nothing reached or was used by a telephone system: the telephony gateway is not part of the release stack, and the only release readers are admin-portal forms (src/resources/ElectionEvent/IvrConfig.tsx:24-27, IvrPrompts.tsx:543, src/resources/Candidate/CandidateDataForm.tsx:340) and an emulator whose engine is fetched at run time."
  },
  {
   "scope": "candidate.annotations",
@@ -1955,7 +1955,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/candidates.robot",
   "case": "The published ballot carries no candidate annotations when none are imported",
-  "rationale": "Imported through step-cli, read back from the stored candidate and from the published ballot style, which embeds the typed CandidatePresentation (sequent-core ballot_style.rs:225-270); storage and publication contract."
+  "rationale": "Storage and publication contract only: the annotation is stored and published unchanged in the data an IVR service would receive (sequent-core ballot_style.rs:70-78, :225-270). Nothing reached or was used by a telephone system: the telephony gateway is not part of the release stack, and the only release readers are admin-portal forms (src/resources/ElectionEvent/IvrConfig.tsx:24-27, IvrPrompts.tsx:543, src/resources/Candidate/CandidateDataForm.tsx:340) and an emulator whose engine is fetched at run time."
  },
  {
   "scope": "candidate.presentation",

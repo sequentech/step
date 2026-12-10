@@ -37,6 +37,7 @@ The stored event has no labels when none are imported
     Then in event B the stored event has no "labels" setting
 
 The stored and published event keeps its annotations as a whole
+    [Documentation]    The annotation is stored and published unchanged in the data an IVR service would receive. Nothing reached or was used by a telephone system.
     [Tags]    scope:event
     Then in event A the stored event setting "annotations.ivr:phone-number" should be "+1 555 0100"
     And in event A the published ballot style setting "election_event_annotations.ivr:phone-number" should be "+1 555 0100"

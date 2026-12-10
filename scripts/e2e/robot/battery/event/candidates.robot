@@ -72,11 +72,13 @@ The stored candidate has no labels when none are imported
     Then in event A the stored candidate Bob has no "labels" setting
 
 The published ballot keeps the candidate's telephone names
+    [Documentation]    The annotation is stored and published unchanged in the data an IVR service would receive. Nothing reached or was used by a telephone system.
     [Tags]    scope:candidate    scope:candidate.annotations
     Then in event A the stored candidate Alice setting "annotations" should be {"ivr:i18n": "{\\"en\\":{\\"name\\":\\"Alice\\"}}"}
     And in event A the published ballot style setting "contests.0.candidates[Alice].annotations.ivr:i18n" should be "{\\"en\\":{\\"name\\":\\"Alice\\"}}"
 
 The published ballot carries no candidate annotations when none are imported
+    [Documentation]    The annotation is stored and published unchanged in the data an IVR service would receive. Nothing reached or was used by a telephone system.
     [Tags]    scope:candidate.annotations
     Then in event A the published ballot style setting "contests.0.candidates[Bob].annotations" should be null
 

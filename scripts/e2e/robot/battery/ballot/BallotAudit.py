@@ -40,6 +40,21 @@ SETTINGS = {
     "encryption": "event contest_encryption_policy",
 }
 
+# Display-only presentation settings whose own effect the portal stream observes
+# (battery/portal/evidence.json, PC-03, PC-04c, PC-08, PC-08a, PC-08b).
+BACKGROUND = {
+    "candidate order": ("alphabetical", "custom"),
+    "Mayor listing": ("A first", "B first"),
+    "audit button": ("show", "show-in-help"),
+    "cast confirmation": ("off", "on"),
+}
+BACKGROUND_REFERENCE = (
+    ("candidate order", "custom"),
+    ("Mayor listing", "A first"),
+    ("audit button", "show"),
+    ("cast confirmation", "off"),
+)
+
 
 def example_binary():
     candidates = [
@@ -107,9 +122,12 @@ class BallotAudit:
     @keyword("the town hall ballot is published with")
     def publish(self, **row):
         """Applies the five settings to the fixture rows and publishes them."""
+        background = row.pop("background", None)
         settings = {key: value for key, value in row.items() if key != PORTAL_BLANK_MARK}
         _equal(sorted(settings), sorted(SETTINGS), "Ballot settings given")
         rows = json.loads(FIXTURE.read_text())
+        if background:
+            self._apply_background(rows, background)
         for contest in rows["contests"]:
             contest["presentation"]["blank_vote_policy"] = settings["blank votes"]
         mayor = self._row_contest(rows, "Mayor")
@@ -128,6 +146,70 @@ class BallotAudit:
         self.style = published["ballot_style"]
         self.rows = rows
         self._check_published(settings, keys["public_key"])
+
+    @keyword("the town hall ballot is published under the background")
+    def publish_with_background(self, settings, background):
+        """Publishes the five settings with the background, then the reference background.
+
+        Fails unless the published style carries every background value and differs
+        from the reference publication, so a dropped write cannot pass.
+        """
+        reference = dict(BACKGROUND_REFERENCE)
+        self.publish(**{**settings, "background": reference})
+        reference_style = self.style
+        self.publish(**{**settings, "background": background})
+        effective = self._published_background()
+        _equal(effective, dict(background), "Background read back from the published ballot style")
+        changed = sorted(k for k in BACKGROUND if background[k] != reference[k])
+        differing = sorted(
+            k for k in BACKGROUND
+            if self._published_background(reference_style)[k] != effective[k]
+        )  # fmt: skip
+        _equal(differing, changed, "Background settings that differ from the reference publication")
+        if not changed:
+            raise AssertionError("The background equals the reference background")
+        logger.info(
+            "Background read back from the published ballot style: "
+            + "; ".join(f"{k} = {effective[k]}" for k in BACKGROUND)
+            + f". Differs from the reference in: {', '.join(changed)}."
+        )
+
+    @keyword("the town hall ballot is published with the reference background")
+    def publish_reference(self, settings):
+        reference = dict(BACKGROUND_REFERENCE)
+        self.publish(**{**settings, "background": reference})
+        _equal(self._published_background(), reference, "Reference background read back")
+        logger.info(
+            "Reference background read back from the published ballot style: "
+            + "; ".join(f"{k} = {v}" for k, v in reference.items())
+        )
+
+    def _published_background(self, style=None):
+        style = style or self.style
+        contests = {english_name(c): c for c in style["contests"]}
+        mayor = {english_name(c): c for c in contests["Mayor"]["candidates"]}
+        orders = sorted({str(c["presentation"].get("candidates_order")) for c in contests.values()})
+        positions = tuple(mayor[name]["presentation"].get("sort_order") for name in ("A", "B"))
+        confirm = style["election_presentation"].get("cast_vote_confirm")
+        election = style["election_presentation"]
+        return {
+            "candidate order": orders[0] if len(orders) == 1 else "/".join(orders),
+            "Mayor listing": {(1, 2): "A first", (2, 1): "B first"}.get(positions, str(positions)),
+            "audit button": str(election.get("audit_button_cfg")),
+            "cast confirmation": {True: "on", False: "off"}.get(confirm, "unset"),
+        }
+
+    def _apply_background(self, rows, background):
+        for contest in rows["contests"]:
+            contest["presentation"]["candidates_order"] = background["candidate order"]
+        mayor = self._row_contest(rows, "Mayor")
+        positions = {"A first": (1, 2), "B first": (2, 1)}[background["Mayor listing"]]
+        for candidate in rows["candidates"]:
+            if candidate["contest_id"] == mayor["id"] and english_name(candidate) in ("A", "B"):
+                candidate["presentation"]["sort_order"] = positions[english_name(candidate) == "B"]
+        election = rows["election"]["presentation"]
+        election["audit_button_cfg"] = background["audit button"]
+        election["cast_vote_confirm"] = background["cast confirmation"] == "on"
 
     def _check_published(self, settings, public_key):
         style = self.style
@@ -224,7 +306,9 @@ class BallotAudit:
         ]
         screen = run_example("screen", {"ballot_style": self.style, "selections": unmarked})
         if screen["refusal"]:
-            raise AssertionError(f"The voting screen could not encode the ballot: {screen['refusal']}")
+            raise AssertionError(
+                f"The voting screen could not encode the ballot: {screen['refusal']}"
+            )
         actual = (
             STOPPED
             if screen["next_refused"]

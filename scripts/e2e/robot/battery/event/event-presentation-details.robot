@@ -167,6 +167,7 @@ Without language settings the published ballot names none
     Then in event D the published ballot style setting "election_event_presentation.language_conf" should be null
 
 The published ballot keeps the telephone voting annotations as text
+    [Documentation]    The annotation is stored and published unchanged in the data an IVR service would receive. Nothing reached or was used by a telephone system.
     [Tags]    scope:event.annotations    scope:event
     Then in event A the stored event setting "annotations" should be {"ivr:config": "{\\"flow\\":[{\\"phase\\":\\"auth\\"},{\\"phase\\":\\"ballot_loop\\"}]}", "ivr:prompts": "{\\"en\\":{\\"greeting\\":\\"Welcome to the synthetic election\\"}}", "ivr:phone-number": "+1 555 0100"}
     And in event A the published ballot style setting "election_event_annotations.ivr:config" should be "{\\"flow\\":[{\\"phase\\":\\"auth\\"},{\\"phase\\":\\"ballot_loop\\"}]}"
@@ -174,6 +175,7 @@ The published ballot keeps the telephone voting annotations as text
     And in event A the published ballot style setting "election_event_annotations.ivr:phone-number" should be "+1 555 0100"
 
 The published ballot keeps an empty telephone number empty
+    [Documentation]    The annotation is stored and published unchanged in the data an IVR service would receive. Nothing reached or was used by a telephone system.
     [Tags]    scope:event.annotations
     Then in event B the stored event setting "annotations.ivr:phone-number" should be ""
     And in event B the published ballot style setting "election_event_annotations" should be {"ivr:phone-number": ""}

@@ -3266,5 +3266,50 @@
     "Review-screen and cast dialogs (warn-only-in-review alerts surface at review): portal stream.",
     "Tally of these ballots: not yet in this lane."
   ],
-  "provenance": "Expected values are literal in the suite; drafted from reading release source (checker.rs, multi_ballot.rs, raw_ballot.rs, voting_screen.rs, VotingScreen.tsx, StartScreen.tsx), code-derived."
+  "provenance": "Expected values are literal in the suite; drafted from reading release source (checker.rs, multi_ballot.rs, raw_ballot.rs, voting_screen.rs, VotingScreen.tsx, StartScreen.tsx), code-derived.",
+  "non_interference": {
+    "suite": "scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot",
+    "lane": "lane-core",
+    "layer": "core-library",
+    "claim": "Display-only presentation settings do not change the ballot's meaning: under the base row every voter's voting-screen decision, encryption, verification and decoded meaning stay as in ballot-meaning.robot Control base.",
+    "valid_only_for": "settings whose own effect is demonstrated elsewhere: candidates_order, candidate sort_order, audit_button_cfg (portal PC-08, PC-08a, PC-08b) and cast_vote_confirm (portal PC-03, PC-04c). It shows nothing about those effects.",
+    "background_levels": {
+      "candidate order": [
+        "alphabetical",
+        "custom"
+      ],
+      "Mayor listing (candidate sort_order of A and B)": [
+        "A first",
+        "B first"
+      ],
+      "audit button": [
+        "show",
+        "show-in-help"
+      ],
+      "cast confirmation": [
+        "off",
+        "on"
+      ]
+    },
+    "seed": {
+      "variable": "BACKGROUND_SEED",
+      "default": 1,
+      "draws": 4,
+      "pool": "every combination except the reference (15)",
+      "default_cases": [
+        "Seed 1 background 1: every voter's ballot means the same with candidate order alphabetical, Mayor listing A first, audit button show-in-help, cast confirmation off",
+        "Seed 1 background 2: every voter's ballot means the same with candidate order custom, Mayor listing A first, audit button show-in-help, cast confirmation off",
+        "Seed 1 background 3: every voter's ballot means the same with candidate order custom, Mayor listing B first, audit button show, cast confirmation on",
+        "Seed 1 background 4: every voter's ballot means the same with candidate order alphabetical, Mayor listing A first, audit button show, cast confirmation on"
+      ],
+      "replay": "robot --pythonpath . --variable BACKGROUND_SEED:<seed> scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot",
+      "note": "Seeded cases are generated at run time (BallotBackgrounds.py) and are exploration on top of the two fixed cases; the evidence map names only the fixed cases."
+    },
+    "guards": "each case reads every background value back from the published style and requires the changed values to differ from the reference publication; a dropped write fails the case",
+    "tally": "not counted: no lane-core velvet entry point for these ballots yet",
+    "fixed_cases": [
+      "The reference background publishes as configured and keeps every voter's ballot meaning",
+      "Every background setting changed from the reference keeps every voter's ballot meaning"
+    ]
+  }
 }

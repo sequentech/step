@@ -262,5 +262,93 @@
     "suite": "scripts/e2e/robot/battery/ballot/ballot-stack.robot",
     "case": "Per-contest encryption with decline disabled: the tally counts Alice 1 and one blank vote",
     "rationale": "Per-contest ballots of the same intentions give the same tally as the packed layout."
+  },
+  {
+    "scope": "contest.presentation",
+    "field": "candidates_order",
+    "value": "alphabetical",
+    "layer": "core-library",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot",
+    "case": "Every background setting changed from the reference keeps every voter's ballot meaning",
+    "rationale": "Non-interference only: Ada, Bo, Cy, Di and Ed decode, verify and pass the voting screen exactly as under the base row, and the published style carries this value and differs from the reference. The setting's own effect is observed by the portal battery (PC-08)."
+  },
+  {
+    "scope": "contest.presentation",
+    "field": "candidates_order",
+    "value": "custom",
+    "layer": "core-library",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot",
+    "case": "The reference background publishes as configured and keeps every voter's ballot meaning",
+    "rationale": "Non-interference only: Ada, Bo, Cy, Di and Ed decode, verify and pass the voting screen exactly as under the base row, and the published style carries this value and differs from the reference. The setting's own effect is observed by the portal battery (PC-08a)."
+  },
+  {
+    "scope": "election.presentation",
+    "field": "audit_button_cfg",
+    "value": "show-in-help",
+    "layer": "core-library",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot",
+    "case": "Every background setting changed from the reference keeps every voter's ballot meaning",
+    "rationale": "Non-interference only: Ada, Bo, Cy, Di and Ed decode, verify and pass the voting screen exactly as under the base row, and the published style carries this value and differs from the reference. The setting's own effect is observed by the portal battery (PC-08)."
+  },
+  {
+    "scope": "election.presentation",
+    "field": "audit_button_cfg",
+    "value": "show",
+    "layer": "core-library",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot",
+    "case": "The reference background publishes as configured and keeps every voter's ballot meaning",
+    "rationale": "Non-interference only: Ada, Bo, Cy, Di and Ed decode, verify and pass the voting screen exactly as under the base row, and the published style carries this value and differs from the reference. The setting's own effect is observed by the portal battery (PC-08b)."
+  },
+  {
+    "scope": "election.presentation",
+    "field": "cast_vote_confirm",
+    "value": "true",
+    "layer": "core-library",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot",
+    "case": "Every background setting changed from the reference keeps every voter's ballot meaning",
+    "rationale": "Non-interference only: Ada, Bo, Cy, Di and Ed decode, verify and pass the voting screen exactly as under the base row, and the published style carries this value and differs from the reference. The setting's own effect is observed by the portal battery (PC-04c)."
+  },
+  {
+    "scope": "election.presentation",
+    "field": "cast_vote_confirm",
+    "value": "false",
+    "layer": "core-library",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot",
+    "case": "The reference background publishes as configured and keeps every voter's ballot meaning",
+    "rationale": "Non-interference only: Ada, Bo, Cy, Di and Ed decode, verify and pass the voting screen exactly as under the base row, and the published style carries this value and differs from the reference. The setting's own effect is observed by the portal battery (PC-03)."
+  },
+  {
+    "scope": "candidate.presentation",
+    "field": "sort_order",
+    "value": "1",
+    "layer": "core-library",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot",
+    "case": "The reference background publishes as configured and keeps every voter's ballot meaning",
+    "rationale": "Non-interference only: Ada, Bo, Cy, Di and Ed decode, verify and pass the voting screen exactly as under the base row, and the published style carries this value and differs from the reference. The setting's own effect is observed by the portal battery (PC-08a)."
+  },
+  {
+    "scope": "candidate.presentation",
+    "field": "sort_order",
+    "value": "2",
+    "layer": "core-library",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot",
+    "case": "Every background setting changed from the reference keeps every voter's ballot meaning",
+    "rationale": "Non-interference only: Ada, Bo, Cy, Di and Ed decode, verify and pass the voting screen exactly as under the base row, and the published style carries this value and differs from the reference. The setting's own effect is observed by the portal battery (PC-08a)."
   }
 ]
