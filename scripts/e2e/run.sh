@@ -78,7 +78,7 @@ PYTHONPATH="$libraries" python3 -m robot --dryrun --pythonpath . --output NONE -
 
 if $images; then compose build postgres postgres-b3 configure-minio keycloak harvest immudb; fi
 if $build; then scripts/e2e/build.sh; fi
-for binary in harvest windmill beat step-cli server bb_helper trustee; do
+for binary in harvest windmill beat step-cli server bb_helper trustee gen_trustee_config; do
     [[ -x "$STEP_E2E_BIN_DIR/$binary" ]] || { echo "Missing $STEP_E2E_BIN_DIR/$binary" >&2; exit 1; }
 done
 services=(devcontainer postgres postgres-keycloak postgres-b3 minio configure-minio

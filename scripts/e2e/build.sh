@@ -28,7 +28,8 @@ docker run --rm --user "$(id -u):$(id -g)" --workdir /workspaces/step/packages \
             install "/target/debug/$binary" "/out/$binary"
         done
         install /target/debug/main /out/windmill
-        cargo build --locked --release -p braid --bin main
+        cargo build --locked --release -p braid --bin main --bin gen_trustee_config
         install /target/release/main /out/trustee
+        install /target/release/gen_trustee_config /out/gen_trustee_config
     '
 mv -f -- "$stage"/* "$STEP_E2E_BIN_DIR/"
