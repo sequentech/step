@@ -91,13 +91,14 @@ const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The steps of scheduling a due report that write or send something.
 pub trait ReportDispatch: Sync {
-    /// Claims the report's run: records the current time as its last document
-    /// time, committed on its own, unless the report no longer has the time
-    /// the tick read or another transaction holds its row. Returns the time
-    /// recorded.
+    /// Claims the report's run of `occurrence`: records the occurrence, or the
+    /// current time when later, as its last document time, committed on its
+    /// own, unless the report no longer has the time the tick read or another
+    /// transaction holds its row. Returns the time recorded.
     fn claim_run(
         &self,
         report: &Report,
+        occurrence: DateTime<Utc>,
     ) -> impl Future<Output = anyhow::Result<Option<String>>> + Send;
 
     /// Creates the task execution record of the report's generation.
@@ -148,12 +149,17 @@ impl CeleryDispatch<'_> {
 }
 
 impl ReportDispatch for CeleryDispatch<'_> {
-    async fn claim_run(&self, report: &Report) -> anyhow::Result<Option<String>> {
+    async fn claim_run(
+        &self,
+        report: &Report,
+        occurrence: DateTime<Utc>,
+    ) -> anyhow::Result<Option<String>> {
         claim_report_run(
             &self.client().await?,
             &report.tenant_id,
             &report.id,
             last_document_time(report),
+            occurrence,
         )
         .await
     }
@@ -226,7 +232,7 @@ async fn schedule_report(
         .ok_or_else(|| anyhow!("Cron config not found"))?;
 
     let Some(recorded) = dispatch
-        .claim_run(report)
+        .claim_run(report, datetime)
         .await
         .context("Error claiming the report's run")?
     else {
@@ -447,7 +453,11 @@ mod tests {
     }
 
     impl ReportDispatch for FakeDispatch {
-        async fn claim_run(&self, report: &Report) -> anyhow::Result<Option<String>> {
+        async fn claim_run(
+            &self,
+            report: &Report,
+            occurrence: DateTime<Utc>,
+        ) -> anyhow::Result<Option<String>> {
             self.step(format!("claim {}", report.id));
             if self.failing_claim {
                 return Err(anyhow!("the database is unavailable"));
@@ -464,6 +474,7 @@ mod tests {
                 &report.tenant_id,
                 &report.id,
                 last_document_time(report),
+                occurrence,
             )
             .await
         }
@@ -742,13 +753,55 @@ mod tests {
             let report = tenant.report(Some(PREVIOUS)).await;
             let client = tenant.pool.get().await.expect("a database connection");
 
-            let recorded = claim_report_run(&client, &tenant.id, &report.id, Some(PREVIOUS))
-                .await
-                .expect("the claim runs")
-                .expect("the run is claimed");
+            let recorded = claim_report_run(
+                &client,
+                &tenant.id,
+                &report.id,
+                Some(PREVIOUS),
+                an_hour_ago(),
+            )
+            .await
+            .expect("the claim runs")
+            .expect("the run is claimed");
 
             assert!(recorded.as_str() > PREVIOUS);
             assert_eq!(tenant.last_document_time(&report).await, Some(recorded));
+            tenant.delete().await;
+        }
+
+        /// An occurrence that is already past, so a claim records the current time.
+        fn an_hour_ago() -> DateTime<Utc> {
+            Utc::now() - Duration::hours(1)
+        }
+
+        #[tokio::test]
+        #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
+        async fn a_claim_ahead_of_its_occurrence_records_the_occurrence_so_it_is_not_due_again() {
+            let tenant = Tenant::new().await;
+            let report = tenant.report(Some(PREVIOUS)).await;
+            let client = tenant.pool.get().await.expect("a database connection");
+            let occurrence = Utc::now() + Duration::hours(1);
+
+            let recorded =
+                claim_report_run(&client, &tenant.id, &report.id, Some(PREVIOUS), occurrence)
+                    .await
+                    .expect("the claim runs")
+                    .expect("the run is claimed");
+
+            assert_eq!(
+                recorded,
+                occurrence.format("%Y-%m-%dT%H:%M:%S%.6f").to_string()
+            );
+            let mut claimed = report.clone();
+            claimed
+                .cron_config
+                .as_mut()
+                .expect("a schedule")
+                .last_document_produced = Some(recorded);
+            let next_run = get_next_scheduled_time(&claimed)
+                .expect("a next run")
+                .with_timezone(&Utc);
+            assert!(next_run > occurrence);
             tenant.delete().await;
         }
 
@@ -758,11 +811,11 @@ mod tests {
             let tenant = Tenant::new().await;
             let report = tenant.report(None).await;
             let client = tenant.pool.get().await.expect("a database connection");
-            let first = claim_report_run(&client, &tenant.id, &report.id, None)
+            let first = claim_report_run(&client, &tenant.id, &report.id, None, an_hour_ago())
                 .await
                 .expect("the first claim runs");
 
-            let second = claim_report_run(&client, &tenant.id, &report.id, None)
+            let second = claim_report_run(&client, &tenant.id, &report.id, None, an_hour_ago())
                 .await
                 .expect("the second claim runs");
 
@@ -790,15 +843,27 @@ mod tests {
 
             let while_locked = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
-                claim_report_run(&client, &tenant.id, &report.id, Some(PREVIOUS)),
+                claim_report_run(
+                    &client,
+                    &tenant.id,
+                    &report.id,
+                    Some(PREVIOUS),
+                    an_hour_ago(),
+                ),
             )
             .await
             .expect("the claim does not wait for the lock")
             .expect("the claim runs");
             holding.rollback().await.expect("the lock is released");
-            let once_released = claim_report_run(&client, &tenant.id, &report.id, Some(PREVIOUS))
-                .await
-                .expect("the claim runs");
+            let once_released = claim_report_run(
+                &client,
+                &tenant.id,
+                &report.id,
+                Some(PREVIOUS),
+                an_hour_ago(),
+            )
+            .await
+            .expect("the claim runs");
 
             assert_eq!(while_locked, None);
             assert!(once_released.is_some());
@@ -814,10 +879,16 @@ mod tests {
             let recorded_since = tenant.report(Some(PREVIOUS)).await;
             let client = tenant.pool.get().await.expect("a database connection");
             for report in [&produced, &never_produced, &recorded_since] {
-                claim_report_run(&client, &tenant.id, &report.id, last_document_time(report))
-                    .await
-                    .expect("the claim runs")
-                    .expect("the run is claimed");
+                claim_report_run(
+                    &client,
+                    &tenant.id,
+                    &report.id,
+                    last_document_time(report),
+                    an_hour_ago(),
+                )
+                .await
+                .expect("the claim runs")
+                .expect("the run is claimed");
             }
             let produced_run = tenant.last_document_time(&produced).await.expect("a run");
             let never_produced_run = tenant
