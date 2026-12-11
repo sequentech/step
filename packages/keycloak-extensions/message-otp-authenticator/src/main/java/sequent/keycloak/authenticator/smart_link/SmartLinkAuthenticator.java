@@ -110,7 +110,7 @@ public class SmartLinkAuthenticator extends UsernamePasswordForm {
             getMarkEmailVerified(context, true));
     String link = SmartLink.linkFromActionToken(context.getSession(), context.getRealm(), token);
     boolean sent = SmartLink.sendSmartLinkNotification(context.getSession(), user, link);
-    log.infof("sent notification to %s? %b. Link? %s", user.getEmail(), sent, link);
+    log.infof("sent notification to %s? %b", user.getEmail(), sent);
 
     context
         .getAuthenticationSession()

@@ -161,9 +161,7 @@ public class MessageOTPAuthenticator
       } else {
         // invalid
 
-        context
-            .getEvent()
-            .error(INVALID_CODE + " code input: " + enteredCode + " code should be: " + code);
+        context.getEvent().error(INVALID_CODE);
 
         AuthenticationExecutionModel execution = context.getExecution();
         String codeLength = config.getConfig().get(Utils.CODE_LENGTH);
@@ -260,9 +258,7 @@ public class MessageOTPAuthenticator
       String codeLength = config.getConfig().get(Utils.CODE_LENGTH);
       long currentTime = System.currentTimeMillis();
       log.info(
-          "code="
-              + code
-              + ", ttl="
+          "ttl="
               + ttl
               + ", configTtl="
               + configTtl
