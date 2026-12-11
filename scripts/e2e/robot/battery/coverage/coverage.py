@@ -46,7 +46,9 @@ INTEGRATION_LANES = {"stack", "browser"}
 INACCESSIBLE_REASONS = ("no-release-reader", "no-release-writer", "not-exposed-on-service-or-portal",
                         "external-system-not-in-stack")  # fmt: skip
 EXTERNAL_SYSTEM = "external-system-not-in-stack"
-# A family row's `layer`: where its case checks the row. Rows without one are "unspecified".
+# The systems outside the release stack an `external-system-not-in-stack` entry may name.
+EXTERNAL_SYSTEMS = ("telephony provider", "SMS provider", "email provider")
+# A family row's `layer`: where its case checks the row. Every row needs one.
 FAMILY_LAYERS = ("core", "service", "portal")
 LANES = ("core", "stack", "browser")
 KEYWORD_TYPES = {"KEYWORD", "SETUP", "TEARDOWN"}
@@ -71,7 +73,7 @@ BEHAVIOUR_LAYERS = {"portal-behaviour", "service-behaviour", "tally-behaviour", 
 # 'core-library refusal reason: "<value>"', so it cannot stand for the import's.
 REFUSAL_VALUE = re.compile(r"^(refused|core-library refusal reason)\b")
 SUPPLEMENTARY = "coverage/supplementary.json"
-SOURCE_LINE = re.compile(r"[\w./-]+\.\w+:\d+")
+SOURCE_LINE = re.compile(r"([\w./-]+\.\w+):(\d+)(?:-(\d+))?")
 LEVEL = re.compile(r"`([^`]+)`")
 
 
@@ -297,12 +299,30 @@ def entry_errors(entry, known):
         if reason not in INACCESSIBLE_REASONS:
             errors.append(f"{where}: an unreachable entry needs a reason, one of {', '.join(INACCESSIBLE_REASONS)}")
         elif reason == EXTERNAL_SYSTEM:
-            if not str(entry.get("system", "")).strip():
-                errors.append(f"{where}: an unreachable entry for {EXTERNAL_SYSTEM} needs the system it names")
-        elif not SOURCE_LINE.search(entry["rationale"]):
-            errors.append(f"{where}: an unreachable entry needs a file:line rationale")
+            if entry.get("system") not in EXTERNAL_SYSTEMS:
+                errors.append(f"{where}: an unreachable entry for {EXTERNAL_SYSTEM} names a system, one of "
+                              f"{', '.join(EXTERNAL_SYSTEMS)}")  # fmt: skip
+        else:
+            errors += citation_errors(where, entry["rationale"])
     if entry["state"] != "unreachable" and not (entry.get("suite") and entry.get("case")):
         errors.append(f"{where}: {entry['state']} needs a suite and a case")
+    return errors
+
+
+def citation_errors(where, rationale, root=ROOT):
+    """Every file:line in an unreachable rationale names a file of the repository and a line in it."""
+    citations = SOURCE_LINE.findall(rationale)
+    if not citations:
+        return [f"{where}: an unreachable entry needs a file:line rationale"]
+    errors = []
+    for path, first, last in citations:
+        found = next((c for c in (root / path, root / "packages" / path) if c.is_file()), None)
+        if found is None:
+            errors.append(f"{where}: cites {path}, which is not a file of the repository")
+            continue
+        length = len(found.read_text(errors="replace").splitlines())
+        if not 1 <= int(first) <= int(last or first) <= length:
+            errors.append(f"{where}: cites {path}:{first}{'-' + last if last else ''}, beyond its {length} lines")
     return errors
 
 
@@ -453,8 +473,10 @@ def check_family(path, verdicts, scope):
         if row.get("state") not in ("configured", "read back", "observed", "unreachable"):
             errors.append(f"{where}: row {identifier} has state {row.get('state')!r}")
         row_verdicts[identifier] = require("row", identifier, row.get("suite", suite), row.get("case"))
-        if row.get("layer", "unspecified") not in (*FAMILY_LAYERS, "unspecified"):
-            errors.append(f"{where}: row {identifier} has layer {row.get('layer')!r}, not one of {FAMILY_LAYERS}")
+        if "layer" not in row:
+            errors.append(f"{where}: row {identifier} has no layer, one of {FAMILY_LAYERS}")
+        elif row["layer"] not in FAMILY_LAYERS:
+            errors.append(f"{where}: row {identifier} has layer {row['layer']!r}, not one of {FAMILY_LAYERS}")
     open_settings, open_rules = {}, []
     for row in family.get("open_rules") or []:
         identifier, given = row.get("id"), row.get("settings") or {}
@@ -514,8 +536,8 @@ def check_family(path, verdicts, scope):
         corners = {(s[pair[0]], s[pair[1]]) for s in chosen}
         if len(others) != 1 or len(corners) != 4:
             errors.append(f"{where}: four-corner on {pair} must vary only those two factors over four cells")
-    layer_of = {identifier: row.get("layer", "unspecified") for identifier, row in rows.items()}
-    layers = (*FAMILY_LAYERS, "unspecified")
+    layer_of = {identifier: row.get("layer") for identifier, row in rows.items()}
+    layers = FAMILY_LAYERS
     by_layer = {
         "rows": {name: sum(layer_of[i] == name for i in rows) for name in layers},
         "rows_passing": {name: sum(layer_of[i] == name and row_verdicts[i] == "PASS" for i in rows) for name in layers},

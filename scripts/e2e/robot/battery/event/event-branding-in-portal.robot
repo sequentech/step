@@ -106,10 +106,15 @@ The event's style sheet changes how the voting portal shows candidate names
     And a screenshot of candidate Alice's title named branding-event-css is saved
     And the voter chooses Alice and the challenged ballot selects her by candidate ID
 
-Without a style sheet the voting portal shows candidate names with normal spacing
+Without a style sheet the voting portal shows candidate names with the portal's default spacing
     [Tags]    nightly
+    [Documentation]    The candidate title is an MUI Typography in the body1 variant at 16px
+    ...    (ui-essentials/src/components/Candidate/Candidate.tsx:229-233), and the portal theme leaves
+    ...    body1's letter spacing at MUI 7.3.2's default: 0.15 over a 16 font size, rounded to 0.00938em
+    ...    (@mui/material/styles/createTypography.js:58,72). At 16px that is 0.15008px.
     Given an event whose voter chooses Alice alone
     And the event setting "presentation.css" is ""
     When the ballot of the imported event is open for its voter
-    Then the letter spacing of candidate Alice should be "normal"
+    Then the letter spacing of candidate Alice should not be "7px"
+    And the letter spacing of candidate Alice should be "0.15008px"
     And the voter chooses Alice and the challenged ballot selects her by candidate ID

@@ -278,11 +278,17 @@ class BallotService:
 
     # Checks, one row per case
 
+    def _published(self, row):
+        """The row's ballot style; `published_styles` returns them already parsed."""
+        styles = [s for s in self.stack.published_styles()
+                  if s["election_id"] == self.election_ids[row]]  # fmt: skip
+        if len(styles) != 1:
+            raise AssertionError(f"{row}: expected one published ballot style, found {len(styles)}")
+        return styles[0]
+
     @keyword("${row} publishes the ballot it was configured with")
     def check_published(self, row):
-        (style,) = [s["ballot_eml"] for s in self.stack.published_styles()
-                    if s["election_id"] == self.election_ids[row]]  # fmt: skip
-        style = json.loads(style) if isinstance(style, str) else style
+        style = self._published(row)
         (contest,) = style["contests"]
         actual = {
             "blank votes": contest["presentation"].get("blank_vote_policy"),
@@ -303,10 +309,7 @@ class BallotService:
         (stored,) = [c for c in self.stack.stored_rows("contest", "id election_id presentation")
                      if c["election_id"] == self.election_ids[row]]  # fmt: skip
         _equal((stored["presentation"] or {}).get(path), expected, f"{row} stored Mayor {path}")
-        (style,) = [s["ballot_eml"] for s in self.stack.published_styles()
-                    if s["election_id"] == self.election_ids[row]]  # fmt: skip
-        style = json.loads(style) if isinstance(style, str) else style
-        (contest,) = style["contests"]
+        (contest,) = self._published(row)["contests"]
         _equal(contest["presentation"].get(path), expected, f"{row} published Mayor {path}")
         logger.info(f"{row}: stored and published Mayor {path} = {json.dumps(expected)}")
 
@@ -318,7 +321,7 @@ class BallotService:
         stored = self.stack.admin.query(
             """query ($event: uuid!, $election: uuid!) {
               rows: sequent_backend_cast_vote(where: {election_event_id: {_eq: $event},
-                election_id: {_eq: $election}}) { id }
+                election_id: {_eq: $election}, status: {_eq: "valid"}}) { id }
             }""",
             {"event": self.stack.event, "election": self.election_ids[row]},
         )["rows"]
@@ -350,6 +353,8 @@ class BallotService:
     @keyword("${row} records ${declined} declined and ${blank_ballots} whole blank ballots")
     def check_ballot_marks(self, row, declined, blank_ballots):
         annotations = self.results[row]["contest"]["annotations"] or {}
+        if isinstance(annotations, str):
+            annotations = json.loads(annotations)
         metrics = annotations.get("extended_metrics") or {}
         _equal(metrics.get("total_declined_to_vote"), int(declined), f"{row} declined ballots")
         stored = self.results[row]["election"]["blank_ballots"]

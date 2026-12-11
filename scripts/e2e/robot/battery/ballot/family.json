@@ -2143,7 +2143,11 @@
       "state": "observed",
       "layer": "service",
       "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=does not cast: the ballot offers no decline; Ed=does not cast: the voting screen refuses an empty contest; valid=2    explicit blank=1    implicit blank=0    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=0    whole blank ballots=0",
-      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal",
+      "setting_states": {
+        "whole blank ballots": "read back",
+        "note": "whole blank ballots enabled is not observed in this row: no voter casts a wholly blank ballot (Ed's empty contest is refused), so 'whole blank ballots=0' only reads back that the count is reported; the non-zero effect is observed in Service Row 08 and Service Row 03"
+      }
     },
     {
       "id": "Service Row 19",
@@ -2175,7 +2179,11 @@
       "state": "observed",
       "layer": "service",
       "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=declines; Ed=does not cast: the voting screen refuses an empty contest; valid=2    explicit blank=1    implicit blank=0    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=1    whole blank ballots=0",
-      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal",
+      "setting_states": {
+        "whole blank ballots": "read back",
+        "note": "whole blank ballots enabled is not observed in this row: no voter casts a wholly blank ballot (Ed's empty contest is refused), so 'whole blank ballots=0' only reads back that the count is reported; the non-zero effect is observed in Service Row 08 and Service Row 03"
+      }
     },
     {
       "id": "Service Row 02",

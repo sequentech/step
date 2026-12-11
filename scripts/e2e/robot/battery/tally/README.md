@@ -81,7 +81,9 @@ North's ballots count three times when its weight is 3. Instant runoff first rou
 Alice 4, Bob 3, Carol 2; Carol is eliminated and both her ballots go to Bob: Alice 4, Bob 5.
 With weight 3 Alice has 10 of 17 first preferences and wins outright: Alice 10, Bob 5, Carol 2.
 Only an approved count is added (to South). Region has no voters, so its own stored result is
-zero, or no candidate totals under instant runoff, whose areas skip candidate results by default.
+zero, or no candidate totals under instant runoff, whose areas skip candidate results by default
+but still store their own area result with the ballots they counted (North 4, South 5); North's
+weight multiplies its votes, not its ballots, so North stores 4 valid ballots at weight 3 too.
 
 | Row | Areas | North weight | Method | Paper count | Contest | Winner | South alone | Region alone |
 |---|---|---|---|---|---|---|---|---|
@@ -90,15 +92,47 @@ zero, or no candidate totals under instant runoff, whose areas skip candidate re
 | S3 | inside Region | 1 | plurality | pending PAPER | A4 B3 C2 | Alice | A1 B2 C2 | A0 B0 C0 |
 | S4 | inside Region | 1 | plurality | approved PAPER | A4 B5 C2 | Bob | A1 B4 C2 | A0 B0 C0 |
 | S5 | side by side | 3 | plurality | approved POSTAL | A10 B7 C2 | Alice | A1 B4 C2 | none |
-| S6 | side by side | 1 | instant runoff | pending PAPER | A4 B5 C0 | Bob | not checked | none |
+| S6 | side by side | 1 | instant runoff | pending PAPER | A4 B5 C0 | Bob | no candidate totals, 5 valid ballots | none |
 | S7 | side by side | 1 | plurality | disapproved PAPER | A4 B3 C2 | Alice | A1 B2 C2 | none |
 | S8 | side by side | 3 | plurality | approved PAPER | A10 B7 C2 | Alice | A1 B4 C2 | none |
-| S9 | inside Region | 3 | instant runoff | pending POSTAL | A10 B5 C2 | Alice | not checked | no candidate totals |
+| S9 | inside Region | 3 | instant runoff | pending POSTAL | A10 B5 C2 | Alice | no candidate totals, 5 valid ballots | no candidate totals |
 | S10 | inside Region | 1 | plurality | approved POSTAL | A4 B5 C2 | Bob | A1 B4 C2 | A0 B0 C0 |
+| S11 | side by side | 1 | instant runoff | none | A4 B5 C0 | Bob | no candidate totals, 5 valid ballots | none |
 
 `family.json` `pair_layers` lists, for every pair of factor levels, the service rows (S) and core
 rows (F) holding it. 39 of the 40 pairs are held by a service row. The 40th, instant runoff with
 an approved paper count, is held only by the open rules F17 to F20.
+
+### Cross-background scenario and its replay
+
+`background_stack.robot` holds one full election whose North and South areas carry a seeded
+background of five persisted area settings (`tally_background.py`): type, description, labels,
+early voting, and the area tally operation left out or set to its plurality default. The votes and
+the expected tally (contest Alice 4, Bob 3, Carol 2; North Alice 3, Bob 1; South Alice 1, Bob 2,
+Carol 2) are written in the suite and do not depend on the seed. The seed is the Robot variable
+`BACKGROUND_SEED`, default 1; the log prints the chosen background and the replay command:
+
+```bash
+python3 -m robot --pythonpath . --variable BACKGROUND_SEED:<seed> \
+    --test 'A seeded background of five area settings leaves the mayoral tally unchanged' \
+    scripts/e2e/robot/battery/tally/background_stack.robot
+```
+
+run with the stack environment that `scripts/e2e/run.sh` exports. `test_tally_background.py`
+checks that a seed always gives the same background and never touches the expected tally.
+
+### Review dispositions
+
+- Instant-runoff areas with no candidate totals (F13 to F16, S6, S9, S11) are expectations, not recorded
+  behaviour: an instant-runoff area defaults to skip-candidate-results
+  (docs/docusaurus/docs/07-developers/07-velvet/03-tally.md:150-151,161). F17 to F20, an instant-runoff
+  tally with an approved paper count, stay open rules.
+- Area weight on the stack has its single-setting control: S8 against S2 (weight 3 against 1, same
+  approved PAPER count). The areas-weighted policy is read back only; the tally reads the weight.
+- S10 against S4 changes only the channel (POSTAL against PAPER): the stored sheet's channel differs and
+  the stored totals do not. The channel's effect on velvet's participation by channel is in lane-core.
+- Every stack family row asserts the contest, the winner, South's and North's own stored results, and
+  either Region's own stored result or that no area other than North and South stores results.
 
 ## Evidence
 

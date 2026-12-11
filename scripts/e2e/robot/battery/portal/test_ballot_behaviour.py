@@ -9,6 +9,7 @@ from scripts.e2e.robot.battery.common import settings
 from scripts.e2e.robot.battery.portal import BallotBehaviour as behaviour
 from scripts.e2e.robot.battery.portal import BallotLayout as layout
 from scripts.e2e.robot.battery.portal import observations as seen
+from scripts.e2e.robot.battery.portal import shared_events
 
 
 class Fixture(unittest.TestCase):
@@ -46,6 +47,30 @@ class Fixture(unittest.TestCase):
                        if c["contest_id"] == self.contest_of("Blank refused")["id"])
         self.assertEqual(names, ["Alice", "Bob", "Carol"])
 
+    def test_an_added_election_does_not_inherit_an_earlier_rows_settings(self):
+        self.library.election_with_contest_setting("Ties warned", "presentation.duplicated_rank_policy", "allowed-warn-and-dialog")
+        self.library.election_with_setting("Ties warned", "presentation.cast_vote_confirm", "true")
+        self.library.plain_election("Second", "Council seats")
+        pristine = fixtures.election_event("http://localhost:3000", "t")
+        second = self.contest_of("Second")
+        self.assertEqual(settings.read(second, "presentation.duplicated_rank_policy"),
+                         settings.read(pristine["contests"][0], "presentation.duplicated_rank_policy"))
+        (election,) = [e for e in self.election.document["elections"] if settings.english_name(e) == "Second"]
+        self.assertEqual(settings.read(election, "presentation.cast_vote_confirm"),
+                         settings.read(pristine["elections"][0], "presentation.cast_vote_confirm"))
+        self.assertEqual(settings.english_name(second), "Council seats")
+
+    def test_settings_by_election_title_reach_only_that_election(self):
+        self.library.plain_election("One", "Council seats")
+        self.library.plain_election("Two", "Council seats")
+        self.library.candidate_setting_in("Two", "Alice", "type", "north")
+        self.library.contest_setting_in("Two", "presentation.columns", "2")
+        types = {(c["contest_id"], c.get("type")) for c in self.election.document["candidates"]
+                 if settings.english_name(c) == "Alice"}
+        self.assertEqual(types, {(self.contest_of("One")["id"], None), (self.contest_of("Two")["id"], "north")})
+        self.assertEqual(settings.read(self.contest_of("Two"), "presentation.columns"), 2)
+        self.assertNotEqual(settings.read(self.contest_of("One"), "presentation.columns"), 2)
+
     def test_election_rows_set_the_election_and_shared_settings_reach_every_contest(self):
         self.library.election_with_setting("Whole blank on", "presentation.blank_ballots_policy", "enabled")
         self.library.election_with_setting("Whole blank off", "presentation.blank_ballots_policy", "disabled")
@@ -64,6 +89,27 @@ class Fixture(unittest.TestCase):
         for option in options:
             self.assertTrue(option["presentation"]["is_explicit_invalid"])
             self.assertEqual(option["presentation"]["invalid_vote_position"], "top")
+
+
+class SharedEvent(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(shared_events.failed.clear)
+        self.addCleanup(shared_events.ready.clear)
+        patcher = mock.patch.object(behaviour, "BuiltIn")
+        self.builtin = patcher.start().return_value
+        self.addCleanup(patcher.stop)
+        self.builtin.run_keyword.side_effect = AssertionError("import refused")
+        self.library = behaviour.BallotBehaviour()
+
+    def test_a_failed_preparation_fails_every_case_that_needs_it_with_the_reason(self):
+        with mock.patch("scripts.e2e.robot.battery.common.BatteryElection.BatteryElection") as built:
+            built.return_value.document = fixtures.election_event("http://localhost:3000", "t")
+            with self.assertRaisesRegex(AssertionError, "shared looks event could not be prepared: .*import refused"):
+                self.library.shared_event("looks", "Round icons")
+            with self.assertRaisesRegex(AssertionError, "'Square icons' cannot be checked: .*import refused"):
+                self.library.shared_event("looks", "Square icons")
+        self.assertEqual(built.call_count, 1)
+        self.assertIsNone(shared_events.building)
 
 
 def contest(**changes):

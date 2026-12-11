@@ -15,6 +15,18 @@
   library or reaches it through Robot.
 - The runner scripts use no Bash 4 syntax: they must run under the Bash 3.2
   that macOS ships.
+- The hosted preflight collects every unit-test module under scripts/e2e: the
+  workflow runs scripts.e2e.preflight, which finds them by name, and the
+  planning directory's own discover step.
+- A lane-stack or lane-browser suite imports, directly or through its
+  resources, a library that reaches the stack or a browser (journeys client,
+  bootstrap or voting, or Playwright), and a lane-core suite imports none.
+- Every battery case lands in exactly one CI shard whose lanes include its
+  lane tag.
+- Temporary files stay under the lane's run root: no library passes its own
+  `dir=` to `tempfile` and none copies an executable (journeys/scratch.py links
+  them). `--temp-sites` lists every temporary file or directory a library
+  makes, with the line that removes it.
 """
 
 import argparse
@@ -32,6 +44,13 @@ HARNESS = ROOT / "scripts/e2e"
 BATTERY = HARNESS / "robot/battery"
 LANES = {"lane-core", "lane-stack", "lane-browser"}
 SCRIPTS = (HARNESS / "run.sh", HARNESS / "build.sh")
+SCRATCH = HARNESS / "journeys/scratch.py"
+TEMPFILE = {"mkdtemp", "mkstemp", "TemporaryDirectory", "NamedTemporaryFile", "TemporaryFile",
+            "SpooledTemporaryFile"}  # fmt: skip
+SELF_CLEANING = {"TemporaryDirectory", "NamedTemporaryFile", "TemporaryFile", "SpooledTemporaryFile"}
+COPIES = {"copy", "copy2", "copyfile", "copytree"}
+REMOVALS = {"rmtree", "remove", "unlink", "rmdir", "close"}
+EXECUTABLE = re.compile(r"bin|binary|executable|step.cli|velvet|battery_", re.IGNORECASE)
 BASH4 = {
     "mapfile or readarray": re.compile(r"\b(mapfile|readarray)\b"),
     "associative array": re.compile(r"\b(declare|local|typeset)\s+-[a-zA-Z]*A"),
@@ -244,15 +263,219 @@ def bash_problems(scripts=SCRIPTS):
     return problems
 
 
+def _owner(node, parents):
+    """The name a temporary path is stored under, e.g. `self.workdir` or `staged`."""
+    parent = parents.get(node)
+    while parent is not None and not isinstance(parent, (ast.Assign, ast.AnnAssign, ast.withitem, ast.stmt)):
+        parent = parents.get(parent)
+    if isinstance(parent, ast.withitem):
+        return "with"
+    targets = getattr(parent, "targets", None) or [getattr(parent, "target", None)]
+    target = next((t for t in targets if t is not None), None)
+    return ast.unparse(target) if target is not None else None
+
+
+def temp_sites(base=HARNESS):
+    """Each temporary file or directory a library makes, with its removal; problems apart."""
+    sites, problems = [], []
+    for path in sorted(base.rglob("*.py")):
+        if path.name.startswith("test_") or path == SCRATCH:
+            continue
+        tree = ast.parse(path.read_text())
+        parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+        removals = [(n.lineno, ast.unparse(n)) for n in calls if n.func.attr in REMOVALS]
+        where = lambda node: f"{relative(path)}:{node.lineno}"  # noqa: E731
+        for node in calls:
+            module = ast.unparse(node.func.value)
+            if module == "tempfile" and node.func.attr in TEMPFILE:
+                directory = next((k.value for k in node.keywords if k.arg == "dir"), None)
+                if directory is not None and "run_root" not in ast.unparse(directory):
+                    problems.append(f"{where(node)}: tempfile.{node.func.attr} with its own dir= "
+                                    "outside the run root")  # fmt: skip
+                owner = _owner(node, parents)
+                if node.func.attr in SELF_CLEANING or owner == "with":
+                    cleanup = "removed by its context or on close"
+                else:
+                    name = (owner or "").split("[")[0]
+                    found = [f"line {line}: {text}" for line, text in removals
+                             if name and re.search(rf"\b{re.escape(name)}\b", text)]  # fmt: skip
+                    cleanup = found[0] if found else "only with the run root at lane end"
+                sites.append(f"{where(node)}: tempfile.{node.func.attr} -> {owner or '?'}; {cleanup}")
+            if (module == "shutil" and node.func.attr in COPIES) or (module == "os" and node.func.attr == "link"):
+                source = ast.unparse(node.args[0]) if node.args else ""
+                if EXECUTABLE.search(source):
+                    problems.append(f"{where(node)}: {module}.{node.func.attr}({source}) copies an executable; "
+                                    "use scratch.link_executable")  # fmt: skip
+    return sites, problems
+
+
+RUNTIME_MODULES = {"scripts.e2e.journeys.client", "scripts.e2e.journeys.bootstrap", "scripts.e2e.journeys.voting",
+                   "playwright"}  # fmt: skip
+
+
+def _module_file(name, origin):
+    """The harness file a Python import names, or None outside scripts/e2e."""
+    for candidate in (ROOT / Path(*name.split(".")), origin.parent / Path(*name.split("."))):
+        for path in (candidate.with_suffix(".py"), candidate / "__init__.py"):
+            if path.is_file() and path.is_relative_to(HARNESS):
+                return path
+    return None
+
+
+def _imports(path):
+    names = []
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Import):
+            names += [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                package = ".".join(path.relative_to(ROOT).parent.parts[: len(path.relative_to(ROOT).parent.parts)
+                                                                        - node.level + 1])  # fmt: skip
+                base = f"{package}.{node.module}" if node.module else package
+            else:
+                base = node.module or ""
+            names.append(base)
+            names += [f"{base}.{alias.name}" for alias in node.names]
+    return names
+
+
+def reaches_runtime(path, seen=None):
+    """Whether a Python library imports, at any depth, a module that talks to the stack or a browser."""
+    seen = set() if seen is None else seen
+    if path in seen:
+        return False
+    seen.add(path)
+    for name in _imports(path):
+        if name in RUNTIME_MODULES or name.split(".")[0] == "playwright":
+            return True
+        found = _module_file(name, path)
+        if found is not None and reaches_runtime(found, seen):
+            return True
+    return False
+
+
+def _suite_libraries(path, seen=None):
+    """Python library files a suite or resource imports, following its resource files."""
+    from robot.running.builder import ResourceFileBuilder
+
+    seen = set() if seen is None else seen
+    if path in seen:
+        return []
+    seen.add(path)
+    model = ResourceFileBuilder().build(str(path)) if path.suffix == ".resource" else None
+    imports = model.imports if model is not None else _suite_imports(path)
+    found = []
+    for item in imports:
+        name = str(item.name).replace("${CURDIR}", str(path.parent))
+        target = (path.parent / name).resolve()
+        if item.type.upper() == "LIBRARY" and target.suffix == ".py" and target.is_file():
+            found.append(target)
+        elif item.type.upper() == "RESOURCE" and target.is_file():
+            found += _suite_libraries(target, seen)
+    return found
+
+
+def _suite_imports(path):
+    from robot.api import TestSuite
+
+    return TestSuite.from_file_system(str(path)).resource.imports
+
+
+def runtime_problems(base=BATTERY):
+    """Lane tags agree with the libraries a suite loads."""
+    from robot.api import TestSuite
+
+    problems = []
+    for path in sorted(base.rglob("*.robot")):
+        suite = TestSuite.from_file_system(str(path))
+        lanes = {str(tag) for test in suite.tests for tag in test.tags} & LANES
+        if not lanes:
+            continue
+        runtime = [lib for lib in _suite_libraries(path.resolve()) if reaches_runtime(lib)]
+        if lanes & {"lane-stack", "lane-browser"} and not runtime:
+            problems.append(f"{relative(path)}: {sorted(lanes)} but no library reaches the stack or a browser")
+        if "lane-core" in lanes and runtime:
+            names = ", ".join(sorted({lib.name for lib in runtime}))
+            problems.append(f"{relative(path)}: lane-core but imports {names}, which reach the stack or a browser")
+    return problems
+
+
+WORKFLOW = ROOT / ".github/workflows/robot-election.yml"
+SHARD = re.compile(r"- shard: (\S+)\n\s+lanes: (\S+)\n\s+paths: '?([^'\n]*)'?\n")
+
+
+def shard_problems(workflow=WORKFLOW, base=BATTERY):
+    """Each lane-tagged battery case in exactly one shard that runs its lane."""
+    from robot.api import TestSuite
+
+    shards = SHARD.findall(workflow.read_text())
+    if not shards:
+        return [f"{relative(workflow)}: no shard matrix found"]
+
+    def cases(target):
+        found = []
+
+        def visit(suite):
+            found.extend((relative(suite.source), test.name, {str(t) for t in test.tags}) for test in suite.tests)
+            for child in suite.suites:
+                visit(child)
+
+        visit(TestSuite.from_file_system(str(target)))
+        return found
+
+    every = cases(base)
+    placed = {(source, name): [] for source, name, _ in every}
+    for shard, lanes, paths in shards:
+        wanted = {f"lane-{lane}" for lane in lanes.split(",")}
+        targets = [base / path for path in paths.split(",") if path] or [base]
+        for target in targets:
+            if not target.exists():
+                return [f"{relative(workflow)}: shard {shard} runs {relative(target)}, which does not exist"]
+            for source, name, tags in cases(target):
+                if tags & wanted:
+                    placed[(source, name)].append(shard)
+    problems = []
+    for source, name, tags in every:
+        lanes = sorted(tag for tag in tags if tag in LANES)
+        where = placed[(source, name)]
+        if lanes and len(where) != 1:
+            problems.append(f"{source}: {name!r} ({', '.join(lanes)}) runs in {len(where)} shards: {sorted(where)}")
+    return problems
+
+
+def preflight_problems(workflow=ROOT / ".github/workflows/robot-election.yml"):
+    sys.path.insert(0, str(ROOT))
+    from scripts.e2e import preflight
+
+    text = workflow.read_text()
+    problems = [f"{relative(workflow)} does not run {command}" for command in
+                ("python3 -m scripts.e2e.preflight", "unittest discover -s scripts/e2e/robot/planning")
+                if command not in text]  # fmt: skip
+    collected = set(preflight.modules())
+    for path in sorted(HARNESS.rglob("test_*.py")):
+        name = ".".join(path.relative_to(ROOT).with_suffix("").parts)
+        own = any(path.is_relative_to(directory) for directory in preflight.OWN_DISCOVERY)
+        if "__pycache__" not in path.parts and not own and name not in collected:
+            problems.append(f"{relative(path)}: no preflight step collects this test module")
+    return problems
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     parser.add_argument("--require-rustfmt", action="store_true",
                         help="fail when rustfmt is not installed instead of skipping the format check")
     parser.add_argument("--require-layer-tags", action="store_true",
                         help="kept for older commands: layer-tag problems always fail")  # fmt: skip
+    parser.add_argument("--temp-sites", action="store_true",
+                        help="list every temporary file or directory a library makes, with its removal")
     options = parser.parse_args(arguments)
+    sites, temp_problems = temp_sites()
+    if options.temp_sites:
+        print("\n".join(sites))
     lanes, layers = lane_problems()
-    problems = stray_workspaces() + lanes + layers + bash_problems() + library_problems()
+    problems = stray_workspaces() + lanes + layers + bash_problems() + library_problems() + temp_problems
+    problems += preflight_problems() + shard_problems() + runtime_problems()
     problems += rustfmt_problems(options.require_rustfmt)
     for problem in problems:
         print(problem, file=sys.stderr)

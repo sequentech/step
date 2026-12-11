@@ -3,6 +3,7 @@
 """Selectors and address checks of the admin browser adapter."""
 
 import os
+import contextlib
 import unittest
 from unittest import mock
 
@@ -314,6 +315,49 @@ class ToggleTests(unittest.TestCase):
             admin.switch_label("presentation.is_category_list"),
             'form label:has(input[name="presentation.is_category_list"])',
         )
+
+
+class LeaveForTheEventListTests(unittest.TestCase):
+    LIST = "http://localhost:3002/sequent_backend_election_event"
+
+    def test_only_the_event_list_route_itself_is_the_list_view(self):
+        self.assertTrue(admin.is_event_list(self.LIST))
+        self.assertTrue(admin.is_event_list(self.LIST + "/?page=1"))
+        self.assertFalse(admin.is_event_list(self.LIST + "/e-1"))
+        self.assertFalse(admin.is_event_list("http://localhost:3002/settings"))
+
+    def test_leaving_waits_for_the_list_and_for_the_edited_node_itself_to_go(self):
+        calls = []
+
+        class Frame:
+            url = self.LIST
+
+        class Page:
+            main_frame = Frame()
+
+            @contextlib.contextmanager
+            def expect_event(self, event, predicate, timeout):
+                calls.append(("expect", event))
+                yield
+                calls.append(("list reached", predicate(self.main_frame)))
+
+            def wait_for_function(self, script, arg, timeout):
+                calls.append(("gone", script, arg))
+
+        class Link:
+            def click(self, timeout):
+                calls.append(("click",))
+
+        class Content:
+            def element_handle(self, timeout):
+                return "edited-node"
+
+        admin.leave_for_event_list(Page(), Link(), Content())
+        self.assertEqual(calls[0], ("expect", "framenavigated"))
+        self.assertEqual(calls[1], ("click",))
+        self.assertEqual(calls[2], ("list reached", True))
+        self.assertEqual(calls[3], ("gone", "node => !node.isConnected", "edited-node"))
+        self.assertEqual(len(calls), 4)
 
 
 class ReopenTests(unittest.TestCase):

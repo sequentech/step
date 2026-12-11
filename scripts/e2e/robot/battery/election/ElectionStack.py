@@ -8,6 +8,7 @@ imported event, step-cli session and outcome that the shared keywords use.
 
 import atexit
 import json
+import re
 import uuid
 from pathlib import Path
 
@@ -90,14 +91,16 @@ class ElectionStack:
         if not any(line.rstrip().endswith(ending) for line in outcome.message.splitlines()):
             raise AssertionError(f"No failed import task ends with {ending!r}: {outcome.message[:800]}")
 
-    @keyword('the stored keys ceremony reference should be the stored annotation "${key}", rewritten as a new UUID')
-    def rewritten_reference(self, key):
+    @keyword('the stored keys ceremony reference should be the stored annotation "${key}", rewritten from ${authored} as a new UUID')
+    def rewritten_reference(self, key, authored):
         """Import replaces every UUID in the uploaded document with a fresh v4 id, the
         same one wherever the old id appears (sequent-core services/replace_uuids.rs:12-44)."""
         election = self.election
         reference = election.stored("election", "keys_ceremony_id")
         annotation = election.stored("election", f"annotations.{key}")
         _equal(reference, annotation, f"Stored keys ceremony reference against annotation {key}")
+        if reference == authored:
+            raise AssertionError(f"The stored keys ceremony reference is still the authored {authored}")
         if uuid.UUID(reference).version != 4:
             raise AssertionError("The stored keys ceremony reference is not a version 4 UUID")
 
@@ -183,6 +186,28 @@ class ElectionStack:
             raise AssertionError(f"Expected one published slate {slate}, found {len(matches)}")
         actual = settings.read(matches[0], path)
         _equal(actual, settings.literal(value), f"Published slate {slate} {path}")
+
+    @keyword("the published slate ${slate} should list exactly ${names} in the contest")
+    def published_slate_members(self, slate, names):
+        """Import gives every candidate a new id, so the names are resolved to the stored ones."""
+        ids = self._ids()
+        matches = [s for s in self._published_slates()["slates"] if s["id"] == slate]
+        if len(matches) != 1:
+            raise AssertionError(f"Expected one published slate {slate}, found {len(matches)}")
+        expected = {self.election.contest: [ids[name] for name in _names(names)]}
+        _equal(matches[0]["members"], expected, f"Published slate {slate} members")
+
+    @keyword("the elected candidates should be exactly ${names}")
+    def elected_exactly(self, names):
+        elected = sorted(self.election.names[row["candidate_id"]] for row in self.election.results["candidates"]
+                         if row["winning_position"] is not None)  # fmt: skip
+        _equal(elected, sorted(_names(names)), "Elected candidates")
+
+    @keyword("the contest should report ${eligible:\\d+} eligible voters and ${votes:\\d+} votes")
+    def contest_participation(self, eligible, votes):
+        (totals,) = self.election.results["contests"]
+        _equal({"eligible": totals["eligible"], "total_votes": totals["total_votes"]},
+               {"eligible": int(eligible), "total_votes": int(votes)}, "Persisted contest participation")  # fmt: skip
 
     @keyword('the published ballot style should have no "${path}" setting')
     def published_missing(self, path):
@@ -279,6 +304,65 @@ class ElectionStack:
         entry["members"] = {self.election.contest: [self._ids()[name]]}
         annotations[SLATES] = json.dumps(config)
         self._update("election", "annotations", annotations)
+
+    @keyword("the administrator publishes the tally results on the results website")
+    def publish_results(self):
+        """step-cli configure-results-website and publish-results, the ordinary path to the
+        windmill PUBLISH_RESULTS_WEBSITE task (services/results_publication.rs:1764)."""
+        election = self.election
+        election.step("configure-results-website", "--election-event-id", election.event)
+        (execution,) = election.admin.query(
+            """query ($event: uuid!) {
+              rows: sequent_backend_tally_session_execution(where: {election_event_id: {_eq: $event},
+                results_event_id: {_is_null: false}}, order_by: {current_message_id: desc}, limit: 1) {
+                id tally_session_id results_event_id
+              }
+            }""",
+            {"event": election.event},
+        )["rows"]
+        _, output = election.step(
+            "publish-results", "--election-event-id", election.event,
+            "--tally-session-id", execution["tally_session_id"],
+            "--tally-session-execution-id", execution["id"],
+            "--results-event-id", execution["results_event_id"],
+            "--election-id", election.election, "--contest-id", election.contest,
+        )  # fmt: skip
+        match = re.search(r"Publication ID:\S*\s+\S*?([0-9a-f]{8}-[0-9a-f-]{27})", output)
+        if not match:
+            raise AssertionError(f"No publication ID in step-cli output:\n{output[-1000:]}")
+        query = """query ($id: uuid!) {
+          rows: sequent_backend_tally_results_publication(where: {id: {_eq: $id}}) {
+            publication_status error_message manifest
+          }
+        }"""
+        seen = {}
+
+        def published():
+            (row,) = election.admin.query(query, {"id": match.group(1)})["rows"]
+            seen.update(row)
+            if row["publication_status"] == "Failed":
+                raise AssertionError(f"The results publication failed: {row['error_message']}")
+            return row["publication_status"] == "Published"
+
+        try:
+            election.client.wait_until("the published results", published, timeout=600, interval=3)
+        except TimeoutError as error:
+            raise AssertionError(f"{error}. Last observed: {seen.get('publication_status')!r}") from error
+        self.results_manifest = seen["manifest"]
+
+    @keyword("the published results should style the election with ${css}")
+    def published_results_css(self, css):
+        elections = self.results_manifest["custom_css"]["elections"]
+        _equal(elections.get(self.election.election, settings.MISSING), settings.literal(css),
+               "Style sheet the published results give the election")  # fmt: skip
+
+    @keyword('the published results should give the election no style sheet and no "${marker}"')
+    def published_results_without_css(self, marker):
+        elections = self.results_manifest["custom_css"]["elections"]
+        _equal(elections.get(self.election.election, settings.MISSING), settings.MISSING,
+               "Style sheet the published results give the election")  # fmt: skip
+        if marker in json.dumps(self.results_manifest):
+            raise AssertionError(f"The published results manifest contains {marker}")
 
     @keyword("the stored slate configuration should list slates ${ids}")
     def stored_slates(self, ids):

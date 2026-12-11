@@ -20,6 +20,7 @@ from robot.api import logger
 from robot.api.deco import keyword, library
 
 from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Outcome
+from scripts.e2e.robot.battery.tally import tally_background
 
 CANDIDATES = ("Alice", "Bob", "Carol")
 CHANNELS = ("PAPER", "POSTAL", "IN_PERSON")
@@ -115,6 +116,36 @@ class TallyStack(BatteryElection):
         for preference in preferences:
             self.voter_areas.append((area, [n.strip() for n in preference.split(">")]))
         self.electorate = len(self.voter_areas)
+
+    # Seeded background
+
+    @keyword("North and South carry the seeded background")
+    def seeded_background(self):
+        from robot.libraries.BuiltIn import BuiltIn
+
+        seed = int(BuiltIn().get_variable_value(
+            "${" + tally_background.SEED_VARIABLE + "}", tally_background.DEFAULT_SEED
+        ))  # fmt: skip
+        self.background = tally_background.background(seed)
+        for area in ("North", "South"):
+            for path, value in self.background.items():
+                if value is not None:
+                    self.area_setting(area, path, value)
+        logger.info(
+            f"Background seed {seed}: {tally_background.describe(self.background)}\n"
+            f"Replay: {tally_background.replay_command(seed)}"
+        )
+
+    @keyword("the stored areas keep the seeded background")
+    def stored_background(self):
+        from scripts.e2e.robot.battery.common import settings
+
+        rows = self.stored_rows("area", "name type description labels annotations presentation")
+        for area in ("North", "South"):
+            (row,) = [r for r in rows if r["name"] == area]
+            for path, value in self.background.items():
+                _equal(settings.read(row, path), settings.literal(value),
+                       f"Stored {path} of {area}")  # fmt: skip
 
     # Events shared by read-only cases of one suite
 
@@ -446,6 +477,9 @@ class TallyStack(BatteryElection):
               areas: sequent_backend_results_area_contest_candidate(where: {results_event_id: {_eq: $result}, contest_id: {_eq: $contest}}) {
                 area_id candidate_id cast_votes
               }
+              area_contests: sequent_backend_results_area_contest(where: {results_event_id: {_eq: $result}, contest_id: {_eq: $contest}}) {
+                area_id total_valid_votes
+              }
             }""",
             {"result": execution["results_event_id"], "contest": self.contest},
         )
@@ -509,9 +543,19 @@ class TallyStack(BatteryElection):
         _equal({n: v for n, (v,) in found.items()} if all(len(v) == 1 for v in found.values())
                else found, _counts(text), f"Stored results of {area}")  # fmt: skip
 
-    @keyword("the stored results of Region list no candidate totals")
-    def region_without_totals(self):
-        _equal(self._area_rows("Region"), {}, "Stored candidate results of Region")
+    @keyword("the stored results of ${area} list no candidate totals and count ${count} valid ballots")
+    def area_without_totals(self, area, count):
+        """An instant-runoff area skips its candidate results by default but still stores its own area
+        result with the ballots it counted (packages/velvet/src/pipes/do_tally/counting_algorithm/
+        instant_runoff.rs:704,713; packages/windmill/src/services/ceremonies/results.rs:121-145)."""
+        _equal(self._area_rows(area), {}, f"Stored candidate results of {area}")
+        stored = [r["total_valid_votes"] for r in self.results["area_contests"]
+                  if r["area_id"] == self.area_ids[area]]  # fmt: skip
+        _equal(stored, [int(count)], f"Valid ballots in the stored area result of {area}")
+
+    @keyword("the stored results of ${area} list no candidate totals")
+    def no_candidate_totals(self, area):
+        _equal(self._area_rows(area), {}, f"Stored candidate results of {area}")
 
     @keyword("the stored area results come only from North and South")
     def only_leaf_results(self):

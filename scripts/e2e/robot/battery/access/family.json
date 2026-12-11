@@ -57,7 +57,7 @@
   "rows": [
     {
       "id": "A1",
-      "case": "A1 One ballot, online, no grace: only Alice is kept and the late ballot finds voting closed",
+      "case": "A1 One ballot, online, no grace: the change to Bob is refused, the late ballot finds voting closed, one ballot stored",
       "settings": {
         "revote limit": 1,
         "online channel": true,
@@ -71,7 +71,7 @@
     },
     {
       "id": "A2",
-      "case": "A2 No revote limit: the change to Bob is kept and the late ballot still finds voting closed",
+      "case": "A2 No revote limit: the change to Bob is accepted, the late ballot still finds voting closed, two ballots stored",
       "settings": {
         "revote limit": 0,
         "online channel": true,
@@ -141,7 +141,7 @@
     },
     {
       "id": "A7",
-      "case": "A7 Grace period without a revote limit: all three ballots are stored and Carol is the latest",
+      "case": "A7 Grace period without a revote limit: Carol is accepted after the close, three ballots stored",
       "settings": {
         "revote limit": 0,
         "online channel": true,
@@ -325,7 +325,7 @@
     },
     {
       "suite": "scripts/e2e/robot/battery/access/access-family.robot",
-      "case": "A1 One ballot, online, no grace: only Alice is kept and the late ballot finds voting closed",
+      "case": "A1 One ballot, online, no grace: the change to Bob is refused, the late ballot finds voting closed, one ballot stored",
       "refused": "a second ballot beyond a limit of one, and a ballot after the close without grace"
     }
   ]

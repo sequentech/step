@@ -169,6 +169,31 @@ def reads_record(method, url, body, table, record):
     )
 
 
+def is_event_list(url):
+    """The Election Events list route itself, not an event's own page under it."""
+    path = urllib.parse.urlsplit(url).path.rstrip("/")
+    return path == EVENTS_MENU.split('"')[1]
+
+
+def leave_for_event_list(page, link, content):
+    """Follow `link` to the Election Events list and see the edited content itself go.
+
+    The release list sends the administrator straight on to the newest event
+    (ElectionEventList.tsx:67-73), which can be the event just edited, so a
+    toolbar may be drawn again at once. The destination is known by the
+    navigation to the list route, and the departure by the edited DOM node
+    being disconnected: a form drawn afresh is another node.
+    """
+    node = content.element_handle(timeout=session.TRANSITION_MS)
+    with page.expect_event(
+        "framenavigated",
+        predicate=lambda frame: frame == page.main_frame and is_event_list(frame.url),
+        timeout=session.TRANSITION_MS,
+    ):
+        link.click(timeout=session.TRANSITION_MS)
+    page.wait_for_function("node => !node.isConnected", arg=node, timeout=session.TRANSITION_MS)
+
+
 def admin_origin(url):
     parts = urllib.parse.urlsplit(url)
     return f"{parts.scheme}://{parts.netloc}"
@@ -392,14 +417,15 @@ class AdminPortal:
 
     @keyword("the administrator leaves the form and opens it again")
     def reopen(self):
-        """Leave for the event list, see the form gone, and come back through the same navigation.
+        """Leave for the event list, see the edited form gone, and come back through the same navigation.
 
         The record is read again from the server while the form opens: a GraphQL query
         naming its table and id must answer, so the form shown is not the one left behind.
         """
-        shown = LANGUAGE_SWITCH if self.owner == "languages" else FORM_TOOLBAR
-        self.page.locator(SIDEBAR).locator(EVENTS_MENU).first.click(timeout=session.TRANSITION_MS)
-        self.page.locator(shown).first.wait_for(state="detached", timeout=session.TRANSITION_MS)
+        content = self.page.locator(LANGUAGE_SWITCH).first if self.owner == "languages" else self._form()
+        link = self.page.locator(SIDEBAR).locator(EVENTS_MENU).first
+        leave_for_event_list(self.page, link, content)
+        logger.info("The portal reached the Election Events list and the edited form was gone.")
         table, record = self._record_of_form()
         with self.page.expect_response(
             lambda response: reads_record(

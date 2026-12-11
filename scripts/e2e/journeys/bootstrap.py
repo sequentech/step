@@ -8,7 +8,6 @@ rejects tenant tokens (scripts/e2e/run.sh then restarts graphql-engine once).
 """
 
 import json
-import shutil
 import time
 import tomllib
 
@@ -298,7 +297,7 @@ def main():
         configure_step_cli(cli)
         seed_trustees(cli)
     finally:
-        shutil.rmtree(cli.directory)
+        cli.close()
     mark("Braid trustees registered")
     (OUTPUT / "bootstrap.json").write_text(
         json.dumps({"seconds": timings, "admin_enrolled": enrolled}, indent=2)

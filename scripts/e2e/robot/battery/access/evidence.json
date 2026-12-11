@@ -95,7 +95,7 @@
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/access/access-family.robot",
-    "case": "A1 One ballot, online, no grace: only Alice is kept and the late ballot finds voting closed",
+    "case": "A1 One ballot, online, no grace: the change to Bob is refused, the late ballot finds voting closed, one ballot stored",
     "rationale": "With a limit of 1 InsertCastVote refuses the voter's second ballot with InsertFailedExceedsAllowedRevotes."
   },
   {
@@ -106,7 +106,7 @@
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/access/access-family.robot",
-    "case": "A2 No revote limit: the change to Bob is kept and the late ballot still finds voting closed",
+    "case": "A2 No revote limit: the change to Bob is accepted, the late ballot still finds voting closed, two ballots stored",
     "rationale": "With 0 (no limit) InsertCastVote accepts the voter's second ballot."
   },
   {
@@ -117,7 +117,7 @@
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/access/access-family.robot",
-    "case": "A7 Grace period without a revote limit: all three ballots are stored and Carol is the latest",
+    "case": "A7 Grace period without a revote limit: Carol is accepted after the close, three ballots stored",
     "rationale": "With 0 and a grace period all three ballots are stored."
   },
   {
@@ -128,7 +128,7 @@
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/access/access-family.robot",
-    "case": "A1 One ballot, online, no grace: only Alice is kept and the late ballot finds voting closed",
+    "case": "A1 One ballot, online, no grace: the change to Bob is refused, the late ballot finds voting closed, one ballot stored",
     "rationale": "With online enabled InsertCastVote accepts the first ballot."
   },
   {
@@ -161,7 +161,7 @@
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/access/access-family.robot",
-    "case": "A1 One ballot, online, no grace: only Alice is kept and the late ballot finds voting closed",
+    "case": "A1 One ballot, online, no grace: the change to Bob is refused, the late ballot finds voting closed, one ballot stored",
     "rationale": "Without grace a ballot after the election is closed is refused because voting is CLOSED."
   },
   {
@@ -172,7 +172,7 @@
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/access/access-family.robot",
-    "case": "A7 Grace period without a revote limit: all three ballots are stored and Carol is the latest",
+    "case": "A7 Grace period without a revote limit: Carol is accepted after the close, three ballots stored",
     "rationale": "With grace, when the election is closed by hand with no scheduled close, a ballot from a session opened before the close is accepted after the close."
   },
   {
@@ -194,7 +194,7 @@
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/access/access-family.robot",
-    "case": "A7 Grace period without a revote limit: all three ballots are stored and Carol is the latest",
+    "case": "A7 Grace period without a revote limit: Carol is accepted after the close, three ballots stored",
     "rationale": "A late ballot a few seconds after the close is inside a 600-second grace period and accepted."
   },
   {

@@ -22,11 +22,11 @@ Test Teardown    Remove the local fixture and CLI session
 Test Tags        lane-stack    layer:service-behaviour    family:access    scope:election    scope:election.presentation    scope:voting_channels
 
 *** Test Cases ***    LIMIT    ONLINE    GRACE    PERIOD END    REPORT    OPENING    ALICE    BOB    CLOSING    CAROL    STORED
-A1 One ballot, online, no grace: only Alice is kept and the late ballot finds voting closed
+A1 One ballot, online, no grace: the change to Bob is refused, the late ballot finds voting closed, one ballot stored
     1    true    no-grace-period    allowed    not-required
     ...    accepted    accepted    refused for the revote limit    accepted    refused, voting closed    1
 
-A2 No revote limit: the change to Bob is kept and the late ballot still finds voting closed
+A2 No revote limit: the change to Bob is accepted, the late ballot still finds voting closed, two ballots stored
     0    true    no-grace-period    allowed    not-required
     ...    accepted    accepted    accepted    accepted    refused, voting closed    2
 
@@ -46,7 +46,7 @@ A6 Initialization report required and missing: voting never opens
     1    true    no-grace-period    allowed    required
     ...    refused    refused, voting not started    refused, voting not started    refused    refused, voting not started    0
 
-A7 Grace period without a revote limit: all three ballots are stored and Carol is the latest
+A7 Grace period without a revote limit: Carol is accepted after the close, three ballots stored
     0    true    grace-period-without-alert    allowed    not-required
     ...    accepted    accepted    accepted    accepted    accepted    3
 

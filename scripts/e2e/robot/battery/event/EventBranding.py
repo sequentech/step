@@ -108,6 +108,14 @@ class EventBranding:
             raise AssertionError(f"{name}'s title has letter spacing {actual!r}, not {value!r}")
         logger.info(f"{name}'s title has letter spacing {value}.")
 
+    @keyword('the letter spacing of candidate ${name} should not be "${value}"')
+    def check_not_spacing(self, name, value):
+        title = self.page.locator(VOTING_TITLE, has_text=name).first
+        actual = title.evaluate("element => getComputedStyle(element).letterSpacing")
+        if actual == value:
+            raise AssertionError(f"{name}'s title has letter spacing {value!r}, which it must not have")
+        logger.info(f"{name}'s title has letter spacing {actual}, not {value}.")
+
     @keyword("a screenshot of the header logo named ${shot} is saved")
     def screenshot_logo(self, shot):
         """Only the header logo, clear of the header's voter details, which are masked."""

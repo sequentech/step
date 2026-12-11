@@ -9,6 +9,8 @@ listed in README.md.
 """
 
 import copy
+import os
+import re
 import uuid
 
 from robot.api import logger
@@ -18,6 +20,7 @@ from robot.libraries.BuiltIn import BuiltIn
 from scripts.e2e.journeys import fixtures
 from scripts.e2e.robot.battery.common import settings
 from scripts.e2e.robot.battery.portal import browser_session as session
+from scripts.e2e.robot.battery.portal import shared_events
 
 START_TITLE = ".screen-title-text"
 START_DESCRIPTION = ".screen-description"
@@ -43,6 +46,13 @@ LIST_CHECKBOX = ".voting-screen .candidates-list-checkbox"
 LIST_TITLE = ".voting-screen .candidates-list-title"
 SUBTYPE_TITLE = ".voting-screen .candidates-subtype-title"
 SINGLES = ".voting-screen .candidates-singles-container"
+SLATE_CARD = ".voting-screen .slate-card"
+SLATE_NAME = ".slate-name"
+SLATE_TOGGLE = ".slate-candidate-list-toggle"
+SLATE_LIST = ".slate-candidate-list"
+SLATE_APPLY = ".slate-apply-button"
+SLATE_NOTICE = ".slate-applied-notice-text"
+PHONE = {"width": 390, "height": 844}
 ROUND_ICON = ".candidate-unchecked-icon, .candidate-checked-icon"
 
 
@@ -65,7 +75,7 @@ class BallotLayout:
 
     @property
     def election(self):
-        return BuiltIn().get_library_instance("BatteryElection")
+        return shared_events.target(BuiltIn().get_library_instance("BatteryElection"))
 
     @property
     def page(self):
@@ -101,6 +111,7 @@ class BallotLayout:
         for candidate in _names(names):
             self._new_candidate(contest, candidate)
         self.election.overlay.append((f"contest {name}", "(added)", f"candidates {names}"))
+        return contest
 
     @keyword('a second election "${election}" with a contest "${contest}" for ${names}')
     def add_election(self, election, contest, names):
@@ -111,9 +122,10 @@ class BallotLayout:
         second.update(id=str(uuid.uuid4()), external_id=f"{first['external_id']}-{number}")
         fixtures.set_name(second, election)
         document["elections"].append(second)
-        self.add_contest(contest, names)
-        document["contests"][-1]["election_id"] = second["id"]
+        added = self.add_contest(contest, names)
+        added["election_id"] = second["id"]
         self.election.overlay.append((f"election {election}", "(added)", f"contest {contest}"))
+        return second, added
 
     @keyword("the administrator prepares the event and opens online voting in every election")
     def prepare_and_open_all(self):
@@ -153,13 +165,47 @@ class BallotLayout:
 
     @keyword('the voter opens the election "${title}"')
     def open_election(self, title):
+        exact = re.compile(rf"^\s*{re.escape(title)}\s*$")
         item = self.page.locator(ELECTION_ITEM).filter(
-            has=self.page.locator(".election-title", has_text=title)
+            has=self.page.locator(".election-title", has_text=exact)
         )
         if item.count() != 1:
             raise AssertionError(f"{item.count()} elections are titled {title!r}")
         item.locator(".click-to-vote-button").click()
         session.first_visible(self.page, {"start": START_BUTTON})
+
+    @keyword("the voter signs in through the kiosk entry")
+    def kiosk_sign_in(self):
+        """The release portal signs in with the `voting-portal-kiosk` client when the login
+        address carries `kiosk` (voting-portal AuthContextProvider.tsx:173-215); with
+        KIOSK_VOTING_PORTAL_URL and KIOSK_KEYCLOAK_URL empty it stays on the same portal and
+        Keycloak (global-settings.json:8-9, utils/kioskUrls.ts:5-30)."""
+        voter = BuiltIn().get_library_instance("PortalVoter")
+        username = self.election.voter(1)
+        tenant = os.environ["SUPER_ADMIN_TENANT_ID"]
+        portal = os.environ["VOTING_PORTAL_URL"].rstrip("/")
+        self.page.goto(f"{portal}/tenant/{tenant}/event/{self.election.event}/login?kiosk&lang={voter.language}")
+        if session.first_visible(self.page, {"login": "#kc-login", "chooser": ELECTION_ITEM}) == "login":
+            # The synthetic census sets each voter's password to the username.
+            session.keycloak_login(self.page, {"username": username}, username)
+        session.first_visible(self.page, {"chooser": ELECTION_ITEM})
+        client = self.page.evaluate("() => new URLSearchParams(window.location.search).has('kiosk')")
+        logger.info(f"Signed in through the kiosk entry; the election list address keeps kiosk: {client}")
+
+    @keyword('the election "${title}" should be listed as ${state} with ${buttons} vote button')
+    def check_listed(self, title, state, buttons):
+        """`.election-open-status` reads Open or Closed (SelectElection.tsx:367-368); the vote
+        button is rendered only when open (:409-417)."""
+        exact = re.compile(rf"^\s*{re.escape(title)}\s*$")
+        item = session.the_one(
+            self.page.locator(ELECTION_ITEM).filter(has=self.page.locator(".election-title", has_text=exact)),
+            f"The election {title!r}",
+        )
+        shown = item.locator(".election-open-status").inner_text().strip()
+        count = item.locator(".click-to-vote-button").count()
+        actual = (shown, "a" if count == 1 else "no" if count == 0 else str(count))
+        if actual != (state, buttons):
+            raise AssertionError(f"{title} is listed as {shown} with {actual[1]} vote button, expected {state} with {buttons} vote button")
 
     # Start screen
 
@@ -370,6 +416,59 @@ class BallotLayout:
         actual = _texts(self.page, SUBTYPE_TITLE)
         if actual != list(titles):
             raise AssertionError(f"Subtype headings read {actual}, expected {list(titles)}")
+
+    # Slates (voting-portal SlateChooser.tsx:350-375, SlateCandidateList.tsx:72-96, SlateApplyAction.tsx:139-146)
+
+    @keyword("the voter uses a phone-sized screen")
+    def phone(self):
+        """390 px is below the release theme's `sm` breakpoint (ui-essentials theme.ts:134, 750 px),
+        where SlateCandidateList offers its toggle."""
+        self.page.set_viewport_size(PHONE)
+
+    def _slate_cards(self):
+        session.first_visible(self.page, {"slates": SLATE_CARD})
+        return self.page.locator(SLATE_CARD)
+
+    @keyword("every slate candidate list should be ${state}")
+    def check_slate_lists(self, state):
+        cards = self._slate_cards()
+        seen = []
+        for index in range(cards.count()):
+            card = cards.nth(index)
+            toggle = session.the_one(card.locator(SLATE_TOGGLE), f"The candidate list toggle of slate {index + 1}")
+            expanded = toggle.get_attribute("aria-expanded")
+            visible = card.locator(SLATE_LIST).is_visible()
+            seen.append({"slate": card.get_attribute("data-slate-id"), "aria-expanded": expanded, "list shown": visible})
+        logger.info(f"Slate candidate lists: {seen}")
+        wanted = {"collapsed": ("false", False), "expanded": ("true", True)}[state]
+        wrong = [entry for entry in seen if (entry["aria-expanded"], entry["list shown"]) != wanted]
+        if not seen or wrong:
+            raise AssertionError(f"Expected every slate list {state}; read {seen}")
+
+    @keyword("the slate cards should be")
+    def check_slate_cards(self, *cards):
+        """Each card reads `<id> titled <name>`, in the order shown."""
+        expected = []
+        for card in cards:
+            slate, sep, name = card.partition(" titled ")
+            if not sep:
+                raise ValueError(f"Write {card!r} as '<id> titled <name>'")
+            expected.append({"id": slate.strip(), "name": name.strip()})
+        located = self._slate_cards()
+        actual = [{"id": located.nth(i).get_attribute("data-slate-id"),
+                   "name": located.nth(i).locator(SLATE_NAME).inner_text().strip()} for i in range(located.count())]
+        if actual != expected:
+            raise AssertionError(f"The slate cards read {actual}, expected {expected}")
+
+    @keyword('the voter chooses the slate "${name}"')
+    def choose_slate(self, name):
+        exact = re.compile(rf"^\s*{re.escape(name)}\s*$")
+        card = session.the_one(
+            self._slate_cards().filter(has=self.page.locator(SLATE_NAME, has_text=exact)), f"The slate card {name!r}"
+        )
+        card.locator(SLATE_APPLY).click()
+        self.page.locator(SLATE_NOTICE).wait_for(timeout=session.TRANSITION_MS)
+        logger.info(f"Applied slate {name}: {self.page.locator(SLATE_NOTICE).inner_text().strip()}")
 
     # Challenged ballot
 

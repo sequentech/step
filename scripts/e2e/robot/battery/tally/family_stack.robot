@@ -29,12 +29,15 @@ S2 Full election on the stack: an approved paper count changes the winner for si
 S3 Full election on the stack: a pending paper count leaves nested areas unchanged and Region stores only its own empty result    inside Region   1               plurality-at-large    entered, not reviewed    Alice 4, Bob 3, Carol 2     Alice     Alice 1, Bob 2, Carol 2     Alice 0, Bob 0, Carol 0
 S4 Full election on the stack: an approved paper count changes the winner and Region stores only its own empty result    inside Region   1               plurality-at-large    approved PAPER           Alice 4, Bob 5, Carol 2     Bob       Alice 1, Bob 4, Carol 2     Alice 0, Bob 0, Carol 0
 S5 Full election on the stack: north's weight of 3 outweighs an approved POSTAL count               side by side    3               plurality-at-large    approved POSTAL          Alice 10, Bob 7, Carol 2    Alice     Alice 1, Bob 4, Carol 2     none
-S6 Full election on the stack: instant runoff transfers Carol's ballots and elects Bob 5 to 4 while a PAPER count is pending    side by side    1               instant-runoff        entered, not reviewed    Alice 4, Bob 5, Carol 0     Bob       no check                    none
+S6 Full election on the stack: instant runoff transfers Carol's ballots and elects Bob 5 to 4 while a PAPER count is pending    side by side    1               instant-runoff        entered, not reviewed    Alice 4, Bob 5, Carol 0     Bob       no candidate totals, 5 valid ballots    none
     [Tags]    scope:area.annotations
 S7 Full election on the stack: a disapproved paper count is left out of the tally                   side by side    1               plurality-at-large    disapproved PAPER        Alice 4, Bob 3, Carol 2     Alice     Alice 1, Bob 2, Carol 2     none
 S8 Full election on the stack: north's weight of 3 outweighs the same approved PAPER count as S2    side by side    3               plurality-at-large    approved PAPER           Alice 10, Bob 7, Carol 2    Alice     Alice 1, Bob 4, Carol 2     none
-S9 Full election on the stack: instant runoff inside Region with North's weight of 3 elects Alice outright while a POSTAL count is pending    inside Region   3               instant-runoff        pending POSTAL           Alice 10, Bob 5, Carol 2    Alice     no check                    no candidate totals
+S9 Full election on the stack: instant runoff inside Region with North's weight of 3 elects Alice outright while a POSTAL count is pending    inside Region   3               instant-runoff        pending POSTAL           Alice 10, Bob 5, Carol 2    Alice     no candidate totals, 5 valid ballots    no candidate totals
+    [Tags]    scope:area.annotations
 S10 Full election on the stack: an approved POSTAL count changes the winner for nested areas    inside Region   1               plurality-at-large    approved POSTAL          Alice 4, Bob 5, Carol 2     Bob       Alice 1, Bob 4, Carol 2     Alice 0, Bob 0, Carol 0
+S11 Full election on the stack: instant runoff without any paper count stores each area's valid ballots without candidate totals    side by side    1               instant-runoff        none                     Alice 4, Bob 5, Carol 0     Bob       no candidate totals, 5 valid ballots    none
+    [Tags]    scope:area.annotations
 
 *** Keywords ***
 Hold the election with
@@ -56,6 +59,7 @@ Hold the election with
     Then the stored contest totals read ${contest}
     And the stored winner is ${winner}
     And South's stored results read ${south}
+    And North's own stored results under ${algorithm} with weight ${north weight}
     And Region's own stored results are ${region}
 
 The areas are arranged ${structure}
@@ -94,8 +98,26 @@ South's paper count is ${paper}
     END
 
 South's stored results read ${south}
-    IF    $south != 'no check'
+    IF    $south.startswith('no candidate totals, ')
+        ${count}=    Evaluate    $south.split(', ')[1].split()[0]
+        The stored results of South list no candidate totals and count ${count} valid ballots
+    ELSE
         The stored results of South alone read ${south}
+    END
+
+North's own stored results under ${algorithm} with weight ${weight}
+    [Documentation]    Counted by hand: North's ballots are Alice, Alice, Alice, Bob, each counted ${weight} times
+    ...    under plurality. Under instant runoff North stores no candidate totals and its four ballots stay
+    ...    four valid ballots whatever its weight: velvet gives each ballot the area weight without
+    ...    repeating it (packages/velvet/src/pipes/do_tally/do_tally.rs:83-95,517-519; tally.rs:136-140)
+    ...    and counts valid ballots, not weight (counting_algorithm/instant_runoff.rs:122-131; the weight
+    ...    goes to total_weight at :127).
+    IF    $algorithm == 'instant-runoff'
+        The stored results of North list no candidate totals and count 4 valid ballots
+    ELSE IF    $weight == '1'
+        The stored results of North alone read Alice 3, Bob 1, Carol 0
+    ELSE
+        The stored results of North alone read Alice 9, Bob 3, Carol 0
     END
 
 Region's own stored results are ${region}

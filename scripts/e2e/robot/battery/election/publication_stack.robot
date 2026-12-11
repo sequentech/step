@@ -118,23 +118,55 @@ The published ballot turns checkable lists off
     [Template]    The published ballot style of the configured event carries
     published-south    contests.0.presentation.enable_checkable_lists    "disabled"
 
-Publication gives over-vote policy allowed-with-msg the expanded multi-contest encoding
-    [Tags]    scope:contest.presentation    field:over_vote_policy    value:allowed-with-msg    layer:service-behaviour
+The published ballot carries the contest show points flag true
+    [Tags]    scope:contest.presentation    field:show_points    value:true    layer:import-persistence-publication-contract
+    [Template]    The stored and published contest presentation carries
+    published-north    show_points    true
+
+The published ballot carries the contest show points flag false
+    [Tags]    scope:contest.presentation    field:show_points    value:false    layer:import-persistence-publication-contract
+    [Template]    The stored and published contest presentation carries
+    published-south    show_points    false
+
+The published ballot carries the candidate type heading name
+    [Tags]    scope:contest.presentation.types_presentation    field:name    layer:import-persistence-publication-contract
+    [Template]    The stored and published contest presentation carries
+    published-north    types_presentation.councillor.name    "Councillors"
+
+The published ballot carries no candidate type heading name for a contest that sets none
+    [Tags]    scope:contest.presentation.types_presentation    field:name    layer:import-persistence-publication-contract
+    [Template]    The stored and published contest presentation has no candidate type headings
+    published-south
+
+The published ballot carries the candidate subtype heading name
+    [Tags]    scope:contest.presentation.types_presentation.subtypes_presentation    field:name    layer:import-persistence-publication-contract
+    [Template]    The stored and published contest presentation carries
+    published-north    types_presentation.councillor.subtypes_presentation.ward.name    "Ward seats"
+
+The published ballot carries no candidate subtype heading name for a type that sets none
+    [Tags]    scope:contest.presentation.types_presentation.subtypes_presentation    field:name    layer:import-persistence-publication-contract
+    Given the configured election event published-north is imported and published
+    Then the stored contest has no "presentation.types_presentation.mayor.subtypes_presentation" setting
+    And the published ballot style setting "contests.0.presentation.types_presentation.mayor.subtypes_presentation" should be null
+    And the published ballot style setting "contests.0.presentation.types_presentation.mayor.name" should be "Mayor"
+
+The published ballot carries the expanded multi-contest encoding derived from over-vote policy allowed-with-msg
+    [Tags]    scope:contest.presentation    field:over_vote_policy    value:allowed-with-msg    layer:import-persistence-publication-contract
     [Template]    Publication derives the multi-contest encoding from the over-vote policy
     published-north    "allowed-with-msg"    "expanded-capacity"
 
-Publication gives over-vote policy allowed-with-msg-and-alert the expanded multi-contest encoding
-    [Tags]    scope:contest.presentation    field:over_vote_policy    value:allowed-with-msg-and-alert    layer:service-behaviour
+The published ballot carries the expanded multi-contest encoding derived from over-vote policy allowed-with-msg-and-alert
+    [Tags]    scope:contest.presentation    field:over_vote_policy    value:allowed-with-msg-and-alert    layer:import-persistence-publication-contract
     [Template]    Publication derives the multi-contest encoding from the over-vote policy
     published-south    "allowed-with-msg-and-alert"    "expanded-capacity"
 
-Publication gives over-vote policy not-allowed-with-msg-and-alert the legacy multi-contest encoding
-    [Tags]    scope:contest.presentation    field:over_vote_policy    value:not-allowed-with-msg-and-alert    layer:service-behaviour
+The published ballot carries the legacy multi-contest encoding derived from over-vote policy not-allowed-with-msg-and-alert
+    [Tags]    scope:contest.presentation    field:over_vote_policy    value:not-allowed-with-msg-and-alert    layer:import-persistence-publication-contract
     [Template]    Publication derives the multi-contest encoding from the over-vote policy
     published-east    "not-allowed-with-msg-and-alert"    "legacy"
 
-Publication gives over-vote policy not-allowed-with-msg-and-disable the legacy multi-contest encoding
-    [Tags]    scope:contest.presentation    field:over_vote_policy    value:not-allowed-with-msg-and-disable    layer:service-behaviour
+The published ballot carries the legacy multi-contest encoding derived from over-vote policy not-allowed-with-msg-and-disable
+    [Tags]    scope:contest.presentation    field:over_vote_policy    value:not-allowed-with-msg-and-disable    layer:import-persistence-publication-contract
     [Template]    Publication derives the multi-contest encoding from the over-vote policy
     published-west    "not-allowed-with-msg-and-disable"    "legacy"
 
@@ -161,6 +193,12 @@ The published slate carries its id, names, alias, description and external ident
     And the published slate blue should have alias "Blue"
     And the published slate blue should have description "Two councillors for the north"
     And the published slate blue should have external_id "blue-2026"
+
+The published slate carries the exact members its configuration lists, in order
+    [Tags]    scope:slate    field:members    layer:import-persistence-publication-contract
+    Given the configured election event published-west is imported and published
+    Then the published slate blue should list exactly Carol and Alice in the contest
+    And the published slate green should list exactly Bob in the contest
 
 Import refuses a slate configuration of version 2
     [Tags]    scope:election.annotations.sequent.slates    field:version    layer:expected-refusal
@@ -209,6 +247,18 @@ The stored election keeps a presentation flag the published ballot drops
     Given the configured election event ${configuration} is imported and published
     Then the stored election setting "presentation.${flag}" should be ${expected}
     And the published ballot style should have no "election_presentation.${flag}" setting
+
+The stored and published contest presentation carries
+    [Arguments]    ${configuration}    ${path}    ${expected}
+    Given the configured election event ${configuration} is imported and published
+    Then the stored contest setting "presentation.${path}" should be ${expected}
+    And the published ballot style setting "contests.0.presentation.${path}" should be ${expected}
+
+The stored and published contest presentation has no candidate type headings
+    [Arguments]    ${configuration}
+    Given the configured election event ${configuration} is imported and published
+    Then the stored contest has no "presentation.types_presentation" setting
+    And the published ballot style setting "contests.0.presentation.types_presentation" should be null
 
 Publication derives the multi-contest encoding from the over-vote policy
     [Arguments]    ${configuration}    ${policy}    ${encoding}

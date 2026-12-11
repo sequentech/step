@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Pure checks of BallotService: the event document and the portal-shaped selections."""
 
+import json
+import types
 import unittest
 
 from scripts.e2e.robot.battery.ballot.BallotService import BallotService, casting_voters
@@ -117,6 +119,102 @@ class Selections(unittest.TestCase):
             self.service._selection(
                 "Ed", style("multiple-contests", blank_ballots="disabled"), True
             )
+
+
+PUBLISHED = {
+    "election_id": "e1",
+    "election_event_presentation": {"contest_encryption_policy": "multiple-contests"},
+    "election_presentation": {
+        "blank_ballots_policy": "enabled", "decline_to_vote_policy": "enabled"
+    },
+    "contests": [{"presentation": {"blank_vote_policy": "warn", "invalid_vote_policy": "allowed",
+                                   "allow_writeins": True}}],
+}  # fmt: skip
+
+
+class Admin:
+    """Answers the Hasura queries with rows shaped as the release stores them."""
+
+    def __init__(self, results=None):
+        self.results = results or {}
+
+    def query(self, query, variables):
+        if "results_election" in query:
+            return self.results
+        if "sequent_backend_ballot_publication(" in query:
+            return {"rows": [{"id": "p1"}]}
+        if "sequent_backend_ballot_style(" in query:
+            other = dict(PUBLISHED, election_id="e2")
+            return {"rows": [
+                {"election_id": s["election_id"], "area_id": "a1", "ballot_eml": json.dumps(s)}
+                for s in (PUBLISHED, other)
+            ]}  # fmt: skip
+        if "sequent_backend_contest(" in query:
+            return {"rows": [{"id": "c1", "election_id": "e1",
+                              "presentation": PUBLISHED["contests"][0]["presentation"]}]}  # fmt: skip
+        if "cast_vote" in query:
+            return {"rows": [{"id": "v1"}, {"id": "v2"}, {"id": "v3"}]}
+        if "tally_session_execution" in query:
+            return {"rows": [{"results_event_id": "r1"}]}
+        raise AssertionError(f"Unexpected query {query}")
+
+
+def service(results=None):
+    service = BallotService()
+    stack = service.stack
+    stack.admin = Admin(results)
+    stack.event = "ev"
+    stack.step = lambda *args, **kwargs: (0, "")
+    stack.completed = lambda *args: None
+    stack.client = types.SimpleNamespace(StepCli=types.SimpleNamespace(last_id=lambda output: "s1"))
+    stack.names = {"ca": "A", "cb": "B", "cblank": "Blank vote", "cinvalid": "Invalid vote"}
+    service.encryption = "multiple-contests"
+    service.election_ids = {"Row 01": "e1"}
+    service.rows = {"Row 01": dict(ROW, **{
+        "blank votes": "warn", "invalid votes": "allowed", "decline": "enabled"})}  # fmt: skip
+    return service
+
+
+class RealShapes(unittest.TestCase):
+    """The readers take what BatteryElection.published_styles and Hasura really return."""
+
+    def test_published_settings_read_from_the_parsed_style(self):
+        service().check_published("Row 01")
+
+    def test_published_contest_setting_and_stored_row(self):
+        service().check_contest_setting("Row 01", "allow_writeins", "true")
+        with self.assertRaises(AssertionError):
+            service().check_contest_setting("Row 01", "allow_writeins", "false")
+
+    def test_stored_ballots_match_the_voters_who_cast(self):
+        under_test = service()
+        under_test.cast_rows = {"Row 01": ["Ada", "Cy", "Ed"]}
+        actions = {v: under_test.rows["Row 01"][v] for v in ("Ada", "Bo", "Cy", "Di", "Ed")}
+        under_test.check_cast("Row 01", **actions)
+
+    def test_tally_rows_bigints_and_extended_metrics(self):
+        results = {
+            "elections": [{"election_id": "e1", "blank_ballots": 1}],
+            "contests": [{
+                "election_id": "e1", "contest_id": "c1", "elegible_census": 5, "total_votes": 4,
+                "total_valid_votes": 3, "total_blank_votes": 2, "explicit_blank_votes": 1,
+                "implicit_blank_votes": 1, "total_invalid_votes": 1, "explicit_invalid_votes": 1,
+                "implicit_invalid_votes": 0,
+                "annotations": {"extended_metrics": {"total_declined_to_vote": 1}},
+            }],
+            "candidates": [
+                {"election_id": "e1", "candidate_id": cid, "cast_votes": votes}
+                for cid, votes in (("ca", 1), ("cb", 0), ("cblank", 1), ("cinvalid", 1))
+            ],
+        }  # fmt: skip
+        under_test = service(results)
+        under_test.tally()
+        under_test.check_counts("Row 01", "3", "1", "1", "1")
+        under_test.check_candidates("Row 01", **{"A": "1", "B": "0", "Blank vote": "1",
+                                                  "Invalid vote": "1"})  # fmt: skip
+        under_test.check_ballot_marks("Row 01", "1", "1")
+        with self.assertRaises(AssertionError):
+            under_test.check_ballot_marks("Row 01", "1", "not reported")
 
 
 if __name__ == "__main__":

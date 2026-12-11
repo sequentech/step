@@ -404,7 +404,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
     "case": "Packed Row 08: the published ballot carries blank votes warn, invalid votes warn-invalid-implicit-and-explicit, whole blank ballots enabled and decline enabled, and the tally counts its voters",
-    "rationale": "Service: with whole blank ballots enabled and contests packed, the persisted election result reports 1 whole blank ballot (Ed's, carrying the portal's mark); asserted by `${row} records ${declined} declined and ${blank_ballots} whole blank ballots` (generate_reports.rs:613-630). Row 16 reports 0 under the same setting when no ballot is wholly blank."
+    "rationale": "Service: with whole blank ballots enabled and contests packed, the persisted election result reports 1 whole blank ballot (Ed's, carrying the portal's mark); asserted by `${row} records ${declined} declined and ${blank_ballots} whole blank ballots` (generate_reports.rs:613-630). Row 08 is the only service row credited for this value: Packed Rows 16 and 20 have the same setting but no voter there casts a wholly blank ballot, so their 0 is not credited as the setting's effect."
   },
   {
     "scope": "election.presentation",

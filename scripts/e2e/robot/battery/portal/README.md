@@ -80,6 +80,7 @@ Core lane (needs only the `battery_audit_ballot` example binary, found through
     python3 -m unittest scripts.e2e.robot.battery.portal.test_observations \
         scripts.e2e.robot.battery.portal.test_ballot_layout \
         scripts.e2e.robot.battery.portal.test_ballot_behaviour \
+        scripts.e2e.robot.battery.portal.test_schema_shape \
         scripts.e2e.robot.battery.portal.test_browser_session
 
 Browser lane: `scripts/e2e/run.sh --lanes browser` with
@@ -169,8 +170,10 @@ returns the Playwright page.
 
 ## Presentation companions (`ballot-layout.robot`)
 
-Forty-three `lane-browser companion` cases, each with its own event and voter, observe ballot
-presentation fields that other families only read back. The voter's choice stays fixed (Alice
+Forty-eight `lane-browser companion` cases observe ballot presentation fields that other
+families only read back. P1-P11 (22 cases) each import their own event. P12-P22 and S1-S2 (26
+cases, plus K1a/K1b) read their own election inside one of three shared events, `contest-looks` (14
+elections), `orders-and-languages` (9) and `slates` (5); see "Shared events" below. The voter's choice stays fixed (Alice
 for Council seats, plus Dan where a second contest exists). Each case requires that the review
 lists exactly that choice and that the challenged ballot, opened outside the portal, selects
 exactly those stored candidate ids. The DOM carries no candidate id (`Candidate.tsx:165`, React
@@ -178,9 +181,9 @@ exactly those stored candidate ids. The DOM carries no candidate id (`Candidate.
 seats for Dan and Eve) for the same voter. The voter opens City council by its title, and the
 challenged ballot is verified against that election's own published ballot style.
 
-Browser case count: `ballot-layout.robot` 43, `ballot-behaviour.robot` 8, `cast-dialogs.robot` 8
-and `matched-companions.robot` 4, so 63 portal cases. Across the battery `--include lane-browser`
-selects 103 (admin 31, event 9, portal 63). Pull requests run all of them: the workflow's
+Browser case count (dry run of this tree): `ballot-layout.robot` 50, `ballot-behaviour.robot` 21,
+`cast-dialogs.robot` 8 and `matched-companions.robot` 4, so 83 portal cases. Across the battery
+`--include lane-browser` selects 123 (admin 31, event 9, portal 83). Pull requests run all of them: the workflow's
 default `browser_set=all` passes `--nightly`. Only 16 carry `pr`.
 
 | Pair | Field | Screen element compared |
@@ -205,39 +208,85 @@ default `browser_set=all` passes `--nightly`. Only 16 carry `pr`.
 | P19a/P19b | `contest.presentation.candidates_selection_policy` | marks left after clicking Alice then Bob |
 | P20a/b/c | `election.presentation.contests_order` | contest order on the review (`ReviewScreen.tsx:932-933`) |
 | P21a/P21b | `contest.presentation.shuffle_category_list` | candidate order of the north list over 8 visits |
+| P22a/P22b | `types_presentation.name`, `subtypes_presentation.name` (no `name_i18n`) | list and subtype headings: the keys `north`, `south`, `incumbent` with or without a configured name (`AnswersList.tsx:166-176`, `translate.ts:14-23`) |
+| S1a/S1b | `election.annotations.sequent.slates.mobile_candidate_lists` | at 390 px, each slate card's list toggle (`aria-expanded`) and list visibility (`SlateCandidateList.tsx:72-96`) |
+| K1a/K1b | `voting_channels.kiosk` (event on; election on / off) | signing in at `login?kiosk` (client `voting-portal-kiosk`, `AuthContextProvider.tsx:173-215`): the kiosk election is Open, casts, and its stored cast vote carries `annotations.voting_channel` KIOSK; the withheld election is listed Closed with no vote button (`VotingAvailability.ts:27-32`) and stores nothing |
+| S2 | slate `id`, `name` | each card's `data-slate-id` and `.slate-name` (`SlateChooser.tsx:350-375`); a name with only French falls back to it (`ui-core services/slates.ts:13-31`); choosing the slate selects its member |
 
 The random orders (P16b, P20c, P21a) are unseeded in the release, so no single order is
 asserted. P16b and P21a open the voting screen 8 times from the start screen and require the
 same set every time and at least two different orders; with three items, 8 identical orders
 have probability 6^-7. The review never shuffles contests (`sortContestList` is called without
-`applyRandom`), so P20c asserts the set only.
+`applyRandom`), so P20c asserts the set only and says so in its title; its evidence entry is
+`read-back` (configured value, no behaviour asserted).
 
-Not shown by the voting portal, recorded as `unreachable` in `evidence.json` with the source line:
-`types_presentation.name` and `subtypes_presentation.name` (replaced by the key,
-`AnswersList.tsx:168-175`), and `contest.presentation.show_points` (read only by the standalone
-ballot verifier). P8, event branding, belongs to the contracts stream.
+`contest.presentation.show_points` has no voting-portal reader; its published read-back is the
+options stream's. P8, event branding, belongs to the contracts stream.
+
+### Shared events
+
+`the "<election>" election of the shared <name> event` prepares the event once per run with the
+suite keyword `The <name> event` (one import, key ceremony and publication), then the case reads
+that event as its own and opens its election by its exact title. Every added election, contest
+and candidate is copied from the fixture as it was before any setting, so no election inherits
+another's values. A failed preparation is remembered (`shared_events.py`): the case that
+prepared it and every later case that needs it fail with the same reason; none is skipped. Run
+alone, a case prepares its event itself. The first case of each event carries the preparation,
+so the suite's `Test Timeout` is 25 minutes. Only K1a casts, once, in its own election, so the one voter of a shared event can open
+every other election. The `slates` event offers the kiosk channel and opens it after
+publication (`update-event-voting-status --voting-channel KIOSK`), which opens it in every
+election (windmill `election_event_status.rs:247-254`); the portal and Keycloak kiosk URLs are
+empty in the overlay, so the kiosk entry stays on the same portal and Keycloak
+(`global-settings.json:8-9`, `utils/kioskUrls.ts`). The fixture realm carries the
+`voting-portal-kiosk` client and its browser flow; import points it at the voting portal
+(`sequent-core services/keycloak/realm.rs:945-949`).
+
+Imports for this suite: 22 (P1-P11) + 3 shared, down from 22 + 26. Estimated browser time,
+not measured: about 5 minutes per own-event case and about 1.5 minutes per shared-event case
+plus about 6 minutes per shared preparation, so roughly 110 + 39 + 18 = 167 minutes for the
+48 cases, against roughly 240 with an event per case.
 
 ## Ballot behaviour (`ballot-behaviour.robot`)
 
-Each case is one event whose elections differ only in the setting under test (`a council
-election "<title>" whose contest setting "<path>" is <value>`); one import, key ceremony and
-publication serve every value, and one voter visits the elections in turn from the election
-list. The voter marks only what the screen offers, presses Next, and the case compares what Next
+BB1, BB2 and BB5 have one case per value: each reads its own election in a shared event
+(`blank-policies` 4 elections, `invalid-policies` 7, `rank-policies` 4), so a failing value hides
+no other. BB3, BB4 and BB6-BB9 are one event per case whose elections differ only in the setting
+under test (`a council election "<title>" whose contest setting "<path>" is <value>`), visited in
+turn by one voter; BB8 and BB9 cast, so they keep their own events. The voter marks only what the screen offers, presses Next, and the case compares what Next
 led to (`the review`, `a warning "<title>" the voter may continue past`, `a refusal "<title>"`),
 the review's notes, and the challenged ballot decoded by `battery_audit_ballot` (selected stored
-candidate ids, ranks, flags, error and alert keys, write-ins). BB8 casts for real and compares
-the receipts with the stored ballots.
+candidate ids, ranks, flags, error and alert keys, write-ins). BB8 and BB9 cast for real and
+compare the receipts with the stored ballots.
+
+Review notes are read as the release `WarnBox` renders them (`ui-essentials WarnBox.tsx:101-106`,
+from `InvalidErrorsList.tsx:245-275`): the visually hidden severity label (`.warn-box-severity`,
+e.g. "Information") and the message are compared separately, with exact equality, plus the
+note's message key (`data-warn-id`), and the review must show exactly one note.
 
 | Case | Setting | Values | Where the value changes the ballot |
 |---|---|---|---|
-| BB1 | `contest.presentation.blank_vote_policy` | all four | dialog at Next, review note, decoded alert |
-| BB2 | `contest.presentation.invalid_vote_policy` | all five | under `allowed-with-exclusive-explicit` marking Alice clears the invalid mark: the same clicks decode as valid instead of explicitly invalid |
+| BB1a-d | `contest.presentation.blank_vote_policy` | one value each | dialog at Next, review note, decoded alert |
+| BB2a-e | `contest.presentation.invalid_vote_policy` | one value each | under `allowed-with-exclusive-explicit` marking Alice clears the invalid mark: the same clicks decode as valid instead of explicitly invalid |
+| BB2f/g | `contest.presentation.invalid_vote_policy` | allowed, warn | an implicit over-vote error reaches the review under allowed and is warned about under warn; the explicit mark alone (BB2c) cannot tell them apart (`voting_screen.rs:233-244`) |
 | BB3 | `election.presentation.blank_ballots_policy`, `decline_to_vote_policy` (packed contests) | enabled, disabled | the whole-ballot blank mark in the decode; the decline control |
 | BB4 | `contest.presentation.allow_writeins` | true, false | write-in field; decoded text `ZOE PARK` for "Zoë Park" |
-| BB5 | `duplicated_rank_policy`, `preference_gaps_policy` | both values each | warning or refusal at Next; decoded ranks and error keys |
+| BB5a-d | `duplicated_rank_policy`, `preference_gaps_policy` | one value each | warning or refusal at Next; decoded ranks and error keys |
 | BB6 | `contest.presentation.over_vote_policy` | all four | third mark kept or not made; warning or refusal; decoded selection |
 | BB7 | `contest.presentation.enable_checkable_lists` | `allow-selecting-lists`, `disabled` | candidate and list checkboxes |
 | BB8 | `election.presentation.cast_vote_gold_level` | both | sign-in again before the receipt |
+| BB9 | `contest.presentation.blank_vote_policy` | allowed (control), not-allowed | the same empty ballot casts (1 stored) or is refused at Next with no cast button (0 stored) |
+
+Positive cases, where the setting changes the decoded ballot: BB2 (`Invalid exclusive` decodes
+valid where `Invalid allowed` decodes explicitly invalid) and BB3 (the whole-ballot blank mark,
+and the review's "Blank ballot" against "Blank Vote", `Question.tsx:489-491`, `:509-515`). The
+refusal case is BB9: after the refusal it counts `sequent_backend_cast_vote` rows per election
+(`the stored ballots should be    Blank cast allowed holds 1 ballot    Blank cast refused holds 0 ballots`).
+
+BB5 sets the invalid, blank and over-vote policies to values that never block
+(`sequent-core util/voting_screen.rs:96-131`), and every scenario ranks Alice first: the voting
+screen counts only first-rank choices as selections (`voting_screen.rs:61-65`), so a ballot
+without a first rank would be read as an empty contest. Each warned/refused pair differs only in
+the rank policy under test.
 
 Not observable in the voting portal, left to the ballot stream's service and contract cases:
 `cumulative_number_of_checkboxes` (one checkbox per candidate, `Candidate.tsx:401-430`; read by
@@ -280,8 +329,13 @@ which takes precedence over browser detection (`ui-core/src/services/i18n.ts:265
 
 ## Assumptions not yet seen in a run
 
-Only the dry run, the unit tests and the core lane have run; the browser lane has not met
-the real portal yet. At risk: the portal's cross-origin reads from MinIO and Hasura (no CORS
+Cases that have passed on a stack with release assets: BB3, BB4, BB6, BB7, BB8, P1a, P1b, P2a,
+P2b and PC-08. BB1, BB2, BB5 and P20a/P20b failed there and were changed since (review notes read
+by severity and message, BB5's other policies made non-blocking, the review's ballot ID noted
+before every challenge, BB1, BB2 and BB5 split to one value per case); BB9, BB2f/g, P12-P22, S1-S2
+and the shared events have not run yet.
+
+Still at risk for the cases that have not run: the portal's cross-origin reads from MinIO and Hasura (no CORS
 override in the compose files, so their allow-all defaults are assumed); "start again"
 landing on the start screen rather than the election list (handled either way); the event
 realm's login form fields; the Playwright download and screenshot calls over `run-server`

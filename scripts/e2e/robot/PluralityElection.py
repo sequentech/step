@@ -3,7 +3,6 @@
 """Robot keywords for a council election in the isolated backend stack."""
 
 import json
-import shutil
 import uuid
 
 from robot.api import logger
@@ -332,4 +331,4 @@ class PluralityElection:
     @keyword("remove the local voter fixture and CLI session")
     def cleanup(self):
         if hasattr(self, "cli"):
-            shutil.rmtree(self.cli.directory)
+            self.cli.close()

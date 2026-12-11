@@ -10,7 +10,6 @@ step-cli use. Tokens, passwords and ballot plaintexts are never logged.
 
 import json
 import re
-import shutil
 import uuid
 from dataclasses import dataclass
 
@@ -102,7 +101,12 @@ def _equal(actual, expected, description):
 class BatteryElection:
     """One synthetic election event per case. See README.md beside this file."""
 
+    ROBOT_LISTENER_API_VERSION = 3
+
     def __init__(self):
+        # A library listener: the CLI session goes at the end of every case, even one whose suite
+        # has no teardown for it.
+        self.ROBOT_LIBRARY_LISTENER = self
         self.document = None
         self.overlay = []
         self.event = None
@@ -704,8 +708,12 @@ class BatteryElection:
         finally:
             self.cleanup()
 
+    def _end_test(self, data, result):
+        self.cleanup()
+
     @keyword("remove the local fixture and CLI session")
     def cleanup(self):
         if self.cli is not None:
-            shutil.rmtree(self.cli.directory, ignore_errors=True)
+            self.cli.close()
+            self.cli = None
         self.tokens.clear()

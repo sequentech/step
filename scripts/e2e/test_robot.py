@@ -202,7 +202,7 @@ class ImagePlanTests(unittest.TestCase):
 
         workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
         shards = re.findall(r"- shard: (\S+)\n\s+lanes: (\S+)", workflow)
-        self.assertEqual(len(shards), 6)
+        self.assertEqual(len(shards), 7)
         overlay = ".devcontainer/docker-compose-robot-portal.yml"
         base, full = compose_services(), compose_services(overlay)
         listed = run_sh_array("services") + ["driver"]
@@ -323,6 +323,96 @@ class BatterySettingsTests(unittest.TestCase):
         self.assertEqual(item, {"presentation": {"voting_period_end": "allowed"}})
 
 
+class BackgroundSeedTests(unittest.TestCase):
+    def setUp(self):
+        from scripts.e2e import background_seed
+
+        self.seed = background_seed
+
+    def test_an_explicit_seed_wins_over_the_environment_and_the_default(self):
+        environment = {"STEP_ROBOT_BACKGROUND_SEED": "41"}
+        self.assertEqual(self.seed.resolve("7", environment), (7, "flag"))
+        self.assertEqual(self.seed.resolve(None, environment), (41, "environment"))
+        self.assertEqual(self.seed.resolve(None, {"STEP_ROBOT_BACKGROUND_SEED": ""}), (1, "default"))
+        self.assertEqual(self.seed.resolve(None, {}), (1, "default"))
+        for wrong in ("-3", "seven", "1.5"):
+            with self.assertRaises(ValueError):
+                self.seed.resolve(wrong, {})
+
+    def test_the_seed_is_recorded_with_one_line_replays_of_both_background_suites(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "background-seed.json"
+            with mock.patch.dict(os.environ, {"STEP_ROBOT_BACKGROUND_SEED": "24751"}):
+                with contextlib.redirect_stdout(io.StringIO()) as printed:
+                    self.assertEqual(self.seed.main(["--record", str(path)]), 0)
+            recorded = json.loads(path.read_text())
+        self.assertEqual(printed.getvalue(), "24751 environment\n")
+        self.assertEqual((recorded["seed"], recorded["source"]), (24751, "environment"))
+        self.assertIn("--lanes core --paths ballot --seed 24751 --include family:ballot-background",
+                      recorded["replay"]["core"])  # fmt: skip
+        self.assertIn('--lanes stack --paths tally --seed 24751 --test "A seeded background',
+                      recorded["replay"]["stack"])  # fmt: skip
+        self.assertTrue(all("\n" not in command for command in recorded["replay"].values()))
+
+    def test_the_replayed_suites_exist_where_the_shards_run_them(self):
+        battery = fixtures.ROOT / "scripts/e2e/robot/battery"
+        stack = (battery / "tally/background_stack.robot").read_text()
+        self.assertIn(f"\n{self.seed.STACK_CASE}\n", stack)
+        self.assertIn("lane-stack", stack)
+        self.assertIn("${BACKGROUND_SEED}", stack)
+        core = (battery / "ballot/ballot-backgrounds.robot").read_text()
+        self.assertIn("lane-core    family:ballot-background", core)
+        self.assertIn("${BACKGROUND_SEED}", core)
+        workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
+        self.assertIn("- shard: stack-tally\n            lanes: stack\n            paths: tally", workflow)
+
+    def test_pull_requests_use_a_fixed_seed_and_other_runs_record_theirs(self):
+        workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
+        self.assertIn("STEP_ROBOT_BACKGROUND_SEED: ${{ github.event_name == 'pull_request' && '1' "
+                      "|| inputs.background_seed || github.run_id }}", workflow)  # fmt: skip
+        self.assertIn("for file in bootstrap.json background-seed.json services.txt down.log", workflow)
+        self.assertIn('cat "$seed_file"', workflow)
+        run_sh = (fixtures.ROOT / "scripts/e2e/run.sh").read_text()
+        self.assertIn('--variable "BACKGROUND_SEED:$background_seed" --metadata "Background seed:$background_seed"',
+                      run_sh)  # fmt: skip
+        self.assertIn('--record "$STEP_E2E_OUTPUT_DIR/background-seed.json"', run_sh)
+
+
+class EmptySelectionTests(unittest.TestCase):
+    def run_check(self, counts, *filters):
+        from scripts.e2e import selection
+
+        with tempfile.TemporaryDirectory() as directory:
+            outputs = []
+            for lane, count in counts.items():
+                path = Path(directory) / f"{lane}.xml"
+                path.write_text(f'<robot><statistics><total><stat pass="{count}" fail="0" skip="0">All Tests'
+                                "</stat></total></statistics></robot>")  # fmt: skip
+                outputs.append(str(path))
+            target = str(fixtures.ROOT / "scripts/e2e/robot/plurality.robot")
+            with contextlib.redirect_stderr(io.StringIO()) as printed:
+                status = selection.main([*filters, "--target", target, *outputs])
+        return status, printed.getvalue()
+
+    def test_a_mistyped_case_name_fails_with_the_filter_and_the_closest_names(self):
+        status, printed = self.run_check({"core": 0, "plurality": 0}, "--test", "Five ballots elect to council members")
+        self.assertEqual(status, 1)
+        self.assertIn("--test 'Five ballots elect to council members' selected no case in any lane", printed)
+        self.assertIn("spelling and the shell quoting", printed)
+        if importlib.util.find_spec("robot"):
+            self.assertIn("'Five ballots elect two council members'", printed)
+
+    def test_a_filter_that_selects_a_case_in_one_lane_passes(self):
+        self.assertEqual(self.run_check({"core": 0, "plurality": 1}, "--include", "smoke")[0], 0)
+
+    def test_an_unfiltered_run_is_unchanged(self):
+        self.assertEqual(self.run_check({"core": 0, "stack": 0}), (0, ""))
+        run_sh = (fixtures.ROOT / "scripts/e2e/run.sh").read_text()
+        self.assertIn("if ((${#chosen[@]})); then", run_sh)
+        self.assertIn('chosen+=(--test "$2")', run_sh)
+        self.assertIn('chosen+=(--include "$2")', run_sh)
+
+
 class WorkflowShardTests(unittest.TestCase):
     def test_the_coverage_job_expects_exactly_the_matrix_shards_and_lanes(self):
         import re
@@ -330,8 +420,43 @@ class WorkflowShardTests(unittest.TestCase):
         workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
         matrix = re.findall(r"- shard: (\S+)\n\s+lanes: (\S+)", workflow)
         listed = re.search(r"ROBOT_SHARDS: >-\n((?:\s+.+\n)+?)\s+steps:", workflow).group(1).split()
-        self.assertEqual(len(matrix), 6)
+        self.assertEqual(len(matrix), 7)
         self.assertEqual(sorted(f"{name}={lanes}" for name, lanes in matrix), sorted(listed))
+
+    def test_the_preflight_collects_every_battery_test_module(self):
+        from scripts.e2e import preflight
+        from scripts.e2e.robot.battery.coverage import check_harness
+
+        battery = sorted((fixtures.ROOT / "scripts/e2e/robot/battery").rglob("test_*.py"))
+        names = {".".join(p.relative_to(fixtures.ROOT).with_suffix("").parts) for p in battery}
+        self.assertTrue(battery)
+        self.assertLessEqual(names, set(preflight.modules()))
+        self.assertIn("scripts.e2e.test_robot", preflight.modules())
+        self.assertEqual(check_harness.preflight_problems(), [])
+        with tempfile.TemporaryDirectory() as directory:
+            workflow = Path(directory) / "robot-election.yml"
+            workflow.write_text("run: python3 -m unittest scripts.e2e.test_robot -v\n")
+            problems = check_harness.preflight_problems(workflow)
+        self.assertTrue(any("does not run python3 -m scripts.e2e.preflight" in p for p in problems))
+
+    def test_only_the_hosted_plurality_shard_raises_the_electorate(self):
+        import re
+
+        workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
+        electorates = re.findall(r"- shard: (\S+)\n(?:\s+(?:lanes|paths): .*\n)+(?:\s+#.*\n)?\s+electorate: '(\d+)'",
+                                 workflow)  # fmt: skip
+        self.assertEqual(electorates, [("core-plurality", "1000")])
+        self.assertIn("STEP_ROBOT_ELECTORATE: ${{ matrix.electorate }}", workflow)
+        run_sh = (fixtures.ROOT / "scripts/e2e/run.sh").read_text()
+        self.assertIn('--variable "ELECTORATE:${STEP_ROBOT_ELECTORATE:-5}"', run_sh)
+
+    def test_the_coverage_job_runs_after_failures_but_not_after_a_cancellation(self):
+        import re
+
+        workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
+        header = re.search(r"\n  coverage:\n((?:    .*\n)+?)    steps:", workflow).group(1)
+        self.assertIn("if: ${{ !cancelled() }}", header)
+        self.assertNotIn("always()", header)
 
     def test_the_coverage_job_requires_the_integration_account(self):
         workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
@@ -691,6 +816,250 @@ needs_robot = unittest.skipUnless(
 )
 
 
+class ScratchTests(unittest.TestCase):
+    def setUp(self):
+        from scripts.e2e.journeys import scratch
+
+        self.scratch = scratch
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name) / "step-e2e-core"
+        self.binary = Path(self.directory.name) / "bin" / "step-cli"
+        self.binary.parent.mkdir()
+        self.binary.write_bytes(b"\x7fELF" + b"0" * 4096)
+        synthetic = {"STEP_E2E_TMP_ROOT": str(self.root), "SUPER_ADMIN_TENANT_ID": "tenant",
+                     "HASURA_ENDPOINT": "http://hasura.invalid", "KEYCLOAK_URL": "http://keycloak.invalid",
+                     "AWS_S3_PRIVATE_URI": "http://minio.invalid",
+                     "STEP_E2E_OUTPUT_DIR": str(Path(self.directory.name) / "out")}  # fmt: skip
+        patcher = mock.patch.dict(os.environ, synthetic)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.directory.cleanup)
+
+    def test_sessions_share_the_executable_instead_of_copying_it(self):
+        sessions = [self.scratch.private_directory("step-cli-") for _ in range(3)]
+        links = [self.scratch.link_executable(self.binary, session) for session in sessions]
+        self.assertTrue(all(session.parent == self.root for session in sessions))
+        self.assertEqual(len({link.stat().st_ino for link in links}), 1)
+        self.assertLess(self.scratch.usage(self.root), 2 * self.binary.stat().st_size)
+
+    def test_a_link_across_file_systems_reuses_one_shared_copy(self):
+        session = [self.scratch.private_directory("step-cli-") for _ in range(2)]
+        real_link = os.link
+
+        def refuse_the_bin_mount(source, target):
+            if Path(source) == self.binary:
+                raise OSError(18, "Invalid cross-device link")
+            return real_link(source, target)
+
+        with mock.patch("os.link", side_effect=refuse_the_bin_mount):
+            first = self.scratch.link_executable(self.binary, session[0])
+            second = self.scratch.link_executable(self.binary, session[1])
+        self.assertEqual(first.stat().st_ino, second.stat().st_ino)
+        self.assertEqual(len(list((self.root / "executables").rglob("step-cli"))), 1)
+        self.assertEqual(first.read_bytes(), self.binary.read_bytes())
+
+    def test_two_builds_of_equal_size_and_time_get_their_own_copies(self):
+        other = Path(self.directory.name) / "other" / "step-cli"
+        other.parent.mkdir()
+        other.write_bytes(b"\x7fELF" + b"1" * 4096)
+        stamp = self.binary.stat().st_mtime_ns
+        os.utime(other, ns=(stamp, stamp))
+        self.assertEqual((other.stat().st_size, other.stat().st_mtime_ns),
+                         (self.binary.stat().st_size, self.binary.stat().st_mtime_ns))  # fmt: skip
+        copies = [self.scratch.shared_copy(self.binary), self.scratch.shared_copy(other)]
+        self.assertNotEqual(copies[0], copies[1])
+        self.assertEqual([c.read_bytes() for c in copies], [self.binary.read_bytes(), other.read_bytes()])
+        self.binary.write_bytes(b"\x7fELF" + b"2" * 4096)
+        os.utime(self.binary, ns=(stamp, stamp))
+        self.assertEqual(self.scratch.shared_copy(self.binary).read_bytes(), self.binary.read_bytes())
+
+    def test_direct_use_without_a_lane_keeps_a_private_root_removed_at_exit(self):
+        environment = {k: v for k, v in os.environ.items() if k not in ("STEP_E2E_TMP_ROOT", "TMPDIR")}
+        environment["TMPDIR"] = self.directory.name
+        program = (
+            "import json, os, stat\n"
+            "from pathlib import Path\n"
+            "from scripts.e2e.journeys import client, scratch\n"
+            f"sessions = [client.StepCli({str(self.binary)!r}) for _ in range(2)]\n"
+            "for number, cli in enumerate(sessions):\n"
+            "    (cli.directory / 'config').mkdir()\n"
+            "    (cli.directory / 'config' / 'configuration.json').write_text(str(number))\n"
+            "root = scratch.run_root()\n"
+            "print(json.dumps({'root': str(root), 'mode': stat.S_IMODE(root.stat().st_mode),\n"
+            "    'configs': [(c.directory / 'config' / 'configuration.json').read_text() for c in sessions],\n"
+            "    'parents': sorted({str(c.directory.parent) for c in sessions}),\n"
+            "    'paths': len({str(c.binary) for c in sessions})}))\n"
+        )
+        result = subprocess.run([sys.executable, "-c", program], cwd=fixtures.ROOT, env=environment,
+                                capture_output=True, text=True, check=True)  # fmt: skip
+        seen = json.loads(result.stdout)
+        root = Path(seen["root"])
+        self.assertEqual(seen["mode"], 0o700)
+        self.assertTrue(root.name.startswith("step-e2e-process-") and root.name != "step-e2e-process-")
+        self.assertEqual(seen["parents"], [str(root)])
+        self.assertEqual((seen["configs"], seen["paths"]), (["0", "1"], 2))
+        self.assertFalse(root.exists())
+
+    def test_a_session_is_removed_even_when_its_case_fails(self):
+        from scripts.e2e.journeys import client
+
+        cli = client.StepCli(self.binary)
+        with self.assertRaises(RuntimeError):
+            try:
+                raise RuntimeError("the case failed")
+            finally:
+                cli.close()
+        self.assertFalse(cli.directory.exists())
+        self.assertTrue(self.binary.exists())
+
+    def test_only_a_dedicated_root_is_ever_removed(self):
+        self.assertEqual(self.scratch.dedicated_root(), self.root)
+        with mock.patch.dict(os.environ, {"STEP_E2E_TMP_ROOT": tempfile.gettempdir()}):
+            self.assertIsNone(self.scratch.dedicated_root())
+        with mock.patch.dict(os.environ, {"STEP_E2E_TMP_ROOT": ""}):
+            self.assertIsNone(self.scratch.dedicated_root())
+
+    def test_a_full_disk_is_named_as_such(self):
+        from scripts.e2e.journeys import client
+
+        with mock.patch.object(self.scratch, "private_directory", side_effect=OSError(28, "No space left")):
+            with self.assertRaisesRegex(client.StepCliError, "No space for a step-cli session: .* MiB free"):
+                client.StepCli(self.binary)
+
+
+@needs_robot
+class LaneGuardTests(unittest.TestCase):
+    def run_lane(self, minimum_mb):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "step-e2e-core"
+            for name in ("a", "b"):
+                (base / "suites").mkdir(exist_ok=True)
+                (base / "suites" / f"{name}.robot").write_text(
+                    f"*** Test Cases ***\nCase {name}\n    No Operation\n"
+                )
+            environment = {**os.environ, "STEP_E2E_TMP_ROOT": str(root), "TMPDIR": str(root),
+                           "STEP_E2E_SUITE_MIN_FREE_MB": str(minimum_mb), "PYTHONDONTWRITEBYTECODE": "1"}  # fmt: skip
+            output = base / "output.xml"
+            subprocess.run([sys.executable, "-m", "robot", "--pythonpath", str(fixtures.ROOT), "--listener",
+                            "scripts.e2e.journeys.lane_guard.LaneGuard", "--output", str(output), "--log", "NONE",
+                            "--report", "NONE", "--console", "none", str(base / "suites")],
+                           env=environment, check=False)  # fmt: skip
+            from robot.api import ExecutionResult
+
+            result = ExecutionResult(str(output))
+            return result, root.exists()
+
+    def test_the_run_root_is_removed_at_lane_end(self):
+        result, root_left = self.run_lane(0)
+        self.assertEqual([t.status for t in result.suite.all_tests], ["PASS", "PASS"])
+        self.assertFalse(root_left)
+
+    def test_a_full_disk_stops_the_lane_once_with_a_clear_message(self):
+        result, _ = self.run_lane(10**9)
+        first = result.suite.suites[0]
+        self.assertIn("MiB free under the run root", first.message)
+        self.assertEqual([t.status for t in result.suite.all_tests], ["FAIL", "FAIL"])
+        self.assertNotIn("No space left on device", "\n".join(t.message for t in result.suite.all_tests))
+
+
+class TempSiteTests(unittest.TestCase):
+    def check(self, source):
+        from scripts.e2e.robot.battery.coverage import check_harness
+
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "Library.py").write_text(source)
+            return check_harness.temp_sites(Path(directory))
+
+    def test_every_temporary_directory_is_listed_with_its_removal(self):
+        sites, problems = self.check(
+            "import shutil, tempfile\nclass L:\n    def open(self):\n"
+            "        self.work = tempfile.mkdtemp()\n    def close(self):\n        shutil.rmtree(self.work)\n"
+            "    def leak(self):\n        self.other = tempfile.mkdtemp()\n"
+        )
+        self.assertEqual(problems, [])
+        self.assertIn("tempfile.mkdtemp -> self.work; line 6: shutil.rmtree(self.work)", sites[0])
+        self.assertIn("tempfile.mkdtemp -> self.other; only with the run root at lane end", sites[1])
+
+    def test_a_directory_outside_the_run_root_or_a_copied_executable_fails(self):
+        _, problems = self.check(
+            "import shutil, tempfile\n"
+            "work = tempfile.mkdtemp(dir='/var/tmp')\n"
+            "shutil.copy2(BIN_DIR / 'step-cli', work)\n"
+            "inside = tempfile.mkdtemp(dir=scratch.run_root())\n"
+        )
+        self.assertEqual(len(problems), 2)
+        self.assertIn(":2: tempfile.mkdtemp with its own dir=", problems[0])
+        self.assertIn(":3: shutil.copy2(BIN_DIR / 'step-cli') copies an executable", problems[1])
+
+    def test_the_real_libraries_keep_their_temporary_files_under_the_run_root(self):
+        from scripts.e2e.robot.battery.coverage import check_harness
+
+        sites, problems = check_harness.temp_sites()
+        self.assertEqual(problems, [])
+        self.assertFalse(any("journeys/client.py" in site for site in sites))
+
+
+@needs_robot
+class ShardPartitionTests(unittest.TestCase):
+    def problems(self, matrix):
+        from scripts.e2e.robot.battery.coverage import check_harness
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / "battery"
+            (base / "portal").mkdir(parents=True)
+            for name, lane in (("layout", "browser"), ("voter", "browser"), ("rules", "core")):
+                (base / "portal" / f"{name}.robot").write_text(
+                    f"*** Test Cases ***\n{name} case\n    [Tags]    lane-{lane}\n    No Operation\n"
+                )
+            workflow = Path(directory) / "robot-election.yml"
+            workflow.write_text("".join(f"          - shard: {shard}\n            lanes: {lanes}\n"
+                                        f"            paths: {paths}\n" for shard, lanes, paths in matrix))  # fmt: skip
+            return check_harness.shard_problems(workflow, base)
+
+    def test_every_case_lands_in_exactly_one_shard_of_its_lane(self):
+        split = [("core", "core", "''"), ("layout", "browser", "portal/layout.robot"),
+                 ("voter", "browser", "portal/voter.robot")]  # fmt: skip
+        self.assertEqual(self.problems(split), [])
+        missing = self.problems(split[:2])
+        self.assertEqual(len(missing), 1)
+        self.assertIn("'voter case' (lane-browser) runs in 0 shards", missing[0])
+        twice = self.problems(split + [("portal", "browser", "portal")])
+        self.assertEqual(len(twice), 2)
+        self.assertTrue(all("runs in 2 shards" in p for p in twice))
+
+    def test_a_suite_lane_agrees_with_the_libraries_it_loads(self):
+        from scripts.e2e.robot.battery.coverage import check_harness
+
+        with tempfile.TemporaryDirectory(dir=fixtures.ROOT / "scripts/e2e") as directory:
+            base = Path(directory)
+            (base / "Stack.py").write_text("def run():\n    from scripts.e2e.journeys import client\n")
+            (base / "Indirect.py").write_text("from .Stack import run\n")
+            (base / "Pure.py").write_text("import json\n")
+            (base / "stack.resource").write_text("*** Settings ***\nLibrary    Indirect.py\n")
+            suites = {
+                "stack_via_resource": ("stack", "Resource    stack.resource"),
+                "stack_pure": ("stack", "Library    Pure.py"),
+                "core_pure": ("core", "Library    Pure.py"),
+                "core_stack": ("core", "Library    ${CURDIR}/Stack.py"),
+            }
+            for name, (lane, setting) in suites.items():
+                (base / f"{name}.robot").write_text(
+                    f"*** Settings ***\n{setting}\n\n*** Test Cases ***\n{name}\n"
+                    f"    [Tags]    lane-{lane}\n    No Operation\n"
+                )
+            problems = check_harness.runtime_problems(base)
+        self.assertEqual(len(problems), 2)
+        self.assertIn("stack_pure.robot: ['lane-stack'] but no library reaches", problems[1])
+        self.assertIn("core_stack.robot: lane-core but imports Stack.py", problems[0])
+        self.assertEqual(check_harness.runtime_problems(), [])
+
+    def test_the_real_shards_partition_the_battery(self):
+        from scripts.e2e.robot.battery.coverage import check_harness
+
+        self.assertEqual(check_harness.shard_problems(), [])
+
+
 @needs_robot
 class CoverageStrictnessTests(unittest.TestCase):
     """Genuine Robot outputs: an executed run, a --dryrun and a run with no test."""
@@ -725,7 +1094,7 @@ class CoverageStrictnessTests(unittest.TestCase):
             dict(entry, value="show-in-help", case="Audit button in help"),
             dict(scope="election", field="eml", value="*", layer="service-behaviour",
                  state="unreachable", kind="output", reason="no-release-reader",
-                 rationale="packages/windmill/src/x.rs:1"),  # fmt: skip
+                 rationale="packages/sequent-core/src/ballot.rs:1"),  # fmt: skip
         ]
         (battery / "probe" / "evidence.json").write_text(json.dumps(evidence))
         cls.battery = battery
@@ -865,7 +1234,7 @@ class CoverageStrictnessTests(unittest.TestCase):
 
     def test_an_unreachable_entry_needs_a_known_reason_and_a_citation(self):
         entry = dict(scope="election", field="eml", value="*", layer="service-behaviour", state="unreachable",
-                     kind="output", reason="no-release-reader", rationale="packages/windmill/src/x.rs:1",
+                     kind="output", reason="no-release-reader", rationale="packages/sequent-core/src/ballot.rs:1",
                      origin="probe")  # fmt: skip
         known = {("election", "eml")}
         errors = self.coverage.entry_errors
@@ -873,9 +1242,16 @@ class CoverageStrictnessTests(unittest.TestCase):
         self.assertTrue(any("needs a reason" in e for e in errors({**entry, "reason": None}, known)))
         self.assertTrue(any("needs a reason" in e for e in errors({**entry, "reason": "an output"}, known)))
         self.assertTrue(any("file:line" in e for e in errors({**entry, "rationale": "no reader"}, known)))
-        external = {**entry, "reason": "external-system-not-in-stack", "rationale": "the bank sends it"}
-        self.assertTrue(any("names" in e for e in errors(external, known)))
-        self.assertEqual(errors({**external, "system": "a payment provider"}, known), [])
+        external = {**entry, "reason": "external-system-not-in-stack", "rationale": "the provider sends it"}
+        self.assertTrue(any("names a system" in e for e in errors(external, known)))
+        self.assertTrue(any("names a system" in e for e in errors({**external, "system": "anything"}, known)))
+        self.assertEqual(errors({**external, "system": "telephony provider"}, known), [])
+        made_up = {**entry, "rationale": "No reader (made/up/file.rs:1)."}
+        self.assertTrue(any("made/up/file.rs, which is not a file" in e for e in errors(made_up, known)))
+        beyond = {**entry, "rationale": "No reader (sequent-core/src/ballot.rs:3300-999999)."}
+        self.assertTrue(any("beyond its" in e for e in errors(beyond, known)))
+        within = {**entry, "rationale": "No reader (sequent-core/src/ballot.rs:2960-2965)."}
+        self.assertEqual(errors(within, known), [])
         self.assertIsNone(self.coverage.inaccessible([{**entry, "reason": "an output"}]))
 
     def test_deleting_the_stack_mapping_of_an_editable_container_leaf_fails_integration(self):
@@ -1013,7 +1389,7 @@ class FamilyOpenRuleTests(unittest.TestCase):
         factors = [dict(name=n, levels=["a", "b"]) for n in "PQRST"]
         base = dict(zip("PQRST", "aaaaa"))
         rows = [dict(id=f"R{n}", case="none", settings=dict(base, **{k: "b" for k in flip}),
-                     expected="x", state="observed")
+                     expected="x", state="observed", layer="core")
                 for n, flip in enumerate(["", "PQ", "PRS", "QRT", "PST", "QS", "RT", "PT", "QT", "RS"])]
         family = dict(name="probe", suite="nowhere.robot", fixed_intention="x", factors=factors,
                       rows=[r for r in rows if not (r["settings"]["P"] == "b" and r["settings"]["Q"] == "b")],
@@ -1031,10 +1407,18 @@ class FamilyOpenRuleTests(unittest.TestCase):
         self.assertNotIn("O1", result["rows"])
         self.assertFalse(any("O1" in f for f in result["failures"]))
         layered = result["by_layer"]
-        self.assertEqual(layered["rows"]["unspecified"], len(family["rows"]))
+        self.assertEqual(layered["rows"]["core"], len(family["rows"]))
+        self.assertFalse(any("layer" in e for e in result["errors"]))
         self.assertEqual((layered["pairs_only_in_open_rules"], layered["infeasible_pairs"], layered["open_rules"]),
                          (1, 0, 1))  # fmt: skip
-        self.assertEqual(layered["pairs"]["unspecified"], layered["feasible_pairs"] - 1)
+        self.assertEqual(layered["pairs"]["core"], layered["feasible_pairs"] - 1)
+        del family["rows"][1]["layer"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "family.json"
+            path.write_text(json.dumps(family))
+            missing = coverage.check_family(path, {}, coverage.RunScope(("core",), "all"))
+        self.assertIn(f"row {family['rows'][1]['id']} has no layer", " ".join(missing["errors"]))
+        self.assertEqual(missing["by_layer"]["rows"]["core"], len(family["rows"]) - 1)
 
     def test_family_rows_and_pairs_are_counted_by_their_layer(self):
         from scripts.e2e.robot.battery.coverage import coverage

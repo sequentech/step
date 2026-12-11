@@ -11,6 +11,10 @@ on:
         type: choice
         options: [all, pr]
         default: all
+      background_seed:
+        description: Seed of the seeded background suites (blank = this run's id)
+        type: string
+        required: false
   schedule:
     - cron: '17 2 * * *'
   pull_request:
@@ -34,6 +38,11 @@ concurrency:
 env:
   # Pull requests, the schedule and the default dispatch run every browser combination.
   BROWSER_SET: ${{ inputs.browser_set || 'all' }}
+  # Pull requests replay the same backgrounds every time. A dispatch takes the seed it is given;
+  # a dispatch without one and the schedule use the run id. Each shard records the seed it used.
+  # Schedule and dispatch fire only from the default branch's copy of this file, so they are
+  # dormant until it exists there.
+  STEP_ROBOT_BACKGROUND_SEED: ${{ github.event_name == 'pull_request' && '1' || inputs.background_seed || github.run_id }}
   STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/results
   STEP_E2E_CARGO_CACHE: ${{ github.workspace }}/.cache/robot-election/cargo
   # The build job stages the binaries here and hands them to every shard as an artifact.
@@ -68,12 +77,11 @@ jobs:
             --platform manylinux_2_28_x86_64 --platform manylinux1_x86_64 \
             -r scripts/e2e/robot/battery/portal/requirements-browser.txt --dest "$wheelhouse"
           wheels=("$wheelhouse"/robotframework-*.whl)
-          PYTHONPATH="${wheels[0]}" python3 -m unittest scripts.e2e.robot.test_turnout -v
           PYTHONPATH="${wheels[0]}" python3 -m robot --dryrun --pythonpath . --name 'Dry run' \
             --output NONE --log NONE --report NONE \
             scripts/e2e/robot/plurality.robot scripts/e2e/robot/battery
           rustup component add rustfmt
-          PYTHONPATH="${wheels[0]}" STEP_E2E_REQUIRE_ROBOT=1 STEP_E2E_REQUIRE_RUSTFMT=1 python3 -m unittest scripts.e2e.test_robot -v
+          PYTHONPATH="${wheels[0]}" STEP_E2E_REQUIRE_ROBOT=1 STEP_E2E_REQUIRE_RUSTFMT=1 python3 -m scripts.e2e.preflight
           PYTHONPATH="${wheels[0]}" python3 scripts/e2e/robot/battery/coverage/check_harness.py \
             --require-rustfmt
 
@@ -144,6 +152,8 @@ jobs:
           - shard: core-plurality
             lanes: core,plurality
             paths: ''
+            # The original plurality smoke test publishes for 1,000 eligible voters; five still cast.
+            electorate: '1000'
           - shard: stack-event
             lanes: stack
             paths: event
@@ -156,13 +166,18 @@ jobs:
           - shard: browser-admin-event
             lanes: browser
             paths: admin,event
-          - shard: browser-portal
+          # The ballot layout alone is estimated (unmeasured) near the 200-minute lane budget.
+          - shard: browser-portal-layout
             lanes: browser
-            paths: portal
+            paths: portal/ballot-layout.robot
+          - shard: browser-portal-voter
+            lanes: browser
+            paths: portal/ballot-behaviour.robot,portal/cast-dialogs.robot,portal/matched-companions.robot
     env:
       STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
       # When a lane's budget runs out, run.sh interrupts Robot, which fails the cases left and writes its output.
       STEP_E2E_LANE_MINUTES: "200"
+      STEP_ROBOT_ELECTORATE: ${{ matrix.electorate }}
       # MinIO refuses a write unless more than 1% of the filesystem stays free and the disk holds
       # twice the object, 1 GiB when its size is unknown: under 3 GB on a disk of up to 80 GB.
       # The loaded images take about 5 GB locally and their archives are removed after loading,
@@ -225,6 +240,19 @@ jobs:
           fi
           PIP_NO_INDEX=1 PIP_FIND_LINKS="$RUNNER_TEMP/robot-wheels" scripts/e2e/run.sh "${args[@]}"
 
+      - name: Record the background seed and its replay commands in the summary
+        if: always()
+        run: |
+          seed_file="$STEP_E2E_OUTPUT_DIR/background-seed.json"
+          if [[ -f $seed_file ]]; then
+            {
+              echo "### ${{ matrix.shard }}: background seed"
+              echo '```json'
+              cat "$seed_file"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Collect reports without credentials
         id: collect
         if: always()
@@ -232,12 +260,12 @@ jobs:
           results="$STEP_E2E_OUTPUT_DIR" upload="$RUNNER_TEMP/robot-upload"
           mkdir -p "$upload"
           # Only these files are published: Robot outputs and screenshots, the coverage
-          # report, bootstrap timings and the service diagnostics.
+          # report, bootstrap timings, the background seed and the service diagnostics.
           (
             cd "$results"
             find robot coverage -type f \( -name output.xml -o -name log.html -o -name report.html \
               -o -name '*.png' -o -name 'coverage.md' -o -name 'coverage.json' \) 2> /dev/null
-            for file in bootstrap.json services.txt down.log; do
+            for file in bootstrap.json background-seed.json services.txt down.log; do
               if [[ -f $file ]]; then echo "$file"; fi
             done
           ) | while IFS= read -r file; do
@@ -257,14 +285,16 @@ jobs:
 
   coverage:
     needs: battery
-    if: always()
+    # After failed shards, not after a cancelled run.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       # Every battery shard and the lanes it runs, as in the matrix above.
       ROBOT_SHARDS: >-
         core-plurality=core,plurality stack-event=stack stack-election-access-ballot=stack
-        stack-tally=stack browser-admin-event=browser browser-portal=browser
+        stack-tally=stack browser-admin-event=browser browser-portal-layout=browser
+        browser-portal-voter=browser
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

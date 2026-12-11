@@ -889,5 +889,115 @@
     "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
     "case": "S6 Full election on the stack: instant runoff transfers Carol's ballots and elects Bob 5 to 4 while a PAPER count is pending",
     "rationale": "Full election on the stack with ranked ballots, matched with S1 (same areas, weight and pending PAPER count; only the counting method differs): stored final round Alice 4, Bob 5, Carol 0, Bob elected."
+  },
+  {
+    "scope": "area",
+    "field": "type",
+    "value": "ward or district, by seed",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/background_stack.robot",
+    "case": "A seeded background of five area settings leaves the mayoral tally unchanged",
+    "rationale": "Background setting of a plurality count of areas side by side. The seed (${BACKGROUND_SEED}, default 1) picks the level; the case reads the stored value back for North and South and the full election still gives the hand-counted North Alice 3, Bob 1, South Alice 1, Bob 2, Carol 2, contest Alice 4, Bob 3, Carol 2, Alice elected."
+  },
+  {
+    "scope": "area",
+    "field": "description",
+    "value": "North and South ward or Electoral area, by seed",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/background_stack.robot",
+    "case": "A seeded background of five area settings leaves the mayoral tally unchanged",
+    "rationale": "Background setting of a plurality count of areas side by side. The seed (${BACKGROUND_SEED}, default 1) picks the level; the case reads the stored value back for North and South and the full election still gives the hand-counted North Alice 3, Bob 1, South Alice 1, Bob 2, Carol 2, contest Alice 4, Bob 3, Carol 2, Alice elected."
+  },
+  {
+    "scope": "area",
+    "field": "labels",
+    "value": "one of two label objects, by seed",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/background_stack.robot",
+    "case": "A seeded background of five area settings leaves the mayoral tally unchanged",
+    "rationale": "Background setting of a plurality count of areas side by side. The seed (${BACKGROUND_SEED}, default 1) picks the level; the case reads the stored value back for North and South and the full election still gives the hand-counted North Alice 3, Bob 1, South Alice 1, Bob 2, Carol 2, contest Alice 4, Bob 3, Carol 2, Alice elected."
+  },
+  {
+    "scope": "area.presentation",
+    "field": "allow_early_voting",
+    "value": "allow_early_voting or no_early_voting, by seed",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/background_stack.robot",
+    "case": "A seeded background of five area settings leaves the mayoral tally unchanged",
+    "rationale": "Background setting of a plurality count of areas side by side. The seed (${BACKGROUND_SEED}, default 1) picks the level; the case reads the stored value back for North and South and the full election still gives the hand-counted North Alice 3, Bob 1, South Alice 1, Bob 2, Carol 2, contest Alice 4, Bob 3, Carol 2, Alice elected."
+  },
+  {
+    "scope": "area.annotations",
+    "field": "tally_operation",
+    "value": "process-ballots-all or left out, by seed",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/background_stack.robot",
+    "case": "A seeded background of five area settings leaves the mayoral tally unchanged",
+    "rationale": "Background setting of a plurality count of areas side by side. The seed (${BACKGROUND_SEED}, default 1) picks the level; the case reads the stored value back for North and South and the full election still gives the hand-counted North Alice 3, Bob 1, South Alice 1, Bob 2, Carol 2, contest Alice 4, Bob 3, Carol 2, Alice elected."
+  },
+  {
+    "scope": "area.annotations",
+    "field": "tally_operation",
+    "value": "skip-candidate-results",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+    "case": "S11 Full election on the stack: instant runoff without any paper count stores each area's valid ballots without candidate totals",
+    "rationale": "Left unset, an instant-runoff area uses skip-candidate-results (docs/docusaurus/docs/07-developers/07-velvet/03-tally.md:150-151): North and South store no candidate results but their own area results with 4 and 5 valid ballots (packages/velvet/src/pipes/do_tally/counting_algorithm/instant_runoff.rs:704,713; packages/windmill/src/services/ceremonies/results.rs:121-145), while the contest stores the final round Alice 4, Bob 5, Carol 0."
+  },
+  {
+    "scope": "area.annotations",
+    "field": "weight",
+    "value": "3",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+    "case": "S9 Full election on the stack: instant runoff inside Region with North's weight of 3 elects Alice outright while a POSTAL count is pending",
+    "rationale": "Under instant runoff North's weight 3 gives Alice 10 of 17 first preferences, so she wins outright: stored contest Alice 10, Bob 5, Carol 2. Matched in velvet by F14 against F13 (weight 1 elects Bob)."
+  },
+  {
+    "scope": "tally_sheet",
+    "field": "status",
+    "value": "PENDING",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "output",
+    "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+    "case": "S9 Full election on the stack: instant runoff inside Region with North's weight of 3 elects Alice outright while a POSTAL count is pending",
+    "rationale": "A pending POSTAL count is left out of an instant-runoff tally: the stored contest stays Alice 10, Bob 5, Carol 2 (packages/windmill/src/postgres/tally_sheet.rs:56-73)."
+  },
+  {
+    "scope": "tally_sheet",
+    "field": "channel",
+    "value": "POSTAL",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+    "case": "S10 Full election on the stack: an approved POSTAL count changes the winner for nested areas",
+    "rationale": "Matched with S4, where only the channel differs (PAPER): the stored POSTAL sheet is approved and counted exactly as the PAPER one, stored contest Alice 4, Bob 5, Carol 2, Bob elected. The channel changes the stored sheet's channel, not the totals."
+  },
+  {
+    "scope": "tally_sheet",
+    "field": "status",
+    "value": "APPROVED",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "output",
+    "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+    "case": "S10 Full election on the stack: an approved POSTAL count changes the winner for nested areas",
+    "rationale": "An approved POSTAL count in nested areas is added to South's stored result (Alice 1, Bob 4, Carol 2) and the contest, and changes the winner to Bob."
   }
 ]

@@ -10,7 +10,10 @@ browser. Each case imports its own synthetic election event, signs in at the por
 the event, election, contest, candidate or area form through the sidebar's event search and tree
 (tenant settings through the Settings menu entry), changes one value with the form's control
 (select, switch or text), saves, leaves the form and opens it again the same way, and reads the
-control. It then reads the stored record and, where the
+control. Leaving is known by the navigation to the Election Events list route and by the edited form's
+own DOM node being disconnected, not by a toolbar going: the release list sends the administrator on
+to the newest event at once (`resources/ElectionEvent/ElectionEventList.tsx:67-73`), whose editor
+draws a toolbar again. On the way back the portal must read the record from the server again. It then reads the stored record and, where the
 release ballot style carries the value, publishes with step-cli and reads the published ballot style.
 Evidence layer: `admin-authoring`.
 

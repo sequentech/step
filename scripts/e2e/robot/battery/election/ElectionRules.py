@@ -18,7 +18,7 @@ from pathlib import Path
 from robot.api import logger
 from robot.api.deco import keyword, library
 
-from scripts.e2e.journeys import fixtures
+from scripts.e2e.journeys import fixtures, scratch
 
 ROOT = Path(__file__).resolve().parents[5]
 ABSENT = "<absent>"
@@ -84,7 +84,11 @@ def english(item):
 
 @library(scope="TEST")
 class ElectionRules:
+    ROBOT_LISTENER_API_VERSION = 3
+
     def __init__(self):
+        self.ROBOT_LIBRARY_LISTENER = self
+        self.directory = None
         self.document = None
         self.published = None
         self.result = None
@@ -157,9 +161,14 @@ class ElectionRules:
                 return candidate
         raise AssertionError(f"No candidate named {name}")
 
+    def _end_test(self, data, result):
+        scratch.remove(self.directory)
+        self.directory = None
+
     @keyword("a council contest with the candidates Alice, Bob and Carol")
     def council_contest(self):
-        self.directory = tempfile.mkdtemp(prefix="battery-rules-")
+        scratch.remove(self.directory)
+        self.directory = tempfile.mkdtemp(prefix="battery-rules-", dir=scratch.run_root())
         self.document = fixtures.election_event(
             "http://voting-portal.invalid", uuid.uuid4().hex[:12]
         )

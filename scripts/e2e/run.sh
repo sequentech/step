@@ -10,18 +10,19 @@ original=("$@")
 keep=false down=false images=true build=true dry_only=false nightly=false build_only=false
 save_images='' load_images=''
 lanes=core,plurality,stack,browser
-filters=() includes=() paths=
-usage='run.sh [--suite robot] [--lanes core,plurality,stack,browser] [--paths DIR,...]
-       [--include TAG] [--exclude TAG] [--test NAME] [--nightly] [--keep] [--skip-images]
+filters=() includes=() paths='' seed='' chosen=()
+usage='run.sh [--suite robot] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
+       [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--skip-images]
        [--skip-build] [--build-only] [--save-images DIR] [--load-images DIR] [--dry-run-only] | --down'
 while (($#)); do
     case "$1" in
         --suite) [[ ${2:-} == robot ]] || { echo 'Use --suite robot' >&2; exit 2; }; shift ;;
         --lanes) lanes=${2:?--lanes needs a list}; shift ;;
         --paths) paths=${2:?--paths needs battery directories}; shift ;;
-        --include) includes+=("${2:?--include needs a tag}"); shift ;;
+        --include) includes+=("${2:?--include needs a tag}"); chosen+=(--include "$2"); shift ;;
         --exclude) filters+=(--exclude "${2:?--exclude needs a tag}"); shift ;;
-        --test) filters+=(--test "${2:?--test needs a name}"); shift ;;
+        --test) filters+=(--test "${2:?--test needs a name}"); chosen+=(--test "$2"); shift ;;
+        --seed) seed=${2:?--seed needs a number}; shift ;;
         --nightly) nightly=true ;;
         --dry-run-only) dry_only=true ;;
         --build-only) build_only=true ;;
@@ -42,12 +43,13 @@ for lane in ${lanes//,/ }; do
 done
 battery=scripts/e2e/robot/battery
 suites=(scripts/e2e/robot/plurality.robot "$battery")
-# The battery directories the core, stack and browser lanes run, for sharded CI jobs.
+# The battery directories or suite files the core, stack and browser lanes run, for sharded CI jobs.
 targets=("$battery")
 if [[ -n $paths ]]; then
     targets=()
     for path in ${paths//,/ }; do
-        [[ -d $battery/$path ]] || { echo "No battery directory $path" >&2; exit 2; }
+        [[ -d $battery/$path || ( -f $battery/$path && $path == *.robot ) ]] ||
+            { echo "No battery directory or suite $path" >&2; exit 2; }
         targets+=("$battery/$path")
     done
 fi
@@ -118,6 +120,11 @@ mkdir -p "$STEP_E2E_BIN_DIR" "$STEP_E2E_OUTPUT_DIR"
 STEP_E2E_BIN_DIR=$(cd -- "$STEP_E2E_BIN_DIR" && pwd)
 STEP_E2E_OUTPUT_DIR=$(cd -- "$STEP_E2E_OUTPUT_DIR" && pwd)
 export STEP_E2E_UID=$(id -u) STEP_E2E_GID=$(id -g)
+# The seeded background suites read BACKGROUND_SEED; the seed and its replay commands are recorded.
+read -r background_seed seed_source < <(python3 scripts/e2e/background_seed.py ${seed:+--seed "$seed"} \
+    --record "$STEP_E2E_OUTPUT_DIR/background-seed.json") || exit 2
+[[ -n ${background_seed:-} ]] || exit 2
+echo "Background seed $background_seed ($seed_source); replay commands in $STEP_E2E_OUTPUT_DIR/background-seed.json"
 marker="$STEP_E2E_OUTPUT_DIR/.robot-project"
 files=(-f .devcontainer/docker-compose.yml -f .devcontainer/docker-compose-robot.yml)
 if [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then files+=(-f "$STEP_E2E_COMPOSE_OVERLAY"); fi
@@ -271,6 +278,7 @@ robot_in() {
         lane_env=(--env "ADMIN_PORTAL_URL=${STEP_E2E_ADMIN_PORTAL_URL:-http://localhost:3002}")
     fi
     mkdir -p "$results/$lane"
+    echo "Lane $lane: background seed $background_seed"
     local container="$STEP_E2E_PROJECT-robot-$lane"
     # Past the lane budget Robot gets SIGINT inside its container (tini passes it on): it stops,
     # fails the cases left and writes its output. 15 minutes later the container is killed.
@@ -287,8 +295,16 @@ robot_in() {
         ) &
         watchdog=$!
     fi
+    # Every temporary file of the lane lives under one root inside the driver; the lane guard stops
+    # the lane when free space falls under the suite minimum and removes the root at the end.
+    local scratch_root="/tmp/step-e2e-$lane"
     compose run --rm --no-deps --name "$container" --volume "$libraries:/opt/robot-framework:ro" \
-        --env PYTHONPATH=/opt/robot-framework ${lane_env[@]+"${lane_env[@]}"} "$service" -m robot --pythonpath . \
+        --env PYTHONPATH=/opt/robot-framework ${lane_env[@]+"${lane_env[@]}"} \
+        --env "TMPDIR=$scratch_root" --env "STEP_E2E_TMP_ROOT=$scratch_root" \
+        --env "STEP_E2E_SUITE_MIN_FREE_MB=${STEP_E2E_SUITE_MIN_FREE_MB:-1024}" \
+        --env "STEP_E2E_TMP_REPORT=${STEP_E2E_TMP_REPORT:-}" "$service" -m robot --pythonpath . \
+        --listener scripts.e2e.journeys.lane_guard.LaneGuard \
+        --variable "BACKGROUND_SEED:$background_seed" --metadata "Background seed:$background_seed" \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
     if [[ -n $watchdog ]]; then kill "$watchdog" 2>/dev/null || true; fi
 }
@@ -323,6 +339,18 @@ report() {
         --report-dir "$STEP_E2E_OUTPUT_DIR/coverage" ${outputs[@]+"${outputs[@]/#/--robot-output=}"} \
         || failed+=(coverage)
     python3 "$battery/coverage/scan_artifacts.py" "$STEP_E2E_OUTPUT_DIR" || failed+=(secret-scan)
+    # A run the caller filtered must select at least one case in some lane that ran.
+    if ((${#chosen[@]})); then
+        local lane_outputs=()
+        for lane in core plurality stack browser; do
+            [[ -f "$results/$lane/output.xml" ]] && lane_outputs+=("$results/$lane/output.xml")
+        done
+        if ((${#lane_outputs[@]})); then
+            PYTHONPATH="$libraries" python3 scripts/e2e/selection.py "${chosen[@]}" \
+                "${targets[@]/#/--target=}" --target=scripts/e2e/robot/plurality.robot \
+                "${lane_outputs[@]}" || failed+=(empty-selection)
+        fi
+    fi
 }
 finish() {
     status=$?

@@ -39,6 +39,40 @@ cases and the two election channel read-backs each imported their own event), wi
 ceremonies, 14 publications and no tally. The browser companion `event-branding-in-portal.robot`
 (lane-browser) adds 9 imports and 9 ceremonies in its own lane.
 
+## Telephone and kiosk channel flags
+
+Here import stores both flags and they read back (rows marked `read-back`). The kiosk flag also has
+behaviour cases in the voter-browser lane (below); the telephone flag has none. For the online flag it also proves the channel check: the cast path refuses a ballot
+through a channel the election does not offer (windmill `services/insert_cast_vote.rs:1297-1302`),
+seen with a real online ballot in `voting-channels.robot`.
+
+Release 10.1 decides a ballot's channel from the Keycloak client that issued the voter's token
+(sequent-core `services/authorization.rs:27-46`). A token from `ivr-voting` is a telephone cast, and
+one from `voting-portal-kiosk` or `onsite-voting-portal` is a kiosk cast. Harvest's
+`/insert-cast-vote` (`harvest/src/routes/insert_cast_vote.rs:35-59`) passes that channel to the check.
+These STEP pieces are public: the synthetic fixture realm carries `ivr-voting` with a direct-grant
+flow of date of birth and PIN (`packages/voting-load/fixtures/election.json:551,1242,2590`), whose
+authenticator is `MultiAttributePasswordDirectGrantAuthenticator` (`packages/keycloak-extensions/
+message-otp-authenticator/.../MultiAttributePasswordDirectGrantAuthenticator.java:56`).
+
+The telephone client itself is not in STEP. The call flow, the Connect handler and `ivr-cli` belong to
+the private `beyond` submodule (`.gitmodules`; `.devcontainer/devcontainer.json:103-107` grants access to
+the private repository). STEP's own telephone load test needs that `ivr-cli`
+(`packages/step-cli/scripts/run_telephone_load_test.py:26-29,58-75`). The admin portal's IVR emulator
+loads a wasm module that is not in this repository (`admin-portal/src/providers/
+IvrEmulatorContextProvider.tsx:25-27`; only its type declarations are in `src/services/generated`).
+Calling `/insert-cast-vote` with a hand-made `ivr-voting` token would test a stand-in for the client,
+not the client, so the battery has no telephone cast. An ordinary telephone cast and tally belongs to
+the scheduled cross-service run that drives a telephone voter with Beyond's harness at the Beyond
+revision STEP pins (`docs/.../03-development-environment/robot-election-tests.md:47`).
+
+Kiosk voting has no private dependency: it is the release voting portal signed in through the
+`voting-portal-kiosk` client (`voting-portal/src/providers/AuthContextProvider.tsx:14-15,61-63`). The
+voter-browser lane drives it in `portal/ballot-layout.robot`: K1a (election kiosk flag `true`, a voter
+signing in at the kiosk entry casts and the stored cast vote carries voting channel `KIOSK`) and K1b
+(flag `false`, the same sign-in finds the election closed and nothing is stored). `portal/evidence.json`
+maps them as `portal-behaviour` for `voting_channels.kiosk`.
+
 ## Why an import refuses a value
 
 Most values in `settings-refused-at-import.robot` pass harvest's check of the file and are refused by

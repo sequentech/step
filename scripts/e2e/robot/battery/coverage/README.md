@@ -65,12 +65,14 @@ the markdown report puts native (all lanes) and integration level counts side by
 
 The only way out is an `unreachable` entry with a `reason`: `no-release-reader`,
 `no-release-writer`, `not-exposed-on-service-or-portal` (with a `file:line` rationale) or
-`external-system-not-in-stack` (with a `system` naming it). An unreachable entry without one of these
+`external-system-not-in-stack` (with a `system` from the fixed list: `telephony provider`,
+`SMS provider`, `email provider`). Each `file:line` (or `file:first-last`) must name a file of the
+repository, from its root or from `packages/`, and lines within it. An unreachable entry without one of these
 is a structural problem. With `--require-integration` (on in the CI coverage job) strict also fails
 for every other row or level without a passing stack or browser case.
 
 Each family file gets a table of rows and pairs by the row's `layer` (`core`, `service` or
-`portal`; rows without one are "unspecified"). Pairs only in open rules and infeasible pairs are
+`portal`; a row without one, or with another value, is a structural problem). Pairs only in open rules and infeasible pairs are
 counted apart and never as coverage.
 
 File:line citations in rationales and READMEs point at the battery's original base `6b25e68`

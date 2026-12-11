@@ -103,7 +103,21 @@
       "external_id": "north-seat-2026",
       "is_encrypted": true,
       "presentation.enable_checkable_lists": "allow-selecting-lists",
-      "presentation.over_vote_policy": "allowed-with-msg"
+      "presentation.over_vote_policy": "allowed-with-msg",
+      "presentation.show_points": true,
+      "presentation.types_presentation": {
+        "councillor": {
+          "name": "Councillors",
+          "subtypes_presentation": {
+            "ward": {
+              "name": "Ward seats"
+            }
+          }
+        },
+        "mayor": {
+          "name": "Mayor"
+        }
+      }
     },
     "slates": "{\"version\": 1, \"mobile_candidate_lists\": \"collapsed\", \"slates\": [{\"id\": \"blue\", \"name\": {\"en\": \"Blue team\", \"fr\": \"Équipe bleue\"}, \"members\": {\"{contest}\": [\"{Alice}\"]}, \"alias\": \"Blue\", \"description\": \"Two councillors for the north\", \"external_id\": \"blue-2026\"}]}"
   },
@@ -121,7 +135,8 @@
     "contest": {
       "is_encrypted": false,
       "presentation.enable_checkable_lists": "disabled",
-      "presentation.over_vote_policy": "allowed-with-msg-and-alert"
+      "presentation.over_vote_policy": "allowed-with-msg-and-alert",
+      "presentation.show_points": false
     },
     "slates": "{\"version\": 1, \"mobile_candidate_lists\": \"expanded\", \"slates\": [{\"id\": \"blue\", \"name\": {\"en\": \"Blue team\", \"fr\": \"Équipe bleue\"}, \"members\": {\"{contest}\": [\"{Alice}\"]}}]}"
   },
@@ -139,7 +154,9 @@
   "published-west": {
     "publish": true,
     "contest": {
-      "presentation.over_vote_policy": "not-allowed-with-msg-and-disable"
-    }
+      "presentation.over_vote_policy": "not-allowed-with-msg-and-disable",
+      "max_votes": 2
+    },
+    "slates": "{\"version\": 1, \"slates\": [{\"id\": \"blue\", \"name\": {\"en\": \"Blue team\"}, \"members\": {\"{contest}\": [\"{Carol}\", \"{Alice}\"]}}, {\"id\": \"green\", \"name\": {\"en\": \"Green team\"}, \"members\": {\"{contest}\": [\"{Bob}\"]}}]}"
   }
 }

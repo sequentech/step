@@ -674,6 +674,20 @@
         "pending sheet stored as PENDING",
         "no Region results"
       ]
+    },
+    {
+      "row": "S10",
+      "partner": "S4",
+      "factor": "paper count channel",
+      "must_differ": [
+        "stored sheet channel"
+      ],
+      "must_equal": [
+        "stored contest totals",
+        "stored winner",
+        "South alone",
+        "Region alone"
+      ]
     }
   ],
   "four_corners": [
@@ -1725,5 +1739,21 @@
   "pair_layers_reason": {
     "open": "Instant runoff with an approved paper count: the expected result needs a product decision (open rules F17-F20); not run at service level.",
     "status": "The paper count status is only a product state on the stack; core rows hand velvet approved sheets only."
-  }
+  },
+  "rows_outside_levels": [
+    {
+      "id": "S7",
+      "case": "S7 Full election on the stack: a disapproved paper count is left out of the tally",
+      "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+      "layer": "service",
+      "reason": "A disapproved paper count is a third status outside the factor's levels (pending, approved); it is left out of the tally like a pending one."
+    },
+    {
+      "id": "S11",
+      "case": "S11 Full election on the stack: instant runoff without any paper count stores each area's valid ballots without candidate totals",
+      "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+      "layer": "service",
+      "reason": "No paper count at all, outside the status levels; the no-sheet control of S6 for instant-runoff area results."
+    }
+  ]
 }

@@ -92,7 +92,7 @@ Import accepts a keys ceremony reference that is a UUID and stores it under the 
     And the election setting "keys_ceremony_id" is "6f1d2c3a-4b5e-4f60-8a71-92b3c4d5e6f7"
     And the election setting "annotations" is {"ceremony-reference": "6f1d2c3a-4b5e-4f60-8a71-92b3c4d5e6f7"}
     When the administrator imports the election event
-    Then the stored keys ceremony reference should be the stored annotation "ceremony-reference", rewritten as a new UUID
+    Then the stored keys ceremony reference should be the stored annotation "ceremony-reference", rewritten from 6f1d2c3a-4b5e-4f60-8a71-92b3c4d5e6f7 as a new UUID
 
 Import refuses an unknown election presentation policy
     [Tags]    scope:election.presentation    field:audit_button_cfg    layer:expected-refusal
@@ -178,6 +178,30 @@ Opening voting is accepted when no initialization report is required
     Then the status change should be accepted
     And the stored online voting status of the election should be OPEN
 
+The published results carry the election's own style sheet
+    [Tags]    scope:election.presentation    field:css    layer:import-persistence-publication-contract
+    [Timeout]    25 minutes
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "presentation.css" is ".battery-results { --battery-election-css: 1; }"
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    And voter 1 casts a ballot for Alice
+    And the administrator closes voting and completes the tally
+    When the administrator publishes the tally results on the results website
+    Then the published results should style the election with ".battery-results { --battery-election-css: 1; }"
+
+The published results carry no style sheet for an election without one
+    [Tags]    scope:election.presentation    field:css    layer:import-persistence-publication-contract
+    [Timeout]    25 minutes
+    Given a synthetic election event with 1 eligible voters
+    And the fixture leaves out the election setting "presentation.css"
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    And voter 1 casts a ballot for Alice
+    And the administrator closes voting and completes the tally
+    When the administrator publishes the tally results on the results website
+    Then the published results should give the election no style sheet and no "--battery-election-css"
+
 Closing voting is refused when ending the voting period is disallowed
     [Tags]    scope:election.presentation    field:voting_period_end    value:disallowed    layer:service-behaviour
     Given a synthetic election event with 1 eligible voters
@@ -222,6 +246,33 @@ Publishing again is refused when a slate changed after voting started
     And the administrator tries to publish the ballot again
     Then the refusal should mention "the slate configuration changed after voting started for this election"
 
+A contest imported as acclaimed elects every eligible candidate without a vote
+    [Tags]    scope:contest    field:is_acclaimed    value:true    layer:tally-behaviour
+    [Timeout]    25 minutes
+    Given a synthetic election event with 1 eligible voters
+    And the contest setting "is_acclaimed" is true
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    And the published ballot style setting "contests.0.is_acclaimed" should be true
+    When the administrator closes voting and completes the tally
+    Then the elected candidates should be exactly Alice, Bob and Carol
+    And the candidate totals should be    Alice=0    Bob=0    Carol=0
+    And the contest should report 0 eligible voters and 0 votes
+
+A contest imported as not acclaimed elects by the votes cast
+    [Tags]    scope:contest    field:is_acclaimed    value:false    layer:tally-behaviour
+    [Timeout]    25 minutes
+    Given a synthetic election event with 1 eligible voters
+    And the contest setting "is_acclaimed" is false
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    And the published ballot style setting "contests.0.is_acclaimed" should be false
+    And voter 1 casts a ballot for Alice
+    When the administrator closes voting and completes the tally
+    Then the elected candidates should be exactly Alice
+    And the candidate totals should be    Alice=1    Bob=0    Carol=0
+    And the contest should report 1 eligible voters and 1 votes
+
 Publishing again is refused when a contest becomes acclaimed after voting started
     [Tags]    scope:contest    field:is_acclaimed    layer:expected-refusal
     Given a synthetic election event with 1 eligible voters
@@ -233,7 +284,7 @@ Publishing again is refused when a contest becomes acclaimed after voting starte
     Then the refusal should mention "changed is_acclaimed from false to true after voting started"
 
 Publishing again is accepted when the acclamation value is unchanged after voting started
-    [Tags]    scope:contest    field:is_acclaimed    layer:service-behaviour
+    [Tags]    scope:contest    field:is_acclaimed    layer:expected-refusal
     Given a synthetic election event with 1 eligible voters
     And the contest setting "is_acclaimed" is false
     And the administrator imports the election event

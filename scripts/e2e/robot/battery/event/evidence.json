@@ -1548,7 +1548,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-record.robot",
   "case": "The stored event keeps kiosk voting on",
-  "rationale": "Imported through step-cli and read back from the stored row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract."
+  "rationale": "Imported through step-cli and read back from the stored row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract. A kiosk cast is a token from the voting-portal-kiosk client (sequent-core services/authorization.rs:27-46) through the public voting portal; the voter-browser lane drives it in portal/ballot-layout.robot, K1a for true and K1b for false (portal/evidence.json, portal-behaviour; event/README.md, Telephone and kiosk channel flags)."
  },
  {
   "scope": "voting_channels",
@@ -1559,7 +1559,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-record.robot",
   "case": "The stored event keeps kiosk voting off",
-  "rationale": "Imported through step-cli and read back from the stored row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract."
+  "rationale": "Imported through step-cli and read back from the stored row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract. A kiosk cast is a token from the voting-portal-kiosk client (sequent-core services/authorization.rs:27-46) through the public voting portal; the voter-browser lane drives it in portal/ballot-layout.robot, K1a for true and K1b for false (portal/evidence.json, portal-behaviour; event/README.md, Telephone and kiosk channel flags)."
  },
  {
   "scope": "voting_channels",
@@ -1570,7 +1570,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-record.robot",
   "case": "The stored event keeps telephone voting on",
-  "rationale": "Imported through step-cli and read back from the stored row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract."
+  "rationale": "Imported through step-cli and read back from the stored row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract. A telephone cast is a token from the ivr-voting client (sequent-core services/authorization.rs:27-46), but the telephone client is in the private beyond submodule (.gitmodules; step-cli scripts/run_telephone_load_test.py:26-29), so no telephone cast runs here; it belongs to the scheduled cross-service run with Beyond's harness (event/README.md, Telephone and kiosk channel flags)."
  },
  {
   "scope": "voting_channels",
@@ -1581,7 +1581,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-record.robot",
   "case": "The stored event keeps telephone voting off",
-  "rationale": "Imported through step-cli and read back from the stored row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract."
+  "rationale": "Imported through step-cli and read back from the stored row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract. A telephone cast is a token from the ivr-voting client (sequent-core services/authorization.rs:27-46), but the telephone client is in the private beyond submodule (.gitmodules; step-cli scripts/run_telephone_load_test.py:26-29), so no telephone cast runs here; it belongs to the scheduled cross-service run with Beyond's harness (event/README.md, Telephone and kiosk channel flags)."
  },
  {
   "scope": "voting_channels",
@@ -1658,7 +1658,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/voting-channels.robot",
   "case": "The stored election keeps its other channel flags on",
-  "rationale": "Imported through step-cli and read back from the stored election row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract."
+  "rationale": "Imported through step-cli and read back from the stored election row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract. A kiosk cast is a token from the voting-portal-kiosk client (sequent-core services/authorization.rs:27-46) through the public voting portal; the voter-browser lane drives it in portal/ballot-layout.robot, K1a for true and K1b for false (portal/evidence.json, portal-behaviour; event/README.md, Telephone and kiosk channel flags)."
  },
  {
   "scope": "voting_channels",
@@ -1669,7 +1669,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/voting-channels.robot",
   "case": "The stored election keeps its other channel flags off",
-  "rationale": "Imported through step-cli and read back from the stored election row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract."
+  "rationale": "Imported through step-cli and read back from the stored election row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract. A kiosk cast is a token from the voting-portal-kiosk client (sequent-core services/authorization.rs:27-46) through the public voting portal; the voter-browser lane drives it in portal/ballot-layout.robot, K1a for true and K1b for false (portal/evidence.json, portal-behaviour; event/README.md, Telephone and kiosk channel flags)."
  },
  {
   "scope": "voting_channels",
@@ -1680,7 +1680,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/voting-channels.robot",
   "case": "The stored election keeps its other channel flags on",
-  "rationale": "Imported through step-cli and read back from the stored election row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract."
+  "rationale": "Imported through step-cli and read back from the stored election row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract. A telephone cast is a token from the ivr-voting client (sequent-core services/authorization.rs:27-46), but the telephone client is in the private beyond submodule (.gitmodules; step-cli scripts/run_telephone_load_test.py:26-29), so no telephone cast runs here; it belongs to the scheduled cross-service run with Beyond's harness (event/README.md, Telephone and kiosk channel flags)."
  },
  {
   "scope": "voting_channels",
@@ -1691,7 +1691,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/voting-channels.robot",
   "case": "The stored election keeps its other channel flags off",
-  "rationale": "Imported through step-cli and read back from the stored election row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract."
+  "rationale": "Imported through step-cli and read back from the stored election row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract. A telephone cast is a token from the ivr-voting client (sequent-core services/authorization.rs:27-46), but the telephone client is in the private beyond submodule (.gitmodules; step-cli scripts/run_telephone_load_test.py:26-29), so no telephone cast runs here; it belongs to the scheduled cross-service run with Beyond's harness (event/README.md, Telephone and kiosk channel flags)."
  },
  {
   "scope": "voting_channels",
@@ -3131,7 +3131,7 @@
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
-  "case": "Without a style sheet the voting portal shows candidate names with normal spacing",
+  "case": "Without a style sheet the voting portal shows candidate names with the portal's default spacing",
   "rationale": "Observed in the release voting portal in a real browser: the portal reads the branding from the published ballot style (voting-portal/src/App.tsx:87-89) and applies it (event style sheet: components/EventBranding/EventBranding.tsx:45-49, App.tsx:333). The voter's choice is fixed (Alice alone) and her challenged ballot, decoded with release sequent-core, must select her candidate ID in every case."
  },
  {
