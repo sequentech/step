@@ -6,7 +6,9 @@
 //! in progress and becomes valid or discarded depending on the voter's
 //! Keycloak record, their earlier votes and VoterView's reply to `SetVoted`.
 
-use crate::services::external::datafix_types::SoapRequestResponse;
+use crate::services::external::datafix_types::{
+    DatafixSetVotedConflictPolicy, SoapRequestResponse,
+};
 use crate::services::external::utils::{voted_via_internet, voted_via_not_internet_channel};
 use crate::services::external::voterview_requests::SoapSendError;
 use sequent_core::types::keycloak::User;
@@ -76,16 +78,63 @@ pub fn pre_send_decision(channel: InternetChannel, prior_valid_vote: bool) -> Pr
     }
 }
 
-/// Every reply validates the vote. An error reply (a definitive rejection, a
-/// SOAP fault, or an unexpected already-not-voted echo) never discards it:
-/// the next reconciliation syncs VoterView. Only the replies saying the voter
-/// is now marked as voted also mark them in Keycloak.
-pub fn set_voted_reply_update(response: &SoapRequestResponse) -> InternetChannelUpdate {
+/// Whether an earlier `SetVoted` for one of the voter's in-progress votes got
+/// no usable reply, so VoterView may already have recorded it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnconfirmedSetVoted {
+    Present,
+    Absent,
+}
+
+/// What a VoterView reply to `SetVoted` does to the in-progress vote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetVotedDecision {
+    Validate(InternetChannelUpdate),
+    /// The vote stays in progress and the next beat sends `SetVoted` again.
+    Hold,
+    Discard,
+    /// The vote stays in progress and the task fails, so the next beat
+    /// retries it.
+    Retry,
+}
+
+/// `Ok` validates the vote, and so does "already voted" when an earlier
+/// `SetVoted` for the voter is unconfirmed, since that answer confirms it. Any
+/// other "already voted", a rejection, or an already-not-voted echo follows
+/// the event's conflict policy. A SOAP fault never resolves the vote.
+pub fn set_voted_decision(
+    response: &SoapRequestResponse,
+    policy: DatafixSetVotedConflictPolicy,
+    unconfirmed: UnconfirmedSetVoted,
+) -> SetVotedDecision {
+    let conflict = |update| match policy {
+        DatafixSetVotedConflictPolicy::ValidateAndReconcile => SetVotedDecision::Validate(update),
+        DatafixSetVotedConflictPolicy::HoldForReview => SetVotedDecision::Hold,
+        DatafixSetVotedConflictPolicy::Discard => SetVotedDecision::Discard,
+    };
+    match (response, unconfirmed) {
+        (SoapRequestResponse::Ok, _)
+        | (SoapRequestResponse::AlreadyVoted, UnconfirmedSetVoted::Present) => {
+            SetVotedDecision::Validate(InternetChannelUpdate::Mark)
+        }
+        (SoapRequestResponse::AlreadyVoted, UnconfirmedSetVoted::Absent) => {
+            conflict(InternetChannelUpdate::Mark)
+        }
+        (SoapRequestResponse::AlreadyNotVoted | SoapRequestResponse::Rejected(_), _) => {
+            conflict(InternetChannelUpdate::Leave)
+        }
+        (SoapRequestResponse::Fault(_), _) => SetVotedDecision::Retry,
+    }
+}
+
+/// Whether the reply says VoterView did not record the voter's earlier
+/// unconfirmed `SetVoted` either: a refusal other than "already voted".
+pub fn refutes_unconfirmed_set_voted(response: &SoapRequestResponse) -> bool {
     match response {
-        SoapRequestResponse::Ok | SoapRequestResponse::AlreadyVoted => InternetChannelUpdate::Mark,
-        SoapRequestResponse::AlreadyNotVoted
-        | SoapRequestResponse::Fault(_)
-        | SoapRequestResponse::Rejected(_) => InternetChannelUpdate::Leave,
+        SoapRequestResponse::Rejected(_) | SoapRequestResponse::AlreadyNotVoted => true,
+        SoapRequestResponse::Ok
+        | SoapRequestResponse::AlreadyVoted
+        | SoapRequestResponse::Fault(_) => false,
     }
 }
 
@@ -100,32 +149,50 @@ pub fn discard_audit(changed: bool) -> String {
 }
 
 /// The electoral log entry for a VoterView reply; `changed` is whether this
-/// worker's compare-and-set validated the vote. Error replies are logged as
-/// failures either way.
+/// worker's compare-and-set resolved the vote as decided.
 pub fn set_voted_audit(
     response: &SoapRequestResponse,
+    decision: SetVotedDecision,
+    unconfirmed: UnconfirmedSetVoted,
     changed: bool,
     template_sha256: &str,
 ) -> String {
-    match response {
-        SoapRequestResponse::Ok if changed => {
-            format!("SetVoted Succeeded (template_sha256={template_sha256})")
+    let classification = response.classification();
+    match decision {
+        SetVotedDecision::Validate(_) => match (response, changed) {
+            (SoapRequestResponse::Ok, true) => {
+                format!("SetVoted Succeeded (template_sha256={template_sha256})")
+            }
+            (SoapRequestResponse::Ok, false) => format!(
+                "SetVoted result ignored after concurrent resolution (template_sha256={template_sha256})"
+            ),
+            (SoapRequestResponse::AlreadyVoted, true)
+                if unconfirmed == UnconfirmedSetVoted::Present =>
+            {
+                format!(
+                    "SetVoted Succeeded: already-voted confirms an earlier unconfirmed request (template_sha256={template_sha256})"
+                )
+            }
+            (SoapRequestResponse::AlreadyVoted, true) => {
+                format!("SetVoted Failed: voter already voted (template_sha256={template_sha256})")
+            }
+            (SoapRequestResponse::AlreadyVoted, false) => format!(
+                "SetVoted already-voted result ignored after concurrent resolution (template_sha256={template_sha256})"
+            ),
+            _ => format!("SetVoted Failed: {classification} (template_sha256={template_sha256})"),
+        },
+        SetVotedDecision::Hold => format!(
+            "SetVoted Failed: {classification}; the vote stays in-progress for review (template_sha256={template_sha256})"
+        ),
+        SetVotedDecision::Discard if changed => format!(
+            "SetVoted Failed: {classification}; the vote is discarded (template_sha256={template_sha256})"
+        ),
+        SetVotedDecision::Discard => format!(
+            "SetVoted {classification} result ignored after concurrent resolution (template_sha256={template_sha256})"
+        ),
+        SetVotedDecision::Retry => {
+            format!("SetVoted Failed: {classification} (template_sha256={template_sha256})")
         }
-        SoapRequestResponse::Ok => format!(
-            "SetVoted result ignored after concurrent resolution (template_sha256={template_sha256})"
-        ),
-        SoapRequestResponse::AlreadyVoted if changed => {
-            format!("SetVoted Failed: voter already voted (template_sha256={template_sha256})")
-        }
-        SoapRequestResponse::AlreadyVoted => format!(
-            "SetVoted already-voted result ignored after concurrent resolution (template_sha256={template_sha256})"
-        ),
-        SoapRequestResponse::AlreadyNotVoted
-        | SoapRequestResponse::Fault(_)
-        | SoapRequestResponse::Rejected(_) => format!(
-            "SetVoted Failed: {} (template_sha256={template_sha256})",
-            response.classification()
-        ),
     }
 }
 

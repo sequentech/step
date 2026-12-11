@@ -15,7 +15,7 @@ use anyhow::anyhow;
 use chrono::{DateTime, Duration, Local};
 use sequent_core::types::hasura::core::ElectionEvent;
 use sequent_core::types::keycloak::User;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 use uuid::Uuid;
 
@@ -44,6 +44,8 @@ pub enum ConcurrentChange {
 #[derive(Default)]
 struct VotesState {
     votes: Vec<CastVote>,
+    /// Ids of the votes whose `SetVoted` got no usable reply.
+    unconfirmed_set_voted: HashSet<String>,
     concurrent_change: Option<ConcurrentChange>,
     load_failure: Option<String>,
     has_valid_vote_failure: Option<String>,
@@ -55,6 +57,24 @@ impl VotesState {
         if let Some(vote) = self.votes.iter_mut().find(|vote| vote.id == id) {
             vote.status = status;
         }
+    }
+
+    fn in_progress_votes_of(
+        &self,
+        tenant_id: &str,
+        election_event_id: &str,
+        voter_id: &str,
+    ) -> Vec<String> {
+        self.votes
+            .iter()
+            .filter(|vote| {
+                vote.tenant_id == tenant_id
+                    && vote.election_event_id == election_event_id
+                    && vote.voter_id_string.as_deref() == Some(voter_id)
+                    && vote.status == CastVoteStatus::InProgress
+            })
+            .map(|vote| vote.id.clone())
+            .collect()
     }
 }
 
@@ -82,6 +102,15 @@ impl InMemoryDatafixVotes {
             .iter()
             .find(|vote| vote.id == id)
             .map(|vote| vote.status)
+    }
+
+    /// Records an earlier `SetVoted` for the vote that got no usable reply.
+    pub fn insert_unconfirmed_set_voted(&self, id: &str) {
+        self.state().unconfirmed_set_voted.insert(id.to_string());
+    }
+
+    pub fn is_set_voted_unconfirmed(&self, id: &str) -> bool {
+        self.state().unconfirmed_set_voted.contains(id)
     }
 
     pub fn change_concurrently(&self, change: ConcurrentChange) {
@@ -182,6 +211,50 @@ impl DatafixVotes for InMemoryDatafixVotes {
             }
             None => Ok(false),
         }
+    }
+
+    async fn has_unconfirmed_set_voted(
+        &self,
+        tenant_id: &str,
+        election_event_id: &str,
+        voter_id: &str,
+    ) -> anyhow::Result<bool> {
+        let state = self.state();
+        Ok(state
+            .in_progress_votes_of(tenant_id, election_event_id, voter_id)
+            .iter()
+            .any(|id| state.unconfirmed_set_voted.contains(id)))
+    }
+
+    async fn mark_set_voted_unconfirmed(
+        &self,
+        tenant_id: &str,
+        election_event_id: &str,
+        voter_id: &str,
+        cast_vote_id: &Uuid,
+    ) -> anyhow::Result<()> {
+        let mut state = self.state();
+        let id = cast_vote_id.to_string();
+        if state
+            .in_progress_votes_of(tenant_id, election_event_id, voter_id)
+            .contains(&id)
+        {
+            state.unconfirmed_set_voted.insert(id);
+        }
+        Ok(())
+    }
+
+    async fn clear_unconfirmed_set_voted(
+        &self,
+        tenant_id: &str,
+        election_event_id: &str,
+        voter_id: &str,
+    ) -> anyhow::Result<()> {
+        let mut state = self.state();
+        for id in state.in_progress_votes_of(tenant_id, election_event_id, voter_id) {
+            state.unconfirmed_set_voted.remove(&id);
+        }
+        Ok(())
     }
 }
 

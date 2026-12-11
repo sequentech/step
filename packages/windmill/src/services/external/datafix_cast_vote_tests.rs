@@ -212,6 +212,17 @@ fn processor() -> TestProcessor {
     processor
 }
 
+/// `processor`, in an event with the given `SetVoted` conflict policy.
+fn processor_with_policy(policy: &str) -> TestProcessor {
+    let processor = processor();
+    let mut configuration = datafix_configuration();
+    configuration["datafix:set_voted_conflict_policy"] = json!(policy);
+    processor
+        .election_events
+        .insert(election_event(Some(configuration)));
+    processor
+}
+
 async fn process(processor: &TestProcessor) -> Result<()> {
     processor
         .process(TENANT_ID, ELECTION_EVENT_ID, CAST_VOTE_ID)
@@ -730,8 +741,8 @@ async fn set_voted_accepted_by_voterview_validates_the_vote_and_marks_the_voter(
 }
 
 #[tokio::test]
-async fn a_voter_voterview_already_counts_as_voted_has_the_vote_validated_and_marked() {
-    let processor = processor();
+async fn validate_and_reconcile_validates_and_marks_an_already_voted_voter() {
+    let processor = processor_with_policy("validate-and-reconcile");
     processor
         .voter_view
         .reply_with(VoterViewReply::Response(SoapRequestResponse::AlreadyVoted));
@@ -747,20 +758,16 @@ async fn a_voter_voterview_already_counts_as_voted_has_the_vote_validated_and_ma
 }
 
 #[tokio::test]
-async fn voterview_error_replies_validate_the_vote_without_marking_the_voter() {
+async fn validate_and_reconcile_validates_refused_votes_without_marking_the_voter() {
     let replies = [
         (SoapRequestResponse::AlreadyNotVoted, "already-not-voted"),
-        (
-            SoapRequestResponse::Fault("Server was unable to process request".to_string()),
-            "soap-fault",
-        ),
         (
             SoapRequestResponse::Rejected("Voter not found".to_string()),
             "rejected",
         ),
     ];
     for (response, classification) in replies {
-        let processor = processor();
+        let processor = processor_with_policy("validate-and-reconcile");
         processor
             .voter_view
             .reply_with(VoterViewReply::Response(response));
@@ -785,6 +792,142 @@ async fn voterview_error_replies_validate_the_vote_without_marking_the_voter() {
     }
 }
 
+fn refusals() -> [(SoapRequestResponse, &'static str); 3] {
+    [
+        (SoapRequestResponse::AlreadyVoted, "already-voted"),
+        (SoapRequestResponse::AlreadyNotVoted, "already-not-voted"),
+        (
+            SoapRequestResponse::Rejected("Voter not found".to_string()),
+            "rejected",
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn refused_votes_are_held_for_review_by_default() {
+    for (response, classification) in refusals() {
+        for processor in [processor(), processor_with_policy("hold-for-review")] {
+            processor
+                .voter_view
+                .reply_with(VoterViewReply::Response(response.clone()));
+
+            process(&processor).await.unwrap();
+
+            assert_eq!(
+                status(&processor),
+                Some(CastVoteStatus::InProgress),
+                "{classification}"
+            );
+            assert!(
+                processor.voters.marked_via_internet().is_empty(),
+                "{classification}"
+            );
+            assert_eq!(
+                audit_operations(&processor),
+                vec![set_voted_operation(&format!(
+                    "SetVoted Failed: {classification}; the vote stays in-progress for review"
+                ))]
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_discard_policy_discards_refused_votes() {
+    for (response, classification) in refusals() {
+        let processor = processor_with_policy("discard");
+        processor
+            .voter_view
+            .reply_with(VoterViewReply::Response(response));
+
+        process(&processor).await.unwrap();
+
+        assert_eq!(
+            status(&processor),
+            Some(CastVoteStatus::Discarded),
+            "{classification}"
+        );
+        assert!(
+            processor.voters.marked_via_internet().is_empty(),
+            "{classification}"
+        );
+        assert_eq!(
+            audit_operations(&processor),
+            vec![set_voted_operation(&format!(
+                "SetVoted Failed: {classification}; the vote is discarded"
+            ))]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_soap_fault_leaves_the_vote_in_progress_under_every_policy() {
+    for policy in ["validate-and-reconcile", "hold-for-review", "discard"] {
+        let processor = processor_with_policy(policy);
+        processor
+            .voter_view
+            .reply_with(VoterViewReply::Response(SoapRequestResponse::Fault(
+                "Server was unable to process request".to_string(),
+            )));
+
+        assert_eq!(
+            error_message(process(&processor).await),
+            "VoterView SetVoted answered soap-fault; the vote stays in-progress",
+            "{policy}"
+        );
+        assert_eq!(
+            status(&processor),
+            Some(CastVoteStatus::InProgress),
+            "{policy}"
+        );
+        assert_eq!(
+            audit_operations(&processor),
+            vec![set_voted_operation("SetVoted Failed: soap-fault")]
+        );
+    }
+}
+
+#[tokio::test]
+async fn already_voted_after_an_unconfirmed_set_voted_validates_the_vote() {
+    for policy in ["validate-and-reconcile", "hold-for-review", "discard"] {
+        let processor = processor_with_policy(policy);
+        processor
+            .voter_view
+            .reply_with(VoterViewReply::Ambiguous("read timed out".to_string()));
+        assert!(process(&processor).await.is_err());
+        processor
+            .voter_view
+            .reply_with(VoterViewReply::Response(SoapRequestResponse::AlreadyVoted));
+
+        process(&processor).await.unwrap();
+
+        assert_eq!(status(&processor), Some(CastVoteStatus::Valid), "{policy}");
+        assert_eq!(processor.voters.marked_via_internet(), vec![VOTER_ID]);
+        assert_eq!(
+            audit_operations(&processor).last(),
+            Some(&set_voted_operation(
+                "SetVoted Succeeded: already-voted confirms an earlier unconfirmed request"
+            ))
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_rejection_clears_an_unconfirmed_set_voted() {
+    let processor = processor();
+    processor.votes.insert_unconfirmed_set_voted(CAST_VOTE_ID);
+    processor
+        .voter_view
+        .reply_with(VoterViewReply::Response(SoapRequestResponse::Rejected(
+            "Voter not found".to_string(),
+        )));
+
+    process(&processor).await.unwrap();
+
+    assert_eq!(status(&processor), Some(CastVoteStatus::InProgress));
+    assert!(!processor.votes.is_set_voted_unconfirmed(CAST_VOTE_ID));
+}
+
 #[tokio::test]
 async fn a_set_voted_confirmation_after_a_concurrent_resolution_is_audited_as_ignored() {
     let replies = [
@@ -798,7 +941,7 @@ async fn a_set_voted_confirmation_after_a_concurrent_resolution_is_audited_as_ig
         ),
     ];
     for (response, outcome) in replies {
-        let processor = processor();
+        let processor = processor_with_policy("validate-and-reconcile");
         processor
             .voter_view
             .reply_with(VoterViewReply::Response(response));
@@ -828,7 +971,7 @@ async fn a_set_voted_confirmation_after_a_concurrent_resolution_is_audited_as_ig
 
 #[tokio::test]
 async fn an_error_reply_after_a_concurrent_resolution_is_still_audited_as_a_failure() {
-    let processor = processor();
+    let processor = processor_with_policy("validate-and-reconcile");
     processor
         .voter_view
         .reply_with(VoterViewReply::Response(SoapRequestResponse::Rejected(
@@ -863,6 +1006,7 @@ async fn an_undispatched_set_voted_is_audited_and_leaves_the_vote_in_progress() 
         "VoterView SetVoted was not dispatched; the vote stays in-progress: connection refused"
     );
     assert_eq!(status(&processor), Some(CastVoteStatus::InProgress));
+    assert!(!processor.votes.is_set_voted_unconfirmed(CAST_VOTE_ID));
     assert!(processor.voters.marked_via_internet().is_empty());
     assert_eq!(
         audit_operations(&processor),
@@ -884,6 +1028,7 @@ async fn an_ambiguous_set_voted_outcome_is_audited_and_leaves_the_vote_in_progre
         "VoterView SetVoted outcome is ambiguous; the vote stays in-progress: read timed out"
     );
     assert_eq!(status(&processor), Some(CastVoteStatus::InProgress));
+    assert!(processor.votes.is_set_voted_unconfirmed(CAST_VOTE_ID));
     assert!(processor.voters.marked_via_internet().is_empty());
     assert_eq!(
         audit_operations(&processor),

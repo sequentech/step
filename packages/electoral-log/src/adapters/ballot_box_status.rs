@@ -213,6 +213,74 @@ impl PostgresStore {
         })
     }
 
+    /// Whether one of a voter's pending ballots in an event carries an unconfirmed
+    /// Datafix `SetVoted`.
+    pub async fn has_unconfirmed_set_voted(
+        &self,
+        election_event_id: &str,
+        voter_id: &str,
+    ) -> Result<bool> {
+        Ok(self
+            .client()
+            .await?
+            .query_one(
+                &format!(
+                    "SELECT EXISTS (SELECT 1 FROM ballot_box_ballot \
+                     WHERE election_event_id = $1::text::uuid AND voter_id = $2 \
+                       AND status = '{PENDING}' AND set_voted_unconfirmed_at IS NOT NULL)"
+                ),
+                &[&election_event_id, &voter_id],
+            )
+            .await
+            .context("Error looking for an unconfirmed SetVoted")?
+            .try_get(0)?)
+    }
+
+    /// Record on a ballot, while it is pending, that its Datafix `SetVoted` got no
+    /// usable reply.
+    pub async fn mark_set_voted_unconfirmed(
+        &self,
+        election_event_id: &str,
+        voter_id: &str,
+        id: &str,
+    ) -> Result<()> {
+        self.client()
+            .await?
+            .execute(
+                &format!(
+                    "UPDATE ballot_box_ballot SET set_voted_unconfirmed_at = now() \
+                     WHERE election_event_id = $1::text::uuid AND voter_id = $2 \
+                       AND id = $3::text::uuid AND status = '{PENDING}'"
+                ),
+                &[&election_event_id, &voter_id, &id],
+            )
+            .await
+            .map_err(|error| sealed_or(error, "Error recording an unconfirmed SetVoted"))?;
+        Ok(())
+    }
+
+    /// Remove the unconfirmed Datafix `SetVoted` from a voter's pending ballots in an
+    /// event.
+    pub async fn clear_unconfirmed_set_voted(
+        &self,
+        election_event_id: &str,
+        voter_id: &str,
+    ) -> Result<()> {
+        self.client()
+            .await?
+            .execute(
+                &format!(
+                    "UPDATE ballot_box_ballot SET set_voted_unconfirmed_at = NULL \
+                     WHERE election_event_id = $1::text::uuid AND voter_id = $2 \
+                       AND status = '{PENDING}' AND set_voted_unconfirmed_at IS NOT NULL"
+                ),
+                &[&election_event_id, &voter_id],
+            )
+            .await
+            .map_err(|error| sealed_or(error, "Error clearing an unconfirmed SetVoted"))?;
+        Ok(())
+    }
+
     /// The state of every voter with a pending or valid ballot in an event.
     pub async fn voter_ballot_states(
         &self,
