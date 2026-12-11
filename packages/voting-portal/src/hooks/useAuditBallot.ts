@@ -7,6 +7,7 @@ import type {RootState} from "../store/store"
 import type {AuditBallotMutation} from "../gql/graphql"
 import {AUDIT_BALLOT} from "../queries/AuditBallot"
 import {provideBallotService} from "../services/BallotService"
+import {forgetBrowserVoterKey} from "../services/BrowserVoterKey"
 import {useAppDispatch, useAppSelector} from "../store/hooks"
 import {
     EBallotAuditStatus,
@@ -57,7 +58,14 @@ export const useAuditBallot = (electionId: string, serverReceiptRequired: boolea
                 ballot.ballot_hash
             ) {
                 provideBallotService().forgetVoterSigningKey(electionId)
-                dispatch(markBallotAudited({electionId, ballotHash: ballot.ballot_hash}))
+                forgetBrowserVoterKey(electionId)
+                dispatch(
+                    markBallotAudited({
+                        electionId,
+                        ballotHash: ballot.ballot_hash,
+                        receivedBallot: serverReceiptRequired ? received : undefined,
+                    })
+                )
                 dispatch(clearReceivedBallot(electionId))
                 clearSessionStorageBallotData()
             }

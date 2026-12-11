@@ -21,6 +21,7 @@ use super::transmission_package::{
     create_logs_package, create_transmission_package, generate_base_compressed_xml,
     GeneratedReturns,
 };
+use super::transmission_readiness::{package_problems, readiness_error, INCOMPLETE_CONFIGURATION};
 use super::zip::compress_folder_to_zip;
 use crate::postgres::area::get_area_by_id;
 use crate::postgres::document::get_document;
@@ -42,6 +43,9 @@ use crate::services::reports::generation::ReportRequester;
 use crate::services::reports::report_variables::configuration_stamp_without_template;
 use crate::services::signing::actions::transmission::{
     guard_transmission_package, sha256_hex, PackageToSign,
+};
+use crate::services::signing::operational_policy::{
+    signing_mode_for_event, OperationalSigningMode,
 };
 use crate::services::signing::SigningCaller;
 use crate::types::miru_plugin::{
@@ -68,7 +72,7 @@ use sequent_core::types::hasura::core::Document;
 use sequent_core::types::results::{ResultDocumentType, ResultDocuments};
 use sequent_core::util::temp_path::*;
 use tempfile::{tempdir, NamedTempFile};
-use tracing::{info, instrument};
+use tracing::{info, instrument, warn};
 use uuid::Uuid;
 use velvet::pipes::generate_reports::ReportData;
 
@@ -94,11 +98,31 @@ pub async fn download_tally_tar_gz_to_file(
         .clone()
         .ok_or_else(|| anyhow!("Missing results_event_id in tally session execution"))?;
 
-    let result_event = get_results_event_by_id(
+    download_results_event_tar_gz_to_file(
         hasura_transaction,
         tenant_id,
         election_event_id,
         &results_event_id,
+    )
+    .await
+}
+
+/// The original tally archive (`tar_gz_original`) of results event
+/// `results_event_id`, of `tenant_id` and `election_event_id`, as a temporary
+/// file. It reads only `results_event` and `document` rows, never a tally
+/// session's executions.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn download_results_event_tar_gz_to_file(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    results_event_id: &str,
+) -> Result<NamedTempFile> {
+    let result_event = get_results_event_by_id(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        results_event_id,
     )
     .await
     .with_context(|| "Error fetching results event")?;
@@ -391,19 +415,10 @@ pub async fn create_transmission_package_service(
         info!("Election not found");
         return Ok(());
     };
-    let election_annotations = election.get_annotations()?;
-
     let area = get_area_by_id(&hasura_transaction, tenant_id, &area_id)
         .await
         .with_context(|| format!("Error fetching area {}", area_id))?
         .ok_or_else(|| anyhow!("Can't find area {}", area_id))?;
-    let area_annotations = area.get_annotations()?;
-
-    let area_station_id = area_annotations.station_id.clone();
-
-    let threshold = area_annotations.threshold.clone();
-
-    let ccs_servers = area_annotations.ccs_servers.clone();
 
     let tar_gz_file = download_tally_tar_gz_to_file(
         &hasura_transaction,
@@ -432,7 +447,6 @@ pub async fn create_transmission_package_service(
     let time_zone = zone.offset;
     let now_local = now_utc.with_timezone(&zone.zone);
 
-    let election_event_annotations = election_event.get_annotations()?;
     let Some(result) = results
         .into_iter()
         .find(|result| result.election_id == election_id)
@@ -451,6 +465,21 @@ pub async fn create_transmission_package_service(
         })
         .map(|report_computed| report_computed.into())
         .collect();
+    // Every MIRU field the package reads, from the live records and the
+    // completed tally, before any is used: all problems at once.
+    let problems = package_problems(&election_event, &election, &area, &reports);
+    if let Some(message) = readiness_error(&problems) {
+        // The task log is the tenant's: the details, identifiers and field
+        // names only, go to the server log.
+        warn!("{message}");
+        return Err(anyhow!(INCOMPLETE_CONFIGURATION));
+    }
+    let election_event_annotations = election_event.get_annotations()?;
+    let election_annotations = election.get_annotations()?;
+    let area_annotations = area.get_annotations()?;
+    let area_station_id = area_annotations.station_id.clone();
+    let threshold = area_annotations.threshold.clone();
+    let ccs_servers = area_annotations.ccs_servers.clone();
     let stamp =
         configuration_stamp_without_template(&hasura_transaction, tenant_id, &election_event.id)
             .await?;
@@ -613,6 +642,46 @@ pub async fn create_transmission_package_service(
         [&eml_document.id, &xz_document.id],
     )
     .await?;
+
+    // Register all generated objects as operational before their document
+    // rows are visible. In hard mode the provisional archive and loose
+    // EML/XZ/CSV never become generic-download or export candidates.
+    let scoped_tenant = parse(tenant_id, "tenant id")?;
+    let event = parse(&election_event.id, "event id")?;
+    if signing_mode_for_event(&hasura_transaction, scoped_tenant, event).await?
+        == OperationalSigningMode::HsmRequired
+    {
+        let tally = parse(tally_session_id, "tally session id")?;
+        let election = parse(election_id, "election id")?;
+        let country = parse(area_id, "area id")?;
+        let revision = parse(
+            &all_servers_document.document.id,
+            "provisional archive document id",
+        )?;
+        for (kind, id, hash) in [
+            (
+                "archive",
+                all_servers_document.document.id.as_str(),
+                all_servers_document.sha256.to_ascii_lowercase(),
+            ),
+            ("eml", eml_document.id.as_str(), sha256_hex(eml.as_bytes())),
+            (
+                "xz",
+                xz_document.id.as_str(),
+                sha256_hex(&base_compressed_xml),
+            ),
+            ("csv", csv_document.id.as_str(), sha256_hex(csv.as_bytes())),
+        ] {
+            let document_id = parse(id, "operational artifact document id")?;
+            let registered: bool = hasura_transaction.query_one(
+                "SELECT sequent_backend.operational_miru_register_artifact($1,$2,$3,$4,$5,$6,$7,$8,$9,NULL)",
+                &[&scoped_tenant,&event,&tally,&election,&country,&revision,&document_id,&kind,&hash],
+            ).await?.try_get(0)?;
+            if !registered {
+                return Err(anyhow!("Cannot classify new operational MIRU output"));
+            }
+        }
+    }
 
     let new_transmission_package_data = MiruTransmissionPackageData {
         election_id: election_id.to_string(),

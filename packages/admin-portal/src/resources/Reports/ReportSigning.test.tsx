@@ -83,6 +83,8 @@ const mockCloseRequest = jest.fn()
 const mockSetTally = jest.fn()
 const mockSetPackage = jest.fn()
 let mockPackage: Record<string, unknown> | undefined
+let mockSendError: string | null = null
+let mockCreateAnswer: Record<string, unknown>
 const mockSetWidgetTask = jest.fn()
 const mockWidgetFail = jest.fn()
 jest.mock("@/providers/WidgetsContextProvider", () => ({
@@ -123,6 +125,8 @@ beforeEach(() => {
     mockSetPackage.mockClear()
     mockSetWidgetTask.mockClear()
     mockWidgetFail.mockClear()
+    mockSendError = null
+    mockCreateAnswer = {error_msg: null, task_execution: {id: "package-task"}}
     mockPackage = {
         election_id: "post-a",
         area_id: "country-a",
@@ -188,9 +192,14 @@ beforeEach(() => {
                     if (operation.operationName === "CreateTransmissionPackage") {
                         observer.next({
                             data: {
-                                create_transmission_package: {task_execution: {id: "package-task"}},
+                                create_transmission_package: mockCreateAnswer,
                             },
                         })
+                        observer.complete()
+                        return
+                    }
+                    if (operation.operationName === "SendTransmissionPackage" && mockSendError) {
+                        observer.next({errors: [{message: mockSendError}]} as never)
                         observer.complete()
                         return
                     }
@@ -408,6 +417,8 @@ describe("signing request translations", () => {
 })
 
 describe("transmission completion", () => {
+    const sends = () =>
+        operations.filter((operation) => operation.operationName === "SendTransmissionPackage")
     const panel = (post: string, country: string, tally: string): ISigningPanelData => {
         const request = {
             id: "request",
@@ -457,19 +468,19 @@ describe("transmission completion", () => {
         mockGranted = [IPermissions.MIRU_SEND]
         show(panel(post, country, tally))
         fireEvent.click(screen.getByRole("button", {name: "signing.results.sendTo"}))
-        expect(operations).toEqual([])
+        expect(sends()).toEqual([])
         fireEvent.click(
             screen.getByRole("button", {
                 name: "tally.transmissionPackage.actions.send.dialog.confirm",
             })
         )
-        await waitFor(() => expect(operations).toHaveLength(1))
-        expect(operations[0].variables).toEqual({
+        await waitFor(() => expect(sends()).toHaveLength(1))
+        expect(sends()[0].variables).toEqual({
             electionId: post,
             areaId: country,
             tallySessionId: tally,
         })
-        expect(operations[0].getContext().headers).toEqual({
+        expect(sends()[0].getContext().headers).toEqual({
             "x-hasura-role": IPermissions.MIRU_SEND,
         })
         await waitFor(() =>
@@ -491,7 +502,57 @@ describe("transmission completion", () => {
         waiting.unmount()
         show({...data, request: {...data.request, election_id: "other-post"}})
         expect(screen.queryByRole("button", {name: "signing.results.sendTo"})).toBeNull()
-        expect(operations).toEqual([])
+        expect(sends()).toEqual([])
+    })
+
+    const signedFor = (servers: Array<{name: string; address: string}>) => {
+        mockPackage = {...mockPackage, servers, signing_request: {id: "request"}}
+    }
+
+    it("offers download guidance, not a send, when every destination is hand-delivered", async () => {
+        mockGranted = [IPermissions.MIRU_SEND]
+        signedFor([
+            {name: "east", address: ""},
+            {name: "west", address: " "},
+        ])
+        show(panel("post-a", "country-a", "tally-a"))
+        expect(
+            await screen.findByText("tally.transmissionPackage.destinationServers.handOver")
+        ).toBeInTheDocument()
+        expect(screen.queryByRole("button", {name: "signing.results.sendTo"})).toBeNull()
+        expect(sends()).toEqual([])
+    })
+
+    it("offers the send when a destination is reached over the network", async () => {
+        mockGranted = [IPermissions.MIRU_SEND]
+        signedFor([
+            {name: "east", address: "https://east.example.test"},
+            {name: "west", address: ""},
+        ])
+        show(panel("post-a", "country-a", "tally-a"))
+        await waitFor(() =>
+            expect(operations.some((op) => op.operationName === "GetHeldReportRequests")).toBe(true)
+        )
+        expect(screen.getByRole("button", {name: "signing.results.sendTo"})).toBeInTheDocument()
+        expect(
+            screen.queryByText("tally.transmissionPackage.destinationServers.handOver")
+        ).toBeNull()
+    })
+
+    it("shows the server's reason when the send is refused", async () => {
+        mockGranted = [IPermissions.MIRU_SEND]
+        mockSendError =
+            "Every destination of this package receives it by hand: download it and hand it over."
+        show(panel("post-a", "country-a", "tally-a"))
+        fireEvent.click(screen.getByRole("button", {name: "signing.results.sendTo"}))
+        fireEvent.click(
+            screen.getByRole("button", {
+                name: "tally.transmissionPackage.actions.send.dialog.confirm",
+            })
+        )
+        expect(await screen.findByText(mockSendError)).toBeInTheDocument()
+        expect(mockNotify).toHaveBeenCalledWith(mockSendError, {type: "error"})
+        expect(mockNotify).not.toHaveBeenCalledWith("miruExport.send.error", {type: "error"})
     })
 })
 
@@ -554,6 +615,40 @@ describe("held report request links", () => {
         )
         await new Promise((settle) => setTimeout(settle, 50))
         expect(operations).toEqual([])
+    })
+})
+
+describe("released report download labels", () => {
+    it.each<[string, Record<string, unknown>, string]>([
+        ["new embedded signatures", {pdf_signatures_embedded: true}, "downloadSigned"],
+        ["earlier PAdES revision", {revision: 2}, "downloadSigned"],
+        ["detached approvals", {sha256: "ab".repeat(32)}, "downloadReportPdf"],
+        ["invalid revision", {revision: 0}, "downloadReportPdf"],
+        [
+            "explicit false takes precedence",
+            {pdf_signatures_embedded: false, revision: 2},
+            "downloadReportPdf",
+        ],
+    ])("labels %s accurately", (_case, result, label) => {
+        const panel = {
+            request: {
+                id: "released",
+                action: SigningAction.GenerateReports,
+                status: SigningRequestStatus.Executed,
+                election_event_id: EVENT_ID,
+                execution_result: {document_id: "released-pdf", ...result},
+            },
+        } as unknown as ISigningPanelData
+        render(
+            <ApolloProvider client={client}>
+                <ReportCompletionActions data={panel} />
+            </ApolloProvider>
+        )
+        expect(screen.getByRole("button", {name: `signing.results.${label}`})).toBeInTheDocument()
+        const otherLabel = label === "downloadSigned" ? "downloadReportPdf" : "downloadSigned"
+        expect(
+            screen.queryByRole("button", {name: `signing.results.${otherLabel}`})
+        ).not.toBeInTheDocument()
     })
 })
 
@@ -654,6 +749,27 @@ describe("report transmission entry point", () => {
             "create-package",
             "package-task",
         ])
+    })
+
+    it("shows the server's refusal and follows no task when the package can't start", async () => {
+        mockGranted = [IPermissions.MIRU_CREATE, IPermissions.SIGN_GENERATE_ELECTION_RETURNS]
+        mockPackage = undefined
+        const reason = "election (post-a): has no MIRU annotations"
+        mockCreateAnswer = {error_msg: reason, task_execution: null}
+        await openTransmission()
+        expect(await screen.findByRole("alert")).toHaveTextContent(reason)
+        expect(mockWidgetFail).toHaveBeenCalledWith("create-package")
+        expect(mockSetWidgetTask).not.toHaveBeenCalled()
+        expect(mockNavigate).not.toHaveBeenCalled()
+    })
+
+    it("treats an answer without a task as a failure", async () => {
+        mockGranted = [IPermissions.MIRU_CREATE, IPermissions.SIGN_GENERATE_ELECTION_RETURNS]
+        mockPackage = undefined
+        mockCreateAnswer = {error_msg: null, task_execution: null}
+        await openTransmission()
+        expect(await screen.findByRole("alert")).toHaveTextContent("miruExport.create.error")
+        expect(mockSetWidgetTask).not.toHaveBeenCalled()
     })
 
     it("requires creation permission when no package exists", async () => {

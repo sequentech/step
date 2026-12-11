@@ -136,8 +136,8 @@ public class AuthorizedElectionsUserAttributeMapper extends AbstractOIDCProtocol
     String attributeName = mappingModel.getConfig().get(ProtocolMapperUtils.USER_ATTRIBUTE);
     boolean aggregateAttrs =
         Boolean.valueOf(mappingModel.getConfig().get(ProtocolMapperUtils.AGGREGATE_ATTRS));
-    Collection<String> attributeValue =
-        KeycloakModelUtils.resolveAttribute(user, attributeName, aggregateAttrs);
+    List<String> attributeValue =
+        nonBlankValues(KeycloakModelUtils.resolveAttribute(user, attributeName, aggregateAttrs));
 
     Map<String, String> electionsExternalIds;
     String tenantId = null;
@@ -161,7 +161,7 @@ public class AuthorizedElectionsUserAttributeMapper extends AbstractOIDCProtocol
     List<String> authorizedElectionIds = new ArrayList<>();
 
     // Priority 1: If user has explicit election assignments (as external IDs), use them
-    if (attributeValue != null && !attributeValue.isEmpty()) {
+    if (!attributeValue.isEmpty()) {
       log.infov(
           "User has explicitly authorized elections: {0}",
           attributeValue.stream().collect(Collectors.joining("|")));
@@ -170,11 +170,11 @@ public class AuthorizedElectionsUserAttributeMapper extends AbstractOIDCProtocol
       authorizedElectionIds.addAll(attributeValue);
     } else {
       // Priority 2: Check if user has area-id attribute
-      Collection<String> areaIdAttribute =
-          KeycloakModelUtils.resolveAttribute(user, AREA_ID_ATTRIBUTE, false);
+      List<String> areaIdAttribute =
+          nonBlankValues(KeycloakModelUtils.resolveAttribute(user, AREA_ID_ATTRIBUTE, false));
 
-      if (areaIdAttribute != null && !areaIdAttribute.isEmpty()) {
-        String areaId = areaIdAttribute.iterator().next(); // Take first area-id if multiple exist
+      if (!areaIdAttribute.isEmpty()) {
+        String areaId = areaIdAttribute.get(0); // Take first area-id if multiple exist
         log.infov("User has area-id: {0}, looking up area-based elections", areaId);
 
         try {
@@ -238,6 +238,17 @@ public class AuthorizedElectionsUserAttributeMapper extends AbstractOIDCProtocol
       OIDCAttributeMapperHelper.mapClaim(token, mappingModel, result);
     }
     putElectionEventIdClaim(token, electionEventId);
+  }
+
+  /**
+   * The values of an attribute that say something. A blank value ("" or whitespace) assigns
+   * nothing, so an attribute holding only blank values counts as missing.
+   */
+  static List<String> nonBlankValues(Collection<String> values) {
+    if (values == null) {
+      return List.of();
+    }
+    return values.stream().filter(value -> value != null && !value.isBlank()).toList();
   }
 
   static void putElectionEventIdClaim(IDToken token, String electionEventId) {

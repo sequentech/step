@@ -78,7 +78,7 @@ test("a mismatched ballot ID conceals selections after a valid verification", as
     const changed = (hash.startsWith("0") ? "1" : "0") + hash.slice(1)
     await page.getByRole("textbox", {name: "Ballot ID", exact: true}).fill(changed)
     await page.getByRole("button", {name: "Next", exact: true}).click()
-    await expect(page.getByText("Does’t match the decoded ballot ID")).toBeVisible()
+    await expect(page.getByText("Doesn’t match the decoded Ballot ID")).toBeVisible()
     await expect(page.getByText("Alice Example", {exact: true})).toHaveCount(0)
     await expect(page.getByRole("heading", {name: "Verify your ballot selections"})).toHaveCount(0)
 })

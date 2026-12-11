@@ -596,6 +596,11 @@ pub struct Settings {
     /// selector not named here takes the portal's translated words.
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub selectors: IndexMap<ScopeSelector, SelectorWords>,
+
+    /// How attack detections are counted until a detection feed is
+    /// connected. Absent: [`DetectionSettings::default`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detections: Option<DetectionSettings>,
 }
 
 impl Settings {
@@ -605,11 +610,67 @@ impl Settings {
             .unwrap_or(super::payload::UNKNOWN_LABEL)
     }
 
+    pub fn detections(&self) -> DetectionSettings {
+        self.detections.clone().unwrap_or_default()
+    }
+
     pub fn selector_words(
         &self,
         selector: ScopeSelector,
     ) -> Option<&SelectorWords> {
         self.selectors.get(&selector)
+    }
+}
+
+/// The thresholds of the interim attack detection rules, each over one
+/// quarter hour of UTC, the grain of the sign-in counters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DetectionSettings {
+    /// Who delivers the detection feed these rules stand in for: the
+    /// widget's notice names them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+
+    /// Sign-in failures for usernames that match no account that make a
+    /// quarter hour a credential stuffing detection.
+    #[serde(default = "default_credential_stuffing_failures")]
+    pub credential_stuffing_failures: u64,
+
+    /// Password reset requests, each a code or a new password sent by
+    /// message, that make a quarter hour an OTP abuse detection.
+    #[serde(default = "default_otp_abuse_requests")]
+    pub otp_abuse_requests: u64,
+}
+
+pub const DEFAULT_CREDENTIAL_STUFFING_FAILURES: u64 = 20;
+pub const DEFAULT_OTP_ABUSE_REQUESTS: u64 = 20;
+
+fn default_credential_stuffing_failures() -> u64 {
+    DEFAULT_CREDENTIAL_STUFFING_FAILURES
+}
+
+fn default_otp_abuse_requests() -> u64 {
+    DEFAULT_OTP_ABUSE_REQUESTS
+}
+
+impl Default for DetectionSettings {
+    fn default() -> Self {
+        Self {
+            owner: None,
+            credential_stuffing_failures: DEFAULT_CREDENTIAL_STUFFING_FAILURES,
+            otp_abuse_requests: DEFAULT_OTP_ABUSE_REQUESTS,
+        }
+    }
+}
+
+impl DetectionSettings {
+    /// The owner as the notice names them: trimmed, `None` when blank.
+    pub fn owner(&self) -> Option<&str> {
+        self.owner
+            .as_deref()
+            .map(str::trim)
+            .filter(|owner| !owner.is_empty())
     }
 }
 

@@ -62,7 +62,7 @@ const meta = {
                         },
                     },
                 }),
-                // The dev fake provider routes are mounted: the Sent messages tab shows.
+                // The dev local provider routes are mounted: the Sent messages tab shows.
                 MessagingFakeProviderMessages: () => ({
                     data: {messaging_fake_provider_messages: {messages: secondOrgSentMessages()}},
                 }),

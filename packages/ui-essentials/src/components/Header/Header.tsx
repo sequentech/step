@@ -10,7 +10,7 @@ import PageLimit from "../PageLimit/PageLimit"
 import {theme} from "../../services/theme"
 import {styled} from "@mui/material/styles"
 import {Box, Button, Stack, Tooltip, TooltipProps, tooltipClasses} from "@mui/material"
-import Version from "../Version/Version"
+import Version, {BUILD_HASH_PREFIX_LENGTH} from "../Version/Version"
 import LogoutIcon from "@mui/icons-material/Logout"
 import Dialog from "../Dialog/Dialog"
 import {useTranslation} from "react-i18next"
@@ -207,7 +207,11 @@ export default function Header({
                             sx={{gap: {xs: "11px", lg: "31px"}}}
                         >
                             <Version version={appVersion ?? {main: "0.0.0"}} />
-                            <Version header="hash.header" version={appHash ?? {main: "-"}} />
+                            <Version
+                                header="hash.header"
+                                version={appHash ?? {main: "-"}}
+                                maxLength={BUILD_HASH_PREFIX_LENGTH}
+                            />
                             {accessibilitySettingsPolicy ===
                             EVoterAccessibilitySettingsPolicy.ENABLED ? (
                                 <AccessibilityMenu />

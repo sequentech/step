@@ -24,19 +24,26 @@ import AddIcon from "@mui/icons-material/Add"
 import {useTranslation} from "react-i18next"
 import {PluginErrorCode, PluginHost, PluginRequestError, errorMessage} from "../contracts"
 import {
+    Edge,
     Operation,
     Permission,
     ProjectDetail,
     ProjectState,
     Saved,
     Task,
+    TaskKind,
+    adjustTask,
     byOrder,
+    clampDays,
+    defaultStart,
+    effectiveEdge,
     formatDate,
     isDirty,
-    moveTask,
     newTask,
+    nextOrder,
+    taskErrors,
 } from "./model"
-import {Timeline} from "./Timeline"
+import {NEW_ID, Timeline} from "./Timeline"
 import {TaskEditor} from "./TaskEditor"
 import {History} from "./History"
 import {NavigationGuard} from "../NavigationGuard"
@@ -90,7 +97,12 @@ export const ProjectView: React.FC<Props> = ({host, projectId, onBack}) => {
     const [conflict, setConflict] = useState<Saved<Task> | null>(null)
     const [guard, setGuard] = useState<Guard | null>(null)
     const [confirmDelete, setConfirmDelete] = useState(false)
-    const [notice, setNotice] = useState<{severity: "success" | "error"; text: string} | null>(null)
+    const [notice, setNotice] = useState<{
+        severity: "success" | "error" | "info"
+        text: string
+    } | null>(null)
+    /** The row whose title is edited on the chart; the same draft as the editor's title. */
+    const [renaming, setRenaming] = useState<string | null>(null)
     const [revision, setRevision] = useState(0)
     const [moving, setMoving] = useState<string[]>([])
     const movingNow = useRef(new Set<string>())
@@ -118,6 +130,8 @@ export const ProjectView: React.FC<Props> = ({host, projectId, onBack}) => {
     const archived = project?.data.state === ProjectState.Archived
     const editable = canWrite && !archived
     const selectedId = selection.kind === "task" ? selection.id : null
+    /** The timeline row of the open draft, saved or new. */
+    const openId = selection.kind === "new" ? NEW_ID : selectedId
     const savedTask = selectedId ? detail?.tasks.find((task) => task.id === selectedId) : undefined
     const dirty = Boolean(
         draft && editable && (isDirty(draft.task, draft.baseline) || pendingDates)
@@ -173,26 +187,80 @@ export const ProjectView: React.FC<Props> = ({host, projectId, onBack}) => {
         setConflict(null)
         setPendingDates(false)
         setGuard(null)
+        setRenaming(null)
+    }
+
+    const open = (task: Saved<Task>) => {
+        clearPanel()
+        setSelection({kind: "task", id: task.id})
+        setDraft({task: task.data, baseline: task.data, version: task.version})
     }
 
     const select = (task: Saved<Task>) => {
-        if (selectedId === task.id) return focusPanel()
+        if (openId === task.id) return focusPanel()
         guarded(t("projects.unsaved.actions.open", {title: task.data.title}), () => {
-            clearPanel()
-            setSelection({kind: "task", id: task.id})
-            setDraft({task: task.data, baseline: task.data, version: task.version})
+            open(task)
             focusPanel()
         })
     }
 
-    const addTask = () =>
+    /**
+     * Opens a task, or the open draft, with its title editable on its bar. The
+     * details stay open under the row; both edit the same draft.
+     */
+    const rename = (task: Saved<Task>) => {
+        if (!editable || busy) return
+        if (openId === task.id) return setRenaming(task.id)
+        guarded(t("projects.unsaved.actions.open", {title: task.data.title}), () => {
+            open(task)
+            setRenaming(task.id)
+        })
+    }
+
+    /** `inline` starts with the title on the chart; otherwise focus goes to the details. */
+    const addTask = (kind: TaskKind = TaskKind.Task, inline = false) =>
         guarded(t("projects.unsaved.actions.add"), () => {
             clearPanel()
-            const blank = newTask(timezone, detail?.tasks.length ?? 0)
+            const tasks = detail?.tasks ?? []
+            const blank = newTask(timezone, nextOrder(tasks), kind, defaultStart(tasks, timezone))
             setSelection({kind: "new"})
             setDraft({task: blank, baseline: blank, version: null})
-            focusPanel()
+            if (inline) setRenaming(NEW_ID)
+            else focusPanel()
         })
+
+    const setTitle = (title: string) =>
+        setDraft((previous) => previous && {...previous, task: {...previous.task, title}})
+
+    /** Enter: saves through the same path as the editor, or shows what blocks it. */
+    const commitRename = () => {
+        if (!draft || busy) return
+        const errors = taskErrors(draft.task)
+        // Keep typing; the editor under the row says why.
+        if (errors.includes("title")) return
+        const id = renaming
+        setRenaming(null)
+        if (draft.version !== null && !isDirty(draft.task, draft.baseline) && !pendingDates) {
+            if (id) setReturnFocus({id})
+            return
+        }
+        if (!errors.length && !pendingDates) void save({inline: true})
+        else focusPanel()
+    }
+
+    /** Escape: only the title goes back; every other unsaved change stays. */
+    const cancelRename = () => {
+        const id = renaming
+        setRenaming(null)
+        setDraft(
+            (previous) =>
+                previous && {
+                    ...previous,
+                    task: {...previous.task, title: previous.baseline.title},
+                }
+        )
+        if (id) setReturnFocus({id})
+    }
 
     const close = () => {
         const id = selectedId
@@ -225,7 +293,8 @@ export const ProjectView: React.FC<Props> = ({host, projectId, onBack}) => {
         }
     }
 
-    const save = async () => {
+    /** The one write path for the draft, from the editor or the chart. */
+    const save = async ({inline = false}: {inline?: boolean} = {}) => {
         if (!draft || !project || busy) return
         const token = edit.current
         setBusy(true)
@@ -243,6 +312,7 @@ export const ProjectView: React.FC<Props> = ({host, projectId, onBack}) => {
                 setSelection({kind: "task", id: saved.id})
                 setDraft({task: saved.data, baseline: saved.data, version: saved.version})
                 setConflict(null)
+                if (inline) setReturnFocus({id: saved.id})
             }
             setNotice({
                 severity: "success",
@@ -250,7 +320,11 @@ export const ProjectView: React.FC<Props> = ({host, projectId, onBack}) => {
             })
             setRevision((value) => value + 1)
         } catch (cause) {
-            if (token === edit.current) failed(cause)
+            if (token === edit.current) {
+                failed(cause)
+                // The alert and the kept text are in the details under the row.
+                if (inline) focusPanel()
+            }
         } finally {
             setBusy(false)
         }
@@ -258,6 +332,7 @@ export const ProjectView: React.FC<Props> = ({host, projectId, onBack}) => {
 
     const loadTheirs = () => {
         if (!conflict) return
+        setRenaming(null)
         replaceTask(conflict)
         setDraft({task: conflict.data, baseline: conflict.data, version: conflict.version})
         setConflict(null)
@@ -300,26 +375,36 @@ export const ProjectView: React.FC<Props> = ({host, projectId, onBack}) => {
         }
     }
 
+    /** A resize that the minimum span stops entirely is announced, not silent. */
+    const blockedResize = (data: Task, edge: Edge, days: number) =>
+        days !== 0 && effectiveEdge(data, edge) !== "move" && clampDays(data, edge, days) === 0
+
     /**
-     * The open task's move changes only its draft; any other task is saved at
-     * once. A task's next move waits for its previous versioned write.
+     * The open draft's move or resize changes only the draft; any other task is
+     * saved at once. A task's next move waits for its previous versioned write.
      */
-    const move = async (task: Saved<Task>, days: number, resize: boolean) => {
+    const move = async (task: Saved<Task>, edge: Edge, days: number) => {
         if (!project || movingNow.current.has(task.id)) return
-        if (task.id === selectedId && draft) {
-            if (!busy) {
-                setDraft(
-                    (previous) =>
-                        previous && {
-                            ...previous,
-                            task: moveTask(previous.task, days, resize, timezone),
-                        }
-                )
+        if (task.id === openId && draft) {
+            if (busy) return
+            if (blockedResize(draft.task, edge, days)) {
+                setNotice({severity: "info", text: t("projects.notices.minSpan")})
             }
+            setDraft(
+                (previous) =>
+                    previous && {
+                        ...previous,
+                        task: adjustTask(previous.task, edge, days, timezone),
+                    }
+            )
             return
         }
-        const moved = moveTask(task.data, days, resize, timezone)
-        if (moved === task.data) return
+        const moved = adjustTask(task.data, edge, days, timezone)
+        if (moved === task.data) {
+            if (blockedResize(task.data, edge, days))
+                setNotice({severity: "info", text: t("projects.notices.minSpan")})
+            return
+        }
         movingNow.current.add(task.id)
         setMoving((ids) => [...ids, task.id])
         replaceTask({...task, data: moved})
@@ -342,9 +427,22 @@ export const ProjectView: React.FC<Props> = ({host, projectId, onBack}) => {
             setRevision((value) => value + 1)
         } catch (cause) {
             replaceTask(task)
-            setNotice({severity: "error", text: errorMessage(cause)})
-            if (cause instanceof PluginRequestError && cause.code === PluginErrorCode.Conflict)
-                void load()
+            const refused =
+                cause instanceof PluginRequestError && cause.code === PluginErrorCode.Conflict
+                    ? cause
+                    : null
+            const conflicted = refused !== null
+            const current = refused?.current as Saved<Task> | undefined
+            setNotice({
+                severity: "error",
+                text: current?.updated_by_name
+                    ? t("projects.notices.moveConflict", {
+                          title: task.data.title,
+                          actor: current.updated_by_name,
+                      })
+                    : errorMessage(cause),
+            })
+            if (conflicted) void load()
         } finally {
             movingNow.current.delete(task.id)
             setMoving((ids) => ids.filter((id) => id !== task.id))
@@ -483,7 +581,7 @@ export const ProjectView: React.FC<Props> = ({host, projectId, onBack}) => {
                             variant="contained"
                             startIcon={<AddIcon />}
                             disabled={busy}
-                            onClick={addTask}
+                            onClick={() => addTask()}
                         >
                             {t("projects.detail.addTask")}
                         </Button>
@@ -504,168 +602,203 @@ export const ProjectView: React.FC<Props> = ({host, projectId, onBack}) => {
                     task.id === selectedId && draft
                         ? {
                               ...task,
-                              data: {...task.data, start: draft.task.start, end: draft.task.end},
+                              // The bar shows the draft; its saved title stays in its name.
+                              data: {
+                                  ...task.data,
+                                  type: draft.task.type,
+                                  status: draft.task.status,
+                                  start: draft.task.start,
+                                  end: draft.task.end,
+                              },
                           }
                         : task
                 )}
+                ghost={selection.kind === "new" && draft ? draft.task : null}
+                draft={draft && openId ? {id: openId, title: draft.task.title, dirty} : null}
                 timezone={timezone}
-                selected={selectedId}
+                selected={openId}
                 editable={editable}
-                pending={busy && selectedId ? [...moving, selectedId] : moving}
+                busy={busy}
+                pending={busy && openId ? [...moving, openId] : moving}
                 onSelect={select}
-                onMove={(task, days, resize) => void move(task, days, resize)}
-            />
-            <Paper
-                variant="outlined"
-                component="section"
-                aria-labelledby="projects-panel-title"
-                id="project-task-details"
-                sx={{mt: 2, ...(draft ? {} : {borderStyle: "dashed"})}}
-            >
-                {draft ? (
-                    <>
-                        <Stack
-                            direction="row"
-                            alignItems="center"
-                            spacing={1.5}
-                            sx={{
-                                px: {xs: 2, md: 3},
-                                py: 1.25,
-                                borderBottom: 1,
-                                borderColor: "divider",
-                            }}
+                onAdjust={(task, edge, days) => void move(task, edge, days)}
+                renaming={renaming}
+                onRename={rename}
+                onRenameChange={setTitle}
+                onRenameCommit={commitRename}
+                onRenameCancel={cancelRename}
+                onRenameBlur={() => setRenaming(null)}
+                onAdd={editable ? (kind) => addTask(kind, true) : undefined}
+                // The one details section and editor, mounted under the open row.
+                details={
+                    draft ? (
+                        <Paper
+                            variant="outlined"
+                            component="section"
+                            aria-labelledby="projects-panel-title"
+                            id="project-task-details"
                         >
-                            <Typography
-                                id="projects-panel-title"
-                                ref={heading}
-                                tabIndex={-1}
-                                variant="h6"
-                                component="h2"
-                                color="primary"
-                                sx={{outline: "none", minWidth: 0}}
-                            >
-                                {panelTitle}
-                            </Typography>
-                            {savedTask && (
-                                <Typography
-                                    variant="body2"
-                                    color="text.secondary"
-                                    noWrap
-                                    sx={{flex: 1, minWidth: 0}}
+                            <>
+                                <Stack
+                                    direction="row"
+                                    alignItems="center"
+                                    spacing={1.5}
+                                    sx={{
+                                        px: {xs: 2, md: 3},
+                                        py: 1.25,
+                                        borderBottom: 1,
+                                        borderColor: "divider",
+                                    }}
                                 >
-                                    {savedTask.data.title}
-                                </Typography>
-                            )}
-                            <IconButton
-                                aria-label={t("projects.panel.close")}
-                                disabled={busy}
-                                onClick={() => guarded(t("projects.unsaved.actions.close"), close)}
-                                sx={{ml: "auto"}}
-                            >
-                                <CloseIcon />
-                            </IconButton>
-                        </Stack>
-                        <Box
-                            sx={{p: {xs: 2, md: 3}}}
-                            onKeyDown={(event) => {
-                                if (event.key === "Escape" && !guard && !confirmDelete) {
-                                    event.stopPropagation()
-                                    guarded(t("projects.unsaved.actions.close"), close)
-                                }
-                            }}
-                        >
-                            <Stack spacing={2} sx={{mb: guard || conflict || panelError ? 2 : 0}}>
-                                {guard && (
-                                    <Alert severity="warning" role="alert">
-                                        {t("projects.unsaved.body", {action: guard.action})}
-                                        <Stack
-                                            direction="row"
-                                            spacing={1}
-                                            flexWrap="wrap"
-                                            useFlexGap
-                                            sx={{mt: 1}}
+                                    <Typography
+                                        id="projects-panel-title"
+                                        ref={heading}
+                                        tabIndex={-1}
+                                        variant="h6"
+                                        component="h2"
+                                        color="primary"
+                                        sx={{outline: "none", minWidth: 0}}
+                                    >
+                                        {panelTitle}
+                                    </Typography>
+                                    {savedTask && (
+                                        <Typography
+                                            variant="body2"
+                                            color="text.secondary"
+                                            noWrap
+                                            sx={{flex: 1, minWidth: 0}}
                                         >
-                                            <Button
-                                                ref={keepEditing}
-                                                color="inherit"
-                                                variant="outlined"
-                                                size="small"
-                                                onClick={() => {
-                                                    guard.reset?.()
-                                                    setGuard(null)
-                                                }}
-                                            >
-                                                {t("projects.unsaved.keep")}
-                                            </Button>
-                                            <Button
-                                                color="error"
-                                                size="small"
-                                                onClick={() => {
-                                                    const {proceed} = guard
-                                                    setGuard(null)
-                                                    setDraft(null)
-                                                    setPendingDates(false)
-                                                    setDiscarded(() => proceed)
-                                                }}
-                                            >
-                                                {t("projects.unsaved.discard")}
-                                            </Button>
-                                        </Stack>
-                                    </Alert>
-                                )}
-                                {conflict && (
-                                    <Alert severity="warning" role="alert">
-                                        {t("projects.conflict.body", {
-                                            actor: conflict.updated_by_name,
-                                            at: formatDate(conflict.updated_at, timezone),
-                                        })}
-                                        <Box sx={{mt: 1}}>
-                                            <Button
-                                                color="inherit"
-                                                variant="outlined"
-                                                size="small"
-                                                onClick={loadTheirs}
-                                            >
-                                                {t("projects.conflict.load")}
-                                            </Button>
-                                        </Box>
-                                    </Alert>
-                                )}
-                                {panelError && (
-                                    <Alert severity="error" role="alert">
-                                        {panelError}
-                                    </Alert>
-                                )}
-                            </Stack>
-                            <TaskEditor
-                                key={`${selection.kind === "task" ? selection.id : "new"}:${draft.version ?? 0}`}
-                                draft={draft.task}
-                                setDraft={(task) =>
-                                    setDraft((previous) => previous && {...previous, task})
-                                }
-                                timezone={timezone}
-                                editable={editable}
-                                busy={busy}
-                                existing={selection.kind === "task"}
-                                onSave={() => void save()}
-                                onDelete={() => setConfirmDelete(true)}
-                                onCancel={() => guarded(t("projects.unsaved.actions.close"), close)}
-                                onPendingChange={setPendingDates}
-                            />
-                            {selectedId && (
-                                <Box sx={{mt: 3}}>
-                                    <History
-                                        host={host}
-                                        projectId={project.id}
-                                        taskId={selectedId}
+                                            {savedTask.data.title}
+                                        </Typography>
+                                    )}
+                                    <IconButton
+                                        aria-label={t("projects.panel.close")}
+                                        disabled={busy}
+                                        onClick={() =>
+                                            guarded(t("projects.unsaved.actions.close"), close)
+                                        }
+                                        sx={{ml: "auto"}}
+                                    >
+                                        <CloseIcon />
+                                    </IconButton>
+                                </Stack>
+                                <Box
+                                    sx={{p: {xs: 2, md: 3}}}
+                                    onKeyDown={(event) => {
+                                        if (event.key === "Escape" && !guard && !confirmDelete) {
+                                            event.stopPropagation()
+                                            guarded(t("projects.unsaved.actions.close"), close)
+                                        }
+                                    }}
+                                >
+                                    <Stack
+                                        spacing={2}
+                                        sx={{mb: guard || conflict || panelError ? 2 : 0}}
+                                    >
+                                        {guard && (
+                                            <Alert severity="warning" role="alert">
+                                                {t("projects.unsaved.body", {action: guard.action})}
+                                                <Stack
+                                                    direction="row"
+                                                    spacing={1}
+                                                    flexWrap="wrap"
+                                                    useFlexGap
+                                                    sx={{mt: 1}}
+                                                >
+                                                    <Button
+                                                        ref={keepEditing}
+                                                        color="inherit"
+                                                        variant="outlined"
+                                                        size="small"
+                                                        onClick={() => {
+                                                            guard.reset?.()
+                                                            setGuard(null)
+                                                        }}
+                                                    >
+                                                        {t("projects.unsaved.keep")}
+                                                    </Button>
+                                                    <Button
+                                                        color="error"
+                                                        size="small"
+                                                        onClick={() => {
+                                                            const {proceed} = guard
+                                                            setGuard(null)
+                                                            setDraft(null)
+                                                            setPendingDates(false)
+                                                            setRenaming(null)
+                                                            setDiscarded(() => proceed)
+                                                        }}
+                                                    >
+                                                        {t("projects.unsaved.discard")}
+                                                    </Button>
+                                                </Stack>
+                                            </Alert>
+                                        )}
+                                        {conflict && (
+                                            <Alert severity="warning" role="alert">
+                                                {t("projects.conflict.body", {
+                                                    actor: conflict.updated_by_name,
+                                                    at: formatDate(conflict.updated_at, timezone),
+                                                })}
+                                                <Box sx={{mt: 1}}>
+                                                    <Button
+                                                        color="inherit"
+                                                        variant="outlined"
+                                                        size="small"
+                                                        onClick={loadTheirs}
+                                                    >
+                                                        {t("projects.conflict.load")}
+                                                    </Button>
+                                                </Box>
+                                            </Alert>
+                                        )}
+                                        {panelError && (
+                                            <Alert severity="error" role="alert">
+                                                {panelError}
+                                            </Alert>
+                                        )}
+                                    </Stack>
+                                    <TaskEditor
+                                        key={`${selection.kind === "task" ? selection.id : "new"}:${draft.version ?? 0}`}
+                                        draft={draft.task}
+                                        setDraft={(task) =>
+                                            setDraft((previous) => previous && {...previous, task})
+                                        }
                                         timezone={timezone}
-                                        revision={revision}
+                                        editable={editable}
+                                        busy={busy}
+                                        existing={selection.kind === "task"}
+                                        onSave={() => void save()}
+                                        onDelete={() => setConfirmDelete(true)}
+                                        onCancel={() =>
+                                            guarded(t("projects.unsaved.actions.close"), close)
+                                        }
+                                        onPendingChange={setPendingDates}
                                     />
+                                    {selectedId && (
+                                        <Box sx={{mt: 3}}>
+                                            <History
+                                                host={host}
+                                                projectId={project.id}
+                                                taskId={selectedId}
+                                                timezone={timezone}
+                                                revision={revision}
+                                            />
+                                        </Box>
+                                    )}
                                 </Box>
-                            )}
-                        </Box>
-                    </>
-                ) : (
+                            </>
+                        </Paper>
+                    ) : null
+                }
+            />
+            {!draft && (
+                <Paper
+                    variant="outlined"
+                    component="section"
+                    aria-labelledby="projects-panel-title"
+                    sx={{mt: 2, borderStyle: "dashed"}}
+                >
                     <Box sx={{px: {xs: 2, md: 3}, py: 2}}>
                         <Typography
                             id="projects-panel-title"
@@ -685,8 +818,8 @@ export const ProjectView: React.FC<Props> = ({host, projectId, onBack}) => {
                             />
                         </Box>
                     </Box>
-                )}
-            </Paper>
+                </Paper>
+            )}
             <Dialog open={confirmDelete} onClose={() => setConfirmDelete(false)}>
                 <DialogTitle>{t("projects.deleteDialog.title")}</DialogTitle>
                 <DialogContent>

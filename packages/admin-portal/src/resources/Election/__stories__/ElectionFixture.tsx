@@ -65,7 +65,11 @@ export const electionFlag = fn()
 export async function setUpElections(
     {reads, empty, writeError}: ElectionServices,
     operations: Handlers = {},
-    records: {elections?: ReturnType<typeof elections>; contests?: ReturnType<typeof contests>} = {}
+    records: {
+        elections?: ReturnType<typeof elections>
+        contests?: ReturnType<typeof contests>
+        event?: ReturnType<typeof eventRecord>
+    } = {}
 ) {
     await initCore()
     lastCreated.mockClear()
@@ -74,7 +78,7 @@ export async function setUpElections(
         {
             [RESOURCE]: empty ? [] : (records.elections ?? elections()),
             sequent_backend_contest: records.contests ?? contests(),
-            sequent_backend_election_event: [eventRecord()],
+            sequent_backend_election_event: [records.event ?? eventRecord()],
             sequent_backend_tenant: [tenantRecord],
             sequent_backend_document: [],
         },

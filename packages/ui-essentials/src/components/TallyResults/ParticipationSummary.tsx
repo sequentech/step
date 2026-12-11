@@ -14,14 +14,8 @@ import {
     TableRow,
     Typography,
 } from "@mui/material"
-import type {Props as ApexChartProps} from "react-apexcharts"
-import {
-    RESPONSIVE_PIE_OPTIONS,
-    TALLY_RESULTS_PIE_HEIGHT,
-    TALLY_RESULTS_PIE_PANEL_WIDTH,
-} from "./constants"
-import {Chart, ChartPanel} from "./ChartPanel"
-import {withEscapedChartText} from "../../services/chartOptions"
+import {TALLY_RESULTS_PIE_PANEL_WIDTH} from "./constants"
+import {ChartPanel, PieChart} from "./ChartPanel"
 import {ParticipationByChannel} from "./ParticipationByChannel"
 import type {
     NumericValue,
@@ -192,29 +186,15 @@ export const ParticipationSummaryChart: React.FC<ParticipationSummaryChartProps>
         () => buildParticipationChartData(result, mergedLabels),
         [result, mergedLabels]
     )
-    const chartOptions = useMemo<ApexChartProps>(
-        () => ({
-            options: withEscapedChartText({
-                labels: chartData.map((item) => item.label),
-                legend: {
-                    position: "right",
-                },
-                responsive: RESPONSIVE_PIE_OPTIONS,
-            }),
-            series: chartData.map((item) => item.value),
-        }),
-        [chartData]
-    )
+    const chartLabels = useMemo(() => chartData.map((item) => item.label), [chartData])
+    const chartSeries = useMemo(() => chartData.map((item) => item.value), [chartData])
 
     return (
         <ChartPanel title={chartName} className="seq-tally-results-participation-chart">
-            <Chart
+            <PieChart
                 className="seq-tally-results-participation-chart__chart"
-                options={chartOptions.options}
-                series={chartOptions.series}
-                type="pie"
-                width="100%"
-                height={TALLY_RESULTS_PIE_HEIGHT}
+                labels={chartLabels}
+                series={chartSeries}
             />
         </ChartPanel>
     )

@@ -52,6 +52,7 @@ pub async fn get_publication_elections(
             SELECT jsonb_build_object('id', id,
                 'tenant_id', tenant_id,
                 'election_event_id', election_event_id,
+                'external_id', external_id,
                 'annotations', annotations,
                 'created_at', created_at,
                 'description', description,

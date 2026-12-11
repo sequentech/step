@@ -88,6 +88,12 @@ const scopedTables = {
         predicate: viaTallySession,
         parent: "tally_session",
     },
+    // A task of a Post (a signed action's, meta#15628); a task of none
+    // stays visible to every admin of the tenant.
+    tasks_execution: {
+        predicate: unlessNull("election_id", viaElection),
+        parent: "election",
+    },
     tally_sheet: {predicate: viaElection, parent: "election"},
     tally_sheet_import_item: {predicate: viaElection, parent: "election"},
 }

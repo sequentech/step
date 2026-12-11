@@ -7,7 +7,7 @@ import {expect, userEvent, waitFor, within} from "storybook/test"
 import {i18n} from "@sequentech/ui-core"
 import {graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
-import {SigningAction, SigningRequirement} from "@/lib/signing/types"
+import {SIGNING_ACTIONS, SigningAction, SigningRequirement} from "@/lib/signing/types"
 import {EditElectionEventSignatures} from "./EditElectionEventSignatures"
 import {ruleOf} from "./signingSettings"
 import {
@@ -113,7 +113,10 @@ export const Ofov: Story = {
         await expect(
             await within(canvasElement).findByRole("button", {name: label("requests.exportCsv")})
         ).toBeVisible()
-        expect(reads()).toEqual(["GetSigningRequests"])
+        // The requests, and the held reports that title them.
+        await waitFor(() =>
+            expect([...reads()].sort()).toEqual(["GetHeldReportRequests", "GetSigningRequests"])
+        )
     },
 }
 
@@ -157,13 +160,16 @@ export const SecondOrganization: Story = {
         const canvas = within(canvasElement)
         const {rules, capacities} = organizationOf(Organization.StudentCouncil)
         // The tenant's own action names and roles; its Off rows stay listed.
+        // Design Publish applies Publish's rule, so it has no row of its own.
         await expect(
             await canvas.findByText(councilText("signing.actions.generate-election-returns.label"))
         ).toBeVisible()
         const [role] = capacities[SigningAction.GenerateElectionReturns]?.roles ?? []
         await expect(canvas.getAllByText(role.name)[0]).toBeVisible()
         const off = Object.values(SigningAction).filter(
-            (action) => ruleOf(action, rules).requirement === SigningRequirement.NotRequired
+            (action) =>
+                !SIGNING_ACTIONS[action].rulesFrom &&
+                ruleOf(action, rules).requirement === SigningRequirement.NotRequired
         )
         expect(canvas.getAllByText(label("protectedActions.off"))).toHaveLength(off.length)
     },

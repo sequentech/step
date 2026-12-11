@@ -14,6 +14,9 @@ export const EXPORT_ELECTION_EVENT_LOGS = gql`
         $electionId: String
         $areaId: String
         $username: String
+        $areaIds: [String!]
+        $accountKind: String
+        $tallyAuthorization: Boolean
     ) {
         export_election_event_logs(
             election_event_id: $electionEventId
@@ -25,6 +28,9 @@ export const EXPORT_ELECTION_EVENT_LOGS = gql`
             election_id: $electionId
             area_id: $areaId
             username: $username
+            area_ids: $areaIds
+            account_kind: $accountKind
+            tally_authorization: $tallyAuthorization
         ) {
             document_id
             task_execution {

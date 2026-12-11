@@ -8,6 +8,7 @@ use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_statistics::update_election_event_statistics;
 use crate::services::election_statistics::update_election_statistics;
 use crate::services::electoral_log::ElectoralLog;
+use crate::services::participation_authorization::ParticipationAuthorization;
 use crate::services::reports::template_time::{
     insert_template_time_variables, NotificationTimeContext,
 };
@@ -316,6 +317,7 @@ fn provider_templates(body: &SendTemplateBody) -> BTreeMap<MessageChannel, Provi
             ProviderTemplate {
                 name,
                 language: config.provider_language.clone().filter(|l| !l.is_empty()),
+                buttons: config.buttons.clone(),
             },
         ))
     })
@@ -586,6 +588,29 @@ pub trait RetryDirectory: Send + Sync {
     ) -> anyhow::Result<HashSet<String>>;
 }
 
+/// The voters a bulk send lists, a batch at a time: the event's (or the
+/// tenant's), only `user_ids` when the audience names them, and kept to the
+/// voters the send's grant lets its sender reach.
+pub fn bulk_send_filter(
+    tenant_id: &str,
+    election_event_id: Option<&str>,
+    realm: &str,
+    user_ids: Option<Vec<String>>,
+    participation: Option<&ParticipationAuthorization>,
+    limit: i32,
+    offset: i32,
+) -> ListUsersFilter {
+    ListUsersFilter {
+        election_event_id: election_event_id.map(str::to_string),
+        limit: Some(limit),
+        offset: Some(offset),
+        user_ids,
+        permitted_election_ids: participation.map(|grant| grant.election_ids.clone()),
+        election_areas: participation.and_then(|grant| grant.election_areas.clone()),
+        ..ListUsersFilter::new(tenant_id, realm)
+    }
+}
+
 /// A voter's current record, from Keycloak's database.
 pub async fn find_voter(
     hasura_transaction: &Transaction<'_>,
@@ -622,6 +647,7 @@ pub async fn find_voter(
             has_voted: None,
             permitted_election_ids: None,
             authorized_to_election_alias: None,
+            election_areas: None,
         },
     )
     .await?;
@@ -894,7 +920,7 @@ pub async fn send_template(
         .await
         .map_err(|err| format!("Error starting hasura transaction: {err}"))?;
 
-    let mut permitted_election_ids = None;
+    let mut participation = None;
     if let Some(recorded_id) = body.send_id.as_deref() {
         let recorded_id = Uuid::parse_str(recorded_id).map_err(anyhow::Error::from)?;
         if let Some(command) = crate::services::participation_authorization::authorized_bulk_send(
@@ -911,7 +937,7 @@ pub async fn send_template(
                     "Stored send scope does not match the queued command".into(),
                 ));
             }
-            permitted_election_ids = command.participation.map(|grant| grant.election_ids);
+            participation = command.participation;
             body = command.body;
         } else if crate::services::participation_authorization::needs_participation(&body) {
             return Err(Error::String(
@@ -920,7 +946,7 @@ pub async fn send_template(
         }
     }
     if crate::services::participation_authorization::needs_participation(&body)
-        && permitted_election_ids.is_none()
+        && participation.is_none()
     {
         return Err(Error::String(
             crate::services::participation_authorization::REAUTHORIZE_PARTICIPATION.into(),
@@ -1028,28 +1054,15 @@ pub async fn send_template(
             .await
             .with_context(|| "Error creating a transaction")?;
 
-        let filter = ListUsersFilter {
-            tenant_id: tenant_id.clone(),
-            election_event_id: election_event_id.clone(),
-            election_id: None,
-            area_id: None,
-            realm: realm.clone(),
-            search: None,
-            first_name: None,
-            last_name: None,
-            username: None,
-            email: None,
-            limit: Some(batch_size),
-            offset: Some(processed),
-            user_ids: user_ids.clone(),
-            attributes: None,
-            enabled: None,
-            email_verified: None,
-            sort: None,
-            has_voted: None,
-            permitted_election_ids: permitted_election_ids.clone(),
-            authorized_to_election_alias: None,
-        };
+        let filter = bulk_send_filter(
+            &tenant_id,
+            election_event_id.as_deref(),
+            &realm,
+            user_ids.clone(),
+            participation.as_ref(),
+            batch_size,
+            processed,
+        );
 
         let (users, total_count) = match audience_selection {
             AudienceSelection::NOT_VOTED | AudienceSelection::VOTED => {

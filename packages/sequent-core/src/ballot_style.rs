@@ -188,6 +188,7 @@ pub fn create_ballot_style(
         area_annotations,
         multi_contest_encoding_mode: Some(multi_contest_encoding_mode),
         ballot_box_key: None,
+        voter_credential_issuer: None,
     };
 
     let problems = slates::check_ballot_style(

@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
+import "@testing-library/jest-dom"
 import React, {StrictMode} from "react"
 import {act, createEvent, fireEvent, render, screen, waitFor, within} from "@testing-library/react"
 import {RouterProvider, createMemoryRouter, useNavigate} from "react-router-dom"
@@ -184,13 +185,15 @@ const Menu = () => {
 const setup = (
     roles: string[] = permissions.manager,
     entries = ["/home", "/plugins/projects"],
-    index = 1
+    index = 1,
+    extra: Partial<PluginHost> = {}
 ) => {
     const server = new FakeServer()
     const host: PluginHost = {
         execute: <T,>(operation: string, data: Record<string, unknown>) =>
             server.execute(operation, data) as Promise<T>,
         can: (permission) => roles.includes(permission),
+        ...extra,
     }
     const router = createMemoryRouter(
         [
@@ -217,7 +220,7 @@ const setup = (
 
 /** jsdom has no PointerEvent; set the pointer properties on the event itself. */
 const pointer = (
-    type: "pointerDown" | "pointerMove" | "pointerUp",
+    type: "pointerDown" | "pointerMove" | "pointerUp" | "pointerCancel",
     element: HTMLElement,
     properties: Record<string, number | string>
 ) => {
@@ -236,10 +239,36 @@ const select = async (title: RegExp) => {
 }
 const titleField = () => screen.getByLabelText(/projects.editor.title/) as HTMLInputElement
 const type = (value: string) => fireEvent.change(titleField(), {target: {value}})
+const renameField = () => screen.getByLabelText(/projects.timeline.renameLabel/) as HTMLInputElement
+const edge = (title: RegExp, which: "start" | "end") =>
+    bar(title).querySelector<HTMLElement>(`[data-edge="${which}"]`)!
+const saves = (server: FakeServer) =>
+    server.calls.filter(([name]) => name === Operation.SaveTask).map(([, data]) => data)
+
+/**
+ * jsdom lays nothing out, so the timeline is 2 px per day and too narrow for
+ * handles. At 2000 px, October is about 64.5 px per day: 130 px is two days.
+ */
+let widthSpy: jest.SpyInstance | null = null
+const wide = () => {
+    widthSpy = jest.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(2000)
+}
+/** Drags `from` by `dx` and releases on `on`, the bar that holds the capture. */
+const drag = (from: HTMLElement, on: HTMLElement, dx: number, pointerId = 1) => {
+    pointer("pointerDown", from, {button: 0, clientX: 300, pointerId, pointerType: "mouse"})
+    pointer("pointerMove", on, {clientX: 300 + dx, pointerId, pointerType: "mouse"})
+    pointer("pointerUp", on, {clientX: 300 + dx, pointerId, pointerType: "mouse"})
+    fireEvent.click(on)
+}
 
 beforeAll(() => {
     URL.createObjectURL = jest.fn(() => "blob:csv")
     URL.revokeObjectURL = jest.fn()
+})
+
+afterEach(() => {
+    widthSpy?.mockRestore()
+    widthSpy = null
 })
 
 test("a viewer reads every task without any way to change it", async () => {
@@ -336,6 +365,221 @@ test("dragging a bar saves a move of whole days", async () => {
         task: {start: "2026-10-30T08:00:00+08:00", end: "2026-10-31T08:00:00+08:00"},
     })
     expect(screen.queryByLabelText(/projects.editor.title/)).toBeNull()
+})
+
+test("dragging a start or end handle saves only that end", async () => {
+    wide()
+    const {server} = setup()
+    await open()
+    drag(edge(/Review/, "start"), bar(/Review/), -130)
+    await waitFor(() => expect(server.count(Operation.SaveTask)).toBe(1))
+    expect(saves(server)[0]).toMatchObject({
+        id: "t2",
+        expected_version: 1,
+        task: {start: "2026-10-18T08:00:00+08:00", end: "2026-10-21T08:00:00+08:00"},
+    })
+    await waitFor(() => expect(bar(/Review/).getAttribute("aria-busy")).toBeNull())
+    const prepare = bar(/Prepare/)
+    const twoDays = Number.parseFloat(getComputedStyle(prepare).width) * 2
+    expect(twoDays).toBeGreaterThan(0)
+    drag(edge(/Prepare/, "end"), prepare, twoDays)
+    await waitFor(() => expect(server.count(Operation.SaveTask)).toBe(2))
+    expect(saves(server)[1]).toMatchObject({
+        id: "t1",
+        task: {start: "2026-10-17T08:00:00+08:00", end: "2026-10-20T08:00:00+08:00"},
+    })
+    // Neither release opened the task.
+    expect(screen.queryByLabelText(/projects.editor.title/)).toBeNull()
+})
+
+test("a resize that would leave less than the minimum saves nothing and says why", async () => {
+    wide()
+    const {server} = setup()
+    await open()
+    drag(edge(/Review/, "end"), bar(/Review/), -130)
+    drag(edge(/Review/, "start"), bar(/Review/), 130)
+    fireEvent.keyDown(bar(/Review/), {key: "ArrowLeft", shiftKey: true})
+    expect(await screen.findByText("projects.notices.minSpan")).toBeTruthy()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(server.count(Operation.SaveTask)).toBe(0)
+})
+
+test("cancelled, escaped and foreign-pointer drags save nothing; the next click selects", async () => {
+    const {server} = setup()
+    await open()
+    const review = bar(/Review/)
+    pointer("pointerDown", review, {button: 0, clientX: 100, pointerId: 1, pointerType: "mouse"})
+    pointer("pointerMove", review, {clientX: 140, pointerId: 1, pointerType: "mouse"})
+    pointer("pointerCancel", review, {pointerId: 1, pointerType: "mouse"})
+    pointer("pointerUp", review, {clientX: 140, pointerId: 1, pointerType: "mouse"})
+
+    pointer("pointerDown", review, {button: 0, clientX: 100, pointerId: 2, pointerType: "mouse"})
+    pointer("pointerMove", review, {clientX: 140, pointerId: 2, pointerType: "mouse"})
+    fireEvent.keyDown(review, {key: "Escape"})
+    pointer("pointerUp", review, {clientX: 140, pointerId: 2, pointerType: "mouse"})
+
+    pointer("pointerDown", review, {button: 0, clientX: 100, pointerId: 3, pointerType: "touch"})
+    pointer("pointerMove", review, {clientX: 140, pointerId: 4, pointerType: "touch"})
+    pointer("pointerUp", review, {clientX: 140, pointerId: 4, pointerType: "touch"})
+    pointer("pointerUp", review, {clientX: 100, pointerId: 3, pointerType: "touch"})
+
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(server.count(Operation.SaveTask)).toBe(0)
+    // A plain click after all that still opens the task.
+    pointer("pointerDown", review, {button: 0, clientX: 100, pointerId: 5, pointerType: "mouse"})
+    pointer("pointerUp", review, {clientX: 100, pointerId: 5, pointerType: "mouse"})
+    fireEvent.click(review)
+    await waitFor(() => expect(titleField().value).toBe("Review"))
+})
+
+test("a drag is abandoned when its task starts saving", async () => {
+    const {server} = setup()
+    await open()
+    const review = bar(/Review/)
+    server.holdNext.add(Operation.SaveTask)
+    pointer("pointerDown", review, {button: 0, clientX: 100, pointerId: 1, pointerType: "mouse"})
+    pointer("pointerMove", review, {clientX: 140, pointerId: 1, pointerType: "mouse"})
+    fireEvent.keyDown(review, {key: "ArrowRight"})
+    await waitFor(() => expect(review.getAttribute("aria-busy")).toBe("true"))
+    pointer("pointerUp", review, {clientX: 140, pointerId: 1, pointerType: "mouse"})
+    await act(async () => server.release(Operation.SaveTask))
+    await waitFor(() => expect(bar(/Review/).getAttribute("aria-busy")).toBeNull())
+    expect(saves(server)).toHaveLength(1)
+    expect(saves(server)[0]).toMatchObject({task: {start: "2026-10-21T08:00:00+08:00"}})
+})
+
+test("keys with Alt, Ctrl or Meta are left to the browser", async () => {
+    const {server} = setup()
+    await open()
+    for (const modifier of ["altKey", "ctrlKey", "metaKey"]) {
+        expect(fireEvent.keyDown(bar(/Review/), {key: "ArrowLeft", [modifier]: true})).toBe(true)
+        fireEvent.keyDown(bar(/Review/), {key: "ArrowRight", shiftKey: true, [modifier]: true})
+        fireEvent.keyDown(bar(/Review/), {key: "F2", [modifier]: true})
+    }
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(server.count(Operation.SaveTask)).toBe(0)
+    expect(screen.queryByLabelText(/projects.timeline.renameLabel/)).toBeNull()
+})
+
+test("a viewer gets no handles, no rename and no add row", async () => {
+    wide()
+    setup(permissions.viewer)
+    await open()
+    expect(document.querySelector("[data-edge]")).toBeNull()
+    fireEvent.keyDown(bar(/Prepare/), {key: "F2"})
+    fireEvent.doubleClick(bar(/Review/))
+    expect(screen.queryByLabelText(/projects.timeline.renameLabel/)).toBeNull()
+    expect(screen.queryByRole("button", {name: /projects.timeline.addTask/})).toBeNull()
+    expect(screen.queryByRole("button", {name: /projects.timeline.addMilestone/})).toBeNull()
+})
+
+test("the editor opens in the chart, under its row, and only once", async () => {
+    setup()
+    await open()
+    await select(/Review/)
+    const row = bar(/Review/).closest('[role="listitem"]') as HTMLElement
+    expect(within(row).getByLabelText(/projects.editor.title/)).toBe(titleField())
+    expect(screen.getAllByLabelText(/projects.editor.title/)).toHaveLength(1)
+})
+
+test("F2 renames on the bar; Enter saves the same draft with its version", async () => {
+    const {server} = setup()
+    await open()
+    fireEvent.keyDown(bar(/Prepare/), {key: "F2"})
+    expect(document.activeElement).toBe(renameField())
+    fireEvent.change(renameField(), {target: {value: "Renamed"}})
+    // One draft: the editor's title is the same text.
+    expect(titleField().value).toBe("Renamed")
+    fireEvent.keyDown(renameField(), {key: "Enter"})
+    await screen.findByText(/projects.notices.saved/)
+    expect(saves(server)).toHaveLength(1)
+    expect(saves(server)[0]).toMatchObject({
+        id: "t1",
+        expected_version: 1,
+        task: {title: "Renamed"},
+    })
+    await waitFor(() => expect(document.activeElement).toBe(bar(/Renamed/)))
+})
+
+test("Escape reverts only the title; leaving the field keeps the draft, guarded", async () => {
+    const {server} = setup()
+    await open()
+    await select(/Prepare/)
+    fireEvent.mouseDown(screen.getByLabelText(/projects.editor.status/))
+    fireEvent.click(await screen.findByRole("option", {name: "projects.status.done"}))
+    fireEvent.keyDown(bar(/Prepare/), {key: "F2"})
+    fireEvent.change(renameField(), {target: {value: "Temporary"}})
+    fireEvent.keyDown(renameField(), {key: "Escape"})
+    expect(titleField().value).toBe("Prepare")
+    expect(screen.queryByLabelText(/projects.timeline.renameLabel/)).toBeNull()
+    expect(document.activeElement).toBe(bar(/Prepare/))
+    // The status change is still unsaved.
+    fireEvent.click(bar(/Review/))
+    expect(await screen.findByText(/projects.unsaved.body/)).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", {name: "projects.unsaved.keep"}))
+
+    fireEvent.keyDown(bar(/Prepare/), {key: "F2"})
+    fireEvent.change(renameField(), {target: {value: "Kept"}})
+    fireEvent.blur(renameField())
+    await waitFor(() => expect(screen.queryByLabelText(/projects.timeline.renameLabel/)).toBeNull())
+    expect(titleField().value).toBe("Kept")
+    fireEvent.click(bar(/Review/))
+    expect(await screen.findByText(/projects.unsaved.body/)).toBeTruthy()
+    expect(server.count(Operation.SaveTask)).toBe(0)
+})
+
+test("an inline save conflict keeps the typed title and shows the reload choice", async () => {
+    const {server} = setup()
+    await open()
+    fireEvent.keyDown(bar(/Prepare/), {key: "F2"})
+    fireEvent.change(renameField(), {target: {value: "Mine"}})
+    server.conflictNext = true
+    fireEvent.keyDown(renameField(), {key: "Enter"})
+    await screen.findByText(/projects.conflict.body/)
+    expect(titleField().value).toBe("Mine")
+    await waitFor(() => expect(document.activeElement?.id).toBe("projects-panel-title"))
+    expect(screen.getByRole("button", {name: "projects.conflict.load"})).toBeTruthy()
+})
+
+test("a direct move that conflicts names who changed the task", async () => {
+    const {server} = setup()
+    await open()
+    server.conflictNext = true
+    fireEvent.keyDown(bar(/Review/), {key: "ArrowRight"})
+    expect(await screen.findByText(/projects.notices.moveConflict.*planner-b/)).toBeTruthy()
+})
+
+test("a milestone added on the chart saves with no end, after every order", async () => {
+    const {server} = setup()
+    await open()
+    fireEvent.click(screen.getByRole("button", {name: /projects.timeline.addMilestone/}))
+    expect(document.activeElement).toBe(renameField())
+    expect(screen.getByText("projects.panel.add")).toBeTruthy()
+    fireEvent.change(renameField(), {target: {value: "Go live"}})
+    fireEvent.keyDown(renameField(), {key: "Enter"})
+    await screen.findByText(/projects.notices.saved/)
+    const [saved] = saves(server)
+    expect(saved).toMatchObject({task: {title: "Go live", type: "milestone", end: null, order: 2}})
+    expect(saved).not.toHaveProperty("id")
+    expect(saved).not.toHaveProperty("expected_version")
+    await waitFor(() => expect(document.activeElement).toBe(bar(/Go live/)))
+})
+
+test("a new task's ghost row is guarded like any draft", async () => {
+    const {server} = setup()
+    await open()
+    fireEvent.click(screen.getByRole("button", {name: /projects.timeline.addTask/}))
+    fireEvent.change(renameField(), {target: {value: "Draft task"}})
+    fireEvent.click(bar(/Review/))
+    expect(await screen.findByText(/projects.unsaved.body/)).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", {name: "projects.unsaved.keep"}))
+    await waitFor(() => expect(screen.queryByLabelText(/projects.timeline.renameLabel/)).toBeNull())
+    expect(titleField().value).toBe("Draft task")
+    expect(screen.getByRole("button", {name: /Draft task/})).toHaveAttribute("aria-current", "true")
+    // Moving the ghost changes its draft, never the server.
+    fireEvent.keyDown(screen.getByRole("button", {name: /Draft task/}), {key: "ArrowRight"})
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(server.count(Operation.SaveTask)).toBe(0)
 })
 
 test("focusing the title right after selecting a task keeps the focus there", async () => {
@@ -558,4 +802,65 @@ test("an import with errors cannot create a project", async () => {
         (screen.getByRole("button", {name: "projects.import.commit"}) as HTMLButtonElement).disabled
     ).toBe(true)
     expect(server.count(Operation.CommitImport)).toBe(0)
+})
+
+test("only managers see the configuration package import, and only when the host offers it", async () => {
+    const packageHost: Partial<PluginHost> = {
+        uploadDocument: jest.fn(),
+        packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
+    }
+    setup([...permissions.manager, "document-upload"], undefined, undefined, packageHost)
+    fireEvent.click(await screen.findByRole("button", {name: "projects.package.open"}))
+    expect(await screen.findByRole("dialog")).toHaveTextContent("projects.package.title")
+})
+
+test("editors get no configuration package button", async () => {
+    const packageHost: Partial<PluginHost> = {
+        uploadDocument: jest.fn(),
+        packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
+    }
+    setup([...permissions.editor, "document-upload"], undefined, undefined, packageHost)
+    await screen.findByRole("button", {name: "Launch"})
+    expect(screen.queryByRole("button", {name: "projects.package.open"})).not.toBeInTheDocument()
+})
+
+test("managers on a host without verified imports get no configuration package button", async () => {
+    setup([...permissions.manager, "document-upload"])
+    await screen.findByRole("button", {name: "Launch"})
+    expect(screen.queryByRole("button", {name: "projects.package.open"})).not.toBeInTheDocument()
+})
+
+test("managers who can't upload documents get no configuration package button", async () => {
+    const packageHost: Partial<PluginHost> = {
+        uploadDocument: jest.fn(),
+        packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
+    }
+    setup(permissions.manager, undefined, undefined, packageHost)
+    await screen.findByRole("button", {name: "Launch"})
+    expect(screen.queryByRole("button", {name: "projects.package.open"})).not.toBeInTheDocument()
+})
+
+test("managers who can't upload documents still plan the package applied in Settings", async () => {
+    const packageHost: Partial<PluginHost> = {
+        uploadDocument: jest.fn(),
+        packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
+        appliedPackage: jest.fn(async () => null),
+    }
+    setup(permissions.manager, undefined, undefined, packageHost)
+    fireEvent.click(await screen.findByRole("button", {name: "projects.package.open"}))
+    const dialog = await screen.findByRole("dialog")
+    // Only the reference: uploading a package stays gated on document-upload.
+    expect(within(dialog).getByRole("button", {name: "projects.package.useApplied"})).toBeVisible()
+    expect(within(dialog).queryByRole("button", {name: "projects.package.choose"})).toBeNull()
+    expect(within(dialog).queryByLabelText("projects.package.choose")).toBeNull()
+})
+
+test("editors get no applied-package planning either", async () => {
+    const packageHost: Partial<PluginHost> = {
+        packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
+        appliedPackage: jest.fn(async () => null),
+    }
+    setup([...permissions.editor, "document-upload"], undefined, undefined, packageHost)
+    await screen.findByRole("button", {name: "Launch"})
+    expect(screen.queryByRole("button", {name: "projects.package.open"})).not.toBeInTheDocument()
 })

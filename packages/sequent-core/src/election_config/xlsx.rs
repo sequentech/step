@@ -17,6 +17,7 @@
 use crate::election_config::paths::Cell;
 use crate::election_config::problem::{Code, Problem};
 use crate::election_config::sheet::{Origin, Sheet, Workbook};
+use crate::election_config::xlsx_password::unlock_workbook;
 use calamine::{Data, Reader, Xlsx};
 use std::io::Cursor;
 
@@ -26,7 +27,28 @@ use std::io::Cursor;
 /// alongside them. A file written by a tool that does not compute formulas has
 /// no cached result, so the cell reads as blank and turns up as a missing
 /// required value — better than a formula string reaching the output.
+///
+/// A workbook saved with a password is refused with
+/// [`Code::PasswordRequired`]; [`read_xlsx_with_password`] opens it.
 pub fn read_xlsx(bytes: &[u8]) -> Result<Workbook, Problem> {
+    read_xlsx_with_password(bytes, None)
+}
+
+/// Read an `.xlsx` from bytes, decrypting it first if it was saved with a
+/// password.
+///
+/// A workbook without one reads exactly as [`read_xlsx`] reads it, whether or
+/// not a password is given.
+pub fn read_xlsx_with_password(
+    bytes: &[u8],
+    password: Option<&str>,
+) -> Result<Workbook, Problem> {
+    let bytes =
+        unlock_workbook(bytes, password).map_err(|error| error.problem())?;
+    read_plain(&bytes)
+}
+
+fn read_plain(bytes: &[u8]) -> Result<Workbook, Problem> {
     let mut book: Xlsx<_> = Xlsx::new(Cursor::new(bytes)).map_err(|error| {
         Problem::error(
             Code::InvalidValue,

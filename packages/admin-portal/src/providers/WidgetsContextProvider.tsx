@@ -11,7 +11,8 @@ import {WidgetProps} from "@/components/Widget"
 interface WidgetContextProps {
     addWidget: (type: ETasksExecution, automaticallyDownload: boolean | undefined) => WidgetProps
     setWidgetTaskId: (widgetIdentifier: string, taskId: string, onSuccess?: () => void) => void
-    updateWidgetFail: (widgetIdentifier: string) => void
+    /** Marks the task failed; the reason, when given, shows in its logs. */
+    updateWidgetFail: (widgetIdentifier: string, reason?: string) => void
 }
 
 const WidgetContext = createContext<WidgetContextProps>({
@@ -57,12 +58,20 @@ export const WidgetsContextProvider: React.FC<{children: React.ReactNode}> = ({c
         })
     }
 
-    const updateWidgetFail = (widgetIdentifier: string) => {
+    const updateWidgetFail = (widgetIdentifier: string, reason?: string) => {
         setWidgetsState((prevState) => {
             const widget = prevState.get(widgetIdentifier)
             if (widget) {
-                widget.status = ETaskExecutionStatus.FAILED
-                prevState.set(widgetIdentifier, widget)
+                prevState.set(widgetIdentifier, {
+                    ...widget,
+                    status: ETaskExecutionStatus.FAILED,
+                    logs: reason
+                        ? [
+                              ...(widget.logs ?? []),
+                              {created_date: new Date().toISOString(), log_text: reason},
+                          ]
+                        : widget.logs,
+                })
             }
             return new Map(prevState)
         })

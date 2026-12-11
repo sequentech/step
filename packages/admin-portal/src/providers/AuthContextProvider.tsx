@@ -1,12 +1,26 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useContext} from "react"
+import React, {useContext, useRef} from "react"
 
 import Keycloak, {KeycloakConfig, KeycloakInitOptions} from "keycloak-js"
 import {createContext, useEffect, useState} from "react"
 import {isNull, isString, sleep} from "@sequentech/ui-core"
 import {IPermissions} from "@/types/keycloak"
+import {
+    isFreshTrusteeKeysStepUp,
+    saveSpentTrusteeKeysStepUp,
+    spentTrusteeKeysStepUp,
+    TRUSTEE_KEYS_CLIENT_SCOPE,
+    trusteeKeysUploadStorage,
+} from "@/services/trusteeKeysStepUp"
+import {
+    isFreshServerHeldSigningStepUp,
+    saveSpentServerHeldSigningStepUp,
+    serverHeldSigningStorage,
+    spentServerHeldSigningStepUp,
+} from "@/services/serverHeldSigningStepUp"
+import {forceTokenRefresh} from "@/services/tokenRefresh"
 import {SettingsContext} from "./SettingsContextProvider"
 import {ExecutionResult} from "graphql"
 import {GetAllTenantsQuery} from "@/gql/graphql"
@@ -14,6 +28,7 @@ import SelectTenant from "@/screens/SelectTenant"
 import {Dialog, IconButton, adminTheme} from "@sequentech/ui-essentials"
 import {useTranslation} from "react-i18next"
 import {useNavigate, useLocation} from "react-router-dom"
+import {cleanAddressBarBeforeInit, getCleanHref} from "@/utils/cleanHref"
 
 /**
  * AuthContextValues defines the structure for the default values of the {@link AuthContext}.
@@ -65,7 +80,11 @@ export interface AuthContextValues {
      */
     getAccessToken: () => string | undefined
 
-    updateTokenAndPermissionLabels: () => void
+    /**
+     * Fetch a new token now, whatever the current one's expiry, so claims
+     * changed server side (roles, permission labels) reach this session.
+     */
+    updateTokenAndPermissionLabels: () => Promise<void>
 
     initKeycloak: (tenantId: string) => Promise<boolean>
 
@@ -90,7 +109,32 @@ export interface AuthContextValues {
 
     isGoldUser: () => boolean
 
-    reauthWithGold: (redirectUri: string) => Promise<void>
+    reauthWithGold: (redirectUri: string, forceFresh?: boolean) => Promise<void>
+
+    /** Whether the token carries a step-up the platform accepts for opening
+     * trustee keys, and that no earlier upload used. */
+    hasFreshTrusteeKeysStepUp: () => boolean
+
+    /** Marks the token's step-up as used, so that the next upload signs in
+     * again. Returns whether it was marked. */
+    spendTrusteeKeysStepUp: () => boolean
+
+    /** Sign in again with the second factor (gold-mfa), for opening trustee keys. */
+    reauthForTrusteeKeys: (redirectUri: string) => Promise<void>
+
+    /** Whether the token carries a step-up recent enough for signing with the
+     * member's server-held key, and that no earlier signature used. */
+    hasFreshServerHeldSigningStepUp: () => boolean
+
+    /** Marks the token's step-up as used, so that the next signature signs in
+     * again. Returns whether it was marked. */
+    spendServerHeldSigningStepUp: () => boolean
+
+    /** Sign in again with the second factor (gold-mfa), for a server-held signature. */
+    reauthForServerHeldSigning: (redirectUri: string) => Promise<void>
+
+    /** Require a new authentication in the existing tenant realm. */
+    reauthenticate?: () => Promise<void>
 }
 
 /**
@@ -110,9 +154,15 @@ const defaultAuthContextValues: AuthContextValues = {
     isAuthorized: () => false,
     openProfileLink: () => new Promise(() => undefined),
     permissionLabels: [],
-    updateTokenAndPermissionLabels: () => {},
+    updateTokenAndPermissionLabels: async () => {},
     isGoldUser: () => false,
     reauthWithGold: async () => {},
+    hasFreshTrusteeKeysStepUp: () => false,
+    spendTrusteeKeysStepUp: () => false,
+    reauthForTrusteeKeys: async () => {},
+    hasFreshServerHeldSigningStepUp: () => false,
+    spendServerHeldSigningStepUp: () => false,
+    reauthForServerHeldSigning: async () => {},
     initKeycloak: async (tenantId: string) => {
         return false
     },
@@ -272,6 +322,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
             }
 
             try {
+                cleanAddressBarBeforeInit()
                 // Initialize and get authentication status
                 const isAuthenticatedResponse = await newKeycloak.init(keycloakInitOptions)
 
@@ -339,15 +390,88 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         return isGold && isFresh
     }
 
-    const reauthWithGold = async (redirectUri: string): Promise<void> => {
+    // The gold level has no maximum age, so each request asks for the second
+    // factor again; a forced one only refuses a return to another origin.
+    const reauthWithGold = async (redirectUri: string, forceFresh = false): Promise<void> => {
+        if (forceFresh) {
+            if (
+                !keycloak?.authenticated ||
+                new URL(redirectUri).origin !== window.location.origin
+            ) {
+                throw new Error("No authenticated same-origin return")
+            }
+            await keycloak.login({
+                acr: {essential: true, values: [IPermissions.GOLD_PERMISSION]},
+                redirectUri: getCleanHref(redirectUri),
+            })
+            return
+        }
         try {
             await keycloak?.login({
                 acr: {essential: true, values: [IPermissions.GOLD_PERMISSION]},
-                redirectUri: redirectUri || window.location.href, // Use the passed URL or fallback to current URL
+                redirectUri: getCleanHref(redirectUri || window.location.href),
             })
         } catch (error) {
             console.error("Re-authentication failed:", error)
         }
+    }
+
+    // The token's issue time is the server's clock, so a browser clock that is
+    // off does not send the member back to sign in again and again.
+    const hasFreshTrusteeKeysStepUp = () =>
+        isFreshTrusteeKeysStepUp(
+            keycloak?.tokenParsed,
+            Math.floor(Date.now() / 1000) - (keycloak?.timeSkew ?? 0),
+            spentTrusteeKeysStepUp(trusteeKeysUploadStorage())
+        )
+
+    const spendTrusteeKeysStepUp = () =>
+        saveSpentTrusteeKeysStepUp(trusteeKeysUploadStorage(), keycloak?.tokenParsed?.auth_time)
+
+    const reauthForTrusteeKeys = async (redirectUri: string): Promise<void> => {
+        if (!keycloak?.authenticated || new URL(redirectUri).origin !== window.location.origin) {
+            throw new Error("No authenticated same-origin return")
+        }
+        await keycloak.login({
+            acr: {essential: true, values: [IPermissions.GOLD_MFA_PERMISSION]},
+            scope: TRUSTEE_KEYS_CLIENT_SCOPE,
+            redirectUri: getCleanHref(redirectUri),
+        })
+    }
+
+    const hasFreshServerHeldSigningStepUp = () =>
+        isFreshServerHeldSigningStepUp(
+            keycloak?.tokenParsed,
+            Math.floor(Date.now() / 1000) - (keycloak?.timeSkew ?? 0),
+            spentServerHeldSigningStepUp(serverHeldSigningStorage())
+        )
+
+    const spendServerHeldSigningStepUp = () =>
+        saveSpentServerHeldSigningStepUp(
+            serverHeldSigningStorage(),
+            keycloak?.tokenParsed?.auth_time
+        )
+
+    // The signing service certifies the member's key with this token at their
+    // first document signature, so it carries the trustee-keys scope too.
+    const reauthForServerHeldSigning = async (redirectUri: string): Promise<void> => {
+        if (!keycloak?.authenticated || new URL(redirectUri).origin !== window.location.origin) {
+            throw new Error("No authenticated same-origin return")
+        }
+        await keycloak.login({
+            acr: {essential: true, values: [IPermissions.GOLD_MFA_PERMISSION]},
+            scope: TRUSTEE_KEYS_CLIENT_SCOPE,
+            redirectUri: getCleanHref(redirectUri),
+        })
+    }
+
+    const reauthenticate = async (): Promise<void> => {
+        if (!keycloak?.authenticated) throw new Error("No authenticated tenant realm")
+        // Exact same-origin Settings route, without carrying an activation candidate.
+        await keycloak.login({
+            prompt: "login",
+            redirectUri: window.location.origin + window.location.pathname,
+        })
     }
 
     const createKeycloak = (tenantId?: string) => {
@@ -391,6 +515,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
                 flow: "standard", // Use standard flow instead of implicit
                 responseMode: "fragment", // Use fragment response mode
             }
+            cleanAddressBarBeforeInit()
             const isAuthenticatedResponse = await keycloak.init(keycloakInitOptions)
 
             // If the authentication was not successful, we'll let the App component handle it
@@ -526,7 +651,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         localStorage.removeItem("token")
         sessionStorage.removeItem("selected-election-event-tally-id")
 
-        let redirect = redirectUri ? redirectUri : window.location.origin
+        let redirect = redirectUri ? getCleanHref(redirectUri) : window.location.origin
 
         // Redirect to the main route after logout
         keycloak.logout({
@@ -568,27 +693,27 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         if (!keycloak) {
             return
         }
-        await keycloak.accountManagement()
+        window.location.assign(keycloak.createAccountUrl({redirectUri: getCleanHref()}))
     }
 
-    const updateTokenAndPermissionLabels = () => {
-        if (keycloak) {
-            const refresh = keycloak.updateToken(keycloak.tokenParsed?.exp || 30)
-            refresh
-                .then(() => {
-                    const tokenPermissionLabels =
-                        keycloak.tokenParsed?.["https://hasura.io/jwt/claims"]?.[
-                            "x-hasura-permission-labels"
-                        ]
-                    if (tokenPermissionLabels) {
-                        const permissionLabelsArray = extractPermissionLabels(tokenPermissionLabels)
-                        setPermissionLabels(permissionLabelsArray)
-                    }
-                })
-                .catch((error) => {
-                    console.log("error updating token", error)
-                })
+    const tokenUpdate = useRef<Promise<void> | null>(null)
+    const updateTokenAndPermissionLabels = (): Promise<void> => {
+        if (!keycloak) {
+            return Promise.resolve()
         }
+        // Concurrent callers share one refresh.
+        if (tokenUpdate.current) {
+            return tokenUpdate.current
+        }
+        tokenUpdate.current = forceTokenRefresh(keycloak)
+            .then((labels) => setPermissionLabels(labels))
+            .catch((error) => {
+                console.log("error updating token", error)
+            })
+            .finally(() => {
+                tokenUpdate.current = null
+            })
+        return tokenUpdate.current
     }
 
     // Setup the context provider
@@ -611,6 +736,13 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
                 updateTokenAndPermissionLabels,
                 isGoldUser,
                 reauthWithGold,
+                hasFreshTrusteeKeysStepUp,
+                spendTrusteeKeysStepUp,
+                reauthForTrusteeKeys,
+                hasFreshServerHeldSigningStepUp,
+                spendServerHeldSigningStepUp,
+                reauthForServerHeldSigning,
+                reauthenticate,
                 initKeycloak,
             }}
         >
