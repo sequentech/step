@@ -9,6 +9,7 @@ import type {RootState} from "../store/store"
 import {setReceivedBallot} from "../store/receivedBallots/receivedBallotsSlice"
 import {EStageCheck} from "../services/vitrine/castReceipt"
 import type {ITransparency} from "../services/vitrine/presentation"
+import {V43, V43_ANSWER, v43Policy} from "../fixtures/vitrineV43"
 import {EReceiveBallotStatus, useReceiveBallot} from "./useReceiveBallot"
 
 jest.mock("../providers/AuthContextProvider", () => ({
@@ -43,9 +44,20 @@ jest.mock("../services/vitrine/castReceipt", () => ({
     runCastReceipt: (options: unknown) => mockRunCastReceipt(options),
 }))
 jest.mock("../services/vitrine/trackingId", () => ({
+    ...jest.requireActual("../services/vitrine/trackingId"),
     trackingIdOf: () => "FTBE-MHRX-0123-4567",
     trackingDigestHex: async () => "ab".repeat(32),
 }))
+jest.mock("../services/vitrine/boothCheck", () => ({
+    ...jest.requireActual("../services/vitrine/boothCheck"),
+    pinnedPolicy: () => mockPinned(),
+}))
+jest.mock("../services/vitrine/head0", () => ({
+    ...jest.requireActual("../services/vitrine/head0"),
+    fetchHead0: async () => mockHead0(),
+}))
+const mockPinned = jest.fn()
+const mockHead0 = jest.fn()
 
 const mockRunCastReceipt = jest.fn()
 const mockDispatch = jest.fn()
@@ -112,6 +124,8 @@ beforeEach(() => {
     mockState = {receivedBallots: {}} as RootState
     mockReceiveBallot.mockResolvedValue({data: {receive_ballot: ANSWER}})
     mockVerifyReceivedBallot.mockReturnValue("FTBE-MHRX")
+    mockPinned.mockReturnValue({ok: false})
+    mockHead0.mockReturnValue(undefined)
 })
 afterEach(() => jest.restoreAllMocks())
 
@@ -363,5 +377,99 @@ describe("with transparency on", () => {
         await waitFor(received)
         expect(mockRunCastReceipt).not.toHaveBeenCalled()
         expect(result.current.status).toBe(EReceiveBallotStatus.PENDING)
+    })
+})
+
+describe("Tracking ID v3", () => {
+    const transparency = {mode: "public"} as ITransparency
+    const VITRINE = {kind: "receipt", text: "tlog-proof", reason: null}
+    const HEAD0 = {
+        note: "example.org/ballots\n1000\n...\n",
+        checkpoint: {origin: V43.origin, size: 1000n, root: new Uint8Array(32)},
+    }
+    const v3 = (answer = V43_ANSWER) =>
+        receive({
+            transparency,
+            ballotHash: V43.ballotHash,
+            ballotStyle: {
+                ...ballotStyle(EReceiptsPolicy.SIGNED_BY_BALLOT_BOX),
+                election_event_id: V43.eventId,
+                election_id: V43.electionId,
+            } as IBallotStyle,
+            auditableBallot: {
+                ballot_hash: V43.ballotHash,
+                voter_signing_pk: V43.voterKeyDerB64,
+                voter_ballot_signature: "voter-signature",
+            } as IAuditableBallot,
+        })
+
+    beforeEach(() => {
+        mockPinned.mockReturnValue({ok: true, policy: v43Policy()})
+        mockHead0.mockReturnValue(HEAD0)
+        mockRunCastReceipt.mockImplementation(
+            async (o: {onChecked: (check: EStageCheck) => void}) => o.onChecked(EStageCheck.CHECKED)
+        )
+        mockReceiveBallot.mockResolvedValue({
+            data: {receive_ballot: {...ANSWER, vitrine: VITRINE, tracking: V43_ANSWER}},
+        })
+    })
+
+    it("shows no code until the answer checks, then the checked one", async () => {
+        const {result} = v3()
+
+        // Review must not show a code before this device has checked it.
+        expect(result.current.trackingId).toBeUndefined()
+        await waitFor(() => expect(mockRunCastReceipt).toHaveBeenCalledTimes(1))
+        expect(mockReceiveBallot.mock.calls[0][0].variables).toMatchObject({head0: HEAD0.note})
+        const stored = mockDispatch.mock.calls
+            .map(([action]) => action)
+            .find((action) => action.type === setReceivedBallot.type)
+        expect(stored.payload.receivedBallot.tracking).toMatchObject({
+            trackingId: V43.trackingId,
+            shortLen: 8,
+            digest: V43.idHex,
+        })
+        // The log's received entry is looked up by the v3 ID, with the v2 tail.
+        expect(mockRunCastReceipt.mock.calls[0][0].target).toMatchObject({
+            stage: "received",
+            ballotId: V43.idHex,
+            tail: {commit: V43.commitHex, vrfProof: V43.proofHex, headSize: "1234"},
+        })
+        await waitFor(() => expect(result.current.trackingId).toBe(V43.trackingId))
+        expect(result.current.shortLen).toBe(8)
+    })
+
+    it("sends no head0 when the device has none", async () => {
+        mockHead0.mockReturnValue(undefined)
+        v3()
+
+        await waitFor(() => expect(mockReceiveBallot).toHaveBeenCalledTimes(1))
+        expect(mockReceiveBallot.mock.calls[0][0].variables).not.toHaveProperty("head0")
+    })
+
+    it("shows no code when the answer does not check, and leaves the ballot castable", async () => {
+        mockReceiveBallot.mockResolvedValue({
+            data: {
+                receive_ballot: {
+                    ...ANSWER,
+                    vitrine: VITRINE,
+                    tracking: {...V43_ANSWER, vrf_proof: `${V43.proofHex.slice(0, -2)}00`},
+                },
+            },
+        })
+        const {result} = v3()
+
+        await waitFor(() =>
+            expect(result.current.errorMsg).toBe("reviewScreen.error.trackingUnchecked")
+        )
+        expect(result.current.trackingId).toBeUndefined()
+        expect(result.current.trackingProblem).toBe("proof")
+        // The received ballot is kept, so the cast can go ahead, unchecked.
+        const stored = mockDispatch.mock.calls
+            .map(([action]) => action)
+            .find((action) => action.type === setReceivedBallot.type)
+        expect(stored.payload.receivedBallot).toMatchObject({trackingProblem: "proof"})
+        expect(stored.payload.receivedBallot.tracking).toBeUndefined()
+        expect(mockRunCastReceipt).not.toHaveBeenCalled()
     })
 })

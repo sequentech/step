@@ -83,6 +83,15 @@ jest.mock("@apollo/client/react", () => ({
     useQuery: () => ({data: undefined, startPolling: jest.fn(), stopPolling: jest.fn()}),
 }))
 
+jest.mock("../hooks/useReceiveBallot", () => {
+    const actual = jest.requireActual("../hooks/useReceiveBallot")
+    return {
+        ...actual,
+        useReceiveBallot: (options: unknown) => mockReceipt ?? actual.useReceiveBallot(options),
+    }
+})
+
+let mockReceipt: Record<string, unknown> | undefined
 let mockState: RootState
 const mockBallotId = "0123456789abcdef".repeat(4)
 
@@ -226,6 +235,61 @@ describe("an event that keeps a transparency log", () => {
         expect(container.querySelector(".review-header")).toBeNull()
         expect(container.querySelector(".stepper-box .stepper-mock")).not.toBeNull()
         expect(container.querySelector("h1.screen-title")).not.toBeNull()
+    })
+})
+
+describe("Tracking ID v3 at review", () => {
+    beforeEach(() => setUpState({transparency: ETransparencyMode.PUBLIC}))
+    afterEach(() => {
+        mockReceipt = undefined
+    })
+    const V3_ID = "DWJY-KC3J-2K0Y-XC4F-C4DY-M7MD-GCHJ-CNY0-KT3H-PN74-YCXH-5RDM-FE90"
+
+    it("shows no code before this device has checked it, only that it is coming", () => {
+        mockReceipt = {status: "pending"}
+        const {container} = renderReview()
+        const box = trackingIdBox(container)!
+        expect(box.querySelector(".tracking-id-pending")).toHaveTextContent(
+            "vitrine.ballotId.pending"
+        )
+        expect(box.querySelector(".vitrine-short-ballot-id")).toBeNull()
+        expect(box.textContent).not.toContain("0123")
+        expect(screen.queryByRole("button", {name: /^vitrine.status.aria/})).toBeNull()
+    })
+
+    it("shows the checked code, at the length the answer gives", () => {
+        mockReceipt = {status: "received", ballotId: "FTBE-MHRX", trackingId: V3_ID, shortLen: 12}
+        const {container} = renderReview()
+        expect(container.querySelector(".tracking-id-pending")).toBeNull()
+        expect(container.querySelector(".vitrine-short-ballot-id")?.textContent).toBe(
+            "DWJY-KC3J-2K0Y"
+        )
+    })
+
+    it("shows no code, and says why, when the answer did not check", () => {
+        mockReceipt = {
+            status: "received",
+            ballotId: "FTBE-MHRX",
+            trackingProblem: "proof",
+            errorMsg: "reviewScreen.error.trackingUnchecked",
+        }
+        const {container} = renderReview()
+        expect(container.querySelector(".tracking-id-none")).toHaveTextContent(
+            "vitrine.ballotId.none"
+        )
+        expect(container.querySelector(".vitrine-short-ballot-id")).toBeNull()
+        expect(screen.getByText("reviewScreen.error.trackingUnchecked")).toBeTruthy()
+    })
+
+    it.each([
+        ["pending", {status: "pending"}],
+        ["checked", {status: "received", ballotId: "FTBE-MHRX", trackingId: V3_ID, shortLen: 8}],
+    ])("draws no QR code (%s)", (_name, receipt) => {
+        mockReceipt = receipt
+        const {container} = renderReview()
+        expect(container.querySelector("svg.qr-code-svg")).toBeNull()
+        expect(container.querySelector(".audit-qr")).toBeNull()
+        expect(container.querySelector("canvas")).toBeNull()
     })
 })
 
