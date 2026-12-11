@@ -7,8 +7,10 @@ use crate::services::ballot_box::get_voter_ballot_state;
 use crate::services::ballot_box_reads::get_event_ballot_box;
 use crate::services::database::{get_hasura_pool, get_keycloak_pool};
 use crate::services::electoral_log::{
-    post_voter_password_change, ElectoralLog, ElectoralLogAdminContext, VoterPasswordChangeSource,
+    post_voter_password_change, ElectoralLog, ElectoralLogAdminContext, ScopeAdmission,
+    VoterPasswordChangeSource,
 };
+use crate::services::electoral_log_deferral::scope_key;
 use crate::services::external;
 use crate::services::external::datafix_types::{
     SoapRequest, SoapRequestResponse, SoapRequestResult,
@@ -341,10 +343,13 @@ struct BallotDiscard<'a> {
 /// log, in one transaction of the event's database (see
 /// [`reject_voter_ballots_outside_sealed_boxes`]). Keycloak and the ballot box
 /// are updated sequentially; failures are traced by the caller and left for the
-/// existing reconciliation process. Returns `false` when a ballot of the voter
-/// is in a sealed ballot box (VOTE-FREEZE): the ballots in sealed ballot boxes
-/// stay as they were sealed, and only the others are rejected (one `warn!` names
-/// the sealed boxes).
+/// existing reconciliation process. The discard is admitted for its log's order
+/// before anything is rejected or signed ([`ScopeAdmission`]): refused, the
+/// ballots stay as they were and the next save of the disabled voter discards
+/// them. A voter without pending or valid ballots needs no entry, so no
+/// admission. Returns `false` when a ballot of the voter is in a sealed ballot
+/// box (VOTE-FREEZE): the ballots in sealed ballot boxes stay as they were
+/// sealed, and only the others are rejected (one `warn!` names the sealed boxes).
 #[instrument(skip(admin), err)]
 async fn discard_voter_ballots(
     tenant_id: &str,
@@ -356,6 +361,12 @@ async fn discard_voter_ballots(
     let (ballot_box, signer) = {
         let mut client: DbClient = get_hasura_pool().await.get().await?;
         let transaction = client.transaction().await?;
+        if !get_voter_ballot_state(&transaction, tenant_id, election_event_id, voter_id)
+            .await?
+            .has_active_vote()
+        {
+            return Ok(true);
+        }
         let ballot_box = get_event_ballot_box(&transaction, tenant_id, election_event_id).await?;
         let signer = ElectoralLog::for_admin_user(
             &transaction,
@@ -380,7 +391,12 @@ async fn discard_voter_ballots(
         admin,
         signer: &signer,
     };
-    reject_voter_ballots_outside_sealed_boxes(&ballot_box.store, &ballot_box.board, &discard).await
+    let admission = ScopeAdmission::admit(&scope_key(tenant_id, election_event_id)).await?;
+    let discarded =
+        reject_voter_ballots_outside_sealed_boxes(&ballot_box.store, &ballot_box.board, &discard)
+            .await;
+    admission.end().await;
+    discarded
 }
 
 /// Rejects the voter's pending and valid ballots, except those in sealed ballot
