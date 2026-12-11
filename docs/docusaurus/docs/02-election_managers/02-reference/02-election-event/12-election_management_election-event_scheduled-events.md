@@ -25,7 +25,7 @@ remove it. Completed lockdown transitions remain in the electoral log.
 
 A start or end of lockdown applies to the whole election event. During lockdown,
 ordinary schedule edits, CSV imports, and timezone recomputations are disabled.
-An operator with `scheduled-event-write` and access to every election can use
+An operator with `scheduled-event-write`, `election-state-write` and access to every election can use
 **Schedule end of lockdown** in the banner to choose a future date and time.
 If an end is already pending, use **Replace scheduled end** to choose a new
 time or **Cancel scheduled end** to keep the event locked. This also applies
@@ -34,6 +34,15 @@ invalid or ambiguous pending ends, choose **Cancel all pending lockdown ends**,
 then schedule one new end. Cancellation leaves the active lockdown and its
 history intact. The scheduler records the transition in the electoral log
 when it lifts lockdown.
+
+### Who can schedule events
+
+Every scheduled event type in this form changes the state of an election or of the Election Event when it runs: it opens or closes voting, locks or unlocks it, or allows the tally or the initialization report. Scheduling one therefore needs, besides `scheduled-event-write`:
+
+- `election-state-write`, the permission of the election status actions, and
+- a recent login at the Gold level. If yours is not, saving the schedule takes you through a new login first; then save it again.
+
+**Lock down now**, **End lockdown now** and the lockdown banner's actions need the same. Importing a schedule file needs `election-state-write` too.
 
 ### Adding a Scheduled Event
 

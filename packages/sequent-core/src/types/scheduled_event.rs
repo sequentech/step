@@ -7,6 +7,7 @@ use crate::ballot::ScheduledEventDates;
 use crate::ballot::VotingPeriodDates;
 use crate::ballot::{format_date, VotingStatusChannel};
 use crate::types::hasura::core::VotingChannels;
+use crate::types::permissions::Permissions;
 use anyhow::{anyhow, Result};
 use chrono::DateTime;
 use chrono::Utc;
@@ -69,6 +70,45 @@ pub enum EventProcessors {
     START_TEST_VOTING,
     #[strum(serialize = "END_TEST_VOTING")]
     END_TEST_VOTING,
+}
+
+impl EventProcessors {
+    /// The permissions needed to schedule this event, besides
+    /// `SCHEDULED_EVENT_WRITE`: those of the action it performs when it fires.
+    /// Opening, closing, locking down or allowing the tally of an election is
+    /// a change of election state.
+    pub fn required_permissions(&self) -> Vec<Permissions> {
+        if self.changes_election_state() {
+            vec![Permissions::ELECTION_STATE_WRITE]
+        } else {
+            vec![]
+        }
+    }
+
+    /// Whether firing this event changes the state of an election or event,
+    /// which also needs a fresh ("gold") authentication.
+    pub fn changes_election_state(&self) -> bool {
+        match self {
+            EventProcessors::CREATE_REPORT | EventProcessors::SEND_TEMPLATE => {
+                false
+            }
+            EventProcessors::ALLOW_INIT_REPORT
+            | EventProcessors::START_VOTING_PERIOD
+            | EventProcessors::END_VOTING_PERIOD
+            | EventProcessors::ALLOW_VOTING_PERIOD_END
+            | EventProcessors::START_ENROLLMENT_PERIOD
+            | EventProcessors::END_ENROLLMENT_PERIOD
+            | EventProcessors::START_LOCKDOWN_PERIOD
+            | EventProcessors::END_LOCKDOWN_PERIOD
+            | EventProcessors::ALLOW_TALLY
+            | EventProcessors::START_READINESS_TEST
+            | EventProcessors::END_READINESS_TEST
+            | EventProcessors::START_FINAL_TESTING
+            | EventProcessors::END_FINAL_TESTING
+            | EventProcessors::START_TEST_VOTING
+            | EventProcessors::END_TEST_VOTING => true,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Eq, PartialEq, Debug, Clone, Default)]
@@ -453,6 +493,33 @@ mod voting_channel_tests {
             )
             .unwrap();
             assert_eq!(dates.end_date.is_some(), channels != json!(["KIOSK"]));
+        }
+    }
+}
+
+#[cfg(test)]
+mod scheduling_permission_tests {
+    use super::*;
+    use strum::IntoEnumIterator;
+
+    #[test]
+    fn every_processor_but_reports_and_templates_needs_election_state_write() {
+        for processor in EventProcessors::iter() {
+            let changes_state = !matches!(
+                processor,
+                EventProcessors::CREATE_REPORT | EventProcessors::SEND_TEMPLATE
+            );
+            assert_eq!(
+                processor.changes_election_state(),
+                changes_state,
+                "{processor}"
+            );
+            let expected = if changes_state {
+                vec![Permissions::ELECTION_STATE_WRITE]
+            } else {
+                vec![]
+            };
+            assert_eq!(processor.required_permissions(), expected);
         }
     }
 }

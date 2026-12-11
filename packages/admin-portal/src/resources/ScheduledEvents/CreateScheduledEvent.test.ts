@@ -30,6 +30,14 @@ jest.mock("@apollo/client", () => ({
 jest.mock("react-i18next", () => ({useTranslation: () => ({t: mockT, i18n: {language: "en"}})}))
 jest.mock("@/hooks/useAliasRenderer", () => ({useAliasRenderer: () => () => "El1"}))
 jest.mock("@/providers/TenantContextProvider", () => ({useTenantStore: () => ["tenant"]}))
+let mockIsGold = true
+const mockReauthWithGold = jest.fn().mockResolvedValue(undefined)
+jest.mock("@/providers/AuthContextProvider", () => ({
+    AuthContext: require("react").createContext({
+        isGoldUser: () => mockIsGold,
+        reauthWithGold: (redirectUri: string) => mockReauthWithGold(redirectUri),
+    }),
+}))
 const mockSelectElection = jest.fn()
 jest.mock("@/components/election/SelectElection", () => ({
     __esModule: true,
@@ -76,6 +84,8 @@ const props = {electionEventId: "event", setIsOpenDrawer: jest.fn(), getElection
 beforeEach(() => {
     mockEvent = undefined
     mockElectionEvent = undefined
+    mockIsGold = true
+    mockReauthWithGold.mockClear()
     mockSave.mockClear()
     mockNotify.mockClear()
     mockSelectElection.mockClear()
@@ -565,4 +575,13 @@ describe("isTooSoonToSign (meta#15852)", () => {
             isTooSoonToSign(EventProcessors.START_ENROLLMENT_PERIOD, "2026-11-20T09:00:00Z", now)
         ).toBe(false)
     })
+})
+
+it("asks for a fresh gold login before saving a schedule", async () => {
+    mockIsGold = false
+    render(React.createElement(CreateEvent, props))
+    enterTime()
+    fireEvent.click(screen.getByText("Save"))
+    await waitFor(() => expect(mockReauthWithGold).toHaveBeenCalledWith(window.location.href))
+    expect(mockSave).not.toHaveBeenCalled()
 })

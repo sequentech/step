@@ -13,6 +13,8 @@ let mockWrite: boolean
 const mockManage = jest.fn()
 const mockNotify = jest.fn()
 const mockRefresh = jest.fn()
+let mockIsGold: boolean
+const mockReauthWithGold = jest.fn()
 jest.mock("react-admin", () => ({
     useNotify: () => mockNotify,
     useRefresh: () => mockRefresh,
@@ -26,6 +28,8 @@ jest.mock("@/providers/AuthContextProvider", () => ({
         tenantId: "tenant",
         isAuthorized: (_strict: boolean, tenant: string, role: string) =>
             tenant === "tenant" && role === "scheduled-event-write" && mockWrite,
+        isGoldUser: () => mockIsGold,
+        reauthWithGold: (redirectUri: string) => mockReauthWithGold(redirectUri),
     }),
 }))
 jest.mock("@/types/keycloak", () => ({
@@ -48,6 +52,7 @@ const event = {
 beforeEach(() => {
     jest.clearAllMocks()
     mockWrite = true
+    mockIsGold = true
     mockManage.mockReset().mockResolvedValue({data: {manage_election_dates: {}}})
 })
 
@@ -90,6 +95,15 @@ it("cancelling the confirmation schedules nothing", () => {
     render(<LockdownNowButton event={event} locked={false} />)
     fireEvent.click(screen.getByRole("button", {name: prefix + "start"}))
     fireEvent.click(screen.getByRole("button", {name: "common.label.cancel"}))
+    expect(mockManage).not.toHaveBeenCalled()
+})
+
+it("asks for a fresh gold login before scheduling", async () => {
+    mockIsGold = false
+    render(<LockdownNowButton event={event} locked={false} />)
+    fireEvent.click(screen.getByRole("button", {name: prefix + "start"}))
+    fireEvent.click(screen.getByRole("button", {name: prefix + "startOk"}))
+    await waitFor(() => expect(mockReauthWithGold).toHaveBeenCalledWith(window.location.href))
     expect(mockManage).not.toHaveBeenCalled()
 })
 
