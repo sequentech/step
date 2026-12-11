@@ -22,7 +22,8 @@ use cryptography::context::{Context, RistrettoCtx};
 use cryptography::utils::serialization::{Deserializable, Serializable};
 use std::collections::{HashMap, HashSet};
 use voting_crypto::ballot::{
-    encrypt_payload, verify_opening, BallotCiphertext,
+    encrypt_payload, encrypt_payload_with_seed, open_with_randomness,
+    randomness_from_seed, verify_opening, BallotCiphertext, SEED_BYTES,
 };
 use voting_crypto::hash::{self, Hash};
 use voting_crypto::RecordSerialize;
@@ -204,16 +205,47 @@ fn verify_auditable_choice(
     .map_err(|err| BallotError::CryptographicCheck(err.to_string()))
 }
 
+/// An audit seed and the index of the ciphertext in the ballot: the
+/// ciphertext's ElGamal randomness is `randomness_from_seed(seed, index)`.
+pub type SeedAt<'a> = (&'a [u8; SEED_BYTES], u32);
+
 /// Encrypt the ballot codec's payload with wbraid's Naor–Yung tooling.
 pub fn encrypt_plaintext_candidate(
-    _ctx: &RistrettoCtx,
+    ctx: &RistrettoCtx,
     public_key: <RistrettoCtx as Context>::Element,
     plaintext: [u8; 30],
     configuration_id: u128,
 ) -> Result<ReplicationChoice, BallotError> {
-    let (ciphertext, randomness) =
-        encrypt_payload(configuration_id, &public_key, &plaintext)
-            .map_err(|e| BallotError::Serialization(e.to_string()))?;
+    encrypt_plaintext_candidate_with_seed(
+        ctx,
+        public_key,
+        plaintext,
+        configuration_id,
+        None,
+    )
+}
+
+/// As `encrypt_plaintext_candidate`, with the randomness the audit seed
+/// derives for this ciphertext when a seed is given; fresh randomness
+/// otherwise.
+pub fn encrypt_plaintext_candidate_with_seed(
+    _ctx: &RistrettoCtx,
+    public_key: <RistrettoCtx as Context>::Element,
+    plaintext: [u8; 30],
+    configuration_id: u128,
+    seed: Option<SeedAt<'_>>,
+) -> Result<ReplicationChoice, BallotError> {
+    let (ciphertext, randomness) = match seed {
+        Some((seed, index)) => encrypt_payload_with_seed(
+            configuration_id,
+            &public_key,
+            &plaintext,
+            seed,
+            index,
+        ),
+        None => encrypt_payload(configuration_id, &public_key, &plaintext),
+    }
+    .map_err(|e| BallotError::Serialization(e.to_string()))?;
     Ok(ReplicationChoice {
         ciphertext,
         plaintext,
@@ -438,9 +470,20 @@ pub fn encode_to_plaintext_decoded_multi_contest(
 }
 
 pub fn encrypt_decoded_multi_contest(
+    ctx: &RistrettoCtx,
+    decoded_contests: &Vec<DecodedVoteContest>,
+    config: &BallotStyle,
+) -> Result<AuditableMultiBallot, BallotError> {
+    encrypt_decoded_multi_contest_with_seed(ctx, decoded_contests, config, None)
+}
+
+/// As `encrypt_decoded_multi_contest`; with a seed, the ballot's one
+/// ciphertext (index 0) takes the randomness the seed derives.
+pub fn encrypt_decoded_multi_contest_with_seed(
     _ctx: &RistrettoCtx,
     decoded_contests: &Vec<DecodedVoteContest>,
     config: &BallotStyle,
+    seed: Option<&[u8; SEED_BYTES]>,
 ) -> Result<AuditableMultiBallot, BallotError> {
     let votable_contests = votable_decoded_contests(decoded_contests, config)?;
 
@@ -462,13 +505,25 @@ pub fn encrypt_decoded_multi_contest(
         counting_algorithm,
     );
 
-    encrypt_multi_ballot(_ctx, &ballot, config)
+    encrypt_multi_ballot_with_seed(_ctx, &ballot, config, seed)
 }
 
 pub fn encrypt_decoded_contest(
+    ctx: &RistrettoCtx,
+    decoded_contests: &Vec<DecodedVoteContest>,
+    config: &BallotStyle,
+) -> Result<AuditableBallot, BallotError> {
+    encrypt_decoded_contest_with_seed(ctx, decoded_contests, config, None)
+}
+
+/// As `encrypt_decoded_contest`; with a seed, the ciphertext at index `i` (the
+/// contest order of the hashable ballot) takes the randomness the seed
+/// derives for `i`.
+pub fn encrypt_decoded_contest_with_seed(
     _ctx: &RistrettoCtx,
     decoded_contests: &Vec<DecodedVoteContest>,
     config: &BallotStyle,
+    seed: Option<&[u8; SEED_BYTES]>,
 ) -> Result<AuditableBallot, BallotError> {
     let public_key: <RistrettoCtx as Context>::Element =
         parse_public_key(&config)?;
@@ -477,7 +532,10 @@ pub fn encrypt_decoded_contest(
 
     // An acclaimed contest has no ciphertext of its own, so it contributes
     // nothing to the ballot.
-    for decoded_contest in votable_decoded_contests(decoded_contests, config)? {
+    for (index, decoded_contest) in votable_decoded_contests(decoded_contests, config)?
+        .into_iter()
+        .enumerate()
+    {
         let contest = config
             .contests
             .iter()
@@ -496,11 +554,15 @@ pub fn encrypt_decoded_contest(
                     err
                 ))
             })?;
-        let choice = encrypt_plaintext_candidate(
+        let index = u32::try_from(index).map_err(|_| {
+            BallotError::ConsistencyCheck("Too many contests".to_string())
+        })?;
+        let choice = encrypt_plaintext_candidate_with_seed(
             _ctx,
             public_key.clone(),
             plaintext,
             ballot_configuration_id(config)?,
+            seed.map(|seed| (seed, index)),
         )?;
         contests.push(AuditableBallotContest {
             contest_id: contest.id.clone(),
@@ -602,9 +664,18 @@ pub fn hash_ballot(
 ////////////////////////////////////////////////////////////////
 
 pub fn encrypt_multi_ballot(
+    ctx: &RistrettoCtx,
+    ballot_choices: &BallotChoices,
+    config: &BallotStyle,
+) -> Result<AuditableMultiBallot, BallotError> {
+    encrypt_multi_ballot_with_seed(ctx, ballot_choices, config, None)
+}
+
+pub fn encrypt_multi_ballot_with_seed(
     _ctx: &RistrettoCtx,
     ballot_choices: &BallotChoices,
     config: &BallotStyle,
+    seed: Option<&[u8; SEED_BYTES]>,
 ) -> Result<AuditableMultiBallot, BallotError> {
     // `ballot_choices` must cover exactly the contests that get encoded, one
     // entry each. Comparing ids rather than counts matters once a contest can
@@ -642,11 +713,12 @@ pub fn encrypt_multi_ballot(
         })?;
     let contest_ids = ballot_choices.get_contest_ids();
 
-    let choice = encrypt_plaintext_candidate(
+    let choice = encrypt_plaintext_candidate_with_seed(
         _ctx,
         public_key.clone(),
         plaintext,
         ballot_configuration_id(config)?,
+        seed.map(|seed| (seed, 0)),
     )?;
 
     let contests = AuditableMultiBallotContests {
@@ -703,6 +775,120 @@ pub fn hash_multi_ballot_sha512(
         version => return Err(anyhow!("Unexpected ballot version {version}")),
     };
     hash::hash_to_array(&bytes)
+}
+
+fn check_style_hash(
+    style: &BallotStyle,
+    ballot_style_hash: &str,
+) -> Result<(), BallotError> {
+    if hash_ballot_style(style)? != ballot_style_hash {
+        return Err(BallotError::ConsistencyCheck(
+            "The ballot was not made with this ballot style".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn open_choice(
+    entry: &BallotCiphertext,
+    configuration_id: u128,
+    public_key: &<RistrettoCtx as Context>::Element,
+    seed: &[u8; SEED_BYTES],
+    index: u32,
+) -> Result<ReplicationChoice, BallotError> {
+    let randomness = randomness_from_seed(seed, index);
+    let plaintext =
+        open_with_randomness(entry, configuration_id, public_key, &randomness)
+            .map_err(|e| BallotError::CryptographicCheck(e.to_string()))?;
+    Ok(ReplicationChoice {
+        ciphertext: entry.ciphertext.clone(),
+        plaintext,
+        randomness,
+    })
+}
+
+/// Opens a single-contest hashable ballot with its audit seed, with no
+/// secret key: each ciphertext `i` must open with `randomness_from_seed(seed,
+/// i)` (the proofs verify, `u_b = r·G`, and encrypting the decoded payload
+/// again gives the same ciphertext). Returns the auditable ballot: the
+/// ballot's hash, ciphertexts, plaintexts and randomness, with no voter key.
+pub fn open_hashable_ballot_with_seed(
+    hashable: &HashableBallot,
+    style: &BallotStyle,
+    seed: &[u8; SEED_BYTES],
+) -> Result<AuditableBallot, BallotError> {
+    check_style_hash(style, &hashable.ballot_style_hash)?;
+    let public_key = parse_public_key(style)?;
+    let configuration_id = ballot_configuration_id(style)?;
+    let entries = hashable.deserialize_contests()?;
+    verify_ballot_ciphertexts(
+        &entries,
+        style,
+        ContestEncryptionPolicy::SINGLE_CONTEST,
+    )?;
+    let contests = entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let index = u32::try_from(index).map_err(|_| {
+                BallotError::ConsistencyCheck("Too many contests".into())
+            })?;
+            let contest_id =
+                entry.contest_ids.first().cloned().ok_or_else(|| {
+                    BallotError::ConsistencyCheck("A contest has no id".into())
+                })?;
+            Ok(AuditableBallotContest {
+                contest_id,
+                choice: open_choice(
+                    entry,
+                    configuration_id,
+                    &public_key,
+                    seed,
+                    index,
+                )?,
+            })
+        })
+        .collect::<Result<Vec<_>, BallotError>>()?;
+    Ok(AuditableBallot {
+        version: hashable.version,
+        issue_date: hashable.issue_date.clone(),
+        config: style.clone(),
+        contests: AuditableBallot::serialize_contests(&contests)?,
+        ballot_hash: hash_ballot(hashable)?,
+        voter_signing_pk: None,
+        voter_ballot_signature: None,
+    })
+}
+
+/// As `open_hashable_ballot_with_seed`, for a multi-contest ballot: its one
+/// ciphertext is index 0.
+pub fn open_hashable_multi_ballot_with_seed(
+    hashable: &HashableMultiBallot,
+    style: &BallotStyle,
+    seed: &[u8; SEED_BYTES],
+) -> Result<AuditableMultiBallot, BallotError> {
+    check_style_hash(style, &hashable.ballot_style_hash)?;
+    let public_key = parse_public_key(style)?;
+    let configuration_id = ballot_configuration_id(style)?;
+    let entry = hashable.deserialize_contests()?;
+    verify_ballot_ciphertexts(
+        std::slice::from_ref(&entry),
+        style,
+        ContestEncryptionPolicy::MULTIPLE_CONTESTS,
+    )?;
+    let contests = AuditableMultiBallotContests {
+        contest_ids: entry.contest_ids.clone(),
+        choice: open_choice(&entry, configuration_id, &public_key, seed, 0)?,
+    };
+    Ok(AuditableMultiBallot {
+        version: hashable.version,
+        issue_date: hashable.issue_date.clone(),
+        config: style.clone(),
+        contests: AuditableMultiBallot::serialize_contests(&contests)?,
+        ballot_hash: hash_multi_ballot(hashable)?,
+        voter_signing_pk: None,
+        voter_ballot_signature: None,
+    })
 }
 
 #[cfg(test)]
@@ -793,6 +979,77 @@ mod tests {
         assert!(encrypt::verify_auditable_multi_ballot_ciphertext(
             &RistrettoCtx,
             &multi
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_seeded_ballot_opens_on_a_second_device_with_its_seed_only() {
+        use crate::ballot::HashableBallot;
+        use crate::multi_ballot::HashableMultiBallot;
+        use crate::plaintext::{
+            map_to_decoded_contest, map_to_decoded_multi_contest,
+        };
+        use voting_crypto::ballot::randomness_from_seed;
+        let mut style = get_writein_ballot_style();
+        let first = get_writein_plaintext();
+        let mut second_contest = style.contests[0].clone();
+        second_contest.id = "87654321-4321-4321-9321-cba987654321".into();
+        let mut second = first.clone();
+        second.contest_id = second_contest.id.clone();
+        style.contests.push(second_contest);
+        let choices = vec![first, second];
+        let seed = [3u8; 32];
+
+        let ballot = encrypt::encrypt_decoded_contest_with_seed(
+            &RistrettoCtx,
+            &choices,
+            &style,
+            Some(&seed),
+        )
+        .unwrap();
+        let contests = ballot.deserialize_contests().unwrap();
+        for (index, contest) in contests.iter().enumerate() {
+            assert_eq!(
+                contest.choice.randomness,
+                randomness_from_seed(&seed, index as u32)
+            );
+        }
+        let signed = SignedHashableBallot::try_from(&ballot).unwrap();
+        let hashable = HashableBallot::try_from(&signed).unwrap();
+        let opened =
+            encrypt::open_hashable_ballot_with_seed(&hashable, &style, &seed)
+                .unwrap();
+        assert_eq!(opened.ballot_hash, ballot.ballot_hash);
+        assert_eq!(
+            map_to_decoded_contest(&opened).unwrap(),
+            map_to_decoded_contest(&ballot).unwrap()
+        );
+        assert!(encrypt::open_hashable_ballot_with_seed(
+            &hashable, &style, &[4u8; 32]
+        )
+        .is_err());
+
+        let style = get_writein_ballot_style();
+        let multi = encrypt::encrypt_decoded_multi_contest_with_seed(
+            &RistrettoCtx,
+            &vec![get_writein_plaintext()],
+            &style,
+            Some(&seed),
+        )
+        .unwrap();
+        let hashable = HashableMultiBallot::try_from(&multi).unwrap();
+        let opened = encrypt::open_hashable_multi_ballot_with_seed(
+            &hashable, &style, &seed,
+        )
+        .unwrap();
+        assert_eq!(opened.ballot_hash, multi.ballot_hash);
+        assert_eq!(
+            map_to_decoded_multi_contest(&opened).unwrap(),
+            map_to_decoded_multi_contest(&multi).unwrap()
+        );
+        assert!(encrypt::open_hashable_multi_ballot_with_seed(
+            &hashable, &style, &[4u8; 32]
         )
         .is_err());
     }

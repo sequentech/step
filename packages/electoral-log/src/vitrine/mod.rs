@@ -8,14 +8,17 @@
 //! against Vitrine's vectors (`tests/vitrine-vectors/`).
 
 pub mod entry;
+pub mod head;
 pub mod note;
 pub mod proof;
 pub mod statement;
 
 pub use entry::{
-    leaf_hash, ElectionEntry, EventKind, EventsEntry, Field, Hash, Stage, Subject,
-    ELECTION_MEANING_HASH, ELECTION_TAG, EVENTS_MEANING_HASH, EVENTS_TAG, MAX_ENTRY_SIZE,
+    is_election_tag, leaf_hash, ElectionEntry, ElectionEntryV2, EventKind, EventsEntry, Field,
+    Hash, HeadZero, ReceivedProof, Stage, Subject, ELECTION_MEANING_HASH, ELECTION_TAG,
+    ELECTION_TAG_V2, ELECTION_V2_MEANING_HASH, EVENTS_MEANING_HASH, EVENTS_TAG, MAX_ENTRY_SIZE,
 };
+pub use head::{cosignature_message, head_is_fresh, parse_head0, verify_head0, HEAD_MAX_AGE};
 pub use note::{NoteSigner, Vkey};
 pub use proof::{receipt_chain, ChainBlock, Submitted};
 pub use statement::{

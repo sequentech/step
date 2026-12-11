@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Vitrine entries (Vitrine's `specs/entry.md`, sections 1 to 4): the
-//! envelope, the field types step uses, and the `vitrine/election/ballots/v1` and
-//! `vitrine/election/events/v1` layouts.
+//! envelope, the field types step uses, and the `vitrine/election/ballots/v1`,
+//! `vitrine/election/ballots/v2` and `vitrine/election/events/v1` layouts.
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use sha2::{Digest, Sha256};
@@ -16,10 +16,17 @@ use super::note;
 /// Entry bundles prefix each entry with a `uint16` length.
 pub const MAX_ENTRY_SIZE: usize = 65_535;
 pub const ELECTION_TAG: &str = "vitrine/election/ballots/v1";
+/// Tracking ID v3: `received` entries carry the device's commitment, head0
+/// and the ballot box's VRF proof (Vitrine v43 contract, PLAN 3.5).
+pub const ELECTION_TAG_V2: &str = "vitrine/election/ballots/v2";
 pub const EVENTS_TAG: &str = "vitrine/election/events/v1";
 /// Reviewed Vitrine core meanings for Step's two election logs.
 pub const ELECTION_MEANING_HASH: &str =
     "sha256:b77e087d44cf4621cb2ca2cdf982abb5c46f3b964ce79f9ff2b04ef645624ab1";
+/// The reviewed meaning hash of `vitrine/election/ballots/v2`
+/// (Vitrine `profiles/election/ballots/v2`).
+pub const ELECTION_V2_MEANING_HASH: &str =
+    "sha256:0000000000000000000000000000000000000000000000000000000000000000";
 pub const EVENTS_MEANING_HASH: &str =
     "sha256:a76f20437d3846a9cb930a379fe545c218e9e80f35c186fff6dd79e870b5ba51";
 
@@ -33,6 +40,9 @@ const MAX_ID: usize = 255;
 const TIME_SIZE: usize = 8;
 
 const ELECTION_FIELDS: usize = 5;
+const ELECTION_V2_FIELDS: usize = 12;
+const COSIGNATURE_SIZE: usize = 64;
+const VRF_PROOF_SIZE: usize = 96;
 const EVENTS_FIELDS: usize = 5;
 
 const SUBJECT_NOTHING: u8 = 0;
@@ -267,6 +277,121 @@ impl ElectionEntry {
     }
 }
 
+/// Whether a tag is one of the ballots logs' profiles: v1 or v2.
+pub fn is_election_tag(tag: &str) -> bool {
+    tag == ELECTION_TAG || tag == ELECTION_TAG_V2
+}
+
+/// The log head a device committed to (head0): a `ballots` checkpoint's size,
+/// root and log-time, with the log-time cosignature over them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeadZero {
+    pub size: u64,
+    pub root: Hash,
+    pub time: u64,
+    pub sig: [u8; COSIGNATURE_SIZE],
+}
+
+/// What a `received` entry of `ballots/v2` adds: the suite, the device's
+/// commitment `c`, head0 and the ballot box's VRF proof over `c`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReceivedProof {
+    pub suite: u64,
+    pub commit: Hash,
+    pub head: HeadZero,
+    pub vrf_proof: [u8; VRF_PROOF_SIZE],
+}
+
+/// A `vitrine/election/ballots/v2` entry. `received` entries carry their
+/// `ReceivedProof`; `cast` and `audited` entries leave the seven tail fields
+/// empty and repeat the `received` entry's `ballot_id`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ElectionEntryV2 {
+    pub event_id: String,
+    pub election_id: String,
+    pub stage: Stage,
+    pub ballot_id: Hash,
+    pub accepted_at: u64,
+    pub received: Option<ReceivedProof>,
+}
+
+fn bytes_field<const N: usize>(field: &Field, what: &str) -> Result<[u8; N]> {
+    public(field)?
+        .try_into()
+        .map_err(|_| anyhow!("{what} has {N} bytes"))
+}
+
+fn is_empty_field(field: &Field) -> bool {
+    matches!(field, Field::Public(value) if value.is_empty())
+}
+
+impl ElectionEntryV2 {
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        check_id(&self.event_id)?;
+        check_id(&self.election_id)?;
+        ensure!(
+            (self.stage == Stage::Received) == self.received.is_some(),
+            "only a received entry has a VRF proof, and it always has one"
+        );
+        let mut fields = vec![
+            Field::Public(self.event_id.as_bytes().to_vec()),
+            Field::Public(self.election_id.as_bytes().to_vec()),
+            Field::Public(self.stage.as_ref().as_bytes().to_vec()),
+            Field::Public(self.ballot_id.to_vec()),
+            Field::Public(self.accepted_at.to_be_bytes().to_vec()),
+        ];
+        match &self.received {
+            Some(r) => fields.extend([
+                Field::Public(r.suite.to_be_bytes().to_vec()),
+                Field::Public(r.commit.to_vec()),
+                Field::Public(r.head.size.to_be_bytes().to_vec()),
+                Field::Public(r.head.root.to_vec()),
+                Field::Public(r.head.time.to_be_bytes().to_vec()),
+                Field::Public(r.head.sig.to_vec()),
+                Field::Public(r.vrf_proof.to_vec()),
+            ]),
+            None => fields.extend(
+                std::iter::repeat_with(|| Field::Public(Vec::new()))
+                    .take(ELECTION_V2_FIELDS - ELECTION_FIELDS),
+            ),
+        }
+        encode_entry(ELECTION_TAG_V2, &fields)
+    }
+
+    pub fn decode(entry: &[u8]) -> Result<Self> {
+        let f = decode_layout(entry, ELECTION_TAG_V2, ELECTION_V2_FIELDS)?;
+        let stage = std::str::from_utf8(public(&f[2])?).context("a stage is ASCII")?;
+        let stage = Stage::from_str(stage).map_err(|_| anyhow!("unknown stage {stage:?}"))?;
+        let received = if stage == Stage::Received {
+            Some(ReceivedProof {
+                suite: time_field(&f[5]).context("suite")?,
+                commit: hash_field(&f[6])?,
+                head: HeadZero {
+                    size: time_field(&f[7]).context("head_size")?,
+                    root: hash_field(&f[8])?,
+                    time: time_field(&f[9]).context("head_time")?,
+                    sig: bytes_field(&f[10], "head_sig")?,
+                },
+                vrf_proof: bytes_field(&f[11], "vrf_proof")?,
+            })
+        } else {
+            ensure!(
+                f[5..].iter().all(is_empty_field),
+                "a {stage} entry leaves the tail fields empty"
+            );
+            None
+        };
+        Ok(ElectionEntryV2 {
+            event_id: id_field(&f[0])?,
+            election_id: id_field(&f[1])?,
+            stage,
+            ballot_id: hash_field(&f[3])?,
+            accepted_at: time_field(&f[4])?,
+            received,
+        })
+    }
+}
+
 /// The `kind` of an `events/v1` entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Display, EnumString, AsRefStr)]
 #[strum(serialize_all = "kebab-case")]
@@ -429,6 +554,74 @@ mod tests {
     fn election_entries_round_trip() {
         let e = entry();
         assert_eq!(ElectionEntry::decode(&e.encode().unwrap()).unwrap(), e);
+    }
+
+    // spike/vectors-v43.json
+    const RECEIVED_V2: &str = "1b76697472696e652f656c656374696f6e2f62616c6c6f74732f7632019400002436663164326333622d346135392d346538372d396431302d32623363346435653666373000002430613162326333642d346535662d343036312d383237332d38343935613662376338643900000872656365697665640000206f25e9b07214c1eeb08f611bea1e8d83232657c09e871b54e4f33b12e1b47b92000008000000006adf08e90000080000000000000001000020f33d64c79be7dd93dcdb6bfeb294ad49ea2b7e49226549e109caa3022255ec2a00000800000000000004d200002095f23ff119d0dd0ad4f0201aa43cd2fe9de892e214e45f6ab2a4cd7f3655b3fd000008000000006adf08e40000401e41cba010d81d9b0b9134d778e6fdcc74256b42d9535f3988c87d80d42b37e03f261f613ebbbfce611628cc9fd6f1ba3d69ae0a669362ef470566196a6fc60d0000608ab0970270a6e6fd2cbe168ff9a534eb531ea081aadacb8174d53b9964429d95453d36b10998f7ceb417c9156bc81e071632261f5d2e3d6d5c475e623ff80db4e8722feb5e7bedf31744c080e0f3644132cb8bde0aeec0c6d6c97d233a59f947";
+    const CAST_V2: &str = "1b76697472696e652f656c656374696f6e2f62616c6c6f74732f7632009800002436663164326333622d346135392d346538372d396431302d32623363346435653666373000002430613162326333642d346535662d343036312d383237332d383439356136623763386439000004636173740000206f25e9b07214c1eeb08f611bea1e8d83232657c09e871b54e4f33b12e1b47b92000008000000006adf08ee000000000000000000000000000000000000000000";
+
+    fn arr<const N: usize>(text: &str) -> [u8; N] {
+        hex::decode(text).unwrap().try_into().unwrap()
+    }
+
+    fn received_v2() -> ElectionEntryV2 {
+        ElectionEntryV2 {
+            event_id: "6f1d2c3b-4a59-4e87-9d10-2b3c4d5e6f70".into(),
+            election_id: "0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9".into(),
+            stage: Stage::Received,
+            ballot_id: arr("6f25e9b07214c1eeb08f611bea1e8d83232657c09e871b54e4f33b12e1b47b92"),
+            accepted_at: 1_793_001_705,
+            received: Some(ReceivedProof {
+                suite: 1,
+                commit: arr("f33d64c79be7dd93dcdb6bfeb294ad49ea2b7e49226549e109caa3022255ec2a"),
+                head: HeadZero {
+                    size: 1234,
+                    root: arr("95f23ff119d0dd0ad4f0201aa43cd2fe9de892e214e45f6ab2a4cd7f3655b3fd"),
+                    time: 1_793_001_700,
+                    sig: arr("1e41cba010d81d9b0b9134d778e6fdcc74256b42d9535f3988c87d80d42b37e03f261f613ebbbfce611628cc9fd6f1ba3d69ae0a669362ef470566196a6fc60d"),
+                },
+                vrf_proof: arr("8ab0970270a6e6fd2cbe168ff9a534eb531ea081aadacb8174d53b9964429d95453d36b10998f7ceb417c9156bc81e071632261f5d2e3d6d5c475e623ff80db4e8722feb5e7bedf31744c080e0f3644132cb8bde0aeec0c6d6c97d233a59f947"),
+            }),
+        }
+    }
+
+    #[test]
+    fn ballots_v2_entries_reproduce_the_vectors() {
+        let received = received_v2();
+        let bytes = received.encode().unwrap();
+        assert_eq!(hex::encode(&bytes), RECEIVED_V2);
+        assert_eq!(
+            hex::encode(leaf_hash(&bytes)),
+            "b8922b11bcfb61ee2a7893bffb0d937422e7f412425c31846af21de96163a339"
+        );
+        assert_eq!(ElectionEntryV2::decode(&bytes).unwrap(), received);
+
+        let cast = ElectionEntryV2 {
+            stage: Stage::Cast,
+            accepted_at: 1_793_001_710,
+            received: None,
+            ..received
+        };
+        let bytes = cast.encode().unwrap();
+        assert_eq!(hex::encode(&bytes), CAST_V2);
+        assert_eq!(
+            hex::encode(leaf_hash(&bytes)),
+            "117f2121f938cf7b08c01be2f33ed0c05d7d6234a678834a983a0431a141ee86"
+        );
+        assert_eq!(ElectionEntryV2::decode(&bytes).unwrap(), cast);
+        assert!(ElectionEntry::decode(&bytes).is_err());
+        assert!(is_election_tag(ELECTION_TAG) && is_election_tag(ELECTION_TAG_V2));
+        assert!(!is_election_tag(EVENTS_TAG));
+    }
+
+    #[test]
+    fn only_received_v2_entries_carry_a_proof() {
+        let mut cast = received_v2();
+        cast.stage = Stage::Cast;
+        assert!(cast.encode().is_err());
+        let mut received = received_v2();
+        received.received = None;
+        assert!(received.encode().is_err());
     }
 
     #[test]

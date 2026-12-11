@@ -10,9 +10,12 @@
 //! storage. Two IDs name a received ballot:
 //!
 //! - The **Tracking ID** is what voters see and what the Vitrine `ballots`
-//!   log holds as `ballot_id`: a digest of the encrypted ballot's hash and
-//!   the voter's public key. The voter's client computes it before sending
-//!   the ballot, so it needs nothing the ballot box returns.
+//!   log holds as `ballot_id`. Version 3 (`tracking_v3`) is
+//!   `H(ballot-id/v3, c, r)`: `c` commits to the encrypted ballot's hash, the
+//!   voter's public key and a log head the device verified, and `r` is the
+//!   ballot box's VRF output over `c` (`crate::vrf`). The device shows it only
+//!   once it has checked the VRF proof. Version 2 (`tracking_id`, a digest of
+//!   the ballot hash and the voter's key) stays for ballots stored before v3.
 //! - The **receipt key** (`ReceivedBallot::ballot_id`) is the ballot box's
 //!   own key for the stored ballot: a hash of the voter-signed ballot and of
 //!   the Received signature. It is free of collisions, which a 40-bit Tracking
@@ -420,6 +423,157 @@ pub fn parse_ballot_log_search(
     }))
 }
 
+/// A Tracking ID without its separators: 52 Crockford characters.
+pub fn plain_tracking_id(tracking_id: &str) -> String {
+    tracking_id
+        .chars()
+        .filter(|character| *character != BALLOT_ID_SEPARATOR)
+        .collect()
+}
+
+/// The short form of a Tracking ID with `characters` characters (8 or 12), in
+/// groups of four: `FTBE-MHRX` or `FTBE-MHRX-2K0Y`.
+pub fn short_tracking_id_of_len(tracking_id: &str, characters: usize) -> String {
+    plain_tracking_id(tracking_id)
+        .chars()
+        .take(characters)
+        .collect::<Vec<_>>()
+        .chunks(BALLOT_ID_GROUP)
+        .map(|group| group.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join(&BALLOT_ID_SEPARATOR.to_string())
+}
+
+/// The log head the device committed to (head0): a `ballots` checkpoint's
+/// size and root, with its log-time and the log-time cosignature over them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeadZero {
+    pub size: u64,
+    pub root: [u8; 32],
+    pub time: u64,
+    /// The Ed25519 log-time cosignature of `cosignature/v1`.
+    pub sig: [u8; 64],
+}
+
+/// A Tracking ID v3 and what it follows from: the device's commitment `c`,
+/// head0 and the ballot box's VRF proof over `c`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrackingV3 {
+    pub suite: u8,
+    pub id: [u8; TRACKING_ID_BYTES],
+    pub commit: [u8; 32],
+    pub head: HeadZero,
+    pub proof: [u8; crate::vrf::PROOF_BYTES],
+}
+
+/// The `tracking` of the `receive_ballot` answer, as the device checks it
+/// (Vitrine's `BallotTrackingV3`). Only public values: no voter signature,
+/// no receipt key.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone)]
+pub struct BallotTrackingV3 {
+    pub suite: u8,
+    /// 52 Crockford characters, no separators.
+    pub tracking_id: String,
+    /// Hex.
+    pub commit: String,
+    /// Decimal.
+    pub head_size: String,
+    /// Hex.
+    pub head_root: String,
+    /// Decimal POSIX seconds.
+    pub head_time: String,
+    /// Standard base64 of the 64-byte cosignature.
+    pub head_sig: String,
+    /// Hex of the 96-byte proof.
+    pub vrf_proof: String,
+    /// 8, or 12 once the log holds 2^20 entries.
+    pub short_len: u8,
+}
+
+/// The voter's key as the commitment takes it: DER SubjectPublicKeyInfo, or
+/// nothing when the voter did not sign.
+pub fn voter_key_der(
+    voter_signing_pk: Option<&str>,
+) -> Result<Vec<u8>, BallotReceiptError> {
+    match voter_signing_pk {
+        Some(key) => VerificationKey::from_b64_string(key)
+            .and_then(|key| key.to_der())
+            .map_err(malformed("voter_signing_pk")),
+        None => Ok(vec![]),
+    }
+}
+
+/// The ballot box answers a received ballot: commits to the ballot's public
+/// part (suite 1: its hash) and voter key with head0, proves `c` with its VRF
+/// key and derives the Tracking ID. A retry with the same ballot and head0
+/// gets the same ID: BLS signatures are unique.
+pub fn tracking_v3(
+    vrf_key: &crate::vrf::VrfSecretKey,
+    election_event_id: &str,
+    election_id: &str,
+    ballot_hash: &str,
+    voter_signing_pk: Option<&str>,
+    head: &HeadZero,
+) -> Result<TrackingV3, BallotReceiptError> {
+    use crate::vrf;
+    let digest = vrf::suite1_digest(ballot_hash).map_err(malformed("ballot_hash"))?;
+    let voter_key = voter_key_der(voter_signing_pk)?;
+    let commit = vrf::commit_v3(&vrf::CommitInput {
+        event_id: election_event_id,
+        election_id,
+        suite: vrf::SUITE_1,
+        digest: &digest,
+        voter_key: &voter_key,
+        head_size: head.size,
+        head_root: &head.root,
+    })
+    .map_err(malformed("commit"))?;
+    let proof = vrf_key.prove(&commit);
+    let id = vrf::tracking_id_v3(&commit, &vrf::output(&proof));
+    Ok(TrackingV3 {
+        suite: vrf::SUITE_1,
+        id,
+        commit,
+        head: *head,
+        proof,
+    })
+}
+
+impl TrackingV3 {
+    /// The full Tracking ID, `DWJY-KC3J-…`.
+    pub fn tracking_id(&self) -> String {
+        format_tracking_id(&self.id)
+    }
+
+    /// Checks the proof under the VRF key and that the ID follows from `c`
+    /// and the proof's output.
+    pub fn verify(
+        &self,
+        vrf_public_key: &[u8; crate::vrf::PUBLIC_KEY_BYTES],
+    ) -> bool {
+        use crate::vrf;
+        self.suite == vrf::SUITE_1
+            && vrf::verify(vrf_public_key, &self.commit, &self.proof)
+            && vrf::tracking_id_v3(&self.commit, &vrf::output(&self.proof))
+                == self.id
+    }
+
+    pub fn answer(&self) -> BallotTrackingV3 {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        BallotTrackingV3 {
+            suite: self.suite,
+            tracking_id: plain_tracking_id(&self.tracking_id()),
+            commit: hex::encode(self.commit),
+            head_size: self.head.size.to_string(),
+            head_root: hex::encode(self.head.root),
+            head_time: self.head.time.to_string(),
+            head_sig: STANDARD.encode(self.head.sig),
+            vrf_proof: hex::encode(self.proof),
+            short_len: crate::vrf::short_len(self.head.size) as u8,
+        }
+    }
+}
+
 /// The ballot box's key for a received ballot: the first 40 bits of SHA-512
 /// over the voter-signed ballot and the ballot box's signature. Internal; the
 /// Tracking ID is what voters see.
@@ -651,4 +805,78 @@ pub fn sign_cast_statement_with_kept_key(
         }
         sign_cast_statement(voter_sk, election_id, ballot_id)
     })
+}
+
+#[cfg(test)]
+mod v3_tests {
+    use super::*;
+    use crate::vrf::VrfSecretKey;
+
+    // spike/vectors-v43.json
+    fn head() -> HeadZero {
+        HeadZero {
+            size: 1234,
+            root: hex::decode(
+                "95f23ff119d0dd0ad4f0201aa43cd2fe9de892e214e45f6ab2a4cd7f3655b3fd",
+            )
+            .unwrap()
+            .try_into()
+            .unwrap(),
+            time: 1793001700,
+            sig: hex::decode("1e41cba010d81d9b0b9134d778e6fdcc74256b42d9535f3988c87d80d42b37e03f261f613ebbbfce611628cc9fd6f1ba3d69ae0a669362ef470566196a6fc60d").unwrap().try_into().unwrap(),
+        }
+    }
+
+    fn tracking() -> TrackingV3 {
+        let sk = VrfSecretKey::from_hex(
+            "0643cee9d93b438a2882ec6b92d602fb6477319a5b9ce83bde6db68511dc0246",
+        )
+        .unwrap();
+        tracking_v3(
+            &sk,
+            "6f1d2c3b-4a59-4e87-9d10-2b3c4d5e6f70",
+            "0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9",
+            "42e75541f9c3129cf4294bfa5c67dbad77d9d31176e532517f30523023c02e2f",
+            Some("MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="),
+            &head(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_ballot_box_answer_reproduces_the_vectors() {
+        let t = tracking();
+        assert_eq!(
+            t.tracking_id(),
+            "DWJY-KC3J-2K0Y-XC4F-C4DY-M7MD-GCHJ-CNY0-KT3H-PN74-YCXH-5RDM-FE90"
+        );
+        let answer = t.answer();
+        assert_eq!(
+            answer.tracking_id,
+            "DWJYKC3J2K0YXC4FC4DYM7MDGCHJCNY0KT3HPN74YCXH5RDMFE90"
+        );
+        assert_eq!(
+            answer.commit,
+            "f33d64c79be7dd93dcdb6bfeb294ad49ea2b7e49226549e109caa3022255ec2a"
+        );
+        assert_eq!(answer.vrf_proof, "8ab0970270a6e6fd2cbe168ff9a534eb531ea081aadacb8174d53b9964429d95453d36b10998f7ceb417c9156bc81e071632261f5d2e3d6d5c475e623ff80db4e8722feb5e7bedf31744c080e0f3644132cb8bde0aeec0c6d6c97d233a59f947");
+        assert_eq!(answer.head_size, "1234");
+        assert_eq!(answer.head_time, "1793001700");
+        assert_eq!(answer.short_len, 8);
+        let pk = hex::decode("8e036c05bb770e07af2b57c4a65958430027939094b332574208c430750a5609554e4adb683f771581da15204e0b966d").unwrap().try_into().unwrap();
+        assert!(t.verify(&pk));
+        let mut forged = t;
+        forged.id[0] ^= 1;
+        assert!(!forged.verify(&pk));
+        // A retry with the same ballot and head0 gets the same answer.
+        assert_eq!(tracking(), t);
+    }
+
+    #[test]
+    fn short_ids_of_eight_and_twelve_characters() {
+        let id = "DWJY-KC3J-2K0Y-XC4F-C4DY-M7MD-GCHJ-CNY0-KT3H-PN74-YCXH-5RDM-FE90";
+        assert_eq!(short_tracking_id_of_len(id, 8), "DWJY-KC3J");
+        assert_eq!(short_tracking_id_of_len(id, 12), "DWJY-KC3J-2K0Y");
+        assert_eq!(short_tracking_id(id), "DWJY-KC3J");
+    }
 }
