@@ -144,6 +144,34 @@ def compose_services(*overlays):
     return json.loads(result)["services"]
 
 
+class JwksCachePolicyTests(unittest.TestCase):
+    NAME = "AWS_S3_JWKS_CACHE_POLICY"
+
+    def test_shipped_defaults_cache_the_key_document_for_one_second(self):
+        for name in (".devcontainer/.env.development", ".devcontainer/.env.remote-deployment.example",
+                     "scripts/airgap-files/.env"):  # fmt: skip
+            values = []
+            for line in (fixtures.ROOT / name).read_text().splitlines():
+                line = line.strip()
+                if line.startswith(self.NAME + "="):
+                    values.append(line.split("=", 1)[1].strip().strip("\"'"))
+            self.assertEqual(values, ["max-age=1"], name)
+
+    def test_standalone_guide_uploads_certs_with_one_second_policy(self):
+        guide = "docs/docusaurus/docs/10-try_it_out/01-full-standalone-deployment/README.md"
+        uploads = [line.strip() for line in (fixtures.ROOT / guide).read_text().splitlines()
+                   if "mc cp" in line and "certs.json" in line]  # fmt: skip
+        self.assertTrue(uploads, guide)
+        for line in uploads:
+            self.assertIn("--attr Cache-Control=max-age=1 ", line, guide)
+
+    @unittest.skipUnless(shutil.which("docker"), "needs docker compose to resolve the configuration")
+    def test_windmill_receives_the_operator_policy(self):
+        with mock.patch.dict(os.environ, {self.NAME: "max-age=7"}):
+            services = compose_services()
+        self.assertEqual(services["windmill"]["environment"][self.NAME], "max-age=7")
+
+
 def run_sh_array(name):
     import re
 

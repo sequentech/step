@@ -388,21 +388,28 @@ accept the new realm's tokens:
 - Import adds the realm's keys to the shared JWKS document (`windmill services/jwks.rs:89-133`,
   called from `import_election_event.rs:1170`).
 - Hasura verifies voter tokens against that document (`HASURA_GRAPHQL_JWT_SECRET` `jwk_url`,
-  `.devcontainer/.env.development:99`), which is served with `max-age=30` (`:60`).
+  `.devcontainer/.env.development:99`). The hosted runs above served it with `max-age=30`; the
+  shipped default `AWS_S3_JWKS_CACHE_POLICY` is now `max-age=1` (`.devcontainer/.env.development`).
 - Until Hasura refetches the document, a token from the new realm is refused with the GraphQL
-  error code `invalid-jwt`. That this comes in an HTTP 2xx answer, so not as a transport error,
-  and would therefore show this FETCH_DATA message, is inferred from the journey probe below,
-  which reads `invalid-jwt` from the answer's errors. It is unconfirmed until a captured
-  answer shows it.
+  error code `invalid-jwt` in an HTTP 2xx answer, so not as a transport error, and the ballot
+  list shows this FETCH_DATA message.
 - The API journeys already wait for that signal before using a voter token
   (`scripts/e2e/journeys/voting.py:58-75`, a `{ __typename }` probe that retries only on
   `invalid-jwt`). The browser sign-in does not.
 
-This is a candidate cause, not yet confirmed by a captured answer. The ballot list also keeps the
-error and does not retry: `useVoterContext` has a retry (`useVoterContext.ts:43-59`), but the
-ballot list does not call it.
+Run 48868607683 captured no request-level cause for P10b or PC-07c. The entry diagnostic below
+first reported one in the later hosted run 48881258745, at published revision 5ae641cf8eea, where
+PC-05 stopped the same way and `GetVoterStatus` answered 2xx with a token-verification error.
+Those logs did not record which verification condition occurred or its timing.
 
-Change: diagnostics only. There is no wait, reload or retry, and no assertion changes. The voter
+The cause was confirmed afterwards on an isolated run of PC-05's election with the published
+binaries of 5ae641cf8eea. Hasura read the key document 30 s apart. An early, independent sign-in
+within that election was refused before Hasura's next read and accepted right after it. The
+Robot case itself, on that slower local host, reached sign-in after the refresh and passed. The
+ballot list also keeps the error and does not retry: `useVoterContext` has a retry
+(`useVoterContext.ts:43-59`), but the ballot list does not call it.
+
+Entry diagnostic change (earlier): diagnostics only. There is no wait, reload or retry, and no assertion changes. The voter
 keyword's entry wait ends in one of three outcomes:
 
 - An election card appears: entry succeeds as before, whatever notice is shown beside it.
@@ -422,7 +429,12 @@ downloads are listed by status class only. Collection is bounded to 20 requests.
 whose Content-Length exceeds 256 KiB is not read; without that header the answer is loaded and
 parsed only within 256 KiB. Collection runs only during entry and is removed afterwards. Answers are read in the test process
 only to compute these values. Variables, messages, data, addresses and tokens are never
-recorded. Verified by unit tests and dry run only.
+recorded. The entry diagnostic was initially verified by unit tests and dry run, before hosted run
+48881258745, where it then recorded PC-05's refusal.
+
+Later configuration change: the shipped default cache policy of the shared key document is now
+one second (`AWS_S3_JWKS_CACHE_POLICY=max-age=1`). It was verified on an isolated clean stack,
+where PC-05 alone passed end to end.
 
 Not yet observed: the page-reading scripts behind the failure reports (`browser_session.SHOWN`,
 `BallotLayout.HIDDEN_BY`) have not run in a browser.

@@ -59,7 +59,8 @@ class Portal:
 
         def realm_key_is_loaded():
             # Newly imported realms publish keys synchronously, but Hasura's
-            # shared JWKS document has a 30-second cache window. Probe only
+            # shared JWKS document is cached for AWS_S3_JWKS_CACHE_POLICY; the
+            # wait covers operator-configured lifetimes. Probe only
             # authentication, without creating a ballot/voting session.
             result = Hasura(token=token).execute("{ __typename }")
             errors = result.get("errors")
