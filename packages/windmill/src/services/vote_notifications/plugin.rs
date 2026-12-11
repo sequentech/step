@@ -10,14 +10,11 @@
 //! is answered with the election event's keys.
 
 use crate::services::plugins_manager::plugin::{HookValue, Plugin};
-use crate::services::plugins_manager::plugin_manager::{
-    get_plugin_manager, loaded_plugin_manager, PluginManager,
-};
+use crate::services::plugins_manager::plugin_manager::{get_plugin_manager, PluginManager};
 use crate::services::vote_notifications::contract::{
-    Contract, Outcome, Refused, Request, Response, Signer,
+    Contract, Outcome, Record, Refused, Request, Response, Signer,
 };
-use crate::services::vote_notifications::store::Record;
-use crate::services::voter_event_outbox::VoterEvent;
+use crate::services::vote_notifications::event::VoterEvent;
 use anyhow::{anyhow, bail, Context, Result};
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
@@ -87,13 +84,6 @@ impl PluginContract {
     /// when the process starts.
     pub async fn load(name: &str, config: Value) -> Result<Self> {
         Self::of(get_plugin_manager().await?, name, config)
-    }
-
-    /// The same, without loading plugins: fails when they are not loaded.
-    pub fn loaded(name: &str, config: Value) -> Result<Self> {
-        let manager =
-            loaded_plugin_manager().ok_or_else(|| anyhow!("The plugins are not loaded"))?;
-        Self::of(manager, name, config)
     }
 
     fn of(manager: &PluginManager, name: &str, config: Value) -> Result<Self> {

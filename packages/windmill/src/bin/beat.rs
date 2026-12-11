@@ -18,7 +18,6 @@ use windmill::tasks::review_boards::review_boards;
 use windmill::tasks::review_cast_votes::review_cast_votes;
 use windmill::tasks::scheduled_events::scheduled_events;
 use windmill::tasks::scheduled_reports::scheduled_reports;
-use windmill::tasks::voter_events::{deliver_vote_notifications, relay_voter_event_outbox};
 
 #[derive(Debug, Parser)]
 #[command(name = "beat", about = "Windmill's periodic task scheduler.")]
@@ -33,10 +32,6 @@ struct CeleryOpt {
     review_cast_votes_interval: u64,
     #[arg(short = 'e', long, default_value = "5")]
     electoral_log_interval: u64,
-    #[arg(long, default_value = "2")]
-    voter_events_interval: u64,
-    #[arg(long, default_value = "2")]
-    vote_notifications_interval: u64,
 }
 
 #[tokio::main]
@@ -79,16 +74,6 @@ async fn main() -> Result<()> {
                 schedule = DeltaSchedule::new(Duration::from_secs(CeleryOpt::parse().electoral_log_interval)),
                 args = (),
             },
-            relay_voter_event_outbox::NAME => {
-                relay_voter_event_outbox,
-                schedule = DeltaSchedule::new(Duration::from_secs(CeleryOpt::parse().voter_events_interval)),
-                args = (),
-            },
-            deliver_vote_notifications::NAME => {
-                deliver_vote_notifications,
-                schedule = DeltaSchedule::new(Duration::from_secs(CeleryOpt::parse().vote_notifications_interval)),
-                args = (),
-            },
         ],
         task_routes = [
             review_boards::NAME => &Queue::Beat.queue_name(&slug),
@@ -97,8 +82,6 @@ async fn main() -> Result<()> {
             review_cast_votes::NAME => &Queue::Beat.queue_name(&slug),
             electoral_log_batch_dispatcher::NAME => &Queue::ElectoralLogBeat.queue_name(&slug),
             relay_electoral_log_outbox::NAME => &Queue::ElectoralLogBeat.queue_name(&slug),
-            relay_voter_event_outbox::NAME => &Queue::ElectoralLogBeat.queue_name(&slug),
-            deliver_vote_notifications::NAME => &Queue::Communication.queue_name(&slug),
         ],
     ).await?;
 

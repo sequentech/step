@@ -1,3 +1,0 @@
-table:
-    name: voter_event_outbox
-    schema: sequent_backend

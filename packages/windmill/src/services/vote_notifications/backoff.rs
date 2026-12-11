@@ -9,7 +9,10 @@ use std::time::Duration;
 /// Delay before the second attempt.
 pub const BASE_DELAY: Duration = Duration::from_secs(1);
 /// Longest delay between two attempts, also for a delay the endpoint asks for.
-pub const MAX_DELAY: Duration = Duration::from_secs(15 * 60);
+/// A notification waits for its next attempt as a task a worker holds without
+/// acknowledging it, and the broker takes back a task held for too long
+/// (RabbitMQ: 30 minutes by default), so the delay stays well below that.
+pub const MAX_DELAY: Duration = Duration::from_secs(5 * 60);
 
 /// The delay after `attempts` failed attempts: exponential from
 /// [`BASE_DELAY`], capped at [`MAX_DELAY`], then reduced by up to half by

@@ -20,9 +20,8 @@ pub const ANNOTATION: &str = "vote_notification";
 /// Retry window of an election event that sets none.
 pub const DEFAULT_RETRY_WINDOW_SECS: u64 = 24 * 60 * 60;
 
-/// Longest retry window the settings can ask for. The window is added to the
-/// current time when a notification is stored, and a value the database
-/// cannot add would fail on every vote instead of when the settings are read.
+/// Longest retry window the settings can ask for: one that can still be
+/// added to a vote's time.
 pub const MAX_RETRY_WINDOW_SECS: u64 = 10 * 365 * 24 * 60 * 60;
 
 fn default_retry_window_secs() -> u64 {
@@ -32,7 +31,7 @@ fn default_retry_window_secs() -> u64 {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
-    /// How long a notification is retried, counted from when it was stored.
+    /// How long a notification is retried, counted from its vote.
     #[serde(default = "default_retry_window_secs")]
     pub retry_window_secs: u64,
     /// The signing keys. Their private keys are in the platform's secrets.
@@ -72,9 +71,9 @@ fn annotation(annotations: Option<&Value>) -> Option<&Value> {
     annotations?.get(ANNOTATION)
 }
 
-/// Whether the election event has vote notifications: its votes store a voter
-/// event. Settings that cannot be read still count, so that no vote goes
-/// without its event while they are being corrected.
+/// Whether the election event has vote notifications: its votes send the
+/// notification task. Settings that cannot be read still count, so that no
+/// vote goes without its task while they are being corrected.
 pub fn is_enabled(election_event: &ElectionEvent) -> bool {
     annotation(election_event.annotations.as_ref()).is_some()
 }

@@ -6,13 +6,12 @@
 //! what is sent and how the answer is read. Storing, signing keys, sending
 //! and retrying are not the contract's; they are the same for any contract.
 
-use crate::services::plugins_manager::plugin_manager::get_plugin_manager;
+use crate::services::vote_notifications::event::VoterEvent;
 use crate::services::vote_notifications::plugin::PluginContract;
 use crate::services::vote_notifications::settings::Settings;
-use crate::services::vote_notifications::store::Record;
-use crate::services::voter_event_outbox::VoterEvent;
 use anyhow::Result;
 use async_trait::async_trait;
+use serde::Serialize;
 use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
@@ -51,6 +50,14 @@ pub enum Outcome {
     Failed(Option<String>),
 }
 
+/// A notification as a reconciliation lists it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Record {
+    pub notification_id: Uuid,
+    pub key: String,
+    pub event: VoterEvent,
+}
+
 /// A contract's own refusal, as opposed to a failure to reach the contract.
 #[derive(Debug)]
 pub struct Refused(pub String);
@@ -65,14 +72,14 @@ impl std::error::Error for Refused {}
 
 #[async_trait]
 pub trait Contract: Send + Sync {
-    /// Stored with each notification, and part of what makes it unique.
+    /// Part of what a notification's ID is made of.
     fn name(&self) -> &str;
 
-    /// The key of the notification `event` produces, if it produces one. An
-    /// election event has at most one notification per key. A [`Refused`]
-    /// refuses the event for good: no notification is stored for it. Any
-    /// other error means the contract could not be asked, and the event
-    /// waits.
+    /// The key of the notification `event` produces, if it produces one. A
+    /// key names one notification of the election event: its ID is made of
+    /// the key, and a vote that changes nothing about the key sends nothing.
+    /// A [`Refused`] refuses the event for good. Any other error means the
+    /// contract could not be asked, and the event is offered again.
     async fn notification_key(&self, event: &VoterEvent) -> Result<Option<String>>;
 
     /// The request of an attempt. Built, and signed, again for every attempt.
@@ -85,7 +92,8 @@ pub trait Contract: Send + Sync {
 
     async fn classify_response(&self, response: &Response) -> Result<Outcome>;
 
-    /// The document that lists the election event's notifications.
+    /// The document that lists the election event's notifications, as the
+    /// votes on record give them.
     async fn build_reconciliation(
         &self,
         tenant_id: &Uuid,
@@ -102,20 +110,4 @@ pub async fn contract_for(settings: &Settings) -> Result<Arc<dyn Contract>> {
     Ok(Arc::new(
         PluginContract::load(&settings.plugin, settings.config.clone()).await?,
     ))
-}
-
-/// Loads the contracts, which takes reading the plugins from the buckets
-/// and compiling them the first time. For a caller that then asks for
-/// contracts with [`loaded_contract_for`], where it cannot wait.
-pub async fn load_contracts() -> Result<()> {
-    get_plugin_manager().await.map(|_| ())
-}
-
-/// [`contract_for`] that never loads contracts: it fails when they are not
-/// loaded, instead of loading them.
-pub fn loaded_contract_for(settings: &Settings) -> Result<Arc<dyn Contract>> {
-    Ok(Arc::new(PluginContract::loaded(
-        &settings.plugin,
-        settings.config.clone(),
-    )?))
 }

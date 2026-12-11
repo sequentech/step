@@ -96,7 +96,7 @@ async fn main() -> Result<()> {
         }
         // Takes its own connections, one at a time.
         Command::Reconcile { output } => {
-            let document = reconcile(&pool, &tenant_id, &election_event_id).await?;
+            let document = Box::pin(reconcile(&pool, &tenant_id, &election_event_id)).await?;
             std::fs::write(&output, document)
                 .with_context(|| format!("Error writing {}", output.display()))?;
         }
