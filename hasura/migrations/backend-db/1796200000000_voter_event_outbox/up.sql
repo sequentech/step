@@ -21,5 +21,7 @@ CREATE TABLE sequent_backend.voter_event_outbox (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- The relay reads the rows in this order, each batch after the last row of
+-- the one before.
 CREATE INDEX voter_event_outbox_created_at_idx
-    ON sequent_backend.voter_event_outbox (created_at);
+    ON sequent_backend.voter_event_outbox (created_at, id);

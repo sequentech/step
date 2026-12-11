@@ -30,7 +30,7 @@ pub async fn reconcile(pool: &Pool, tenant_id: &Uuid, election_event_id: &Uuid) 
     };
     let contract = contract_for(&settings).await?;
     let records = Store::new(pool.clone())
-        .records(contract.name(), election_event_id)
+        .records(contract.name(), tenant_id, election_event_id)
         .await?;
     contract
         .build_reconciliation(tenant_id, election_event_id, &records, &keys)

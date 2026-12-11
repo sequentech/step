@@ -224,15 +224,21 @@ impl Store {
     }
 
     /// The notifications of a contract for an election event, oldest first.
-    pub async fn records(&self, contract: &str, election_event_id: &Uuid) -> Result<Vec<Record>> {
+    pub async fn records(
+        &self,
+        contract: &str,
+        tenant_id: &Uuid,
+        election_event_id: &Uuid,
+    ) -> Result<Vec<Record>> {
         let rows = self
             .client()
             .await?
             .query(
                 "SELECT id, key, event, status, delivered_at \
                  FROM sequent_backend.notification_outbox \
-                 WHERE plugin = $1 AND election_event_id = $2 ORDER BY created_at, id",
-                &[&contract, election_event_id],
+                 WHERE plugin = $1 AND tenant_id = $2 AND election_event_id = $3 \
+                 ORDER BY created_at, id",
+                &[&contract, tenant_id, election_event_id],
             )
             .await
             .context("Error reading notifications")?;
