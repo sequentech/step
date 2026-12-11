@@ -71,19 +71,15 @@ pub async fn export_election_event_route(
     let document_id = Uuid::new_v4().to_string();
     let celery_app = get_celery_app().await;
 
-    // todo: generarate only if encrypted
     let charset: String =
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_."
             .into();
-    let password: Option<String> = if export_config.is_encrypted
-        || export_config.bulletin_board
-        || export_config.reports
-        || export_config.applications
-    {
-        Some(password::generate_random_string_with_charset(64, &charset))
-    } else {
-        None
-    };
+    let password: Option<String> =
+        if export_config.is_encrypted || export_config.requires_encryption() {
+            Some(password::generate_random_string_with_charset(64, &charset))
+        } else {
+            None
+        };
     export_config.password = password.clone();
 
     let celery_task = celery_app
