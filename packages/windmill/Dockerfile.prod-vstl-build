@@ -4,9 +4,10 @@
 
 FROM windmill-build-dependencies
 
-# Copy the compiled binaries from the builder stage (beat + windmill:main)
+# Copy the compiled binaries from the builder stage (beat + windmill:main + vote_notifications)
 COPY --from=windmill-compile /app/target/release/main /usr/local/bin/main
 COPY --from=windmill-compile /app/target/release/beat /usr/local/bin/beat
+COPY --from=windmill-compile /app/target/release/vote_notifications /usr/local/bin/vote_notifications
 COPY --from=windmill-compile /usr/local/bin/ecies-tool.jar /usr/local/bin/ecies-tool.jar
 WORKDIR /usr/local/bin
 # Run the windmill binary, it's possible to run 'beat' as well

@@ -115,6 +115,10 @@ futures = "0.3"
 # for hashing passwords in import users
 sha2 = "0.10"
 ring = "0.17"
+# for signing vote notifications
+aws-lc-rs = "1.18"
+jsonwebtoken = { version = "10.3", features = ["aws_lc_rs"] }
+pem = "3.0"
 # serializing
 hex = "0.4"
 # threading

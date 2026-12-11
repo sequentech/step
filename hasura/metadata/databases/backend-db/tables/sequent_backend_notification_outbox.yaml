@@ -1,0 +1,3 @@
+table:
+    name: notification_outbox
+    schema: sequent_backend

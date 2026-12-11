@@ -85,6 +85,7 @@ impl ElectionFixture {
             VotingStatusChannel::ONLINE,
             CastVoteStatus::Valid,
             ciphertext_fingerprints,
+            None,
         )
         .await
     }
@@ -130,6 +131,7 @@ impl ElectionFixture {
                 tenant_id: &tenant_id,
                 voter_id,
                 area_id: &area_id,
+                authorized_election_ids: None,
             },
             signing_key.clone(),
             &Some(ISO8601::now().timestamp()),
@@ -676,6 +678,7 @@ pub(in crate::services::insert_cast_vote) mod electoral_log_outbox {
                 tenant_id: &tenant,
                 voter_id: VOTER,
                 area_id: &area,
+                authorized_election_ids: None,
             },
             signing_key.clone(),
             &Some(ISO8601::now().timestamp()),
