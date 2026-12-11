@@ -6,11 +6,17 @@ import os
 import re
 
 BACKTRACE = "Stack backtrace:"
-SECRET_NAME = re.compile(r"PASSWORD|SECRET|TOKEN|ACCESS_KEY")
+SECRET_NAME = re.compile(r"PASSWORD|SECRET|TOKEN|ACCESS_KEY|DATABASE_URL")
 MINIMUM_SECRET = 8
 TOKENS = (
     re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+"),
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]{20,}"),
+)
+# Credential fields whose name alone the publication scanner refuses, so the value and the separator go.
+FIELDS = (
+    (re.compile(r'"(access_token|refresh_token|id_token)"\s*:\s*"[^"]*"'), r'"\1" <redacted>'),
+    (re.compile(r"(?i)x-hasura-admin-secret\s*[\"':=]\s*[\"']?[^\s\"',}]*[\"']?"), "x-hasura-admin-secret <redacted>"),
+    (re.compile(r"(KEYCLOAK_SESSION|KEYCLOAK_IDENTITY|AUTH_SESSION_ID)=[^;\s]*"), r"\1 <redacted>"),
 )
 
 
@@ -58,7 +64,10 @@ def redact(text, environ=os.environ):
         if SECRET_NAME.search(name) and len(value) >= MINIMUM_SECRET:
             text = text.replace(value, "<redacted>")
     text = TOKENS[0].sub("<redacted token>", text)
-    return TOKENS[1].sub(r"\1<redacted token>", text)
+    text = TOKENS[1].sub(r"\1<redacted token>", text)
+    for pattern, replacement in FIELDS:
+        text = pattern.sub(replacement, text)
+    return text
 
 
 def summary(output, head_limit=4000, tail_limit=1200):

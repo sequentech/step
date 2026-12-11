@@ -275,6 +275,27 @@ jobs:
           done
           python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py --redact-diagnostics "$upload"
 
+      # A refused report is never uploaded. Its place in the shard's artifact goes to a summary of
+      # the cases and the scanner findings, without the refused text, so the coverage job can name
+      # the withheld shard.
+      - name: Summarize a withheld report
+        id: withheld
+        if: always() && steps.collect.outcome == 'failure'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python3 -m scripts.e2e.withheld_summary --shard "$SHARD" --results "$STEP_E2E_OUTPUT_DIR" \
+            --scanned "$RUNNER_TEMP/robot-upload" --out "$RUNNER_TEMP/robot-withheld"
+
+      - name: Upload the summary of a withheld report
+        if: always() && steps.withheld.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-10-1-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/robot-withheld/
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload Robot logs, screenshots and service status
         if: always() && steps.collect.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

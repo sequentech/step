@@ -11,6 +11,7 @@ arguments, and nothing here logs a URL query, a field value or a header.
 import atexit
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -159,6 +160,76 @@ def the_one(locator, what):
         return locator
     names = [locator.nth(index).evaluate(NAME_OF) for index in range(count)]
     raise AssertionError(f"{what} matched {count} elements" + (f": {', '.join(names)}" if names else ""))
+
+
+SHOWN = """(selector) => {
+    const words = (text) => (text || "").replace(/\\s+/g, " ").trim();
+    const classes = (element) => element
+        ? `${element.tagName.toLowerCase()}.${[...element.classList].filter((c) => !c.startsWith("css-")).join(".")}`
+        : "nothing";
+    const targets = [...document.querySelectorAll(selector)];
+    const control = targets.map((element) => {
+        const box = element.getBoundingClientRect();
+        const top = box.width && box.height
+            ? document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+            : null;
+        return {
+            disabled: element.disabled === true || element.getAttribute("aria-disabled") === "true",
+            box: [Math.round(box.left), Math.round(box.top), Math.round(box.width), Math.round(box.height)],
+            on_top: top && (top === element || element.contains(top)) ? "itself" : classes(top),
+        };
+    });
+    const dialogs = [...document.querySelectorAll("[role=dialog]")]
+        .filter((dialog) => dialog.getBoundingClientRect().height > 0)
+        .map((dialog) => `${classes(dialog.closest(".MuiDialog-root") || dialog)}: ${words(dialog.innerText)}`);
+    return {
+        path: window.location.pathname,
+        viewport: [window.innerWidth, window.innerHeight],
+        matches: control,
+        dialogs,
+    };
+}"""
+
+
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
+DIALOG_CHARS = 160
+
+
+def masked(text):
+    """Credentials redacted, then identifiers (tenant, event, election ids in paths) masked."""
+    from scripts.e2e.journeys.diagnostics import redact
+
+    return UUID.sub("<id>", redact(text))
+
+
+def describe(state):
+    """The page state read by SHOWN as one line: masked first, then each dialog cut short."""
+    state = dict(state)
+    state["path"] = masked(state.get("path", ""))
+    state["dialogs"] = [masked(dialog)[:DIALOG_CHARS] for dialog in state.get("dialogs", [])]
+    return masked(json.dumps(state, ensure_ascii=False))
+
+
+def shown(page, selector):
+    """What the page shows around a control, for a failure message: the path, the control's
+    disabled state, position and what is on top of it, and open dialogs (redacted)."""
+    try:
+        return describe(page.evaluate(SHOWN, selector))
+    except Exception as error:  # noqa: BLE001 - diagnostics only
+        return f"(the page could not be read: {type(error).__name__})"
+
+
+def click(page, selector, what, timeout_ms=ACTION_MS):
+    """Click the one element matching `selector` once Playwright finds it actionable; when it
+    never does, fail with what the page shows instead of the bare timeout."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    try:
+        page.locator(selector).click(timeout=timeout_ms)
+    except PlaywrightTimeout:
+        raise AssertionError(
+            f"{what} could not be clicked within {timeout_ms // 1000}s; the page shows {shown(page, selector)}"
+        ) from None
 
 
 def screenshot(page, name, *, mask=(), element=None, keep_on_failure=False):

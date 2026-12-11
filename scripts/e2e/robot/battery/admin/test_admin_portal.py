@@ -360,6 +360,111 @@ class LeaveForTheEventListTests(unittest.TestCase):
         self.assertEqual(len(calls), 4)
 
 
+class FakeRequest:
+    def __init__(self, body, url="http://localhost:3002/v1/graphql", method="POST"):
+        self.post_data, self.url, self.method = body, url, method
+
+
+class TrafficPage:
+    """Emits the requests a test scripts for each frame the settle step waits for."""
+
+    def __init__(self, script, urls=None):
+        self.handlers, self.script, self.frames = {}, list(script), 0
+        self.urls = list(urls or [])
+        self.url = "http://localhost:3002/sequent_backend_election_event/e-1"
+
+    def on(self, event, handler):
+        self.handlers.setdefault(event, []).append(handler)
+
+    def remove_listener(self, event, handler):
+        self.handlers[event].remove(handler)
+
+    def emit(self, event, request):
+        for handler in list(self.handlers.get(event, [])):
+            handler(request)
+
+    def evaluate(self, script, arg=None):
+        self.frames += 1
+        if self.urls:
+            self.url = self.urls.pop(0)
+        for event, request in self.script.pop(0) if self.script else []:
+            self.emit(event, request)
+
+    def wait_for_timeout(self, ms):
+        self.evaluate("")
+
+
+class GraphqlTrafficTests(unittest.TestCase):
+    REFRESH = FakeRequest('{"operationName":"getOne","query":"query getOne { x }"}')
+
+    def test_settling_waits_for_the_requests_the_save_set_off_to_answer(self):
+        page = TrafficPage([[("request", self.REFRESH)], [], [("requestfinished", self.REFRESH)], [], []])
+        traffic = admin.GraphqlTraffic(page)
+        traffic.settle(timeout_ms=10_000)
+        self.assertEqual(traffic.pending, [])
+        self.assertGreaterEqual(page.frames, 4)
+        self.assertEqual(page.handlers, {"request": [], "requestfinished": [], "requestfailed": []})
+
+    def test_a_failed_request_also_ends_its_wait(self):
+        page = TrafficPage([[("request", self.REFRESH)], [("requestfailed", self.REFRESH)], [], []])
+        admin.GraphqlTraffic(page).settle(timeout_ms=10_000)
+
+    def test_requests_other_than_graphql_posts_are_not_waited_for(self):
+        image = FakeRequest(None, url="http://localhost:3002/logo.png", method="GET")
+        page = TrafficPage([[("request", image)], []])
+        admin.GraphqlTraffic(page).settle(timeout_ms=10_000)
+
+    def test_a_route_change_during_the_frames_is_not_settled(self):
+        moved = "http://localhost:3002/sequent_backend_election_event/e-1/x"
+        page = TrafficPage([[], []], urls=[moved, moved])
+        admin.GraphqlTraffic(page).settle(timeout_ms=10_000)
+        self.assertEqual(page.frames, 2)
+
+    def test_a_request_that_never_answers_names_its_operation(self):
+        page = TrafficPage([[("request", self.REFRESH)]])
+        with self.assertRaisesRegex(AssertionError, "getOne"):
+            admin.GraphqlTraffic(page).settle(timeout_ms=0)
+
+
+class RedactionTests(unittest.TestCase):
+    def test_ids_addresses_and_long_numbers_are_masked(self):
+        text = "event 0b5e7c4a-1f2d-4e3b-9a8c-7d6e5f4a3b2c of ab@example.invalid at 123456"
+        self.assertEqual(admin.redact(text), "event <id> of <email> at <n>")
+
+    JWT = "eyJhbGciOiJSUzI1NiJ9" + ".eyJzdWIiOiJzeW50aGV0aWMifQ" + ".c3ludGhldGljLXNpZ25hdHVyZQ"
+    BEARER = "Bearer " + "synthetic" * 4
+
+    def test_token_shapes_are_masked_by_the_shared_diagnostics_redaction(self):
+        text = admin.redact(f"token {self.JWT} header {self.BEARER}")
+        self.assertNotIn("eyJ", text)
+        self.assertNotIn("synthetic", text)
+        self.assertIn("<redacted token>", text)
+
+    def test_a_quote_is_redacted_before_it_is_cut(self):
+        text = "x" * 150 + " " + self.JWT + " tail"
+        quoted = admin.quote(text)
+        self.assertLessEqual(len(quoted), admin.QUOTE_LIMIT)
+        self.assertNotIn("eyJ", quoted)
+        self.assertTrue(quoted.endswith("<redacted"), quoted[-20:])
+
+    def test_the_page_description_masks_a_token_in_a_dialog(self):
+        seen = {"path": "/x", "edited_form_connected": False, "forms_with_toolbar": 0, "tab": "",
+                "dialogs": [f"Session {self.JWT}"], "alerts": [self.BEARER]}  # fmt: skip
+        text = admin.describe_page(seen)
+        self.assertNotIn("eyJ", text)
+        self.assertNotIn("synthetic", text)
+
+    def test_the_page_description_is_redacted_and_names_the_route(self):
+        seen = {"path": "/sequent_backend_election_event/0b5e7c4a-1f2d-4e3b-9a8c-7d6e5f4a3b2c",
+                "edited_form_connected": True, "forms_with_toolbar": 1, "tab": "Data",
+                "dialogs": ["Leave? 1234"], "alerts": []}  # fmt: skip
+        text = admin.describe_page(seen)
+        self.assertIn("/sequent_backend_election_event/<id>", text)
+        self.assertIn("edited form still on the page", text)
+        self.assertIn("Leave? <n>", text)
+        self.assertNotIn("0b5e7c4a", text)
+
+
 class ReopenTests(unittest.TestCase):
     URL = "http://localhost:3002/v1/graphql"
 

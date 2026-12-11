@@ -9,8 +9,10 @@ listed in README.md.
 """
 
 import copy
+import json
 import os
 import re
+import time
 import uuid
 
 from robot.api import logger
@@ -52,8 +54,26 @@ SLATE_TOGGLE = ".slate-candidate-list-toggle"
 SLATE_LIST = ".slate-candidate-list"
 SLATE_APPLY = ".slate-apply-button"
 SLATE_NOTICE = ".slate-applied-notice-text"
+OWN_LIST_TOGGLE = (
+    "xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' candidates-list ')][1]"
+    "//*[contains(concat(' ', normalize-space(@class), ' '), ' candidates-list-toggle ')]"
+)
 PHONE = {"width": 390, "height": 844}
 ROUND_ICON = ".candidate-unchecked-icon, .candidate-checked-icon"
+
+
+HIDDEN_BY = """(element) => {
+    const box = element.getBoundingClientRect();
+    let hider = null;
+    for (let node = element; node; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (style.display === "none" || style.visibility !== "visible") {
+            hider = `${node.tagName.toLowerCase()}.${[...node.classList].filter((c) => !c.startsWith("css-")).join(".")}`
+                + ` (display ${style.display}, visibility ${style.visibility})`;
+        }
+    }
+    return `its box is ${Math.round(box.width)}x${Math.round(box.height)}, outermost hidden ancestor ${hider || "none"}`;
+}"""
 
 
 def _texts(page, selector):
@@ -336,31 +356,102 @@ class BallotLayout:
 
     @keyword("the voter selects ${names} on each page until the review")
     def select_through_pages(self, names):
+        """On each voting page mark the named candidates it offers, check that every one of them
+        is still marked before Next, and at the review check that every name was offered."""
         wanted = set(_names(names))
         self.pages = []
+        offered, marked = [], set()
         for _ in range(10):
             self.pages.append(_texts(self.page, VOTING_CONTEST_TITLE))
             items = self.page.locator(VOTING_ITEM)
+            here = {}
             for index in range(items.count()):
                 item = items.nth(index)
                 title = item.locator(ITEM_TITLE)
-                if title.inner_text().strip() in wanted and not item.locator(ITEM_INPUT).is_checked():
+                name = title.inner_text().strip()
+                offered.append(name)
+                if name not in wanted:
+                    continue
+                here[name] = item
+                if not item.locator(ITEM_INPUT).is_checked():
                     title.click()
                     if not item.locator(ITEM_INPUT).is_checked():
-                        raise AssertionError(f"Could not select {title.inner_text().strip()}")
-            first_title = self.pages[-1][:1]
-            self.page.locator(NEXT).click()
-            reached = session.first_visible(
-                self.page, {"review": REVIEW_CAST, "warning": NEXT_WARNING, "page": NEXT}
-            )
+                        raise AssertionError(f"Could not select {name}; {self._selection_controls()}")
+            kept = {name for name, item in here.items() if item.locator(ITEM_INPUT).is_checked()}
+            if kept != set(here):
+                raise AssertionError(
+                    f"After marking {', '.join(sorted(here))} only {', '.join(sorted(kept)) or 'nobody'} "
+                    f"stayed marked; {self._selection_controls()}"
+                )
+            marked |= kept
+            session.click(self.page, NEXT, "Next on the voting page")
+            reached = self._after_next(self.pages[-1])
             if reached == "warning":
-                raise AssertionError("A warning appeared at Next")
+                raise AssertionError(f"A warning appeared at Next: {session.shown(self.page, NEXT_WARNING)}")
             if reached == "review":
                 logger.info(f"Voting pages: {self.pages}")
+                if wanted - marked:
+                    raise AssertionError(
+                        f"{', '.join(sorted(wanted - marked))} never appeared on the voting pages, "
+                        f"which offered {offered}; {self._published_contests()}"
+                    )
                 return
-            if _texts(self.page, VOTING_CONTEST_TITLE)[:1] == first_title:
-                raise AssertionError("Next stayed on the same voting page")
         raise AssertionError("The review did not appear after ten voting pages")
+
+    def _selection_controls(self):
+        """The contests on the page as the voter sees them: maximum, minimum and the kind of
+        control each candidate has (Question.tsx renders data-min and data-max on the title)."""
+        contests = self.page.locator(".voting-screen .contest").all()
+        return "the page shows " + "; ".join(
+            f"{contest.locator('.contest-title-text').inner_text().strip()!r} "
+            f"min {contest.locator('.contest-title').get_attribute('data-min')} "
+            f"max {contest.locator('.contest-title').get_attribute('data-max')} with controls "
+            f"{sorted(set(contest.locator(ITEM_INPUT).evaluate_all('(inputs) => inputs.map((i) => i.type)')))}"
+            for contest in contests
+        )
+
+    def _published_contests(self):
+        """What the published ballot styles say of each contest: maximum, per-type limit, list
+        and subtype of each candidate, and the configured list presentation."""
+        try:
+            styles = BuiltIn().get_library_instance("BatteryElection").published_styles()
+        except Exception as error:  # noqa: BLE001 - diagnostics only
+            return f"the published ballot styles could not be read ({type(error).__name__})"
+        described = []
+        for style in styles:
+            for contest in style["ballot_eml"]["contests"]:
+                presentation = contest.get("presentation") or {}
+                described.append(
+                    f"{settings.english_name(contest)!r} max_votes {contest.get('max_votes')}, "
+                    f"max_selections_per_type {presentation.get('max_selections_per_type')}, "
+                    f"types_presentation {json.dumps(presentation.get('types_presentation'))}, candidates "
+                    + ", ".join(
+                        f"{settings.english_name(c)} (type {c.get('candidate_type')}, "
+                        f"subtype {(c.get('presentation') or {}).get('subtype')})"
+                        for c in contest.get("candidates", [])
+                    )
+                )
+        return "the published contests are " + "; ".join(described)
+
+    def _after_next(self, contests):
+        """Wait for what Next leads to: the review, a validation dialog, or the next page, whose
+        contests differ (VotingScreen.tsx handleNext). The voting page and its Next button stay
+        on screen while the ballot is encrypted for the review, so Next being visible is not an
+        outcome."""
+        deadline = time.monotonic() + session.TRANSITION_MS / 1000
+        while time.monotonic() < deadline:
+            if self.page.locator(REVIEW_CAST).first.is_visible():
+                return "review"
+            if self.page.locator(NEXT_WARNING).first.is_visible():
+                return "warning"
+            shown = _texts(self.page, VOTING_CONTEST_TITLE)
+            if shown and shown != contests and self.page.locator(NEXT).first.is_visible():
+                return "page"
+            self.page.wait_for_timeout(250)
+        raise AssertionError(
+            f"Next stayed on the voting page of {contests} for {session.TRANSITION_MS // 1000}s; "
+            f"the page shows {session.shown(self.page, NEXT)}"
+        )
 
     @keyword("the voting pages should have shown ${pages}")
     def check_pages(self, pages):
@@ -399,17 +490,59 @@ class BallotLayout:
 
     @keyword("${name} should be ${state} on the voting screen")
     def check_candidate_visible(self, name, state):
+        """Visible: wait, up to the action timeout, for the candidate itself to become visible,
+        since an opening list shows its panel before the candidate rows finish their transition.
+        Hidden: read once, at a settled state, that the candidate is on the page, that its own
+        list's toggle reads aria-expanded false, and that the candidate is not visible."""
         title = self.page.locator(f"{VOTING_ITEM} {ITEM_TITLE}", has_text=name).first
-        actual = "visible" if title.is_visible() else "hidden"
-        if actual != state:
-            raise AssertionError(f"{name} is {actual}, expected {state}")
+        if not title.count():
+            raise AssertionError(f"{name} is not on the voting screen, expected {state}")
+        if state == "visible":
+            try:
+                title.wait_for(state="visible", timeout=session.ACTION_MS)
+            except Exception as error:  # noqa: BLE001 - only the timeout is a finding
+                if type(error).__name__ != "TimeoutError":
+                    raise
+                raise AssertionError(
+                    f"{name} stayed hidden for {session.ACTION_MS // 1000}s, expected visible; "
+                    f"{self._visibility(title)}"
+                ) from None
+            return
+        toggle = title.locator(OWN_LIST_TOGGLE)
+        expanded = toggle.get_attribute("aria-expanded") if toggle.count() == 1 else None
+        if expanded != "false" or title.is_visible():
+            raise AssertionError(f"{name} is not hidden in a collapsed list; {self._visibility(title)}")
+
+    def _visibility(self, title):
+        return (
+            f"the list toggles read aria-expanded "
+            f"{[toggle.get_attribute('aria-expanded') for toggle in self.page.locator(LIST_TOGGLE).all()]}; "
+            f"{title.evaluate(HIDDEN_BY)}"
+        )
 
     @keyword("the voter expands the candidate lists")
     def expand(self):
+        """Press each collapsed list's toggle and wait until it reads aria-expanded true and the
+        panel it controls (aria-controls) is visible (ui-essentials CandidatesList.tsx:196-216,
+        :275-283). Only toggles reading false are pressed, so an open list is never collapsed."""
         toggles = self.page.locator(LIST_TOGGLE)
         for index in range(toggles.count()):
-            if toggles.nth(index).get_attribute("aria-expanded") == "false":
-                toggles.nth(index).click()
+            toggle = toggles.nth(index)
+            if toggle.get_attribute("aria-expanded") != "false":
+                continue
+            toggle.click()
+            panel = self.page.locator(f'[id="{toggle.get_attribute("aria-controls")}"]')
+            try:
+                self.page.wait_for_function(
+                    "(toggle) => toggle.getAttribute('aria-expanded') === 'true'", arg=toggle.element_handle()
+                )
+                panel.wait_for(state="visible")
+            except Exception as error:  # noqa: BLE001 - reported with what the page shows
+                raise AssertionError(
+                    f"The candidate list did not open after its toggle was pressed ({type(error).__name__}); "
+                    f"the toggle reads aria-expanded {toggle.get_attribute('aria-expanded')}, "
+                    f"the page shows {session.shown(self.page, LIST_TOGGLE)}"
+                ) from None
 
     @keyword("the candidate list should ${verb} a checkbox of its own")
     def check_list_checkbox(self, verb):

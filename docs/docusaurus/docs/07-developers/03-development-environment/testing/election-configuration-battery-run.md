@@ -251,7 +251,7 @@ Only those two fetching steps are retried: the image build and the pull of publi
 After the last attempt the step fails. Robot runs, scenarios and coverage are never retried.
 
 The stack shards' times are measured: one local run of the whole stack lane (338 cases, 64.5
-minutes of Robot time, at 7a17219) gave each case's elapsed time, applied to the cases each shard
+minutes of Robot time, at an earlier revision of the battery) gave each case's elapsed time, applied to the cases each shard
 holds now. "Upper bound" counts every case that failed in that run at the time of its suite's
 slowest passing case, since a failure can end early. The other times are estimates from the steps
 each case runs. Every shard job adds the image builds and stack start (about 20 to 40 minutes) to
@@ -331,6 +331,17 @@ only if the scan passes. The coverage job scans its report the same way. The sec
   `Authorization` header, Basic credentials included. Elsewhere such values are ordinary names;
 - a downloaded auditable ballot, matched by file name or content, or a ballot `randomness` value.
 
+When the scan refuses a shard's report, `scripts/e2e/withheld_summary.py` uploads in its place, under
+the same artifact name, `withheld.md` and `withheld.json`. They list each case's name and status with
+the first line of its failure message redacted, and each finding as the scanner rule and the file it
+fired in, never the matched text. The summary is scanned too: if it is still refused, the reasons
+and then the case names are left out, down to counts per lane and status. The coverage job then
+fails with the withheld shard named, with its rules and files.
+
+`run.sh` also scans the whole results directory at the end of a run. step-cli's output is redacted
+before `step-cli.log` is written, and the failure messages and later parsing read only that
+redacted form.
+
 Logs use the default Robot log level. Command-line sessions and voter fixtures live in temporary
 directories outside the output.
 
@@ -395,9 +406,9 @@ For each family file the report counts rows and factor-level pairs by the layer 
 checks them: `core`, `service` or `portal`, from the row's `layer` field. Pairs that appear only in
 open rules, and infeasible pairs, are counted separately and never as coverage.
 
-File:line citations in evidence rationales and battery READMEs are pinned to the battery's original
-base `6b25e68`, unless the line names another commit. Many lines moved when the branch merged the
-release tip `110a58a`.
+File:line citations in evidence rationales and battery READMEs are pinned to the release/10.1
+source the battery was first written against, unless the line names a commit. Many lines moved
+when the branch merged the release tip `110a58a`.
 
 Every case in the battery is named by an evidence or family entry, or listed with a reason in
 `battery/coverage/supplementary.json`, for example a harness check or a cell of a full grid whose

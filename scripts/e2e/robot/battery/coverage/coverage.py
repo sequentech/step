@@ -603,7 +603,7 @@ def integration_account(rows):
         for value, value_account in row["value_integration"].items():
             if value_account["inaccessible"] and not row["integration"]["inaccessible"]:
                 account["inaccessible"]["values"].append([name, value, value_account["inaccessible"]])
-    for kind in ("declared", "passing"):
+    for kind in ("declared", "verified"):
         account["rows_by_evidence"][kind] = {
             c: sum(r["integration"][kind] == c for r in rows) for c in EVIDENCE_CLASSES
         }
@@ -677,20 +677,20 @@ def build_report(outputs, scope, base=BATTERY, labels=None, missing=(), require_
         for value in row["discrete"]:
             matching = [e for e in mine if e["value"] == value]
             values[value] = "unreachable" if field_unreachable else row_class(matching)
-            value_evidence[value] = {"declared": strongest(matching), "passing": strongest(matching, True)}
+            value_evidence[value] = {"declared": strongest(matching), "verified": strongest(matching, True)}
             closed = row_inaccessible or inaccessible(matching, value)
             value_integration[value] = {
                 "declared": strongest([e for e in joined if e["value"] == value]),
-                "passing": strongest([e for e in joined if e["value"] == value], True),
+                "verified": strongest([e for e in joined if e["value"] == value], True),
                 "inaccessible": inaccessible_label(closed),
             }
             if values[value] == "no entry":
                 problems.append(f"{name}: value {value} has no case, refusal or rationale")
             elif values[value] not in ("verified", "unreachable", "outside run scope"):
                 failures.append(f"{name}: value {value} not verified ({values[value]})")
-        evidence = {"declared": strongest(mine), "passing": strongest(mine, True)}
+        evidence = {"declared": strongest(mine), "verified": strongest(mine, True)}
         integration = {
-            "declared": strongest(joined), "passing": strongest(joined, True),
+            "declared": strongest(joined), "verified": strongest(joined, True),
             "inaccessible": inaccessible_label(row_inaccessible),
         }  # fmt: skip
         report_rows.append(dict(row, entries=mine, value_classes=values, evidence=evidence,
@@ -704,11 +704,11 @@ def build_report(outputs, scope, base=BATTERY, labels=None, missing=(), require_
     if require_integration:
         unmapped = set(integration["gaps"]["declared"]["rows"])
         failures += [f"{name}: {'has no' if name in unmapped else 'no passing'} stack or browser case (integration)"
-                     for name in integration["gaps"]["passing"]["rows"]]  # fmt: skip
+                     for name in integration["gaps"]["verified"]["rows"]]  # fmt: skip
         unmapped_values = {tuple(item) for item in integration["gaps"]["declared"]["values"]}
         failures += [f"{name}: value {value} has {'no' if (name, value) in unmapped_values else 'no passing'} "
                      "stack or browser case (integration)"
-                     for name, value in integration["gaps"]["passing"]["values"]]  # fmt: skip
+                     for name, value in integration["gaps"]["verified"]["values"]]  # fmt: skip
     failures = list(dict.fromkeys(failures))
     report = summarize(report_rows, families, problems, failures, outputs, scope)
     report["integration"] = integration
@@ -768,12 +768,12 @@ def summarize(rows, families, problems, failures, outputs, scope):
         "rows_by_class": {name: by_class.get(name, 0) for name in ROW_CLASSES},
         "rows_by_evidence": {
             kind: {name: sum(r["evidence"][kind] == name for r in rows) for name in EVIDENCE_CLASSES}
-            for kind in ("declared", "passing")
+            for kind in ("declared", "verified")
         },
         "values_by_evidence": {
             kind: {name: sum(v[kind] == name for r in rows for v in r["value_evidence"].values())
                    for name in EVIDENCE_CLASSES}
-            for kind in ("declared", "passing")
+            for kind in ("declared", "verified")
         },  # fmt: skip
         "entries_by_state_and_verdict": {state: dict(c) for state, c in by_state.items()},
         "entries_by_layer_and_verdict": {layer: dict(c) for layer, c in by_layer.items()},
@@ -816,7 +816,7 @@ def markdown(report):
         "| | " + " | ".join(EVIDENCE_CLASSES) + " |", "| --- " * (len(EVIDENCE_CLASSES) + 1) + "|",
     ]  # fmt: skip
     for unit in ("rows", "values"):
-        for kind in ("declared", "passing"):
+        for kind in ("declared", "verified"):
             counts = report[f"{unit}_by_evidence"][kind]
             label = "Rows" if unit == "rows" else "Release levels"
             lines.append(f"| {label}, {kind} | " + " | ".join(str(counts[c]) for c in EVIDENCE_CLASSES) + " |")
@@ -826,18 +826,18 @@ def markdown(report):
               "kind never excuses it. The only exception is an `unreachable` entry with a reason ("
               + ", ".join(INACCESSIBLE_REASONS) + ") and a file:line rationale or a named external system.", "",
               f"Raw, before any exception: rows with stack or browser evidence {account['rows_with_integration']['declared']}"
-              f"/{account['rows']} declared, {account['rows_with_integration']['passing']}/{account['rows']} passing; "
+              f"/{account['rows']} declared, {account['rows_with_integration']['verified']}/{account['rows']} passing; "
               f"release levels {account['values_with_integration']['declared']}/{account['values']} declared, "
-              f"{account['values_with_integration']['passing']}/{account['values']} passing.", "",
+              f"{account['values_with_integration']['verified']}/{account['values']} passing.", "",
               "| | Rows, all lanes | Rows, stack and browser | Release levels, all lanes (native) "
               "| Release levels, stack and browser (integration) |", "| --- " * 5 + "|"]  # fmt: skip
-    for kind in ("declared", "passing"):
+    for kind in ("declared", "verified"):
         for c in EVIDENCE_CLASSES:
             lines.append(
                 f"| {c}, {kind} | {report['rows_by_evidence'][kind][c]} | {account['rows_by_evidence'][kind][c]} "
                 f"| {report['values_by_evidence'][kind][c]} | {account['values_by_evidence'][kind][c]} |"
             )
-    for kind in ("declared", "passing"):
+    for kind in ("declared", "verified"):
         gaps = account["gaps"][kind]
         lines += ["", f"Integration gaps, {kind}: {len(gaps['rows'])} rows, {len(gaps['values'])} release levels", ""]
         lines += [f"- `{name}`" for name in gaps["rows"]]
@@ -868,7 +868,7 @@ def markdown(report):
               "| Scope | Field | Row class | Value | Layer | State | Verdict | Robot case or rationale |",
               "| --- | --- | --- | --- | --- | --- | --- | --- |"]  # fmt: skip
     for row in report["rows"]:
-        head = f"| `{row['scope']}` | `{row['field']}` | {row['class']} ({row['evidence']['passing']}) "
+        head = f"| `{row['scope']}` | `{row['field']}` | {row['class']} ({row['evidence']['verified']}) "
         if not row["entries"]:
             lines.append(head + "| | | | | |")
         for entry in row["entries"]:
@@ -915,6 +915,19 @@ def markdown(report):
     return "\n".join(lines) + "\n"
 
 
+def withheld_report(artifact):
+    """The scanner rules and files named by a shard's withheld-report summary, or None."""
+    marker = artifact / "withheld.json"
+    if not marker.is_file():
+        return None
+    try:
+        findings = json.loads(marker.read_text()).get("findings") or []
+    except (json.JSONDecodeError, AttributeError):
+        return "its summary is unreadable"
+    named = "; ".join(f"{item.get('rule')} in {item.get('file')}" for item in findings if isinstance(item, dict))
+    return named or "no finding recorded"
+
+
 def serializable(value):
     if isinstance(value, Case):
         return {"verdict": value.verdict, "in_scope": value.in_scope, "known_defect": value.known_defect}
@@ -957,6 +970,11 @@ def main(arguments=None):
         name, _, shard_lanes = expected.partition("=")
         if not name or not shard_lanes:
             parser.error(f"--expect-shard {expected!r} is not NAME=LANE[,LANE]")
+        withheld = withheld_report(options.shards_dir / f"{options.shard_prefix}{name}")
+        if withheld is not None:
+            missing.append(f"Shard {name}: the publication scan withheld its report ({withheld}); "
+                           "its artifact holds only withheld.md and withheld.json")  # fmt: skip
+            continue
         for lane in shard_lanes.split(","):
             path = options.shards_dir / f"{options.shard_prefix}{name}" / "robot" / lane / "output.xml"
             if path.is_file():

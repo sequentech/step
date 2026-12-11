@@ -15,13 +15,17 @@ as Python values and never logged or captured.
 """
 
 import contextlib
+import json
 import os
+import re
+import time
 import urllib.parse
 
 from robot.api import logger
 from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
+from scripts.e2e.journeys import diagnostics
 from scripts.e2e.robot.battery.admin import framing
 from scripts.e2e.robot.battery.portal import browser_session as session
 from scripts.e2e.robot.battery.portal import observations as seen
@@ -175,6 +179,112 @@ def is_event_list(url):
     return path == EVENTS_MENU.split('"')[1]
 
 
+FRAMES = "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))"
+POLL_MS = 100
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
+NUMBER = re.compile(r"\d{4,}")
+PAGE_STATE = """node => ({
+  path: location.pathname,
+  edited_form_connected: node.isConnected,
+  forms_with_toolbar: [...document.querySelectorAll('form')].filter(f => f.querySelector('[role="toolbar"]')).length,
+  tab: (document.querySelector('[role="tab"][aria-selected="true"]') || {}).textContent || '',
+  dialogs: [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].map(d => d.innerText),
+  alerts: [...document.querySelectorAll('[role="alert"], .MuiSnackbar-root')].map(a => a.innerText),
+})"""
+
+
+QUOTE_LIMIT = 160
+
+
+def redact(text):
+    """Tokens and credentials (journeys/diagnostics.py), then identifiers, addresses and long numbers."""
+    text = diagnostics.redact(str(text))
+    return NUMBER.sub("<n>", EMAIL.sub("<email>", UUID.sub("<id>", text)))
+
+
+def quote(text, limit=QUOTE_LIMIT):
+    """Page text for a diagnostic: redacted whole, then cut, so a cut never keeps part of a secret."""
+    return redact(" ".join(str(text).split()))[:limit]
+
+
+def describe_page(seen):
+    parts = [
+        f"route {redact(seen.get('path'))}",
+        "edited form still on the page" if seen.get("edited_form_connected") else "edited form gone",
+        f"{seen.get('forms_with_toolbar')} form(s) with a toolbar",
+        f"selected tab {quote(seen.get('tab') or 'none')!r}",
+    ]
+    for kind in ("dialogs", "alerts"):
+        texts = [quote(text) for text in seen.get(kind) or []]
+        parts.append(f"{kind}: {texts}" if texts else f"no {kind}")
+    return "; ".join(parts)
+
+
+def operation(request):
+    body = request.post_data or ""
+    try:
+        name = json.loads(body).get("operationName")
+    except (ValueError, AttributeError):
+        name = None
+    if not name:
+        found = re.search(r"\b(query|mutation)\s+(\w+)", body)
+        name = found.group(2) if found else "unnamed operation"
+    return name
+
+
+class GraphqlTraffic:
+    """The admin portal's GraphQL requests from the moment a save is clicked.
+
+    A saved form's onSuccess refreshes every query react-admin holds (for the event
+    form: EditElectionEventData.tsx:105-112), and the event editor navigates again
+    whenever its record changes (ElectionEventTabs.tsx:276-281). Leaving while that
+    refresh is still answering lets the editor's own navigation supersede the
+    administrator's, and the edited form stays. `settle` returns once two animation
+    frames pass with no GraphQL request open and no route change.
+    """
+
+    EVENTS = ("request", "requestfinished", "requestfailed")
+
+    def __init__(self, page):
+        self.page, self.pending = page, []
+        self._handlers = dict(zip(self.EVENTS, (self._started, self._ended, self._ended)))
+        for event, handler in self._handlers.items():
+            page.on(event, handler)
+
+    def _started(self, request):
+        if request.method == "POST" and "/v1/graphql" in request.url:
+            self.pending.append(request)
+
+    def _ended(self, request):
+        if request in self.pending:
+            self.pending.remove(request)
+
+    def settle(self, timeout_ms):
+        deadline = time.monotonic() + timeout_ms / 1000
+        try:
+            while True:
+                quiet, before = not self.pending, self.page.url
+                self.page.evaluate(FRAMES)
+                if quiet and not self.pending and self.page.url == before:
+                    return
+                if time.monotonic() >= deadline:
+                    names = sorted({operation(request) for request in self.pending})
+                    raise AssertionError(
+                        f"The admin portal did not settle after the save: open GraphQL requests {names}, "
+                        f"route {redact(urllib.parse.urlsplit(self.page.url).path)}"
+                    )
+                if self.pending:
+                    self.page.wait_for_timeout(POLL_MS)
+        finally:
+            self.close()
+
+    def close(self):
+        for event, handler in self._handlers.items():
+            self.page.remove_listener(event, handler)
+        self._handlers = {}
+
+
 def leave_for_event_list(page, link, content):
     """Follow `link` to the Election Events list and see the edited content itself go.
 
@@ -191,7 +301,15 @@ def leave_for_event_list(page, link, content):
         timeout=session.TRANSITION_MS,
     ):
         link.click(timeout=session.TRANSITION_MS)
-    page.wait_for_function("node => !node.isConnected", arg=node, timeout=session.TRANSITION_MS)
+    try:
+        page.wait_for_function("node => !node.isConnected", arg=node, timeout=session.TRANSITION_MS)
+    except Exception as error:
+        if type(error).__name__ != "TimeoutError":
+            raise
+        raise AssertionError(
+            "After the Election Events link the edited form was still on the page: "
+            + describe_page(page.evaluate(PAGE_STATE, node))
+        ) from None
 
 
 def admin_origin(url):
@@ -412,8 +530,15 @@ class AdminPortal:
     @keyword("the administrator saves the form")
     def save(self):
         scope = f"{AREA_DRAWER} " if self.form == "area" else ""
-        with self._saved():
-            self.page.locator(f"{scope}{SAVE}").first.click()
+        traffic = GraphqlTraffic(self.page)
+        try:
+            with self._saved():
+                self.page.locator(f"{scope}{SAVE}").first.click()
+        except BaseException:
+            traffic.close()
+            raise
+        traffic.settle(session.TRANSITION_MS)
+        logger.info("The save was answered and the portal's follow-up requests have all answered.")
 
     @keyword("the administrator leaves the form and opens it again")
     def reopen(self):

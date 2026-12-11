@@ -411,7 +411,7 @@ class BallotBehaviour:
 
     @keyword("the voter presses Next")
     def press_next(self):
-        self.page.locator(NEXT).click()
+        session.click(self.page, NEXT, "Next on the voting page")
         reached = session.first_visible(self.page, {"review": REVIEW_CAST, "dialog": NEXT_DIALOG})
         if reached == "review":
             self.next_seen = seen.next_outcome(None, False)

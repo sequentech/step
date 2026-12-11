@@ -10,6 +10,7 @@ import atexit
 import json
 import re
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 from robot.api import logger
@@ -43,6 +44,46 @@ def _cleanup_imported():
 
 
 atexit.register(_cleanup_imported)
+
+
+def _newest(rows):
+    """The newest row as windmill orders tally sessions and executions: created_at, then id
+    (postgres/tally_session_execution.rs get_last_tally_session_execution)."""
+    if not rows:
+        raise AssertionError("There is no tally row to choose from")
+    return max(rows, key=lambda row: (datetime.fromisoformat(row["created_at"]), uuid.UUID(row["id"])))
+
+
+def _post_tally_settled(session):
+    """windmill completes a tally with is_post_task_completed false (postgres/tally_session.rs:558-573)
+    and sets it true in the transaction that stores the post-tally execution (:517-530)."""
+    annotations = session.get("annotations") or {}
+    return (
+        session["execution_status"] == "SUCCESS"
+        and session["is_execution_completed"] is True
+        and annotations.get("is_post_task_completed") is True
+    )
+
+
+def _execution_facts(execution):
+    if not execution:
+        return "none"
+    keys = ("id", "created_at", "current_message_id", "results_event_id")
+    return ", ".join(f"{key}={execution.get(key)}" for key in keys)
+
+
+def _session_facts(session):
+    if not session:
+        return "none"
+    annotations = session.get("annotations") or {}
+    return (f"id={session['id']}, tally_type={session['tally_type']}, execution_status={session['execution_status']}, "
+            f"is_execution_completed={session['is_execution_completed']}, "
+            f"is_post_task_completed={annotations.get('is_post_task_completed')}")  # fmt: skip
+
+
+def _redact(text):
+    text = re.sub(r"eyJ[\w-]+\.[\w-]+\.[\w-]+", "<token>", text)
+    return re.sub(r"(?i)(bearer|password|secret)(\W+)\S+", r"\1\2<redacted>", text)
 
 
 def _resolve(document, text):
@@ -305,31 +346,72 @@ class ElectionStack:
         annotations[SLATES] = json.dumps(config)
         self._update("election", "annotations", annotations)
 
+    def _tally_source(self):
+        """The case's electoral results tally once windmill has finished with it, and its current execution."""
+        election = self.election
+        query = """query ($event: uuid!) {
+          sessions: sequent_backend_tally_session(where: {election_event_id: {_eq: $event}}) {
+            id created_at tally_type execution_status is_execution_completed annotations
+          }
+        }"""
+        seen = {}
+
+        def settled():
+            sessions = [s for s in election.admin.query(query, {"event": election.event})["sessions"]
+                        if s["tally_type"] in (None, "ELECTORAL_RESULTS")]  # fmt: skip
+            if not sessions:
+                return False
+            seen["session"] = _newest(sessions)
+            return _post_tally_settled(seen["session"])
+
+        try:
+            election.client.wait_until("the tally's post-tally task", settled, timeout=600, interval=3)
+        except TimeoutError as error:
+            raise AssertionError(f"{error}. Last observed session: {_session_facts(seen.get('session'))}") from error
+        return seen["session"], self._current_execution(seen["session"]["id"])
+
+    def _current_execution(self, session_id):
+        executions = self.election.admin.query(
+            """query ($session: uuid!) {
+              rows: sequent_backend_tally_session_execution(where: {tally_session_id: {_eq: $session}}) {
+                id created_at current_message_id results_event_id
+              }
+            }""",
+            {"session": session_id},
+        )["rows"]
+        return _newest(executions)
+
     @keyword("the administrator publishes the tally results on the results website")
     def publish_results(self):
         """step-cli configure-results-website and publish-results, the ordinary path to the
-        windmill PUBLISH_RESULTS_WEBSITE task (services/results_publication.rs:1764)."""
+        windmill PUBLISH_RESULTS_WEBSITE task (services/results_publication.rs:1764).
+
+        The source is the tally session's current execution, offered only after the post-tally
+        task has added its final one (tasks/post_tally.rs:444-475)."""
         election = self.election
         election.step("configure-results-website", "--election-event-id", election.event)
-        (execution,) = election.admin.query(
-            """query ($event: uuid!) {
-              rows: sequent_backend_tally_session_execution(where: {election_event_id: {_eq: $event},
-                results_event_id: {_is_null: false}}, order_by: {current_message_id: desc}, limit: 1) {
-                id tally_session_id results_event_id
-              }
-            }""",
-            {"event": election.event},
-        )["rows"]
-        _, output = election.step(
+        session, execution = self._tally_source()
+        if execution["results_event_id"] is None:
+            raise AssertionError(f"The current tally execution has no results: {_execution_facts(execution)}")
+
+        def refused(reason):
+            current = self._current_execution(session["id"])
+            return AssertionError(
+                f"{reason}\nOffered execution: {_execution_facts(execution)}\n"
+                f"Current execution now: {_execution_facts(current)}\nSession: {_session_facts(session)}"
+            )
+
+        status, output = election.step(
             "publish-results", "--election-event-id", election.event,
-            "--tally-session-id", execution["tally_session_id"],
+            "--tally-session-id", session["id"],
             "--tally-session-execution-id", execution["id"],
             "--results-event-id", execution["results_event_id"],
             "--election-id", election.election, "--contest-id", election.contest,
+            check=False,
         )  # fmt: skip
         match = re.search(r"Publication ID:\S*\s+\S*?([0-9a-f]{8}-[0-9a-f-]{27})", output)
-        if not match:
-            raise AssertionError(f"No publication ID in step-cli output:\n{output[-1000:]}")
+        if status != 0 or not match:
+            raise refused(f"The results publication was refused: {_redact(output[-600:])}")
         query = """query ($id: uuid!) {
           rows: sequent_backend_tally_results_publication(where: {id: {_eq: $id}}) {
             publication_status error_message manifest
@@ -341,7 +423,7 @@ class ElectionStack:
             (row,) = election.admin.query(query, {"id": match.group(1)})["rows"]
             seen.update(row)
             if row["publication_status"] == "Failed":
-                raise AssertionError(f"The results publication failed: {row['error_message']}")
+                raise refused(f"The results publication failed: {_redact(row['error_message'] or '')}")
             return row["publication_status"] == "Published"
 
         try:

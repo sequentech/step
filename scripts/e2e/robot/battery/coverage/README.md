@@ -77,9 +77,9 @@ Each family file gets a table of rows and pairs by the row's `layer` (`core`, `s
 (`lane-core`, `lane-stack`, `lane-browser`) is a structural problem. Pairs only in open rules and
 infeasible pairs are counted apart and never as coverage.
 
-File:line citations in rationales and READMEs point at the battery's original base `6b25e68`
-unless the line names another commit. Many lines moved when the branch merged the release tip
-`110a58a`.
+File:line citations in rationales and READMEs point at the release/10.1 source the battery was
+first written against, unless the line names a commit. Many lines moved when the branch merged
+the release tip `110a58a`.
 
 A required case that did not run therefore fails strict mode. `--report-only` writes the same
 report and exits 0, except on denominator drift.
@@ -127,9 +127,9 @@ on variable names, so `scan_artifacts.py` remains the guard for every report CI 
 
 ## Review dispositions
 
-- REVIEW-2 M5 (development values refused only where credentials go): changed in `6c74e0892`, so
+- REVIEW-2 M5 (development values refused only where credentials go): changed so that
   `scan_artifacts.py` refuses the positional-only values wherever they appear. Re-probed by the
   integration stream in the task checkout: 22 positional-only values in 11 file shapes were all
   refused, and the 18 long values are refused anywhere. Not yet re-probed by the reviewer.
 - REVIEW-2 M10 (two refusals repeated across `election/` and `portal/` under different wording):
-  fixed in `277834532`, which removed the two portal copies; `election/` keeps each refusal once.
+  fixed by removing the two portal copies; `election/` keeps each refusal once.

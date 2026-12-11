@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -175,3 +176,27 @@ class Staging(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Shown(unittest.TestCase):
+    STATE = {
+        "path": "/tenant/90505c8a-23a9-4cdf-a26b-4e19f6a097d5/event/0D6F1A2B-3C4D-4E5F-8A9B-0C1D2E3F4A5B/election-chooser",
+        "viewport": [1280, 900],
+        "matches": [{"disabled": False, "box": [1, 2, 3, 4], "on_top": "itself"}],
+        "dialogs": ["div.MuiDialog-root: Ballot " + "x" * 120 + " 11111111-2222-3333-4444-555555555555"],
+    }
+
+    def test_identifiers_in_the_path_and_dialogs_are_masked(self):
+        text = session.describe(self.STATE)
+        self.assertNotRegex(text, session.UUID)
+        self.assertIn('"/tenant/<id>/event/<id>/election-chooser"', text)
+
+    def test_a_dialog_is_masked_before_it_is_cut(self):
+        (dialog,) = json.loads(session.describe(self.STATE))["dialogs"]
+        self.assertTrue(dialog.endswith("<id>"))
+        self.assertNotIn("1111", dialog)
+        self.assertNotIn("5555", dialog)
+
+    def test_credentials_are_redacted_too(self):
+        state = dict(self.STATE, dialogs=["Bearer abcdefghijklmnopqrstuvwxyz0123456789"])
+        self.assertNotIn("abcdefghijklmnopqrstuvwxyz0123456789", session.describe(state))

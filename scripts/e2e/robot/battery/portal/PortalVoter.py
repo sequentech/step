@@ -244,7 +244,7 @@ class PortalVoter:
                     item.locator(CANDIDATE_TITLE).click()
                 if box.is_checked() != select:
                     raise AssertionError(f"Could not set the selection of {name}")
-        self.page.locator(NEXT_BUTTON).click()
+        session.click(self.page, NEXT_BUTTON, "Next on the voting page")
         self.next_dialog = self._first_visible({"warning": NEXT_WARNING, "none": REVIEW_CAST})
         logger.info(f"After Next the voter met: {self.next_dialog}.")
 
@@ -263,7 +263,7 @@ class PortalVoter:
         logger.info(f"The review shows {', '.join(actual)}.")
 
     def _help_dialog_has_audit(self):
-        self.page.locator(REVIEW_HELP_BUTTON).click()
+        session.click(self.page, REVIEW_HELP_BUTTON, "The review's ballot ID help button")
         dialog = self.page.locator(HELP_DIALOG)
         dialog.locator(".dialog-paper").wait_for()
         return dialog.locator(".audit-button").count() > 0

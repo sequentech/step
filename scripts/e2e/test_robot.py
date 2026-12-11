@@ -540,8 +540,9 @@ class WorkflowShardTests(unittest.TestCase):
         coverage = workflow[workflow.index("\n  coverage:\n"):]
         battery = workflow[workflow.index("\n  battery:\n"):workflow.index("\n  coverage:\n")]
         uploaded = re.findall(r"name: (robot-election-10-1-[\w${}. -]+)", workflow)
-        reports = [name.replace("${{ matrix.shard }}", shard) for name in uploaded if "matrix.shard" in name
-                   for shard in shards]  # fmt: skip
+        self.assertEqual(sum("matrix.shard" in name for name in uploaded), 2)
+        reports = sorted({name.replace("${{ matrix.shard }}", shard) for name in uploaded if "matrix.shard" in name
+                          for shard in shards})  # fmt: skip
         builds = [name for name in uploaded if "matrix.shard" not in name and not name.endswith("-coverage")]
         self.assertEqual(len(reports), 7)
         self.assertEqual(sorted(set(builds)), ["robot-election-10-1-binaries", "robot-election-10-1-overlay-images",
@@ -1017,6 +1018,39 @@ class ScratchTests(unittest.TestCase):
         self.assertEqual((seen["configs"], seen["paths"]), (["0", "1"], 2))
         self.assertFalse(root.exists())
 
+    def test_the_step_cli_log_and_failure_hold_no_token_or_credential(self):
+        from scripts.e2e.journeys import client
+        from scripts.e2e.robot.battery.coverage import scan_artifacts
+
+        secret = "SyntheticCliSecret42"
+        printed = (
+            f"Error! request failed\nAuthorization: Bearer {'k' * 40}\n"
+            f"token {SYNTHETIC_JWT}\n"
+            '{"access_token": "opaque-probe-value", "token_type": "Bearer"}\n'
+            "x-hasura-admin-secret: probe-header-value\n"
+            "Cookie: KEYCLOAK_SESSION=probe-session-value\n"
+            f"client secret {secret}\n"
+        )
+        self.binary.write_text(f"#!/bin/sh\ncat <<'PRINTED'\n{printed}PRINTED\nexit 1\n")
+        self.binary.chmod(0o755)
+        results = Path(self.directory.name) / "results"
+        results.mkdir()
+        with mock.patch.dict(os.environ, {"ROBOT_PROBE_CLIENT_SECRET": secret}), \
+                mock.patch.object(client, "OUTPUT", results):  # fmt: skip
+            cli = client.StepCli(self.binary)
+            self.addCleanup(cli.close)
+            _, output = cli.run("step", "probe", "--auth-token", SYNTHETIC_JWT, check=False)
+            with self.assertRaises(client.StepCliError) as failure:
+                cli.run("step", "probe")
+        log = (results / "step-cli.log").read_text()
+        for text in (log, output, str(failure.exception)):
+            for fragment in (secret, "opaque-probe-value", "probe-header-value", "probe-session-value", "k" * 20):
+                self.assertNotIn(fragment, text)
+            for segment in SYNTHETIC_JWT.split("."):
+                self.assertEqual(fragments_left(text, segment), [])
+        self.assertIn("Error! request failed", log)
+        self.assertEqual(list(scan_artifacts.findings(results, {secret: "ROBOT_PROBE_CLIENT_SECRET"})), [])
+
     def test_a_session_is_removed_even_when_its_case_fails(self):
         from scripts.e2e.journeys import client
 
@@ -1317,16 +1351,16 @@ class CoverageStrictnessTests(unittest.TestCase):
         self.assertEqual(classify(dict(entry, layer="core-library", state="read-back")), "read-back only")
         report, rows = self.report([self.outputs["run"]])
         row = rows[("election.presentation", "audit_button_cfg")]
-        self.assertEqual(row["evidence"], {"declared": "behaviour", "passing": "behaviour"})
-        self.assertEqual(row["value_evidence"]["show-in-help"], {"declared": "behaviour", "passing": "none"})
-        self.assertEqual(report["rows_by_evidence"]["passing"]["behaviour"], 1)
+        self.assertEqual(row["evidence"], {"declared": "behaviour", "verified": "behaviour"})
+        self.assertEqual(row["value_evidence"]["show-in-help"], {"declared": "behaviour", "verified": "none"})
+        self.assertEqual(report["rows_by_evidence"]["verified"]["behaviour"], 1)
 
     def test_a_row_with_only_a_lane_core_pass_is_an_integration_gap(self):
         report, rows = self.report([self.outputs["run"]])
         row = rows[("election.presentation", "audit_button_cfg")]
-        self.assertEqual(row["evidence"]["passing"], "behaviour")
-        self.assertEqual(row["integration"]["passing"], "none")
-        self.assertIn("election.presentation.audit_button_cfg", report["integration"]["gaps"]["passing"]["rows"])
+        self.assertEqual(row["evidence"]["verified"], "behaviour")
+        self.assertEqual(row["integration"]["verified"], "none")
+        self.assertIn("election.presentation.audit_button_cfg", report["integration"]["gaps"]["verified"]["rows"])
         scope = self.coverage.RunScope(("core",), "all")
         strict = self.coverage.build_report([self.outputs["run"]], scope, base=self.battery, require_integration=True)
         self.assertIn("election.presentation.audit_button_cfg: has no stack or browser case (integration)",
@@ -1454,12 +1488,35 @@ class CoverageStrictnessTests(unittest.TestCase):
             scope = self.coverage.RunScope(("core", "stack"), "all")
             report = self.coverage.build_report([self.outputs["run"], output], scope, base=battery)
         row = next(r for r in report["rows"] if r["field"] == "audit_button_cfg")
-        self.assertEqual(row["integration"]["passing"], "read-back only")
-        self.assertEqual(row["value_integration"]["show"]["passing"], "read-back only")
-        self.assertEqual(row["evidence"]["passing"], "behaviour")
-        self.assertNotIn("election.presentation.audit_button_cfg", report["integration"]["gaps"]["passing"]["rows"])
+        self.assertEqual(row["integration"]["verified"], "read-back only")
+        self.assertEqual(row["value_integration"]["show"]["verified"], "read-back only")
+        self.assertEqual(row["evidence"]["verified"], "behaviour")
+        self.assertNotIn("election.presentation.audit_button_cfg", report["integration"]["gaps"]["verified"]["rows"])
         self.assertIn(["election.presentation.audit_button_cfg", "not-show"],
-                      report["integration"]["gaps"]["passing"]["values"])  # fmt: skip
+                      report["integration"]["gaps"]["verified"]["values"])  # fmt: skip
+
+    def test_a_report_crediting_admin_authoring_holds_no_credential_shape(self):
+        from scripts.e2e.robot.battery.coverage import scan_artifacts
+
+        stand_in = {"admin": "ROBOT_PROBE_PASSWORD"}
+        self.assertTrue(scan_artifacts.positioned('"passing": "admin authoring only"', stand_in))
+        with tempfile.TemporaryDirectory() as directory:
+            battery = Path(directory) / "battery"
+            shutil.copytree(self.battery, battery)
+            evidence = json.loads((battery / "probe" / "evidence.json").read_text())
+            for entry in evidence:
+                if entry["field"] == "audit_button_cfg":
+                    entry["layer"] = "admin-authoring"
+            (battery / "probe" / "evidence.json").write_text(json.dumps(evidence))
+            report = self.coverage.build_report([self.outputs["run"]], self.coverage.RunScope(("core",), "all"),
+                                                base=battery)  # fmt: skip
+            row = next(r for r in report["rows"] if r["field"] == "audit_button_cfg")
+            self.assertEqual(row["evidence"]["verified"], "admin authoring only")
+            written = Path(directory) / "coverage"
+            written.mkdir()
+            (written / "coverage.json").write_text(json.dumps(report, indent=2, default=self.coverage.serializable))
+            (written / "coverage.md").write_text(self.coverage.markdown(report))
+            self.assertEqual(list(scan_artifacts.findings(written, stand_in)), [])
 
     def test_unreachable_is_never_verified(self):
         report, rows = self.report([self.outputs["run"]])
@@ -1619,6 +1676,124 @@ class FamilyOpenRuleTests(unittest.TestCase):
         self.assertEqual(layered["infeasible_pairs"], 0)
         self.assertEqual(layered["pairs"]["portal"], 0)
         self.assertLessEqual(layered["pairs"]["service"], layered["feasible_pairs"])
+
+
+WITHHELD_SUITE = """*** Test Cases ***
+A case that passes
+    No Operation
+A case that fails with a token in its message
+    Fail    request refused for token %s and secret %s
+
+"""
+
+
+@needs_robot
+class WithheldSummaryTests(unittest.TestCase):
+    SECRET = "Zk4qW8vR2pL6nT1x"
+
+    def run_shard(self, base, suite_text):
+        suite = base / "shard.robot"
+        suite.write_text(suite_text)
+        lane = base / "results" / "robot" / "browser"
+        lane.mkdir(parents=True)
+        subprocess.run([sys.executable, "-m", "robot", "--output", str(lane / "output.xml"), "--log", "NONE",
+                        "--report", "NONE", "--console", "none", str(suite)], check=False)  # fmt: skip
+        scanned = base / "upload" / "robot" / "browser"
+        scanned.mkdir(parents=True)
+        shutil.copy(lane / "output.xml", scanned / "output.xml")
+        return base / "results", base / "upload"
+
+    def test_a_withheld_report_leaves_a_scrubbed_case_summary(self):
+        from scripts.e2e import withheld_summary
+        from scripts.e2e.robot.battery.coverage import scan_artifacts
+
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.dict(os.environ, {"ROBOT_PROBE_SECRET": self.SECRET}):  # fmt: skip
+            base = Path(directory)
+            results, upload = self.run_shard(base, WITHHELD_SUITE % (SYNTHETIC_JWT, self.SECRET))
+            self.assertIn(("output.xml", "JSON web token"),
+                          [(p.name, rule) for p, rule in scan_artifacts.findings(upload, {})])  # fmt: skip
+            out = base / "withheld"
+            self.assertEqual(withheld_summary.write("browser-admin-event", results, upload, out), 0)
+            report = json.loads((out / "withheld.json").read_text())
+            text = (out / "withheld.json").read_text() + (out / "withheld.md").read_text()
+        self.assertIn({"file": "robot/browser/output.xml", "rule": "JSON web token"}, report["findings"])
+        self.assertEqual([(c["case"], c["status"]) for c in report["cases"]],
+                         [("A case that passes", "PASS"), ("A case that fails with a token in its message", "FAIL")])
+        self.assertIn("request refused for token <redacted token> and secret <redacted>", report["cases"][1]["reason"])
+        for segment in SYNTHETIC_JWT.split("."):
+            self.assertEqual(fragments_left(text, segment), [])
+        self.assertEqual(fragments_left(text, self.SECRET), [])
+
+    def test_a_summary_the_scanner_still_refuses_keeps_only_the_counts(self):
+        from scripts.e2e import withheld_summary
+
+        named = f"*** Test Cases ***\nCase {SYNTHETIC_JWT}\n    No Operation\n"
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            results, upload = self.run_shard(base, named)
+            out = base / "withheld"
+            self.assertEqual(withheld_summary.write("stack-tally", results, upload, out), 2)
+            report = json.loads((out / "withheld.json").read_text())
+        self.assertNotIn("cases", report)
+        self.assertEqual(report["counts"], [{"lane": "browser", "status": "PASS", "cases": 1}])
+
+    def test_the_combined_rebot_output_is_never_counted_again(self):
+        from scripts.e2e import withheld_summary
+        from scripts.e2e.robot.battery.coverage import coverage
+
+        self.assertEqual(withheld_summary.lanes(), ("core", "plurality", "stack", "browser"))
+        self.assertLessEqual(set(coverage.LANES), set(withheld_summary.lanes()))
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            results, upload = self.run_shard(base, WITHHELD_SUITE % (SYNTHETIC_JWT, self.SECRET))
+            combined = results / "robot" / "combined"
+            combined.mkdir()
+            shutil.copy(results / "robot" / "browser" / "output.xml", combined / "output.xml")
+            stray = results / "robot" / "stray"
+            stray.mkdir()
+            (stray / "output.xml").write_text("<robot><suite")
+            ran, unreadable = withheld_summary.cases(results)
+            self.assertEqual([(c["lane"], c["case"]) for c in ran],
+                             [("browser", "A case that passes"),
+                              ("browser", "A case that fails with a token in its message")])  # fmt: skip
+            self.assertEqual(unreadable, [])
+            expected = [{"lane": "browser", "status": "FAIL", "cases": 1},
+                        {"lane": "browser", "status": "PASS", "cases": 1}]  # fmt: skip
+            for level in (0, 2):
+                report = withheld_summary.summary("browser-portal-layout", results, upload, level)
+                self.assertEqual(report["counts"], expected)
+                self.assertEqual(len(report.get("cases", ran)), 2)
+            (results / "robot" / "browser" / "output.xml").write_text("<robot><suite")
+            self.assertEqual(withheld_summary.cases(results), ([], ["browser"]))
+
+    def test_the_coverage_job_names_a_withheld_shard_and_its_rule(self):
+        from scripts.e2e.robot.battery.coverage import coverage
+
+        with tempfile.TemporaryDirectory() as directory:
+            shards = Path(directory) / "shards"
+            artifact = shards / "robot-x-browser-admin-event"
+            artifact.mkdir(parents=True)
+            (artifact / "withheld.json").write_text(json.dumps(
+                {"findings": [{"file": "coverage/coverage.json", "rule": "JSON web token"}]}))
+            arguments = ["--report-dir", str(Path(directory) / "out"), "--require-lanes", "browser",
+                         "--shards-dir", str(shards), "--shard-prefix", "robot-x-",
+                         "--expect-shard", "browser-admin-event=browser"]  # fmt: skip
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(coverage.main(["--strict", *arguments]), 1)
+            failures = json.loads((Path(directory) / "out" / "coverage.json").read_text())["failures"]
+        self.assertIn("Shard browser-admin-event: the publication scan withheld its report (JSON web token in "
+                      "coverage/coverage.json); its artifact holds only withheld.md and withheld.json", failures)
+        self.assertFalse(any(f.startswith("Shard browser-admin-event, lane") for f in failures))
+
+    def test_the_workflow_uploads_the_summary_under_the_shard_name_only_after_a_refusal(self):
+        workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
+        summary = workflow.index("- name: Summarize a withheld report")
+        upload = workflow.index("- name: Upload the summary of a withheld report")
+        self.assertIn("if: always() && steps.collect.outcome == 'failure'", workflow[summary:upload])
+        self.assertIn("if: always() && steps.withheld.outcome == 'success'", workflow[upload:upload + 300])
+        self.assertIn("name: robot-election-10-1-shard-${{ matrix.shard }}", workflow[upload:upload + 400])
+        self.assertIn("path: ${{ runner.temp }}/robot-withheld/", workflow[upload:upload + 400])
 
 
 @needs_robot

@@ -328,15 +328,34 @@ which takes precedence over browser detection (`ui-core/src/services/i18n.ts:265
 | `.audit-screen .download-auditable-ballot-button`, `.restart-voting-button`, `.auditable-ballot-data` | `AuditScreen.tsx:245`, `:96`, `:261` |
 | `.confirmation-screen .ballot-id-value-desktop` | `voting-portal/src/routes/ConfirmationScreen.tsx:497`, `:606` |
 
-## Assumptions not yet seen in a run
+## Execution record
 
-Cases that have passed on a stack with release assets: BB1a-d, BB2a-g, BB3, BB4, BB5a-d, BB6,
-BB7, BB8, BB9, P1a, P1b, P2a, P2b, P20a, P20b, P22 and PC-08. Not yet run: S1a, S1b, S2, K1a and
-K1b since the slates fixture was corrected (every slate is now named in its election's default
-language), and the remaining layout cases.
+Current status lives in the reports of each run, not here: the strict coverage job's
+`coverage.md` and `coverage.json` (artifact `robot-election-10-1-coverage`) and the per-shard
+reports (`robot-election-10-1-shard-*`). Evidence is recorded on the tracking issue, meta 11877, and
+in the public evidence for the hosted run:
+https://github.com/sequentech/meta/blob/41d2229be0dc24c165f860bf36c15c5ec67b2d3d/evidence/11877/release-10.1-configuration-battery/runs/65811a19c53f/README.md
 
-Still at risk for the cases that have not run: the portal's cross-origin reads from MinIO and Hasura (no CORS
-override in the compose files, so their allow-all defaults are assumed); "start again"
-landing on the start screen rather than the election list (handled either way); the event
-realm's login form fields; the Playwright download and screenshot calls over `run-server`
-(checked against a local page, not the portal); the driver image's Python being 3.11.
+Hosted run 48834953746 on 2026-12-11, at PR revision 65811a19c53f, release product 6b75861d0843:
+the portal voter shard passed 33/33 and the portal layout shard 40/50. Every layout case and the
+screenshot and download paths ran against the real portal on a complete stack. The ten that
+failed were P6c, P9a, P14a, P15a, P18a, P18b, P20b, P20c, P22b and S1b.
+
+Later corrections, confirmed by isolated QA runs on the same release product unless marked:
+
+- The page-walk correction: after Next the walk waits for the review, a validation dialog or a
+  page with other contests, instead of taking a visible Next as the next page. P9a, P14a, P15a,
+  P20b, P20c and P22b passed with it, and so did S1b; S1b's earlier failure was not separately
+  explained.
+- The P18 fixture correction: the two-seat fixture no longer gives Alice a subtype the contest does
+  not present, so the voting page lists her (`AnswersList.tsx:168-180`, `:202-208`, `:263-265`).
+  The walk now fails when a named candidate is never offered or a mark is lost before Next. P18a,
+  P18b and the radio control P19a passed with it.
+- The P6c visibility correction, verified by unit tests and dry run only: P6c failed again
+  because its single visibility sample found Alice's row still `visibility: hidden` while her
+  list's toggle read aria-expanded true. The visible check now waits, up to the action timeout,
+  for the candidate itself, and the hidden check is read once at a settled state (the candidate
+  present, its list's toggle reading false).
+
+Not yet observed: the page-reading scripts behind the failure reports (`browser_session.SHOWN`,
+`BallotLayout.HIDDEN_BY`) have not run in a browser.

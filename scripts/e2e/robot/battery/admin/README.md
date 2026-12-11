@@ -13,7 +13,15 @@ the event, election, contest, candidate or area form through the sidebar's event
 control. Leaving is known by the navigation to the Election Events list route and by the edited form's
 own DOM node being disconnected, not by a toolbar going: the release list sends the administrator on
 to the newest event at once (`resources/ElectionEvent/ElectionEventList.tsx:67-73`), whose editor
-draws a toolbar again. On the way back the portal must read the record from the server again. It then reads the stored record and, where the
+draws a toolbar again. A save is complete once its mutation answers and the portal has settled: the
+saved form refreshes every query (`resources/ElectionEvent/EditElectionEventData.tsx:105-112`) and the
+event editor navigates again when its record changes (`ElectionEventTabs.tsx:276-281`), so leaving
+while that refresh still answers lets the editor's navigation supersede the administrator's and the
+edited form stays. The case leaves only after two animation frames pass with no GraphQL request open
+and no route change; if the form still does not go, the failure says what the page showed (route,
+tab, dialogs and alerts; tokens and credentials are masked by `journeys/diagnostics.py`, then
+identifiers, addresses and long numbers, before any text is cut). On the way back the
+portal must read the record from the server again. It then reads the stored record and, where the
 release ballot style carries the value, publishes with step-cli and reads the published ballot style.
 Evidence layer: `admin-authoring`.
 
@@ -33,9 +41,15 @@ its session handling and screenshot rules come from `../portal/browser_session.p
 stream's overlay (`.devcontainer/docker-compose-robot-portal.yml`) at `ADMIN_PORTAL_URL`.
 
 In the first real runs the sign-in at the root passed and every case stopped when it loaded a form
-by address. The sidebar navigation below has been checked with `robot --dryrun` and the unit checks
-in `test_admin_portal.py` only. Every selector below is taken from the release source (commit
-6b25e68); the next real run confirms or corrects it.
+by address. The sidebar navigation below then ran in hosted run 48834953746 on 2026-12-11 (PR
+revision 65811a19c53f, release product 6b75861d0843): by its console, 38 of the 40 cases of the
+browser admin and event shard passed; the two that failed, random election order and skipping the
+election list turned off, timed out waiting for the form, and that shard's report was not
+published. Both passed in an isolated QA run on the same release product after the form-save
+correction (leave a form only after the portal settles from the save). Every selector below is
+taken from the release/10.1 source the battery was first written against. Current status lives in
+each run's coverage artifact (`robot-election-10-1-coverage`) and shard reports
+(`robot-election-10-1-shard-*`), not here.
 
 ## Selectors and their release source
 
@@ -58,7 +72,7 @@ and MUI is `@mui/material` 7.3.2 (versions from `packages/yarn.lock`).
 | Contest and candidate forms | the only (default) `Data` tab | `resources/Contest/ContestTabs.tsx:27`; `resources/Candidate/CandidateTabs.tsx:34` |
 | Area form | `.edit-area-icon` in the Areas list, then the edit drawer (`.MuiDrawer-paper`) | `resources/Area/ListArea.tsx:228`, `:321-329`; inputs `resources/Area/FormContent.tsx:169-170` |
 | Collapsed sections | the control's ancestor `.MuiAccordion-root`, expanded through its `.MuiAccordionSummary-root` when `aria-expanded` is not `true` | e.g. `resources/ElectionEvent/EditElectionEventDataForm.tsx:1324-1343` |
-| Select control | `form div.MuiFormControl-root:has(input[name="<source>"]):not(:has(div.MuiFormControl-root input[name="<source>"])) [role="combobox"]` (inside `.MuiDrawer-paper form` for the area), exactly one match or the case fails naming the count. The innermost FormControl holding the hidden input is taken; the event, election and contest forms wrap no select in another FormControl (no `FormControl` in `EditElectionEventDataForm.tsx`, `Election/ElectionDataForm.tsx`, `Contest/EditContestDataForm.tsx`), so it is the select's own. This is the shape measured on the real contest form (one match). It is the same element the earlier `ra-input-<source>` class locator found (which passed for the contest and election selects at 7958a93): react-admin puts that class on MUI's `TextField`, whose root is the `FormControl` carrying `MuiFormControl-root` (`@mui/material/TextField/TextField.js:42`, `:177`; `FormControl/FormControl.js:29-31`, `:225`), and that root holds the hidden `input[name="<source>"]`. The locator is evaluated from the page, not inside a form locator. The combobox has no `mui-component-select-<source>` id because react-admin hands MUI its own input id | `ra-ui-materialui/src/input/SelectInput.tsx:316-320` (MUI `TextField`); id `ra-core/src/form/useInput.ts:48`, `:137`; `@mui/material/Select/Select.js:136-138`, `Select/SelectInput.js:432`, role `:455`, hidden input `:481-490` (MUI 7.3.2) |
+| Select control | `form div.MuiFormControl-root:has(input[name="<source>"]):not(:has(div.MuiFormControl-root input[name="<source>"])) [role="combobox"]` (inside `.MuiDrawer-paper form` for the area), exactly one match or the case fails naming the count. The innermost FormControl holding the hidden input is taken; the event, election and contest forms wrap no select in another FormControl (no `FormControl` in `EditElectionEventDataForm.tsx`, `Election/ElectionDataForm.tsx`, `Contest/EditContestDataForm.tsx`), so it is the select's own. This is the shape measured on the real contest form (one match). It is the same element the earlier `ra-input-<source>` class locator found (which passed for the contest and election selects in an earlier isolated QA run): react-admin puts that class on MUI's `TextField`, whose root is the `FormControl` carrying `MuiFormControl-root` (`@mui/material/TextField/TextField.js:42`, `:177`; `FormControl/FormControl.js:29-31`, `:225`), and that root holds the hidden `input[name="<source>"]`. The locator is evaluated from the page, not inside a form locator. The combobox has no `mui-component-select-<source>` id because react-admin hands MUI its own input id | `ra-ui-materialui/src/input/SelectInput.tsx:316-320` (MUI `TextField`); id `ra-core/src/form/useInput.ts:48`, `:137`; `@mui/material/Select/Select.js:136-138`, `Select/SelectInput.js:432`, role `:455`, hidden input `:481-490` (MUI 7.3.2) |
 | Select option | `[id="menu-<source>"] li[role=option][data-value="<value>"]` | `@mui/material/Select/SelectInput.js:386-390`, `:500`; choice ids are the enum values, e.g. `resources/Contest/EditContestDataForm.tsx:395-400` |
 | Select value | hidden `input[name="<source>"]` | `@mui/material/Select/SelectInput.js:481-490` |
 | Switch | clicked through its label, `form label:has(input[name="<source>"])` (MUI `FormControlLabel` around the switch), without forcing, so Playwright waits for the opening section; the state is read from `input[name="<source>"]` and must reach the wanted value before Save, or the case fails saying the form did not let the administrator change it. The release renders no condition on these switches (`Candidate/CandidateDataForm.tsx:437-452`; `disabled` only from `disabled`/`readOnly` props, none given). An earlier forced `set_checked` left the category-list switch unchanged in a real run | `ra-ui-materialui/src/input/BooleanInput.tsx:75-104` |
@@ -113,11 +127,11 @@ keeps its collapsed content mounted, `@mui/material/Accordion/Accordion.js:242-2
 |---|---|---|---|---|
 | event `presentation.elections_order`, `presentation.show_cast_vote_logs` | `SelectInput` | ballot style, `EditElectionEventDataForm.tsx:1326`, inputs `:1355-1364` | select | not yet |
 | event `presentation.skip_election_list` | `BooleanInput` | ballot style, `:1345-1348` | switch | not yet |
-| event `presentation.logo_url` | `TextInput` | ballot style, `:1393-1396` | text | saved, reopened and stored (bed09ab) |
+| event `presentation.logo_url` | `TextInput` | ballot style, `:1393-1396` | text | saved, reopened and stored (an earlier isolated QA run) |
 | election `presentation.audit_button_cfg` | `SelectInput` | design, `Election/ElectionDataForm.tsx:723`, input `:740-741` | select | not yet |
 | election `presentation.cast_vote_confirm` | `BooleanInput` | advanced, `:829`, input `:848-849` | switch | not yet |
-| contest `presentation.under_vote_policy`, `presentation.candidates_order` | `SelectInput` | design, `Contest/EditContestDataForm.tsx:727`, inputs `:774`, `:848` | select | under-vote reached the form; the old id locator never matched (bed09ab) |
-| candidate `type` | `TextInput` | type, `Candidate/CandidateDataForm.tsx:414`, input `:431-432` | text | saved, reopened and stored (bed09ab) |
+| contest `presentation.under_vote_policy`, `presentation.candidates_order` | `SelectInput` | design, `Contest/EditContestDataForm.tsx:727`, inputs `:774`, `:848` | select | under-vote reached the form; the old id locator never matched (an earlier isolated QA run) |
+| candidate `type` | `TextInput` | type, `Candidate/CandidateDataForm.tsx:414`, input `:431-432` | text | saved, reopened and stored (an earlier isolated QA run) |
 | candidate `presentation.is_category_list` | `BooleanInput` | type, `:445-446` | switch | not yet |
 | area `description` | `TextInput` | edit drawer, no sections, `Area/FormContent.tsx:170` | text in the drawer | not yet |
 | tenant `annotations.logo_url`, `annotations.css`, `settings.help_links` | `TextInput` | Look & Feel tab, no sections, `SettingsLookAndFeel.tsx:106-125` | text | not yet |

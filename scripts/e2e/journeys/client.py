@@ -404,7 +404,11 @@ class StepCli:
         scratch.remove(self.directory)
 
     def run(self, *args, check=True, timeout=900):
-        """Run a command. Legacy commands report failures only as `Error!` lines."""
+        """Run a command. Legacy commands report failures only as `Error!` lines.
+
+        The output is redacted once, before step-cli.log is written; the log, the failure
+        messages and the returned output all use that redacted form.
+        """
         started = time.monotonic()
         process = subprocess.run(
             [str(self.binary), *args],
@@ -415,11 +419,11 @@ class StepCli:
             timeout=timeout,
             check=False,
         )
-        output = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", process.stdout)
+        output = diagnostics.redact(re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", process.stdout))
         with self.log.open("a") as log:
             secret_flags = {"--keycloak-password", "--keycloak-client-secret"}
             printable = [
-                "<redacted>" if index and args[index - 1] in secret_flags else arg[:200]
+                "<redacted>" if index and args[index - 1] in secret_flags else diagnostics.redact(arg)[:200]
                 for index, arg in enumerate(args)
             ]
             log.write(

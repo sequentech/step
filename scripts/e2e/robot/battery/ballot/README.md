@@ -108,14 +108,14 @@ that object unchanged as `auditable_ballot`.
 
 ### Layout check (review REVIEW-1 F5)
 
-Fixed in `3e376ab`. Before, `BallotAudit.check_layout` compared the expected layout with the
+Fixed. Before, `BallotAudit.check_layout` compared the expected layout with the
 `layout` that `encrypt` echoed back, which was the example's own choice. Now it runs `verify` on the
 encrypted file. Each case gives the expected layout as a literal. `verify` reads the layout from the
 file the release encoder wrote: a contest list is `single-contest` and one packed string is
 `multiple-contests` (`audit.rs` `Layout::of_file`). The file must then deserialize as the release
 `AuditableBallot` or `AuditableMultiBallot`. The rest is by design: the auditable ballot file has no
 layout field, so its shape is the only place to read the layout. The same change dropped the "another
-ballot style" case. `afcb5bf` removed the example's copy of the wasm single-contest re-encoding.
+ballot style" case. A later change removed the example's copy of the wasm single-contest re-encoding.
 
 ## Suites
 

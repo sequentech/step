@@ -588,9 +588,11 @@ Incumbent Alice and newcomer Bob are on the north list of "${title}", Carol on t
     In "${title}", the candidate Carol setting "type" is south
 
 A two-seat election "${title}" with Alice and Bob on the north list and Carol on the south list
+    [Documentation]    No candidate has a subtype: the contest configures no subtypes_presentation,
+    ...                and the portal lists a candidate with a subtype only under a configured one
+    ...                (voting-portal AnswersList.tsx:168-180, :202-208, :263-265).
     A council election "${title}" with its contest "Council seats"
     In "${title}", the candidate Alice setting "type" is north
-    In "${title}", the candidate Alice setting "presentation.subtype" is incumbent
     In "${title}", the candidate Bob setting "type" is north
     In "${title}", the candidate Carol setting "type" is south
     In "${title}", the contest setting "max_votes" is 2
