@@ -759,13 +759,20 @@ export const ReviewScreen: React.FC = () => {
     }, [mustEncryptAgain, isBackAfterCast, navigate, editPath, electionPath, location.search])
 
     const errorSelectionState = useMemo(() => {
-        if (!selectionState || !ballotStyle || isFullyAcclaimed || mustEncryptAgain) {
+        // Without the ballot, as once it is cast, its encryption policy is unknown.
+        if (
+            !auditableBallot ||
+            !selectionState ||
+            !ballotStyle ||
+            isFullyAcclaimed ||
+            mustEncryptAgain
+        ) {
             return []
         }
         return isMultiContest
             ? interpretMultiContestSelection(selectionState, ballotStyle.ballot_eml)
             : interpretContestSelection(selectionState, ballotStyle.ballot_eml)
-    }, [selectionState, isMultiContest, ballotStyle?.ballot_eml, mustEncryptAgain])
+    }, [auditableBallot, selectionState, isMultiContest, ballotStyle?.ballot_eml, mustEncryptAgain])
 
     const reviewSummary = useMemo(
         () =>

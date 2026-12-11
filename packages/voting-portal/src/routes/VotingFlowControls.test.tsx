@@ -139,8 +139,8 @@ jest.mock("../providers/SettingsContextProvider", () => ({
 }))
 jest.mock("../services/BallotService", () => ({
     provideBallotService: () => ({
-        interpretContestSelection: () => mockDecodedContests,
-        interpretMultiContestSelection: () => mockDecodedContests,
+        interpretContestSelection: () => mockInterpretSelection(),
+        interpretMultiContestSelection: () => mockInterpretSelection(),
         hashBallot: () => "0123456789abcdef".repeat(4),
         hashMultiBallot: () => "0123456789abcdef".repeat(4),
         toHashableBallot: () => ({}),
@@ -185,6 +185,7 @@ const mockInsertCastVote = jest.fn()
 let mockIsGoldUser = false
 let mockDisableAuth = true
 const mockDecodeBallot = jest.fn<BallotSelection | null | undefined, []>()
+const mockInterpretSelection = jest.fn<BallotSelection, []>()
 let mockDecodedContests: Array<IDecodedVoteContest> = []
 let mockElectionQueryData:
     | {
@@ -308,6 +309,8 @@ beforeEach(() => {
     mockDisableAuth = true
     // The ballot holds the selections on the screen unless a test says otherwise.
     mockDecodeBallot.mockReset()
+    mockInterpretSelection.mockReset()
+    mockInterpretSelection.mockImplementation(() => mockDecodedContests)
     mockDecodeBallot.mockImplementation(() => mockState.ballotSelections["election-1"])
     mockDecodedContests = []
     mockIsKiosk = false
@@ -1479,6 +1482,26 @@ describe("a ballot that was audited or cast", () => {
         await waitFor(() =>
             expect(audit.router.state.location.pathname).toContain("election-chooser")
         )
+    })
+
+    // The selections outlive the ballot until the confirmation clears them, and
+    // the encryption policy to read them with is gone.
+    it("does not interpret the selections of a ballot that was just cast", async () => {
+        applyDispatches()
+        const review = renderRoute(<ReviewScreen />, "review")
+        await userEvent.setup().click(screen.getByRole("button", {name: CAST_BUTTON}))
+        await waitFor(() =>
+            expect(mockState.auditableBallots["election-1"]).toEqual({isBlankBallot: false})
+        )
+        review.unmount()
+        expect(mockState.ballotSelections["election-1"]).toBeDefined()
+        mockInterpretSelection.mockClear()
+
+        const {router} = renderRoute(<ReviewScreen />, "review")
+        await waitFor(() =>
+            expect(router.state.location.pathname).toBe(`${ELECTION_PATH}/confirmation`)
+        )
+        expect(mockInterpretSelection).not.toHaveBeenCalled()
     })
 
     it("can be cast again after a failed cast", async () => {
