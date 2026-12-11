@@ -489,6 +489,7 @@ const tagalogTranslation: TranslationType = {
                     "Error sa pag-update ng mga katangian ng realm ng Keycloak",
                 realm_attributes_not_loaded:
                     "Hindi na-load ang mga katangian ng realm ng Keycloak; hindi na-save ang mga pagbabago",
+                voterview_connection: "Koneksyon sa VoterView",
                 password_policy: "Patakaran sa password",
                 password_policy_load_error:
                     "Error sa pag-load ng patakaran sa password ng Keycloak",
@@ -530,6 +531,26 @@ const tagalogTranslation: TranslationType = {
                 },
             },
             field: {
+                voterviewConnection: {
+                    url: "Address",
+                    usr: "User",
+                    psw: "Password",
+                    pswHelp:
+                        "Hindi kailanman ipinapakita ang naka-save na password. Ilagay ito para mag-save ng anumang pagbabago.",
+                    allowPlaintext: "Payagan ang address na walang encryption (http)",
+                    savedAt: "Huling na-save: {{date}}",
+                    notConfigured:
+                        "Walang naka-configure na koneksyon sa VoterView. Tinatanggihan ang mga boto hangga't hindi ito nase-save.",
+                    errors: {
+                        fieldsRequired:
+                            "Ilagay ang address, user at password ng koneksyon sa VoterView.",
+                        invalidUrl: "Hindi valid ang address ng VoterView.",
+                        httpsRequired:
+                            "Dapat magsimula sa https ang address ng VoterView, maliban kung pinapayagan ang http.",
+                        notLoaded: "Hindi ma-load ang koneksyon sa VoterView.",
+                        notSaved: "Hindi ma-save ang koneksyon sa VoterView.",
+                    },
+                },
                 passwordPolicy: {
                     minimumLength: "Pinakamababang haba",
                     maximumLength: "Pinakamataas na haba",

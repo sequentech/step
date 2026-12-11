@@ -4,7 +4,6 @@
 use super::types::*;
 use crate::postgres::area::get_event_areas;
 use crate::postgres::election_event::get_election_event_by_id;
-use crate::postgres::election_event::update_election_event_annotations;
 use crate::postgres::election_event::{get_all_tenant_election_events, ElectionEventDatafix};
 use crate::services::consolidation::eml_generator::ValidateAnnotations;
 use crate::services::electoral_log::ElectoralLog;
@@ -13,8 +12,6 @@ use crate::services::users::get_users_by_username;
 use anyhow::{anyhow, Result};
 use deadpool_postgres::Transaction;
 use electoral_log::messages::newtypes::{ExtApiName, ExtApiRequestDirection};
-use sequent_core::ballot::Annotations;
-use sequent_core::serialization::deserialize_with_path::deserialize_value;
 use sequent_core::types::hasura::core::{Area, ElectionEvent};
 use sequent_core::types::keycloak::{
     ATTR_RESET_VALUE, VOTED_CHANNEL, VOTED_CHANNEL_INTERNET_VALUE,
@@ -27,17 +24,11 @@ use uuid::Uuid;
 pub const DATAFIX_ANNOTATIONS_PREFIX: &str = "datafix:";
 pub const DATAFIX_ID_KEY: &str = "datafix:id";
 pub const DATAFIX_PSW_POLICY_KEY: &str = "datafix:password_policy";
+/// County number sent to VoterView and expected in reconciliation files.
+pub const DATAFIX_COUNTY_MUN_KEY: &str = "datafix:county_mun";
+/// Held the VoterView connection before it was a secret. Never read; only
+/// refused in import files, because it contains a password.
 pub const DATAFIX_VOTERVIEW_REQ_KEY: &str = "datafix:voterview_request";
-/// Last `Sequence` (from a reconciliation file's `#META` line) actually applied
-/// for this event — the monotonic gate against importing a stale file. Kept
-/// per-provider under its own annotation key (like the three above), not a
-/// dedicated `election_event` column, since a future non-Datafix voter
-/// registry integration would need its own independent sequence, not share
-/// this one.
-pub const DATAFIX_LAST_APPLIED_SEQUENCE_KEY: &str = "datafix:last_applied_sequence";
-/// Whether the most recent reconciliation apply had per-row failures. A true
-/// value permits retrying that same Sequence; a successful apply clears it.
-pub const DATAFIX_LAST_APPLY_HAD_FAILURES_KEY: &str = "datafix:last_apply_had_failures";
 /// Lifetime of the per-voter Datafix advisory lock. Must exceed the slowest
 /// VoterView round-trip so the lock outlives an in-flight SOAP call.
 pub const DATAFIX_VOTER_LOCK_SECS: i64 = 300;
@@ -353,57 +344,6 @@ pub fn datafix_annotations(election_event: &ElectionEvent) -> Result<Option<Data
         .map_err(|err| anyhow!("Invalid Datafix election event configuration: {err}"))
 }
 
-/// Stores the event's last applied Sequence and whether that apply had row
-/// failures. Same-Sequence writes update the retry flag; moving backwards is
-/// rejected. Read-modify-write of the whole
-/// `annotations` blob, matching every other annotation writer in this codebase (e.g.
-/// `update_election_event_sbei_users`) rather than a raw `jsonb_set`
-/// compare-and-swap — reconciliation apply is an infrequent, deliberate admin
-/// action, not a hot concurrent path.
-#[instrument(skip(hasura_transaction), err)]
-pub async fn set_datafix_reconciliation_state(
-    hasura_transaction: &Transaction<'_>,
-    tenant_id: &str,
-    election_event_id: &str,
-    sequence: i64,
-    had_failures: bool,
-) -> Result<()> {
-    let election_event =
-        get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?;
-    let annotations_value = election_event
-        .annotations
-        .clone()
-        .ok_or_else(|| anyhow!("Missing election event annotations"))?;
-    let mut annotations: Annotations = deserialize_value(annotations_value)?;
-
-    let current: Option<i64> = annotations
-        .get(DATAFIX_LAST_APPLIED_SEQUENCE_KEY)
-        .and_then(|value| value.parse().ok());
-    if current.is_some_and(|current| current > sequence) {
-        return Err(anyhow!(
-            "Cannot move Datafix reconciliation state backwards from Sequence {} to {sequence}",
-            current.unwrap_or_default()
-        ));
-    }
-
-    annotations.insert(
-        DATAFIX_LAST_APPLIED_SEQUENCE_KEY.to_string(),
-        sequence.to_string(),
-    );
-    annotations.insert(
-        DATAFIX_LAST_APPLY_HAD_FAILURES_KEY.to_string(),
-        had_failures.to_string(),
-    );
-    let annotations_value = serde_json::to_value(&annotations)?;
-    update_election_event_annotations(
-        hasura_transaction,
-        tenant_id,
-        election_event_id,
-        annotations_value,
-    )
-    .await
-}
-
 #[instrument(skip_all, fields(direction = %direction), err)]
 pub async fn post_operation_result_to_electoral_log(
     hasura_transaction: &Transaction<'_>,
@@ -476,8 +416,7 @@ mod tests {
     fn datafix_annotations(datafix_id: &str) -> serde_json::Value {
         json!({
             DATAFIX_ID_KEY: datafix_id,
-            DATAFIX_PSW_POLICY_KEY: r#"{"base":"password-only","size":6,"characters":"numeric"}"#,
-            DATAFIX_VOTERVIEW_REQ_KEY: r#"{"url":"https://example.invalid","usr":"user","psw":"secret","county_mun":"county"}"#,
+            DATAFIX_COUNTY_MUN_KEY: "county",
         })
     }
 
@@ -486,7 +425,7 @@ mod tests {
         let mut annotations = Some(json!({
             DATAFIX_ID_KEY: "event",
             DATAFIX_VOTERVIEW_REQ_KEY: "secret",
-            DATAFIX_LAST_APPLIED_SEQUENCE_KEY: "3",
+            DATAFIX_COUNTY_MUN_KEY: "county",
             "miru:election-event-id": "miru-event",
         }));
 

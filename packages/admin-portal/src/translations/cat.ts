@@ -486,6 +486,7 @@ const catalanTranslation: TranslationType = {
                     "Error en actualitzar els atributs del realm de Keycloak",
                 realm_attributes_not_loaded:
                     "Els atributs del realm de Keycloak no s'han carregat; els canvis no s'han desat",
+                voterview_connection: "Connexió amb VoterView",
                 password_policy: "Política de contrasenyes",
                 password_policy_load_error:
                     "Error en carregar la política de contrasenyes de Keycloak",
@@ -528,6 +529,26 @@ const catalanTranslation: TranslationType = {
                 },
             },
             field: {
+                voterviewConnection: {
+                    url: "Adreça",
+                    usr: "Usuari",
+                    psw: "Contrasenya",
+                    pswHelp:
+                        "La contrasenya desada no es mostra mai. Introdueix-la per desar qualsevol canvi.",
+                    allowPlaintext: "Permet una adreça sense xifratge (http)",
+                    savedAt: "Últim desament: {{date}}",
+                    notConfigured:
+                        "No hi ha cap connexió amb VoterView configurada. Els vots es rebutgen fins que es desi.",
+                    errors: {
+                        fieldsRequired:
+                            "Introdueix l'adreça, l'usuari i la contrasenya de la connexió amb VoterView.",
+                        invalidUrl: "L'adreça de VoterView no és vàlida.",
+                        httpsRequired:
+                            "L'adreça de VoterView ha de començar per https, tret que es permeti http.",
+                        notLoaded: "No s'ha pogut carregar la connexió amb VoterView.",
+                        notSaved: "No s'ha pogut desar la connexió amb VoterView.",
+                    },
+                },
                 passwordPolicy: {
                     minimumLength: "Longitud mínima",
                     maximumLength: "Longitud màxima",

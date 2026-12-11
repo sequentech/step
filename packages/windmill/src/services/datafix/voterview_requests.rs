@@ -2,14 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::types::{
-    DatafixAnnotations, SoapRequest, SoapRequestData, SoapRequestResponse, SoapRequestResult,
-    VoterviewRequest, VoterviewTransportPolicy,
-};
+use super::types::{SoapRequest, SoapRequestData, SoapRequestResponse, SoapRequestResult};
+use super::voterview_connection::{load_voterview_connection, VoterviewConnection};
 use crate::postgres::election_event::ElectionEventDatafix;
 use crate::services::consolidation::eml_generator::ValidateAnnotations;
 use anyhow::{anyhow, Context, Result};
-use reqwest::{redirect, Response, StatusCode, Url};
+use reqwest::{redirect, Response, StatusCode};
 use roxmltree::{Document, Node};
 use sequent_core::services::reports::render_template_text;
 use sequent_core::services::s3::{download_s3_file_to_string, get_public_asset_file_path};
@@ -25,8 +23,6 @@ pub const PUBLIC_ASSETS_VOTERVIEW_SETNOTVOTED_TEMPLATE: &str = "voterview_setnot
 pub const VOTERVIEW_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 pub const MAX_VOTERVIEW_RESPONSE_BYTES: usize = 1024 * 1024;
 
-const HTTPS_SCHEME: &str = "https";
-const HTTP_SCHEME: &str = "http";
 const SOAP_11_NAMESPACE: &str = "http://schemas.xmlsoap.org/soap/envelope/";
 const SOAP_12_NAMESPACE: &str = "http://www.w3.org/2003/05/soap-envelope";
 const ALREADY_VOTED_MESSAGE: &str = "the voter has already voted";
@@ -89,15 +85,16 @@ struct RenderedSoapRequest {
     operation_namespace: String,
 }
 
-/// Renders the request's Handlebars template with the annotation values. The
+/// Renders the request's Handlebars template with the event's values. The
 /// rendered output is checked for the invariants a correct template can never
 /// violate (see [`validate_rendered_xml`]), and its operation namespace is
 /// extracted (see [`operation_namespace`]); the rest of its structure is left to
 /// the template.
-#[instrument(skip(annotations), err)]
+#[instrument(skip(connection), err)]
 async fn render_request(
     request: SoapRequest,
-    annotations: &DatafixAnnotations,
+    county_mun: &str,
+    connection: &VoterviewConnection,
     voter_id: &str,
     timestamp: &str,
 ) -> Result<RenderedSoapRequest> {
@@ -109,9 +106,9 @@ async fn render_request(
     let template_sha256 = hex::encode(Sha256::digest(template.as_bytes()));
 
     let data = SoapRequestData {
-        county_mun: &annotations.voterview_request.county_mun,
-        usr: &annotations.voterview_request.usr,
-        psw: &annotations.voterview_request.psw,
+        county_mun,
+        usr: &connection.usr,
+        psw: &connection.psw,
         voter_id,
         timestamp,
     };
@@ -355,26 +352,6 @@ async fn read_response(
     parse_response(status, &response_text, request, namespace)
 }
 
-/// Returns the configured VoterView URL once its scheme is one the event's
-/// [`VoterviewTransportPolicy`] accepts.
-fn voterview_url(voterview_request: &VoterviewRequest) -> Result<String> {
-    let url = Url::parse(&voterview_request.url).context("Invalid VoterView URL")?;
-    let policy = voterview_request.transport_policy;
-    let accepted = match policy {
-        VoterviewTransportPolicy::HttpsOnly => url.scheme() == HTTPS_SCHEME,
-        VoterviewTransportPolicy::AllowPlaintext => {
-            matches!(url.scheme(), HTTPS_SCHEME | HTTP_SCHEME)
-        }
-    };
-    if !accepted {
-        return Err(anyhow!(
-            "VoterView URL scheme {} is not accepted by transport policy {policy}",
-            url.scheme()
-        ));
-    }
-    Ok(voterview_request.url.clone())
-}
-
 fn voterview_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(VOTERVIEW_REQUEST_TIMEOUT)
@@ -384,9 +361,9 @@ fn voterview_client() -> Result<reqwest::Client> {
 }
 
 /// Renders, validates and hashes the request without contacting VoterView.
-/// Every failure mode here (missing username, invalid annotations, a URL the
-/// transport policy rejects, template or XML error) happens before a vote is
-/// claimed, so the caller can retry later.
+/// Every failure mode here (missing username, invalid annotations, a missing
+/// connection or one whose URL the transport policy rejects, template or XML
+/// error) happens before a vote is claimed, so the caller can retry later.
 #[instrument(skip(election_event, username), fields(request = %request), err)]
 pub async fn prepare(
     request: SoapRequest,
@@ -404,19 +381,28 @@ pub async fn prepare(
     let annotations = election_event
         .get_annotations()
         .context("Invalid Datafix election event annotations")?;
-    let url = voterview_url(&annotations.voterview_request)?;
+    let connection =
+        load_voterview_connection(&election_event.0.tenant_id, &election_event.0.id).await?;
+    connection.validate()?;
     let RenderedSoapRequest {
         body,
         template_sha256,
         operation_namespace,
-    } = render_request(request, &annotations, voter_id, &timestamp).await?;
+    } = render_request(
+        request,
+        &annotations.county_mun,
+        &connection,
+        voter_id,
+        &timestamp,
+    )
+    .await?;
 
     let client = voterview_client()?;
 
     Ok(PreparedSoapRequest {
         request,
         client,
-        url,
+        url: connection.url,
         body,
         template_sha256,
         operation_namespace,
@@ -711,54 +697,6 @@ mod tests {
             matches!(result, Err(SoapSendError::Ambiguous(_))),
             "expected Ambiguous, got {result:?}"
         );
-    }
-
-    fn voterview_request(url: &str, transport_policy: Option<&str>) -> VoterviewRequest {
-        let mut value = serde_json::json!({
-            "url": url,
-            "usr": "user",
-            "psw": "password",
-            "county_mun": "county",
-        });
-        if let Some(policy) = transport_policy {
-            value["transport_policy"] = Value::String(policy.to_string());
-        }
-        serde_json::from_value(value).unwrap()
-    }
-
-    #[test]
-    fn voterview_url_accepts_https_by_default() {
-        let url = "https://voterview.example/mvv";
-        assert_eq!(voterview_url(&voterview_request(url, None)).unwrap(), url);
-    }
-
-    #[test]
-    fn voterview_url_requires_https_by_default() {
-        let request = voterview_request("http://voterview.example/mvv", None);
-        assert!(voterview_url(&request).is_err());
-    }
-
-    #[test]
-    fn voterview_url_accepts_http_when_plaintext_is_allowed() {
-        let url = "http://voterview.example/mvv";
-        let request = voterview_request(url, Some("allow-plaintext"));
-        assert_eq!(voterview_url(&request).unwrap(), url);
-    }
-
-    #[test]
-    fn voterview_url_rejects_other_schemes_and_invalid_urls() {
-        for url in [
-            "file:///etc/hosts",
-            "ftp://voterview.example/mvv",
-            "not a url",
-        ] {
-            for policy in [None, Some("https-only"), Some("allow-plaintext")] {
-                assert!(
-                    voterview_url(&voterview_request(url, policy)).is_err(),
-                    "{url} accepted with {policy:?}"
-                );
-            }
-        }
     }
 
     fn response(result: &str, prefix: &str, namespace: &str) -> String {

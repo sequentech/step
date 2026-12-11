@@ -2,7 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::postgres::secret::{get_secret_by_id, get_secret_by_key, insert_secret, Secret};
+use crate::postgres::secret::{
+    get_secret_by_id, get_secret_by_key, insert_secret, upsert_event_secret, Secret,
+};
 use crate::services::electoral_log::ElectoralLog;
 use crate::services::vault::{
     aws_secret_manager::AwsSecretManager, env_var_master_secret::EnvVarMasterSecret,
@@ -127,12 +129,7 @@ pub async fn save_secret_and_return(
     {
         return Err(anyhow!("Unexpected: key already exists"));
     }
-    let master_secret = get_master_secret().await?;
-    let encrypted_data =
-        encrypt(master_secret, value.as_bytes()).context("Error encrypting secret")?;
-    let encrypted_bytes = encrypted_data
-        .strand_serialize()
-        .context("Error serializing encrypted data")?;
+    let encrypted_bytes = encrypt_secret_value(value).await?;
 
     insert_secret(
         hasura_transaction,
@@ -145,7 +142,37 @@ pub async fn save_secret_and_return(
     .context("Error saving secret")
 }
 
-async fn decrypt_stored_secret(secret: &Secret) -> Result<String> {
+/// Saves a secret of an election event, replacing the value it had.
+#[instrument(skip(hasura_transaction, value), err)]
+pub async fn replace_event_secret(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    key: &str,
+    value: &str,
+) -> Result<()> {
+    let encrypted_bytes = encrypt_secret_value(value).await?;
+
+    upsert_event_secret(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        key,
+        &encrypted_bytes,
+    )
+    .await
+    .context("Error saving secret")
+}
+
+async fn encrypt_secret_value(value: &str) -> Result<Vec<u8>> {
+    let master_secret = get_master_secret().await?;
+    encrypt(master_secret, value.as_bytes())
+        .context("Error encrypting secret")?
+        .strand_serialize()
+        .context("Error serializing encrypted data")
+}
+
+pub(crate) async fn decrypt_stored_secret(secret: &Secret) -> Result<String> {
     let encrypted_data = EncryptionData::strand_deserialize(&secret.value)
         .context("Error deserializing encrypted data")?;
     let master_secret = get_master_secret().await?;

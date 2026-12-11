@@ -486,6 +486,7 @@ const dutchTranslation: TranslationType = {
                     "Fout bij het bijwerken van Keycloak realm-attributen",
                 realm_attributes_not_loaded:
                     "Keycloak realm-attributen zijn niet geladen; wijzigingen zijn niet opgeslagen",
+                voterview_connection: "VoterView-verbinding",
                 password_policy: "Wachtwoordbeleid",
                 password_policy_load_error: "Fout bij het laden van het Keycloak-wachtwoordbeleid",
                 password_policy_update_error:
@@ -527,6 +528,26 @@ const dutchTranslation: TranslationType = {
                 },
             },
             field: {
+                voterviewConnection: {
+                    url: "Adres",
+                    usr: "Gebruiker",
+                    psw: "Wachtwoord",
+                    pswHelp:
+                        "Het opgeslagen wachtwoord wordt nooit getoond. Voer het in om een wijziging op te slaan.",
+                    allowPlaintext: "Een adres zonder versleuteling (http) toestaan",
+                    savedAt: "Laatst opgeslagen: {{date}}",
+                    notConfigured:
+                        "Er is geen VoterView-verbinding ingesteld. Stemmen worden geweigerd totdat deze is opgeslagen.",
+                    errors: {
+                        fieldsRequired:
+                            "Voer het adres, de gebruiker en het wachtwoord van de VoterView-verbinding in.",
+                        invalidUrl: "Het VoterView-adres is niet geldig.",
+                        httpsRequired:
+                            "Het VoterView-adres moet met https beginnen, tenzij http is toegestaan.",
+                        notLoaded: "De VoterView-verbinding kon niet worden geladen.",
+                        notSaved: "De VoterView-verbinding kon niet worden opgeslagen.",
+                    },
+                },
                 passwordPolicy: {
                     minimumLength: "Minimale lengte",
                     maximumLength: "Maximale lengte",

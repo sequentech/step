@@ -487,6 +487,7 @@ const frenchTranslation: TranslationType = {
                     "Erreur lors de la mise à jour des attributs du realm Keycloak",
                 realm_attributes_not_loaded:
                     "Les attributs du realm Keycloak n'ont pas été chargés ; les modifications n'ont pas été enregistrées",
+                voterview_connection: "Connexion à VoterView",
                 password_policy: "Politique de mots de passe",
                 password_policy_load_error:
                     "Erreur lors du chargement de la politique de mots de passe Keycloak",
@@ -528,6 +529,26 @@ const frenchTranslation: TranslationType = {
                 },
             },
             field: {
+                voterviewConnection: {
+                    url: "Adresse",
+                    usr: "Utilisateur",
+                    psw: "Mot de passe",
+                    pswHelp:
+                        "Le mot de passe enregistré n'est jamais affiché. Saisissez-le pour enregistrer toute modification.",
+                    allowPlaintext: "Autoriser une adresse sans chiffrement (http)",
+                    savedAt: "Dernier enregistrement : {{date}}",
+                    notConfigured:
+                        "Aucune connexion à VoterView n'est configurée. Les votes sont refusés tant qu'elle n'est pas enregistrée.",
+                    errors: {
+                        fieldsRequired:
+                            "Saisissez l'adresse, l'utilisateur et le mot de passe de la connexion à VoterView.",
+                        invalidUrl: "L'adresse de VoterView n'est pas valide.",
+                        httpsRequired:
+                            "L'adresse de VoterView doit commencer par https, sauf si http est autorisé.",
+                        notLoaded: "La connexion à VoterView n'a pas pu être chargée.",
+                        notSaved: "La connexion à VoterView n'a pas pu être enregistrée.",
+                    },
+                },
                 passwordPolicy: {
                     minimumLength: "Longueur minimale",
                     maximumLength: "Longueur maximale",

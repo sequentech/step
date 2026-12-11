@@ -270,6 +270,56 @@ pub async fn merge_task_execution_annotations(
     Ok(())
 }
 
+/// Annotations of the event's task of `task_type` that holds the highest
+/// integer under `annotation_key`. If several tasks hold it, the latest one
+/// wins; tasks without the key are ignored.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_task_annotations_with_highest_value(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    task_type: &str,
+    annotation_key: &str,
+) -> Result<Option<Value>> {
+    let tenant_uuid = parse_uuid_v4(tenant_id).context("Failed to parse tenant_id as UUID")?;
+    let election_event_uuid =
+        parse_uuid_v4(election_event_id).context("Failed to parse election_event_id as UUID")?;
+
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+            SELECT annotations
+            FROM sequent_backend.tasks_execution
+            WHERE
+                tenant_id = $1 AND
+                election_event_id = $2 AND
+                type = $3 AND
+                annotations ->> $4 IS NOT NULL
+            ORDER BY (annotations ->> $4)::bigint DESC, created_at DESC
+            LIMIT 1;
+            "#,
+        )
+        .await
+        .context("Failed to prepare task annotation query")?;
+
+    let row = hasura_transaction
+        .query_opt(
+            &statement,
+            &[
+                &tenant_uuid,
+                &election_event_uuid,
+                &task_type,
+                &annotation_key,
+            ],
+        )
+        .await
+        .context("Failed to query task annotations")?;
+
+    row.map(|row| row.try_get("annotations"))
+        .transpose()
+        .context("Failed to read task annotations")
+}
+
 #[instrument(skip(), err)]
 pub async fn get_task_by_id(task_id: &str) -> Result<TasksExecution> {
     let db_client: DbClient = get_hasura_pool()

@@ -13,17 +13,17 @@
 //! back onto anything else.
 
 use crate::postgres::document::get_document;
-use crate::postgres::election_event::{get_election_event_by_id, ElectionEventDatafix};
-use crate::services::consolidation::eml_generator::ValidateAnnotations;
 use crate::services::database::{get_hasura_pool, get_keycloak_pool};
 use crate::services::datafix::reconciliation::apply::{apply_voter_changes, VoterApplyOutcome};
 use crate::services::datafix::reconciliation::bulk_create::apply_voters_added_bulk;
 use crate::services::datafix::reconciliation::diff::{DiffItem, ReconciliationApplyEnvelope};
 use crate::services::datafix::reconciliation::patch::DiffItemArrayWriter;
+use crate::services::datafix::reconciliation::state::{
+    get_last_applied_sequence, record_applied_sequence, AppliedSequence,
+};
 use crate::services::datafix::reconciliation::types::{
     ReconciliationChangeCategory, ReconciliationPatchSource,
 };
-use crate::services::datafix::utils::set_datafix_reconciliation_state;
 use crate::services::documents::get_document_as_temp_file;
 use crate::services::electoral_log::ElectoralLog;
 use crate::services::protocol_manager::get_event_board;
@@ -147,8 +147,8 @@ impl VoterGroupTracker {
 /// reported as structured task annotations and rendered by the wizard. A
 /// completed per-row apply is `SUCCESS` even when some rows were safely
 /// rejected; `FAILED` is reserved for an infrastructure/orchestration error.
-/// Same-Sequence retry eligibility is tracked independently on the election
-/// event whenever the complete row-failure count is non-zero.
+/// Same-Sequence retry eligibility is recorded with the applied Sequence in
+/// the task annotations, from the complete row-failure count.
 #[instrument(
     skip_all,
     fields(
@@ -164,7 +164,7 @@ pub async fn apply_reconciliation_patch(
     body: ApplyReconciliationPatchBody,
     task_execution: TasksExecution,
 ) -> Result<()> {
-    match run_apply_reconciliation_patch(&body).await {
+    match run_apply_reconciliation_patch(&body, &task_execution.id).await {
         Ok((applied_count, row_failures)) => {
             info!(
                 "Reconciliation apply completed: {applied_count} row(s) applied, {} row failure(s)",
@@ -235,6 +235,7 @@ fn append_task_log(
 #[instrument(skip(body), err)]
 async fn run_apply_reconciliation_patch(
     body: &ApplyReconciliationPatchBody,
+    task_execution_id: &str,
 ) -> std::result::Result<(usize, RowFailureSummary), String> {
     let mut hasura_client = get_hasura_pool()
         .await
@@ -263,20 +264,17 @@ async fn run_apply_reconciliation_patch(
     }
 
     // Source-specific bookkeeping: today only Datafix exists, tracking its
-    // own last-applied `Sequence` per event annotation — a future
+    // own last-applied `Sequence` in its task executions — a future
     // non-Datafix source would keep its own independent tracking here
     // instead, under its own arm, without touching the generic apply below.
     if let ReconciliationPatchSource::Datafix { .. } = &body.source {
-        let election_event = get_election_event_by_id(
+        let last_apply = get_last_applied_sequence(
             &hasura_transaction,
             &body.tenant_id,
             &body.election_event_id,
         )
         .await
-        .map_err(|err| format!("Error loading election event: {err:?}"))?;
-        let datafix_annotations = ElectionEventDatafix(election_event)
-            .get_annotations()
-            .map_err(|err| format!("Error reading Datafix configuration: {err}"))?;
+        .map_err(|err| format!("Error reading the last applied Sequence: {err:?}"))?;
 
         // Apply-time Sequence check: reject only if this round is stale
         // relative to the current one. Unlike the earlier table-backed design,
@@ -288,17 +286,14 @@ async fn run_apply_reconciliation_patch(
         // the frontend only calls apply when there's something outstanding to
         // apply in the first place, so an accidental retry here is a rare
         // double-click, not a normal path.
-        match datafix_annotations.last_applied_sequence {
-            Some(last_applied) if envelope.sequence < last_applied => {
+        match last_apply {
+            Some(last) if envelope.sequence < last.sequence => {
                 return Err(format!(
-                    "Reconciliation round Sequence {} is older than the current round ({last_applied})",
-                    envelope.sequence
+                    "Reconciliation round Sequence {} is older than the current round ({})",
+                    envelope.sequence, last.sequence
                 ));
             }
-            Some(last_applied)
-                if envelope.sequence == last_applied
-                    && !datafix_annotations.last_apply_had_failures =>
-            {
+            Some(last) if envelope.sequence == last.sequence && !last.had_failures => {
                 return Err(format!(
                     "Reconciliation round Sequence {} was already applied successfully; this envelope is diff-only",
                     envelope.sequence
@@ -456,15 +451,18 @@ async fn run_apply_reconciliation_patch(
         .map_err(|err| format!("Error storing reconciliation electoral log: {err:?}"))?;
 
     if let ReconciliationPatchSource::Datafix { .. } = &body.source {
-        set_datafix_reconciliation_state(
+        record_applied_sequence(
             &hasura_transaction,
             &body.tenant_id,
             &body.election_event_id,
-            envelope.sequence,
-            row_failures.has_failures(),
+            task_execution_id,
+            AppliedSequence {
+                sequence: envelope.sequence,
+                had_failures: row_failures.has_failures(),
+            },
         )
         .await
-        .map_err(|err| format!("Error storing Datafix reconciliation state: {err:?}"))?;
+        .map_err(|err| format!("Error storing the applied Sequence: {err:?}"))?;
     }
 
     keycloak_transaction

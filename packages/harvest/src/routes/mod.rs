@@ -64,6 +64,7 @@ pub mod upload_document;
 pub mod users;
 pub mod voter_electoral_log;
 pub mod voter_information_letter;
+pub mod voterview_connection;
 pub mod voting_status;
 
 pub mod ballot_files;

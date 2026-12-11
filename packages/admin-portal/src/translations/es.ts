@@ -486,6 +486,7 @@ const spanishTranslation: TranslationType = {
                     "Error al actualizar los atributos del realm de Keycloak",
                 realm_attributes_not_loaded:
                     "Los atributos del realm de Keycloak no se han cargado; los cambios no se guardaron",
+                voterview_connection: "Conexión con VoterView",
                 password_policy: "Política de contraseñas",
                 password_policy_load_error:
                     "Error al cargar la política de contraseñas de Keycloak",
@@ -527,6 +528,26 @@ const spanishTranslation: TranslationType = {
                 },
             },
             field: {
+                voterviewConnection: {
+                    url: "Dirección",
+                    usr: "Usuario",
+                    psw: "Contraseña",
+                    pswHelp:
+                        "La contraseña guardada nunca se muestra. Introdúcela para guardar cualquier cambio.",
+                    allowPlaintext: "Permitir una dirección sin cifrado (http)",
+                    savedAt: "Último guardado: {{date}}",
+                    notConfigured:
+                        "No hay ninguna conexión con VoterView configurada. Los votos se rechazan hasta que se guarde.",
+                    errors: {
+                        fieldsRequired:
+                            "Introduce la dirección, el usuario y la contraseña de la conexión con VoterView.",
+                        invalidUrl: "La dirección de VoterView no es válida.",
+                        httpsRequired:
+                            "La dirección de VoterView debe empezar por https, salvo que se permita http.",
+                        notLoaded: "No se ha podido cargar la conexión con VoterView.",
+                        notSaved: "No se ha podido guardar la conexión con VoterView.",
+                    },
+                },
                 passwordPolicy: {
                     minimumLength: "Longitud mínima",
                     maximumLength: "Longitud máxima",

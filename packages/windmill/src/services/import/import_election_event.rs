@@ -103,6 +103,7 @@ use crate::postgres::keys_ceremony;
 use crate::postgres::scheduled_event::insert_scheduled_event;
 use crate::services::certificate_authority::{parse_certificate_pem, split_pem_bundle};
 use crate::services::consolidation::aes_256_cbc_encrypt::decrypt_file_aes_256_cbc;
+use crate::services::datafix::utils::DATAFIX_VOTERVIEW_REQ_KEY;
 use crate::services::documents;
 use crate::services::documents::upload_and_return_document;
 use crate::services::election_event_board::get_election_event_board;
@@ -1463,6 +1464,7 @@ pub async fn get_election_event_schema(
     check_version_compatibility(imported_version, &current_version)?;
     let original_data: ImportElectionEventSchema = deserialize_str(data_str)?;
     validate_imported_slates(&original_data)?;
+    refuse_voterview_connection(original_data.election_event.annotations.as_ref())?;
     replace_ids(data_str, &original_data, event_id, tenant_id.clone())
 }
 
@@ -1489,6 +1491,18 @@ fn validate_imported_slates(data: &ImportElectionEventSchema) -> Result<()> {
     } else {
         Err(InvalidSlates { problems }.into())
     }
+}
+
+/// Refuse a file with the VoterView connection of a Datafix event, because it
+/// would store the password unencrypted where many roles can read it.
+fn refuse_voterview_connection(annotations: Option<&Value>) -> Result<()> {
+    if annotations.is_some_and(|annotations| annotations.get(DATAFIX_VOTERVIEW_REQ_KEY).is_some()) {
+        return Err(anyhow!(
+            "The election event has the annotation {DATAFIX_VOTERVIEW_REQ_KEY}. Remove it from the file and, \
+             after the import, enter the VoterView connection in the Data tab of the election event"
+        ));
+    }
+    Ok(())
 }
 
 #[instrument(err, skip_all)]
@@ -3815,6 +3829,35 @@ mod new_election_event_tests {
         second.rollback().await?;
         first.rollback().await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod voterview_connection_import_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_file_with_the_voterview_connection_is_refused_without_showing_it() {
+        let annotations = json!({
+            "datafix:id": "0014",
+            DATAFIX_VOTERVIEW_REQ_KEY: r#"{"usr":"user","psw":"voterview-password"}"#,
+        });
+
+        let error = refuse_voterview_connection(Some(&annotations))
+            .expect_err("the connection was accepted")
+            .to_string();
+
+        assert!(error.contains(DATAFIX_VOTERVIEW_REQ_KEY), "{error}");
+        assert!(!error.contains("voterview-password"), "{error}");
+    }
+
+    #[test]
+    fn the_other_datafix_annotations_are_accepted() {
+        let annotations = json!({"datafix:id": "0014", "datafix:county_mun": "0014"});
+        assert!(refuse_voterview_connection(Some(&annotations)).is_ok());
+        assert!(refuse_voterview_connection(Some(&Value::Null)).is_ok());
+        assert!(refuse_voterview_connection(None).is_ok());
     }
 }
 

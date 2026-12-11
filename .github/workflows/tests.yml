@@ -160,6 +160,16 @@ jobs:
           --ignored
         working-directory: packages/windmill
 
+      - name: Run PostgreSQL-backed VoterView connection and reconciliation state
+        run: >-
+          cargo test --lib --
+          services::datafix::voterview_connection::postgres_tests
+          services::datafix::reconciliation::state::postgres_tests
+          --ignored
+        working-directory: packages/windmill
+        env:
+          MASTER_SECRET: "0000000000000000000000000000000000000000000000000000000000000001"
+
   # ===========================================================================
   # JOB: run-frontend-tests
   # ===========================================================================
