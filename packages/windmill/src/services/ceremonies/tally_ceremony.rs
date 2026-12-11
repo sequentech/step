@@ -1005,18 +1005,14 @@ pub async fn set_tally_session_completed(
 ) -> Result<()> {
     let execution_status = TallyExecutionStatus::SUCCESS;
 
-    let is_updated = match set_tally_session_completed_in_db(
+    let is_updated = set_tally_session_completed_in_db(
         hasura_transaction,
         &tenant_id,
         &election_event_id,
         &tally_session_id,
         execution_status,
     )
-    .await
-    {
-        Ok(updated) => updated,
-        Err(_) => false,
-    };
+    .await?;
 
     if is_updated {
         let election_event =
