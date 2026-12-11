@@ -600,11 +600,7 @@ interface IKindTag {
  * and how the audit went. */
 const kindTagOf = (audit: TAudit | undefined): IKindTag => {
     switch (audit?.outcome) {
-        case EAuditOutcome.VERIFIED:
-            return {labelKey: "vitrine.status.tag.auditable", tone: EStatusTone.SUCCESS}
-        case EAuditOutcome.MISMATCH:
-            return {labelKey: "ballotLocator.result.tag.auditFailed", tone: EStatusTone.DANGER}
-        case EAuditOutcome.NOT_VERIFIABLE:
+        case EAuditOutcome.ON_DEVICE:
             return {labelKey: "vitrine.status.tag.auditable", tone: EStatusTone.NEUTRAL}
         default:
             return {labelKey: "vitrine.status.tag.cast", tone: EStatusTone.SUCCESS}

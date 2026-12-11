@@ -17,7 +17,6 @@ import type {ChainResult, TierName, TierResult, TierStatus} from "@vitrine/verif
 import theme from "../../../ui-essentials/src/services/theme"
 import {EReceiptNotice, IReceiptView} from "../services/vitrine/castReceipt"
 import type {ITrackerReceipt} from "../services/vitrine/ballotTracker"
-import {EAuditOutcome, TAudit} from "../services/vitrine/ballotAudit"
 import BallotLocator from "./BallotLocator"
 
 jest.mock("react-i18next", () => ({
@@ -91,13 +90,6 @@ jest.mock("../hooks/useTrackedReceipt", () => ({
 let mockShort: {status: string; result?: unknown} = {status: "off"}
 jest.mock("../hooks/useShortIdMatches", () => ({
     useShortIdMatches: () => mockShort,
-}))
-
-const mockAudit = jest.fn()
-jest.mock("../services/vitrine/ballotAudit", () => ({
-    ...jest.requireActual("../services/vitrine/ballotAudit"),
-    provideAuditService: () => ({}),
-    auditBallot: (...args: unknown[]) => mockAudit(...args),
 }))
 
 interface ICastVote {
@@ -210,21 +202,6 @@ const auditedContent = (ballotHash = FULL, extra: Record<string, unknown> = {}) 
         ...extra,
     })
 
-const SELECTED: TAudit = {
-    outcome: EAuditOutcome.VERIFIED,
-    selections: [
-        {
-            contest_id: "mayor",
-            is_explicit_invalid: false,
-            is_decline_to_vote: false,
-            is_blank_ballot: false,
-            invalid_errors: [],
-            invalid_alerts: [],
-            choices: [{id: "ortega", selected: 0}],
-        },
-    ],
-}
-
 const tier = (name: TierName, status: TierStatus, extra: Partial<TierResult> = {}): TierResult => ({
     tier: name,
     status,
@@ -318,8 +295,6 @@ beforeEach(() => {
     mockShort = {status: "off"}
     mockTracked.mockReset()
     mockTracked.mockReturnValue(tracked({view: VERIFIED}))
-    mockAudit.mockReset()
-    mockAudit.mockReturnValue({outcome: EAuditOutcome.NOT_VERIFIABLE})
 })
 
 describe("the search of an event without transparency", () => {
@@ -667,7 +642,7 @@ describe("the result for an event with transparency", () => {
         mockVotes = [vote(FULL, undefined, '{"truncated": ')]
         renderAt(`/${FULL}`)
         expect(tagsOf(section())[0]).toEqual(["vitrine.status.tag.cast", "success"])
-        expect(mockAudit).not.toHaveBeenCalled()
+        expect(document.querySelector(".tracker-audit-on-device")).toBeNull()
     })
 
     it("puts Back and Find another Ballot beside the title, and nothing below the result", async () => {
@@ -1066,56 +1041,58 @@ describe("the result for a ballot that was audited", () => {
     beforeEach(() => {
         mockPresentation = TRACKER
         mockVotes = [vote(FULL, undefined, auditedContent())]
-        mockAudit.mockReturnValue(SELECTED)
     })
 
     const section = () => screen.getByRole("region", {name: "ballotLocator.result.receipt"})
+    const card = () => document.querySelector(".tracker-audit-on-device") as HTMLElement
     const tagsOf = (element: Element) =>
         Array.from(element.querySelectorAll(".status-tag")).map((tag) => [
             tag.textContent,
             tag.getAttribute("data-tone"),
         ])
 
-    it("checks the ballot in the record against the Tracking ID that found it", () => {
-        renderAt(`/${FULL}`)
-        expect(mockAudit).toHaveBeenCalledWith(
-            {},
-            expect.objectContaining({kind: "audited", encoding: "single-contest"}),
-            FULL
-        )
-    })
-
     it("tags the ballot as auditable and found, and says it was never cast", () => {
         renderAt(`/${FULL}`)
         expect(tagsOf(section())).toEqual([
-            ["vitrine.status.tag.auditable", "success"],
+            ["vitrine.status.tag.auditable", "neutral"],
             ["ballotLocator.result.tag.found", "success"],
         ])
-        expect(screen.getByText("ballotLocator.descriptionAudited")).toBeVisible()
+        expect(screen.getByText("ballotLocator.descriptionAuditedBrief")).toBeVisible()
         expect(screen.queryByText("ballotLocator.description")).toBeNull()
     })
 
-    it("shows the selections it decodes into, under the record", () => {
+    it("decodes nothing: it says the ballot was opened only on the voter's device", () => {
         renderAt(`/${FULL}`)
-        const card = screen.getByRole("region", {name: "ballotLocator.audit.title"})
-        expect(within(card).getByRole("heading", {name: "Mayor", level: 3})).toBeVisible()
-        expect(within(card).getByText("Maria Ortega")).toBeVisible()
-        expect(within(card).queryByText("Joan Puig")).toBeNull()
+        expect(card()).toHaveTextContent("ballotLocator.audit.onDevice.title")
+        expect(card()).toHaveTextContent("ballotLocator.audit.onDevice.text")
+        expect(screen.queryByText("Maria Ortega")).toBeNull()
         expect(
-            section().compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING
+            section().compareDocumentPosition(card()) & Node.DOCUMENT_POSITION_FOLLOWING
         ).toBeTruthy()
     })
 
-    it("keeps the decoded selections in memory: nothing is stored, and nothing is sent", () => {
-        localStorage.clear()
-        sessionStorage.clear()
-        const sent = jest.spyOn(global, "fetch").mockResolvedValue(new Response("{}"))
+    it("links to the ballot verifier's scan page", () => {
         renderAt(`/${FULL}`)
-        expect(screen.getByText("Maria Ortega")).toBeVisible()
-        expect(localStorage).toHaveLength(0)
-        expect(sessionStorage).toHaveLength(0)
-        expect(sent).not.toHaveBeenCalled()
-        sent.mockRestore()
+        const link = within(card()).getByRole("link", {name: "ballotLocator.audit.onDevice.link"})
+        expect(link).toHaveAttribute("href", "https://verifier.example/audit")
+        expect(link).toHaveClass("tracker-audit-scan-link")
+    })
+
+    it("takes an audited ballot's public part (v43) for an audited ballot", () => {
+        mockVotes = [
+            vote(
+                FULL,
+                undefined,
+                JSON.stringify({
+                    version: 1,
+                    hashable_ballot: "{}",
+                    ballot_style: STYLE,
+                    ballot_hash: FULL,
+                })
+            ),
+        ]
+        renderAt(`/${FULL}`)
+        expect(card()).not.toBeNull()
     })
 
     it("keeps the rest of the result as it is for a cast ballot", () => {
@@ -1123,58 +1100,21 @@ describe("the result for a ballot that was audited", () => {
         expect(screen.getByText("ballotLocator.result.status.verified.head")).toBeVisible()
         expect(section().querySelectorAll(".tracker-step")).toHaveLength(4)
         expect(
-            within(section()).getByRole("button", {name: "ballotLocator.result.save"})
-        ).toBeVisible()
-        expect(
             within(section()).getByRole("region", {name: "ballotLocator.result.record.title"})
         ).toBeVisible()
     })
 
-    it("is told of a failed audit, with a danger tag, and shows no selections", () => {
-        mockAudit.mockReturnValue({outcome: EAuditOutcome.MISMATCH})
-        renderAt(`/${FULL}`)
-        expect(tagsOf(section())).toEqual([
-            ["ballotLocator.result.tag.auditFailed", "danger"],
-            ["ballotLocator.result.tag.found", "success"],
-        ])
-        expect(screen.getByRole("alert")).toHaveTextContent("ballotLocator.audit.failed.text")
-        expect(screen.getByText("ballotLocator.descriptionAuditedBrief")).toBeVisible()
-        expect(screen.queryByText("Maria Ortega")).toBeNull()
-        expect(screen.queryByRole("region", {name: "ballotLocator.audit.title"})).toBeNull()
-    })
-
-    it("says, neutrally, that the audit could not be checked, and shows no selections", () => {
-        mockAudit.mockReturnValue({outcome: EAuditOutcome.NOT_VERIFIABLE})
-        renderAt(`/${FULL}`)
-        expect(tagsOf(section())).toEqual([
-            ["vitrine.status.tag.auditable", "neutral"],
-            ["ballotLocator.result.tag.found", "success"],
-        ])
-        expect(screen.queryByRole("alert")).toBeNull()
-        expect(
-            screen
-                .getAllByRole("status")
-                .some((status) =>
-                    status.textContent?.includes("ballotLocator.audit.unchecked.text")
-                )
-        ).toBe(true)
-        expect(screen.getByText("ballotLocator.descriptionAuditedBrief")).toBeVisible()
-        expect(screen.queryByText("Maria Ortega")).toBeNull()
-    })
-
-    it("does not audit a cast ballot, nor one that can't be read", () => {
+    it("shows nothing of an audit for a cast ballot", () => {
         mockVotes = [vote(FULL, undefined, CAST_CONTENT)]
         renderAt(`/${FULL}`)
-        expect(mockAudit).not.toHaveBeenCalled()
-        expect(screen.queryByRole("region", {name: "ballotLocator.audit.title"})).toBeNull()
+        expect(card()).toBeNull()
     })
 
-    it("shows an audited ballot as a ballot in the classic result too, without checking it", () => {
+    it("shows an audited ballot as a ballot in the classic result too", () => {
         mockPresentation = {}
         renderAt(`/${FULL}`)
-        expect(mockAudit).not.toHaveBeenCalled()
+        expect(card()).toBeNull()
         expect(screen.getByText("ballotLocator.contentDesc")).toBeVisible()
-        expect(screen.queryByRole("region", {name: "ballotLocator.audit.title"})).toBeNull()
     })
 })
 

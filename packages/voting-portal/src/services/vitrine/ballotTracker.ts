@@ -7,7 +7,6 @@
 // record holds, and the four steps of the status block (design board
 // TrackerResult).
 
-import type {IAuditableMultiBallot, IAuditableSingleBallot} from "@sequentech/ui-core"
 import type {ChainResult, Policy, TierName, TierResult} from "@vitrine/verify"
 import {
     ballotIdChars,
@@ -59,44 +58,26 @@ export const acceptedAtOf = (createdAt: string | null | undefined): number | und
 export enum ERecordKind {
     /** A cast ballot, as the ballot box keeps it. */
     CAST = "cast",
-    /** An audited ballot: with the plaintext and randomness of its ciphertext. */
+    /** An audited ballot: its public part (v43), or an auditable ballot an
+     * earlier ballot box published. Neither is decoded here. */
     AUDITED = "audited",
     /** Neither: not JSON, or not a ballot. */
     UNREADABLE = "unreadable",
 }
 
-/** How an audited ballot holds its contests: a ciphertext for each, or one for all. */
-export enum ERecordEncoding {
-    SINGLE_CONTEST = "single-contest",
-    MULTI_CONTEST = "multi-contest",
-}
-
-export type TRecord =
-    | {kind: ERecordKind.CAST | ERecordKind.UNREADABLE}
-    | {
-          kind: ERecordKind.AUDITED
-          encoding: ERecordEncoding.SINGLE_CONTEST
-          ballot: IAuditableSingleBallot
-      }
-    | {
-          kind: ERecordKind.AUDITED
-          encoding: ERecordEncoding.MULTI_CONTEST
-          ballot: IAuditableMultiBallot
-      }
+export type TRecord = {kind: ERecordKind}
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
     typeof value === "object" && value !== null && !Array.isArray(value)
 
-const encodingOf = (contests: unknown): ERecordEncoding | undefined => {
-    if (typeof contests === "string") return ERecordEncoding.MULTI_CONTEST
-    return Array.isArray(contests) && contests.every((contest) => typeof contest === "string")
-        ? ERecordEncoding.SINGLE_CONTEST
-        : undefined
-}
+const hasContests = (contests: unknown): boolean =>
+    typeof contests === "string" ||
+    (Array.isArray(contests) && contests.every((contest) => typeof contest === "string"))
 
 /** What a record's content is. A cast ballot names its ballot style by its
- * ID, in a string; an audited one carries the ballot style itself, and the
- * hash of the ballot, which is the Tracking ID. */
+ * ID, in a string; an audited one's public part (v43) carries its hashable
+ * ballot as text with its ballot style; an earlier auditable ballot carries
+ * the ballot style itself and the ballot's hash. */
 export const classifyRecord = (content: string | null | undefined): TRecord => {
     const unreadable = {kind: ERecordKind.UNREADABLE} as const
     if (!content) return unreadable
@@ -107,15 +88,20 @@ export const classifyRecord = (content: string | null | undefined): TRecord => {
         return unreadable
     }
     if (!isObject(record)) return unreadable
-    const encoding = encodingOf(record.contests)
-    if (encoding === undefined) return unreadable
+    if (
+        record.version === 1 &&
+        typeof record.hashable_ballot === "string" &&
+        isObject(record.ballot_style) &&
+        typeof record.ballot_hash === "string"
+    ) {
+        return {kind: ERecordKind.AUDITED}
+    }
+    if (!hasContests(record.contests)) return unreadable
     if (typeof record.config === "string") return {kind: ERecordKind.CAST}
     if (!isObject(record.config) || typeof record.ballot_hash !== "string" || !record.ballot_hash) {
         return unreadable
     }
-    return encoding === ERecordEncoding.SINGLE_CONTEST
-        ? {kind: ERecordKind.AUDITED, encoding, ballot: record as unknown as IAuditableSingleBallot}
-        : {kind: ERecordKind.AUDITED, encoding, ballot: record as unknown as IAuditableMultiBallot}
+    return {kind: ERecordKind.AUDITED}
 }
 
 /** A file name for the ballot's record, from the short Tracking ID:

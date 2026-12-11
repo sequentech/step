@@ -74,28 +74,6 @@ export const auditHubs = (policy: Policy | undefined): IOfferedHub[] =>
           })
         : []
 
-/** The link to an audited ballot in a ballot verifier:
- * `<base>tenant/<t>/event/<e>/election/<el>/audited#id=<Tracking ID>&policy=<sha256:hex>`.
- * The Tracking ID and the policy ride in the fragment, which the browser never
- * sends to the verifier's server. The base's own fragment, if any, is dropped;
- * without a policy ID the link names only the ballot. */
-export const auditedBallotLink = (
-    base: string,
-    path: {tenantId: string; eventId: string; electionId: string},
-    trackingId: string,
-    policyId?: string
-): string => {
-    const hash = base.indexOf("#")
-    const bare = hash < 0 ? base : base.slice(0, hash)
-    const root = bare.endsWith("/") ? bare : `${bare}/`
-    const segment = encodeURIComponent
-    const route = `tenant/${segment(path.tenantId)}/event/${segment(path.eventId)}/election/${segment(path.electionId)}/audited`
-    // Both values are letters, digits, dashes and one colon, which a fragment
-    // takes as they are; the policy ID is left readable.
-    const policy = policyId ? `&policy=${policyId.split(":").map(segment).join(":")}` : ""
-    return `${root}${route}#id=${segment(trackingId)}${policy}`
-}
-
 /** The items in a random order (Fisher-Yates), so that no hub is first more
  * often than another, nor the default. The list given is left alone. */
 export const shuffled = <T>(items: readonly T[], random: () => number = Math.random): T[] => {

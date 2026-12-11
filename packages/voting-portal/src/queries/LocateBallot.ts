@@ -20,6 +20,7 @@ export const LOCATE_BALLOT = gql`
             status
             ballot_id
             content
+            public_part
             cast_at
             checks_available_until
             matches

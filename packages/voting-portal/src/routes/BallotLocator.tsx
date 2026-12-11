@@ -49,9 +49,10 @@ import {
     shortBallotId,
     typedBallotId,
 } from "../services/vitrine/ballotId"
-import {authorityContact} from "../services/vitrine/auditEvidence"
 import {EShortIdKind, EShortIdStatus} from "../services/vitrine/shortId"
-import {auditBallot, EAuditOutcome, provideAuditService} from "../services/vitrine/ballotAudit"
+import {auditOf} from "../services/vitrine/ballotAudit"
+import {auditHubs} from "../services/vitrine/hubUpdates"
+import {AUDIT_SCAN_ROUTE} from "../services/vitrine/auditQr"
 import {
     acceptedAtOf,
     ballotLookupOf,
@@ -836,7 +837,10 @@ const BallotLocatorLogic: React.FC<IBallotLocatorLogicProps> = ({
         located?.status === ELocateBallotStatus.FOUND && located.ballot_id
             ? {
                   ballot_id: located.ballot_id,
-                  content: located.content ?? null,
+                  // An audited ballot's record is its public part (v43).
+                  content:
+                      located.content ??
+                      (located.public_part ? JSON.stringify(located.public_part) : null),
                   created_at: located.cast_at ?? null,
               }
             : undefined
@@ -848,10 +852,7 @@ const BallotLocatorLogic: React.FC<IBallotLocatorLogicProps> = ({
 
     const record = useMemo(() => classifyRecord(ballotContent), [ballotContent])
     const audit = useMemo(
-        () =>
-            showTrackerResult && record.kind === ERecordKind.AUDITED && trackedBallotId
-                ? auditBallot(provideAuditService(), record, trackedBallotId)
-                : undefined,
+        () => (showTrackerResult && trackedBallotId ? auditOf(record) : undefined),
         [showTrackerResult, record, trackedBallotId]
     )
 
@@ -867,6 +868,16 @@ const BallotLocatorLogic: React.FC<IBallotLocatorLogicProps> = ({
             : undefined,
         transparency
     )
+
+    // Where an audited ballot opens: the scan page of the first hub of the
+    // policy with a ballot verifier, else the election's own verifier.
+    const scanBase =
+        auditHubs(tracked.view?.policy ?? eventPolicy)[0]?.site ||
+        globalSettings.BALLOT_VERIFIER_URL ||
+        ""
+    const auditScanUrl = scanBase
+        ? `${scanBase.endsWith("/") ? scanBase : `${scanBase}/`}${AUDIT_SCAN_ROUTE}`
+        : undefined
 
     const language = i18n.resolvedLanguage || i18n.language
     const formatTime = (time: number | string) =>
@@ -892,9 +903,7 @@ const BallotLocatorLogic: React.FC<IBallotLocatorLogicProps> = ({
 
     const descriptionKey = !audit
         ? "ballotLocator.description"
-        : audit.outcome === EAuditOutcome.VERIFIED
-          ? "ballotLocator.descriptionAudited"
-          : "ballotLocator.descriptionAuditedBrief"
+        : "ballotLocator.descriptionAuditedBrief"
 
     const title = (
         <StyledTitle
@@ -1152,18 +1161,7 @@ const BallotLocatorLogic: React.FC<IBallotLocatorLogicProps> = ({
                         language={vitrineLanguage(i18n.language)}
                         formatTime={formatTime}
                     />
-                    {audit && record.kind === ERecordKind.AUDITED ? (
-                        <TrackerAudit
-                            audit={audit}
-                            ballotStyle={record.ballot.config}
-                            language={i18n.language}
-                            publicBucketUrl={globalSettings.PUBLIC_BUCKET_URL}
-                            ballotId={trackedBallotId}
-                            record={record}
-                            voteHref={`${electionPath}/start${location.search}`}
-                            contact={authorityContact(tracked.view?.policy ?? eventPolicy)}
-                        />
-                    ) : null}
+                    {audit ? <TrackerAudit scanUrl={auditScanUrl} /> : null}
                 </>
             )}
             {!searching && !checksEnded && ballotContent && !showTrackerResult && (

@@ -674,8 +674,6 @@ const galegoTranslation: TranslationType = {
             title: "Seguimento da papeleta",
             titleResult: "Seguimento da papeleta",
             description: "Verifica que a túa Papeleta foi correctamente enviada",
-            descriptionAudited:
-                "Esta papeleta foi auditada, polo que nunca se emitiu. Comproba que as seleccións descodificadas a continuación son as que fixeches.",
             descriptionAuditedBrief: "Esta papeleta foi auditada, polo que nunca se emitiu.",
             locate: "Busca a túa Papeleta",
             locateAgain: "Buscar outra Papeleta",
@@ -746,75 +744,10 @@ const galegoTranslation: TranslationType = {
                     "Os servidores do rexistro non puideron facer esta busca sen saber que papeleta buscas, así que se lle pediu ao servidor da elección este ID exacto e puido velo.",
             },
             audit: {
-                kicker: "Auditoría da papeleta",
-                title: "Comproba que a túa papeleta se cifrou como elixiches",
-                note: "Esta é a papeleta que auditaches, descodificada polo teu navegador. Só ti sabes o que elixiches, así que só ti podes facer esta comprobación.",
-                steps: {
-                    label: "Como funciona a comprobación",
-                    encrypted: {
-                        title: "Cifrada no teu dispositivo",
-                        text: "O portal cifrou as túas opcións e deulle á papeleta o seu ID de seguimento, antes de que decidiras auditala.",
-                    },
-                    decoded: {
-                        title: "Descodificada aquí",
-                        text: "Ao auditar, o portal revelou o seu segredo. O teu navegador descodificou a papeleta con el e comparouna co rexistro público.",
-                    },
-                    compare: {
-                        title: "Comparas ti",
-                        text: "Mira as opcións de abaixo. Son as que fixeches?",
-                    },
-                },
-                choices: "Opcións descodificadas desta papeleta",
-                question: "Coinciden co que elixiches?",
-                yes: "Si, coinciden",
-                no: "Non, hai algo diferente",
-                change: "Cambiar a miña resposta",
-                match: {
-                    title: "A túa papeleta cifrouse como elixiches",
-                    text: "Esta papeleta auditada xa está gastada: nunca se emitiu e nunca se contará. Volve e vota. O teu voto recibirá un ID de seguimento novo, e se queres podes auditar outra vez antes.",
-                    vote: "Volver e votar",
-                },
-                mismatch: {
-                    title: "Non votes neste dispositivo",
-                    text: "O que se cifrou non é o que elixiches, así que este dispositivo ou o portal de votación poden ter sido manipulados. O teu navegador gardou a proba: a papeleta cifrada do rexistro público, o segredo que revelou o portal e o que descodifica.",
-                    report: "Avisa a autoridade electoral",
-                    reportNoContact: "Avisa a autoridade electoral.",
-                    fromPolicy: "Da política publicada da elección, non desta páxina.",
-                    fromSettings: "Dos axustes da elección.",
-                    then: "Despois vota desde outro dispositivo.",
-                    save: "Gardar a proba",
-                    email: "Escribir á autoridade",
-                    emailSubject: "A miña papeleta auditada non se descodifica nas miñas opcións",
-                    emailBody:
-                        "Auditei unha papeleta nesta elección e as opcións que descodificou o meu navegador non son as que elixín.\n\nID de seguimento: {{id}}\n\nGardei a proba nun ficheiro e podo enviala.",
-                },
-                how: "Como funciona?",
-                faq: {
-                    why: {
-                        question: "Por que auditar?",
-                        answer: "O teu voto cífrase no teu dispositivo, así que ninguén pode lelo, nin sequera ti. Auditar permíteche comprobar que o portal cifrou o que elixiches antes de votar de verdade.",
-                    },
-                    catch: {
-                        question: "Por que detecta o engano?",
-                        answer: "O portal cifra antes de que decidas auditar, así que non pode saber que papeletas se comprobarán. Se cambiase votos, calquera votante que audite podería descubrilo.",
-                    },
-                    spent: {
-                        question: "Por que non pode contar esta papeleta?",
-                        answer: "Co segredo revelado, a papeleta amosa como votaches. Para manter o teu voto en segredo, unha papeleta auditada nunca se emite.",
-                    },
-                    differ: {
-                        question: "E se non coinciden?",
-                        answer: "Non votes nese dispositivo. Garda a proba e avisa a autoridade electoral, cuxo contacto sae da política da elección. Despois vota desde outro dispositivo.",
-                    },
-                    tip: "Para a comprobación máis sólida, abre esta páxina nun dispositivo distinto daquel co que votaches, por exemplo o teu móbil. Un dispositivo que cambiase a túa papeleta tamén podería cambiar o que che amosa aquí.",
-                },
-                failed: {
-                    title: "Auditoría fallida",
-                    text: "A papeleta do rexistro público non se descifra coa clave que revelou o portal. Non emitas o teu voto desde este dispositivo; avisa á autoridade electoral.",
-                },
-                unchecked: {
-                    title: "Non se puido comprobar a auditoría",
-                    text: "Este dispositivo non puido comprobar esta papeleta auditada, polo que non se mostra ningunha selección. Téntao de novo máis tarde, ou comproba o contido da papeleta no verificador de papeletas.",
+                onDevice: {
+                    title: "Aberta só no dispositivo do votante",
+                    text: "Esta papeleta auditouse en vez de emitirse, así que nunca se conta. O segredo que a abre nunca saíu do dispositivo que a preparou: só ese votante pode abrila, escaneando o código da súa pantalla de votación cun verificador de papeletas.",
+                    link: "Abrir o verificador de papeletas",
                 },
             },
             result: {
@@ -825,7 +758,6 @@ const galegoTranslation: TranslationType = {
                 copied: "ID de seguimento copiado",
                 tag: {
                     found: "Atopada",
-                    auditFailed: "Auditoría fallida",
                 },
                 record: {
                     title: "Contido da túa papeleta",
