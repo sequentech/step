@@ -7,10 +7,12 @@
 //! and retrying are not the contract's; they are the same for any contract.
 
 use crate::services::vote_notifications::event::VoterEvent;
+use crate::services::vote_notifications::marker::Status;
 use crate::services::vote_notifications::plugin::PluginContract;
 use crate::services::vote_notifications::settings::Settings;
 use anyhow::Result;
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -56,6 +58,10 @@ pub struct Record {
     pub notification_id: Uuid,
     pub key: String,
     pub event: VoterEvent,
+    /// How the notification went, by the marker of its vote. A vote cast
+    /// before the election event had vote notifications has none.
+    pub status: Option<Status>,
+    pub delivered_at: Option<DateTime<Utc>>,
 }
 
 /// A contract's own refusal, as opposed to a failure to reach the contract.

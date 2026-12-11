@@ -16,6 +16,7 @@ use crate::services::electoral_log::ElectoralLog;
 use crate::services::electoral_log_outbox::{deliver_log_event, store_log_event, PendingLogEvent};
 use crate::services::pg_lock::PgLock;
 use crate::services::protocol_manager::get_protocol_manager;
+use crate::services::vote_notifications::marker::Marker;
 use crate::services::vote_notifications::settings as vote_notification_settings;
 use crate::tasks::electoral_log::LogEventInput;
 use crate::tasks::vote_notifications::send_notify_vote_cast;
@@ -290,6 +291,9 @@ struct CastVoteIds<'a> {
     tenant_id: &'a str,
     voter_id: &'a str,
     area_id: &'a str,
+    /// The vote's notification marker, in an election event with vote
+    /// notifications.
+    vote_notification: Option<&'a serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Display)]
@@ -460,11 +464,18 @@ pub async fn try_insert_cast_vote(
     // From this point on, we have all variables needed to do post_cat_vote_error
     let election_id_string = input.election_id.to_string();
 
+    // Written with the vote, so that no vote is left without its notification
+    // when the task below cannot be sent.
+    let vote_notification = vote_notification_settings::is_enabled(&election_event)
+        .then(|| serde_json::to_value(Marker::pending(authorized_election_ids)))
+        .transpose()
+        .map_err(|err| CastVoteError::InsertFailed(err.to_string()))?;
     let ids = CastVoteIds {
         election_event_id,
         tenant_id,
         voter_id,
         area_id,
+        vote_notification: vote_notification.as_ref(),
     };
 
     let voter_signing_policy = election_event
@@ -566,15 +577,17 @@ pub async fn try_insert_cast_vote(
     match result {
         Ok((inserted_cast_vote, _, pending_audit)) => {
             deliver_log_event(&pending_audit).await;
-            // The hook of vote notifications: the vote is committed, and the
-            // task finds out whether a notification is due for it.
-            if vote_notification_settings::is_enabled(&election_event) {
+            // The hook of vote notifications: the vote is committed with its
+            // marker, and the task finds out whether a notification is due
+            // for it. A task that cannot be sent is sent by the review task.
+            if vote_notification.is_some() {
                 send_notify_vote_cast(
                     tenant_id,
                     election_event_id,
                     &inserted_cast_vote.id,
                     username,
-                    authorized_election_ids,
+                    0,
+                    None,
                 )
                 .await;
             }
@@ -868,6 +881,7 @@ pub async fn insert_cast_vote_and_commit<'a>(
         effective_voting_channel,
         initial_status,
         ciphertext_fingerprints,
+        ids.vote_notification,
     );
 
     let cast_vote = insert.await.map_err(map_insert_error)?;

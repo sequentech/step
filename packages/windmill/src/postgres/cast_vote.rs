@@ -18,6 +18,8 @@ struct CastVoteAnnotations<'a> {
     ip: Option<&'a str>,
     country: Option<&'a str>,
     voting_channel: VotingStatusChannel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vote_notification: Option<&'a Value>,
 }
 
 #[derive(Clone, Copy)]
@@ -139,11 +141,13 @@ fn cast_vote_annotations(
     voter_ip: &Option<String>,
     voter_country: &Option<String>,
     voting_channel: VotingStatusChannel,
+    vote_notification: Option<&Value>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(CastVoteAnnotations {
         ip: voter_ip.as_deref(),
         country: voter_country.as_deref(),
         voting_channel,
+        vote_notification,
     })?)
 }
 
@@ -171,6 +175,7 @@ pub async fn insert_cast_vote(
     voting_channel: VotingStatusChannel,
     initial_status: CastVoteStatus,
     ciphertext_fingerprints: &[String],
+    vote_notification: Option<&Value>,
 ) -> Result<CastVote> {
     let status = initial_status.to_string();
     let statement = hasura_transaction
@@ -200,7 +205,8 @@ pub async fn insert_cast_vote(
         )
         .await?;
 
-    let annotations = cast_vote_annotations(voter_ip, voter_country, voting_channel)?;
+    let annotations =
+        cast_vote_annotations(voter_ip, voter_country, voting_channel, vote_notification)?;
 
     let rows: Vec<Row> = hasura_transaction
         .query(
@@ -258,12 +264,24 @@ mod tests {
             &Some("203.0.113.1".to_string()),
             &Some("CO".to_string()),
             VotingStatusChannel::TELEPHONE,
+            None,
         )
         .unwrap();
 
         assert_eq!(annotations["ip"], "203.0.113.1");
         assert_eq!(annotations["country"], "CO");
         assert_eq!(annotations["voting_channel"], "TELEPHONE");
+        assert!(annotations.get("vote_notification").is_none());
+    }
+
+    #[test]
+    fn cast_vote_annotations_include_the_vote_notification_marker() {
+        let marker = serde_json::json!({"status": "pending", "attempts": 0});
+        let annotations =
+            cast_vote_annotations(&None, &None, VotingStatusChannel::ONLINE, Some(&marker))
+                .unwrap();
+
+        assert_eq!(annotations["vote_notification"], marker);
     }
 }
 

@@ -353,8 +353,10 @@ mod tests {
         let mut second = event(true);
         second["username"] = json!("voter-username-2");
         let records: Vec<Record> = serde_json::from_value(json!([
-            {"notification_id": "n-1", "key": "user-1", "event": event(true)},
-            {"notification_id": "n-2", "key": "user-2", "event": second},
+            {"notification_id": "n-1", "key": "user-1", "event": event(true),
+             "status": "delivered", "delivered_at": "2026-01-02T03:04:06Z"},
+            {"notification_id": "n-2", "key": "user-2", "event": second,
+             "status": "expired", "delivered_at": null},
         ]))
         .unwrap();
         let claims =

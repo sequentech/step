@@ -6,22 +6,24 @@
 //! platform when a voter has cast all their ballots.
 //!
 //! An election event enables them with the `vote_notification` annotation
-//! ([`settings`]). An accepted vote of such an election event then sends the
-//! `notify_vote_cast` task once it is committed. The task builds the vote's
-//! [`event`] from the committed votes, asks the [`contract`] whether it is
-//! notified of, and [`notify`] sends the request, signed with the election
-//! event's [`keys`]. The contract is the [`plugin`] the settings name, so no
-//! receiver's contract is in here.
+//! ([`settings`]). A vote of such an election event is stored with a pending
+//! [`marker`] in its own annotations, and sends the `notify_vote_cast` task
+//! once it is committed. The task builds the vote's [`event`] from the
+//! committed votes, asks the [`contract`] whether it is notified of, and
+//! [`notify`] sends the request, signed with the election event's [`keys`],
+//! and writes the outcome in the marker. The contract is the [`plugin`] the
+//! settings name, so no receiver's contract is in here.
 //!
-//! Nothing is stored: the task is the notification's only state, and it is
-//! retried as a task. A task that is never sent or is lost with the broker
-//! leaves a voter the receiver was not told about; the [`reconcile`]
-//! document, built from the votes, lists them all.
+//! No table is added: the marker is the notification's state. A vote whose
+//! task could not be sent or was lost keeps a pending marker, and the
+//! `review_vote_notifications` task sends it again. The [`reconcile`]
+//! document, built from the votes, lists every notification with its status.
 
 pub mod backoff;
 pub mod contract;
 pub mod event;
 pub mod keys;
+pub mod marker;
 pub mod notify;
 pub mod plugin;
 pub mod reconcile;

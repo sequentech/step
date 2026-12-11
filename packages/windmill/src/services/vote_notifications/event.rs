@@ -3,14 +3,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The voter event of an accepted vote, the source of a vote notification.
-//! It is built from the committed votes when it is needed, so nothing is
-//! stored for it.
+//! It is built from the committed votes when it is needed, so it is not
+//! stored.
 
 use crate::services::cast_votes::CastVoteStatus;
+use crate::services::vote_notifications::marker::Marker;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::GenericClient;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use strum_macros::{Display, EnumString};
 use uuid::Uuid;
 
@@ -54,6 +56,8 @@ pub struct Vote {
     pub voter_id: String,
     pub status: String,
     pub created_at: DateTime<Utc>,
+    /// The vote's notification marker, when it has one.
+    pub notification: Option<Marker>,
 }
 
 impl Vote {
@@ -89,7 +93,7 @@ pub async fn load_vote(
 ) -> Result<Option<Vote>> {
     let row = client
         .query_opt(
-            "SELECT election_id, area_id, voter_id_string, status, created_at \
+            "SELECT election_id, area_id, voter_id_string, status, created_at, annotations \
              FROM sequent_backend.cast_vote \
              WHERE tenant_id = $1 AND election_event_id = $2 AND id = $3 \
                AND election_id IS NOT NULL AND area_id IS NOT NULL \
@@ -108,6 +112,7 @@ pub async fn load_vote(
             voter_id: row.try_get(2)?,
             status: row.try_get(3)?,
             created_at: row.try_get(4)?,
+            notification: Marker::of(row.try_get::<_, Option<Value>>(5)?.as_ref()),
         })
     })
     .transpose()
@@ -262,6 +267,7 @@ mod tests {
             created_at: DateTime::parse_from_rfc3339("2026-01-02T03:04:05.678Z")
                 .unwrap()
                 .into(),
+            notification: None,
         };
         let nil = Uuid::nil().to_string();
         assert_eq!(

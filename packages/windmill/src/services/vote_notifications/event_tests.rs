@@ -148,30 +148,30 @@ async fn a_voter_authorized_for_some_elections_has_finished_once_those_have_a_vo
     assert_eq!(fixture.finished(vote, Some(&none)).await, (false, false));
     assert_eq!(fixture.finished(vote, Some(&[])).await, (false, false));
 
-    // The task carries the session's elections to the notification.
+    // The vote's marker carries the session's elections to the notification.
     let endpoint = MockEndpoint::start(&[]).await;
     let sending = Fixture::new(&endpoint.url, one_key(), DAY).await;
     let other = sending.add_election().await;
-    let vote = sending.vote("scoped", sending.election).await;
+    let unscoped = sending.vote("unscoped", sending.election).await;
     assert_eq!(
-        sending.notify(vote, "scoped", 1).await,
+        sending.notify(unscoped, "unscoped").await,
         Notified::Nothing("no_notification")
     );
-    let mut cast = sending.cast(vote, "scoped");
-    cast.authorized_election_ids = Some(vec![sending.election.to_string()]);
-    let http = super::notify::http_client().unwrap();
-    assert_eq!(
-        super::notify::notify_vote_cast(&sending.pool, &http, &cast, 1).await,
-        Notified::Delivered
-    );
+    let authorized = [sending.election.to_string()];
+    let vote = sending
+        .vote_with(
+            "scoped",
+            sending.election,
+            CastVoteStatus::Valid,
+            Some(&authorized),
+        )
+        .await;
+    assert_eq!(sending.notify(vote, "scoped").await, Notified::Delivered);
     // A later vote in the other election, in a session whose elections are
     // not known, has both to count: for it the voter had one left before,
     // so it sends the notification again, with the same ID.
     let later = sending.vote("scoped", other).await;
-    assert_eq!(
-        sending.notify(later, "scoped", 1).await,
-        Notified::Delivered
-    );
+    assert_eq!(sending.notify(later, "scoped").await, Notified::Delivered);
     assert_eq!(endpoint.bodies().len(), 2);
 }
 
@@ -230,7 +230,7 @@ async fn a_voter_with_five_ballots_is_notified_of_by_the_fifth() {
         } else {
             Notified::Nothing("no_notification")
         };
-        assert_eq!(fixture.notify(vote, "voter-1", 1).await, expected);
+        assert_eq!(fixture.notify(vote, "voter-1").await, expected);
     }
     assert_eq!(endpoint.bodies().len(), 1);
 }
@@ -253,7 +253,7 @@ async fn only_valid_votes_count() {
     fixture.set_status(pending, CastVoteStatus::Discarded).await;
     assert_eq!(fixture.finished(pending, None).await, (false, false));
     assert_eq!(
-        fixture.notify(pending, "voter-1", 1).await,
+        fixture.notify(pending, "voter-1").await,
         Notified::Nothing("vote_not_valid")
     );
 
@@ -264,19 +264,16 @@ async fn only_valid_votes_count() {
         .vote_as("voter-1", second, CastVoteStatus::InProgress)
         .await;
     assert_eq!(fixture.finished(valid, None).await, (true, false));
-    assert_eq!(
-        fixture.notify(valid, "voter-1", 1).await,
-        Notified::Delivered
-    );
+    assert_eq!(fixture.notify(valid, "voter-1").await, Notified::Delivered);
     assert!(matches!(
-        fixture.notify(revote, "voter-1", 1).await,
+        fixture.notify(revote, "voter-1").await,
         Notified::Retry(_)
     ));
     // Once it is valid it is a revote like any other.
     fixture.set_status(revote, CastVoteStatus::Valid).await;
     assert_eq!(fixture.finished(revote, None).await, (true, true));
     assert_eq!(
-        fixture.notify(revote, "voter-1", 2).await,
+        fixture.notify(revote, "voter-1").await,
         Notified::Nothing("duplicate")
     );
     assert_eq!(endpoint.bodies().len(), 1);

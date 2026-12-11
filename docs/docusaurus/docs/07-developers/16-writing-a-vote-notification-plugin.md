@@ -66,9 +66,15 @@ An `event` is:
 `all_ballots_cast` is true when the voter has a valid vote in every election
 they have a ballot to cast in, as
 [Vote notifications](./15-vote-notifications.md#when-a-voter-has-cast-all-their-ballots)
-defines it. `event_id` is the ID of the vote and `cast_at` its time. Each of
-`notifications` has `notification_id`, `key` and `event`: the notifications
-the votes on record give, delivered or not.
+defines it. `event_id` is the ID of the vote and `cast_at` its time.
+
+Each of `notifications` has `notification_id`, `key`, `event`, `status` and
+`delivered_at`: the notifications the votes on record give, delivered or
+not. `status` is the status of the vote's
+[marker](./15-vote-notifications.md#the-marker) (`pending`, `delivered`,
+`failed`, `expired` or `not_due`), or `null` for a vote without one. `delivered_at` is set for a delivered notification
+only. A plugin that has no use for them can leave them unread, as the
+example does.
 
 What an error means depends on the hook:
 
@@ -81,6 +87,8 @@ What an error means depends on the hook:
 The request hook is called again for every attempt, so each attempt can be
 signed again. The key hook can be called more than once for a vote, and
 again for the reconciliation, so it must answer the same for the same event.
+A request can be sent more than once with the same `notification_id`, so the
+contract with the receiver must make repeats harmless.
 Request and response bodies are text. The response body is cut at 64 KiB.
 
 ## Signing

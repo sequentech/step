@@ -2,9 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Sends the notification of an accepted vote. Nothing is stored for it: the
-//! task that calls [`notify_vote_cast`] is the notification's only state, and
-//! its retries are the task's.
+//! Sends the notification of an accepted vote and writes how it went in the
+//! vote's [`marker`](crate::services::vote_notifications::marker).
 
 use crate::services::vote_notifications::backoff::{retry_delay, MAX_DELAY};
 use crate::services::vote_notifications::contract::{
@@ -14,6 +13,7 @@ use crate::services::vote_notifications::event::{
     all_ballots_cast, load_vote, required_elections, Vote, VoterEvent,
 };
 use crate::services::vote_notifications::keys::KeyRing;
+use crate::services::vote_notifications::marker::{self, Marker, Status};
 use crate::services::vote_notifications::settings::{self, Settings, DEFAULT_RETRY_WINDOW_SECS};
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
@@ -39,7 +39,7 @@ pub fn http_client() -> Result<reqwest::Client> {
 }
 
 /// The ID of the notification a contract's key names in an election event.
-/// It is made of them, so every attempt, a repeated task and the
+/// It is made of them, so every attempt, a vote sent twice and the
 /// reconciliation all give the same notification the same ID.
 pub fn notification_id(election_event_id: &Uuid, contract: &str, key: &str) -> Uuid {
     let mut hash = Sha256::new();
@@ -59,10 +59,11 @@ pub struct VoteCast {
     pub tenant_id: Uuid,
     pub election_event_id: Uuid,
     pub cast_vote_id: Uuid,
-    /// The voter's username when the vote was cast.
+    /// The voter's username.
     pub username: Option<String>,
-    /// The elections the voter's session was authorized for, when known.
-    pub authorized_election_ids: Option<Vec<String>>,
+    /// The attempts the vote's marker had when the task was sent. A task
+    /// whose vote has moved on since is another's repeat and does nothing.
+    pub attempts: u32,
 }
 
 /// How an attempt to notify ended.
@@ -75,14 +76,21 @@ pub enum Notified {
     Failed,
     /// Not delivered within the retry window.
     Expired,
-    /// Try again after this long.
+    /// Try again after this long: the marker says so, and the caller sends
+    /// the vote again for then.
     Retry(Duration),
+    /// The vote or its marker could not be read or written. The marker is
+    /// as it was, and the review task sends the vote again.
+    Unknown,
 }
 
 /// What an attempt is logged with.
 #[derive(Default)]
 struct Detail {
-    /// When the retry window ends, once the vote and the settings are read.
+    /// The vote's marker, once it is read and found to be this task's.
+    marker: Option<Marker>,
+    /// When the retry window ends, once the vote is read: the default one
+    /// until the settings are read too.
     window_ends: Option<DateTime<Utc>>,
     notification_id: Option<Uuid>,
     contract: Option<String>,
@@ -100,32 +108,34 @@ struct Bound {
 
 /// Notifies of the vote if its contract asks for it: builds the voter event
 /// from the committed votes, asks the contract, and sends the request once.
-/// `attempt` counts from 1. A vote that is not valid yet, settings or a
-/// contract that cannot be read and an answer that asks for it give
-/// [`Notified::Retry`] until the retry window, counted from the vote, ends.
-pub async fn notify_vote_cast(
-    pool: &Pool,
-    http: &reqwest::Client,
-    cast: &VoteCast,
-    attempt: u32,
-) -> Notified {
+/// The outcome is written in the vote's marker. A vote that is not valid
+/// yet, settings or a contract that cannot be read and an answer that asks
+/// for it give [`Notified::Retry`] until the retry window, counted from the
+/// vote, ends.
+pub async fn notify_vote_cast(pool: &Pool, http: &reqwest::Client, cast: &VoteCast) -> Notified {
+    let attempt = cast.attempts.saturating_add(1);
     let mut detail = Detail::default();
     let outcome = match attempt_once(pool, http, cast, attempt, &mut detail).await {
         Ok(outcome) => outcome,
         // The database, the settings, the key or the contract: they may come
-        // back. While the vote or the settings cannot be read the retry
-        // window is not known, and the attempts of the default one are made.
+        // back.
         Err(err) => {
             detail.error = Some(format!("{err:#}"));
-            let over = match detail.window_ends {
-                Some(window_ends) => Utc::now() + MAX_DELAY >= window_ends,
-                None => u64::from(attempt) >= DEFAULT_RETRY_WINDOW_SECS / MAX_DELAY.as_secs(),
-            };
-            if over {
-                Notified::Expired
-            } else {
-                Notified::Retry(MAX_DELAY)
+            match (&detail.marker, detail.window_ends) {
+                (Some(_), Some(window_ends)) if Utc::now() + MAX_DELAY >= window_ends => {
+                    Notified::Expired
+                }
+                (Some(_), _) => Notified::Retry(MAX_DELAY),
+                (None, _) => Notified::Unknown,
             }
+        }
+    };
+    let outcome = match record(pool, cast, detail.marker.as_ref(), &outcome).await {
+        Ok(true) => outcome,
+        Ok(false) => Notified::Nothing("superseded"),
+        Err(err) => {
+            detail.error = Some(format!("{err:#}"));
+            Notified::Unknown
         }
     };
     // Neither the request nor the voter is logged.
@@ -135,6 +145,7 @@ pub async fn notify_vote_cast(
         Notified::Failed => "failed",
         Notified::Expired => "expired",
         Notified::Retry(_) => "retry",
+        Notified::Unknown => "unknown",
     };
     let retry_in_secs = match &outcome {
         Notified::Retry(delay) => Some(delay.as_secs()),
@@ -160,10 +171,43 @@ pub async fn notify_vote_cast(
     }
     match &outcome {
         Notified::Failed | Notified::Expired => log!(error),
-        Notified::Retry(_) => log!(warn),
+        Notified::Retry(_) | Notified::Unknown => log!(warn),
         _ => log!(info),
     }
     outcome
+}
+
+/// Writes the outcome of an attempt in the vote's marker. Without a marker
+/// of this task's there is nothing to write. Returns whether the marker was
+/// still as the task read it: when it was not, another task of the same vote
+/// has written first.
+async fn record(
+    pool: &Pool,
+    cast: &VoteCast,
+    marker: Option<&Marker>,
+    outcome: &Notified,
+) -> Result<bool> {
+    let Some(marker) = marker else {
+        return Ok(true);
+    };
+    let next = match outcome {
+        Notified::Nothing(reason) => marker.settled(Status::NotDue, Some(reason)),
+        Notified::Delivered => marker.settled(Status::Delivered, None),
+        Notified::Failed => marker.settled(Status::Failed, None),
+        Notified::Expired => marker.settled(Status::Expired, None),
+        Notified::Retry(delay) => marker.postponed(Utc::now() + *delay),
+        Notified::Unknown => return Ok(true),
+    };
+    let client = pool.get().await.context("Error getting DB pool")?;
+    marker::replace(
+        &client,
+        &cast.tenant_id,
+        &cast.election_event_id,
+        &cast.cast_vote_id,
+        marker.attempts,
+        &next,
+    )
+    .await
 }
 
 async fn attempt_once(
@@ -187,6 +231,17 @@ async fn attempt_once(
         else {
             return Ok(Notified::Nothing("no_vote"));
         };
+        let Some(marker) = vote.notification.clone() else {
+            return Ok(Notified::Nothing("no_marker"));
+        };
+        if !marker.is_pending() {
+            return Ok(Notified::Nothing("settled"));
+        }
+        if marker.attempts != cast.attempts {
+            return Ok(Notified::Nothing("superseded"));
+        }
+        detail.window_ends = Some(vote.created_at + Duration::from_secs(DEFAULT_RETRY_WINDOW_SECS));
+        detail.marker = Some(marker.clone());
         let Some(settings) =
             settings::load(&transaction, &cast.tenant_id, &cast.election_event_id).await?
         else {
@@ -208,7 +263,7 @@ async fn attempt_once(
         }
         let contract = contract_for(&settings).await?;
         detail.contract = Some(contract.name().to_string());
-        let authorized = cast.authorized_election_ids.as_deref();
+        let authorized = marker.authorized_election_ids.as_deref();
         let required = required_elections(&transaction, &vote, authorized).await?;
         let event = vote.event(
             cast.username.clone(),
@@ -350,6 +405,7 @@ async fn previous_vote(client: &impl GenericClient, vote: &Vote) -> Result<Optio
             election_id: row.try_get(1)?,
             area_id: row.try_get(2)?,
             created_at: row.try_get(3)?,
+            notification: None,
             ..vote.clone()
         })
     })

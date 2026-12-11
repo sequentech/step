@@ -3,12 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The reconciliation document of an election event, built by its contract
-//! and signed with its active key. No notification is stored, so the
-//! document lists the notifications the votes on record give: one per key,
-//! of the first vote that gave it, whether or not it was delivered.
+//! and signed with its active key. It lists the notifications the votes on
+//! record give: one per key, of the first vote that gave it, with what that
+//! vote's marker says of its delivery.
 //!
-//! The elections a voter's session was authorized for are not on record, so
-//! every voter is taken to have a ballot in all the elections of their area.
+//! A vote cast before the election event had vote notifications has no
+//! marker: its voter is taken to have a ballot in all the elections of their
+//! area, and its notification has no status.
 
 use crate::services::cast_votes::CastVoteStatus;
 use crate::services::database::get_keycloak_pool;
@@ -17,11 +18,13 @@ use crate::services::vote_notifications::contract::{
 };
 use crate::services::vote_notifications::event::{elections_with_ballot, Vote};
 use crate::services::vote_notifications::keys::KeyRing;
+use crate::services::vote_notifications::marker::{Marker, Status};
 use crate::services::vote_notifications::notify::notification_id;
 use crate::services::vote_notifications::settings;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::{GenericClient, Pool};
 use sequent_core::services::keycloak::get_event_realm;
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tracing::warn;
@@ -83,7 +86,7 @@ pub async fn valid_votes(
     let status = CastVoteStatus::Valid.to_string();
     let rows = client
         .query(
-            "SELECT id, election_id, area_id, voter_id_string, created_at \
+            "SELECT id, election_id, area_id, voter_id_string, created_at, annotations \
              FROM sequent_backend.cast_vote \
              WHERE tenant_id = $1 AND election_event_id = $2 AND status = $3 \
                AND election_id IS NOT NULL AND area_id IS NOT NULL \
@@ -104,13 +107,14 @@ pub async fn valid_votes(
                 voter_id: row.try_get(3)?,
                 status: status.clone(),
                 created_at: row.try_get(4)?,
+                notification: Marker::of(row.try_get::<_, Option<Value>>(5)?.as_ref()),
             })
         })
         .collect()
 }
 
 /// The usernames of the realm's users with these IDs.
-async fn usernames(
+pub(crate) async fn usernames(
     keycloak: &impl GenericClient,
     realm: &str,
     voter_ids: &[String],
@@ -138,8 +142,8 @@ async fn usernames(
 
 /// Replays the votes in order, asking the contract for the key of each as
 /// the voter's votes up to it leave them, and keeps the first vote of each
-/// key: the one whose task sent the notification.
-async fn records(
+/// key: the one that sent the notification.
+pub(crate) async fn records(
     client: &impl GenericClient,
     contract: &dyn Contract,
     votes: Vec<Vote>,
@@ -160,7 +164,19 @@ async fn records(
             .await?;
             with_ballot.insert(vote.area_id, elections);
         }
-        let required = with_ballot.get(&vote.area_id).cloned().unwrap_or_default();
+        let mut required = with_ballot.get(&vote.area_id).cloned().unwrap_or_default();
+        let authorized = vote
+            .notification
+            .as_ref()
+            .and_then(|marker| marker.authorized_election_ids.as_ref());
+        if let Some(authorized) = authorized {
+            // Compared as IDs, as the task does.
+            let authorized: Vec<Uuid> = authorized
+                .iter()
+                .filter_map(|id| Uuid::parse_str(id).ok())
+                .collect();
+            required.retain(|election| authorized.contains(election));
+        }
         let voted = voted.entry(vote.voter_id.clone()).or_default();
         voted.insert(vote.election_id);
         let all_ballots_cast =
@@ -179,10 +195,18 @@ async fn records(
         if !seen.insert(key.clone()) {
             continue;
         }
+        let status = vote.notification.as_ref().map(|marker| marker.status);
+        let delivered_at = vote
+            .notification
+            .as_ref()
+            .filter(|marker| marker.status == Status::Delivered)
+            .and_then(|marker| marker.updated_at);
         records.push(Record {
             notification_id: notification_id(&vote.election_event_id, contract.name(), &key),
             key,
             event,
+            status,
+            delivered_at,
         });
     }
     Ok(records)

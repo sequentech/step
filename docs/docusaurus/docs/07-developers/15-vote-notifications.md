@@ -21,10 +21,11 @@ ballot available to them. The example plugin in
 
 The browser redirect at the end of voting is best effort, because the voter
 can close the tab before it happens. A notification does not depend on the
-browser. It is best effort too, in a narrower way: nothing is stored for a
-notification, so one can be lost or arrive twice (see
-[Delivery guarantee](#delivery-guarantee)), and the
-[reconciliation](#reconciliation) lists every voter whatever was delivered.
+browser: every vote of the election event is stored with a marker for its
+notification, and the marker is followed until the notification is delivered,
+refused or given up (see [Delivery guarantee](#delivery-guarantee)). The
+[reconciliation](#reconciliation) lists every voter with what became of their
+notification.
 
 ## Settings
 
@@ -74,6 +75,9 @@ file needs those processes restarted. While the plugin of an election event
 is not loaded, its notifications are retried every 5 minutes until their
 retry window ends.
 
+The Windmill beat must run too: it schedules the review that sends again the
+votes whose task was lost (see [How it works](#how-it-works)).
+
 A plugin never sees a private key. It asks the host to sign, and the host
 signs with the active key of the election event the hook was called for.
 
@@ -111,26 +115,83 @@ can arrive more than once.
 
 ## How it works
 
-1. **The vote.** When the election event has the annotation, an accepted
-   vote sends the `notify_vote_cast` task once its transaction is committed.
-   A refused vote sends none. The vote stands whatever happens to the task.
-2. **The task.** It builds the voter event from the committed votes: the
-   event's `event_id` is the vote's ID and its `cast_at` the vote's time. It
-   asks the plugin for the event's key. With no key there is no notification.
-   If the voter's previous vote already gave the same key, that vote sent
-   the notification and this one is a duplicate: a voter who votes again
-   after finishing is not notified of again.
+1. **The vote.** When the election event has the annotation, a vote is
+   stored with a pending [marker](#the-marker) in its own annotations, in
+   the same `INSERT` as the vote. Once the transaction is committed the
+   `notify_vote_cast` task is sent. A refused vote stores nothing and sends
+   nothing. The vote stands whatever happens to the task.
+2. **The task.** It reads the vote and its marker, and goes on only when the
+   marker is pending and counts the attempts the task was sent with. It
+   builds the voter event from the committed votes: the event's `event_id`
+   is the vote's ID and its `cast_at` the vote's time. It asks the plugin
+   for the event's key. With no key there is no notification. If the voter's
+   previous vote already gave the same key, that vote sent the notification
+   and this one is a duplicate: a voter who votes again after finishing is
+   not notified of again.
 3. **The request.** The task asks the plugin for the request, signs it, sends
    it outside any transaction and gives the answer to the plugin to read.
-4. **Retries.** An attempt that must be repeated ends the task with a retry
-   of its own delay: 1 second doubling up to 5 minutes, with jitter, or the
-   delay the endpoint asks for, capped the same. Retries end when the retry
-   window, counted from the vote, ends.
+4. **The outcome.** The task writes it in the marker: `delivered`, `failed`,
+   `expired`, or `not_due` with the reason when the vote gives no
+   notification.
+5. **Retries.** An attempt that must be repeated leaves the marker pending
+   with one more attempt and the time of the next, and sends a new task for
+   that time. The delay is 1 second doubling up to 5 minutes, with jitter,
+   or the delay the endpoint asks for, capped the same. Retries end when the
+   retry window, counted from the vote, ends.
+6. **The review.** The `review_vote_notifications` task of the Windmill beat
+   runs every 60 seconds (`--review-vote-notifications-interval`). It takes
+   the votes whose marker is pending and more than 3 minutes overdue,
+   counted from the time of the next attempt or, for a vote never attempted,
+   from its casting, and sends their task again. These are the votes whose
+   task could not be sent after the commit, was lost with the broker, or
+   could not read or write the database. A task the review sends is dropped
+   if no worker takes it within 3 minutes, so a slow queue is not filled
+   with repeats; the vote is then overdue again and is taken by a later
+   review. A review sends at most 20 batches of `DEFAULT_SQL_BATCH_SIZE`
+   votes (1,000 by default).
 
-Nothing is stored for a notification: there are no tables, and the task in
-the broker is its only state. The task calls a system outside the platform,
-so it runs on the communication queue. It is acknowledged when it ends, so a
-worker that stops with it leaves it to another worker.
+No table is added. The marker is the notification's state, and a task only
+carries the vote's ID, the voter's username and the attempts the marker
+counted when the task was sent. A task the review sends carries no username:
+it is read from the identity provider's database.
+
+The notification task calls a system outside the platform, so it runs on the
+communication queue. It is acknowledged when it ends, so a worker that stops
+with it leaves it to another worker. The review runs on the beat queue.
+
+### The marker
+
+The marker is the `vote_notification` key of the vote's `annotations`:
+
+```json
+{
+  "status": "pending",
+  "attempts": 2,
+  "next_attempt_at": "2026-01-02T03:04:09.120Z",
+  "updated_at": "2026-01-02T03:04:07.120Z",
+  "authorized_election_ids": ["…"]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `status` | `pending`: not settled yet, or not delivered yet. `delivered`. `failed`: refused for good by the endpoint. `expired`: not delivered within the retry window. `not_due`: the vote gives no notification. |
+| `attempts` | The attempts made so far. A vote that was just cast has 0. |
+| `next_attempt_at` | While pending, when the next attempt is due. |
+| `updated_at` | When the marker was last written by an attempt. For a delivered notification, when it was delivered. |
+| `reason` | For `not_due`, why: `no_notification` (the plugin gave no key, for example because the voter has ballots left), `duplicate`, `refused` (by the plugin), `no_settings` (the annotation was removed) or `vote_not_valid` (the vote was discarded). |
+| `authorized_election_ids` | The elections the voter's session was authorized for, when the session was restricted to some. |
+
+A marker is written only while it is pending and counts the attempts the
+writer read, so of two tasks of the same vote only the first to write goes
+on. The marker holds no endpoint, request or answer.
+
+Whoever can read a vote's `annotations` can read its marker. That includes
+the voter, for their own votes, as with the IP address and the country
+already kept there.
+
+A vote cast before the election event had the annotation has no marker and
+gives no notification. The [reconciliation](#reconciliation) lists it.
 
 ### When a voter has cast all their ballots
 
@@ -139,8 +200,8 @@ for: those with a published ballot style for the area the voter voted in,
 without
 
 - the elections the voter's session was not authorized for. The elections
-  in the session's `authorized-election-ids` claim travel with the vote's
-  task, so a voter restricted to some of the area's elections is finished
+  in the session's `authorized-election-ids` claim are kept in the vote's
+  marker, so a voter restricted to some of the area's elections is finished
   once those have a vote;
 - the elections whose published ballot style has only acclaimed contests.
   The voting portal shows such an election and casts no ballot for it.
@@ -151,37 +212,57 @@ votes, so it can precede the voter's visit to an election with only
 acclaimed contests. An election whose ballot style has no contests, or
 cannot be read, is waited for.
 
-A vote that waits for an external confirmation (still in progress) has its
-task retried until the vote is valid; a vote that was discarded gives no
+A vote that waits for an external confirmation (still in progress) is
+retried until the vote is valid; a vote that was discarded gives no
 notification. While the settings or a signing key cannot be read, or the
-plugin is not loaded, the task is retried every 5 minutes. If the annotation
-was removed, the task ends with nothing sent.
+plugin is not loaded, the vote is retried every 5 minutes. If the annotation
+was removed, the marker is settled as `not_due` with nothing sent.
 
 ### Delivery guarantee
 
-Delivery is best effort:
+A committed vote is never without its marker, and a pending marker is
+followed until it is settled:
 
-- A notification is lost when its task cannot be sent after the commit
-  (logged as `The vote notification task could not be sent` or `Timed out
-  sending the vote notification task`), or when the broker loses the task.
+- When the task cannot be sent after the commit (logged as `The vote
+  notification task could not be sent` or `Timed out sending the vote
+  notification task`), or the broker loses it, the notification is late, not
+  lost: the review sends the vote again, 3 to 4 minutes after it was due.
 - A notification that is not delivered within the retry window is given up
   (`expired`), and one the endpoint refuses for good is not sent again
-  (`failed`).
-- The same notification can arrive more than once, with the same ID: when a
-  worker stops after sending and another repeats the task, when an answer is
-  lost, or when two votes of a voter are committed at the same moment.
-- There is no record of what was delivered other than the log.
+  (`failed`). Both stay in the marker and in the reconciliation.
 
-The [reconciliation](#reconciliation) is what closes the gap: it is built
-from the votes, not from what was sent.
+What is not guaranteed is that a request is sent only once. The same
+notification can arrive more than once, always with the same ID, so the
+receiver must accept repeats by `notification_id`:
+
+- A worker stops after sending and before writing the marker, or the marker
+  cannot be written: the vote is attempted again.
+- An answer is lost on its way back.
+- The review sends a vote again while its earlier task is still waiting in
+  a queue, and both are attempted at the same moment.
+- Two votes of a voter are committed at the same moment.
+- A task of an earlier vote runs late, after the voter's later vote
+  finished them. It reads the votes as they are then, finds all ballots
+  cast and sends the notification too, with the earlier vote's time as
+  `cast_at`.
 
 Every attempt logs one line, `Vote notification attempt`, with
 `cast_vote_id`, `election_event_id`, `notification_id`, `contract`,
 `attempt`, `http_status`, `code`, `error`, `retry_in_secs` and `outcome`:
-`delivered`, `failed`, `expired`, `retry`, or why nothing was sent
-(`no_notification`, `duplicate`, `refused`, `no_settings`, `no_vote`,
-`vote_not_valid`). Request bodies, the endpoint and voters are not logged.
-Windmill exports no metrics for notifications.
+
+| `outcome` | Meaning |
+|---|---|
+| `delivered`, `failed`, `expired` | Settled, as the marker says. |
+| `retry` | To be attempted again in `retry_in_secs`. |
+| `no_notification`, `duplicate`, `refused`, `no_settings`, `vote_not_valid` | Settled as `not_due` with this reason. |
+| `settled` | The marker was already settled. Nothing was sent. |
+| `superseded` | The marker counts other attempts than the task's, or another task wrote it first: the task is a repeat and stops. |
+| `no_marker` | The vote has no marker. Nothing was sent. |
+| `no_vote` | The vote does not exist. |
+| `unknown` | The vote or its marker could not be read, or the outcome could not be written. The marker is as it was and the review sends the vote again. |
+
+Request bodies, the endpoint and voters are not logged. Windmill exports no
+metrics for notifications.
 
 ## Keys
 
@@ -229,10 +310,31 @@ order: one entry per key, of the first vote that gave it, whether or not its
 notification was delivered. Usernames are read from the identity provider's
 database. Its IDs are the ones the notifications carried.
 
-The elections a session was authorized for are not on record, so here every
-voter is taken to have a ballot in all the elections of their area: a voter
-authorized for only some of them is listed once they have voted in all of
-the area's.
+The plugin is given, with each entry, the `status` of that vote's marker and
+its `delivered_at`, so a document can tell delivered notifications from the
+rest. The example plugin lists every entry and leaves both out. A vote
+without a marker has no status.
+
+The elections a session was authorized for are read from the vote's marker.
+A voter whose vote has no marker is taken to have a ballot in all the
+elections of their area.
+
+## Upgrading
+
+One migration, `1795400000000_cast_vote_notification_pending_index`, adds the
+partial index `idx_cast_vote_notification_pending` on `cast_vote`. It holds
+only the votes with a pending marker and is what the review's scan uses. No
+table and no column is added.
+
+Building the index reads the whole table and keeps votes waiting meanwhile.
+On a deployment with many votes, build it first, outside the migration,
+which then finds it and does nothing:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_cast_vote_notification_pending
+ON sequent_backend.cast_vote (created_at)
+WHERE annotations->'vote_notification'->>'status' = 'pending';
+```
 
 ## Tests
 
@@ -260,7 +362,8 @@ export VOTE_NOTIFICATIONS_TEST_PLUGIN_WASM=…/wasm32-wasip2/release/vote_notifi
 cargo test -p windmill --lib \
   services::vote_notifications::event_tests -- --include-ignored --test-threads=1
 
-# Keys, delivery to a mock endpoint and reconciliation
+# Keys, delivery to a mock endpoint, the marker, the review's scan and
+# reconciliation
 cargo test -p windmill --lib \
   services::vote_notifications::tests -- --include-ignored --test-threads=1
 ```
