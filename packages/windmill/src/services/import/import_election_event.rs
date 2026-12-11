@@ -1482,7 +1482,11 @@ async fn get_document_with_package_snapshot(
 
     // Only the cipher's own failure is named `file.cannot-decrypt`; a temp file
     // that cannot be written keeps its real cause.
-    temp_file = decrypt_document(object.password.clone(), temp_file)
+    let password = object
+        .password
+        .as_ref()
+        .map(|password| password.expose_secret().to_string());
+    temp_file = decrypt_document(password, temp_file)
         .await
         .with_context(|| format!("error decrypting document {:?}", document.id))?;
 
