@@ -163,10 +163,6 @@ class BallotLayout:
         if actual != text:
             raise AssertionError(f"The start screen title reads {actual!r}, expected {text!r}")
 
-    @keyword("the start screen title should be the event's name")
-    def check_start_title_event(self):
-        self.check_start_title(settings.english_name(self.election.document["election_event"]))
-
     @keyword('the start screen description should read "${text}"')
     def check_start_description(self, text):
         actual = _texts(self.page, START_DESCRIPTION)

@@ -382,7 +382,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P3b The start screen is titled with the event's name",
-  "rationale": "The release start screen is titled with the event's name."
+  "rationale": "The release start screen is titled Spring council vote, the event's English name."
  },
  {
   "scope": "election.presentation",

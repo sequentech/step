@@ -294,7 +294,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
     "case": "Starting the key ceremony with threshold 1 instead of 2 is refused and stores no ceremony",
-    "rationale": "Matched with the accepted control \"The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes\": same event-wide automatic ceremony, same name and the same two trustees, threshold 1 instead of 2. windmill refuses thresholds outside 2..trustees (packages/windmill/src/services/ceremonies/keys_ceremony.rs:389-391); harvest answers in plain text (packages/harvest/src/routes/keys_ceremony.rs:262-336), so the case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker and that no ceremony is stored."
+    "rationale": "Matched with the accepted control \"The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes\": same event-wide automatic ceremony, same name and the same two trustees, threshold 1 instead of 2. The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker and that no ceremony is stored. The reason is not observable; its origin is windmill's threshold check (packages/windmill/src/services/ceremonies/keys_ceremony.rs:389-391), answered in plain text by packages/harvest/src/routes/keys_ceremony.rs:262-336."
   },
   {
     "scope": "keys_ceremony",
@@ -305,7 +305,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
     "case": "Starting the key ceremony with threshold 3 instead of 2 is refused and stores no ceremony",
-    "rationale": "Matched with the accepted control \"The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes\": same event-wide automatic ceremony, same name and the same two trustees, threshold 3 instead of 2. windmill refuses thresholds outside 2..trustees (packages/windmill/src/services/ceremonies/keys_ceremony.rs:389-391); harvest answers in plain text (packages/harvest/src/routes/keys_ceremony.rs:262-336), so the case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker and that no ceremony is stored."
+    "rationale": "Matched with the accepted control \"The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes\": same event-wide automatic ceremony, same name and the same two trustees, threshold 3 instead of 2. The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker and that no ceremony is stored. The reason is not observable; its origin is windmill's threshold check (packages/windmill/src/services/ceremonies/keys_ceremony.rs:389-391), answered in plain text by packages/harvest/src/routes/keys_ceremony.rs:262-336."
   },
   {
     "scope": "keys_ceremony",
@@ -371,7 +371,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
     "case": "The service refuses a second event-wide key ceremony and keeps only the first",
-    "rationale": "A second event-wide ceremony is refused (packages/windmill/src/services/ceremonies/keys_ceremony.rs:412-418). harvest passes the refusal on as plain text (packages/harvest/src/routes/keys_ceremony.rs:262-336), so the case asserts the refusal and the number of stored ceremonies. The case requires step-cli's own failure line and Hasura's \"not a valid json response from webhook\" (packages/step-cli/src/commands/start_key_ceremony.rs:65, tally_sheet.rs:374,383); the reason is not exposed through step-cli or the admin portal."
+    "rationale": "The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker (harvest answers in plain text) and that only the first ceremony is stored. The reason is not observable; its origin is windmill's check for a running event-wide ceremony (packages/windmill/src/services/ceremonies/keys_ceremony.rs:412-418), answered by packages/harvest/src/routes/keys_ceremony.rs:262-336."
   },
   {
     "scope": "keys_ceremony",
@@ -459,7 +459,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/sheets_stack.robot",
     "case": "The service refuses a second review of an approved paper count and the stored count stays approved",
-    "rationale": "harvest answers 409 in plain text (packages/harvest/src/routes/tally_sheets.rs:298-309); the case asserts the refusal and that the stored sheet stays approved, version 1, not withdrawn. The case requires step-cli's own failure line and Hasura's \"not a valid json response from webhook\" (packages/step-cli/src/commands/start_key_ceremony.rs:65, tally_sheet.rs:374,383); the reason is not exposed through step-cli or the admin portal."
+    "rationale": "The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker (harvest answers in plain text) and that the stored sheet stays approved, version 1, not withdrawn. The reason is not observable; its origin is the 409 for a sheet that is not pending (packages/harvest/src/routes/tally_sheets.rs:298-309)."
   },
   {
     "scope": "tally_sheet",
@@ -547,7 +547,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/sheets_stack.robot",
     "case": "The service refuses a paper count with more votes than its census and stores no count",
-    "rationale": "harvest refuses the content (packages/harvest/src/routes/tally_sheets.rs:153-162; packages/sequent-core/src/services/tally_sheet_validation.rs:182) in plain text that Hasura does not pass on, so the case asserts the refusal and that no sheet was stored. The case requires step-cli's own failure line and Hasura's \"not a valid json response from webhook\" (packages/step-cli/src/commands/start_key_ceremony.rs:65, tally_sheet.rs:374,383); the reason is not exposed through step-cli or the admin portal."
+    "rationale": "The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker (harvest answers in plain text) and that no sheet is stored. The reason is not observable; its origin is the content validation total_votes_exceeds_census (packages/sequent-core/src/services/tally_sheet_validation.rs:231), answered by packages/harvest/src/routes/tally_sheets.rs:153-162."
   },
   {
     "scope": "tally_sheet",
@@ -855,7 +855,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/family_count.robot",
     "case": "F01 Velvet counts plurality, areas side by side, weight 1, PAPER count pending, so not handed to velvet",
-    "rationale": "Matched with F13, where only the counting method differs: plurality counts first preferences, Alice 4, Bob 3, Carol 2, and elects Alice (create_tally, packages/velvet/src/pipes/do_tally/tally.rs:429)."
+    "rationale": "Matched with F13, where only the counting method differs: plurality counts first preferences, Alice 4, Bob 3, Carol 2, and elects Alice (create_tally, packages/velvet/src/pipes/do_tally/tally.rs:465)."
   },
   {
     "scope": "contest",

@@ -14,15 +14,15 @@ control. It then reads the stored record and, where the
 release ballot style carries the value, publishes with step-cli and reads the published ballot style.
 Evidence layer: `admin-authoring`.
 
-After sign-in the page is never loaded by address. A page load runs the portal's Keycloak start
-with `login-required` and no `redirectUri` (`providers/AuthContextProvider.tsx:386-394`), so
-keycloak-js sends the current address as `redirect_uri`. At the root that address is accepted (the
-sign-in passed in the first real runs); a deep route was refused, so the cases move only with the
-portal's own links. The tenant realm's `admin-portal` client registers `/*` relative to its rootUrl
-`http://127.0.0.1:3002/` and the absolute `http://localhost:3002/*`
+After sign-in the page is never loaded by address. Observed in the real runs: the sign-in from the
+portal's root came back to the portal, and loading a deep route (an edit page) by address after sign-in
+ended on a Keycloak page that refused the redirect; with the portal's own links only, the forms open.
+Why the deep route was refused is not established. On a page load the portal starts Keycloak with
+`login-required` and no `redirectUri` (`providers/AuthContextProvider.tsx:386-394`), so the current
+address is sent as `redirect_uri`. The checked-in tenant realm's `admin-portal` client registers `/*`
+relative to its rootUrl `http://127.0.0.1:3002/` and the absolute `http://localhost:3002/*`
 (`.devcontainer/keycloak/import/tenant-90505c8a-23a9-4cdf-a26b-4e19f6a097d5.json:3154`, `:3161-3164`);
-`.devcontainer/docker-compose-robot-portal.yml:8-10` describes the admin portal as
-`http://localhost:3002`, which is what `ADMIN_PORTAL_URL` should hold.
+the realm of the run's tenant was not inspected.
 
 Lane `lane-browser`; tag `pr` marks the small pull-request subset, `nightly` the rest. The browser,
 its session handling and screenshot rules come from `../portal/browser_session.py` and

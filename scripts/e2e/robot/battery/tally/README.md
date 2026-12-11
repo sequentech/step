@@ -30,7 +30,7 @@ the case. Refusal cases expect a non-zero exit and look for the message.
 Product functions each counted case goes through:
 
 - every case: `DoTally::exec` in `packages/velvet/src/pipes/do_tally/do_tally.rs`
-  and `create_tally` in `packages/velvet/src/pipes/do_tally/tally.rs:429`, then
+  and `create_tally` in `packages/velvet/src/pipes/do_tally/tally.rs:465`, then
   `MarkWinners` for the winner;
 - area weight: `get_area_weight`,
   `packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:241`;

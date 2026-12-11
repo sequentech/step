@@ -170,10 +170,16 @@ packages. So the build job builds them once, under the commit as tag, with
 | `robot-election-10-1-stack-images` | runtime (harvest, windmill, trustees, driver), Keycloak, PostgreSQL, PostgreSQL for B3, MinIO setup, immudb | all six |
 | `robot-election-10-1-overlay-images` | voting portal, admin portal | the two browser shards |
 
-Each shard loads its archives, deletes them, and runs with `--skip-images`. `run.sh` then checks that
-every image its services build is present and stops with `Missing image(s): <names>` otherwise; it
-never builds one itself, and it starts the stack with `--no-build --pull never`. Images that are only
-published (Hasura, RabbitMQ, MinIO, the Playwright browser) are pulled once before that.
+Each shard loads its archives, deletes them, and runs with `--skip-images`. `run.sh` plans the images
+with `scripts/e2e/image_plan.py` from the resolved Compose configuration: the services it starts and
+every service they depend on, such as `postgres-volume-init`. It prints that plan: each service
+builds its image (loaded from the build job in CI), reuses an image another service builds (the
+runtime image of windmill, the trustees and the driver: never pulled), or runs a published image
+(Hasura, RabbitMQ, MinIO, `alpine` for `postgres-volume-init`, the Playwright browser), which is
+pulled once. `run.sh` checks that every built or reused image is present and stops with
+`Missing image(s): <names>` otherwise; it never builds one itself, and it starts the stack with
+`--no-build --pull never`. The base images of the builds, and Keycloak's extra build context, are
+only needed while building, never on a shard.
 
 Only those two fetching steps are retried: the image build and the pull of published images, through
 `scripts/e2e/transient_retry.py`. A failure is retried only when its error lines show a rate limit

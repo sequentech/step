@@ -72,9 +72,10 @@ P3a The start screen is titled with the election's name
 P3b The start screen is titled with the event's name
     [Tags]    scope:election.presentation
     Given a council election for Alice, Bob and Carol
+    And the event setting "presentation.i18n.en.name" is Spring council vote
     And the election setting "presentation.start_screen_title_policy" is election-event
     When the voter reaches the start screen
-    Then the start screen title should be the event's name
+    Then the start screen title should read "Spring council vote"
     And the voter starts voting and chooses Alice and challenges the ballot
 
 P4a A mandatory declaration holds Start Voting until it is ticked

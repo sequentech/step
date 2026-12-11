@@ -136,25 +136,9 @@ fetching() {
         --delays "${STEP_E2E_FETCH_DELAYS:-30,90}" -- docker compose -p "$STEP_E2E_PROJECT" \
         --env-file .devcontainer/.env.development --profile full --profile e2e "${files[@]}" "$@"
 }
-# images_of built|buildable|pulled SERVICE...: the images these services build, the services
-# that build one, or the services whose image no service builds.
-images_of() {
-    compose config --format json | python3 -c '
-import json, sys
-services = json.load(sys.stdin)["services"]
-built = {s["image"] for s in services.values() if s.get("build")}
-for name in sys.argv[2:]:
-    service = services.get(name)
-    if service is None:
-        continue
-    if sys.argv[1] == "built" and service.get("build"):
-        print(service["image"])
-    elif sys.argv[1] == "buildable" and service.get("build"):
-        print(name)
-    elif sys.argv[1] == "pulled" and service["image"] not in built:
-        print(name)
-' "$@"
-}
+# image_plan saved|buildable|pulled|plan SERVICE...: scripts/e2e/image_plan.py over the resolved
+# configuration and every service the given ones depend on.
+image_plan() { compose config --format json | python3 scripts/e2e/image_plan.py "$@"; }
 teardown() {
     compose down --volumes --remove-orphans --timeout 20 && rm -f -- "$marker"
 }
@@ -207,11 +191,18 @@ if $build_only; then
 elif $stack_lanes; then
     free_space "stack run" || exit 1
 fi
-image_services=(postgres postgres-b3 configure-minio keycloak harvest immudb)
-stack_images=() extra_images=()
-while IFS= read -r image; do stack_images+=("$image"); done < <(images_of built "${image_services[@]}")
-while IFS= read -r image; do extra_images+=("$image"); done \
-    < <(images_of built ${extra_services[@]+"${extra_services[@]}"})
+services=(devcontainer postgres postgres-keycloak postgres-b3 minio configure-minio
+          graphql-engine data-connector-agent keycloak rabbitmq immudb immudb-init
+          b3 trustee1 trustee2 harvest windmill beat)
+started=("${services[@]}" driver ${extra_services[@]+"${extra_services[@]}"})
+stack_images=() all_images=() extra_images=() buildable=()
+while IFS= read -r image; do stack_images+=("$image"); done < <(image_plan saved "${services[@]}" driver)
+while IFS= read -r image; do all_images+=("$image"); done < <(image_plan saved "${started[@]}")
+for image in "${all_images[@]}"; do
+    [[ " ${stack_images[*]} " == *" $image "* ]] || extra_images+=("$image")
+done
+while IFS= read -r service; do buildable+=("$service"); done < <(image_plan buildable "${started[@]}")
+image_plan plan "${started[@]}"
 if [[ -n $load_images ]]; then
     for archive in "$load_images"/*.tar.zst; do
         [[ -f $archive ]] || { echo "No image archive in $load_images" >&2; exit 1; }
@@ -220,13 +211,10 @@ if [[ -n $load_images ]]; then
     done
 fi
 if $images; then
-    buildable=()
-    while IFS= read -r service; do buildable+=("$service"); done \
-        < <(images_of buildable "${image_services[@]}" ${extra_services[@]+"${extra_services[@]}"})
     fetching build "${buildable[@]}"
 else
     missing=()
-    for image in "${stack_images[@]}" ${extra_images[@]+"${extra_images[@]}"}; do
+    for image in "${all_images[@]}"; do
         docker image inspect "$image" > /dev/null 2>&1 || missing+=("$image")
     done
     if ((${#missing[@]})); then
@@ -258,9 +246,6 @@ if selected browser && [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
         exit 1
     fi
 fi
-services=(devcontainer postgres postgres-keycloak postgres-b3 minio configure-minio
-          graphql-engine data-connector-agent keycloak rabbitmq immudb immudb-init
-          b3 trustee1 trustee2 harvest windmill beat)
 results="$STEP_E2E_OUTPUT_DIR/robot"
 failed=()
 # Before a stack lane: enough space, and no service unhealthy, restarting or exited with an error.
@@ -373,8 +358,7 @@ fi
 $stack_lanes || exit 0
 
 pulled=()
-while IFS= read -r service; do pulled+=("$service"); done \
-    < <(images_of pulled "${services[@]}" ${extra_services[@]+"${extra_services[@]}"})
+while IFS= read -r service; do pulled+=("$service"); done < <(image_plan pulled "${started[@]}")
 if ((${#pulled[@]})); then fetching pull --quiet "${pulled[@]}"; fi
 compose up --detach --wait --wait-timeout 900 --no-build --pull never "${services[@]}" \
     ${extra_services[@]+"${extra_services[@]}"}

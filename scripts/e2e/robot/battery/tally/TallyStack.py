@@ -84,7 +84,7 @@ class TallyStack(BatteryElection):
 
     @keyword("the areas North and South are children of Region")
     def nested_areas(self):
-        """Region is linked to the contest as well, so the tally reports its roll-up."""
+        """Region is linked to the contest as well; the stack stores only its own result, without the roll-up."""
         self._add_area("Region")
         self._add_area("North", "Region")
         self._add_area("South", "Region")

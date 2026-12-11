@@ -31,7 +31,7 @@
         "plurality-at-large",
         "instant-runoff"
       ],
-      "reader": "packages/velvet/src/pipes/do_tally/tally.rs:429"
+      "reader": "packages/velvet/src/pipes/do_tally/tally.rs:465"
     },
     {
       "name": "South paper count status",

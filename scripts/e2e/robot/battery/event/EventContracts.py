@@ -141,12 +141,15 @@ class EventContracts:
     def election():
         return BuiltIn().get_library_instance("BatteryElection")
 
-    def failed_tasks(self, election_event_id=None):
+    def failed_tasks(self, election_event_id):
+        """Failed tasks of one event: the case's own, imported in this case."""
         election = self.election()
         election._runtime()
-        where = {"tenant_id": {"_eq": election.client.TENANT_ID}, "execution_status": {"_eq": "FAILED"}}
-        if election_event_id:
-            where["election_event_id"] = {"_eq": election_event_id}
+        where = {
+            "tenant_id": {"_eq": election.client.TENANT_ID},
+            "execution_status": {"_eq": "FAILED"},
+            "election_event_id": {"_eq": election_event_id},
+        }
         return election.admin.query(
             """query ($where: sequent_backend_tasks_execution_bool_exp!) {
               rows: sequent_backend_tasks_execution(where: $where, order_by: {created_at: desc}, limit: 200) {
@@ -158,19 +161,13 @@ class EventContracts:
 
     @keyword('the failed import should report "${reason}"')
     def import_reported(self, reason):
-        """The reason a refused import gives, in step-cli's answer or its task log."""
+        """The reason in this import's refusal: step-cli's answer and the failed tasks
+        BatteryElection.import_refused found since this import began."""
         election = self.election()
-        if election.last_outcome and reason in election.last_outcome.message.replace('\\"', '"'):
-            logger.info(f"step-cli reported: {election.last_outcome.message[:500]}")
-            return
-        texts = [_messages(row["logs"]) for row in self.failed_tasks()]
-        found = [text for text in texts if reason in text]
-        if not found:
-            raise AssertionError(
-                f"No failed task reports {reason!r}; step-cli said "
-                f"{election.last_outcome.message[:300] if election.last_outcome else 'nothing'}"
-            )
-        logger.info(f"The failed import task reported: {found[0][:800]}")
+        message = election.last_outcome.message if election.last_outcome else ""
+        if reason not in message.replace('\\"', '"'):
+            raise AssertionError(f"This import's refusal does not report {reason!r}: {message[:300] or 'nothing'}")
+        logger.info(f"The refusal reported: {message[:500]}")
 
     @keyword("the import task should have failed")
     def import_task_failed(self):

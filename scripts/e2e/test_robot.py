@@ -149,23 +149,77 @@ def run_sh_array(name):
     return re.search(rf"^{name}=\(([^)]*)\)", text, re.MULTILINE).group(1).split()
 
 
-class ShardImageTests(unittest.TestCase):
-    """Shards load the build job's images and start with --no-build, so those must be all they need."""
+IMAGE_GRAPH = {
+    "init": {"image": "alpine"},
+    "db": {"image": "robot-db:t", "build": {"context": "db"}, "depends_on": {"init": {}}},
+    "db-keys": {"image": "robot-db:t", "depends_on": {"init": {}}},
+    "api": {"image": "robot-runtime:t", "build": {"context": "."}, "depends_on": {"db": {}, "queue": {}}},
+    "worker": {"image": "robot-runtime:t", "depends_on": {"api": {}}},
+    "queue": {"image": "rabbitmq:3"},
+    "unused": {"image": "robot-unused:t", "build": {"context": "u"}},
+}
 
-    def test_the_loaded_images_are_every_image_the_started_services_build(self):
+
+class ImagePlanTests(unittest.TestCase):
+    """Shards start with --no-build --pull never: every image of the started closure is loaded or pulled."""
+
+    def setUp(self):
+        from scripts.e2e import image_plan
+
+        self.image_plan = image_plan
+
+    def check_complete(self, services, result):
+        images = {services[name]["image"] for name in result["started"]}
+        self.assertEqual(images - set(result["saved"]) - set(result["pulled"].values()), set())
+        self.assertFalse(set(result["pulled"].values()) & set(result["saved"]))
+
+    def test_dependencies_outside_the_list_are_planned_and_reused_images_never_pulled(self):
+        result = self.image_plan.plan(IMAGE_GRAPH, ["worker", "db-keys"])
+        self.assertEqual(sorted(result["started"]), ["api", "db", "db-keys", "init", "queue", "worker"])
+        self.assertEqual(result["pulled"], {"init": "alpine", "queue": "rabbitmq:3"})
+        self.assertEqual(result["reused"], {"db-keys": "robot-db:t", "worker": "robot-runtime:t"})
+        self.assertEqual(result["saved"], ["robot-db:t", "robot-runtime:t"])
+        self.assertEqual(sorted(result["buildable"]), ["api", "db"])
+        self.check_complete(IMAGE_GRAPH, result)
+        with self.assertRaises(KeyError):
+            self.image_plan.plan(IMAGE_GRAPH, ["missing"])
+
+    def test_the_command_line_prints_one_item_per_line_and_nothing_when_empty(self):
+        graph = json.dumps({"services": IMAGE_GRAPH})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.image_plan.main(["pulled", "worker"], io.StringIO(graph))
+        self.assertEqual(out.getvalue().splitlines(), ["init", "queue"])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.image_plan.main(["pulled", "db-keys", "db"], io.StringIO(graph))
+        self.assertEqual(out.getvalue(), "init\n")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.image_plan.main(["plan", "worker"], io.StringIO(graph))
+        self.assertIn("Pulled: init (alpine), queue (rabbitmq:3)", out.getvalue())
+
+    @unittest.skipUnless(shutil.which("docker"), "needs docker compose to resolve the configuration")
+    def test_each_shard_plan_from_the_resolved_configuration(self):
+        import re
+
+        workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
+        shards = re.findall(r"- shard: (\S+)\n\s+lanes: (\S+)", workflow)
+        self.assertEqual(len(shards), 6)
         overlay = ".devcontainer/docker-compose-robot-portal.yml"
-        base = compose_services()
-        full = compose_services(overlay)
-        started = run_sh_array("services") + ["driver"]
-        extra = sorted(set(full) - set(base))
-        saved = {base[name]["image"] for name in run_sh_array("image_services")}
-        saved_overlay = {full[name]["image"] for name in extra if full[name].get("build")}
-        built = {s["image"] for s in full.values() if s.get("build")}
-        for services, images, label in ((base, saved, "stack"), (full, saved | saved_overlay, "overlay")):
-            names = started + (extra if label == "overlay" else [])
-            needed = {services[name]["image"] for name in names if services[name]["image"] in built}
-            self.assertEqual(needed - images, set(), label)
-        self.assertEqual(sorted(saved_overlay), sorted(full[n]["image"] for n in ("voting-portal", "admin-portal")))
+        base, full = compose_services(), compose_services(overlay)
+        listed = run_sh_array("services") + ["driver"]
+        stack = self.image_plan.plan(base, listed)
+        for shard, lanes in shards:
+            with self.subTest(shard=shard):
+                services = full if "browser" in lanes else base
+                requested = listed + (sorted(set(full) - set(base)) if "browser" in lanes else [])
+                result = self.image_plan.plan(services, requested)
+                self.assertEqual(result["pulled"].get("postgres-volume-init"), "alpine")
+                self.assertFalse(set(result["pulled"]) & set(result["reused"]))
+                self.assertIn("driver", result["reused"])
+                self.check_complete(services, result)
+                self.assertLessEqual(set(stack["saved"]), set(result["saved"]))
+                portals = {full[n]["image"] for n in ("voting-portal", "admin-portal")}
+                self.assertEqual(set(result["saved"]) - set(stack["saved"]),
+                                 portals if "browser" in lanes else set())  # fmt: skip
 
 
 class TransientRetryTests(unittest.TestCase):

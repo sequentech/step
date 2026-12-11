@@ -2548,7 +2548,7 @@
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
-  "case": "The import refuses a countdown that starts after closing time",
+  "case": "The import refuses a negative countdown lead time",
   "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
@@ -3439,7 +3439,7 @@
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
-  "case": "The release ballot style builder refuses a countdown that starts after closing time",
+  "case": "The release ballot style builder refuses a negative countdown lead time",
   "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {

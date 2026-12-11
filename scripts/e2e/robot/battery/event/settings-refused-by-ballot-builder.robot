@@ -123,7 +123,7 @@ The release ballot style builder refuses an unknown countdown policy
     [Tags]    scope:event.presentation.voting_portal_countdown_policy
     the event    presentation.voting_portal_countdown_policy    {"policy": "robot-countdown"}    unknown variant `robot-countdown`, expected one of `NO_COUNTDOWN`, `COUNTDOWN`, `COUNTDOWN_WITH_ALERT`
 
-The release ballot style builder refuses a countdown that starts after closing time
+The release ballot style builder refuses a negative countdown lead time
     [Tags]    scope:event.presentation.voting_portal_countdown_policy
     the event    presentation.voting_portal_countdown_policy    {"policy": "COUNTDOWN", "countdown_anticipation_secs": -4404}    invalid value: integer `-4404`, expected u64
 

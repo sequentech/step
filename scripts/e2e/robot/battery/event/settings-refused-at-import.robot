@@ -176,7 +176,7 @@ The import refuses an unknown countdown policy
     [Template]    An event with this setting is refused by the import task
     event    presentation.voting_portal_countdown_policy    {"policy": "robot-countdown"}    Error inserting election event
 
-The import refuses a countdown that starts after closing time
+The import refuses a negative countdown lead time
     [Tags]    scope:event.presentation.voting_portal_countdown_policy
     [Template]    An event with this setting is refused by the import task
     event    presentation.voting_portal_countdown_policy    {"policy": "COUNTDOWN", "countdown_anticipation_secs": -4404}    Error inserting election event
