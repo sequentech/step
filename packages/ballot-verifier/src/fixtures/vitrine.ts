@@ -146,6 +146,17 @@ const inclusionPath = (leaves: Uint8Array[], index: number): Uint8Array[] => {
         : [...inclusionPath(leaves.slice(k), index - k), merkle.treeRoot(leaves.slice(0, k))]
 }
 
+/** The consistency proof from the tree of the first `m` leaves to the whole
+ * tree (RFC 9162, section 2.1.4.1). */
+export const consistencyPath = (m: number, leaves: Uint8Array[], whole = true): Uint8Array[] => {
+    const n = leaves.length
+    if (m === n) return whole ? [] : [merkle.treeRoot(leaves)]
+    const k = split(n)
+    return m <= k
+        ? [...consistencyPath(m, leaves.slice(0, k), whole), merkle.treeRoot(leaves.slice(k))]
+        : [...consistencyPath(m - k, leaves.slice(k), false), merkle.treeRoot(leaves.slice(0, k))]
+}
+
 export class TestLog {
     readonly entries: Uint8Array[] = []
 
@@ -188,6 +199,14 @@ export class TestLog {
         ])
     }
 
+    /** The consistency proof from `from` to `to` leaves, as the log serves it:
+     * base64 hashes, one to a line. */
+    consistency(from: number, to: number): string {
+        return consistencyPath(from, this.leaves(to))
+            .map((h) => `${encoding.b64encode(h)}\n`)
+            .join("")
+    }
+
     /** A receipt: the entry at `index` against the checkpoint at `size`. */
     receipt(
         index: number,
@@ -222,7 +241,12 @@ export interface IPolicyOptions {
     electionIds?: readonly string[]
     /** Leave out the profile parameters that name the event and elections. */
     noParams?: boolean
+    /** A ballots/v2 log with this VRF public key (base64, 48 bytes). */
+    ballotsV2Vrf?: string
 }
+
+/** The ballots/v2 profile's meaning hash: the core one the vendored SDK knows. */
+const V2_MEANING_HASH = "sha256:41cf1e780f3a2bfa1682ff03be2d22cadb9af70b9504b74f0d2ad3e9913df132"
 
 /** The policy's lines without the seal: the draft the board seals. */
 const policyLines = (o: IPolicyOptions): string[] => {
@@ -242,9 +266,12 @@ const policyLines = (o: IPolicyOptions): string[] => {
         "required on",
         `log ballots ${KEYS.ballots.vkey} ${LOG_URLS.ballots}`,
         `log-time ballots ${KEYS.ballotsTime.vkey}`,
+        ...(o.ballotsV2Vrf ? [`vrf ballots bls12-381 ${o.ballotsV2Vrf}`] : []),
         `mirror ballots ${MIRROR_URL}`,
         `mirror-party ballots ${MIRROR_URL} mirror-co`,
-        `profile ballots vitrine/election/ballots/v1 ${MEANING_HASH}`,
+        o.ballotsV2Vrf
+            ? `profile ballots vitrine/election/ballots/v2 ${V2_MEANING_HASH}`
+            : `profile ballots vitrine/election/ballots/v1 ${MEANING_HASH}`,
         ...(visibility === ETransparencyMode.PRIVATE
             ? [`blinded ballots ${PRIVATE_PSEUDO} ${KEYS.blinded.vkey}`]
             : []),
@@ -446,6 +473,7 @@ export interface IFakeAnswer {
 export const fakeResponse = (a: IFakeAnswer): Response =>
     ({
         status: a.status,
+        ok: a.status >= 200 && a.status < 300,
         headers: {get: () => null},
         body: null,
         arrayBuffer: async () => bytes.utf8(a.body ?? ""),

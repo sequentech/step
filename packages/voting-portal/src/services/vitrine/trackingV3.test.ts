@@ -28,7 +28,15 @@ const input = {
     ballotHash: V43.ballotHash,
     voterSigningPk: V43.voterKeyDerB64,
     answer: V43_ANSWER,
+    // The device's clock when the ballot box answered: head0 is fresh then.
+    now: V43.receivedAcceptedAt,
 }
+
+test("refuses an answer whose head0 is stale at the device's clock", () => {
+    expect(
+        checkTrackingAnswer(sdk, {...input, policy: v43Policy(), now: V43.headTime + 3600})
+    ).toEqual({ok: false, reason: "head-older"})
+})
 
 test("checks the vector answer and keeps what the received entry needs", () => {
     const check = checkTrackingAnswer(sdk, {...input, policy: v43Policy()})

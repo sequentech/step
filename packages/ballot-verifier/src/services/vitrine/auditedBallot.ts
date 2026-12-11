@@ -17,6 +17,8 @@
 
 import type {BallotMatch, BallotStageEntry, Policy, ReceiptReference} from "@vitrine/verify"
 import {bytesToHex, IAuditPayload} from "./auditQr"
+import type {TTrackingAnswer} from "./ballotAudit"
+import {buildBallotEntryV2} from "./entryV2"
 import {ballotIdChars, groupBallotId} from "./ballotId"
 import {FetchLike, fetchJson, sdkFetch} from "./http"
 import {examinePolicy, IPolicyView, pinnedPolicies, policyElections} from "./policies"
@@ -262,16 +264,27 @@ export enum EStageKind {
 }
 
 export type TStage =
-    | {kind: EStageKind.AUDITED; entry: BallotStageEntry}
+    | {
+          kind: EStageKind.AUDITED
+          entry: BallotStageEntry
+          /** The ballot's `received` entry before the audit, if the log has one. */
+          received?: BallotStageEntry
+      }
     | {kind: EStageKind.CAST | EStageKind.PENDING}
 
 /** What the ballot's entries say it is. One that was cast is cast, whatever
- * else the log holds for it. */
+ * else the log holds for it. An audited one carries its last `received`
+ * entry before the audit: the one its Tracking ID v3 was made in. */
 export const ballotStage = (match: BallotMatch): TStage => {
     if (match.entries.some((entry) => entry.stage === "cast")) return {kind: EStageKind.CAST}
     const audited = match.entries.filter((entry) => entry.stage === "audited")
     const last = audited[audited.length - 1]
-    return last ? {kind: EStageKind.AUDITED, entry: last} : {kind: EStageKind.PENDING}
+    if (!last) return {kind: EStageKind.PENDING}
+    const received = match.entries.filter(
+        (entry) => entry.stage === "received" && entry.index < last.index
+    )
+    const before = received[received.length - 1]
+    return {kind: EStageKind.AUDITED, entry: last, ...(before ? {received: before} : {})}
 }
 
 /** Whether the policy's ballots log writes ballots/v2 entries. */
@@ -283,27 +296,70 @@ export const isBallotsV2 = (sdk: IVitrineSdk, policy: Policy): boolean => {
 /** The reference of the ballot's `audited` entry, which the log's receipt
  * route serves the proof of, as for a receipt's reference. The entry is the
  * one the bucket listed, rebuilt from its fields: a ballots/v2 one when the
- * policy's log writes them (an `audited` entry has no tail). */
+ * policy's log writes them (an `audited` entry has an empty tail). */
 export const auditedReference = (
     sdk: IVitrineSdk,
     view: IPolicyView,
     match: BallotMatch,
     entry: BallotStageEntry,
     verifier: string
+): ReceiptReference => {
+    const fields = {
+        eventId: match.event,
+        electionId: match.election,
+        stage: "audited" as const,
+        ballotId: match.ballotId,
+        acceptedAt: entry.acceptedAt,
+    }
+    return {
+        verifier,
+        policyPrefix: sdk.pure.policyPrefix(view.policy.id),
+        log: BALLOTS_LOG,
+        index: BigInt(entry.index),
+        entry: isBallotsV2(sdk, view.policy)
+            ? buildBallotEntryV2(sdk, fields)
+            : sdk.pure.entries.buildElectionEntry(fields),
+    }
+}
+
+/** The reference of the ballot's `received` entry (ballots/v2), rebuilt from
+ * the bucket's index and accepted_at and from the public part's tracking
+ * answer: commit, head0's size, root, time and signatures, and the VRF proof,
+ * with the log's signature of head0. When the log's leaf at that index is
+ * this entry, the answer the locator gave is the one the log recorded at
+ * receipt, field for field. Throws when the answer can't make an entry. */
+export const receivedReference = (
+    sdk: IVitrineSdk,
+    view: IPolicyView,
+    match: BallotMatch,
+    received: BallotStageEntry,
+    tracking: TTrackingAnswer,
+    verifier: string
 ): ReceiptReference => ({
     verifier,
     policyPrefix: sdk.pure.policyPrefix(view.policy.id),
     log: BALLOTS_LOG,
-    index: BigInt(entry.index),
-    entry: (isBallotsV2(sdk, view.policy)
-        ? sdk.pure.entries.buildElectionEntryV2
-        : sdk.pure.entries.buildElectionEntry)({
-        eventId: match.event,
-        electionId: match.election,
-        stage: "audited",
-        ballotId: match.ballotId,
-        acceptedAt: entry.acceptedAt,
-    }),
+    index: BigInt(received.index),
+    entry: buildBallotEntryV2(
+        sdk,
+        {
+            eventId: match.event,
+            electionId: match.election,
+            stage: "received",
+            ballotId: match.ballotId,
+            acceptedAt: received.acceptedAt,
+        },
+        {
+            suite: 1,
+            commit: tracking.commit,
+            headSize: tracking.head_size,
+            headRoot: tracking.head_root,
+            headTime: tracking.head_time,
+            headSig: tracking.head_sig,
+            vrfProof: tracking.vrf_proof,
+            ...(tracking.head_log_sig ? {headLogSig: tracking.head_log_sig} : {}),
+        }
+    ),
 })
 
 // -- The ballot ----------------------------------------------------------------------

@@ -55,7 +55,13 @@ const service = (over: Partial<IOpenService> = {}): IOpenService => ({
     ...over,
 })
 
-const open = (s: IOpenService, p: IPublicPart = part(), withVrf = true) =>
+// The audit is checked at the time the log proved the ballot was received.
+const open = (
+    s: IOpenService,
+    p: IPublicPart = part(),
+    withVrf = true,
+    now: number | undefined = V43.receivedAcceptedAt
+) =>
     openAuditedBallot(sdk, s, {
         policy: v43Policy(withVrf),
         eventId: V43.eventId,
@@ -63,9 +69,19 @@ const open = (s: IOpenService, p: IPublicPart = part(), withVrf = true) =>
         part: p,
         ballotId: hexToBytes(V43.idHex),
         seed: hexToBytes(QR_VECTOR.seedHex),
+        ...(now === undefined ? {} : {now}),
     })
 
 describe("openAuditedBallot", () => {
+    it("checks head0 as fresh when the ballot was received, not at the device's time", () => {
+        expect(open(service()).outcome).toBe(EAuditOutcome.VERIFIED)
+        // An hour after head0, at the device's time, it would be stale.
+        expect(open(service(), part(), true, V43.headTime + 3600)).toEqual({
+            outcome: EAuditOutcome.MISMATCH,
+            failure: EAuditFailure.TRACKING,
+        })
+    })
+
     it("opens the ballot the code names, with its seed, once every check passes", () => {
         const s = service()
         expect(open(s)).toEqual({

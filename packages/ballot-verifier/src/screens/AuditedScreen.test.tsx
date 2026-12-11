@@ -18,6 +18,7 @@ import {
     FakeNet,
     IAuditedScenario,
     KEYS,
+    LOG_SERVER,
     LOG_URLS,
     NOW,
     receiptUrlOf,
@@ -29,6 +30,7 @@ import {
 import {ballotStyle, firstCandidateChosen} from "../__mocks__/auditableBallots"
 import {resetSequentCore, sequentCore} from "../__mocks__/sequentCore"
 import {V43_ANSWER} from "../fixtures/vitrineV43"
+import {IV2AuditedScenario, v2AuditedScenario} from "../fixtures/vitrineV2Log"
 import {GlobalSettings, SettingsContext} from "../providers/SettingsContextProvider"
 import {auditFragment, hexToBytes} from "../services/vitrine/auditQr"
 import {AUDIT_ROUTE, AUDITED_ROUTE, publicConfigUrl} from "../services/vitrine/auditedBallot"
@@ -60,6 +62,9 @@ const sdk: IVitrineSdk = {
     },
     pure,
 }
+// The real SDK, for the ballots/v2 audits below.
+const realSdk: IVitrineSdk = {verify, pure}
+let currentSdk: IVitrineSdk = sdk
 const TENANT_ID = "7c1e5d0a-2b3f-4c4d-8e5f-6a7b8c9d0e1f"
 const IDS = {tenantId: TENANT_ID, eventId: EVENT_ID, electionId: ELECTION_ID}
 const PAGE = "/audit"
@@ -94,6 +99,7 @@ beforeEach(() => {
     localStorage.clear()
     resetSequentCore()
     trackingOk = true
+    currentSdk = sdk
     net = new FakeNet()
 })
 
@@ -179,7 +185,7 @@ const renderScreen = (
     page: string = PAGE
 ) => {
     const deps: Partial<IAuditedDeps> = {
-        loadSdk: async () => sdk,
+        loadSdk: async () => currentSdk,
         fetch: net.fetch,
         now: () => NOW,
         location: () => `https://hub.test${PAGE}${hash}`,
@@ -384,5 +390,113 @@ describe("the audit screen", () => {
         renderScreen(fragment(s))
         expect(await stateOf()).toHaveClass("audited-state-no-content")
         await waitFor(() => expect(checkStates().record).toBe("done"))
+    })
+})
+
+describe("the audit screen, under ballots/v2", () => {
+    // The real SDK checks the answer; sequent-core's hash and opening are the
+    // mock's (its WASM doesn't load in Jest).
+    beforeEach(() => {
+        currentSdk = realSdk
+    })
+
+    const located = (s: IV2AuditedScenario, tracking = s.answer) =>
+        JSON.stringify({
+            data: {
+                locate_ballot: {
+                    status: "found",
+                    ballot_id: s.trackingId,
+                    content: null,
+                    public_part: {...publicPart(), tracking},
+                },
+            },
+        })
+
+    const consistencyUrl = (s: IV2AuditedScenario) =>
+        `${LOG_URLS.ballots}proof/consistency/${s.head0Size}/${s.ballots.entries.length}`
+
+    const serveV2 = (
+        s: IV2AuditedScenario,
+        o: {tracking?: IV2AuditedScenario["answer"]; withoutReceived?: boolean} = {}
+    ) => {
+        net.serve(
+            publicConfigUrl(SETTINGS.PUBLIC_BUCKET_URL, IDS),
+            JSON.stringify({
+                tenant_id: TENANT_ID,
+                election_event_id: EVENT_ID,
+                election_event_presentation: {vitrine: {policy: s.policy}},
+            })
+        )
+        const listed = JSON.parse(bucketAnswer(s.ballots)) as {
+            entries: {index: number; entry: string}[]
+        }
+        if (o.withoutReceived) {
+            listed.entries = listed.entries.filter((e) => e.index !== s.receivedIndex)
+        }
+        net.serve(bucketUrlOf(LOG_SERVER, "e/ballots", s.trackingId), JSON.stringify(listed))
+        net.serve(receiptUrlOf(s.entry, s.index), s.receipt)
+        net.serve(receiptUrlOf(s.received, s.receivedIndex), s.receivedReceipt)
+        net.serve(consistencyUrl(s), s.ballots.consistency(s.head0Size, s.ballots.entries.length))
+        net.serve(
+            `${LOG_URLS.ballots}checkpoint`,
+            s.ballots.checkpoint(s.ballots.entries.length, WITNESSES)
+        )
+        net.serve(`${LOG_URLS.events}checkpoint`, EVENTS.checkpoint(0, WITNESSES))
+        recordOpening()
+        net.serve(SETTINGS.HASURA_URL, located(s, o.tracking), 200, "POST")
+    }
+
+    it("proves the received entry the answer makes, and that the log extends head0", async () => {
+        const s = v2AuditedScenario({digestHex: HASH})
+        serveV2(s)
+        renderScreen(fragment(s, s.ballotId))
+        expect(await screen.findByText("auditedScreen.compare.question")).toBeInTheDocument()
+        const asked = net.requests()
+        expect(asked).toContain(`GET ${receiptUrlOf(s.received, s.receivedIndex)}`)
+        expect(asked).toContain(`GET ${consistencyUrl(s)}`)
+        expect(checkStates()).toEqual({record: "done", secret: "done", decoded: "done"})
+        expect(screen.getByText("auditedScreen.tag")).toBeInTheDocument()
+    })
+
+    it.each([
+        ["head0's time", {head_time: String(NOW - 99)}],
+        ["the log's signature of head0", {head_log_sig: Buffer.alloc(64, 1).toString("base64")}],
+    ])("fails when the answer's %s isn't what the log recorded", async (_what, change) => {
+        const s = v2AuditedScenario({digestHex: HASH})
+        serveV2(s, {tracking: {...s.answer, ...change}})
+        renderScreen(fragment(s, s.ballotId))
+        const state = await stateOf()
+        expect(state).toHaveClass("audited-state-mismatch")
+        expect(checkStates()).toEqual({record: "done", secret: "failed", decoded: "waiting"})
+        expect(sequentCore.open_hashable_ballot_with_seed_js).not.toHaveBeenCalled()
+        expect(screen.queryByText("auditedScreen.tag")).toBeNull()
+    })
+
+    it("fails the record when head0 is not a checkpoint the log extends", async () => {
+        const s = v2AuditedScenario({digestHex: HASH, foreignHead0: true})
+        serveV2(s)
+        renderScreen(fragment(s, s.ballotId))
+        const state = await stateOf()
+        expect(state).toHaveClass("audited-state-record-failed")
+        expect(net.requests()).toContain(`GET ${consistencyUrl(s)}`)
+        expect(sequentCore.open_hashable_ballot_with_seed_js).not.toHaveBeenCalled()
+    })
+
+    it("fails the record when the log has no received entry before the audit", async () => {
+        const s = v2AuditedScenario({digestHex: HASH})
+        serveV2(s, {withoutReceived: true})
+        renderScreen(fragment(s, s.ballotId))
+        expect(await stateOf()).toHaveClass("audited-state-record-failed")
+        expect(locatorCalls()).toHaveLength(0)
+    })
+
+    it("says so, and shows nothing, when the log doesn't answer for head0", async () => {
+        const s = v2AuditedScenario({digestHex: HASH})
+        serveV2(s)
+        net.forget(consistencyUrl(s))
+        net.serve(consistencyUrl(s), "", 503)
+        renderScreen(fragment(s, s.ballotId))
+        expect(await stateOf()).toHaveClass("audited-state-unavailable")
+        expect(screen.queryByText("auditedScreen.compare.question")).toBeNull()
     })
 })

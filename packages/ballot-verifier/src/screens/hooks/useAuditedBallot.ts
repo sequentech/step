@@ -11,10 +11,11 @@
 // fetched, let alone opened.
 
 import {useCallback, useEffect, useRef, useState} from "react"
-import type {BallotStageEntry} from "@vitrine/verify"
+import type {BallotMatch, BallotStageEntry} from "@vitrine/verify"
 import {
     asPublicPart,
     EAuditFailure,
+    TTrackingAnswer,
     EAuditOutcome,
     IOpenService,
     openAuditedBallot,
@@ -37,7 +38,9 @@ import {
     IHubIdentity,
     loadAuditedPolicy,
     locateBallot,
+    receivedReference,
 } from "../../services/vitrine/auditedBallot"
+import {EHead0Proof, proveHead0Extends, provenCheckpoint} from "../../services/vitrine/head0Proof"
 import {EStepState, tiersState} from "../../services/vitrine/ballotStatus"
 import {
     chainFromReference,
@@ -206,6 +209,81 @@ const proveAudited = async (
     }
 }
 
+enum EReceivedProof {
+    DONE = "done",
+    /** The log's `received` entry is not the one the public part's tracking
+     * answer makes: the answer is not the one the ballot box gave. */
+    MISMATCH = "mismatch",
+    /** The proof, or head0's place in the log, doesn't check out. */
+    FAILED = "failed",
+    UNAVAILABLE = "unavailable",
+}
+
+/** Whether the ballot's `received` entry, rebuilt from the public part's
+ * tracking answer, is the log's at the bucket's index, proved by the log
+ * only; and whether head0, which the entry names, is a checkpoint the log
+ * extends: no larger than the entry's index and consistent with the
+ * checkpoint that proves the entry. */
+const proveReceived = async (
+    sdk: IVitrineSdk,
+    view: IPolicyView,
+    match: BallotMatch,
+    received: BallotStageEntry,
+    tracking: TTrackingAnswer,
+    page: string,
+    opts: {fetch?: FetchLike; now?: () => number; signal: AbortSignal}
+): Promise<EReceivedProof> => {
+    let reference: ReturnType<typeof receivedReference>
+    let head0: {size: bigint; root: Uint8Array}
+    try {
+        reference = receivedReference(sdk, view, match, received, tracking, page)
+        head0 = {
+            size: BigInt(tracking.head_size),
+            root: sdk.pure.encoding.hexDecode(tracking.head_root.toLowerCase(), 32),
+        }
+    } catch {
+        // The answer can't make the entry the log holds.
+        return EReceivedProof.MISMATCH
+    }
+    const history = new sdk.verify.PolicyHistory(view.policy)
+    try {
+        const chain = await chainFromReference(sdk, reference, view, history, opts)
+        const checked = await checkRound(
+            sdk,
+            {chain, view, expect: {entry: reference.entry}, history},
+            ECheckRound.LOG,
+            opts
+        )
+        const state = tiersState(checked.result, ["record"])
+        if (state === EStepState.FAILED || state === EStepState.DAMAGED) {
+            return EReceivedProof.FAILED
+        }
+        if (state !== EStepState.DONE) return EReceivedProof.UNAVAILABLE
+        const index = checked.result.entry?.index
+        if (index !== undefined && index !== received.index) return EReceivedProof.FAILED
+        // head0 is a checkpoint from before the entry was appended.
+        if (head0.size > BigInt(received.index)) return EReceivedProof.FAILED
+        const proven = provenCheckpoint(sdk, checked.chain)
+        if (!proven) return EReceivedProof.FAILED
+        const extended = await proveHead0Extends(sdk, view, head0, proven, opts)
+        if (extended === EHead0Proof.EXTENDS) return EReceivedProof.DONE
+        return extended === EHead0Proof.FAILED ? EReceivedProof.FAILED : EReceivedProof.UNAVAILABLE
+    } catch (e) {
+        if (opts.signal.aborted) throw e
+        if (e instanceof sdk.verify.UpgradeError) {
+            if (e.code === "entry-mismatch") return EReceivedProof.MISMATCH
+            // The log answered that it has no such leaf, where the bucket
+            // lists the ballot's `received` entry: the entry the answer makes
+            // is not the log's. (No answer at all is not this.)
+            if (e.code === "not-found" && /\bHTTP 404\b/.test(e.message)) {
+                return EReceivedProof.MISMATCH
+            }
+        }
+        // No answer, or a quiet log: nothing is shown as the voter's.
+        return EReceivedProof.UNAVAILABLE
+    }
+}
+
 export const useAuditedBallot = (
     input: IAuditedInput,
     deps: Partial<IAuditedDeps> = {}
@@ -283,8 +361,18 @@ export const useAuditedBallot = (
                     })
                     return
                 }
-                const {entry} = stage
+                const {entry, received} = stage
                 show({phase: EAuditedPhase.LOADING, entry})
+                const v2 = isBallotsV2(sdk, view.policy)
+                // Under ballots/v2 the Tracking ID was made in a `received`
+                // entry before the audit; without one the record is wrong.
+                if (v2 && !received) {
+                    show({
+                        phase: EAuditedPhase.RECORD_FAILED,
+                        checks: {...WAITING, record: ECheckState.FAILED},
+                    })
+                    return
+                }
 
                 const page = location().split("#")[0]
                 const reference = auditedReference(sdk, view, found.match, entry, page)
@@ -323,6 +411,40 @@ export const useAuditedBallot = (
                     return
                 }
                 const shortLen = sdk.verify.shortLength(BigInt(part.tracking.head_size || "0"))
+                if (v2 && received) {
+                    const proved = await proveReceived(
+                        sdk,
+                        view,
+                        found.match,
+                        received,
+                        part.tracking,
+                        page,
+                        {...opts, ...(now ? {now} : {})}
+                    )
+                    if (proved === EReceivedProof.MISMATCH) {
+                        show({
+                            phase: EAuditedPhase.MISMATCH,
+                            audit: {
+                                outcome: EAuditOutcome.MISMATCH,
+                                failure: EAuditFailure.TRACKING,
+                            },
+                            shortLen,
+                            checks: {...recordDone, secret: ECheckState.FAILED},
+                        })
+                        return
+                    }
+                    if (proved === EReceivedProof.FAILED) {
+                        show({
+                            phase: EAuditedPhase.RECORD_FAILED,
+                            checks: {...WAITING, record: ECheckState.FAILED},
+                        })
+                        return
+                    }
+                    if (proved === EReceivedProof.UNAVAILABLE) {
+                        show({phase: EAuditedPhase.UNAVAILABLE})
+                        return
+                    }
+                }
                 const audit = openAuditedBallot(sdk, openService(), {
                     policy: view.policy,
                     eventId,
@@ -330,6 +452,9 @@ export const useAuditedBallot = (
                     part,
                     ballotId: target.ballotId,
                     seed: target.seed,
+                    // head0 is checked as fresh when the ballot box accepted
+                    // the ballot, which the log proved, not at the device's time.
+                    ...(v2 && received ? {now: received.acceptedAt} : {}),
                 })
                 if (audit.outcome === EAuditOutcome.MISMATCH) {
                     show({

@@ -86,7 +86,9 @@ export const receiptExpect = (
         ...(acceptedAt === undefined ? {} : {acceptedAt}),
     }
     return target.v2
-        ? sdk.verify.ballotExpectV2({...fields, ...v2Tail(target)})
+        ? sdk.verify.ballotExpectV2({...fields, ...v2Tail(target)} as Parameters<
+              IVitrineSdk["verify"]["ballotExpectV2"]
+          >[0])
         : sdk.verify.ballotExpect(fields)
 }
 

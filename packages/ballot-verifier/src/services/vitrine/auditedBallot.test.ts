@@ -40,7 +40,9 @@ import {
     loadAuditedPolicy,
     locateBallot,
     publicConfigUrl,
+    receivedReference,
 } from "./auditedBallot"
+import {V43, V43_ANSWER} from "../../fixtures/vitrineV43"
 import {examinePolicy, PINNED_POLICIES_KEY} from "./policies"
 import type {IVitrineSdk} from "./sdk"
 
@@ -268,10 +270,16 @@ describe("ballotStage", () => {
             entries: stages.map((stage, index) => ({index, stage, acceptedAt: AUDITED_AT + index})),
         }) as BallotMatch
 
-    it("takes the last audit of a ballot that was never cast", () => {
+    it("takes the last audit of a ballot that was never cast, and its receipt before it", () => {
         expect(ballotStage(match("received", "audited", "audited"))).toEqual({
             kind: EStageKind.AUDITED,
             entry: {index: 2, stage: "audited", acceptedAt: AUDITED_AT + 2},
+            received: {index: 0, stage: "received", acceptedAt: AUDITED_AT},
+        })
+        // A `received` entry after the audit is not the one it was made in.
+        expect(ballotStage(match("audited", "received"))).toEqual({
+            kind: EStageKind.AUDITED,
+            entry: {index: 0, stage: "audited", acceptedAt: AUDITED_AT},
         })
     })
 
@@ -310,17 +318,20 @@ describe("ballotStage", () => {
             {index: 7, stage: "audited", acceptedAt: AUDITED_AT},
             "https://hub.example/v/"
         )
-        expect(Array.from(ref.entry)).toEqual(
-            Array.from(
-                verify.buildElectionEntryV2({
-                    eventId: m.event,
-                    electionId: m.election,
-                    stage: "audited",
-                    ballotId: m.ballotId,
-                    acceptedAt: AUDITED_AT,
-                })
-            )
-        )
+        // The SDK's fields, and an empty 13th field, head_log_sig.
+        const built = pure.entries.parseEntry(ref.entry)
+        const sdkFields = pure.entries.parseEntry(
+            verify.buildElectionEntryV2({
+                eventId: m.event,
+                electionId: m.election,
+                stage: "audited",
+                ballotId: m.ballotId,
+                acceptedAt: AUDITED_AT,
+            })
+        ).fields
+        expect(built.fields).toHaveLength(13)
+        expect(built.fields.slice(0, sdkFields.length)).toEqual(sdkFields)
+        expect(built.fields[12]?.value).toHaveLength(0)
         expect(ref.entry).not.toEqual(
             pure.entries.buildElectionEntry({
                 eventId: m.event,
@@ -330,6 +341,60 @@ describe("ballotStage", () => {
                 acceptedAt: AUDITED_AT,
             })
         )
+    })
+})
+
+describe("receivedReference", () => {
+    const v2View = {
+        policy: {
+            id: POLICY_ID,
+            logs: new Map([["ballots", {profiles: [{tag: verify.ELECTION_TAG_V2}]}]]),
+        },
+    } as unknown as Parameters<typeof receivedReference>[1]
+    const vectorMatch = {
+        ballotId: V43.idHex,
+        trackingId: V43.trackingId,
+        shared: 13,
+        exact: true,
+        event: V43.eventId,
+        election: V43.electionId,
+        entries: [],
+    } as unknown as BallotMatch
+    const received = {index: 1300, stage: "received" as const, acceptedAt: V43.receivedAcceptedAt}
+
+    it("rebuilds the vector's received entry, all 13 fields, from the tracking answer", () => {
+        const ref = receivedReference(sdk, v2View, vectorMatch, received, V43_ANSWER, "https://v/")
+        expect(Buffer.from(ref.entry).toString("hex")).toBe(V43.receivedEntryHex)
+        expect(Buffer.from(pure.hashes.leafHash(ref.entry)).toString("hex")).toBe(
+            V43.receivedLeafHex
+        )
+        expect(ref.index).toBe(BigInt(1300))
+    })
+
+    it("makes another entry from an answer with any field changed", () => {
+        const changed = [
+            {commit: "00".repeat(32)},
+            {head_size: "1233"},
+            {head_root: "00".repeat(32)},
+            {head_time: "1793001699"},
+            {head_log_sig: Buffer.alloc(64).toString("base64")},
+        ]
+        for (const change of changed) {
+            const ref = receivedReference(
+                sdk,
+                v2View,
+                vectorMatch,
+                received,
+                {...V43_ANSWER, ...change},
+                "https://v/"
+            )
+            expect(Buffer.from(ref.entry).toString("hex")).not.toBe(V43.receivedEntryHex)
+        }
+        const noSig: Partial<typeof V43_ANSWER> = {...V43_ANSWER}
+        delete noSig.head_log_sig
+        expect(() =>
+            receivedReference(sdk, v2View, vectorMatch, received, noSig as never, "https://v/")
+        ).toThrow()
     })
 })
 

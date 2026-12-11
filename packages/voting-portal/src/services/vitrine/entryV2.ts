@@ -77,9 +77,14 @@ export const buildBallotEntryV2 = (
     tail?: IEntryV2Tail
 ): Uint8Array => {
     const received = f.stage === "received"
+    if (received && tail && !tail.headLogSig) {
+        throw new TypeError("a received entry needs head_log_sig")
+    }
+    // The SDK's tail type has headLogSig from fcf2292 on; one without it
+    // throws there, and is completed below by an older SDK.
     const entry = sdk.verify.buildElectionEntryV2({
         ...f,
         ...(received && tail ? {tail} : {}),
-    })
+    } as Parameters<IVitrineSdk["verify"]["buildElectionEntryV2"]>[0])
     return withHeadLogSig(sdk, entry, received ? tail?.headLogSig : undefined)
 }

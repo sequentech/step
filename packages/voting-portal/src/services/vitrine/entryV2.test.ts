@@ -35,6 +35,7 @@ const tail = () => {
         ballotHash: V43.ballotHash,
         voterSigningPk: V43.voterKeyDerB64,
         answer: V43_ANSWER,
+        now: V43.receivedAcceptedAt,
     })
     if (!check.ok) throw new Error(check.reason)
     return check.tracking.tail

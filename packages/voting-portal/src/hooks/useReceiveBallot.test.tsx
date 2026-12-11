@@ -435,6 +435,14 @@ describe("Tracking ID v3", () => {
             } as IAuditableBallot,
         })
 
+    // The device's clock is the vector's: head0 is fresh then.
+    beforeEach(() => {
+        jest.spyOn(Date, "now").mockReturnValue(V43.receivedAcceptedAt * 1000)
+    })
+    afterEach(() => {
+        jest.restoreAllMocks()
+    })
+
     beforeEach(() => {
         mockPinned.mockReturnValue({ok: true, policy: v43Policy()})
         mockHead0.mockReturnValue(HEAD0)
