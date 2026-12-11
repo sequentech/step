@@ -6,6 +6,7 @@ package sequent.keycloak.authenticator.forgot_password;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import org.keycloak.models.SingleUseObjectProvider;
 
 /**
@@ -24,6 +25,10 @@ final class FakeSingleUseObjectProvider implements SingleUseObjectProvider {
 
   void advanceTimeSeconds(long seconds) {
     nowSeconds += seconds;
+  }
+
+  Set<String> keys() {
+    return Set.copyOf(store.keySet());
   }
 
   @Override
