@@ -11,13 +11,7 @@
 // private event's logs serve no one, so its receipt is checked with what the
 // file holds.
 
-import type {
-    BallotStage,
-    ChainResult,
-    Expect,
-    PolicyHistory,
-    ReceiptReference,
-} from "@vitrine/verify"
+import type {BallotStage, ChainResult, Expect, PolicyHistory, ReceiptReference} from "@vitrine/verify"
 import {FetchLike, sdkFetch} from "./http"
 import type {IPolicyView} from "./policies"
 import type {IVitrineSdk} from "./sdk"
