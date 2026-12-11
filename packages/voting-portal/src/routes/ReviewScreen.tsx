@@ -5,11 +5,16 @@ import React, {useEffect, useState, useContext, useMemo, useRef} from "react"
 import {useStore} from "react-redux"
 import type {RootState} from "../store/store"
 import {castVoteErrorMessage} from "../services/CastVoteErrors"
-import {EReceiveBallotStatus, useReceiveBallot} from "../hooks/useReceiveBallot"
+import {
+    castWithoutReceiptHasCode,
+    EReceiveBallotStatus,
+    useReceiveBallot,
+} from "../hooks/useReceiveBallot"
+import {voterContextFor} from "../services/vitrine/voterContext"
 import {
     IReceivedCast,
     signReceivedCast,
-    receivedBallotTrackingId,
+    receivedConfirmationCode,
     useCastReceivedBallot,
 } from "../hooks/useCastReceivedBallot"
 import {clearBallotSent, readBallotSent} from "../store/receivedBallots/sentBallotMarker"
@@ -57,7 +62,7 @@ import {
     selectAuditableBallot,
     selectBallotAuditStatus,
 } from "../store/auditableBallots/auditableBallotsSlice"
-import {useMutation, useQuery} from "@apollo/client/react"
+import {useApolloClient, useMutation, useQuery} from "@apollo/client/react"
 import {INSERT_CAST_VOTE, InsertCastVoteWithVitrineMutation} from "../queries/InsertCastVote"
 import {GetElectionEventQuery, GetElectionsQuery} from "../gql/graphql"
 import {GET_ELECTIONS} from "../queries/GetElections"
@@ -101,7 +106,7 @@ import {asTransparency, eventTransparency, ITransparency} from "../services/vitr
 import {ETransparencyMode, IVitrineCast} from "../services/vitrine/types"
 import {ReviewBallotId} from "../components/Vitrine/ReviewBallotId"
 import {AuditConfirmDialog} from "../components/Vitrine/AuditConfirmDialog"
-import {receivedShortLen} from "../services/vitrine/trackingId"
+import {receivedShortLen, receivedTrackingIdOf} from "../services/vitrine/trackingId"
 import {useElectionName} from "../hooks/useElectionName"
 import {selectElectionById} from "../store/elections/electionsSlice"
 import {completeAcclaimedElection, isDeclineToVoteByElectionId} from "../store/extra/extraSlice"
@@ -245,6 +250,7 @@ const useTryInsertCastVote = () => {
     const [insertCastVote] = useMutation<InsertCastVoteWithVitrineMutation>(INSERT_CAST_VOTE)
     const dispatch = useAppDispatch()
     const store = useStore<RootState>()
+    const client = useApolloClient()
 
     return async (
         electionId: string,
@@ -278,11 +284,17 @@ const useTryInsertCastVote = () => {
                 const {vitrine, ...castVote} = newCastVote
                 dispatch(addCastVotes([castVote]))
                 const confirmation = confirmationVitrine(transparency, vitrine ?? null)
+                // The ballot box logs a ballot cast with no receipt under a
+                // Tracking ID v3 its answer doesn't give: no code then.
+                const hasCode = await castWithoutReceiptHasCode(transparency, () =>
+                    voterContextFor(client, castVote.election_event_id, electionId)
+                )
                 dispatch(
                     setConfirmationScreenData({
                         electionId,
                         confirmationScreenData: {
-                            ballotId,
+                            ballotId: hasCode ? ballotId : "",
+                            ...(hasCode ? {} : {noCode: true}),
                             isDemo: false,
                             ...(confirmation ? {vitrine: confirmation} : {}),
                         },
@@ -991,7 +1003,8 @@ export const ReviewScreen: React.FC = () => {
                 return fail(CastBallotsErrorType.SESSION_EXPIRED, true, {
                     owner,
                     electionId: data.electionId,
-                    ballotId: receipt?.ballot_id ?? data.ballotId,
+                    // The code the voter read, never the ballot box's key.
+                    ballotId: receipt ? (receivedTrackingIdOf(receipt) ?? "") : data.ballotId,
                 })
             return data
         } catch {
@@ -1073,12 +1086,9 @@ export const ReviewScreen: React.FC = () => {
             setConfirmationScreenData({
                 electionId: ballotData.electionId,
                 confirmationScreenData: {
-                    ballotId: ballotData.receivedCast
-                        ? receivedBallotTrackingId(ballotData.receivedCast.receivedBallot)
-                        : ballotData.ballotId,
                     ...(ballotData.receivedCast
-                        ? {shortLen: receivedShortLen(ballotData.receivedCast.receivedBallot)}
-                        : {}),
+                        ? receivedConfirmationCode(ballotData.receivedCast.receivedBallot)
+                        : {ballotId: ballotData.ballotId}),
                     isDemo: ballotData.isDemo,
                     auditButtonCfg: ballotData.auditButtonCfg,
                     ...(recoveredVitrine ? {vitrine: recoveredVitrine} : {}),
@@ -1118,8 +1128,9 @@ export const ReviewScreen: React.FC = () => {
                 data.owner.userId === authContext.userId &&
                 data.electionId === electionId
             )
-                savedBallotId =
-                    data.receivedCast?.receivedBallot.ballot_id ?? data.ballotId ?? savedBallotId
+                savedBallotId = data.receivedCast
+                    ? (receivedTrackingIdOf(data.receivedCast.receivedBallot) ?? "")
+                    : (data.ballotId ?? savedBallotId)
         } catch {
             /* Invalid data is already rejected by recovery. */
         }

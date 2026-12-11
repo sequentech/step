@@ -26,8 +26,11 @@ import {trackingDigestHex, trackingIdOf} from "../services/vitrine/trackingId"
 import {
     checkTrackingAnswer,
     checkTrackingWithoutKey,
+    ETrackingDecision,
     hasVrfKey,
+    isTransparencyOn,
     IVerifiedTracking,
+    trackingDecision,
     TTrackingCheck,
 } from "../services/vitrine/trackingV3"
 import {ETransparencyMode} from "../services/vitrine/types"
@@ -88,7 +91,7 @@ export const isReceivedAtReview = (ballotStyle?: IBallotStyle): boolean =>
     EReceiptsPolicy.SIGNED_BY_BALLOT_BOX
 
 /** The sealed policy this device checks the event against, if any. */
-const policyFor = async (
+export const policyFor = async (
     sdk: IVitrineSdk,
     transparency: ITransparency | undefined,
     context: () => Promise<{policy?: string | null} | undefined>
@@ -100,6 +103,27 @@ const policyFor = async (
             : undefined
     const pinned = pinnedPolicy(sdk, transparency.mode, transparency.vitrine, ctx?.policy)
     return pinned.ok ? pinned.policy : undefined
+}
+
+/**
+ * Whether a ballot cast with no receipt (receipts DISABLED) may show the ID
+ * the portal knows for it. With transparency on, the ballot box logs it under
+ * a Tracking ID v3 the cast's answer doesn't give, so this device can neither
+ * know nor check it: no code then, unless the pinned policy has no VRF key
+ * (its log keeps v1 IDs). Without transparency, the portal's ID stays.
+ */
+export const castWithoutReceiptHasCode = async (
+    transparency: ITransparency | undefined,
+    context: () => Promise<{policy?: string | null} | undefined>
+): Promise<boolean> => {
+    if (!isTransparencyOn(transparency)) return true
+    try {
+        const sdk = await loadVitrineSdk()
+        const policy = await policyFor(sdk, transparency, context)
+        return !!policy && !hasVrfKey(policy)
+    } catch {
+        return false
+    }
 }
 
 /**
@@ -215,7 +239,7 @@ export const useReceiveBallot = ({
 
             // The signature must cover what this device sent, so only the
             // time, the key and the signatures are taken from the answer.
-            const receivedBallot: IReceivedBallotV3 = {
+            let receivedBallot: IReceivedBallotV3 = {
                 tenant_id: ballotStyle.tenant_id,
                 election_event_id: ballotStyle.election_event_id,
                 election_id: ballotStyle.election_id,
@@ -243,12 +267,23 @@ export const useReceiveBallot = ({
                 return
             }
 
-            // Tracking ID v3: the code shows only once its answer checks. A
-            // ballot box that gives none leaves the v1 ID.
+            // Tracking ID v3: the code shows only once its answer checks. It
+            // fails closed: with transparency on, or a VRF key in the policy,
+            // no code shows without a checked answer (trackingDecision).
             let tracking: IVerifiedTracking | undefined
             let legacyId: string | undefined
-            if (answer.tracking) {
-                let check: TTrackingCheck
+            const decision = trackingDecision({
+                transparencyOn: isTransparencyOn(transparency),
+                policy,
+                hasAnswer: !!answer.tracking,
+            })
+            let check: TTrackingCheck | undefined
+            if (decision.kind === ETrackingDecision.PROBLEM) {
+                check = {ok: false, reason: decision.reason}
+            } else if (decision.kind === ETrackingDecision.LEGACY) {
+                legacyId = trackingIdOf(ballotHash, voter_signing_pk)
+                if (legacyId) receivedBallot = {...receivedBallot, legacyTrackingId: legacyId}
+            } else {
                 try {
                     sdk = sdk ?? (await loadVitrineSdk())
                     const input = {
@@ -256,34 +291,33 @@ export const useReceiveBallot = ({
                         electionId: ballotStyle.election_id,
                         ballotHash,
                         voterSigningPk: voter_signing_pk,
-                        answer: answer.tracking,
+                        answer: answer.tracking!,
                     }
-                    check = hasVrfKey(policy)
-                        ? checkTrackingAnswer(sdk, {
-                              ...input,
-                              policy: policy!,
-                              ...(head0 ? {sentHead: head0.checkpoint} : {}),
-                          })
-                        : checkTrackingWithoutKey(sdk, input)
+                    check =
+                        decision.kind === ETrackingDecision.CHECK
+                            ? checkTrackingAnswer(sdk, {
+                                  ...input,
+                                  policy: policy!,
+                                  ...(head0 ? {sentHead: head0.checkpoint} : {}),
+                              })
+                            : checkTrackingWithoutKey(sdk, input)
                 } catch {
                     check = {ok: false, reason: "input"}
                 }
-                if (!check.ok) {
-                    // No code, and the problem says so; voting stays possible:
-                    // extra checks never block a vote.
-                    console.error("The ballot box's Tracking ID does not check:", check.reason)
-                    receivedBallot.trackingProblem = check.reason
-                    setChecked({ballotHash, problem: check.reason})
-                    dispatch(
-                        setReceivedBallot({electionId: ballotStyle.election_id, receivedBallot})
-                    )
-                    setErrorMsg(t("reviewScreen.error.trackingUnchecked"))
-                    return
-                }
+            }
+            if (check && !check.ok) {
+                // No code, and the problem says so; voting stays possible:
+                // extra checks never block a vote.
+                console.error("The ballot box's Tracking ID does not check:", check.reason)
+                receivedBallot = {...receivedBallot, trackingProblem: check.reason}
+                setChecked({ballotHash, problem: check.reason})
+                dispatch(setReceivedBallot({electionId: ballotStyle.election_id, receivedBallot}))
+                setErrorMsg(t("reviewScreen.error.trackingUnchecked"))
+                return
+            }
+            if (check?.ok) {
                 tracking = check.tracking
-                receivedBallot.tracking = tracking
-            } else {
-                legacyId = trackingIdOf(ballotHash, voter_signing_pk)
+                receivedBallot = {...receivedBallot, tracking}
             }
             const trackingId = tracking?.trackingId ?? legacyId
 
@@ -357,9 +391,7 @@ export const useReceiveBallot = ({
     const trackingId =
         tracking?.trackingId ??
         own?.legacyId ??
-        (stored && !stored.trackingProblem && !stored.tracking
-            ? trackingIdOf(stored.ballot_hash, stored.voter_signing_pk)
-            : undefined)
+        (stored && !stored.trackingProblem ? stored.legacyTrackingId : undefined)
     const code = {
         ...(trackingId ? {trackingId} : {}),
         ...(tracking ? {shortLen: tracking.shortLen} : {}),

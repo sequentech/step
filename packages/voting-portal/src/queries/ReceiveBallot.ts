@@ -33,6 +33,7 @@ export const RECEIVE_BALLOT = gql`
                 head_sig
                 vrf_proof
                 short_len
+                head_log_sig
             }
             vitrine {
                 kind

@@ -30,14 +30,15 @@ export const trackingIdOf = (
 }
 
 /** The Tracking ID the voter reads for a received ballot: the checked v3 one,
- * else none when the ballot box's v3 answer didn't check, else v1's. */
+ * else v1's when the receive step took it (no v3 answer under a policy
+ * without a VRF key), else none. Never the ballot box's receipt key. */
 export const receivedTrackingIdOf = (
     received: IReceivedBallotV3 | undefined
 ): string | undefined => {
     if (!received) return undefined
     if (received.tracking) return received.tracking.trackingId
     if (received.trackingProblem) return undefined
-    return trackingIdOf(received.ballot_hash, received.voter_signing_pk)
+    return received.legacyTrackingId
 }
 
 /** The short Tracking ID's length for a received ballot: 8, or 12 from about

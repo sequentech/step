@@ -10,6 +10,7 @@
 
 import type {BallotStage, ChainResult, Expect, TierName, TierStatus} from "@vitrine/verify"
 import type {blocks} from "@vitrine/verify/pure"
+import {buildBallotEntryV2} from "./entryV2"
 import type {IVitrineSdk} from "./sdk"
 import type {ITrackingTail} from "./trackingV3"
 import {EVitrineLog} from "./types"
@@ -64,12 +65,19 @@ const HUB_BLOCKS = new Set([
 const BROKEN: readonly TierStatus[] = ["invalid", "failed"]
 
 /** What the entry must be, from the portal's own IDs and, once known, the
- * entry's `accepted_at` (specs/receipt.md, section 1.1). */
+ * entry's `accepted_at` (specs/receipt.md, section 1.1). A ballots/v2 entry
+ * whose `accepted_at` is known is expected byte for byte: its 13th field,
+ * `head_log_sig`, is one the vendored SDK's field expectations may not know
+ * yet (services/vitrine/entryV2.ts). */
 export const receiptExpect = (
     sdk: IVitrineSdk,
     target: IReceiptTarget,
     acceptedAt?: number
 ): Expect => {
+    if (target.v2 && acceptedAt !== undefined) {
+        const entry = ownEntry(sdk, target, acceptedAt)
+        if (entry) return {entry}
+    }
     const fields = {
         eventId: target.eventId,
         electionId: target.electionId,
@@ -97,7 +105,7 @@ export const ownEntry = (
             acceptedAt,
         }
         return target.v2
-            ? sdk.verify.buildElectionEntryV2({...fields, ...v2Tail(target)})
+            ? buildBallotEntryV2(sdk, fields, v2Tail(target).tail)
             : sdk.verify.buildElectionEntry(fields)
     } catch {
         return undefined

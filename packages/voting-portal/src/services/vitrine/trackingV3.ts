@@ -11,8 +11,13 @@
 import type {BallotTrackingV3, Policy} from "@vitrine/verify"
 import type {checkpoints} from "@vitrine/verify/pure"
 import {hexToBytes} from "./auditQr"
+import type {ITransparency} from "./presentation"
 import type {IVitrineSdk} from "./sdk"
-import {EVitrineLog} from "./types"
+import {ETransparencyMode, EVitrineLog} from "./types"
+
+/** The ballot box's answer, with `head_log_sig` (the log's own signature of
+ * head0, base64), which the vendored SDK's type may not name yet. */
+export type TTrackingAnswer = BallotTrackingV3 & {head_log_sig?: string}
 
 /** The fields of a ballots/v2 `received` entry that only it has, as strings
  * (they ride in the session with the received ballot). */
@@ -24,6 +29,9 @@ export interface ITrackingTail {
     headTime: string
     headSig: string
     vrfProof: string
+    /** The log's own signature of head0's checkpoint body, base64 (field 12
+     * of the entry). */
+    headLogSig?: string
 }
 
 /** A Tracking ID this device has checked. */
@@ -38,7 +46,17 @@ export interface IVerifiedTracking {
     tail: ITrackingTail
 }
 
-export type TTrackingFailure = "proof" | "id" | "head-sig" | "head-older" | "no-vrf-key" | "input"
+export type TTrackingFailure =
+    | "proof"
+    | "id"
+    | "head-sig"
+    | "head-older"
+    | "no-vrf-key"
+    | "input"
+    /** The ballot box gave no v3 answer where one is required. */
+    | "missing"
+    /** Transparency is on, but no sealed policy is pinned to check with. */
+    | "unpinned"
 
 export type TTrackingCheck =
     | {ok: true; tracking: IVerifiedTracking}
@@ -94,7 +112,9 @@ export interface ICheckTrackingInput {
     voterSigningPk?: string | null
     /** The checkpoint this device verified and sent as head0. */
     sentHead?: checkpoints.Checkpoint
-    answer: BallotTrackingV3
+    answer: TTrackingAnswer
+    /** The time to judge head0's age by, POSIX seconds (default the clock). */
+    now?: number
 }
 
 /** Checks the ballot box's answer before the code is shown. Never throws. */
@@ -117,7 +137,8 @@ export const checkTrackingAnswer = (sdk: IVitrineSdk, i: ICheckTrackingInput): T
         voterKey,
         ...(i.sentHead ? {sentHead: i.sentHead} : {}),
         answer: i.answer,
-    })
+        ...(i.now === undefined ? {} : {now: i.now}),
+    } as Parameters<IVitrineSdk["verify"]["verifyTrackingAnswer"]>[0])
     if (!result.ok) return {ok: false, reason: result.reason}
     const hex = sdk.pure.encoding.hexEncode
     return {
@@ -134,9 +155,53 @@ export const checkTrackingAnswer = (sdk: IVitrineSdk, i: ICheckTrackingInput): T
                 headTime: result.headTime.toString(),
                 headSig: i.answer.head_sig,
                 vrfProof: i.answer.vrf_proof.toLowerCase(),
+                ...(i.answer.head_log_sig ? {headLogSig: i.answer.head_log_sig} : {}),
             },
         },
     }
+}
+
+/** Whether the event's transparency is on (public or private). */
+export const isTransparencyOn = (transparency: ITransparency | undefined): boolean =>
+    !!transparency && transparency.mode !== ETransparencyMode.DISABLED
+
+export enum ETrackingDecision {
+    /** Check the answer with the policy's VRF key. */
+    CHECK = "check",
+    /** No policy at all (transparency off): check what can be checked
+     * without a key (checkTrackingWithoutKey). */
+    CHECK_WITHOUT_KEY = "check-without-key",
+    /** A ballot box with no v3 answer under a policy without a VRF key, or
+     * without transparency: the v1 ID. */
+    LEGACY = "legacy",
+    /** No code can be shown. */
+    PROBLEM = "problem",
+}
+
+export type TTrackingDecision =
+    | {kind: Exclude<ETrackingDecision, ETrackingDecision.PROBLEM>}
+    | {kind: ETrackingDecision.PROBLEM; reason: TTrackingFailure}
+
+/** How the portal gets the code it shows, failing closed: with transparency
+ * on, a code needs a pinned policy; with a VRF key in it, a code needs a v3
+ * answer that verifies under it; a v3 answer under a policy without a VRF key
+ * can't be checked, so no code. Only a policy without a VRF key and no v3
+ * answer (or an event without transparency and no answer) keeps v1's ID. */
+export const trackingDecision = (i: {
+    transparencyOn: boolean
+    policy: Policy | undefined
+    hasAnswer: boolean
+}): TTrackingDecision => {
+    if (i.transparencyOn && !i.policy) return {kind: ETrackingDecision.PROBLEM, reason: "unpinned"}
+    const keyed = hasVrfKey(i.policy)
+    if (!i.hasAnswer) {
+        return keyed
+            ? {kind: ETrackingDecision.PROBLEM, reason: "missing"}
+            : {kind: ETrackingDecision.LEGACY}
+    }
+    if (keyed) return {kind: ETrackingDecision.CHECK}
+    if (i.transparencyOn) return {kind: ETrackingDecision.PROBLEM, reason: "no-vrf-key"}
+    return {kind: ETrackingDecision.CHECK_WITHOUT_KEY}
 }
 
 /** For an event with no sealed policy (transparency off), where no VRF key is
@@ -182,6 +247,7 @@ export const checkTrackingWithoutKey = (
                     headTime: BigInt(a.head_time).toString(),
                     headSig: a.head_sig,
                     vrfProof: a.vrf_proof.toLowerCase(),
+                    ...(a.head_log_sig ? {headLogSig: a.head_log_sig} : {}),
                 },
             },
         }

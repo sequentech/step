@@ -12,6 +12,9 @@ export interface IReceivedBallotV3 extends IReceivedBallot {
     tracking?: IVerifiedTracking
     /** The ballot box's answer did not check: no code is shown for it. */
     trackingProblem?: string
+    /** The v1 Tracking ID, only for a ballot box that gives no v3 answer under
+     * a policy without a VRF key (or an event without transparency). */
+    legacyTrackingId?: string
 }
 
 // Receipts this device has checked against the published ballot box key.

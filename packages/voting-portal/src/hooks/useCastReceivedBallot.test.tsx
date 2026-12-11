@@ -6,7 +6,12 @@ import {renderHook} from "@testing-library/react"
 import {Provider} from "react-redux"
 import type {IReceivedBallot} from "@sequentech/ui-core"
 import {addCastVotes} from "../store/castVotes/castVotesSlice"
-import {IReceivedCast, signReceivedCast, useCastReceivedBallot} from "./useCastReceivedBallot"
+import {
+    IReceivedCast,
+    receivedConfirmationCode,
+    signReceivedCast,
+    useCastReceivedBallot,
+} from "./useCastReceivedBallot"
 import {EStageCheck} from "../services/vitrine/castReceipt"
 import type {ITransparency} from "../services/vitrine/presentation"
 import {setConfirmationScreenData} from "../store/castVotes/confirmationScreenDataSlice"
@@ -190,6 +195,34 @@ it("disposes audit plaintext after a verified cast while preserving the confirma
     } finally {
         mockDispatch.mockImplementation(() => undefined)
     }
+})
+
+it("never shows the ballot box's receipt key: a ballot with no code confirms with no code", async () => {
+    mockDispatch.mockImplementation(store.dispatch)
+    try {
+        const noCode = {...CAST, receivedBallot: {...RECEIVED, trackingProblem: "proof"}}
+        const run = renderHook(() => useCastReceivedBallot(), {
+            wrapper: ({children}) => <Provider store={store}>{children}</Provider>,
+        }).result.current
+        expect(await run(noCode, setErrorMsg)).toEqual({ok: true, vitrine: null})
+        const data = store.getState().confirmationScreenData["election-1"]
+        expect(data).toMatchObject({ballotId: "", noCode: true})
+        expect(JSON.stringify(data)).not.toContain(RECEIVED.ballot_id)
+    } finally {
+        mockDispatch.mockImplementation(() => undefined)
+    }
+})
+
+it("receivedConfirmationCode gives the code review showed, else none", () => {
+    expect(receivedConfirmationCode(RECEIVED)).toEqual({
+        ballotId: "FTBE-MHRX-0123-4567",
+        shortLen: 8,
+    })
+    expect(receivedConfirmationCode({...RECEIVED, trackingProblem: "missing"})).toEqual({
+        ballotId: "",
+        shortLen: 8,
+        noCode: true,
+    })
 })
 
 it("preserves a new ballot prepared while an earlier cast was pending", async () => {

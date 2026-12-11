@@ -30,9 +30,23 @@ import {voterContextFor} from "../services/vitrine/voterContext"
 import {voterForward} from "../services/vitrine/forward"
 
 /** What the voter reads as the ballot's ID: its Tracking ID (v3 once this
- * device checked it), else the ballot box's key when there is none. */
-export const receivedBallotTrackingId = (receivedBallot: IReceivedBallotV3): string =>
-    receivedTrackingIdOf(receivedBallot) ?? receivedBallot.ballot_id
+ * device checked it), else none. Never the ballot box's receipt key
+ * (`ballot_id`), which is not a code the log or the tracker know. */
+export const receivedBallotTrackingId = (receivedBallot: IReceivedBallotV3): string | undefined =>
+    receivedTrackingIdOf(receivedBallot)
+
+/** The confirmation's code for a received ballot: the same code review
+ * showed, or the same "no code" state. */
+export const receivedConfirmationCode = (
+    receivedBallot: IReceivedBallotV3
+): {ballotId: string; shortLen: 8 | 12; noCode?: true} => {
+    const id = receivedBallotTrackingId(receivedBallot)
+    return {
+        ballotId: id ?? "",
+        shortLen: receivedShortLen(receivedBallot),
+        ...(id ? {} : {noCode: true as const}),
+    }
+}
 
 /** What the cast came to. The vitrine answer is data for the confirmation. */
 export type TReceivedCastResult = {ok: false} | {ok: true; vitrine: IVitrineCast | null}
@@ -185,8 +199,7 @@ export const useCastReceivedBallot = () => {
             setConfirmationScreenData({
                 electionId: receivedBallot.election_id,
                 confirmationScreenData: {
-                    ballotId: receivedBallotTrackingId(receivedBallot),
-                    shortLen: receivedShortLen(receivedBallot),
+                    ...receivedConfirmationCode(receivedBallot),
                     isDemo: false,
                     ...(transparency && checkLog ? {vitrine: {cast: vitrine, transparency}} : {}),
                 },

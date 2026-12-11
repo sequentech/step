@@ -7,7 +7,14 @@ import * as pure from "@vitrine/verify/pure"
 import {V43, V43_ANSWER, v43Policy} from "../../fixtures/vitrineV43"
 import {hexToBytes} from "./auditQr"
 import type {IVitrineSdk} from "./sdk"
-import {checkTrackingAnswer, checkTrackingWithoutKey, hasVrfKey, voterKeyDer} from "./trackingV3"
+import {
+    checkTrackingAnswer,
+    checkTrackingWithoutKey,
+    ETrackingDecision,
+    hasVrfKey,
+    trackingDecision,
+    voterKeyDer,
+} from "./trackingV3"
 
 const sdk: IVitrineSdk = {verify, pure}
 
@@ -38,6 +45,7 @@ test("checks the vector answer and keeps what the received entry needs", () => {
                 headRoot: V43.headRootHex,
                 headTime: V43_ANSWER.head_time,
                 headSig: V43_ANSWER.head_sig,
+                headLogSig: V43_ANSWER.head_log_sig,
                 vrfProof: V43.proofHex,
             },
         },
@@ -111,4 +119,34 @@ test("without a pinned key, still ties the code to this ballot", () => {
             answer: {...V43_ANSWER, vrf_proof: `${V43.proofHex.slice(0, -2)}00`},
         })
     ).toEqual({ok: false, reason: "id"})
+})
+
+describe("trackingDecision fails closed", () => {
+    const keyed = v43Policy()
+    const plain = v43Policy(false)
+    it.each([
+        ["transparency on, no pinned policy, an answer", true, undefined, true, "unpinned"],
+        ["transparency on, no pinned policy, no answer", true, undefined, false, "unpinned"],
+        ["a VRF key and no answer", true, keyed, false, "missing"],
+        ["a v3 answer under a policy without a VRF key", true, plain, true, "no-vrf-key"],
+    ])("shows no code: %s", (_, transparencyOn, policy, hasAnswer, reason) => {
+        expect(trackingDecision({transparencyOn, policy, hasAnswer})).toEqual({
+            kind: ETrackingDecision.PROBLEM,
+            reason,
+        })
+    })
+    it.each([
+        ["a VRF key and an answer", true, keyed, true, ETrackingDecision.CHECK],
+        ["a plain v1 policy and no answer", true, plain, false, ETrackingDecision.LEGACY],
+        ["transparency off and no answer", false, undefined, false, ETrackingDecision.LEGACY],
+        [
+            "transparency off and an answer",
+            false,
+            undefined,
+            true,
+            ETrackingDecision.CHECK_WITHOUT_KEY,
+        ],
+    ])("%s", (_, transparencyOn, policy, hasAnswer, kind) => {
+        expect(trackingDecision({transparencyOn, policy, hasAnswer})).toEqual({kind})
+    })
 })
