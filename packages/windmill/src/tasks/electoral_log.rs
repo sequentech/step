@@ -309,7 +309,7 @@ async fn prepare_log_event(
     })
 }
 
-fn build_keycloak_event_messages(
+pub(crate) fn build_keycloak_event_messages(
     electoral_log: &ElectoralLog,
     input: &LogEventInput,
     event_type: &str,

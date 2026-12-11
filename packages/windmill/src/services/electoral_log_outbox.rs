@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Delivery of signed electoral log events that must commit with the change
-//! they record: the CastVote of an accepted vote, and the entry naming the
+//! Delivery of electoral log events that must commit with the change they
+//! record: the signed CastVote of an accepted vote, and the event naming the
 //! ballots discarded when a Datafix voter is disabled. The event is stored in
 //! `sequent_backend.electoral_log_outbox` in the transaction that makes the
 //! change, so a committed change always has it. It is then published to the
