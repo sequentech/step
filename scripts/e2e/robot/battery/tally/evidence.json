@@ -946,15 +946,15 @@
     "rationale": "Non-interference, not an effect: the case reads the seeded value back from the stored North and South areas and shows that the hand-counted plurality tally (contest Alice 4, Bob 3, Carol 2; North Alice 3, Bob 1; South Alice 1, Bob 2, Carol 2) does not change. A pull request runs seed 1, one level of each setting. Both levels are the plurality area default (packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:225-237)."
   },
   {
-    "scope": "area.annotations",
-    "field": "tally_operation",
-    "value": "default, unset (skip-candidate-results under instant runoff)",
+    "scope": "contest",
+    "field": "counting_algorithm",
+    "value": "instant-runoff",
     "layer": "tally-behaviour",
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
     "case": "S11 Full election on the stack: instant runoff without any paper count stores each area's valid ballots without candidate totals",
-    "rationale": "Left unset, an instant-runoff area uses skip-candidate-results (docs/docusaurus/docs/07-developers/07-velvet/03-tally.md:150-151): North and South store no candidate results but their own area results with 4 and 5 valid ballots (packages/velvet/src/pipes/do_tally/counting_algorithm/instant_runoff.rs:704,713; packages/windmill/src/services/ceremonies/results.rs:121-145), while the contest stores the final round Alice 4, Bob 5, Carol 0."
+    "rationale": "No area tally setting is set: under instant runoff an unset area uses skip-candidate-results (docs/docusaurus/docs/07-developers/07-velvet/03-tally.md:150-151), so North and South store no candidate results but their own area results with 4 and 5 valid ballots (packages/velvet/src/pipes/do_tally/counting_algorithm/instant_runoff.rs:704,713; packages/windmill/src/services/ceremonies/results.rs:121-145), while the contest stores the final round Alice 4, Bob 5, Carol 0."
   },
   {
     "scope": "area.annotations",

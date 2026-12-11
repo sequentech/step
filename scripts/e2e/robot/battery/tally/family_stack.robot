@@ -31,7 +31,6 @@ S4 Full election on the stack: an approved paper count changes the winner and Re
 S5 Full election on the stack: north's weight of 3 outweighs an approved POSTAL count               side by side    3               plurality-at-large    approved POSTAL          Alice 10, Bob 7, Carol 2    Alice     Alice 1, Bob 4, Carol 2     none
     [Tags]    scope:area.annotations
 S6 Full election on the stack: instant runoff transfers Carol's ballots and elects Bob 5 to 4 while a PAPER count is pending    side by side    1               instant-runoff        entered, not reviewed    Alice 4, Bob 5, Carol 0     Bob       no candidate totals, 5 valid ballots    none
-    [Tags]    scope:area.annotations
 S7 Full election on the stack: a disapproved paper count is left out of the tally                   side by side    1               plurality-at-large    disapproved PAPER        Alice 4, Bob 3, Carol 2     Alice     Alice 1, Bob 2, Carol 2     none
 S8 Full election on the stack: north's weight of 3 outweighs the same approved PAPER count as S2    side by side    3               plurality-at-large    approved PAPER           Alice 10, Bob 7, Carol 2    Alice     Alice 1, Bob 4, Carol 2     none
     [Tags]    scope:area.annotations
@@ -39,7 +38,6 @@ S9 Full election on the stack: instant runoff inside Region with North's weight 
     [Tags]    scope:area.annotations
 S10 Full election on the stack: an approved POSTAL count changes the winner for nested areas    inside Region   1               plurality-at-large    approved POSTAL          Alice 4, Bob 5, Carol 2     Bob       Alice 1, Bob 4, Carol 2     Alice 0, Bob 0, Carol 0
 S11 Full election on the stack: instant runoff without any paper count stores each area's valid ballots without candidate totals    side by side    1               instant-runoff        none                     Alice 4, Bob 5, Carol 0     Bob       no candidate totals, 5 valid ballots    none
-    [Tags]    scope:area.annotations
 
 *** Keywords ***
 Hold the election with

@@ -414,6 +414,15 @@ class EmptySelectionTests(unittest.TestCase):
         self.assertIn('chosen+=(--include "$2")', run_sh)
 
 
+SYNTHETIC_SECRET = "Qz7Xw9Kp3Lm2Vb8NcR4t"
+SYNTHETIC_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJyb2JvdC1wcm9iZSJ9.U2lnbmF0dXJlT2ZUaGVQcm9iZQ"
+
+
+def fragments_left(text, secret, size=5):
+    """Every run of `size` characters of `secret` that survives in `text`."""
+    return [secret[i : i + size] for i in range(len(secret) - size + 1) if secret[i : i + size] in text]
+
+
 class FailureSummaryTests(unittest.TestCase):
     OUTPUT = (
         "Importing the election event\n"
@@ -447,6 +456,26 @@ class FailureSummaryTests(unittest.TestCase):
             self.assertNotIn(secret, text)
         self.assertIn("Bearer <redacted token>", text)
         self.assertIn("password <redacted>", text)
+
+    def test_a_secret_straddling_either_cut_leaves_no_fragment(self):
+        from scripts.e2e.journeys import diagnostics
+
+        prefix = "Error: refused\n- "
+        head = prefix + "a" * (300 - len(prefix) - 8) + SYNTHETIC_SECRET + "\n"
+        tail = "later line " + SYNTHETIC_SECRET + "b" * 92 + "\n"
+        with mock.patch.dict(os.environ, {"ROBOT_PROBE_SECRET": SYNTHETIC_SECRET}):
+            self.assertIn(SYNTHETIC_SECRET[:8], (head + tail)[:300])
+            text = diagnostics.summary(head + tail, head_limit=300, tail_limit=100)
+        self.assertIn("[...]", text)
+        self.assertEqual(fragments_left(text, SYNTHETIC_SECRET), [])
+
+    def test_a_token_straddling_the_tail_cut_leaves_no_segment(self):
+        from scripts.e2e.journeys import diagnostics
+
+        output = "Error: refused\n\nsent " + SYNTHETIC_JWT + "c" * 60 + "\n"
+        text = diagnostics.summary(output, tail_limit=70)
+        for segment in SYNTHETIC_JWT.split("."):
+            self.assertEqual(fragments_left(text, segment), [])
 
     def test_a_long_head_is_cut_but_never_dropped(self):
         from scripts.e2e.journeys import diagnostics
@@ -1625,6 +1654,27 @@ class SeveralElectionsTests(unittest.TestCase):
         self.assertEqual(_error_messages("Error: refused\n\nCaused by:\n    0: bad key\nlater\n\nnext command"),
                          ["Error: refused", "Caused by:", "    0: bad key", "later"])  # fmt: skip
         self.assertEqual(_error_messages("Error: refused\n\nnext command\n"), ["Error: refused"])
+
+    def test_the_lines_an_import_refusal_logs_are_redacted(self):
+        from scripts.e2e.robot.battery.common import BatteryElection as module
+
+        library = module.BatteryElection()
+        library.client = mock.Mock(TENANT_ID="tenant")
+        task = {"created_at": "2026-01-01T00:00:00Z", "logs": [{"log_text": f"Error: bad {SYNTHETIC_JWT}"}]}
+        output = f"Error! import failed with {SYNTHETIC_SECRET}\n"
+        logged = []
+        with mock.patch.dict(os.environ, {"ROBOT_PROBE_PASSWORD": SYNTHETIC_SECRET}), \
+                mock.patch.object(library, "_runtime"), \
+                mock.patch.object(library, "_import", return_value=(1, output)), \
+                mock.patch.object(library, "_tasks", side_effect=[[], [task]]), \
+                mock.patch.object(module.logger, "info", side_effect=logged.append):  # fmt: skip
+            library.import_refused()
+        text = "\n".join(logged + [library.last_outcome.message])
+        self.assertIn("import failed with <redacted>", text)
+        self.assertIn("Error: bad <redacted token>", text)
+        self.assertEqual(fragments_left(text, SYNTHETIC_SECRET), [])
+        for segment in SYNTHETIC_JWT.split("."):
+            self.assertEqual(fragments_left(text, segment), [])
 
     def test_an_import_refusal_matches_display_and_debug_formatted_reasons(self):
         from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Outcome

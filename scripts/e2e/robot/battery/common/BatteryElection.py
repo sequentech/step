@@ -240,13 +240,13 @@ class BatteryElection:
         status, output = self._import()
         if status == 0 and not re.search(r"^Error!", output, re.MULTILINE):
             raise AssertionError("The import was accepted")
-        lines = diagnostics.error_head(output)
+        lines = diagnostics.error_head(diagnostics.redact(output))
         where = dict(tenant, execution_status={"_eq": "FAILED"})
         if before:
             where["created_at"] = {"_gt": before[0]["created_at"]}
         failed = self._tasks(where, 5)
         reasons = [
-            entry.get("log_text", "") if isinstance(entry, dict) else str(entry)
+            diagnostics.redact(entry.get("log_text", "") if isinstance(entry, dict) else str(entry))
             for row in failed
             for entry in row["logs"] or []
             if "Error" in str(entry)

@@ -121,6 +121,10 @@ report lists each pair with the rows holding it.
 `check_harness.py` and `scan_artifacts.py` are supplementary: lane tags and
 stray cargo workspaces, and credentials in the files CI uploads.
 
+Failure messages mask tokens and the values (8 characters or more) of environment variables whose
+names mark them as credentials, before any cut (`journeys/diagnostics.py`). That masking is keyed
+on variable names, so `scan_artifacts.py` remains the guard for every report CI publishes.
+
 ## Review dispositions
 
 - REVIEW-2 M5 (development values refused only where credentials go): changed in `6c74e0892`, so
@@ -128,6 +132,4 @@ stray cargo workspaces, and credentials in the files CI uploads.
   integration stream in the task checkout: 22 positional-only values in 11 file shapes were all
   refused, and the 18 long values are refused anywhere. Not yet re-probed by the reviewer.
 - REVIEW-2 M10 (two refusals repeated across `election/` and `portal/` under different wording):
-  kept. Each suite checks the same lane-core publication refusal from its own family, and a
-  refusal only ever counts as refusal evidence, never as behaviour or integration, so the repeat
-  adds no coverage to any count.
+  fixed in `277834532`, which removed the two portal copies; `election/` keeps each refusal once.

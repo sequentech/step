@@ -62,7 +62,11 @@ def redact(text, environ=os.environ):
 
 
 def summary(output, head_limit=4000, tail_limit=1200):
-    """The error chain's head first, then the end of the output without backtraces."""
+    """The error chain's head first, then the end of the output without backtraces.
+
+    Redaction comes before either cut, so a cut never leaves part of a secret behind.
+    """
+    output = redact(output)
     head = "\n".join(error_head(output))
     if len(head) > head_limit:
         head = head[:head_limit] + "\n[...]"
@@ -72,4 +76,4 @@ def summary(output, head_limit=4000, tail_limit=1200):
     parts = [head] if head else []
     if tail and tail not in head:
         parts.append(tail)
-    return redact("\n--- end of the output ---\n".join(parts))
+    return "\n--- end of the output ---\n".join(parts)
