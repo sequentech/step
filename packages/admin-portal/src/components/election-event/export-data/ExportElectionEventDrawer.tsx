@@ -12,6 +12,7 @@ import {IPermissions} from "@/types/keycloak"
 import {Dialog} from "@sequentech/ui-essentials"
 import {Checkbox, FormControlLabel, FormGroup} from "@mui/material"
 import {styled} from "@mui/material/styles"
+import {requiresEncryption} from "./exportEncryption"
 import {useWidgetStore} from "@/providers/WidgetsContextProvider"
 import {ETasksExecution} from "@/types/tasksExecution"
 import {WidgetProps} from "@/components/Widget"
@@ -84,12 +85,20 @@ export const ExportElectionEventDrawer: React.FC<ExportWrapperProps> = ({
         setIntegrationSecrets(false)
     }
 
+    const passwordForced = requiresEncryption({
+        bulletinBoard,
+        activityLogs,
+        publications,
+        reports,
+        applications,
+    })
+
     const confirmExportAction = async () => {
         console.log("CONFIRM EXPORT")
         setOpenExport(false)
         const currWidget: WidgetProps = addWidget(ETasksExecution.EXPORT_ELECTION_EVENT, true)
         setLoadingExport(true)
-        const isEncrypted = encryptWithPassword || bulletinBoard || reports || applications
+        const isEncrypted = encryptWithPassword || passwordForced
 
         try {
             const {data: exportElectionEventData, errors} = await exportElectionEvent({
@@ -200,7 +209,7 @@ export const ExportElectionEventDrawer: React.FC<ExportWrapperProps> = ({
                         className="export-encrypt-with-password"
                         label={String(t("electionEventScreen.export.encryptWithPassword"))}
                     />
-                    {!encryptWithPassword && (bulletinBoard || reports || applications) ? (
+                    {!encryptWithPassword && passwordForced ? (
                         <Typography
                             variant="body2"
                             color="text.secondary"

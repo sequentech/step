@@ -2749,7 +2749,7 @@ const spanishTranslation: TranslationType = {
                     "La exportación puede ser una operación larga. ¿Estás seguro de que deseas exportar los registros?",
                 encryptWithPassword: "Cifrar con Contraseña",
                 passwordForcedNote:
-                    "El archivo se protegerá con contraseña de todos modos: los informes, las solicitudes y los datos del tablón se cifran siempre. Marca la casilla para incluir también los campos secretos de votante descifrados.",
+                    "El archivo se protegerá con contraseña de todos modos: los informes, las solicitudes, los datos del tablón, los registros de actividad y las publicaciones se cifran siempre. Marca la casilla para incluir también los campos secretos de votante descifrados.",
                 integrationSecrets: "Secretos de integración (credenciales de servicio)",
                 integrationSecretsNote:
                     "Una vez descifrado, el archivo contendrá en claro el secreto de liveness de Scanovate. Mantén en secreto el archivo y su contraseña, e impórtalo solo donde deba usarse ese servicio de Liveness Plus.",
