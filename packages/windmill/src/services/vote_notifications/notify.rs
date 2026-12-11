@@ -14,9 +14,9 @@ use crate::services::vote_notifications::event::{
     all_ballots_cast, load_vote, required_elections, Vote, VoterEvent,
 };
 use crate::services::vote_notifications::keys::KeyRing;
-use crate::services::vote_notifications::settings::{self, Settings};
+use crate::services::vote_notifications::settings::{self, Settings, DEFAULT_RETRY_WINDOW_SECS};
 use anyhow::{anyhow, Context, Result};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use deadpool_postgres::{GenericClient, Pool};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -82,6 +82,8 @@ pub enum Notified {
 /// What an attempt is logged with.
 #[derive(Default)]
 struct Detail {
+    /// When the retry window ends, once the vote and the settings are read.
+    window_ends: Option<DateTime<Utc>>,
     notification_id: Option<Uuid>,
     contract: Option<String>,
     http_status: Option<u16>,
@@ -111,10 +113,19 @@ pub async fn notify_vote_cast(
     let outcome = match attempt_once(pool, http, cast, attempt, &mut detail).await {
         Ok(outcome) => outcome,
         // The database, the settings, the key or the contract: they may come
-        // back, and without them the retry window is not known either.
+        // back. While the vote or the settings cannot be read the retry
+        // window is not known, and the attempts of the default one are made.
         Err(err) => {
             detail.error = Some(format!("{err:#}"));
-            Notified::Retry(MAX_DELAY)
+            let over = match detail.window_ends {
+                Some(window_ends) => Utc::now() + MAX_DELAY >= window_ends,
+                None => u64::from(attempt) >= DEFAULT_RETRY_WINDOW_SECS / MAX_DELAY.as_secs(),
+            };
+            if over {
+                Notified::Expired
+            } else {
+                Notified::Retry(MAX_DELAY)
+            }
         }
     };
     // Neither the request nor the voter is logged.
@@ -181,7 +192,9 @@ async fn attempt_once(
         else {
             return Ok(Notified::Nothing("no_settings"));
         };
-        let expired = Utc::now() >= vote.created_at + settings.retry_window();
+        let window_ends = vote.created_at + settings.retry_window();
+        detail.window_ends = Some(window_ends);
+        let expired = Utc::now() >= window_ends;
         if vote.is_in_progress() {
             // Its confirmation is still to come.
             return Ok(if expired {

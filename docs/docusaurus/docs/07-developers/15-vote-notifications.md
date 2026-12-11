@@ -11,8 +11,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 An election event can tell a system outside the platform that a voter has
 finished voting. Windmill sends a signed HTTP request when a plugin asks for
 one. What is sent, to whom, and how the answer is read are the plugin's: the
-contract with the receiver. Storing, signing keys, sending and retrying are
-Windmill's, and are the same for any plugin.
+contract with the receiver. Signing keys, sending and retrying are Windmill's,
+and are the same for any plugin.
 
 A typical plugin notifies once per voter, when the voter has cast every
 ballot available to them. The example plugin in
@@ -21,7 +21,10 @@ ballot available to them. The example plugin in
 
 The browser redirect at the end of voting is best effort, because the voter
 can close the tab before it happens. A notification does not depend on the
-browser.
+browser. It is best effort too, in a narrower way: nothing is stored for a
+notification, so one can be lost or arrive twice (see
+[Delivery guarantee](#delivery-guarantee)), and the
+[reconciliation](#reconciliation) lists every voter whatever was delivered.
 
 ## Settings
 
@@ -45,7 +48,7 @@ annotation. Its value is JSON, written as a string like any other annotation:
 
 | Field | Meaning |
 |---|---|
-| `retry_window_secs` | How long a notification is retried, from when it was stored. Default 86,400 (24 hours), at most 10 years. |
+| `retry_window_secs` | How long a notification is retried, counted from its vote. Default 86,400 (24 hours), at most 10 years. |
 | `keys` | The signing keys, without their private part (see [Keys](#keys)). |
 | `plugin` | The name of the plugin that holds the contract, as its manifest gives it. |
 | `config` | The plugin's own settings. Windmill passes them to the plugin as they are. |
@@ -65,11 +68,11 @@ public bucket and of the private bucket. A plugin with a contract that must
 not be downloadable goes in the private bucket. Only files with a `.wasm`
 name are loaded. Plugin names are unique: the public bucket is read first,
 and a second file that registers a name already taken is not loaded and is
-reported in the log. Every Windmill process that
-runs the relay or delivery, and the `vote_notifications` command, loads them;
-a new or changed plugin file needs those processes restarted. While the
-plugin of an election event is not loaded, its voter events and notifications
-wait, and nothing is lost.
+reported in the log. Every Windmill worker that runs the notification task,
+and the `vote_notifications` command, loads them; a new or changed plugin
+file needs those processes restarted. While the plugin of an election event
+is not loaded, its notifications are retried every 5 minutes until their
+retry window ends.
 
 A plugin never sees a private key. It asks the host to sign, and the host
 signs with the active key of the election event the hook was called for.
@@ -84,7 +87,7 @@ with the key's `kid` in its header and these claims:
 |---|---|
 | `iss`, `aud` | From the settings. |
 | `iat`, `exp` | When the request was signed, and 300 seconds later. |
-| `jti`, `notification_id` | The notification's ID. It is the same on every attempt. |
+| `jti`, `notification_id` | The notification's ID. It is made of the election event, the plugin's name and the key, so it is the same on every attempt, on a repeat and in the reconciliation. |
 | `election_event_id` | The election event. |
 | `realm` | The election event's Keycloak realm. |
 | `voter_id` | The voter's username. |
@@ -95,48 +98,50 @@ The request never carries the area, the ballot, its content or its tracker.
 | Answer | Effect |
 |---|---|
 | `2xx` | Delivered. Final. |
-| `429`, `5xx`, `401` | Sent again: after the `Retry-After` of a `429` (seconds or an HTTP date), otherwise after a backoff that doubles from 1 second up to 15 minutes, with jitter. |
+| `429`, `5xx`, `401` | Sent again: after the `Retry-After` of a `429` (seconds or an HTTP date), otherwise after a backoff that doubles from 1 second up to 5 minutes, with jitter. |
 | Any other `4xx` | Failed. Final, not sent again. |
 
-A JSON answer can carry a `code`, which is stored with the notification. A
+A JSON answer can carry a `code`, which is logged with the attempt. A
 network error or a timeout (10 seconds) is retried with the backoff. A delay
-the receiver asks for is kept between 1 second and 15 minutes. The request is
+the receiver asks for is kept between 1 second and 5 minutes. The request is
 signed again for every attempt.
 
-The receiver must tolerate duplicates, by `notification_id`: delivery is at
-least once.
+The receiver must accept repeats, by `notification_id`: the same notification
+can arrive more than once.
 
 ## How it works
 
-1. **The vote.** When the election event has the annotation, the vote's
-   transaction stores a row in `sequent_backend.voter_event_outbox`, so an
-   accepted vote always has its event and a refused vote has none.
-2. **The relay.** The `relay_voter_event_outbox` beat task (every 2 seconds,
-   `--voter-events-interval`) resolves each row from committed data and
-   deletes it. When the voter has a valid vote in every election they have a
-   ballot to cast in (see below), the same transaction stores a row in
-   `sequent_backend.notification_outbox`, unique per election event and
-   voter. A revote, or two votes committed at the same moment, stores no
-   second notification.
-3. **Delivery.** The `deliver_vote_notifications` beat task (every 2 seconds,
-   `--vote-notifications-interval`) claims the notifications that are due for
-   a 120-second lease, sends each outside any transaction and records the
-   result. A notification whose attempt never reported back is sent again
-   when its lease ends. If the earlier attempt reports after that, only a
-   delivery is recorded.
+1. **The vote.** When the election event has the annotation, an accepted
+   vote sends the `notify_vote_cast` task once its transaction is committed.
+   A refused vote sends none. The vote stands whatever happens to the task.
+2. **The task.** It builds the voter event from the committed votes: the
+   event's `event_id` is the vote's ID and its `cast_at` the vote's time. It
+   asks the plugin for the event's key. With no key there is no notification.
+   If the voter's previous vote already gave the same key, that vote sent
+   the notification and this one is a duplicate: a voter who votes again
+   after finishing is not notified of again.
+3. **The request.** The task asks the plugin for the request, signs it, sends
+   it outside any transaction and gives the answer to the plugin to read.
+4. **Retries.** An attempt that must be repeated ends the task with a retry
+   of its own delay: 1 second doubling up to 5 minutes, with jitter, or the
+   delay the endpoint asks for, capped the same. Retries end when the retry
+   window, counted from the vote, ends.
 
-The relay runs on the electoral log beat queue, like the other outbox relay.
+Nothing is stored for a notification: there are no tables, and the task in
+the broker is its only state. The task calls a system outside the platform,
+so it runs on the communication queue. It is acknowledged when it ends, so a
+worker that stops with it leaves it to another worker.
 
 ### When a voter has cast all their ballots
 
-The relay counts the elections the voting portal gives the voter a ballot
+The task counts the elections the voting portal gives the voter a ballot
 for: those with a published ballot style for the area the voter voted in,
 without
 
 - the elections the voter's session was not authorized for. The elections
-  in the session's `authorized-election-ids` claim are stored with each
-  vote's row in the outbox, so a voter restricted to some of the area's
-  elections is finished once those have a vote;
+  in the session's `authorized-election-ids` claim travel with the vote's
+  task, so a voter restricted to some of the area's elections is finished
+  once those have a vote;
 - the elections whose published ballot style has only acclaimed contests.
   The voting portal shows such an election and casts no ballot for it.
 
@@ -145,30 +150,38 @@ has a valid vote of theirs. The notification follows the last of those
 votes, so it can precede the voter's visit to an election with only
 acclaimed contests. An election whose ballot style has no contests, or
 cannot be read, is waited for.
-Delivery calls a system outside the platform, so it runs on the communication
-queue, where a slow endpoint cannot delay the relays.
 
-A row of the voter event outbox is resolved for the vote that stored it, with
-that vote's time, once the vote is valid:
+A vote that waits for an external confirmation (still in progress) has its
+task retried until the vote is valid; a vote that was discarded gives no
+notification. While the settings or a signing key cannot be read, or the
+plugin is not loaded, the task is retried every 5 minutes. If the annotation
+was removed, the task ends with nothing sent.
 
-- A vote that is still in progress keeps its row waiting. The row is dropped
-  if the vote is discarded, or if it is still in progress after 24 hours.
-  Waiting rows do not delay those of valid votes.
-- While the settings cannot be read or their plugin is not loaded, rows
-  wait. If the annotation was removed, they are dropped. The rows of an
-  election event that waits do not delay those of other election events: a
-  run reports the election event once and passes over its rows.
+### Delivery guarantee
 
-A notification that is not delivered within the retry window becomes
-`expired`; so does one whose last attempt never reported back, once the
-window has ended. While the settings or a signing key cannot be read, or the
-plugin is not loaded, the notification is retried every 15 minutes. Rows of `notification_outbox` are
-never deleted: they are the record a reconciliation is built from.
+Delivery is best effort:
 
-Every attempt logs one line, `Delivery attempt`, with the notification ID,
-election event, attempt number, HTTP status, code and outcome. Request
-bodies, the endpoint and voters are not logged. Windmill exports no metrics
-for notifications.
+- A notification is lost when its task cannot be sent after the commit
+  (logged as `The vote notification task could not be sent` or `Timed out
+  sending the vote notification task`), or when the broker loses the task.
+- A notification that is not delivered within the retry window is given up
+  (`expired`), and one the endpoint refuses for good is not sent again
+  (`failed`).
+- The same notification can arrive more than once, with the same ID: when a
+  worker stops after sending and another repeats the task, when an answer is
+  lost, or when two votes of a voter are committed at the same moment.
+- There is no record of what was delivered other than the log.
+
+The [reconciliation](#reconciliation) is what closes the gap: it is built
+from the votes, not from what was sent.
+
+Every attempt logs one line, `Vote notification attempt`, with
+`cast_vote_id`, `election_event_id`, `notification_id`, `contract`,
+`attempt`, `http_status`, `code`, `error`, `retry_in_secs` and `outcome`:
+`delivered`, `failed`, `expired`, `retry`, or why nothing was sent
+(`no_notification`, `duplicate`, `refused`, `no_settings`, `no_vote`,
+`vote_not_valid`). Request bodies, the endpoint and voters are not logged.
+Windmill exports no metrics for notifications.
 
 ## Keys
 
@@ -209,7 +222,17 @@ The file is what the plugin's reconciliation hook answers. With the example
 plugin it is one compact JWS, signed like a notification, with `iss`, `aud`,
 `iat`, `reconciliation_id`, `election_event_id`, `realm`, `generated_at`,
 `total_voters` and `votes`: the `notification_id`, `voter_id` and `voted_at`
-of every notification on record for the election event, whatever its status.
+of every notification the votes on record give.
+
+The document is built from the election event's valid votes, replayed in
+order: one entry per key, of the first vote that gave it, whether or not its
+notification was delivered. Usernames are read from the identity provider's
+database. Its IDs are the ones the notifications carried.
+
+The elections a session was authorized for are not on record, so here every
+voter is taken to have a ballot in all the elections of their area: a voter
+authorized for only some of them is listed once they have voted in all of
+the area's.
 
 ## Tests
 
@@ -233,9 +256,9 @@ END $$;
 export CAST_VOTE_TEST_DATABASE_URL=…
 export VOTE_NOTIFICATIONS_TEST_PLUGIN_WASM=…/wasm32-wasip2/release/vote_notification_example.wasm
 
-# The vote's event and the relay
+# The vote's event and its task
 cargo test -p windmill --lib \
-  services::insert_cast_vote::voter_event_tests -- --include-ignored --test-threads=1
+  services::vote_notifications::event_tests -- --include-ignored --test-threads=1
 
 # Keys, delivery to a mock endpoint and reconciliation
 cargo test -p windmill --lib \

@@ -1557,7 +1557,3 @@ mod tests;
 #[cfg(test)]
 #[path = "insert_cast_vote_outbox_tests.rs"]
 mod outbox_tests;
-
-#[cfg(test)]
-#[path = "insert_cast_vote_voter_event_tests.rs"]
-mod voter_event_tests;

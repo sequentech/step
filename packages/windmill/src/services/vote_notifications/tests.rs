@@ -4,25 +4,26 @@
 
 //! Vote notifications against a real PostgreSQL and a mock endpoint, with
 //! synthetic data: settings in an election event's annotation, keys in the
-//! secrets, delivery, retries and reconciliation, with the example plugin
+//! secrets, synthetic votes, the attempts of the notification task and the
+//! reconciliation, with the example plugin
 //! (`packages/plugins/vote_notification_example`) as the contract. Run with
 //! `CAST_VOTE_TEST_DATABASE_URL=… VOTE_NOTIFICATIONS_TEST_PLUGIN_WASM=…
-//! cargo test -p windmill --lib
-//! services::vote_notifications::tests -- --include-ignored
-//! --test-threads=1`. The tests share the notification table, so they must
-//! not run in parallel.
+//! cargo test -p windmill --lib services::vote_notifications --
+//! --include-ignored --test-threads=1`. The database has no foreign keys
+//! enforced: the votes name areas that have no row.
 
-use super::delivery::{http_client, Deliverer};
+use super::backoff::{BASE_DELAY, MAX_DELAY};
 use super::keys::{generate_and_store, secret_name, KeyAlgorithm, KeyConfig, PublicKey};
-use super::reconcile::reconcile;
-use super::settings::{self, ANNOTATION};
-use super::store::{self, AttemptDetail, AttemptResult, Status, Store};
+use super::notify::{http_client, notification_id, notify_vote_cast, Notified, VoteCast};
+use super::reconcile::{reconcile_votes, valid_votes};
+use super::settings::ANNOTATION;
+use crate::services::cast_votes::CastVoteStatus;
 use crate::services::plugins_manager::plugin_manager::init_plugin_manager_with;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use deadpool_postgres::Pool;
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use serde_json::{json, Value};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -30,7 +31,9 @@ use tokio::net::TcpListener;
 use uuid::Uuid;
 
 const MASTER_SECRET: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
-const DAY: u64 = 86_400;
+pub(super) const DAY: u64 = 86_400;
+/// What the mock endpoint's `429` asks to wait.
+const RETRY_AFTER_SECS: u64 = 7;
 /// The name of the example plugin, and so of its contract.
 pub(crate) const EXAMPLE_PLUGIN: &str = "vote-notification-example";
 /// Seconds a notification signed by the example plugin is valid for.
@@ -51,13 +54,14 @@ struct Received {
 }
 
 /// An HTTP endpoint that answers from a script, then with `202 accepted`.
-struct MockEndpoint {
-    url: String,
+/// A `429` asks to be sent again after [`RETRY_AFTER_SECS`].
+pub(super) struct MockEndpoint {
+    pub(super) url: String,
     received: Arc<Mutex<Vec<Received>>>,
 }
 
 impl MockEndpoint {
-    async fn start(script: &[(u16, &'static str)]) -> Self {
+    pub(super) async fn start(script: &[(u16, &'static str)]) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = Self {
             url: format!("http://{}/notifications", listener.local_addr().unwrap()),
@@ -93,9 +97,14 @@ impl MockEndpoint {
                 let (status, body) = script
                     .pop_front()
                     .unwrap_or((202, r#"{"code":"accepted"}"#));
+                let retry_after = if status == 429 {
+                    format!("Retry-After: {RETRY_AFTER_SECS}\r\n")
+                } else {
+                    String::new()
+                };
                 let response = format!(
                     "HTTP/1.1 {status} Scripted\r\nContent-Type: application/json\r\n\
-                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                     {retry_after}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 stream.write_all(response.as_bytes()).await.unwrap();
@@ -104,7 +113,7 @@ impl MockEndpoint {
         endpoint
     }
 
-    fn bodies(&self) -> Vec<String> {
+    pub(super) fn bodies(&self) -> Vec<String> {
         self.received
             .lock()
             .unwrap()
@@ -114,12 +123,16 @@ impl MockEndpoint {
     }
 }
 
-struct Fixture {
-    pool: Pool,
-    client: deadpool_postgres::Client,
-    tenant: Uuid,
-    event: Uuid,
-    public_keys: Vec<PublicKey>,
+/// An election event with vote notifications, one area and one election
+/// published for it.
+pub(super) struct Fixture {
+    pub(super) pool: Pool,
+    pub(super) client: deadpool_postgres::Client,
+    pub(super) tenant: Uuid,
+    pub(super) event: Uuid,
+    pub(super) area: Uuid,
+    pub(super) election: Uuid,
+    pub(super) public_keys: Vec<PublicKey>,
 }
 
 fn key(kid: &str, active_from: DateTime<Utc>) -> KeyConfig {
@@ -130,14 +143,18 @@ fn key(kid: &str, active_from: DateTime<Utc>) -> KeyConfig {
     }
 }
 
-fn one_key() -> Vec<KeyConfig> {
+pub(super) fn one_key() -> Vec<KeyConfig> {
     vec![key("key-1", Utc::now() - ChronoDuration::hours(1))]
 }
 
+pub(super) fn username_of(voter: &str) -> String {
+    format!("username-of-{voter}")
+}
+
 impl Fixture {
-    /// A clean notification table and an election event whose annotation
-    /// sends to `url`, with `keys` generated and stored in the secrets.
-    async fn new(url: &str, keys: Vec<KeyConfig>, retry_window_secs: u64) -> Self {
+    /// An election event whose annotation sends to `url`, with `keys`
+    /// generated and stored in the secrets.
+    pub(super) async fn new(url: &str, keys: Vec<KeyConfig>, retry_window_secs: u64) -> Self {
         load_example_plugin().await;
         std::env::set_var("SECRETS_BACKEND", "EnvVarMasterSecret");
         std::env::set_var("MASTER_SECRET", MASTER_SECRET);
@@ -152,10 +169,6 @@ impl Fixture {
             )
             .unwrap();
         let mut client = pool.get().await.unwrap();
-        client
-            .execute("DELETE FROM sequent_backend.notification_outbox", &[])
-            .await
-            .unwrap();
         let (tenant, event) = (Uuid::new_v4(), Uuid::new_v4());
         let transaction = client.transaction().await.unwrap();
         let mut public_keys = Vec::new();
@@ -172,6 +185,8 @@ impl Fixture {
             client,
             tenant,
             event,
+            area: Uuid::new_v4(),
+            election: Uuid::new_v4(),
             public_keys,
         };
         let settings = json!({
@@ -194,99 +209,149 @@ impl Fixture {
             )
             .await
             .unwrap();
+        fixture.open_election(fixture.election).await;
+        fixture
+            .publish(true, &[(fixture.election, fixture.area)])
+            .await;
         fixture
     }
 
-    /// Stores the notification of `voter`, as the relay does for a voter who
-    /// cast all their ballots. Returns whether it was new.
-    async fn notify(&self, voter: &str) -> bool {
-        let settings = settings::load(&self.client, &self.tenant, &self.event)
+    /// The row of an election, which lets its voters vote again.
+    async fn open_election(&self, election: Uuid) {
+        self.client
+            .execute(
+                r#"INSERT INTO sequent_backend.election
+                    (id, tenant_id, election_event_id, num_allowed_revotes, status)
+                VALUES ($1, $2, $3, 10, '{"voting_status":"OPEN"}')"#,
+                &[&election, &self.tenant, &self.event],
+            )
+            .await
+            .unwrap();
+    }
+
+    /// A ballot publication with one ballot style for each
+    /// `(election, area)`.
+    pub(super) async fn publish(&self, published: bool, styles: &[(Uuid, Uuid)]) {
+        let publication: Uuid = self
+            .client
+            .query_one(
+                "INSERT INTO sequent_backend.ballot_publication \
+                 (tenant_id, election_event_id, is_generated, published_at) \
+                 VALUES ($1, $2, true, CASE WHEN $3 THEN now() END) RETURNING id",
+                &[&self.tenant, &self.event, &published],
+            )
             .await
             .unwrap()
-            .unwrap();
-        let event = json!({
-            "event_id": Uuid::new_v4(),
-            "type": "vote_cast",
-            "tenant_id": self.tenant,
-            "election_event_id": self.event,
-            "election_id": Uuid::new_v4(),
-            "voter_id": voter,
-            "username": format!("username-of-{voter}"),
-            "cast_at": Utc::now(),
-            "all_ballots_cast": true,
-        });
-        store::insert(
-            &self.client,
-            EXAMPLE_PLUGIN,
-            &self.tenant,
-            &self.event,
-            voter,
-            &event,
-            settings.retry_window(),
-        )
-        .await
-        .unwrap()
-    }
-
-    fn store(&self) -> Store {
-        Store::new(self.pool.clone())
-    }
-
-    fn deliverer(&self) -> Deliverer {
-        Deliverer {
-            pool: self.pool.clone(),
-            http: http_client().unwrap(),
-            batch: 10,
-            concurrency: 4,
+            .get(0);
+        for (election, area) in styles {
+            self.client
+                .execute(
+                    "INSERT INTO sequent_backend.ballot_style \
+                     (tenant_id, election_event_id, election_id, area_id, \
+                      ballot_publication_id) VALUES ($1, $2, $3, $4, $5)",
+                    &[&self.tenant, &self.event, election, area, &publication],
+                )
+                .await
+                .unwrap();
         }
     }
 
-    async fn pending(&self) -> i64 {
+    /// Another election published for the fixture's area.
+    pub(super) async fn add_election(&self) -> Uuid {
+        let election = Uuid::new_v4();
+        self.open_election(election).await;
+        self.publish(true, &[(election, self.area)]).await;
+        election
+    }
+
+    /// Stores a vote of `voter` in `election` with `status`, as the cast
+    /// vote path leaves it, and returns its ID.
+    pub(super) async fn vote_as(
+        &self,
+        voter: &str,
+        election: Uuid,
+        status: CastVoteStatus,
+    ) -> Uuid {
         self.client
             .query_one(
-                "SELECT count(*) FROM sequent_backend.notification_outbox \
-                 WHERE status = 'pending'",
-                &[],
+                "INSERT INTO sequent_backend.cast_vote \
+                 (tenant_id, election_event_id, election_id, area_id, voter_id_string, \
+                  status, created_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp()) RETURNING id",
+                &[
+                    &self.tenant,
+                    &self.event,
+                    &election,
+                    &self.area,
+                    &voter,
+                    &status.to_string(),
+                ],
             )
             .await
             .unwrap()
             .get(0)
     }
 
-    /// Runs delivery until nothing is pending, for at most twenty seconds.
-    async fn deliver_all(&self) {
-        let deliverer = self.deliverer();
-        for _ in 0..200 {
-            deliverer.run_once().await.unwrap();
-            if self.pending().await == 0 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        panic!("notifications are still pending");
+    /// A valid vote of `voter` in `election`.
+    pub(super) async fn vote(&self, voter: &str, election: Uuid) -> Uuid {
+        self.vote_as(voter, election, CastVoteStatus::Valid).await
     }
 
-    /// Status, attempts, last HTTP status and last code of a voter's
-    /// notification.
-    async fn row(&self, voter: &str) -> (String, i32, Option<i32>, Option<String>) {
-        let row = self
-            .client
-            .query_one(
-                "SELECT status, attempts, last_http_status, last_code \
-                 FROM sequent_backend.notification_outbox \
-                 WHERE plugin = $1 AND election_event_id = $2 AND key = $3",
-                &[&EXAMPLE_PLUGIN, &self.event, &voter],
+    pub(super) async fn set_status(&self, vote: Uuid, status: CastVoteStatus) {
+        self.client
+            .execute(
+                "UPDATE sequent_backend.cast_vote SET status = $2 WHERE id = $1",
+                &[&vote, &status.to_string()],
             )
             .await
             .unwrap();
-        (row.get(0), row.get(1), row.get(2), row.get(3))
     }
 
-    async fn last_error(&self, voter: &str) -> String {
+    /// Moves the time a vote was cast into the past.
+    async fn age(&self, vote: Uuid, secs: f64) {
+        self.client
+            .execute(
+                "UPDATE sequent_backend.cast_vote \
+                 SET created_at = created_at - make_interval(secs => $2) WHERE id = $1",
+                &[&vote, &secs],
+            )
+            .await
+            .unwrap();
+    }
+
+    /// What the task of the vote carries.
+    pub(super) fn cast(&self, vote: Uuid, voter: &str) -> VoteCast {
+        VoteCast {
+            tenant_id: self.tenant,
+            election_event_id: self.event,
+            cast_vote_id: vote,
+            username: Some(username_of(voter)),
+            authorized_election_ids: None,
+        }
+    }
+
+    /// One attempt of the task of the vote.
+    pub(super) async fn notify(&self, vote: Uuid, voter: &str, attempt: u32) -> Notified {
+        notify_vote_cast(
+            &self.pool,
+            &http_client().unwrap(),
+            &self.cast(vote, voter),
+            attempt,
+        )
+        .await
+    }
+
+    /// The ID of the notification of `voter`, whom the example plugin keys
+    /// notifications by.
+    fn notification_id(&self, voter: &str) -> String {
+        notification_id(&self.event, EXAMPLE_PLUGIN, voter).to_string()
+    }
+
+    async fn annotations(&self) -> Value {
         self.client
             .query_one(
-                "SELECT last_error FROM sequent_backend.notification_outbox WHERE key = $1",
-                &[&voter],
+                "SELECT annotations FROM sequent_backend.election_event WHERE id = $1",
+                &[&self.event],
             )
             .await
             .unwrap()
@@ -302,6 +367,26 @@ impl Fixture {
             .await
             .unwrap();
     }
+
+    /// Changes the settings in the annotation.
+    async fn change_settings(&self, change: impl FnOnce(&mut Value)) {
+        let annotations = self.annotations().await;
+        let mut settings: Value =
+            serde_json::from_str(annotations[ANNOTATION].as_str().unwrap()).unwrap();
+        change(&mut settings);
+        self.set_annotations(json!({ ANNOTATION: settings.to_string() }))
+            .await;
+    }
+}
+
+/// A delay of the backoff after `attempt` attempts: its jitter takes up to
+/// half of it away.
+fn is_backoff(outcome: &Notified, attempt: u32) -> bool {
+    let full = BASE_DELAY
+        .checked_mul(1 << (attempt - 1))
+        .unwrap()
+        .min(MAX_DELAY);
+    matches!(outcome, Notified::Retry(delay) if *delay <= full && *delay >= full / 2)
 }
 
 fn verified_claims(jws: &str, key: &PublicKey) -> Value {
@@ -329,31 +414,30 @@ fn verified(jws: &str, key: &PublicKey, mut validation: Validation) -> Value {
 
 #[tokio::test]
 #[ignore = "requires the disposable database fixture"]
-async fn a_notification_is_signed_posted_and_delivered_once_per_voter() {
+async fn a_notification_is_signed_posted_and_delivered_with_a_stable_id() {
     let endpoint = MockEndpoint::start(&[]).await;
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
 
-    assert!(fixture.notify("voter-1").await);
-    // A second vote that completes the same voter, as a revote or two votes
-    // committed together produce.
-    assert!(!fixture.notify("voter-1").await);
-    assert!(fixture.notify("voter-2").await);
-    fixture.deliver_all().await;
-    assert_eq!(fixture.deliverer().run_once().await.unwrap(), 0);
-
+    let first = fixture.vote("voter-1", fixture.election).await;
     assert_eq!(
-        fixture.row("voter-1").await,
-        (
-            "delivered".to_string(),
-            1,
-            Some(202),
-            Some("accepted".to_string())
-        )
+        fixture.notify(first, "voter-1", 1).await,
+        Notified::Delivered
     );
-    assert_eq!(fixture.row("voter-2").await.0, "delivered");
+    // The same task run again, as a worker that stopped before
+    // acknowledging it leaves it: sent again, as the same notification.
+    assert_eq!(
+        fixture.notify(first, "voter-1", 1).await,
+        Notified::Delivered
+    );
+    let second = fixture.vote("voter-2", fixture.election).await;
+    assert_eq!(
+        fixture.notify(second, "voter-2", 1).await,
+        Notified::Delivered
+    );
+
     let bodies = endpoint.bodies();
-    assert_eq!(bodies.len(), 2);
-    let mut voters = Vec::new();
+    assert_eq!(bodies.len(), 3);
+    let mut notified = Vec::new();
     for jws in &bodies {
         let header = decode_header(jws).unwrap();
         assert_eq!(header.kid.as_deref(), Some("key-1"));
@@ -370,10 +454,39 @@ async fn a_notification_is_signed_posted_and_delivered_once_per_voter() {
             claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap(),
             SIGNATURE_LIFETIME_SECS
         );
-        voters.push(claims["voter_id"].as_str().unwrap().to_string());
+        notified.push((
+            claims["voter_id"].as_str().unwrap().to_string(),
+            claims["jti"].as_str().unwrap().to_string(),
+        ));
     }
-    voters.sort();
-    assert_eq!(voters, ["username-of-voter-1", "username-of-voter-2"]);
+    assert_eq!(
+        notified,
+        [
+            (username_of("voter-1"), fixture.notification_id("voter-1")),
+            (username_of("voter-1"), fixture.notification_id("voter-1")),
+            (username_of("voter-2"), fixture.notification_id("voter-2")),
+        ]
+    );
+    assert_ne!(
+        fixture.notification_id("voter-1"),
+        fixture.notification_id("voter-2")
+    );
+    // The time of the vote, not of the attempt.
+    let cast_at: DateTime<Utc> = fixture
+        .client
+        .query_one(
+            "SELECT created_at FROM sequent_backend.cast_vote WHERE id = $1",
+            &[&first],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let voted_at = verified_claims(&bodies[0], &fixture.public_keys[0])["voted_at"]
+        .as_str()
+        .unwrap()
+        .parse::<DateTime<Utc>>()
+        .unwrap();
+    assert_eq!(voted_at.timestamp_millis(), cast_at.timestamp_millis());
     let head = endpoint.received.lock().unwrap()[0].head.clone();
     assert!(head.starts_with("POST /notifications HTTP/1.1"));
     assert!(head
@@ -383,9 +496,104 @@ async fn a_notification_is_signed_posted_and_delivered_once_per_voter() {
 
 #[tokio::test]
 #[ignore = "requires the disposable database fixture"]
+async fn a_voter_is_notified_of_by_the_vote_that_finishes_and_not_by_a_revote() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    let second = fixture.add_election().await;
+
+    // One election of two: nothing is due, and nothing is sent.
+    let partial = fixture.vote("voter-1", fixture.election).await;
+    assert_eq!(
+        fixture.notify(partial, "voter-1", 1).await,
+        Notified::Nothing("no_notification")
+    );
+    // Another voter's vote in the other election finishes nobody.
+    let other = fixture.vote("voter-2", second).await;
+    assert_eq!(
+        fixture.notify(other, "voter-2", 1).await,
+        Notified::Nothing("no_notification")
+    );
+    assert!(endpoint.bodies().is_empty());
+
+    let finishing = fixture.vote("voter-1", second).await;
+    assert_eq!(
+        fixture.notify(finishing, "voter-1", 1).await,
+        Notified::Delivered
+    );
+    // A revote in either election finds the notification already due.
+    for election in [second, fixture.election] {
+        let revote = fixture.vote("voter-1", election).await;
+        assert_eq!(
+            fixture.notify(revote, "voter-1", 1).await,
+            Notified::Nothing("duplicate")
+        );
+    }
+    assert_eq!(endpoint.bodies().len(), 1);
+
+    // A voter the receiver cannot be told about is refused by the contract.
+    let http = http_client().unwrap();
+    let finishing = fixture.vote("voter-4", fixture.election).await;
+    let last = fixture.vote("voter-4", second).await;
+    for vote in [finishing, last] {
+        let mut cast = fixture.cast(vote, "voter-4");
+        cast.username = None;
+        assert_eq!(
+            notify_vote_cast(&fixture.pool, &http, &cast, 1).await,
+            Notified::Nothing("refused")
+        );
+    }
+    assert_eq!(endpoint.bodies().len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable database fixture"]
+async fn a_vote_in_progress_is_waited_for_until_the_window_ends() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), 3600).await;
+
+    let vote = fixture
+        .vote_as("voter-1", fixture.election, CastVoteStatus::InProgress)
+        .await;
+    assert!(is_backoff(&fixture.notify(vote, "voter-1", 1).await, 1));
+    assert!(is_backoff(&fixture.notify(vote, "voter-1", 4).await, 4));
+    assert!(endpoint.bodies().is_empty());
+    // Once it is confirmed, the next attempt sends its notification.
+    fixture.set_status(vote, CastVoteStatus::Valid).await;
+    assert_eq!(
+        fixture.notify(vote, "voter-1", 5).await,
+        Notified::Delivered
+    );
+
+    // One that is never confirmed is given up when its window ends.
+    let unconfirmed = fixture
+        .vote_as("voter-2", fixture.election, CastVoteStatus::InProgress)
+        .await;
+    fixture.age(unconfirmed, 3601.0).await;
+    assert_eq!(
+        fixture.notify(unconfirmed, "voter-2", 9).await,
+        Notified::Expired
+    );
+    // A discarded vote, and one that is not there, have no notification.
+    fixture
+        .set_status(unconfirmed, CastVoteStatus::Discarded)
+        .await;
+    assert_eq!(
+        fixture.notify(unconfirmed, "voter-2", 10).await,
+        Notified::Nothing("vote_not_valid")
+    );
+    assert_eq!(
+        fixture.notify(Uuid::new_v4(), "voter-2", 1).await,
+        Notified::Nothing("no_vote")
+    );
+    assert_eq!(endpoint.bodies().len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable database fixture"]
 async fn temporary_answers_are_retried_and_a_refusal_is_final() {
     let endpoint = MockEndpoint::start(&[
         (503, ""),
+        (429, ""),
         (401, r#"{"code":"bad_signature"}"#),
         (200, r#"{"code":"duplicate_notification"}"#),
         (422, r#"{"code":"unknown_voter"}"#),
@@ -393,200 +601,35 @@ async fn temporary_answers_are_retried_and_a_refusal_is_final() {
     .await;
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
 
-    fixture.notify("voter-1").await;
-    fixture.deliver_all().await;
+    let vote = fixture.vote("voter-1", fixture.election).await;
+    assert!(is_backoff(&fixture.notify(vote, "voter-1", 1).await, 1));
+    // The delay the endpoint asks for replaces the backoff.
     assert_eq!(
-        fixture.row("voter-1").await,
-        (
-            "delivered".to_string(),
-            3,
-            Some(200),
-            Some("duplicate_notification".to_string())
-        )
+        fixture.notify(vote, "voter-1", 2).await,
+        Notified::Retry(Duration::from_secs(RETRY_AFTER_SECS))
+    );
+    assert!(is_backoff(&fixture.notify(vote, "voter-1", 3).await, 3));
+    assert_eq!(
+        fixture.notify(vote, "voter-1", 4).await,
+        Notified::Delivered
     );
     // Every attempt is signed again and names the same notification.
     let bodies = endpoint.bodies();
-    assert_eq!(bodies.len(), 3);
-    let ids: Vec<Value> = bodies
-        .iter()
-        .map(|jws| verified_claims(jws, &fixture.public_keys[0])["jti"].clone())
-        .collect();
-    assert!(ids.iter().all(|id| id == &ids[0]));
-
-    fixture.notify("voter-2").await;
-    fixture.deliver_all().await;
-    assert_eq!(
-        fixture.row("voter-2").await,
-        (
-            "failed".to_string(),
-            1,
-            Some(422),
-            Some("unknown_voter".to_string())
-        )
-    );
-    // A final failure is not sent again.
-    assert_eq!(fixture.deliverer().run_once().await.unwrap(), 0);
-    assert_eq!(endpoint.bodies().len(), 4);
-}
-
-#[tokio::test]
-#[ignore = "requires the disposable database fixture"]
-async fn an_attempt_that_never_reported_back_is_made_again() {
-    let endpoint = MockEndpoint::start(&[]).await;
-    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
-    fixture.notify("voter-1").await;
-
-    // A worker that stops after claiming: the attempt is counted, nothing is
-    // sent and nothing is recorded.
-    let claimed = fixture
-        .store()
-        .claim(10, Duration::from_millis(300))
-        .await
-        .unwrap();
-    assert_eq!(claimed.len(), 1);
-    // Within the lease no other claim takes it.
-    assert_eq!(fixture.deliverer().run_once().await.unwrap(), 0);
-    assert_eq!(fixture.row("voter-1").await.0, "pending");
-
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    fixture.deliver_all().await;
-    assert_eq!(
-        fixture.row("voter-1").await,
-        (
-            "delivered".to_string(),
-            2,
-            Some(202),
-            Some("accepted".to_string())
-        )
-    );
-    assert_eq!(endpoint.bodies().len(), 1);
-}
-
-#[tokio::test]
-#[ignore = "requires the disposable database fixture"]
-async fn an_unreported_attempt_is_not_repeated_after_the_window() {
-    let endpoint = MockEndpoint::start(&[]).await;
-    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
-    fixture.notify("voter-1").await;
-    // A second notification that was never attempted keeps its first attempt.
-    fixture.notify("voter-2").await;
-    let claimed = fixture
-        .store()
-        .claim(1, Duration::from_millis(100))
-        .await
-        .unwrap();
-    assert_eq!(claimed.len(), 1);
-    // The window of both ends while the first attempt is out.
-    fixture
-        .client
-        .execute(
-            "UPDATE sequent_backend.notification_outbox SET expires_at = now()",
-            &[],
-        )
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-
-    fixture.deliver_all().await;
-    let attempted = claimed[0].event["voter_id"].as_str().unwrap();
-    let other = if attempted == "voter-1" {
-        "voter-2"
-    } else {
-        "voter-1"
-    };
-    assert_eq!(fixture.row(attempted).await.0, "expired");
-    assert_eq!(fixture.row(attempted).await.1, 1);
-    assert_eq!(fixture.row(other).await.0, "delivered");
-    assert_eq!(endpoint.bodies().len(), 1);
-}
-
-#[tokio::test]
-#[ignore = "requires the disposable database fixture"]
-async fn a_late_report_of_a_settled_notification_is_not_recorded() {
-    let endpoint = MockEndpoint::start(&[]).await;
-    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
-    fixture.notify("voter-1").await;
-    let first = fixture
-        .store()
-        .claim(10, Duration::from_millis(100))
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    // A second attempt, after the first one's lease, delivers it.
-    fixture.deliver_all().await;
-
-    let late = fixture
-        .store()
-        .record(
-            &first[0].id,
-            first[0].attempts,
-            &AttemptResult::Failed,
-            &AttemptDetail::default(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(late, None);
-    assert_eq!(fixture.row("voter-1").await.0, "delivered");
-}
-
-#[tokio::test]
-#[ignore = "requires the disposable database fixture"]
-async fn a_late_report_does_not_change_what_a_later_attempt_claimed() {
-    let endpoint = MockEndpoint::start(&[]).await;
-    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
-    fixture.notify("voter-1").await;
-    let store = fixture.store();
-    let first = store.claim(10, Duration::from_millis(100)).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    // A second attempt claims it after the first one's lease, and is out.
-    let second = store.claim(10, Duration::from_secs(60)).await.unwrap();
-    assert_eq!((first[0].attempts, second[0].attempts), (1, 2));
-
-    // The first attempt's retry or failure, reported now, changes nothing:
-    // the notification stays claimed by the second attempt.
-    for result in [AttemptResult::Retry(Duration::ZERO), AttemptResult::Failed] {
-        let late = store
-            .record(
-                &first[0].id,
-                first[0].attempts,
-                &result,
-                &AttemptDetail::default(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(late, None);
+    assert_eq!(bodies.len(), 4);
+    for jws in &bodies {
+        assert_eq!(
+            verified_claims(jws, &fixture.public_keys[0])["jti"],
+            json!(fixture.notification_id("voter-1"))
+        );
     }
-    assert_eq!(fixture.row("voter-1").await.0, "pending");
-    assert!(store
-        .claim(10, Duration::from_secs(60))
-        .await
-        .unwrap()
-        .is_empty());
+    assert_ne!(bodies[0], bodies[1]);
 
-    // Its delivery is recorded: the receiver has the notification.
-    let late = store
-        .record(
-            &first[0].id,
-            first[0].attempts,
-            &AttemptResult::Delivered,
-            &AttemptDetail::default(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(late, Some(Status::Delivered));
-    assert_eq!(fixture.row("voter-1").await.0, "delivered");
-    // And the second attempt's own report finds it settled.
-    let superseded = store
-        .record(
-            &second[0].id,
-            second[0].attempts,
-            &AttemptResult::Failed,
-            &AttemptDetail::default(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(superseded, None);
-    assert_eq!(fixture.row("voter-1").await.0, "delivered");
+    let refused = fixture.vote("voter-2", fixture.election).await;
+    assert_eq!(
+        fixture.notify(refused, "voter-2", 1).await,
+        Notified::Failed
+    );
+    assert_eq!(endpoint.bodies().len(), 5);
 }
 
 #[tokio::test]
@@ -597,22 +640,34 @@ async fn an_unreachable_endpoint_is_retried_until_the_window_ends() {
     let url = format!("http://{}/", unused.local_addr().unwrap());
     drop(unused);
 
-    let fixture = Fixture::new(&url, one_key(), DAY).await;
-    fixture.notify("voter-1").await;
-    assert_eq!(fixture.deliverer().run_once().await.unwrap(), 1);
-    let (status, attempts, http_status, _) = fixture.row("voter-1").await;
-    assert_eq!(
-        (status.as_str(), attempts, http_status),
-        ("pending", 1, None)
-    );
-    let error = fixture.last_error("voter-1").await;
-    assert!(!error.contains("127.0.0.1"), "the URL is logged: {error}");
+    let fixture = Fixture::new(&url, one_key(), 3600).await;
+    let vote = fixture.vote("voter-1", fixture.election).await;
+    assert!(is_backoff(&fixture.notify(vote, "voter-1", 1).await, 1));
+    // The longest wait between two attempts.
+    assert!(is_backoff(&fixture.notify(vote, "voter-1", 30).await, 30));
+    let Notified::Retry(longest) = fixture.notify(vote, "voter-1", 30).await else {
+        panic!("not retried");
+    };
+    assert!(longest <= MAX_DELAY);
 
-    // With no window left, the first failed attempt expires the notification.
-    let expiring = Fixture::new(&url, one_key(), 0).await;
-    expiring.notify("voter-2").await;
-    expiring.deliver_all().await;
-    assert_eq!(expiring.row("voter-2").await.0, "expired");
+    // The window is counted from the vote. A retry that would come after it
+    // is not made: the attempt is the last.
+    fixture.age(vote, 3590.0).await;
+    assert_eq!(fixture.notify(vote, "voter-1", 31).await, Notified::Expired);
+    // And after the window nothing is sent at all.
+    let endpoint = MockEndpoint::start(&[]).await;
+    fixture
+        .change_settings(|settings| settings["config"]["endpoint"] = json!(endpoint.url))
+        .await;
+    fixture.age(vote, 20.0).await;
+    assert_eq!(fixture.notify(vote, "voter-1", 32).await, Notified::Expired);
+    assert!(endpoint.bodies().is_empty());
+
+    // With no window, the first attempt finds the notification expired.
+    let expiring = Fixture::new(&endpoint.url, one_key(), 0).await;
+    let vote = expiring.vote("voter-2", expiring.election).await;
+    assert_eq!(expiring.notify(vote, "voter-2", 1).await, Notified::Expired);
+    assert!(endpoint.bodies().is_empty());
 }
 
 #[tokio::test]
@@ -628,11 +683,17 @@ async fn a_new_key_signs_from_its_active_from() {
     // Both public keys can be handed over before the second one signs.
     assert_eq!(fixture.public_keys.len(), 2);
 
-    fixture.notify("voter-1").await;
-    fixture.deliver_all().await;
+    let vote = fixture.vote("voter-1", fixture.election).await;
+    assert_eq!(
+        fixture.notify(vote, "voter-1", 1).await,
+        Notified::Delivered
+    );
     tokio::time::sleep(Duration::from_millis(1600)).await;
-    fixture.notify("voter-2").await;
-    fixture.deliver_all().await;
+    let vote = fixture.vote("voter-2", fixture.election).await;
+    assert_eq!(
+        fixture.notify(vote, "voter-2", 1).await,
+        Notified::Delivered
+    );
 
     let kids: Vec<String> = endpoint
         .bodies()
@@ -652,13 +713,18 @@ async fn election_events_sign_with_their_own_keys_through_the_one_plugin() {
     // Two election events with the same plugin and a key of the same name.
     let first = Fixture::new(&endpoints[0].url, one_key(), DAY).await;
     let second = Fixture::new(&endpoints[1].url, one_key(), DAY).await;
+    let mut attempts = Vec::new();
     for voter in 0..8 {
-        first.notify(&format!("first-{voter}")).await;
-        second.notify(&format!("second-{voter}")).await;
+        for fixture in [&first, &second] {
+            let name = format!("voter-{voter}");
+            let vote = fixture.vote(&name, fixture.election).await;
+            attempts.push(async move { fixture.notify(vote, &name, 1).await });
+        }
     }
-    // One delivery run takes both events' notifications, several at a time.
-    first.deliverer().run_once().await.unwrap();
-    first.deliver_all().await;
+    // The tasks of both events run at once.
+    for outcome in futures::future::join_all(attempts).await {
+        assert_eq!(outcome, Notified::Delivered);
+    }
 
     let decodes = |jws: &str, key: &PublicKey| {
         let mut validation = Validation::new(Algorithm::ES256);
@@ -682,51 +748,64 @@ async fn election_events_sign_with_their_own_keys_through_the_one_plugin() {
             assert!(!decodes(jws, &other.public_keys[0]));
         }
     }
+    // The same voter of another election event is another notification.
+    assert_ne!(
+        first.notification_id("voter-0"),
+        second.notification_id("voter-0")
+    );
 }
 
 #[tokio::test]
 #[ignore = "requires the disposable database fixture"]
-async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
+async fn a_notification_waits_while_its_settings_its_key_or_its_plugin_are_missing() {
     let endpoint = MockEndpoint::start(&[]).await;
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
-    fixture.notify("voter-1").await;
-    let annotations: Value = fixture
-        .client
-        .query_one(
-            "SELECT annotations FROM sequent_backend.election_event WHERE id = $1",
-            &[&fixture.event],
-        )
-        .await
-        .unwrap()
-        .get(0);
+    let vote = fixture.vote("voter-1", fixture.election).await;
+    let annotations = fixture.annotations().await;
 
     // The settings name a key that is not in the secrets.
-    let mut settings: Value =
-        serde_json::from_str(annotations[ANNOTATION].as_str().unwrap()).unwrap();
-    settings["keys"][0]["kid"] = json!("key-missing");
     fixture
-        .set_annotations(json!({ ANNOTATION: settings.to_string() }))
+        .change_settings(|settings| settings["keys"][0]["kid"] = json!("key-missing"))
         .await;
-    assert_eq!(fixture.deliverer().run_once().await.unwrap(), 1);
     assert_eq!(
-        fixture.row("voter-1").await,
-        ("pending".to_string(), 1, None, None)
+        fixture.notify(vote, "voter-1", 1).await,
+        Notified::Retry(MAX_DELAY)
     );
-    assert!(fixture.last_error("voter-1").await.contains("key-missing"));
+    // They name a plugin that is not loaded.
+    fixture.set_annotations(annotations.clone()).await;
+    fixture
+        .change_settings(|settings| settings["plugin"] = json!("not-loaded"))
+        .await;
+    assert_eq!(
+        fixture.notify(vote, "voter-1", 2).await,
+        Notified::Retry(MAX_DELAY)
+    );
+    // They cannot be read.
+    fixture
+        .set_annotations(json!({ ANNOTATION: "{not json" }))
+        .await;
+    assert_eq!(
+        fixture.notify(vote, "voter-1", 3).await,
+        Notified::Retry(MAX_DELAY)
+    );
     assert!(endpoint.bodies().is_empty());
 
     // Once the settings are right again, the next attempt delivers it.
     fixture.set_annotations(annotations).await;
-    fixture
-        .client
-        .execute(
-            "UPDATE sequent_backend.notification_outbox SET next_attempt_at = now()",
-            &[],
-        )
-        .await
-        .unwrap();
-    fixture.deliver_all().await;
-    assert_eq!(fixture.row("voter-1").await.0, "delivered");
+    assert_eq!(
+        fixture.notify(vote, "voter-1", 4).await,
+        Notified::Delivered
+    );
+    assert_eq!(endpoint.bodies().len(), 1);
+
+    // An election event whose settings were removed has no notifications.
+    let later = fixture.vote("voter-2", fixture.election).await;
+    fixture.set_annotations(json!({})).await;
+    assert_eq!(
+        fixture.notify(later, "voter-2", 1).await,
+        Notified::Nothing("no_settings")
+    );
+    assert_eq!(endpoint.bodies().len(), 1);
 }
 
 #[tokio::test]
@@ -756,41 +835,118 @@ async fn a_key_is_stored_encrypted_and_never_replaced() {
 
 #[tokio::test]
 #[ignore = "requires the disposable database fixture"]
-async fn the_reconciliation_lists_what_is_on_record_whatever_its_status() {
+async fn the_reconciliation_lists_every_voter_who_finished_whatever_became_of_the_notification() {
     let endpoint = MockEndpoint::start(&[(422, r#"{"code":"unknown_voter"}"#)]).await;
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
-    // The first is refused, one is delivered and one is still waiting.
-    for voter in ["voter-1", "voter-2"] {
-        fixture.notify(voter).await;
-        fixture.deliver_all().await;
-    }
-    fixture.notify("voter-3").await;
+    let second = fixture.add_election().await;
+    let finish = |voter: &'static str| {
+        let fixture = &fixture;
+        async move {
+            fixture.vote(voter, fixture.election).await;
+            fixture.vote(voter, second).await
+        }
+    };
+    // The first is refused and the second delivered. The third revotes
+    // after finishing; no task of theirs ever ran. The fourth has one
+    // election left, and the fifth has no username.
+    let refused = finish("voter-1").await;
+    assert_eq!(
+        fixture.notify(refused, "voter-1", 1).await,
+        Notified::Failed
+    );
+    let delivered = finish("voter-2").await;
+    assert_eq!(
+        fixture.notify(delivered, "voter-2", 1).await,
+        Notified::Delivered
+    );
+    let unsent = finish("voter-3").await;
+    fixture.vote("voter-3", fixture.election).await;
+    fixture.vote("voter-4", second).await;
+    finish("voter-5").await;
+    // A vote that is not valid finishes nobody.
+    fixture.vote("voter-6", fixture.election).await;
+    fixture
+        .vote_as("voter-6", second, CastVoteStatus::InProgress)
+        .await;
 
-    let document = reconcile(&fixture.pool, &fixture.tenant, &fixture.event)
+    let votes = valid_votes(&fixture.client, &fixture.tenant, &fixture.event)
         .await
         .unwrap();
+    assert_eq!(votes.len(), 11);
+    let usernames: HashMap<String, String> =
+        ["voter-1", "voter-2", "voter-3", "voter-4", "voter-6"]
+            .iter()
+            .map(|voter| (voter.to_string(), username_of(voter)))
+            .collect();
+    let document = reconcile_votes(
+        &fixture.pool,
+        &fixture.tenant,
+        &fixture.event,
+        votes,
+        &usernames,
+    )
+    .await
+    .unwrap();
     let claims = verified_reconciliation(
         &String::from_utf8(document).unwrap(),
         &fixture.public_keys[0],
     );
     assert_eq!(claims["total_voters"], json!(3));
     assert_eq!(claims["election_event_id"], json!(fixture.event));
-    let voters: Vec<&str> = claims["votes"]
+    let listed: Vec<(&str, &str)> = claims["votes"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|vote| vote["voter_id"].as_str().unwrap())
+        .map(|vote| {
+            (
+                vote["voter_id"].as_str().unwrap(),
+                vote["notification_id"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    let expected: Vec<(String, String)> = ["voter-1", "voter-2", "voter-3"]
+        .iter()
+        .map(|voter| (username_of(voter), fixture.notification_id(voter)))
         .collect();
     assert_eq!(
-        voters,
-        [
-            "username-of-voter-1",
-            "username-of-voter-2",
-            "username-of-voter-3"
-        ]
+        listed,
+        expected
+            .iter()
+            .map(|(voter, id)| (voter.as_str(), id.as_str()))
+            .collect::<Vec<_>>()
     );
-    // An election event without settings has no reconciliation.
-    assert!(reconcile(&fixture.pool, &fixture.tenant, &Uuid::new_v4())
+    // The IDs are the ones the notifications carried.
+    let sent: Vec<Value> = endpoint
+        .bodies()
+        .iter()
+        .map(|jws| verified_claims(jws, &fixture.public_keys[0])["jti"].clone())
+        .collect();
+    assert_eq!(sent, [json!(expected[0].1), json!(expected[1].1)]);
+    // Each voter is listed at the time of the vote that finished them.
+    let finished_at: DateTime<Utc> = fixture
+        .client
+        .query_one(
+            "SELECT created_at FROM sequent_backend.cast_vote WHERE id = $1",
+            &[&unsent],
+        )
         .await
-        .is_err());
+        .unwrap()
+        .get(0);
+    let voted_at = claims["votes"][2]["voted_at"]
+        .as_str()
+        .unwrap()
+        .parse::<DateTime<Utc>>()
+        .unwrap();
+    assert_eq!(voted_at.timestamp_millis(), finished_at.timestamp_millis());
+
+    // An election event without settings has no reconciliation.
+    assert!(reconcile_votes(
+        &fixture.pool,
+        &fixture.tenant,
+        &Uuid::new_v4(),
+        Vec::new(),
+        &usernames
+    )
+    .await
+    .is_err());
 }

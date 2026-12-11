@@ -29,3 +29,6 @@ pub mod settings;
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod event_tests;

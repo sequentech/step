@@ -42,7 +42,7 @@ election event's settings, as it was written.
 
 | Hook | Input | Answer |
 |---|---|---|
-| `vote-notification-key` | `event`, `config` | `{"key": "…"}` to store a notification, `{"key": null}` for none. An election event has at most one notification per key. |
+| `vote-notification-key` | `event`, `config` | `{"key": "…"}` for a notification, `{"key": null}` for none. A key names one notification of the election event: its ID is made of the key, and a vote whose previous vote gave the same key sends nothing. |
 | `vote-notification-request` | `notification_id`, `event`, `config` | `{"method", "url", "headers": [[name, value]], "body", "timeout_ms"}` |
 | `vote-notification-response` | `status`, `headers`, `body`, `config` | `{"outcome": "delivered"}`, `{"outcome": "retry"}` or `{"outcome": "failed"}`, with an optional `code` for the first and the last and an optional `retry_after_secs` for a retry |
 | `vote-notification-reconciliation` | `tenant_id`, `election_event_id`, `notifications`, `config` | The document itself |
@@ -66,20 +66,22 @@ An `event` is:
 `all_ballots_cast` is true when the voter has a valid vote in every election
 they have a ballot to cast in, as
 [Vote notifications](./15-vote-notifications.md#when-a-voter-has-cast-all-their-ballots)
-defines it. Each of `notifications` has
-`notification_id`, `key`, `event`, `status` and `delivered_at`.
+defines it. `event_id` is the ID of the vote and `cast_at` its time. Each of
+`notifications` has `notification_id`, `key` and `event`: the notifications
+the votes on record give, delivered or not.
 
 What an error means depends on the hook:
 
 - From `vote-notification-key`, the event is refused for good and no
-  notification is stored.
+  notification is sent. In a reconciliation, the vote is left out.
 - From `vote-notification-request` or `vote-notification-response`, the
   attempt failed and the notification is retried after the backoff.
 - From `vote-notification-reconciliation`, there is no document.
 
 The request hook is called again for every attempt, so each attempt can be
-signed again. Request and response bodies are text. The response body is cut
-at 64 KiB.
+signed again. The key hook can be called more than once for a vote, and
+again for the reconciliation, so it must answer the same for the same event.
+Request and response bodies are text. The response body is cut at 64 KiB.
 
 ## Signing
 
