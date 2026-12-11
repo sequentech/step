@@ -18,9 +18,7 @@ import { Executor, GraphQLError, Schema, Tables } from "./graphql.mjs";
 import { FakeKeycloak, claimsOf } from "./keycloak.mjs";
 import { ADMIN_ID, AREA_ID, TENANT_ID, VOTER_ID, VOTER_USERNAME, ballotBox as fixtureBallotBox, ballotStyleText, eventPresentation, styleDigests, tables as fixtureTables, PORTAL_RELEASE } from "./fixtures.mjs";
 import { voterContext } from "./events.mjs";
-import { createBallotBox } from "./ballot-box.mjs";
-import { AUDITED_BALLOT } from "./audited-ballot.mjs";
-import { isLocal } from "./split-view.mjs";
+import { createBallotBox, MAX_RECEIVED_BALLOTS } from "./ballot-box.mjs";
 
 const MAX_BODY = 8 << 20;
 const BOOTH_BUDGET_MS = 600;
@@ -39,6 +37,12 @@ const readBody = (req) =>
     req.on("error", reject);
   });
 
+/** `max_received_ballots`: `VITRINE_PREVIEW_MAX_RECEIVED` (a positive integer), else 20. */
+export function maxReceivedBallots(env = process.env) {
+  const n = Number(env.VITRINE_PREVIEW_MAX_RECEIVED);
+  return Number.isInteger(n) && n > 0 ? n : MAX_RECEIVED_BALLOTS;
+}
+
 /** The permissions the admin portal asks of the token: every string in its
  * `IPermissions` enum, read from the checkout so new ones are picked up. */
 export function adminPermissions(stepPackages) {
@@ -50,7 +54,8 @@ export function adminPermissions(stepPackages) {
   }
 }
 
-export function createStandIn({ live, sidecar, origin, stepPackages, electionId, version, voterOrigin, adminOrigin, verifierOrigin, tamper, dishonest, splitView, log }) {
+/** `vrf` is the ballot box's VRF (lib/vrf.mjs `readVrf`) on a ballots/v2 stack: Tracking ID v3. */
+export function createStandIn({ live, sidecar, origin, stepPackages, electionId, version, voterOrigin, adminOrigin, verifierOrigin, tamper, dishonest, splitView, vrf, log }) {
   const schemaFile = path.join(stepPackages, "admin-portal/graphql.schema.json");
   const schema = new Schema(JSON.parse(fs.readFileSync(schemaFile, "utf8")));
   const policyNote = live.policy;
@@ -93,10 +98,13 @@ export function createStandIn({ live, sidecar, origin, stepPackages, electionId,
     electionId,
     ids: { tenantId: TENANT_ID, areaId: AREA_ID, voterId: VOTER_ID },
     box: fixtureBallotBox,
-    audited: AUDITED_BALLOT,
     rows: db.table("sequent_backend_cast_vote"),
     log,
     tamper,
+    vrf,
+    // The published ballot style of the voter's area, as an audited ballot's public part carries it.
+    ballotStyle: () => JSON.parse(db.table("sequent_backend_ballot_style")[0].ballot_eml),
+    maxReceived: maxReceivedBallots(),
   });
   const voterOf = (ctx) => ctx.claims?.sub ?? VOTER_ID;
 
@@ -286,15 +294,6 @@ export function createStandIn({ live, sidecar, origin, stepPackages, electionId,
         });
       }
       if (url.pathname.startsWith("/__preview/tamper") && tamper) return tamper.handle(req, res, url, readBody, send);
-      if (url.pathname === "/__preview/audited-ballot" && req.method === "POST") {
-        if (!isLocal(req)) return send(res, 403, { ok: false, error: "from this machine only" });
-        const { content } = JSON.parse((await readBody(req)) || "{}");
-        try {
-          return send(res, 200, { ok: true, tracking: ballotBox.publishAudited(String(content ?? ""), VOTER_ID) });
-        } catch (e) {
-          return send(res, 422, { ok: false, error: String(e.message ?? e) });
-        }
-      }
       if (url.pathname === "/__preview/split-view" && splitView) return splitView.handle(req, res, url, readBody, send);
       if (url.pathname === "/__preview/dishonest-portal" && dishonest) return dishonest.handle(req, res, url, readBody, send);
       send(res, 404, { error: "not found", path: url.pathname });
@@ -302,10 +301,6 @@ export function createStandIn({ live, sidecar, origin, stepPackages, electionId,
       log(`error ${req.method} ${url.pathname}: ${e.stack ?? e}`);
       send(res, 500, { error: String(e.message ?? e) });
     }
-  });
-
-  server.once("listening", () => {
-    ballotBox.recordAudited().catch((e) => log(`audited ballot: ${e.message}`));
   });
 
   return { server, state, db, style, text, release, electionId };

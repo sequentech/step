@@ -5,44 +5,61 @@
 // The ballot box of the preview's stand-in, as Step's Harvest and Windmill run it
 // for an event whose receipts are signed by the ballot box: it receives a
 // voter-signed ballot at review, casts it on the voter's signed request or
-// marks it audited, and writes each stage to the live ballots log as a
-// `vitrine/election/ballots/v1` entry (`received`, then `cast` or `audited`).
-// It answers the portal with the ballot box's signed statements and the
+// marks it audited, and writes each stage to the live ballots log (`received`,
+// then `cast` or `audited`). On a `vitrine/election/ballots/v2` log (v43) the
+// Tracking ID is v3: the box binds the ballot's public part to a head of the
+// log the device verified (head0), proves it with its VRF key and answers the
+// `tracking` the device checks before it shows the code; the `received` entry
+// carries c, head0 and the proof. On a ballots/v1 log it is the v2 ID, as
+// before. It answers the portal with the ballot box's signed statements and the
 // log's receipt, promise or refusal for the entry. Nothing here is Step.
 
 import crypto from "node:crypto";
 import { GraphQLError } from "./graphql.mjs";
 import {
   digestOfTrackingId,
+  formatTrackingId,
   normalizeBallotId,
   normalizeTrackingId,
   signedTime,
   trackingId,
   trackingIdStartsWith,
+  publicKeyBytes,
+  publicKeyDer,
   verifyBallotSignature,
   verifyCastSignature,
 } from "./receipts.mjs";
 import { electionEntry, judge, unavailable } from "./vitrine.mjs";
+import { SUITE, commitV3, head0Fresh, head0FromNote, shortLength, trackingIdV3, vrfOutput } from "./vrf.mjs";
 
 const SUBMIT_TIMEOUT_MS = 600;
 const SUBMIT_BUDGET_MS = 800;
 const SEQUENCED_TIMEOUT_MS = 4000;
 const SEQUENCED_BUDGET_MS = 6000;
 export const MAX_LISTED_MATCHES = 10;
+/** How many ballots one voter may have received in the election (v43 plan:
+ * `max_received_ballots`, default 20). Retries of a received ballot don't count. */
+export const MAX_RECEIVED_BALLOTS = 20;
+/** A checkpoint note with its cosignatures is a few kilobytes. */
+const MAX_HEAD0 = 16 << 10;
 
 /** Every refusal of a ballot's state is the same 400 to the portal, as in Harvest. */
 const refuse = (why) => new GraphQLError(why, "PokValidationFailed");
 
-/** The ballot box of one election. `rows` is the table the cast votes are kept in. */
-export function createBallotBox({ live, sidecar, electionId, ids, box, audited, rows, log, tamper }) {
+/** The ballot box of one election. `rows` is the table the cast votes are kept
+ * in. With `vrf` (the box's VRF key, on a ballots/v2 log) the Tracking ID is v3;
+ * `ballotStyle()` is the published ballot style an audited ballot's public part
+ * carries. */
+export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log, tamper, vrf, ballotStyle = () => null, maxReceived = MAX_RECEIVED_BALLOTS, now = () => Date.now() }) {
   const byReceiptKey = new Map();
   const byBallot = new Map();
   const inFlight = new Map();
-  let auditedRecord;
+  const receiving = new Map();
+  const version = vrf ? 2 : 1;
 
   /** Writes one stage of a ballot, named by its Tracking ID digest, to the ballots log. */
-  async function submit(stage, digest, acceptedAt, { sequenced = false } = {}) {
-    const entry = electionEntry({ eventId: live.eventId, electionId, stage, ballotId: digest, acceptedAt });
+  async function submit(stage, digest, acceptedAt, { sequenced = false, tail } = {}) {
+    const entry = electionEntry({ eventId: live.eventId, electionId, stage, ballotId: digest, acceptedAt, version, tail });
     let vitrine;
     try {
       const answer = await sidecar.add(
@@ -60,6 +77,8 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, audited, 
     return { entry, vitrine };
   }
 
+  const nowMs = () => now();
+
   const once = (key, work) => {
     if (inFlight.has(key)) return inFlight.get(key);
     const running = work().finally(() => inFlight.delete(key));
@@ -73,12 +92,65 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, audited, 
 
   // -- Receive --------------------------------------------------------------------
 
-  const receivedAnswer = (record) => ({ ...record.received, vitrine: record.receivedVitrine });
+  const receivedAnswer = (record) => ({ ...record.received, vitrine: record.receivedVitrine, tracking: record.trackingAnswer ?? null });
+
+  const ballotsLog = () => ({ origin: live.ballots.origin, vkey: live.ballots.vkey, logTime: live.ballots.logTime });
+
+  /** The ballots log's latest checkpoint as head0 (in a quiet period the log
+   * serves the frozen one), or undefined. */
+  async function latestHead() {
+    try {
+      const r = await sidecar.publicGet(live.ballots, "checkpoint");
+      return r.status === 200 ? head0FromNote(r.body, ballotsLog()) : undefined;
+    } catch (e) {
+      log(`ballot box: no checkpoint of the ballots log (${e.message})`);
+      return undefined;
+    }
+  }
+
+  /** Tracking ID v3 of a ballot: head0 is the device's checkpoint when it is
+   * the log's, signed and at most 600 s old, else the log's latest; then c,
+   * the VRF proof over c and the ID. Undefined with no usable head. */
+  async function track(hash, voterPk, sent) {
+    const at = Math.floor(now() / 1000);
+    let head = typeof sent === "string" && sent.length <= MAX_HEAD0 ? head0FromNote(sent, ballotsLog()) : undefined;
+    if (!head0Fresh(head, at)) head = await latestHead();
+    if (!head) return undefined;
+    const commit = commitV3({
+      eventId: live.eventId,
+      electionId,
+      suite: SUITE,
+      digest: Buffer.from(hash, "hex"),
+      voterKey: publicKeyDer(publicKeyBytes(voterPk)),
+      headSize: head.size,
+      headRoot: head.root,
+    });
+    const proof = vrf.prove(commit);
+    const id = trackingIdV3(commit, vrfOutput(proof));
+    return {
+      id,
+      tail: { suite: SUITE, commit, headSize: head.size, headRoot: head.root, headTime: head.time, headSig: head.sig, vrfProof: proof, headLogSig: head.logSig },
+      answer: {
+        suite: SUITE,
+        tracking_id: formatTrackingId(id).replaceAll("-", ""),
+        commit: commit.toString("hex"),
+        head_size: head.size.toString(),
+        head_root: head.root.toString("hex"),
+        head_time: head.time.toString(),
+        head_sig: head.sig.toString("base64"),
+        head_log_sig: head.logSig.toString("base64"),
+        vrf_proof: proof.toString("hex"),
+        short_len: shortLength(head.size),
+      },
+    };
+  }
+
+  const receivedBy = (voter) => [...byBallot.values()].filter((r) => r.voter === voter).length + (receiving.get(voter) ?? 0);
 
   /** Verifies and stores a voter-signed ballot, signs the Received statement and
    * writes the `received` entry. Receiving the same ballot again returns the
    * same record, and does not write the entry again. */
-  function receiveRecord({ election_id: requested, ballot_id: hash, content }, voter, options) {
+  function receiveRecord({ election_id: requested, ballot_id: hash, content, head0 }, voter, options) {
     checkElection(requested);
     let ballot;
     try {
@@ -95,24 +167,55 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, audited, 
     return once(`${voter}:${hash}`, async () => {
       const held = byBallot.get(`${voter}:${hash}`);
       if (held) return held;
-      const now = new Date();
-      const received = box.signReceived({
-        tenant_id: ids.tenantId,
-        election_event_id: live.eventId,
-        election_id: electionId,
-        ballot_hash: hash,
-        voter_signing_pk: voterPk,
-        voter_ballot_signature: voterSignature,
-        received_at: signedTime(now),
-      });
+      if (receivedBy(voter) >= maxReceived) {
+        log(`ballot box: ${voter} has ${maxReceived} received ballots; refused`);
+        throw new GraphQLError(`You have prepared too many ballots (${maxReceived})`, "too-many-received");
+      }
+      receiving.set(voter, (receiving.get(voter) ?? 0) + 1);
+      try {
+        return await receiveNew({ hash, content, head0, voter, voterPk, voterSignature }, options);
+      } finally {
+        receiving.set(voter, receiving.get(voter) - 1);
+      }
+    });
+  }
+
+  async function receiveNew({ hash, content, head0, voter, voterPk, voterSignature }, options) {
+    const at = new Date(nowMs());
+    const received = box.signReceived({
+      tenant_id: ids.tenantId,
+      election_event_id: live.eventId,
+      election_id: electionId,
+      ballot_hash: hash,
+      voter_signing_pk: voterPk,
+      voter_ballot_signature: voterSignature,
+      received_at: signedTime(at),
+    });
+    const acceptedAt = Math.floor(at.getTime() / 1000);
+    let record;
+    if (vrf) {
+      const v3 = await track(hash, voterPk, head0);
+      if (v3) {
+        const digest = v3.id.toString("hex");
+        const { vitrine } = await submit("received", digest, acceptedAt, { ...options, tail: v3.tail });
+        record = { tracking: formatTrackingId(v3.id), digest, trackingAnswer: v3.answer, receivedVitrine: vitrine };
+      } else {
+        // As Step: with no usable head the ballot is still received, with no
+        // Tracking ID v3 and no entry (transparency never fails a ballot).
+        log("ballot box: no head0 and no checkpoint of the ballots log; received with no tracking and no entry");
+        const tracking = trackingId(hash, voterPk);
+        record = { tracking, digest: digestOfTrackingId(tracking), trackingAnswer: null, receivedVitrine: unavailable(null, "no-checkpoint") };
+      }
+    } else {
       const tracking = trackingId(hash, voterPk);
       const digest = digestOfTrackingId(tracking);
-      const { vitrine } = await submit("received", digest, Math.floor(now.getTime() / 1000), options);
-      const record = { voter, hash, content, voterPk, tracking, digest, received, receivedVitrine: vitrine, state: "received" };
-      byReceiptKey.set(received.ballot_id, record);
-      byBallot.set(`${voter}:${hash}`, record);
-      return record;
-    });
+      const { vitrine } = await submit("received", digest, acceptedAt, options);
+      record = { tracking, digest, receivedVitrine: vitrine };
+    }
+    record = { voter, hash, content, voterPk, received, state: "received", ...record };
+    byReceiptKey.set(received.ballot_id, record);
+    byBallot.set(`${voter}:${hash}`, record);
+    return record;
   }
 
   /** `receive_ballot`: the portal's call at review. */
@@ -202,33 +305,25 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, audited, 
 
   // -- Audit ----------------------------------------------------------------------
 
-  /** `audit_ballot`: marks a received ballot audited and writes the `audited` entry.
-   * With `auditable_ballot` (the portal sends it once the ballot is audited, as
-   * Harvest takes it) it also publishes that ballot, if it is this one
-   * (`publishAudited`). `publication` says whether the ballot is published. */
-  async function audit({ election_id: requested, ballot_id: receiptKey, auditable_ballot: auditable }, voter) {
+  /** `audit_ballot`: marks a received ballot audited and writes the `audited`
+   * entry. Nothing is published: the voter opens the ballot on a second device
+   * from the audit screen's code (v43), and the public locator serves only the
+   * ballot's public part. */
+  async function audit({ election_id: requested, ballot_id: receiptKey }, voter) {
     checkElection(requested);
     const key = normalizeBallotId(receiptKey);
     if (!key) throw new GraphQLError("Invalid Ballot ID", "BadRequest");
     const record = byReceiptKey.get(key);
     if (!record || record.voter !== voter) throw new GraphQLError("Ballot not found", "NotFound");
-    const answer = await once(`audit:${key}`, async () => {
+    return once(`audit:${key}`, async () => {
       if (record.state === "cast") throw new GraphQLError("A cast ballot cannot be audited", "Conflict");
       if (record.state === "audited") return { ballot_id: key, status: "audited", vitrine: null };
-      const now = Math.floor(Date.now() / 1000);
-      const { vitrine } = await submit("audited", record.digest, now);
+      const at = nowMs();
+      const { vitrine } = await submit("audited", record.digest, Math.floor(at / 1000));
       record.state = "audited";
+      record.auditedAt = new Date(at).toISOString();
       return { ballot_id: key, status: "audited", vitrine };
     });
-    if (typeof auditable === "string" && !record.published) {
-      try {
-        publishAudited(auditable, voter, record);
-      } catch (e) {
-        // The audit stands; the ballot is not published.
-        log(`audited ballot: ${record.tracking.slice(0, 9)} not published: ${e.message ?? e}`);
-      }
-    }
-    return { ...answer, publication: record.published ? "published" : "not-published" };
   }
 
   // -- The direct path --------------------------------------------------------------
@@ -258,23 +353,14 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, audited, 
 
   const castRecords = (voter) => [...byBallot.values()].filter((r) => r.voter === voter && r.state === "cast");
 
-  /** The audited ballots the tracker can open: the fixture, and the voter's own
-   * once its auditable ballot was published (`publishAudited`). */
-  const publishedAudited = (voter) => [...byBallot.values()].filter((r) => r.voter === voter && r.state === "audited" && r.published);
-
-  /** The cast ballots of the voter that the typed ID names, and the audited
-   * ballots too (the fixture's and the voter's published ones). */
-  function find(voter, typed) {
-    const matches = matcher(typed);
-    if (!matches) return [];
-    return [...castRecords(voter), ...publishedAudited(voter), ...(auditedRecord ? [auditedRecord] : [])].filter(matches);
-  }
+  /** Every voter's audited ballots: anyone may read their public part. */
+  const auditedRecords = () => [...byBallot.values()].filter((r) => r.state === "audited");
 
   /** `get_voter_cast_votes`: the voter's cast ballots, those a typed ID names if it is given. */
   function castVotes(voter, { ballot_id: id, ballot_id_prefix: prefix }) {
     const typed = id ?? prefix;
-    const records = typed ? find(voter, typed) : castRecords(voter);
-    return records.map((r) => r.castRow);
+    const matches = typed ? matcher(typed) : () => true;
+    return matches ? castRecords(voter).filter(matches).map((r) => r.castRow) : [];
   }
 
   /** `ballot_box_own`: the voter's own ballots at every stage, newest first, as
@@ -295,131 +381,65 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, audited, 
     return { payload: { ballots } };
   }
 
-  /** The audited ballots anyone may open, as a hub's ballot verifier asks with no
-   * voter's token: the fixture, and every voter's once it was published. Never a
-   * cast ballot, nor an audited one its voter didn't publish. */
-  function findPublic(typed) {
-    const matches = matcher(typed);
-    if (!matches) return [];
-    const published = [...byBallot.values()].filter((r) => r.state === "audited" && r.published);
-    return [...published, ...(auditedRecord ? [auditedRecord] : [])].filter(matches);
+  /** An audited ballot's public part (v43 plan, section 3.8): what a device
+   * needs to open it with the seed it kept. Its hashable ballot is the signed
+   * one without the voter's key and signature; never the signature, a
+   * plaintext or randomness (the box never has them). */
+  function publicPart(record) {
+    const signed = JSON.parse(record.content);
+    delete signed.voter_signing_pk;
+    delete signed.voter_ballot_signature;
+    return {
+      version: 1,
+      suite: SUITE,
+      ballot_hash: record.hash,
+      hashable_ballot: JSON.stringify(signed),
+      ballot_style: ballotStyle(),
+      voter_signing_pk: publicKeyDer(publicKeyBytes(record.voterPk)).toString("base64"),
+      tracking: record.trackingAnswer ?? null,
+    };
   }
 
-  /** `locate_ballot` with a voter's token: found, not found, or ambiguous (listing
-   * the Tracking IDs when few). */
-  const locate = (voter, typed) => located(find(voter, typed));
+  /** `locate_ballot` with a voter's token: the voter's cast ballots and anyone's
+   * audited ones; found, not found, or ambiguous (listing the Tracking IDs when few). */
+  function locate(voter, typed) {
+    const matches = matcher(typed);
+    return located(matches ? [...castRecords(voter), ...auditedRecords()].filter(matches) : []);
+  }
 
   /** `locate_ballot` with no token (the public locator a hub's ballot verifier
-   * asks): only the published audited ballots. */
-  const locatePublic = (typed) => located(findPublic(typed));
+   * asks): audited ballots only, as their public part. Never a cast ballot. */
+  function locatePublic(typed) {
+    const matches = matcher(typed);
+    return located(matches ? auditedRecords().filter(matches) : []);
+  }
 
   function located(found) {
-    const none = { status: "not-found", ballot_id: null, content: null, cast_at: null, checks_available_until: null, matches: [] };
+    const none = { status: "not-found", ballot_id: null, content: null, public_part: null, cast_at: null, checks_available_until: null, matches: [] };
     if (found.length === 0) return none;
     if (found.length === 1) {
       const [only] = found;
+      if (only.state === "audited") return { ...none, status: "found", ballot_id: only.tracking, public_part: publicPart(only), cast_at: only.auditedAt };
       return { ...none, status: "found", ballot_id: only.tracking, content: only.content, cast_at: only.castRow.created_at };
     }
     return { ...none, status: "ambiguous", matches: found.length <= MAX_LISTED_MATCHES ? found.map((r) => r.tracking) : [] };
-  }
-
-  // -- The audited ballot -------------------------------------------------------------
-  // The fixture: an audited ballot no voter here made. The stand-in publishes it:
-  // it writes the ballot's `received` and `audited` entries to the ballots log
-  // under its Tracking ID, and the tracker's lookup finds it by that ID.
-
-  async function recordAudited() {
-    if (audited.config?.election_id !== electionId || audited.config?.election_event_id !== live.eventId) {
-      log("audited ballot: it is for another election; not recorded");
-      return;
-    }
-    const tracking = trackingId(audited.ballot_hash, audited.voter_signing_pk);
-    const digest = digestOfTrackingId(tracking);
-    const now = Math.floor(Date.now() / 1000);
-    await submit("received", digest, now, { sequenced: true });
-    await submit("audited", digest, now);
-    const at = new Date(now * 1000).toISOString();
-    auditedRecord = {
-      voter: ids.voterId,
-      hash: audited.ballot_hash,
-      content: JSON.stringify(audited),
-      tracking,
-      state: "audited",
-      castRow: {
-        id: crypto.randomUUID(),
-        ballot_id: audited.ballot_hash,
-        election_id: electionId,
-        election_event_id: live.eventId,
-        tenant_id: ids.tenantId,
-        area_id: ids.areaId,
-        created_at: at,
-        last_updated_at: at,
-        labels: null,
-        annotations: null,
-        content: JSON.stringify(audited),
-        cast_ballot_signature: null,
-        voter_id_string: ids.voterId,
-        status: "valid",
-      },
-    };
-    log(`audited ballot: ${tracking.slice(0, 9)} recorded at ${now}`);
-  }
-
-  /** Publishes the auditable ballot of a ballot the voter audited (the JSON the
-   * old Audit screen showed), so the tracker and a hub's ballot verifier can open
-   * and decode it. `audit` publishes it when the portal sends it; a recording can
-   * still post it (`POST /__preview/audited-ballot`). Given `audited`, the ballot
-   * must be that record's. Nothing more is trusted from it: whoever decodes it
-   * checks it against the log. A published ballot stays as first published. */
-  function publishAudited(content, voter, audited) {
-    let ballot;
-    try {
-      ballot = JSON.parse(content);
-    } catch {
-      throw new GraphQLError("the audited ballot isn't JSON", "BadRequest");
-    }
-    const record = [...byBallot.values()].find((r) => r.voter === voter && r.state === "audited" && r.hash === ballot?.ballot_hash && r.voterPk === ballot?.voter_signing_pk);
-    if (!record || (audited && record !== audited)) throw new GraphQLError("the voter has no audited ballot with this hash", "NotFound");
-    if (record.published) return record.tracking;
-    const at = new Date().toISOString();
-    record.content = content;
-    record.published = true;
-    record.castRow = {
-      id: crypto.randomUUID(),
-      ballot_id: record.hash,
-      election_id: electionId,
-      election_event_id: live.eventId,
-      tenant_id: ids.tenantId,
-      area_id: ids.areaId,
-      created_at: at,
-      last_updated_at: at,
-      labels: null,
-      annotations: null,
-      content,
-      cast_ballot_signature: null,
-      voter_id_string: voter,
-      status: "valid",
-    };
-    log(`audited ballot: ${record.tracking.slice(0, 9)} published for the tracker`);
-    return record.tracking;
   }
 
   return {
     receive,
     cast,
     audit,
-    publishAudited,
     insert,
     castVotes,
     ownBallots,
     locate,
     locatePublic,
-    recordAudited,
     stats: () => ({
+      trackingId: vrf ? "v3" : "v2",
+      maxReceived,
       received: byReceiptKey.size,
       cast: rows.length,
       audited: [...byReceiptKey.values()].filter((r) => r.state === "audited").length,
-      auditedFixture: auditedRecord?.tracking ?? null,
     }),
   };
 }

@@ -16,7 +16,10 @@ node scripts/vitrine-preview/preview.mjs stop             # only what start star
 node scripts/vitrine-preview/preview.mjs status
 ```
 
-Node 20, no dependencies. Flags: `--vitrine DIR` (default `~/vitrine`), `--step DIR`
+Node 20, no dependencies of its own: on a stack whose ballots log is `vitrine/election/ballots/v2`
+(Tracking ID v3, see "Tracking ID v3") it needs `@noble/curves` from the `--step` checkout's
+`packages/node_modules` (it comes with the vendored `@vitrine/verify`; `yarn install --frozen-lockfile`
+there), and `start` refuses with a clear message without it. Flags: `--vitrine DIR` (default `~/vitrine`), `--step DIR`
 (default `~/step-vitrine`, the Step checkout whose webpack dev servers are run, so its
 edits show up live), `--logs DIR`, `--version V`, `--election ID`, `--no-verifier` (don't serve hub-b's
 ballot verifier).
@@ -57,11 +60,11 @@ stand-in plays that ballot box as Harvest and Windmill do:
 
 | Mutation | What it does |
 |---|---|
-| `receive_ballot` | checks that the content parses, carries the voter's key and signature and that the signature covers the ballot hash, the election and the ballot; signs the Received statement with the stand-in's Ed25519 ballot box key (`receipt key` `XXXX-XXXX`); writes the `received` entry (Tracking ID digest) to the ballots log. The same ballot again answers the same receipt and writes nothing |
+| `receive_ballot` | checks that the content parses, carries the voter's key and signature and that the signature covers the ballot hash, the election and the ballot; signs the Received statement with the stand-in's Ed25519 ballot box key (`receipt key` `XXXX-XXXX`); on a ballots/v2 log computes the Tracking ID v3 over the `head0` the portal sent and answers it as `tracking` (see "Tracking ID v3"); writes the `received` entry to the ballots log. The same ballot again answers the same receipt and `tracking` and writes nothing. A voter with 20 received ballots in the election (`VITRINE_PREVIEW_MAX_RECEIVED` changes it) is refused with `too-many-received`; a retry of a received ballot doesn't count |
 | `cast_ballot` | checks the voter's signature over the receipt key (the Cast statement), records the cast, writes the `cast` entry, signs the Cast receipt. The same request again returns the same receipt with no log answer, as Harvest does. An audited ballot, a ballot already cast with another signature, a ballot never received or a signature that doesn't verify answer 400 `PokValidationFailed` |
-| `audit_ballot` | marks the received ballot audited and writes the `audited` entry; a cast ballot is refused (409), an unknown one is not found. With `auditable_ballot` (the portal sends it in a second call, once the box has confirmed the audit) it publishes that ballot for the public locator, if its ballot hash and key are the audited ballot's; `publication` answers `published` or `not-published`, and a published ballot stays as first published |
+| `audit_ballot` | marks the received ballot audited and writes the `audited` entry; a cast ballot is refused (409), an unknown one is not found. One call; nothing is published (v43): the voter opens the ballot on a second device from the audit screen's code, which holds the seed only the voter's device knows |
 | `insert_cast_vote` | the direct path: receives the ballot, waits for the log to sequence the `received` entry (the profile's received-first rule), then writes `cast`. It has no cast signature, so it signs no Cast receipt |
-| `get_voter_cast_votes`, `locate_ballot` | the voter's cast ballots, found by the full Tracking ID, the start of one (8 or more Crockford characters, ignoring case and hyphens, with I and L read as 1 and O as 0) or the ballot's hex hash. `locate_ballot` answers found, not-found or ambiguous (listing the Tracking IDs when there are ten or fewer). With no token (a hub's ballot verifier) it is a public locator: it finds only the published audited ballots, the fixture's and those the portal published, whoever's they are, and never a cast ballot |
+| `get_voter_cast_votes`, `locate_ballot` | the voter's cast ballots, found by the full Tracking ID, the start of one (8 or more Crockford characters, ignoring case and hyphens, with I and L read as 1 and O as 0) or the ballot's hex hash. `locate_ballot` answers found, not-found or ambiguous (listing the Tracking IDs when there are ten or fewer); it also finds anyone's audited ballots. A cast ballot found is its `content`; an audited one is its `public_part` only (`content` null): `{version: 1, suite: 1, ballot_hash, hashable_ballot` (the signed ballot without the voter's key and signature)`, ballot_style, voter_signing_pk` (base64 DER)`, tracking}`, never the voter's signature, a plaintext or randomness. With no token (a hub's ballot verifier) it is the public locator: audited ballots only, never a cast one |
 | `ballot_box_own` | the voter's own ballots at every stage, newest first, as the ballot box knows them by the voter it received them from; the ballot list shows the check mark of the cast one from it |
 
 The ballot box key is published in the ballot style (`ballot_eml.ballot_box_key`), the only place the
@@ -77,20 +80,41 @@ ended-checks period (the checks never end here); recomputing the ballot hash fro
 portal's ballots are version 3, whose hash binds the ballot style, so the stand-in takes the hash
 the portal sends and checks only the voter's signature over it).
 
-Every stage of a ballot is a `vitrine/election/ballots/v1` entry (`received`, then `cast` or
-`audited`) naming the ballot by its Tracking ID digest, so a ballot that is not received first is
-refused by the log's profile. The Tracking ID the voter reads is the first 8 characters of that digest
-in Crockford base 32 (`BJHF-GCZX`).
+Every stage of a ballot is an entry of the ballots log's profile (`received`, then `cast` or
+`audited`) naming the ballot by its Tracking ID, so a ballot that is not received first is refused
+by the log's profile. The Tracking ID the voter reads is the first 8 characters of it in Crockford
+base 32 (`BJHF-GCZX`; 12 once the log holds 2^20 entries). On a `vitrine/election/ballots/v1` log the
+ID is v2 (`step/ballot-id/v2` over the ballot hash and the voter's key), as before v43.
 
-It also holds one audited ballot, the JSON the portal's Audit screen shows for the fixture election
-(`lib/audited-ballot.mjs`). At start-up it writes the ballot's `received` and `audited` entries to the
-ballots log under its Tracking ID (`/__preview/status` names it, `ballotBox.auditedFixture`), and a
-tracker lookup that names that ID gets the ballot back, so the tracker's audit view (the checks, then
-the decoded selections) can be shown. Step's backend publishes only ballots a voter audited: the
-fixture is the stand-in's own addition, and it never shows in the ballot list.
+## Tracking ID v3 (v43)
 
-`node --test scripts/vitrine-preview/lib/` runs the unit tests: the statement and Tracking ID
-vectors of sequent-core and the ballot box against a fake log.
+When the policy gives the ballots log the profile `vitrine/election/ballots/v2` and a
+`vrf ballots bls12-381 <key>` line, the stand-in is a v3 ballot box (v43 plan, section 3):
+
+- `receive_ballot` takes `head0`, the text of the ballots checkpoint the portal verified. It is used
+  when the log signed it and its log-time cosignature verifies and is at most 600 s old (not from the
+  future); otherwise the box uses the log's latest checkpoint (`GET <log>/checkpoint`; in a quiet period
+  the log serves the frozen one). With neither, the ballot is still received, with `tracking` null and
+  no entry, as Step does.
+- c = `H("vitrine/ballot-commit/v3", event, election, suite 1, ballot hash, voter key DER, head0 size
+  and root)`; the VRF proof is the BLS12-381 signature of c under the box's VRF key; r = `H(proof)`;
+  ID = `H("vitrine/ballot-id/v3", c, r)`. The answer's `tracking` is `{suite, tracking_id` (52
+  characters, no dashes)`, commit, head_size, head_root, head_time, head_sig, head_log_sig, vrf_proof,
+  short_len}`: the portal checks it before it shows the code.
+- The `received` entry carries the ID, then suite, c, head0's size, root, time and log-time
+  cosignature, the VRF proof and the log's own signature of head0 (13 fields); `cast` and `audited`
+  carry the same ID and those eight fields empty.
+- The VRF secret key is `deploy/.state/log/ballots.vrf.key` of the Vitrine checkout (one line of hex,
+  as `vitrine-log keygen-vrf` writes it); `VITRINE_VRF_KEY_FILE` names another file. Its public key
+  must be the policy's `vrf` line. BLS12-381 is `@noble/curves` from the `--step` checkout's
+  `packages/node_modules` (or `STEP_NODE_MODULES`).
+- A stack switched from ballots/v1 to v2 is a new sealed policy: restart the preview (`stop`, then
+  `start`) and run `provision-events` again on the fresh events log, as below.
+
+`node --test scripts/vitrine-preview/lib/ scripts/vitrine-preview/test/` runs the unit tests: the
+statement and Tracking ID vectors of sequent-core, the v43 vectors (`test/vectors-v43.json`), and the
+ballot box against a fake log. The BLS tests are skipped, saying why, without `@noble/curves`
+(`STEP_NODE_MODULES=<a Step checkout>/packages/node_modules` points at one).
 
 ## The booth check needs the events log provisioned
 
@@ -154,12 +178,6 @@ for a recording: it fetches the log's receipt for the voter's latest cast, saves
 only a loopback peer asking a loopback Host, answers 409 before anything is cast, and runs one at a time.
 The recorder runs in Docker and can't run host scripts, so a board's `fetch` step calls this instead.
 
-`POST http://127.0.0.1:18851/__preview/audited-ballot` (`{"content": "<the auditable ballot's JSON>"}`, loopback
-only) publishes the auditable ballot of a ballot the voter has audited, as `audit_ballot` does when the portal
-sends it. Nothing needs it now that the portal publishes the ballot itself; it stays for older boards, which copy
-the JSON from an Audit screen with no transparency log (`.auditable-ballot-data`). It answers 422 for JSON that
-isn't the voter's audited ballot (matched by its ballot hash and key).
-
 ## hub-b's ballot verifier
 
 `start` also runs Step's ballot-verifier app from the `--step` checkout (webpack dev server on 18857)
@@ -167,8 +185,8 @@ behind a front on `http://127.0.0.1:18856/`, as the ballot verifier that hub-b r
 (`preview.mjs settings verifier` prints its settings). The front serves its `/global-settings.json`
 (`HUB_NAME` `hub-b`, no sign-in, `VOTING_PORTAL_URL` the voting portal for its back button,
 `PUBLIC_BUCKET_URL` the stand-in's, whose event config carries the sealed policy) and forwards
-`/v1/graphql` to the stand-in, whose `locate_ballot` answers a request with no token with the published
-audited ballots only. Everything else it checks (the ballot's bucket on the lookup server, the receipt and
+`/v1/graphql` to the stand-in, whose `locate_ballot` answers a request with no token with the public
+part of audited ballots only. Everything else it checks (the ballot's bucket on the lookup server, the receipt and
 checkpoints of the ballots log, the events log's checkpoint) it reads from the Vitrine stack itself.
 The stand-in allows its origin.
 
@@ -180,16 +198,11 @@ VITRINE_HUB_B_BALLOT_VERIFIER=http://127.0.0.1:18856/ deploy/up.sh   # with VITR
 ```
 
 then `provision-events` as above. The policy then has `hub-ballot-verifier hub-b http://127.0.0.1:18856/`,
-so the voting portal's audit screen offers hub-b to compare an audited ballot on, and hub-b's site links
-audited ballots to it. `start` and `status` say when the policy names no verifier or another one. A link opens
-an audited ballot on it:
-
-```
-http://127.0.0.1:18856/tenant/<tenant>/event/<event>/election/<election>/audited#id=<full Tracking ID>&policy=sha256:<hex>
-```
-
-`status` prints the link of the audited fixture. The verifier needs the audited ballot screen
-(packages/ballot-verifier, `AuditedScreen`) in the `--step` checkout.
+so the voting portal's audit screen offers hub-b to open an audited ballot on. `start` and `status` say
+when the policy names no verifier or another one. Since v43 an audited ballot opens there only from the
+audit screen's code (`<verifier>audit#v1.<…>`, holding the ballot's ID and the seed only the voter's
+device knows), so the stand-in can't make the link and `status` prints none. The verifier needs the
+`/audit` screen (packages/ballot-verifier) in the `--step` checkout.
 
 ## Playwright
 

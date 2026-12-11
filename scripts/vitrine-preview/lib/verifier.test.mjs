@@ -5,7 +5,7 @@
 // The hub's ballot verifier:  node --test scripts/vitrine-preview/lib/
 import assert from "node:assert/strict";
 import test from "node:test";
-import { auditedLink, policyBallotVerifier, verifierInPolicy, verifierSettings, VERIFIER_HUB } from "./verifier.mjs";
+import { policyBallotVerifier, verifierInPolicy, verifierSettings, VERIFIER_HUB } from "./verifier.mjs";
 
 const POLICY = [
   "vitrine.localhost/policy",
@@ -33,12 +33,6 @@ test("the status says whether the policy names the preview's verifier", () => {
   assert.match(other.hint, /names http:\/\/127\.0\.0\.1:18856\/ for hub-b/);
   assert.match(other.hint, /VITRINE_HUB_B_BALLOT_VERIFIER=http:\/\/127\.0\.0\.1:18857\//);
   assert.match(verifierInPolicy("x\nhub hub-b k u", "http://127.0.0.1:18856").hint, /names no ballot verifier for hub-b/);
-});
-
-test("the audited ballot link carries the IDs in its path and fragment", () => {
-  const ids = { tenantId: "t-1", eventId: "demo 2026", electionId: "council", trackingId: "FTBE-MHRX", policyId: "sha256:ab" };
-  assert.equal(auditedLink("http://127.0.0.1:18856", ids), "http://127.0.0.1:18856/tenant/t-1/event/demo%202026/election/council/audited#id=FTBE-MHRX&policy=sha256:ab");
-  assert.equal(auditedLink("http://127.0.0.1:18856/", ids), auditedLink("http://127.0.0.1:18856", ids));
 });
 
 test("the verifier is hub-b's, public, and reaches the stand-in through its own origin", () => {

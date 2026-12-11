@@ -13,6 +13,10 @@ const PKCS8_ED25519_PREFIX = Buffer.from("302e020100300506032b657004220420", "he
 const SIG_ED25519 = 0x01;
 
 export const ELECTION_TAG = "vitrine/election/ballots/v1";
+/** v43: the `received` entry also holds the commitment c, head0 and the VRF proof. */
+export const ELECTION_TAG_V2 = "vitrine/election/ballots/v2";
+export const ELECTION_TAGS = [ELECTION_TAG, ELECTION_TAG_V2];
+export const isElectionTag = (tag) => ELECTION_TAGS.includes(tag);
 export const EVENTS_TAG = "vitrine/election/events/v1";
 export const CONFIG_TYPE = "vitrine/config/v1";
 export const CHAIN_TYPE = "vitrine/receipt-chain/v1";
@@ -119,19 +123,47 @@ const u64be = (n) => {
 export const STAGES = ["received", "cast", "audited"];
 
 /** A `vitrine/election/ballots/v1` entry, as Step's ballot box encodes it: one
- * stage of a ballot, named by its Tracking ID digest (`ballotId`, in hex). */
-export function electionEntry({ eventId, electionId, stage, ballotId, acceptedAt }) {
+ * stage of a ballot, named by its Tracking ID digest (`ballotId`, in hex).
+ * With `version: 2`, a `vitrine/election/ballots/v2` entry (v43 plan, section
+ * 3.5 and CONTRACT-CHANGES 07:19): a `received` entry carries `tail` (suite,
+ * commit c, head0's size, root, time and log-time cosignature, the VRF proof,
+ * and the log's own signature of head0 as field 12); `cast` and `audited`
+ * carry the eight tail fields empty. */
+export function electionEntry({ eventId, electionId, stage, ballotId, acceptedAt, version = 1, tail }) {
   if (!STAGES.includes(stage)) throw new Error(`unknown stage ${JSON.stringify(stage)}`);
   const ballot = Buffer.from(ballotId, "hex");
   if (ballot.length !== 32 || ballot.toString("hex") !== ballotId.toLowerCase()) {
     throw new Error("ballot_id isn't a 32-byte hash");
   }
-  return encodeEntry(ELECTION_TAG, [
+  const head = [
     Buffer.from(checkId(eventId), "ascii"),
     Buffer.from(checkId(electionId), "ascii"),
     Buffer.from(stage, "ascii"),
     ballot,
     u64be(acceptedAt),
+  ];
+  if (version === 1) return encodeEntry(ELECTION_TAG, head);
+  if (version !== 2) throw new Error(`unknown ballots profile version ${version}`);
+  if (stage !== "received") {
+    if (tail) throw new Error(`a ${stage} entry has no tail`);
+    return encodeEntry(ELECTION_TAG_V2, [...head, ...Array.from({ length: 8 }, () => Buffer.alloc(0))]);
+  }
+  if (!tail) throw new Error("a received ballots/v2 entry needs its tail");
+  const bytes = (b, n, what) => {
+    const out = Buffer.from(b);
+    if (out.length !== n) throw new Error(`${what} has ${n} bytes`);
+    return out;
+  };
+  return encodeEntry(ELECTION_TAG_V2, [
+    ...head,
+    u64be(tail.suite),
+    bytes(tail.commit, 32, "commit"),
+    u64be(tail.headSize),
+    bytes(tail.headRoot, 32, "head_root"),
+    u64be(tail.headTime),
+    bytes(tail.headSig, 64, "head_sig"),
+    bytes(tail.vrfProof, 96, "vrf_proof"),
+    bytes(tail.headLogSig, 64, "head_log_sig"),
   ]);
 }
 

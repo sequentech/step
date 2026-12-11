@@ -22,13 +22,14 @@ import { fileURLToPath } from "node:url";
 import { createFront, releaseIdentity } from "./lib/front.mjs";
 import { createStandIn } from "./lib/standin.mjs";
 import { Sidecar } from "./lib/sidecar.mjs";
-import { pickElection, readStack } from "./lib/stack.mjs";
+import { BALLOTS_V2, pickElection, readStack, vrfKeyFile } from "./lib/stack.mjs";
+import { loadBls, readVrf } from "./lib/vrf.mjs";
 import { createTamper } from "./lib/tamper.mjs";
 import { createDishonestPortal } from "./lib/dishonest-portal.mjs";
 import { createSplitView } from "./lib/split-view.mjs";
 import { provisionEvents } from "./lib/provision.mjs";
 import { TENANT_ID } from "./lib/fixtures.mjs";
-import { auditedLink, verifierInPolicy, verifierSettings } from "./lib/verifier.mjs";
+import { verifierInPolicy, verifierSettings } from "./lib/verifier.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HOME = os.homedir();
@@ -206,6 +207,8 @@ async function start(c) {
     throw new Error("the Vitrine stack isn't answering at its policy URL; start it with deploy/up.sh");
   });
   const election = pickElection(live, c.election);
+  // A ballots/v2 stack needs the ballot box's VRF: fail here, before anything starts.
+  await ballotBoxVrf(c, live);
   startRelay(c);
   const sidecar = new Sidecar(live, c.socket);
   await waitFor("the relay to the log server", async () => (await sidecar.adminLogs()).length > 0, 20000);
@@ -251,6 +254,16 @@ async function start(c) {
 
 // -- serve (the one process hosting the stand-in and the fronts) -------------------------
 
+/** The ballot box's VRF on a ballots/v2 stack (Tracking ID v3), else undefined:
+ * noble's BLS12-381 from the Step checkout's packages/node_modules and the
+ * secret key from deploy/.state/log/ballots.vrf.key (`VITRINE_VRF_KEY_FILE`
+ * overrides), checked against the policy's `vrf` line. */
+async function ballotBoxVrf(c, live) {
+  if (live.ballots.profile !== BALLOTS_V2) return undefined;
+  const bls = await loadBls([c.packages]);
+  return readVrf(bls, vrfKeyFile(live.stateDir), live.ballots.vrf);
+}
+
 async function serve() {
   const c = JSON.parse(process.env.PREVIEW_CONFIG);
   const logFile = (name) => (line) => console.log(`${new Date().toISOString()} ${name} ${line}`);
@@ -258,6 +271,8 @@ async function serve() {
   const live = readStack(c.vitrine);
   const sidecar = new Sidecar(live, c.socket);
   const release = releaseOf(c);
+  const vrf = await ballotBoxVrf(c, live);
+  log(vrf ? `ballot box: Tracking ID v3, VRF key ${vrf.file}` : "ballot box: a ballots/v1 log, Tracking ID v2");
   const tamper = createTamper({ live, log });
   const dishonest = createDishonestPortal({ log });
   const splitView = createSplitView({
@@ -272,7 +287,7 @@ async function serve() {
   });
   const standin = createStandIn({
     live, sidecar, origin: ORIGINS.standin, stepPackages: c.packages, electionId: c.election, version: release.version,
-    voterOrigin: ORIGINS.voting, adminOrigin: ORIGINS.admin, verifierOrigin: c.verifier ? ORIGINS.verifier : undefined, tamper, dishonest, splitView, log,
+    voterOrigin: ORIGINS.voting, adminOrigin: ORIGINS.admin, verifierOrigin: c.verifier ? ORIGINS.verifier : undefined, tamper, dishonest, splitView, vrf, log,
   });
   const listen = (server, port) => new Promise((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", resolve));
   await listen(standin.server, PORTS.standin);
@@ -365,10 +380,6 @@ async function status(c) {
     if (pids.config?.verifier) {
       const named = verifierInPolicy(readStack(pids.config.vitrine ?? c.vitrine).policy, ORIGINS.verifier);
       if (!named.ok) console.log(`verifier   ${named.hint}`);
-      if (s.ballotBox?.auditedFixture) {
-        const ids = { tenantId: TENANT_ID, eventId: s.event, electionId: s.election, trackingId: s.ballotBox.auditedFixture, policyId: s.policy };
-        console.log(`verifier   the audited fixture: ${auditedLink(ORIGINS.verifier, ids)}`);
-      }
     }
   } catch {
     // The stand-in isn't up.

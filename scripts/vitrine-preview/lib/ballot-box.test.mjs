@@ -40,7 +40,9 @@ function signedBallot(issueDate = "2026-10-31") {
   return { hash, ballot, args: { election_id: ELECTION, ballot_id: hash, content: JSON.stringify(ballot) } };
 }
 
-function setup(electionId = ELECTION) {
+const STYLE = { id: "style", ballot_box_key: { key_id: "k" } };
+
+function setup(electionId = ELECTION, options = {}) {
   const added = [];
   const sidecar = {
     add: async (_log, entry) => {
@@ -49,18 +51,18 @@ function setup(electionId = ELECTION) {
     },
   };
   const rows = [];
-  const audited = { ballot_hash: "9020e384".padEnd(64, "0"), voter_signing_pk: null, config: { election_id: ELECTION, election_event_id: EVENT } };
   const box = createBallotBox({
     live: { eventId: EVENT, ballots: {} },
     sidecar,
     electionId,
     ids: { tenantId: "tenant-1", areaId: "area-1", voterId: VOTER },
     box: signer,
-    audited,
     rows,
     log: () => undefined,
+    ballotStyle: () => STYLE,
+    ...options,
   });
-  return { added, rows, box, audited };
+  return { added, rows, box };
 }
 
 test("a ballot is received once, then cast on the voter's signed request", async () => {
@@ -140,17 +142,6 @@ test("an audited ballot cannot be cast", async () => {
   assert.deepEqual(box.castVotes(VOTER, {}), []);
 });
 
-test("the audited fixture is recorded received, then audited, and found by its Tracking ID", async () => {
-  const { added, box, audited } = setup();
-  await box.recordAudited();
-  assert.deepEqual(added.map(stage), ["received", "audited"]);
-  const tracking = trackingId(audited.ballot_hash, null);
-  assert.equal(box.locate(VOTER, tracking.slice(0, 9)).ballot_id, tracking);
-  assert.equal(box.locate(VOTER, tracking.slice(0, 4)).status, "not-found");
-  assert.equal(box.locate(VOTER, audited.ballot_hash).status, "found");
-  assert.deepEqual(box.castVotes(VOTER, {}), []);
-});
-
 test("the direct path writes received, then cast", async () => {
   const { added, rows, box } = setup();
   const { args, hash } = signedBallot("2026-11-03");
@@ -173,95 +164,62 @@ test("a ballot made by Step's portal is received", { skip: !(() => { try { readF
   assert.equal(received.ballot_hash, variables.ballotId);
 });
 
-test("a voter's audited ballot opens in the tracker once it is published, and only then", async () => {
+test("an audit publishes nothing, and the public locator serves an audited ballot's public part only", async () => {
   const { box } = setup();
-  const { args, hash, ballot } = signedBallot("2026-11-01");
+  const { args, hash, ballot } = signedBallot("2026-11-04");
   const received = await box.receive(args, VOTER);
   const tracking = trackingId(hash, voterPk);
-  const auditable = JSON.stringify({ ...ballot, ballot_hash: hash });
-  assert.throws(() => box.publishAudited(auditable, VOTER), (e) => e.code === "NotFound");
-  await box.audit({ election_id: ELECTION, ballot_id: received.ballot_id }, VOTER);
-  assert.equal(box.locate(VOTER, tracking.slice(0, 9)).status, "not-found");
-  assert.throws(() => box.publishAudited("not json", VOTER), (e) => e.code === "BadRequest");
-  assert.throws(() => box.publishAudited(auditable, "someone-else"), (e) => e.code === "NotFound");
-  assert.equal(box.publishAudited(auditable, VOTER), tracking);
-  const found = box.locate(VOTER, tracking.slice(0, 9));
-  assert.equal(found.status, "found");
-  assert.equal(found.ballot_id, tracking);
-  assert.equal(found.content, auditable);
-  assert.equal(box.castVotes(VOTER, {}).length, 0);
-});
-
-test("the audit publishes the auditable ballot the portal sends with it, if it is the audited one", async () => {
-  const { box } = setup();
-  const { args, hash, ballot } = signedBallot("2026-11-06");
-  const received = await box.receive(args, VOTER);
-  const tracking = trackingId(hash, voterPk);
-  const auditable = JSON.stringify({ ...ballot, ballot_hash: hash });
-  // First the audit alone, as the portal does: nothing is published.
-  const audited = await box.audit({ election_id: ELECTION, ballot_id: received.ballot_id }, VOTER);
-  assert.equal(audited.status, "audited");
-  assert.equal(audited.publication, "not-published");
   assert.equal(box.locatePublic(tracking).status, "not-found");
+  // The portal's v41 second call with the opened ballot: the input is ignored, nothing is published.
+  const answer = await box.audit({ election_id: ELECTION, ballot_id: received.ballot_id, auditable_ballot: JSON.stringify({ ...ballot, plaintext: "x" }) }, VOTER);
+  assert.deepEqual(Object.keys(answer).sort(), ["ballot_id", "status", "vitrine"]);
+  assert.equal(answer.status, "audited");
 
-  // Another ballot's JSON, or none that parses, publishes nothing; the audit stands.
-  const other = signedBallot("2026-11-07");
-  const { ballot_id: otherKey } = await box.receive(other.args, VOTER);
-  await box.audit({ election_id: ELECTION, ballot_id: otherKey }, VOTER);
-  const otherAuditable = JSON.stringify({ ...other.ballot, ballot_hash: other.hash });
-  for (const sent of [otherAuditable, "not json"]) {
-    const refused = await box.audit({ election_id: ELECTION, ballot_id: received.ballot_id, auditable_ballot: sent }, VOTER);
-    assert.equal(refused.status, "audited");
-    assert.equal(refused.publication, "not-published");
+  for (const found of [box.locatePublic(tracking), box.locatePublic(hash), box.locate("someone-else", tracking.slice(0, 9)), box.locate(VOTER, tracking)]) {
+    assert.equal(found.status, "found");
+    assert.equal(found.ballot_id, tracking);
+    assert.equal(found.content, null);
+    const part = found.public_part;
+    assert.deepEqual(Object.keys(part).sort(), ["ballot_hash", "ballot_style", "hashable_ballot", "suite", "tracking", "version", "voter_signing_pk"]);
+    assert.equal(part.version, 1);
+    assert.equal(part.suite, 1);
+    assert.equal(part.ballot_hash, hash);
+    assert.deepEqual(part.ballot_style, STYLE);
+    assert.equal(part.voter_signing_pk, Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(voterPk, "base64")]).toString("base64"));
+    const { voter_signing_pk: _pk, voter_ballot_signature: _sig, ...hashable } = ballot;
+    assert.equal(part.hashable_ballot, JSON.stringify(hashable));
+    const text = JSON.stringify(part);
+    assert.ok(!text.includes(ballot.voter_ballot_signature));
+    assert.ok(!text.includes("plaintext"));
   }
-  assert.equal(box.locatePublic(tracking).status, "not-found");
-
-  // Then again with its auditable ballot, once the box can no longer cast it.
-  const published = await box.audit({ election_id: ELECTION, ballot_id: received.ballot_id, auditable_ballot: auditable }, VOTER);
-  assert.equal(published.publication, "published");
-  const found = box.locatePublic(tracking);
-  assert.equal(found.status, "found");
-  assert.equal(found.content, auditable);
-
-  // Published content stays as first published.
-  const again = await box.audit({ election_id: ELECTION, ballot_id: received.ballot_id, auditable_ballot: JSON.stringify({ ...JSON.parse(auditable), extra: 1 }) }, VOTER);
-  assert.equal(again.publication, "published");
-  assert.equal(box.locatePublic(tracking).content, auditable);
+  assert.deepEqual(box.castVotes(VOTER, {}), []);
 });
 
-test("a ballot sent with its first audit is published in the same call", async () => {
+test("the public locator never finds a cast ballot", async () => {
   const { box } = setup();
-  const { args, hash, ballot } = signedBallot("2026-11-08");
-  const received = await box.receive(args, VOTER);
-  const auditable = JSON.stringify({ ...ballot, ballot_hash: hash });
-  const answer = await box.audit({ election_id: ELECTION, ballot_id: received.ballot_id, auditable_ballot: auditable }, VOTER);
-  assert.equal(answer.publication, "published");
-  assert.equal(box.locatePublic(trackingId(hash, voterPk)).content, auditable);
-});
-
-test("the public locator opens published audited ballots only, whoever's they are", async () => {
-  const { box, audited } = setup();
-  await box.recordAudited();
-  const fixture = trackingId(audited.ballot_hash, null);
-  assert.equal(box.locatePublic(fixture).ballot_id, fixture);
-  assert.equal(box.locatePublic(fixture.replaceAll("-", "").toLowerCase()).status, "found");
-
-  const auditedBallot = signedBallot("2026-11-04");
-  const { ballot_id: auditKey } = await box.receive(auditedBallot.args, VOTER);
-  await box.audit({ election_id: ELECTION, ballot_id: auditKey }, VOTER);
-  const auditedTracking = trackingId(auditedBallot.hash, voterPk);
-  assert.equal(box.locatePublic(auditedTracking).status, "not-found");
-  const auditable = JSON.stringify({ ...auditedBallot.ballot, ballot_hash: auditedBallot.hash });
-  box.publishAudited(auditable, VOTER);
-  const found = box.locatePublic(auditedTracking);
-  assert.equal(found.status, "found");
-  assert.equal(found.content, auditable);
-
   const castBallot = signedBallot("2026-11-05");
   const { ballot_id: castKey } = await box.receive(castBallot.args, VOTER);
   await box.cast({ election_id: ELECTION, ballot_id: castKey, cast_signature: signCastStatement(voterSeed, ELECTION, castKey) }, VOTER);
   const castTracking = trackingId(castBallot.hash, voterPk);
   assert.equal(box.locate(VOTER, castTracking).status, "found");
+  assert.equal(box.locate(VOTER, castTracking).public_part, null);
   assert.equal(box.locatePublic(castTracking).status, "not-found");
   assert.equal(box.locatePublic(castBallot.hash).status, "not-found");
+});
+
+test("one voter may have at most max_received_ballots received; a retry doesn't count", async () => {
+  const { added, box } = setup(ELECTION, { maxReceived: 2 });
+  const first = signedBallot("2026-12-01");
+  await box.receive(first.args, VOTER);
+  await box.receive(signedBallot("2026-12-02").args, VOTER);
+  await assert.rejects(box.receive(signedBallot("2026-12-03").args, VOTER), (e) => e.code === "too-many-received");
+  // The same ballot again is the same answer, not a new one.
+  assert.equal((await box.receive(first.args, VOTER)).ballot_hash, first.hash);
+  assert.equal(added.length, 2);
+  // Others are not limited by this voter's ballots.
+  await box.receive(signedBallot("2026-12-03").args, "voter-2");
+  // Concurrent sends of different ballots can't pass the limit together.
+  const { box: other } = setup(ELECTION, { maxReceived: 1 });
+  const results = await Promise.allSettled([other.receive(signedBallot("2026-12-04").args, VOTER), other.receive(signedBallot("2026-12-05").args, VOTER)]);
+  assert.deepEqual(results.map((r) => r.status).sort(), ["fulfilled", "rejected"]);
 });

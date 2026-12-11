@@ -16,6 +16,24 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const read = (file) => fs.readFileSync(file, "utf8");
 
+export const BALLOTS_V1 = "vitrine/election/ballots/v1";
+/** v43: Tracking ID v3; the policy seals the ballot box's VRF key (`vrf <log> bls12-381 <base64>`). */
+export const BALLOTS_V2 = "vitrine/election/ballots/v2";
+const BALLOTS_PROFILES = [BALLOTS_V1, BALLOTS_V2];
+
+/** The 48-byte VRF key the policy's `vrf` line gives a log, if any. */
+export function vrfKeyOf(lines, log) {
+  const line = (lines.get("vrf") ?? []).find(([name]) => name === log);
+  if (!line) return undefined;
+  const [, scheme, b64] = line;
+  const key = Buffer.from(b64 ?? "", "base64");
+  if (scheme !== "bls12-381" || key.length !== 48 || key.toString("base64") !== b64) throw new Error(`the policy's vrf line for ${log} isn't a bls12-381 key`);
+  return key;
+}
+
+/** Where the dev stack keeps the ballots log's VRF secret key. */
+export const vrfKeyFile = (stateDir) => path.join(stateDir, "log", "ballots.vrf.key");
+
 /** The `key = "value"` pairs of a flat TOML file, by section; `[[array]]`
  * sections give one object each. Enough for the stack's own files. */
 export function readToml(text) {
@@ -94,9 +112,11 @@ export function readStack(vitrineDir) {
       ack: ack && ack.policy_id === id ? ack.ack : undefined,
       enrolment: fs.existsSync(enrolmentFile) ? read(enrolmentFile) : undefined,
       profile: (lines.get("profile") ?? []).find(([log]) => log === name)?.[1],
+      logTime: (lines.get("log-time") ?? []).find(([log]) => log === name)?.[1],
+      vrf: vrfKeyOf(lines, name),
     };
   }
-  const ballots = Object.values(logs).find((l) => l.profile === "vitrine/election/ballots/v1");
+  const ballots = Object.values(logs).find((l) => BALLOTS_PROFILES.includes(l.profile));
   const events = Object.values(logs).find((l) => l.profile === "vitrine/election/events/v1");
   if (!ballots || !events) throw new Error("the policy has no election ballots and events logs");
 
@@ -114,6 +134,9 @@ export function readStack(vitrineDir) {
   const eventId = params.get(`${ballots.name} event-id`)?.[0];
   const electionIds = params.get(`${ballots.name} election-ids`) ?? [];
   if (!eventId || electionIds.length === 0) throw new Error("the ballots log has no event-id or election-ids");
+
+  if (ballots.profile === BALLOTS_V2 && !ballots.vrf) throw new Error("the ballots log is ballots/v2 but the policy has no vrf line for it");
+  if (ballots.profile === BALLOTS_V2 && !ballots.logTime) throw new Error("the ballots log is ballots/v2 but the policy has no log-time line for it");
 
   return {
     stateDir: state,
