@@ -117,6 +117,8 @@ class MessageOTPSecretLoggingTest {
 
   @Test
   void initialAndThrottledResendFormsDoNotLogTheStoredCode() throws Exception {
+    // Long enough for the resend to stay throttled however slowly the test runs.
+    configMap.put(Utils.RESEND_ACTIVATION_TIMER, "3600000");
     try (CapturedLogs logs = new CapturedLogs(MessageOTPAuthenticator.class)) {
       authenticator.authenticate(context);
       parameters.putSingle("resend", "true");
