@@ -385,7 +385,7 @@ describe("Tracking ID v3", () => {
     const VITRINE = {kind: "receipt", text: "tlog-proof", reason: null}
     const HEAD0 = {
         note: "example.org/ballots\n1000\n...\n",
-        checkpoint: {origin: V43.origin, size: 1000n, root: new Uint8Array(32)},
+        checkpoint: {origin: V43.origin, size: BigInt(1000), root: new Uint8Array(32)},
     }
     const v3 = (answer = V43_ANSWER) =>
         receive({

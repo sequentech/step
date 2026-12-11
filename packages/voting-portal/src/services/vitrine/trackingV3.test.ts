@@ -73,7 +73,7 @@ test("refuses a head older than the one this device sent", () => {
         policy: v43Policy(),
         sentHead: {
             origin: V43.origin,
-            size: V43.headSize + 1n,
+            size: V43.headSize + BigInt(1),
             root: hexToBytes(V43.headRootHex),
         } as never,
     })

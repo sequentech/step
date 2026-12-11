@@ -18,7 +18,7 @@ export const V43 = {
         "8e036c05bb770e07af2b57c4a65958430027939094b332574208c430750a5609554e4adb683f771581da15204e0b966d",
     origin: "example.org/ballots",
     logTimeKeyHex: "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
-    headSize: 1234n,
+    headSize: BigInt(1234),
     headRootHex: "95f23ff119d0dd0ad4f0201aa43cd2fe9de892e214e45f6ab2a4cd7f3655b3fd",
     commitHex: "f33d64c79be7dd93dcdb6bfeb294ad49ea2b7e49226549e109caa3022255ec2a",
     proofHex:
