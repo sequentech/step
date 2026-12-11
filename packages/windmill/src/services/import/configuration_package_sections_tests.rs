@@ -1646,11 +1646,11 @@ fn an_ert_roster_overlapping_the_official_census_is_refused_as_the_import_compar
     assert!(!problems[0].to_lowercase().contains("ada"));
     // The normalization is the import's own.
     assert_eq!(
-        crate::services::import::import_users::normalize_username("Ada"),
+        sequent_core::types::keycloak::normalize_username("Ada"),
         "ada"
     );
     assert_eq!(
-        crate::services::import::import_users::normalize_username(" ada"),
+        sequent_core::types::keycloak::normalize_username(" ada"),
         " ada"
     );
 }

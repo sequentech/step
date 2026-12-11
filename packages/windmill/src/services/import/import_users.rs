@@ -30,8 +30,9 @@ use sequent_core::services::keycloak::{
 };
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::keycloak::{
-    AREA_ID_ATTR_NAME, DEFAULT_VOTE_WEIGHT, MAX_TOTAL_VOTE_WEIGHT, MAX_VOTE_WEIGHT,
-    MIN_VOTE_WEIGHT, PERMISSION_LABELS, TENANT_ID_ATTR_NAME, VOTE_WEIGHT_ATTR_NAME,
+    normalize_username, AREA_ID_ATTR_NAME, DEFAULT_VOTE_WEIGHT, MAX_TOTAL_VOTE_WEIGHT,
+    MAX_VOTE_WEIGHT, MIN_VOTE_WEIGHT, PERMISSION_LABELS, TENANT_ID_ATTR_NAME,
+    VOTE_WEIGHT_ATTR_NAME,
 };
 use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
@@ -66,12 +67,6 @@ const EMAIL_COL_NAME: &str = "email";
 const EMAIL_VERIFIED_COL_NAME: &str = "email_verified";
 const GROUP_COL_NAME: &str = "group_name";
 const AREA_NAME_COL_NAME: &str = "area_name";
-
-/// A username as the import stores it, and as every census comparison that
-/// predicts the import must read it: lowercased, not trimmed.
-pub fn normalize_username(raw: &str) -> String {
-    raw.to_lowercase()
-}
 const ELECTION_COL_PREFIX: &str = "election__";
 const INTERNAL_USER_ID_COL_NAME: &str = "sequent_internal_user_id";
 const RESERVED_COL_NAMES: [&str; 8] = [
