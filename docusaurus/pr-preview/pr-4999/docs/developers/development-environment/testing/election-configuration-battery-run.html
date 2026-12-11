@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4999/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4999/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.d68791bd.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.3ec06eb5.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4999/assets/js/main.1c8d2035.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -30,15 +30,20 @@ and the disk holds twice the object (1 GiB when its size is unknown), and Robot 
 its output without space. <code>run.sh</code> prints the free space and stops before a stack run and
 before each stack lane when there is less than <code>STEP_E2E_MIN_FREE_GB</code> (20 GB by default);
 below <code>STEP_E2E_WARN_FREE_GB</code> it only warns. <code>--build-only</code> only warns, below 10 GB by
-default. CI sets both per job: the build job only warns below 10 GB, and the shards fail below
-3 GB and warn below 15 GB. The stack&#x27;s object storage is a Compose volume of the run&#x27;s own
+default. CI sets both per job: the build job only warns below 20 GB, and the shards fail below
+3 GB and warn below 15 GB, measured after the build job&#x27;s images are loaded and their archives
+removed. The stack&#x27;s object storage is a Compose volume of the run&#x27;s own
 project, which <code>--down</code> and the normal teardown remove.</li>
 <li class="">Prefer the core lane and a dry run first: <code>scripts/e2e/run.sh --suite robot --lanes core</code>. It
 needs no services.</li>
 <li class="">For the browser lane, set <code>STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml</code>.
 The overlay builds the release voting and admin portals and pulls a pinned Playwright image.
 Without it the browser lane is skipped with a message, and strict coverage then counts the
-browser cases as outside the run.</li>
+browser cases as outside the run. The browser lane opens the admin portal as
+<code>http://localhost:3002</code>, the origin the tenant&#x27;s <code>admin-portal</code> client registers for every route;
+set <code>STEP_E2E_ADMIN_PORTAL_URL</code> to use another. Only that lane&#x27;s driver gets this address: the
+services keep the <code>ADMIN_PORTAL_URL</code> of the environment file, which windmill uses to build event
+realms.</li>
 <li class="">Read <code>results/coverage/coverage.md</code> and the per-lane <code>log.html</code> under the results directory
 that <code>run.sh</code> prints at the start.</li>
 </ol>
@@ -90,7 +95,7 @@ shown in the suite metadata, case names and tags. Replay with another seed:</p>
 request run is the complete run.</strong> It runs the core, plurality, stack and every browser case. Strict
 coverage then requires a passing verdict for every in-scope case.</p>
 <p>The work is too long for one hosted job, so the workflow splits it:</p>
-<table><thead><tr><th>Job</th><th>What it does</th></tr></thead><tbody><tr><td><code>checks</code></td><td>Unit tests, the plan tests, a Robot dry run and <code>check_harness.py</code></td></tr><tr><td><code>build</code></td><td>Builds the release binaries and examples once, uploads them for the shards and saves the cargo cache</td></tr><tr><td><code>battery</code></td><td>Six shards on separate runners, each with its own stack and the build job&#x27;s binaries: <code>core-plurality</code>, <code>stack-event</code>, <code>stack-election-access-ballot</code>, <code>stack-tally</code>, <code>browser-admin-event</code> and <code>browser-portal</code></td></tr><tr><td><code>coverage</code></td><td>Strict coverage over every shard&#x27;s <code>output.xml</code>; runs even when a shard failed</td></tr></tbody></table>
+<table><thead><tr><th>Job</th><th>What it does</th></tr></thead><tbody><tr><td><code>checks</code></td><td>Unit tests, the plan tests, a Robot dry run and <code>check_harness.py</code></td></tr><tr><td><code>build</code></td><td>Builds the service images, the release binaries and the examples once, uploads them for the shards and saves the cargo cache</td></tr><tr><td><code>battery</code></td><td>Six shards on separate runners, each with its own stack from the build job&#x27;s images and binaries: <code>core-plurality</code>, <code>stack-event</code>, <code>stack-election-access-ballot</code>, <code>stack-tally</code>, <code>browser-admin-event</code> and <code>browser-portal</code></td></tr><tr><td><code>coverage</code></td><td>Strict coverage over every shard&#x27;s <code>output.xml</code>; runs even when a shard failed</td></tr></tbody></table>
 <p>Each shard gives its lane a budget (<code>STEP_E2E_LANE_MINUTES</code>). When the budget runs out, <code>run.sh</code> sends
 SIGINT to Robot inside its container. Robot stops and still writes its output: the interrupted case and
 every case it never reached are FAIL with &quot;Execution terminated by signal&quot;, and strict coverage
@@ -100,9 +105,34 @@ downloads it and runs with <code>--skip-build</code>. The cargo cache only speed
 at most 10 GB of caches per repository and evicts the least recently used. A failed or evicted save
 makes the next build job cold, but never a shard. A shard missing a binary stops with
 <code>Missing &lt;bin dir&gt;/&lt;binary&gt;</code>.</p>
-<p>The times below are estimates from the steps each case runs, not measurements. Every shard job adds
-the image builds and stack start (about 20 to 40 minutes) to the time after the stack is up.</p>
-<table><thead><tr><th>Job or shard</th><th>Cases</th><th>Estimated time</th></tr></thead><tbody><tr><td><code>build</code>, cold cache</td><td>none</td><td>2 to 4 hours; warm cache 10 to 20 minutes</td></tr><tr><td><code>core-plurality</code></td><td>about 410 core cases and the plurality smoke test</td><td>15 to 30 minutes</td></tr><tr><td><code>stack-event</code></td><td>242 stack cases, mostly import and read-back</td><td>60 to 120 minutes</td></tr><tr><td><code>stack-election-access-ballot</code></td><td>60 stack cases with key ceremonies, casts and tallies</td><td>90 to 180 minutes</td></tr><tr><td><code>stack-tally</code></td><td>37 stack cases with ceremonies, sheets and tallies</td><td>60 to 150 minutes</td></tr><tr><td><code>browser-admin-event</code></td><td>40 cases: 31 admin forms, 9 event branding</td><td>50 to 90 minutes</td></tr><tr><td><code>browser-portal</code></td><td>34 voter portal cases: the family, its companions and the ballot layout</td><td>60 to 100 minutes</td></tr></tbody></table>
+<p>Every image the stack builds downloads dependencies: Keycloak&#x27;s extensions from Maven Central, the
+runtime image&#x27;s packages and JDK, immudb&#x27;s Go modules, the PostgreSQL packages and the portals&#x27; yarn
+packages. So the build job builds them once, under the commit as tag, with
+<code>run.sh --build-only --save-images DIR</code>:</p>
+<table><thead><tr><th>Artifact</th><th>Images</th><th>Shards that load it</th></tr></thead><tbody><tr><td><code>robot-election-10-1-stack-images</code></td><td>runtime (harvest, windmill, trustees, driver), Keycloak, PostgreSQL, PostgreSQL for B3, MinIO setup, immudb</td><td>all six</td></tr><tr><td><code>robot-election-10-1-overlay-images</code></td><td>voting portal, admin portal</td><td>the two browser shards</td></tr></tbody></table>
+<p>Each shard loads its archives, deletes them, and runs with <code>--skip-images</code>. <code>run.sh</code> plans the images
+with <code>scripts/e2e/image_plan.py</code> from the resolved Compose configuration: the services it starts and
+every service they depend on, such as <code>postgres-volume-init</code>. It prints that plan: each service
+builds its image (loaded from the build job in CI), reuses an image another service builds (the
+runtime image of windmill, the trustees and the driver: never pulled), or runs a published image
+(Hasura, RabbitMQ, MinIO, <code>alpine</code> for <code>postgres-volume-init</code>, the Playwright browser), which is
+pulled once. <code>run.sh</code> checks that every built or reused image is present and stops with
+<code>Missing image(s): &lt;names&gt;</code> otherwise; it never builds one itself, and it starts the stack with
+<code>--no-build --pull never</code>. The base images of the builds, and Keycloak&#x27;s extra build context, are
+only needed while building, never on a shard.</p>
+<p>Only those two fetching steps are retried: the image build and the pull of published images, through
+<code>scripts/e2e/transient_retry.py</code>. A failure is retried only when its error lines show a rate limit
+(429), a 5xx answer, a reset connection or a timeout, and never when they show a missing artifact
+(404), a refused login or a compile error. There are three attempts, 30 and 90 seconds apart
+(<code>STEP_E2E_FETCH_ATTEMPTS</code>, <code>STEP_E2E_FETCH_DELAYS</code>), and each attempt is logged with its number.
+After the last attempt the step fails. Robot runs, scenarios and coverage are never retried.</p>
+<p>The stack shards&#x27; times are measured: one local run of the whole stack lane (338 cases, 64.5
+minutes of Robot time, at 7a17219) gave each case&#x27;s elapsed time, applied to the cases each shard
+holds now. &quot;Upper bound&quot; counts every case that failed in that run at the time of its suite&#x27;s
+slowest passing case, since a failure can end early. The other times are estimates from the steps
+each case runs. Every shard job adds the image builds and stack start (about 20 to 40 minutes) to
+the time after the stack is up, and a hosted runner can be slower than the local machine.</p>
+<table><thead><tr><th>Job or shard</th><th>Cases</th><th>Time after the stack is up</th></tr></thead><tbody><tr><td><code>build</code>, cold cache</td><td>none</td><td>estimated 2 to 4 hours; warm cache 10 to 20 minutes</td></tr><tr><td><code>core-plurality</code></td><td>about 460 core cases and the plurality smoke test</td><td>estimated 15 to 30 minutes</td></tr><tr><td><code>stack-event</code></td><td>243 stack cases, mostly import and read-back</td><td>measured 9.6 minutes, upper bound 27.9</td></tr><tr><td><code>stack-election-access-ballot</code></td><td>63 stack cases with key ceremonies, casts and tallies</td><td>measured 28.9 minutes, upper bound 36.3</td></tr><tr><td><code>stack-tally</code></td><td>37 stack cases with ceremonies, sheets and tallies</td><td>measured 20.2 minutes, upper bound 21.7</td></tr><tr><td><code>browser-admin-event</code></td><td>40 cases: 31 admin forms, 9 event branding</td><td>estimated 50 to 90 minutes</td></tr><tr><td><code>browser-portal</code></td><td>34 voter portal cases: the family, its companions and the ballot layout</td><td>estimated 60 to 100 minutes</td></tr></tbody></table>
 <p>Shard jobs time out after 300 minutes and lanes stop after 200.</p>
 <p>A green result from an older revision, or from a smoke test such as the plurality election alone,
 says nothing about this revision&#x27;s battery. Only this revision&#x27;s workflow run, with its <code>coverage</code>
@@ -116,11 +146,16 @@ workflow exists only on <code>release/10.1</code>, no nightly run happens.</p>
 <p>Each shard uploads <code>robot-election-10-1-&lt;shard&gt;</code> after scanning it for secrets. The <code>coverage</code> job
 uploads <code>robot-election-10-1-coverage</code>. A shard&#x27;s artifact holds:</p>
 <table><thead><tr><th>Path</th><th>Content</th></tr></thead><tbody><tr><td><code>robot/core/</code>, <code>robot/plurality/</code>, <code>robot/stack/</code>, <code>robot/browser/</code></td><td><code>output.xml</code>, <code>log.html</code> and <code>report.html</code> of each lane</td></tr><tr><td><code>robot/combined/</code></td><td>All lanes merged with <code>rebot</code></td></tr><tr><td><code>robot/browser/browser/*.png</code></td><td>One screenshot per passing browser case</td></tr><tr><td><code>robot/browser/browser/demo-PC-08/NN-*.png</code></td><td>The demo story: one synthetic voter goes from the election list through the voting screen, review and the unfilled-positions dialog to the receipt</td></tr><tr><td><code>coverage/coverage.md</code>, <code>coverage/coverage.json</code></td><td>The shard&#x27;s own report, without failing (in the coverage artifact: the strict report over all shards)</td></tr><tr><td><code>services.txt</code>, <code>bootstrap.json</code>, <code>down.log</code></td><td>Service states, bootstrap timings and teardown log</td></tr></tbody></table>
-<p>The secret scan is <code>scripts/e2e/robot/battery/coverage/scan_artifacts.py</code>. It fails the upload if any
-file holds:</p>
+<p>Nothing else is uploaded: the shard copies exactly these files to a separate directory, reduces
+<code>services.txt</code> and <code>down.log</code> to their Compose status lines, scans that directory and uploads it
+only if the scan passes. The coverage job scans its report the same way. The secret scan is
+<code>scripts/e2e/robot/battery/coverage/scan_artifacts.py</code>. It fails the upload if any file holds:</p>
 <ul>
-<li class="">a configured password or secret, a JSON web token, a bearer header, a token response or a Keycloak
-session cookie;</li>
+<li class="">a configured password or secret of at least eight characters, a JSON web token, a bearer header, a
+token response or a Keycloak session cookie;</li>
+<li class="">a configured value that is also a Compose service name (<code>trustee1</code>) or is shorter (<code>admin</code>) where a
+credential goes: after a password, secret or token key or flag, in URL user information, or in an
+<code>Authorization</code> header, Basic credentials included. Elsewhere such values are ordinary names;</li>
 <li class="">a downloaded auditable ballot, matched by file name or content, or a ballot <code>randomness</code> value.</li>
 </ul>
 <p>Logs use the default Robot log level. Command-line sessions and voter fixtures live in temporary
@@ -140,17 +175,29 @@ keyword in it actually ran.</li>
 </ul>
 <p>The report puts each row and each finite level in one class:</p>
 <table><thead><tr><th>Class</th><th>Meaning</th></tr></thead><tbody><tr><td>verified</td><td>An observed or read-back case passed</td></tr><tr><td>unreachable</td><td>Only a rationale with a <code>file:line</code> exists; never counted as verified</td></tr><tr><td>known defect</td><td>A failing case tagged <code>known-defect</code>: an ordinary functional defect, reported apart from coverage</td></tr><tr><td>failed, skipped, not run in scope</td><td>The case belongs to this run&#x27;s lanes but did not pass</td></tr><tr><td>outside run scope</td><td>The case belongs to a lane or browser set this run did not include</td></tr><tr><td>missing case, no entry</td><td>The evidence names no existing case, or the row has no evidence</td></tr></tbody></table>
+<p>Each row and each release level also gets its strongest evidence, once over every entry and once
+over the entries whose case passed in this run:</p>
+<table><thead><tr><th>Evidence</th><th>Meaning</th></tr></thead><tbody><tr><td>behaviour</td><td>An observed case of the portal, service, tally or core-library layer</td></tr><tr><td>admin authoring only</td><td>Only the admin portal&#x27;s forms were observed</td></tr><tr><td>refusal only</td><td>Only an invalid value was refused, by the import (<code>refused: &quot;&lt;value&gt;&quot;</code>) or by the core library (<code>core-library refusal reason: &quot;&lt;value&gt;&quot;</code>, layer <code>core-library</code>); a valid level was never seen doing anything</td></tr><tr><td>read-back only</td><td>Only stored or published values were read back</td></tr></tbody></table>
+<p>Every case in the battery is named by an evidence or family entry, or listed with a reason in
+<code>battery/coverage/supplementary.json</code>, for example a harness check or a cell of a full grid whose
+family names the rows it needs. Anything else is a structural problem.</p>
 <p>The report states the run scope: the lanes that ran and the browser set. With <code>--strict</code> the check fails
 in any of these cases:</p>
 <ul>
-<li class="">no lane output was given;</li>
+<li class="">no lane output was given, or a given output does not exist;</li>
+<li class="">an expected shard (<code>--expect-shard NAME=LANE[,LANE]</code> under <code>--shards-dir</code>) has no output for one of
+its lanes; the problem names the shard and the lane;</li>
 <li class="">a lane output is unreadable, for example cut off when its run died (the problem names the lane);</li>
 <li class="">a lane output holds no executed test;</li>
 <li class="">a required lane has no output;</li>
+<li class="">any case in a given output failed or skipped, whether or not a row needs it;</li>
 <li class="">an in-scope case, row, level or family member did not pass, including a required case that
 never ran;</li>
-<li class="">an evidence or family file is malformed.</li>
+<li class="">a case is neither referenced nor listed as supplementary, or an evidence or family file is
+malformed.</li>
 </ul>
+<p>The CI coverage job lists the six shards and their lanes, and a unit test keeps that list equal to the
+matrix. It also fails when any shard job did not succeed.</p>
 <p>Local runs report without failing. Set <code>STEP_E2E_COVERAGE=strict</code> to get the CI behaviour.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="who-validated-what">Who validated what<a href="#who-validated-what" class="hash-link" aria-label="Direct link to Who validated what" title="Direct link to Who validated what" translate="no">​</a></h2>
 <p>Record each validation with where it ran and who ran it. Keep these apart: a GitHub CI run, an agent
