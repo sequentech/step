@@ -2565,6 +2565,14 @@ const galegoTranslation: TranslationType = {
                     "O total de votos non válidos ({{totalInvalid}}) debe ser igual aos votos non válidos implícitos ({{implicitInvalid}}) máis os votos non válidos explícitos ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "O total de votos ({{totalVotes}}) debe ser igual ao total de votos válidos ({{totalValidVotes}}) máis o total de votos non válidos ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Este reconto ({{count}}) é maior do que admite un escrutinio ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Os votos das candidaturas suman {{count}}, máis do que admite un escrutinio ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Os votos non válidos implícitos máis os explícitos suman {{count}}, máis do que admite un escrutinio ({{limit}})",
+                totalVotesOutOfRange:
+                    "O total de votos válidos máis o total de votos non válidos suma {{count}}, máis do que admite un escrutinio ({{limit}})",
                 unknownCountingAlgorithm:
                     "O algoritmo de reconto desta contenda ({{countingAlgorithm}}) non se recoñece, polo que non se pode determinar o número permitido de votos de candidatos. Revise a configuración da contenda.",
                 blankBallotsInconsistent:
