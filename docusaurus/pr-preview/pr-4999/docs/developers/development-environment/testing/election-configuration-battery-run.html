@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4999/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4999/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.5755658d.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.0b81e3ad.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4999/assets/js/main.1c8d2035.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -166,12 +166,24 @@ pulled once. <code>run.sh</code> checks that every built or reused image is pres
 <code>Missing image(s): &lt;names&gt;</code> otherwise; it never builds one itself, and it starts the stack with
 <code>--no-build --pull never</code>. The base images of the builds, and Keycloak&#x27;s extra build context, are
 only needed while building, never on a shard.</p>
+<p>The retry helper runs as a file from any directory,
+<code>python3 scripts/e2e/transient_retry.py --attempts 3 --delays 30,90 -- COMMAND...</code>, or as a module
+from the repository root, <code>python3 -m scripts.e2e.transient_retry ...</code>, which is how <code>run.sh</code> calls
+it. Either way it returns the command&#x27;s own exit status.</p>
 <p>Only those two fetching steps are retried: the image build and the pull of published images, through
 <code>scripts/e2e/transient_retry.py</code>. A failure is retried only when its error lines show a rate limit
 (429), a 5xx answer, a reset connection or a timeout, and never when they show a missing artifact
-(404), a refused login or a compile error. There are three attempts, 30 and 90 seconds apart
-(<code>STEP_E2E_FETCH_ATTEMPTS</code>, <code>STEP_E2E_FETCH_DELAYS</code>), and each attempt is logged with its number.
-After the last attempt the step fails. Robot runs, scenarios and coverage are never retried.</p>
+(404), a refused login, a full disk or a compile error. There are three attempts, 30 and 90 seconds
+apart (<code>STEP_E2E_FETCH_ATTEMPTS</code>, <code>STEP_E2E_FETCH_DELAYS</code>), and each attempt is logged with its
+number. After the last attempt the step fails with the last error line, without URL user
+information, query strings or tokens. Robot runs, scenarios and coverage are never retried.</p>
+<p>The pull of published images can be given its own bound: <code>STEP_E2E_PULL_ATTEMPTS</code> and
+<code>STEP_E2E_PULL_DELAYS</code> (by default the fetch values) and <code>STEP_E2E_PULL_JITTER</code>, at most that many
+seconds added to every delay. The jitter is derived from <code>STEP_E2E_PULL_JITTER_SEED</code> (by default
+the Compose project) through SHA-256, so a seed always waits the same and different seeds spread
+out. In CI each shard pulls with five attempts, 30, 90, 180 and 300 seconds apart, plus a jitter of
+up to 60 seconds seeded by the shard&#x27;s name. That is at most 14 minutes of waiting, and only for a
+transient failure; the build keeps three attempts. Locally nothing changes unless these are set.</p>
 <p>The stack shards&#x27; times are measured: one local run of the whole stack lane (338 cases, 64.5
 minutes of Robot time, at an earlier revision of the battery) gave each case&#x27;s elapsed time, applied to the cases each shard
 holds now. &quot;Upper bound&quot; counts every case that failed in that run at the time of its suite&#x27;s
