@@ -9,7 +9,10 @@ use rocket::http::Status;
 use rocket::serde::json::Json;
 use sequent_core::{
     services::jwt::{self, JwtClaims},
-    types::{hasura::core::TasksExecution, permissions::Permissions},
+    types::{
+        hasura::core::TasksExecution, permissions::Permissions,
+        secret::SecretString,
+    },
 };
 use serde::{Deserialize, Serialize};
 use strum_macros::{Display, EnumString};
@@ -375,7 +378,7 @@ pub async fn generate_report(
 pub struct EncryptReportBody {
     election_event_id: String,
     report_id: Option<String>,
-    password: String,
+    password: SecretString,
 }
 #[derive(Serialize, Deserialize, Debug)]
 pub struct ExportTemplateOutput {
@@ -415,12 +418,10 @@ pub async fn encrypt_report_route(
         tenant_id,
         body.election_event_id.clone(),
         body.report_id.clone(),
-        body.password.clone(),
+        body.password.expose_secret().to_string(),
     )
     .await
     .map_err(|err| (Status::InternalServerError, err.to_string()))?;
-
-    info!("body {:?}", body);
 
     let document_id = Uuid::new_v4().to_string();
 
