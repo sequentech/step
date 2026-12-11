@@ -44,6 +44,33 @@ pub trait DatafixVotes: Sync {
         expected: CastVoteStatus,
         next: CastVoteStatus,
     ) -> impl Future<Output = anyhow::Result<bool>> + Send;
+
+    /// Whether an earlier `SetVoted` for one of the voter's in-progress votes
+    /// got no usable reply.
+    fn has_unconfirmed_set_voted(
+        &self,
+        tenant_id: &str,
+        election_event_id: &str,
+        voter_id: &str,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send;
+
+    /// Records on the vote, while it is in progress, that its `SetVoted` got
+    /// no usable reply.
+    fn mark_set_voted_unconfirmed(
+        &self,
+        tenant_id: &str,
+        election_event_id: &str,
+        voter_id: &str,
+        cast_vote_id: &Uuid,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Clears the unconfirmed `SetVoted` of the voter's in-progress votes.
+    fn clear_unconfirmed_set_voted(
+        &self,
+        tenant_id: &str,
+        election_event_id: &str,
+        voter_id: &str,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
 
 pub trait DatafixElectionEvents: Sync {
