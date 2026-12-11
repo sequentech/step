@@ -5,7 +5,9 @@
 //! available to the electoral-log console. Callers authorize tenant/event access
 //! before selecting an event's store; public knowledge of a code is not authority.
 
-use super::ballot_box_received::{received_ballot, ReceivedBallot, RECEIVED_COLUMNS};
+use super::ballot_box_received::{
+    received_ballot, ReceivedBallot, RECEIVED_COLUMNS, RECEIVED_COLUMN_COUNT,
+};
 use super::postgres::PostgresStore;
 use anyhow::{bail, ensure, Context, Result};
 use chrono::{DateTime, Utc};
@@ -453,9 +455,9 @@ impl PostgresStore {
         rows.iter()
             .map(|row| {
                 Ok(PendingReceivedBallot {
-                    id: row.try_get(17)?,
-                    queued_at: row.try_get(19)?,
-                    kind: match row.try_get::<_, String>(18)?.as_str() {
+                    id: row.try_get(RECEIVED_COLUMN_COUNT)?,
+                    queued_at: row.try_get(RECEIVED_COLUMN_COUNT + 2)?,
+                    kind: match row.try_get::<_, String>(RECEIVED_COLUMN_COUNT + 1)?.as_str() {
                         "received" => ReceivedEvidenceKind::Received,
                         "audited" => ReceivedEvidenceKind::Audited,
                         _ => bail!("Unknown pending ballot evidence kind"),

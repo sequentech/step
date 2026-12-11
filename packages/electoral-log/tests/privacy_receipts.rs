@@ -8,8 +8,10 @@ use electoral_log::adapters::ballot_box::{
     AcceptBallot, AcceptOutcome, AcceptReceived, BallotStatus,
 };
 use electoral_log::adapters::ballot_box_received::{
-    AuditOutcome, ReceiveBallot, ReceiveOutcome, ReceivedNetwork, ReceivedSignature,
+    AuditOutcome, AuditedMatch, ReceiveBallot, ReceiveOutcome, ReceivedNetwork,
+    ReceivedSignature, StoredTracking,
 };
+use electoral_log::vitrine::{HeadZero, ReceivedProof};
 use electoral_log::adapters::postgres::PostgresStore;
 use electoral_log::adapters::privacy::{BallotIdentity, ReceivedEvidenceKind};
 use uuid::Uuid;
@@ -61,6 +63,8 @@ impl Fixture {
             voter_signing_pk: "synthetic-public-key",
             voter_ballot_signature: "synthetic-signature",
             vitrine: None,
+            tracking: None,
+            max_received: None,
         }
     }
     async fn cleanup(self) -> Result<()> {
@@ -603,75 +607,178 @@ async fn matched_receipt_and_cast_storage_cost() -> Result<()> {
     Ok(())
 }
 
+fn tracking(seed: u8) -> StoredTracking {
+    StoredTracking {
+        tracking_id: [seed; 32],
+        proof: ReceivedProof {
+            suite: 1,
+            commit: [seed.wrapping_add(1); 32],
+            head: HeadZero {
+                size: 1234,
+                root: [3; 32],
+                time: 1_793_001_700,
+                sig: [4; 64],
+            },
+            vrf_proof: [5; 96],
+        },
+    }
+}
+
+/// A receipt with a Ballot ID of its own on each call.
+fn fresh_signature(_: chrono::DateTime<Utc>) -> Result<ReceivedSignature> {
+    Ok(ReceivedSignature {
+        ballot_id: {
+            const CROCKFORD: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+            let bytes = Uuid::new_v4().into_bytes();
+            let code: String = bytes[..8]
+                .iter()
+                .map(|b| CROCKFORD[usize::from(b % 32)] as char)
+                .collect();
+            format!("{}-{}", &code[..4], &code[4..])
+        },
+        key_id: "synthetic-key".into(),
+        received_signature: "synthetic-receipt".into(),
+    })
+}
+
 #[tokio::test]
 #[ignore = "needs isolated ELECTORAL_LOG_TEST_DATABASE_URL"]
-async fn an_audited_ballot_is_published_once_for_anyone_and_a_cast_one_never() -> Result<()> {
-    use electoral_log::adapters::ballot_box_received::{PublishAudited, PublishedMatch};
+async fn a_retry_answers_with_the_stored_tracking() -> Result<()> {
     let f = Fixture::new().await?;
-    f.store
-        .receive_ballot(&f.ballot(), Utc::now(), signature)
-        .await?;
-    let audit = |publish: Option<PublishAudited<'static>>| {
-        f.store.audit_and_publish_received_ballot(
+    let first = ReceiveBallot {
+        tracking: Some(tracking(7)),
+        ..f.ballot()
+    };
+    let ReceiveOutcome::Received(stored) = f
+        .store
+        .receive_ballot(&first, Utc::now(), signature)
+        .await?
+    else {
+        panic!("new receipt expected")
+    };
+    assert_eq!(stored.tracking, Some(tracking(7)));
+    // The device retries with a newer head0: the ballot box answers with the stored ID.
+    let retry = ReceiveBallot {
+        tracking: Some(tracking(9)),
+        ..f.ballot()
+    };
+    let ReceiveOutcome::AlreadyReceived(again) = f
+        .store
+        .receive_ballot(&retry, Utc::now(), signature)
+        .await?
+    else {
+        panic!("the stored receipt expected")
+    };
+    assert_eq!(again.tracking, Some(tracking(7)));
+    assert_eq!(again.ballot_id, stored.ballot_id);
+    f.cleanup().await
+}
+
+#[tokio::test]
+#[ignore = "needs isolated ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn the_received_limit_refuses_the_next_ballot_but_answers_a_retry() -> Result<()> {
+    let f = Fixture::new().await?;
+    let hashes: Vec<String> = (0..21).map(|i| format!("synthetic-hash-{i}")).collect();
+    let ballot = |i: usize| ReceiveBallot {
+        ballot_hash: &hashes[i],
+        tracking: Some(tracking(i as u8)),
+        max_received: Some(20),
+        ..f.ballot()
+    };
+    for i in 0..20 {
+        assert!(matches!(
+            f.store.receive_ballot(&ballot(i), Utc::now(), fresh_signature).await?,
+            ReceiveOutcome::Received(_)
+        ));
+    }
+    assert_eq!(
+        f.store.receive_ballot(&ballot(20), Utc::now(), fresh_signature).await?,
+        ReceiveOutcome::TooManyReceived
+    );
+    // A ballot sent again is answered, not counted.
+    assert!(matches!(
+        f.store.receive_ballot(&ballot(3), Utc::now(), fresh_signature).await?,
+        ReceiveOutcome::AlreadyReceived(_)
+    ));
+    // Another voter has a limit of their own.
+    let other = Fixture::new().await?;
+    assert!(matches!(
+        other
+            .store
+            .receive_ballot(
+                &ReceiveBallot {
+                    max_received: Some(20),
+                    ..other.ballot()
+                },
+                Utc::now(),
+                fresh_signature
+            )
+            .await?,
+        ReceiveOutcome::Received(_)
+    ));
+    other.cleanup().await?;
+    f.cleanup().await
+}
+
+#[tokio::test]
+#[ignore = "needs isolated ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn an_audited_ballot_shows_its_public_part_and_a_cast_one_nothing() -> Result<()> {
+    let f = Fixture::new().await?;
+    let ballot = ReceiveBallot {
+        tracking: Some(tracking(7)),
+        ..f.ballot()
+    };
+    f.store.receive_ballot(&ballot, Utc::now(), signature).await?;
+    let public = |lookup| {
+        f.store
+            .audited_public_parts(&f.event, &f.election, lookup, 10)
+    };
+    let range = AuditedMatch::Tracking {
+        first: [7; 32],
+        last: [7; 32],
+    };
+    // Not before the audit: a received ballot may still be cast.
+    assert!(public(range).await?.is_empty());
+    let (outcome, _) = f
+        .store
+        .audit_received_ballot_with_vitrine(
             &f.event,
             &f.election,
             &f.area,
             &f.pseudonym,
             "ABCD-1234",
             None,
-            publish,
         )
-    };
-    let published = |lookup| {
-        f.store
-            .published_audited_ballots(&f.event, &f.election, lookup, 10)
-    };
-    const TRACKING: &str = "ABCD-1234-EFGH";
-    let content = PublishAudited {
-        ballot_hash: "synthetic-hash",
-        tracking_id: TRACKING,
-        content: "auditable",
-    };
-    // The audit alone publishes nothing.
-    let first = audit(None).await?;
-    assert_eq!(first.outcome, AuditOutcome::Audited);
-    assert!(!first.published);
-    assert!(published(PublishedMatch::Tracking("ABCD-1234")).await?.is_empty());
-    // Content checked against another ballot is not this one's.
-    let other = audit(Some(PublishAudited {
-        ballot_hash: "other-hash",
-        ..content
-    }))
-    .await?;
-    assert!(!other.published);
-    assert!(published(PublishedMatch::BallotHash("synthetic-hash")).await?.is_empty());
-    // Then the auditable ballot, once the ballot box can no longer cast it.
-    let publish = audit(Some(content)).await?;
-    assert_eq!(publish.outcome, AuditOutcome::Audited);
-    assert!(publish.published);
+        .await?;
+    assert_eq!(outcome, AuditOutcome::Audited);
+    let mut prefix_last = [7u8; 32];
+    prefix_last[5..].fill(0xff);
+    let mut prefix_first = [7u8; 32];
+    prefix_first[5..].fill(0);
     for lookup in [
-        PublishedMatch::Tracking("ABCD-1234"),
-        PublishedMatch::Tracking(TRACKING),
-        PublishedMatch::BallotHash("synthetic-hash"),
+        range,
+        AuditedMatch::Tracking {
+            first: prefix_first,
+            last: prefix_last,
+        },
+        AuditedMatch::BallotHash("synthetic-hash"),
     ] {
-        let found = published(lookup).await?;
+        let found = public(lookup).await?;
         assert_eq!(found.len(), 1, "{lookup:?}");
-        assert_eq!(found[0].tracking_id, TRACKING);
-        assert_eq!(found[0].content, "auditable");
+        assert_eq!(found[0].tracking, tracking(7));
+        assert_eq!(found[0].ballot_hash, "synthetic-hash");
+        assert_eq!(found[0].voter_signing_pk, "synthetic-public-key");
     }
-    assert!(published(PublishedMatch::Tracking("ABCD-1235")).await?.is_empty());
-    // Published content never changes, and the audit is still audited once.
-    let again = audit(Some(PublishAudited {
-        content: "changed",
-        ..content
-    }))
-    .await?;
-    assert!(again.published);
-    assert!(audit(None).await?.published);
-    assert_eq!(
-        published(PublishedMatch::Tracking(TRACKING)).await?[0].content,
-        "auditable"
-    );
+    assert!(public(AuditedMatch::Tracking {
+        first: [8; 32],
+        last: [9; 32]
+    })
+    .await?
+    .is_empty());
+    // Auditing again changes nothing and logs no second piece of evidence.
+    f.store
+        .audit_received_ballot(&f.event, &f.election, &f.area, &f.pseudonym, "ABCD-1234")
+        .await?;
     let evidence = f.store.pending_received_ballots(&f.event, 10).await?;
     assert_eq!(
         evidence
@@ -680,24 +787,20 @@ async fn an_audited_ballot_is_published_once_for_anyone_and_a_cast_one_never() -
             .count(),
         1
     );
-    // Not in another election of the event.
-    assert!(f
-        .store
-        .published_audited_ballots(
-            &f.event,
-            &Uuid::new_v4().to_string(),
-            PublishedMatch::Tracking(TRACKING),
-            10
-        )
-        .await?
-        .is_empty());
     f.cleanup().await?;
 
-    // A cast ballot gets no content, whatever is sent.
+    // A cast ballot shows nothing.
     let f = Fixture::new().await?;
     let ReceiveOutcome::Received(received) = f
         .store
-        .receive_ballot(&f.ballot(), Utc::now(), signature)
+        .receive_ballot(
+            &ReceiveBallot {
+                tracking: Some(tracking(7)),
+                ..f.ballot()
+            },
+            Utc::now(),
+            signature,
+        )
         .await?
     else {
         panic!("new receipt expected")
@@ -734,27 +837,18 @@ async fn an_audited_ballot_is_published_once_for_anyone_and_a_cast_one_never() -
     ));
     let refused = f
         .store
-        .audit_and_publish_received_ballot(
-            &f.event,
-            &f.election,
-            &f.area,
-            &f.pseudonym,
-            &received.ballot_id,
-            None,
-            Some(content),
-        )
+        .audit_received_ballot(&f.event, &f.election, &f.area, &f.pseudonym, &received.ballot_id)
         .await?;
-    assert_eq!(refused.outcome, AuditOutcome::AlreadyCast);
-    assert!(!refused.published);
+    assert_eq!(refused, AuditOutcome::AlreadyCast);
     assert!(f
         .store
-        .published_audited_ballots(
-            &f.event,
-            &f.election,
-            PublishedMatch::BallotHash("synthetic-hash"),
-            10
-        )
+        .audited_public_parts(&f.event, &f.election, AuditedMatch::BallotHash("synthetic-hash"), 10)
         .await?
         .is_empty());
+    let ids = f
+        .store
+        .stored_tracking_ids(&f.event, &["synthetic-hash".to_string()])
+        .await?;
+    assert_eq!(ids.get("synthetic-hash"), Some(&[7; 32]));
     f.cleanup().await
 }

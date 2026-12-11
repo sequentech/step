@@ -792,6 +792,8 @@ async fn upgrading_an_event_database_completes_its_ballot_box() -> Result<()> {
                 voter_signing_pk: "key",
                 voter_ballot_signature: "signature",
             vitrine: None,
+            tracking: None,
+            max_received: None,
         },
             chrono::DateTime::from_timestamp_millis(1_841_396_472_000).unwrap(),
             |_| {
