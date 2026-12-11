@@ -4,25 +4,35 @@
 
 // "Check your audited ballot" (design boards AuditScreen and PhoneAuditScreen),
 // for an event that keeps a transparency log: the review screen's Tracking ID
-// box, now Audited, and three steps. The last lists the hubs of the election's
-// policy that run a ballot verifier, as equal tiles in a random order. Each
-// opens the hub's own site with the Tracking ID in the link's fragment; the
-// ballot and its secret come from the public record, not from this page.
+// box, now Audited, and three steps. The last, "Check it on another device",
+// shows the audit code: a QR code for one hub of the election's policy that
+// runs a ballot verifier. The hubs are equal tiles in a random order, and the
+// first is chosen; choosing another tile draws the code for it. The code holds
+// the ballot's ID and the seed that opens it, in the link's fragment: the
+// secret never goes to the public record, only to the device that scans it.
+// The same check can open on this device, which is weaker, or be saved to a
+// file.
 
-import React, {useId, useState} from "react"
+import React, {useId, useMemo, useState} from "react"
 import {Box, Button} from "@mui/material"
 import {styled} from "@mui/material/styles"
 import {useTranslation} from "react-i18next"
 import {Link as RouterLink} from "react-router-dom"
 import {faAngleRight, faCircleQuestion} from "@fortawesome/free-solid-svg-icons"
 import type {Policy} from "@vitrine/verify"
-import {Icon, IconButton, theme} from "@sequentech/ui-essentials"
-import {EAuditPublishState} from "../../hooks/useAuditBallot"
-import {groupBallotId} from "../../services/vitrine/ballotId"
+import {Icon, IconButton, QRCode, theme} from "@sequentech/ui-essentials"
+import {
+    auditFile,
+    auditFileName,
+    auditQrUrl,
+    hexToBytes,
+    IAuditPayload,
+    policyHashOf,
+} from "../../services/vitrine/auditQr"
+import {shortBallotId} from "../../services/vitrine/ballotId"
 import type {IReceiptView} from "../../services/vitrine/castReceipt"
-import {auditedBallotLink, auditHubs, shuffled} from "../../services/vitrine/hubUpdates"
+import {auditHubs, shuffled} from "../../services/vitrine/hubUpdates"
 import {clockMinutes} from "../../services/vitrine/statusRows"
-import {useTrackerLink} from "./BallotStatus"
 import {ExternalIcon} from "./GetUpdates"
 import {EReviewBallotIdState, ReviewBallotId} from "./ReviewBallotId"
 
@@ -290,18 +300,23 @@ interface IAuditTile {
     name: string
     who: string
     label: string
-    href: string
+    /** The ballot verifier's site. */
+    site: string
 }
 
-const HubTile: React.FC<{tile: IAuditTile}> = ({tile}) => (
+const HubTile: React.FC<{tile: IAuditTile; chosen: boolean; onChoose: () => void}> = ({
+    tile,
+    chosen,
+    onChoose,
+}) => (
     <Box component="li" className="audit-hub-item" sx={{display: "flex"}}>
         <Box
-            component="a"
-            className="audit-hub"
-            href={tile.href}
-            target="_blank"
-            rel="noopener noreferrer"
+            component="button"
+            type="button"
+            className={`audit-hub${chosen ? " audit-hub-chosen" : ""}`}
+            aria-pressed={chosen}
             aria-label={tile.label}
+            onClick={onChoose}
             sx={{
                 "flex": 1,
                 "minWidth": 0,
@@ -311,11 +326,13 @@ const HubTile: React.FC<{tile: IAuditTile}> = ({tile}) => (
                 "minHeight": 60,
                 "p": "10px 14px",
                 "boxSizing": "border-box",
-                "border": `1px solid ${COLORS.tile}`,
+                "border": `1px solid ${chosen ? COLORS.navy : COLORS.tile}`,
                 "borderRadius": "8px",
                 "bgcolor": "#fff",
                 "color": COLORS.navy,
-                "textDecoration": "none",
+                "fontFamily": "inherit",
+                "textAlign": "left",
+                "cursor": "pointer",
                 "transition": "border-color .15s, box-shadow .15s",
                 "&:hover": {borderColor: COLORS.navy, boxShadow: "0 1px 0 rgba(15, 5, 76, 0.08)"},
                 "&:focus-visible": {outline: `2px solid ${COLORS.navy}`, outlineOffset: "2px"},
@@ -369,27 +386,39 @@ const HubTile: React.FC<{tile: IAuditTile}> = ({tile}) => (
                     {tile.who}
                 </Box>
             </Box>
-            <ExternalIcon />
         </Box>
     </Box>
 )
+
+/** Saves a text file, as the browser downloads one. */
+const saveText = (name: string, text: string) => {
+    const url = URL.createObjectURL(new Blob([text], {type: "application/json"}))
+    const a = document.createElement("a")
+    a.href = url
+    a.download = name
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+}
 
 const FAQ = ["why", "catch", "spent", "hub"] as const
 
 export interface IAuditCheckProps {
     /** The audited ballot's Tracking ID. */
     trackingId: string
+    /** Its short form's length. */
+    shortLen?: 8 | 12
+    /** The ballot ID (the Tracking ID's 32-byte digest), 64 hex digits. */
+    digest?: string
+    /** The seed the ballot was encrypted with, 64 hex digits; it opens it. */
+    auditSeed?: string
     tenantId: string
     eventId: string
     electionId: string
     electionName?: string
     /** The check of the ballot's `audited` entry, once the log answered. */
     view?: IReceiptView
-    /** Whether the audited ballot's secret is in the public record; none when
-     * this portal publishes nothing. */
-    publication?: EAuditPublishState
-    /** Publishes it again, after a failure. */
-    onPublishRetry?: () => void
     /** The election's policy: the view's, else the one the event pins. */
     policy?: Policy
     /** When the ballot box received the encrypted ballot, ISO 8601. */
@@ -400,6 +429,8 @@ export interface IAuditCheckProps {
     ballotVerifierUrl?: string
     /** This ballot in the portal's own ballot tracker. */
     trackerUrl: string
+    /** Picks the first hub; tests pass a fixed one. */
+    random?: () => number
     /** Where Vote again goes. */
     voteAgainTo: string
     steps: React.ReactNode
@@ -412,18 +443,20 @@ export interface IAuditCheckProps {
  * different policy draws again. */
 export const AuditCheck: React.FC<IAuditCheckProps> = ({
     trackingId,
+    shortLen,
+    digest,
+    auditSeed,
     tenantId,
     eventId,
     electionId,
     electionName,
     view,
-    publication,
-    onPublishRetry,
     policy,
     receivedAt,
     auditedAt,
     ballotVerifierUrl,
     trackerUrl,
+    random,
     voteAgainTo,
     steps,
     onTitleHelp,
@@ -432,11 +465,8 @@ export const AuditCheck: React.FC<IAuditCheckProps> = ({
     const {t} = useTranslation()
     const faqId = useId()
     const [why, setWhy] = useState(false)
-    const [hubs] = useState(() => shuffled(auditHubs(policy)))
-    const tracker = useTrackerLink(trackerUrl)
-    const fullId = groupBallotId(trackingId)
-    const path = {tenantId, eventId, electionId}
-    const link = (base: string) => auditedBallotLink(base, path, fullId, policy?.id)
+    const [hubs] = useState(() => shuffled(auditHubs(policy), random))
+    const [chosen, setChosen] = useState(0)
 
     const tiles: IAuditTile[] =
         hubs.length > 0
@@ -444,7 +474,7 @@ export const AuditCheck: React.FC<IAuditCheckProps> = ({
                   name: hub.name,
                   who: t(`${KEYS}.runBy`, {party: hub.party}),
                   label: t(`${KEYS}.hubLabel`, {name: hub.name, party: hub.party}),
-                  href: link(hub.site),
+                  site: hub.site,
               }))
             : ballotVerifierUrl
               ? [
@@ -452,12 +482,34 @@ export const AuditCheck: React.FC<IAuditCheckProps> = ({
                         name: t(`${KEYS}.authorityName`),
                         who: t(`${KEYS}.runByAuthority`),
                         label: t(`${KEYS}.authorityLabel`),
-                        href: link(ballotVerifierUrl),
+                        site: ballotVerifierUrl,
                     },
                 ]
               : []
     const footnote =
         hubs.length > 0 ? `${KEYS}.footnote` : tiles.length > 0 ? `${KEYS}.footnoteAuthority` : ""
+
+    // The audit code needs the ballot ID, its seed and the policy the scanning
+    // device loads; without one of them there is nothing to open.
+    const payload = useMemo((): IAuditPayload | undefined => {
+        if (!digest || !auditSeed || !policy?.id) return undefined
+        try {
+            return {
+                tenantId,
+                eventId,
+                electionId,
+                ballotId: hexToBytes(digest, 32),
+                seed: hexToBytes(auditSeed, 32),
+                policyHash: policyHashOf(policy.id),
+            }
+        } catch {
+            return undefined
+        }
+    }, [digest, auditSeed, policy?.id, tenantId, eventId, electionId])
+    const target = tiles[Math.min(chosen, tiles.length - 1)]
+    const qrUrl = payload && target ? auditQrUrl(target.site, payload) : undefined
+    const qrTitleId = useId()
+    const shortId = shortBallotId(trackingId, shortLen)
 
     const receivedSeconds = receivedAt ? Date.parse(receivedAt) / 1000 : NaN
     const acceptedAt = view?.own?.acceptedAt
@@ -468,8 +520,6 @@ export const AuditCheck: React.FC<IAuditCheckProps> = ({
     ]
         .filter(Boolean)
         .join(" · ")
-    const published = publication === undefined || publication === EAuditPublishState.PUBLISHED
-    const failed = publication === EAuditPublishState.FAILED
 
     return (
         <Box className="audit-check">
@@ -506,6 +556,7 @@ export const AuditCheck: React.FC<IAuditCheckProps> = ({
                 <Box className="audit-header-id">
                     <ReviewBallotId
                         ballotId={trackingId}
+                        shortLen={shortLen}
                         state={EReviewBallotIdState.AUDITED}
                         view={view}
                         auditedAt={auditedAt}
@@ -555,43 +606,131 @@ export const AuditCheck: React.FC<IAuditCheckProps> = ({
                 <Step
                     className="audit-step-opened"
                     number={2}
-                    state={
-                        published
-                            ? EStepState.DONE
-                            : failed
-                              ? EStepState.FAILED
-                              : EStepState.CURRENT
-                    }
-                    title={t(failed ? `${KEYS}.opened.failedTitle` : `${KEYS}.opened.title`)}
-                    text={t(
-                        published
-                            ? `${KEYS}.opened.text`
-                            : failed
-                              ? `${KEYS}.opened.failedText`
-                              : `${KEYS}.opened.publishingText`
-                    )}
-                    when={published ? opened : ""}
-                >
-                    {failed && onPublishRetry ? (
-                        <Box className="audit-publish-retry" sx={{...underSx, mt: "12px"}}>
-                            <Button
-                                className="audit-publish-retry-button"
-                                variant="secondary"
-                                onClick={onPublishRetry}
-                            >
-                                {t("ballotPrivacy.retry")}
-                            </Button>
-                        </Box>
-                    ) : null}
-                </Step>
+                    state={EStepState.DONE}
+                    title={t(`${KEYS}.opened.title`)}
+                    text={t(`${KEYS}.opened.text`)}
+                    when={opened}
+                />
                 <Step
                     className="audit-step-compare"
                     number={3}
-                    state={published ? EStepState.CURRENT : EStepState.NEXT}
+                    state={EStepState.CURRENT}
                     title={t(`${KEYS}.compare.title`)}
                     text={t(`${KEYS}.compare.text`)}
                 >
-                    {!published ? null : tiles.length > 0 ? (
+                    {qrUrl && target ? (
+                        <Box
+                            className="audit-qr"
+                            sx={{
+                                ...underSx,
+                                display: "flex",
+                                gap: "20px",
+                                alignItems: "center",
+                                mt: "14px",
+                                p: "16px",
+                                border: `1px solid ${COLORS.line}`,
+                                borderRadius: "12px",
+                                bgcolor: "#fff",
+                                [PHONE]: {flexDirection: "column", alignItems: "stretch"},
+                            }}
+                        >
+                            <Box
+                                className="audit-qr-code"
+                                sx={{flex: "none", lineHeight: 0, alignSelf: "center"}}
+                            >
+                                <QRCode value={qrUrl} ariaLabelledby={qrTitleId} size={176} />
+                            </Box>
+                            <Box className="audit-qr-text" sx={{flex: 1, minWidth: 0}}>
+                                <Box
+                                    id={qrTitleId}
+                                    className="audit-qr-title"
+                                    sx={{fontSize: "15px", lineHeight: "20px", fontWeight: 600}}
+                                >
+                                    {t(`${KEYS}.qrTitle`, {name: target.name})}
+                                </Box>
+                                <Box
+                                    className="audit-tip"
+                                    sx={{
+                                        display: "flex",
+                                        gap: "10px",
+                                        alignItems: "flex-start",
+                                        mt: "8px",
+                                        fontSize: "13px",
+                                        lineHeight: "19px",
+                                        color: COLORS.tip,
+                                    }}
+                                >
+                                    <PhoneIcon />
+                                    <span className="audit-tip-text">{t(`${KEYS}.qrTip`)}</span>
+                                </Box>
+                                <Box
+                                    sx={{
+                                        display: "flex",
+                                        flexWrap: "wrap",
+                                        alignItems: "center",
+                                        gap: "8px 16px",
+                                        mt: "12px",
+                                    }}
+                                >
+                                    <Button
+                                        className="audit-qr-save"
+                                        variant="secondary"
+                                        onClick={() =>
+                                            payload &&
+                                            saveText(auditFileName(shortId), auditFile(payload))
+                                        }
+                                    >
+                                        {t(`${KEYS}.save`)}
+                                    </Button>
+                                    <Box
+                                        component="a"
+                                        className="audit-same-device"
+                                        href={qrUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        sx={{
+                                            display: "inline-flex",
+                                            alignItems: "center",
+                                            gap: "6px",
+                                            fontSize: "14px",
+                                            color: COLORS.navy,
+                                            fontWeight: 500,
+                                        }}
+                                    >
+                                        {t(`${KEYS}.sameDevice`, {name: target.name})}
+                                        <ExternalIcon />
+                                    </Box>
+                                </Box>
+                                <Box
+                                    component="p"
+                                    className="audit-same-device-note"
+                                    sx={{
+                                        m: "6px 0 0",
+                                        fontSize: "13px",
+                                        lineHeight: "19px",
+                                        color: COLORS.quiet,
+                                    }}
+                                >
+                                    {t(`${KEYS}.weaker`)}
+                                </Box>
+                            </Box>
+                        </Box>
+                    ) : (
+                        <Box
+                            component="p"
+                            className="audit-no-code"
+                            sx={{
+                                ...underSx,
+                                m: "12px 0 0",
+                                fontSize: "14px",
+                                lineHeight: "20px",
+                                color: COLORS.tip,
+                            }}
+                        >
+                            {t(tiles.length > 0 ? `${KEYS}.noCode` : `${KEYS}.noVerifier`)}
+                        </Box>
+                    )}
+                    {qrUrl && tiles.length > 1 ? (
                         <Box
                             component="ul"
                             className="audit-hubs"
@@ -610,34 +749,17 @@ export const AuditCheck: React.FC<IAuditCheckProps> = ({
                                 },
                             }}
                         >
-                            {tiles.map((tile) => (
-                                <HubTile key={tile.name} tile={tile} />
+                            {tiles.map((tile, index) => (
+                                <HubTile
+                                    key={tile.name}
+                                    tile={tile}
+                                    chosen={tile === target}
+                                    onChoose={() => setChosen(index)}
+                                />
                             ))}
                         </Box>
-                    ) : (
-                        <Box
-                            component="p"
-                            className="audit-tracker"
-                            sx={{
-                                ...underSx,
-                                m: "12px 0 0",
-                                fontSize: "14px",
-                                lineHeight: "20px",
-                                color: COLORS.tip,
-                            }}
-                        >
-                            {t(`${KEYS}.trackerText`)}{" "}
-                            <Box
-                                component="a"
-                                className="audit-tracker-link"
-                                {...tracker}
-                                sx={{color: COLORS.navy, fontWeight: 500}}
-                            >
-                                {t(`${KEYS}.trackerLink`)}
-                            </Box>
-                        </Box>
-                    )}
-                    {published && footnote ? (
+                    ) : null}
+                    {qrUrl && footnote ? (
                         <Box
                             component="p"
                             className="audit-hubs-foot"
@@ -652,26 +774,6 @@ export const AuditCheck: React.FC<IAuditCheckProps> = ({
                             {t(footnote)}
                         </Box>
                     ) : null}
-                    {!published ? null : (
-                        <Box
-                            className="audit-tip"
-                            sx={{
-                                ...underSx,
-                                display: "flex",
-                                gap: "10px",
-                                alignItems: "flex-start",
-                                mt: "12px",
-                                fontSize: "13px",
-                                lineHeight: "19px",
-                                color: COLORS.tip,
-                            }}
-                        >
-                            <PhoneIcon />
-                            <span className="audit-tip-text">
-                                {t(hubs.length > 0 ? `${KEYS}.tip` : `${KEYS}.tipTracker`)}
-                            </span>
-                        </Box>
-                    )}
                 </Step>
             </Box>
 

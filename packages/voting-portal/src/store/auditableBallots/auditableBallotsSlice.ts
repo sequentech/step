@@ -7,8 +7,22 @@ import {IAuditableBallot} from "@sequentech/ui-core"
 
 export interface AuditableBallotEntry {
     auditableBallot?: IAuditableBallot
+    /** The ballot's audit seed (64 hex digits), in memory only: it opens the
+     * ballot on a second device after an audit. */
+    auditSeed?: string
     isBlankBallot: boolean
     auditStatus?: EBallotAuditStatus
+    /** The audited ballot's Tracking ID, kept with it once the received
+     * ballot is dropped with the audit. */
+    auditedTracking?: IAuditedTracking
+}
+
+/** An audited ballot's Tracking ID, as this device checked it at review. */
+export interface IAuditedTracking {
+    trackingId: string
+    shortLen: 8 | 12
+    /** The 32-byte ballot ID, 64 hex digits. */
+    digest: string
 }
 
 export enum EBallotAuditStatus {
@@ -32,10 +46,12 @@ export const auditableBallotsSlice = createSlice({
                 electionId: string
                 auditableBallot: IAuditableBallot
                 isBlankBallot: boolean
+                auditSeed?: string
             }>
         ): AuditableBallotsState => {
             state[action.payload.electionId] = {
                 auditableBallot: action.payload.auditableBallot,
+                ...(action.payload.auditSeed ? {auditSeed: action.payload.auditSeed} : {}),
                 isBlankBallot: action.payload.isBlankBallot,
                 auditStatus: EBallotAuditStatus.PREPARED,
             }
@@ -44,11 +60,17 @@ export const auditableBallotsSlice = createSlice({
         },
         markBallotAudited: (
             state,
-            action: PayloadAction<{electionId: string; ballotHash: string}>
+            action: PayloadAction<{
+                electionId: string
+                ballotHash: string
+                tracking?: IAuditedTracking
+            }>
         ) => {
             const ballot = state[action.payload.electionId]
-            if (ballot?.auditableBallot?.ballot_hash === action.payload.ballotHash)
+            if (ballot?.auditableBallot?.ballot_hash === action.payload.ballotHash) {
                 ballot.auditStatus = EBallotAuditStatus.AUDITED
+                if (action.payload.tracking) ballot.auditedTracking = action.payload.tracking
+            }
         },
         clearAuditableBallot: (state, action: PayloadAction<string>) => {
             const ballot = state[action.payload]
@@ -68,6 +90,13 @@ export const selectAuditableBallot = (electionId: string) => (state: RootState) 
 
 export const selectBallotForAudit = (electionId: string) => (state: RootState) =>
     state.auditableBallots[electionId]?.auditableBallot
+
+/** The audit seed of the ballot prepared for this election, if any. */
+export const selectAuditSeed = (electionId: string) => (state: RootState) =>
+    state.auditableBallots[electionId]?.auditSeed
+
+export const selectAuditedTracking = (electionId: string) => (state: RootState) =>
+    state.auditableBallots[electionId]?.auditedTracking
 
 export const selectBallotAuditStatus = (electionId: string) => (state: RootState) =>
     state.auditableBallots[electionId]?.auditStatus

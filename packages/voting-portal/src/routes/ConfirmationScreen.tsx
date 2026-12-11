@@ -349,6 +349,7 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
 
 interface ConfirmationBallotStatusProps {
     ballotId: string
+    shortLen?: number
     /** The receipt of the ballot just cast, as far as it has been checked. */
     view?: IReceiptView
     electionName?: string
@@ -360,6 +361,7 @@ interface ConfirmationBallotStatusProps {
  * which its receipt upgrades while this page is open. */
 const ConfirmationBallotStatus: React.FC<ConfirmationBallotStatusProps> = ({
     ballotId,
+    shortLen,
     view,
     electionName,
     castAt,
@@ -368,6 +370,7 @@ const ConfirmationBallotStatus: React.FC<ConfirmationBallotStatusProps> = ({
     <BallotStatus
         view={view}
         ballotId={ballotId}
+        shortLen={shortLen}
         electionName={electionName}
         castAt={castAt}
         trackerUrl={trackerUrl}
@@ -551,11 +554,15 @@ const ConfirmationScreen: React.FC = () => {
                       // With transparency: the short ID with the status check and
                       // the Cast tag, and the full Tracking ID, with its own Copy,
                       // under it.
-                      shortBallotId: shortBallotId(ballotId.current ?? ""),
+                      shortBallotId: shortBallotId(
+                          ballotId.current ?? "",
+                          confirmationScreenData?.shortLen
+                      ),
                       ballotIdTag: <BallotTag tag={EBallotTag.CAST} />,
                       ballotIdStatus: (
                           <ConfirmationBallotStatus
                               ballotId={ballotId.current ?? ""}
+                              shortLen={confirmationScreenData?.shortLen}
                               view={view}
                               electionName={electionName}
                               castAt={castAt}

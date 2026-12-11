@@ -101,6 +101,7 @@ import {asTransparency, eventTransparency, ITransparency} from "../services/vitr
 import {ETransparencyMode, IVitrineCast} from "../services/vitrine/types"
 import {ReviewBallotId} from "../components/Vitrine/ReviewBallotId"
 import {AuditConfirmDialog} from "../components/Vitrine/AuditConfirmDialog"
+import {receivedShortLen} from "../services/vitrine/trackingId"
 import {useElectionName} from "../hooks/useElectionName"
 import {selectElectionById} from "../store/elections/electionsSlice"
 import {completeAcclaimedElection, isDeclineToVoteByElectionId} from "../store/extra/extraSlice"
@@ -160,12 +161,14 @@ interface AuditBallotHelpDialogProps {
     /** The ballot's Tracking ID, for an event that keeps a transparency log:
      * its audit is published, and the dialog says so. */
     trackingId?: string
+    shortLen?: number
 }
 
 const AuditBallotHelpDialog: React.FC<AuditBallotHelpDialogProps> = ({
     auditBallotHelp,
     handleClose,
     trackingId,
+    shortLen,
 }) => {
     const {t} = useTranslation()
 
@@ -174,6 +177,7 @@ const AuditBallotHelpDialog: React.FC<AuditBallotHelpDialogProps> = ({
             <AuditConfirmDialog
                 open={auditBallotHelp}
                 trackingId={trackingId}
+                shortLen={shortLen}
                 onClose={handleClose}
             />
         )
@@ -330,6 +334,7 @@ interface ActionButtonProps {
     unfilledContests: Array<IUnfilledContest>
     /** The Tracking ID to audit, for an event that keeps a transparency log. */
     auditTrackingId?: string
+    auditShortLen?: number
 }
 
 const ActionButtons: React.FC<ActionButtonProps> = ({
@@ -349,6 +354,7 @@ const ActionButtons: React.FC<ActionButtonProps> = ({
     receivedBallotId,
     unfilledContests,
     auditTrackingId,
+    auditShortLen,
 }) => {
     const castRefused = hasInconsistentHash || isAwaitingReceipt
     const {t} = useTranslation()
@@ -613,6 +619,7 @@ const ActionButtons: React.FC<ActionButtonProps> = ({
                     auditBallotHelp={auditBallotHelp}
                     handleClose={handleClose}
                     trackingId={auditTrackingId}
+                    shortLen={auditShortLen}
                 />
             ) : null}
             {/* The row itself is `ReviewActions` in `ui-essentials`, so the Election
@@ -907,6 +914,10 @@ export const ReviewScreen: React.FC = () => {
     const displayedErrorMsg = hashErrorMsg ?? receipt.errorMsg ?? errorMsg
     // With a transparency log the audit is published, and its dialog says so.
     const auditTrackingId = keepsTransparencyLog && shownBallotId ? shownBallotId : undefined
+    // Tracking ID v3: the code shows only once this device checked the ballot
+    // box's answer; until then the box reads "Getting your code…".
+    const trackingPending =
+        isReceiptRequired && receipt.status === EReceiveBallotStatus.PENDING && !shownBallotId
 
     const handleCloseDialogAuditHelp = (value: boolean) => {
         setAuditBallotHelp(false)
@@ -1065,6 +1076,9 @@ export const ReviewScreen: React.FC = () => {
                     ballotId: ballotData.receivedCast
                         ? receivedBallotTrackingId(ballotData.receivedCast.receivedBallot)
                         : ballotData.ballotId,
+                    ...(ballotData.receivedCast
+                        ? {shortLen: receivedShortLen(ballotData.receivedCast.receivedBallot)}
+                        : {}),
                     isDemo: ballotData.isDemo,
                     auditButtonCfg: ballotData.auditButtonCfg,
                     ...(recoveredVitrine ? {vitrine: recoveredVitrine} : {}),
@@ -1274,9 +1288,11 @@ export const ReviewScreen: React.FC = () => {
                     auditButtonCfg !== EVotingPortalAuditButtonCfg.NOT_SHOW &&
                     !isFullyAcclaimed &&
                     keepsTransparencyLog &&
-                    shownBallotId ? (
+                    (shownBallotId || isReceiptRequired) ? (
                         <ReviewBallotId
-                            ballotId={shownBallotId}
+                            ballotId={shownBallotId || undefined}
+                            shortLen={receipt.shortLen}
+                            pending={trackingPending}
                             view={receipt.view}
                             electionName={electionName}
                             helpLabel={t("reviewScreen.ballotIdHelpDialog.title")}
@@ -1339,6 +1355,7 @@ export const ReviewScreen: React.FC = () => {
                             isFullyAcclaimed={isFullyAcclaimed}
                             unfilledContests={unfilledContests}
                             auditTrackingId={auditTrackingId}
+                            auditShortLen={receipt.shortLen}
                         />
                     )
                 }
@@ -1374,6 +1391,7 @@ export const ReviewScreen: React.FC = () => {
                         auditBallotHelp={auditBallotHelp}
                         handleClose={handleCloseDialogAuditHelp}
                         trackingId={auditTrackingId}
+                        shortLen={receipt.shortLen}
                     />
                 ) : null}
                 {/* The title's own help dialog. It sat inside the heading before,

@@ -255,7 +255,7 @@ const galegoTranslation: TranslationType = {
             },
             auditConfirm: {
                 title: "Auditar esta papeleta en lugar de emitila?",
-                text: "O portal publica como cifrou <Id>{{id}}</Id>, para que poidas comprobar nun nodo que contén o que elixiches.",
+                text: "Este dispositivo garda o segredo co que cifrou <Id>{{id}}</Id>, para que poida abrila noutro dispositivo e comprobar que contén o que escolleu.",
                 never: "Nunca se emite nin se conta: o seu segredo amosaría como votaches.",
                 again: "Despois votas de novo, cun novo ID de seguimento.",
                 cancel: "Cancelar",
@@ -372,6 +372,10 @@ const galegoTranslation: TranslationType = {
                     "Erro ao converter a papeleta hashable. Por favor, inténteo de novo máis tarde ou contacte co soporte para obter axuda.",
                 INTERNAL_ERROR:
                     "Houbo un erro interno ao emitir o voto. Por favor, inténteo de novo máis tarde ou contacte co soporte para obter axuda.",
+                trackingUnchecked:
+                    "Este dispositivo non puido comprobar o código que enviou a urna, así que non mostra ningún. Aínda pode emitir a súa papeleta ou pedir axuda.",
+                tooManyReceived:
+                    "Preparou o máximo de papeletas permitido nesta elección. Emita unha delas ou pida axuda.",
             },
             declineToVote: "Absterse de votar",
             blankBallot: "Papeleta en branco",
@@ -460,43 +464,32 @@ const galegoTranslation: TranslationType = {
             voteAgain: "Votar de novo",
             check: {
                 title: "Comproba a túa papeleta auditada",
-                lead: "Esta papeleta abriuse en lugar de emitirse, así que nunca se contará. Comproba nun nodo que contén o que elixiches e despois vota de novo.",
+                lead: "Esta papeleta abriuse en vez de emitirse, así que nunca se contará. Comprobe noutro dispositivo que contén o que escolleu e volva votar.",
                 label: "Comprobación dunha papeleta auditada",
                 encrypted: {
                     title: "Cifrada neste dispositivo",
                     text: "Co seu ID de seguimento, antes de que decidises auditala.",
                 },
                 opened: {
-                    title: "Aberta no rexistro público",
-                    text: "O portal publicou o segredo co que a cifrou. O rexistro marca a papeleta como Auditada.",
-                    publishingText: "O portal está a publicar o segredo co que a cifrou.",
-                    failedTitle: "Non aberta no rexistro público",
-                    failedText:
-                        "O portal non puido publicar o segredo co que a cifrou, así que ningún nodo pode comprobar aínda esta papeleta. A papeleta segue auditada e non se contará. Téntao de novo ou volve votar.",
+                    title: "Auditada no rexistro público",
+                    text: "O rexistro marca a papeleta como Auditada. O segredo que a abre queda neste dispositivo.",
                 },
                 compare: {
-                    title: "Compárala nun nodo",
-                    text: "O nodo descífraa no teu navegador e amosa as opcións que contén. Só ti sabes o que elixiches.",
+                    title: "Compróbea noutro dispositivo",
+                    text: "Escanee o código co seu móbil. Un hub abre alí a papeleta e mostra as opcións que contén. Só vostede sabe o que escolleu.",
                 },
                 entry: "entrada #{{index}}",
                 hubsLabel: "Nodos que comproban papeletas, segundo a política da elección",
                 runBy: "Xestionado por {{party}}",
-                hubLabel:
-                    "{{name}}, xestionado por {{party}}: comproba esta papeleta no seu propio sitio (ábrese nunha lapela nova)",
+                hubLabel: "{{name}}, xestionado por {{party}}: mostrar o código para este hub",
                 authorityName: "Verificador de papeletas da elección",
                 runByAuthority: "Xestionado pola autoridade electoral",
                 authorityLabel:
-                    "Verificador de papeletas da elección, xestionado pola autoridade electoral: comproba esta papeleta no seu propio sitio (ábrese nunha lapela nova)",
+                    "Verificador de papeletas da elección, xestionado pola autoridade electoral: mostrar o seu código",
                 footnote:
-                    "Todos os nodos da política da elección que comproban papeletas, nunha orde aleatoria cada vez. Cada un ábrese no seu propio sitio co ID de seguimento na ligazón.",
+                    "Todos os hubs da política da elección que comproban papeletas, nunha orde aleatoria cada vez. Escolla un para ver o seu código.",
                 footnoteAuthority:
-                    "Ningún nodo da política da elección comproba papeletas aínda, así que este é o verificador de papeletas da propia autoridade electoral. Ábrese co ID de seguimento na ligazón.",
-                trackerText:
-                    "Ningún nodo da política da elección comproba papeletas aínda. O rastrexador de papeletas pode amosala: descifra a papeleta no teu navegador.",
-                trackerLink: "Ábrea no rastrexador de papeletas",
-                tip: "É máis sólido desde outro dispositivo, como o teu móbil: abre o sitio de calquera nodo e pega o ID de seguimento.",
-                tipTracker:
-                    "É máis sólido desde outro dispositivo, como o teu móbil: abre alí o rastrexador de papeletas e pega o ID de seguimento.",
+                    "Ningún hub da política da elección comproba papeletas aínda, así que o código abre o verificador de papeletas da propia autoridade electoral.",
                 why: "Por que auditar?",
                 faq: {
                     why: {
@@ -509,19 +502,27 @@ const galegoTranslation: TranslationType = {
                     },
                     spent: {
                         question: "Por que non pode contar esta papeleta?",
-                        answer: "Co segredo publicado, a papeleta amosa como votaches. Para manter o teu voto en segredo, unha papeleta auditada nunca se emite.",
+                        answer: "O seu segredo ábrea, así que mostraría como votou. Para manter o seu voto en segredo, unha papeleta auditada nunca se emite.",
                     },
                     hub: {
-                        question: "Por que nun nodo?",
-                        answer: "Un portal que cambiase o teu voto tamén podería amosarche unha comprobación falsa. Un nodo é outro sitio; a papeleta e o seu segredo saen do rexistro público, non desta páxina.",
+                        question: "Por que noutro dispositivo?",
+                        answer: "Un portal que cambiase o seu voto tamén podería mostrarlle unha comprobación falsa. Noutro dispositivo, un hub abre a papeleta á marxe desta páxina.",
                     },
                 },
                 helpDialog: {
                     title: "Comproba a túa papeleta auditada",
                     content:
-                        "<p>Auditar abre unha papeleta en lugar de emitila. O portal publica o segredo co que cifrou as túas opcións, así que calquera pode descifrar a papeleta e ver o que contén.</p><p>Comproba nun nodo que contén o que elixiches. Despois vota de novo: a túa nova papeleta ten un novo ID de seguimento, e é a que conta.</p>",
+                        "<p>Auditar abre unha papeleta en vez de emitila. Este dispositivo garda o segredo co que cifrou as súas opcións, e o código desta pantalla lévao a outro dispositivo, onde un hub descifra a papeleta e mostra o que contén.</p><p>Comprobe que contén o que escolleu. Despois volva votar: a súa nova papeleta recibe un novo ID de seguimento, e esa é a que conta.</p>",
                     ok: "Aceptar",
                 },
+                qrTitle: "Código para {{name}}",
+                qrTip: "Escanéeo con outro dispositivo, como o seu móbil. O código contén o segredo que abre esta papeleta, así que non o comparta.",
+                save: "Gardar ficheiro",
+                sameDevice: "Abrir {{name}} neste dispositivo",
+                weaker: "Esta comprobación faise no mesmo dispositivo, así que é máis débil.",
+                noCode: "Este dispositivo non pode xerar o código desta papeleta, así que ningún hub pode abrila.",
+                noVerifier:
+                    "Ningún hub da política da elección comproba papeletas aínda, así que non hai onde abrir esta papeleta.",
             },
         },
         electionSelectionScreen: {
@@ -974,6 +975,8 @@ const galegoTranslation: TranslationType = {
                 selected: "Seleccionado. Preme Ctrl+C, ou ⌘C nun Mac, para copialo.",
                 copyByHand:
                     "O teu navegador non o copiou. Abre o ID de seguimento completo para seleccionalo.",
+                pending: "Obtendo o seu código…",
+                none: "Sen código para esta papeleta",
             },
             elsewhere: {
                 title: "Búscaa noutro sitio",

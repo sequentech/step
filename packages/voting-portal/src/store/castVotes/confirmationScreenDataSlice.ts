@@ -17,6 +17,8 @@ export interface IConfirmationVitrine {
 
 export interface ConfirmationScreenData {
     ballotId: string
+    /** The short Tracking ID's length: 8, or 12 from about a million ballots. */
+    shortLen?: 8 | 12
     isDemo: boolean
     auditButtonCfg?: EVotingPortalAuditButtonCfg
     vitrine?: IConfirmationVitrine

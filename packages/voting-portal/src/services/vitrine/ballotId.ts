@@ -46,9 +46,10 @@ export const ballotIdGroups = (value: string): string[] => ballotIdChars(value).
 export const groupBallotId = (value: string): string =>
     ballotIdGroups(value).join(BALLOT_ID_SEPARATOR)
 
-/** The short ID: the first two groups, `FTBE-MHRX`. */
-export const shortBallotId = (value: string): string =>
-    groupBallotId(ballotIdChars(value).slice(0, SHORT_BALLOT_ID_LENGTH))
+/** The short ID: the first two groups, `FTBE-MHRX`, or three once the log
+ * holds about a million ballots (the answer's `short_len`). */
+export const shortBallotId = (value: string, length: number = SHORT_BALLOT_ID_LENGTH): string =>
+    groupBallotId(ballotIdChars(value).slice(0, length))
 
 /** The full ID's groups, `perLine` to a line. */
 export const ballotIdLines = (value: string, perLine: number): string[][] => {

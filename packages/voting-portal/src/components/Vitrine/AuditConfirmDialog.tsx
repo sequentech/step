@@ -82,6 +82,8 @@ export interface IAuditConfirmDialogProps {
     open: boolean
     /** The ballot's Tracking ID; the dialog names its short ID. */
     trackingId: string
+    /** The short Tracking ID's length. */
+    shortLen?: number
     /** True when the voter chose to audit. */
     onClose: (audit: boolean) => void
 }
@@ -89,6 +91,7 @@ export interface IAuditConfirmDialogProps {
 export const AuditConfirmDialog: React.FC<IAuditConfirmDialogProps> = ({
     open,
     trackingId,
+    shortLen,
     onClose,
 }) => {
     const {t} = useTranslation()
@@ -133,7 +136,7 @@ export const AuditConfirmDialog: React.FC<IAuditConfirmDialogProps> = ({
                 >
                     <Trans
                         i18nKey={`${KEYS}.text`}
-                        values={{id: shortBallotId(trackingId)}}
+                        values={{id: shortBallotId(trackingId, shortLen)}}
                         components={{
                             Id: (
                                 <b

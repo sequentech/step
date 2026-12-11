@@ -253,7 +253,7 @@ const tagalogTranslation: TranslationType = {
             },
             auditConfirm: {
                 title: "I-audit ang balotang ito sa halip na iboto?",
-                text: "Inilalathala ng portal kung paano nito na-encrypt ang <Id>{{id}}</Id>, para masuri mo sa isang hub na laman nito ang pinili mo.",
+                text: "Itinatago ng device na ito ang lihim na ginamit nito sa pag-encrypt ng <Id>{{id}}</Id>, para mabuksan mo ito sa ibang device at masuring naglalaman ito ng iyong pinili.",
                 never: "Hindi ito kailanman iboboto o bibilangin: ipapakita ng lihim nito kung paano ka bumoto.",
                 again: "Pagkatapos, bumoto ka ulit, gamit ang bagong Tracking ID.",
                 cancel: "Kanselahin",
@@ -371,6 +371,10 @@ const tagalogTranslation: TranslationType = {
                     "May error sa pag-convert sa hashable na balota. Pakisubukang muli mamaya o makipag-ugnayan sa support para sa tulong.",
                 INTERNAL_ERROR:
                     "Nagkaroon ng internal error habang nagboboto. Pakisubukang muli mamaya o makipag-ugnayan sa support para sa tulong.",
+                trackingUnchecked:
+                    "Hindi masuri ng device na ito ang code na ipinadala ng ballot box, kaya wala itong ipinapakita. Maaari mo pa ring iboto ang iyong balota, o humingi ng tulong.",
+                tooManyReceived:
+                    "Naihanda mo na ang pinakamaraming balotang pinapayagan sa halalang ito. Iboto ang isa sa mga ito o humingi ng tulong.",
             },
             declineToVote: "Tumangging bumoto",
             blankBallot: "Blangkong balota",
@@ -459,44 +463,32 @@ const tagalogTranslation: TranslationType = {
             voteAgain: "Bumoto ulit",
             check: {
                 title: "Suriin ang iyong na-audit na balota",
-                lead: "Binuksan ang balotang ito sa halip na iboto, kaya hindi ito kailanman bibilangin. Suriin sa isang hub na laman nito ang pinili mo, saka bumoto ulit.",
+                lead: "Binuksan ang balotang ito sa halip na iboto, kaya hindi ito kailanman bibilangin. Suriin sa ibang device na naglalaman ito ng iyong pinili, saka bumoto ulit.",
                 label: "Pagsusuri ng na-audit na balota",
                 encrypted: {
                     title: "Na-encrypt sa device na ito",
                     text: "Kasama ang Tracking ID nito, bago mo piniling i-audit ito.",
                 },
                 opened: {
-                    title: "Binuksan sa pampublikong talaan",
-                    text: "Inilathala ng portal ang lihim na ginamit nito sa pag-encrypt. Minamarkahan ng talaan ang balota bilang Na-audit.",
-                    publishingText:
-                        "Inilalathala ng portal ang lihim na ginamit nito sa pag-encrypt.",
-                    failedTitle: "Hindi nabuksan sa pampublikong talaan",
-                    failedText:
-                        "Hindi nailathala ng portal ang lihim na ginamit nito sa pag-encrypt, kaya wala pang hub na makasusuri sa balotang ito. Nananatiling na-audit ang balota at hindi ito bibilangin. Subukang muli, o bumoto ulit.",
+                    title: "Na-audit sa pampublikong talaan",
+                    text: "Minamarkahan ng talaan ang balota bilang Na-audit. Nananatili sa device na ito ang lihim na nagbubukas dito.",
                 },
                 compare: {
-                    title: "Ihambing ito sa isang hub",
-                    text: "Dine-decode ito ng hub sa iyong browser at ipinapakita ang mga piniling laman nito. Ikaw lang ang nakaaalam ng pinili mo.",
+                    title: "Suriin ito sa ibang device",
+                    text: "I-scan ang code gamit ang iyong telepono. Bubuksan doon ng isang hub ang balota at ipapakita ang mga pinili nito. Ikaw lang ang nakakaalam ng iyong pinili.",
                 },
                 entry: "entry #{{index}}",
                 hubsLabel: "Mga hub na sumusuri ng balota, mula sa patakaran ng halalan",
                 runBy: "Pinapatakbo ng {{party}}",
-                hubLabel:
-                    "{{name}}, pinapatakbo ng {{party}}: suriin ang balotang ito sa sarili nitong site (magbubukas sa bagong tab)",
+                hubLabel: "{{name}}, pinapatakbo ng {{party}}: ipakita ang code para sa hub na ito",
                 authorityName: "Ballot verifier ng halalan",
                 runByAuthority: "Pinapatakbo ng awtoridad ng halalan",
                 authorityLabel:
-                    "Ballot verifier ng halalan, pinapatakbo ng awtoridad ng halalan: suriin ang balotang ito sa sarili nitong site (magbubukas sa bagong tab)",
+                    "Ballot verifier ng halalan, pinapatakbo ng awtoridad ng halalan: ipakita ang code nito",
                 footnote:
-                    "Bawat hub sa patakaran ng halalan na sumusuri ng balota, sa random na pagkakasunod-sunod bawat beses. Bawat isa ay nagbubukas sa sarili nitong site na may Tracking ID sa link.",
+                    "Bawat hub sa patakaran ng halalan na sumusuri ng mga balota, sa random na pagkakasunod-sunod tuwina. Pumili ng isa para makita ang code nito.",
                 footnoteAuthority:
-                    "Wala pang hub sa patakaran ng halalan na sumusuri ng balota, kaya ito ang sariling ballot verifier ng awtoridad ng halalan. Nagbubukas ito na may Tracking ID sa link.",
-                trackerText:
-                    "Wala pang hub sa patakaran ng halalan na sumusuri ng balota. Maipapakita ito ng ballot tracker: dine-decode nito ang balota sa iyong browser.",
-                trackerLink: "Buksan ito sa ballot tracker",
-                tip: "Pinakamatibay sa ibang device, gaya ng iyong telepono: buksan ang site ng anumang hub at i-paste ang Tracking ID.",
-                tipTracker:
-                    "Pinakamatibay sa ibang device, gaya ng iyong telepono: buksan doon ang ballot tracker at i-paste ang Tracking ID.",
+                    "Wala pang hub sa patakaran ng halalan na sumusuri ng mga balota, kaya binubuksan ng code ang sariling ballot verifier ng awtoridad ng halalan.",
                 why: "Bakit mag-audit?",
                 faq: {
                     why: {
@@ -509,19 +501,27 @@ const tagalogTranslation: TranslationType = {
                     },
                     spent: {
                         question: "Bakit hindi mabibilang ang balotang ito?",
-                        answer: "Kapag nailathala na ang lihim nito, ipinapakita ng balota kung paano ka bumoto. Para manatiling lihim ang boto mo, ang balotang na-audit ay hindi kailanman iboboto.",
+                        answer: "Binubuksan ito ng lihim nito, kaya ipapakita nito kung paano ka bumoto. Para manatiling lihim ang iyong boto, hindi kailanman ibinoboto ang na-audit na balota.",
                     },
                     hub: {
-                        question: "Bakit sa isang hub?",
-                        answer: "Ang portal na nagbago ng boto mo ay maaari ring magpakita sa iyo ng pekeng pagsusuri. Ibang site ang hub; ang balota at ang lihim nito ay galing sa pampublikong talaan, hindi sa pahinang ito.",
+                        question: "Bakit sa ibang device?",
+                        answer: "Ang portal na nagbago ng iyong boto ay maaari ring magpakita sa iyo ng pekeng pagsusuri. Sa ibang device, binubuksan ng hub ang balota nang hiwalay sa pahinang ito.",
                     },
                 },
                 helpDialog: {
                     title: "Suriin ang iyong na-audit na balota",
                     content:
-                        "<p>Binubuksan ng pag-audit ang balota sa halip na iboto ito. Inilalathala ng portal ang lihim na ginamit nito sa pag-encrypt ng mga pinili mo, kaya kahit sino ay maaaring mag-decode ng balota at makita ang laman nito.</p><p>Suriin sa isang hub na laman nito ang pinili mo. Pagkatapos, bumoto ulit: may bagong Tracking ID ang bago mong balota, at iyon ang bibilangin.</p>",
+                        "<p>Binubuksan ng pag-audit ang balota sa halip na iboto ito. Itinatago ng device na ito ang lihim na ginamit nito sa pag-encrypt ng iyong mga pinili, at dinadala ito ng code sa screen na ito sa ibang device, kung saan dine-decode ng hub ang balota at ipinapakita ang laman nito.</p><p>Suriin na naglalaman ito ng iyong pinili. Saka bumoto ulit: makakakuha ng bagong Tracking ID ang bago mong balota, at iyon ang bibilangin.</p>",
                     ok: "OK",
                 },
+                qrTitle: "Code para sa {{name}}",
+                qrTip: "I-scan ito gamit ang ibang device, gaya ng iyong telepono. Nasa code ang lihim na nagbubukas sa balotang ito, kaya huwag itong ibahagi.",
+                save: "I-save ang file",
+                sameDevice: "Buksan ang {{name}} sa device na ito",
+                weaker: "Tumatakbo ang pagsusuring ito sa parehong device, kaya mas mahina ito.",
+                noCode: "Hindi magawa ng device na ito ang code para sa balotang ito, kaya walang hub na makakapagbukas nito.",
+                noVerifier:
+                    "Wala pang hub sa patakaran ng halalan na sumusuri ng mga balota, kaya walang mapagbubuksan ng balotang ito.",
             },
         },
         electionSelectionScreen: {
@@ -975,6 +975,8 @@ const tagalogTranslation: TranslationType = {
                 selected: "Napili na. Pindutin ang Ctrl+C, o ⌘C sa Mac, para kopyahin ito.",
                 copyByHand:
                     "Hindi ito nakopya ng iyong browser. Buksan ang buong Tracking ID para mapili ito.",
+                pending: "Kinukuha ang iyong code…",
+                none: "Walang code para sa balotang ito",
             },
             elsewhere: {
                 title: "Hanapin sa iba",

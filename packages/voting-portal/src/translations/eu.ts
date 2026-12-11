@@ -253,7 +253,7 @@ const basqueTranslation: TranslationType = {
             },
             auditConfirm: {
                 title: "Boto-paper hau auditatu nahi duzu, eman beharrean?",
-                text: "Atariak <Id>{{id}}</Id> nola zifratu zuen argitaratzen du, gune batean zuk aukeratutakoa duela egiazta dezazun.",
+                text: "Gailu honek <Id>{{id}}</Id> zifratzeko erabili zuen sekretua gordetzen du, beste gailu batean ireki eta aukeratu zenuena duela egiaztatu ahal izateko.",
                 never: "Ez da inoiz ematen ezta zenbatzen ere: bere sekretuak nola bozkatu zenuen erakutsiko luke.",
                 again: "Gero berriro bozkatzen duzu, jarraipen-ID berri batekin.",
                 cancel: "Utzi",
@@ -372,6 +372,10 @@ const basqueTranslation: TranslationType = {
                     "Errorea gertatu da hash bihurgarri bihurtzean. Mesedez, saiatu berriro geroago edo jarri harremanetan laguntza-zerbitzuarekin.",
                 INTERNAL_ERROR:
                     "Barne-errore bat gertatu da botoa ematean. Mesedez, saiatu berriro geroago edo jarri harremanetan laguntza-zerbitzuarekin.",
+                trackingUnchecked:
+                    "Gailu honek ezin izan du egiaztatu hautestontziak bidalitako kodea, beraz ez du bat ere erakusten. Hala ere, zure txartela eman dezakezu edo laguntza eskatu.",
+                tooManyReceived:
+                    "Hauteskunde honetan onartutako txartel kopuru handiena prestatu duzu. Eman horietako bat edo eskatu laguntza.",
             },
             declineToVote: "Bozkatzeari uko egin",
             blankBallot: "Boto-txartel zuria",
@@ -460,44 +464,33 @@ const basqueTranslation: TranslationType = {
             voteAgain: "Bozkatu berriro",
             check: {
                 title: "Egiaztatu zure boto-paper auditatua",
-                lead: "Boto-paper hau ireki egin da eman beharrean, beraz ez da inoiz zenbatuko. Egiaztatu gune batean zuk aukeratutakoa duela, eta gero bozkatu berriro.",
+                lead: "Txartel hau eman beharrean ireki da, beraz ez da inoiz zenbatuko. Egiaztatu beste gailu batean aukeratu zenuena duela, eta bozkatu berriro.",
                 label: "Boto-paper auditatu bat egiaztatzen",
                 encrypted: {
                     title: "Gailu honetan zifratua",
                     text: "Bere jarraipen-IDarekin, auditatzea erabaki aurretik.",
                 },
                 opened: {
-                    title: "Erregistro publikoan irekia",
-                    text: "Atariak zifratzeko erabili zuen sekretua argitaratu zuen. Erregistroak boto-papera Auditatua gisa markatzen du.",
-                    publishingText: "Atariak zifratzeko erabili zuen sekretua argitaratzen ari da.",
-                    failedTitle: "Ez da erregistro publikoan ireki",
-                    failedText:
-                        "Atariak ezin izan du zifratzeko erabili zuen sekretua argitaratu, eta oraindik ez dago gunerik boto-paper hau egiaztatu dezakeenik. Boto-papera auditatuta dago eta ez da zenbatuko. Saiatu berriro, edo bozkatu berriro.",
+                    title: "Erregistro publikoan ikuskatua",
+                    text: "Erregistroak txartela Ikuskatua gisa markatzen du. Hura irekitzen duen sekretua gailu honetan geratzen da.",
                 },
                 compare: {
-                    title: "Alderatu gune batean",
-                    text: "Guneak zure nabigatzailean deszifratzen du eta dituen aukerak erakusten ditu. Zuk bakarrik dakizu zer aukeratu zenuen.",
+                    title: "Egiaztatu beste gailu batean",
+                    text: "Eskaneatu kodea zure telefonoarekin. Hub batek han irekitzen du txartela eta dituen aukerak erakusten ditu. Zuk bakarrik dakizu zer aukeratu zenuen.",
                 },
                 entry: "#{{index}} sarrera",
                 hubsLabel:
                     "Boto-paperak egiaztatzen dituzten guneak, hauteskundearen politikaren arabera",
                 runBy: "Kudeatzailea: {{party}}",
-                hubLabel:
-                    "{{name}} (kudeatzailea: {{party}}): egiaztatu boto-paper hau bere webgunean (fitxa berri batean irekitzen da)",
+                hubLabel: "{{name}}, {{party}}(e)k kudeatua: erakutsi hub honen kodea",
                 authorityName: "Hauteskundearen boto-paperen egiaztatzailea",
                 runByAuthority: "Kudeatzailea: hauteskunde-agintaritza",
                 authorityLabel:
-                    "Hauteskundearen boto-paperen egiaztatzailea (kudeatzailea: hauteskunde-agintaritza): egiaztatu boto-paper hau bere webgunean (fitxa berri batean irekitzen da)",
+                    "Hauteskundeko txartel-egiaztatzailea, hauteskunde-agintaritzak kudeatua: erakutsi haren kodea",
                 footnote:
-                    "Hauteskundearen politikan boto-paperak egiaztatzen dituen gune oro, aldi bakoitzean ausazko ordenan. Bakoitza bere webgunean irekitzen da, jarraipen-IDa estekan duela.",
+                    "Txartelak egiaztatzen dituzten hauteskundeko politikako hub guztiak, ordena aleatorioan aldi bakoitzean. Aukeratu bat haren kodea ikusteko.",
                 footnoteAuthority:
-                    "Hauteskundearen politikako gune batek ere ez ditu oraindik boto-paperak egiaztatzen, beraz hau hauteskunde-agintaritzaren beraren boto-paperen egiaztatzailea da. Jarraipen-IDa estekan duela irekitzen da.",
-                trackerText:
-                    "Hauteskundearen politikako gune batek ere ez ditu oraindik boto-paperak egiaztatzen. Txartelen jarraitzaileak erakuts dezake: boto-papera zure nabigatzailean deszifratzen du.",
-                trackerLink: "Ireki txartelen jarraitzailean",
-                tip: "Sendoagoa da beste gailu batean, zure telefonoan adibidez: ireki edozein guneren webgunea eta itsatsi jarraipen-IDa.",
-                tipTracker:
-                    "Sendoagoa da beste gailu batean, zure telefonoan adibidez: ireki han txartelen jarraitzailea eta itsatsi jarraipen-IDa.",
+                    "Hauteskundeko politikako hub batek ere ez ditu oraindik txartelak egiaztatzen, beraz kodeak hauteskunde-agintaritzaren beraren txartel-egiaztatzailea irekitzen du.",
                 why: "Zergatik auditatu?",
                 faq: {
                     why: {
@@ -510,19 +503,27 @@ const basqueTranslation: TranslationType = {
                     },
                     spent: {
                         question: "Zergatik ezin da boto-paper hau zenbatu?",
-                        answer: "Sekretua argitaratuta dagoenez, boto-paperak nola bozkatu zenuen erakusten du. Zure botoa sekretu mantentzeko, auditatutako boto-papera ez da inoiz ematen.",
+                        answer: "Bere sekretuak irekitzen du, beraz nola bozkatu zenuen erakutsiko luke. Zure botoa sekretua izan dadin, ikuskatutako txartel bat ez da inoiz ematen.",
                     },
                     hub: {
-                        question: "Zergatik gune batean?",
-                        answer: "Zure botoa aldatu duen atari batek egiaztapen faltsu bat ere erakuts liezazuke. Gunea beste webgune bat da; boto-papera eta bere sekretua erregistro publikotik datoz, ez orri honetatik.",
+                        question: "Zergatik beste gailu batean?",
+                        answer: "Zure botoa aldatuko lukeen atari batek egiaztapen faltsu bat ere erakuts liezazuke. Beste gailu batean, hub batek orri honetatik kanpo irekitzen du txartela.",
                     },
                 },
                 helpDialog: {
                     title: "Egiaztatu zure boto-paper auditatua",
                     content:
-                        "<p>Auditatzeak boto-paper bat ireki egiten du eman beharrean. Atariak zure aukerak zifratzeko erabili zuen sekretua argitaratzen du, beraz edonork deszifra dezake boto-papera eta zer duen ikusi.</p><p>Egiaztatu gune batean zuk aukeratutakoa duela. Gero bozkatu berriro: boto-paper berriak jarraipen-ID berri bat du, eta hori da zenbatzen dena.</p>",
+                        "<p>Ikuskatzeak txartel bat ireki egiten du eman beharrean. Gailu honek zure aukerak zifratzeko erabili zuen sekretua gordetzen du, eta pantaila honetako kodeak beste gailu batera eramaten du, non hub batek txartela deszifratu eta zer duen erakusten duen.</p><p>Egiaztatu aukeratu zenuena duela. Gero bozkatu berriro: zure txartel berriak jarraipen ID berri bat jasotzen du, eta hori da zenbatzen dena.</p>",
                     ok: "Ados",
                 },
+                qrTitle: "{{name}}(r)entzako kodea",
+                qrTip: "Eskaneatu beste gailu batekin, zure telefonoarekin adibidez. Kodeak txartel hau irekitzen duen sekretua du, beraz ez partekatu.",
+                save: "Gorde fitxategia",
+                sameDevice: "Ireki {{name}} gailu honetan",
+                weaker: "Egiaztapen hau gailu berean egiten da, beraz ahulagoa da.",
+                noCode: "Gailu honek ezin du txartel honen kodea sortu, beraz hub batek ere ezin du ireki.",
+                noVerifier:
+                    "Hauteskundeko politikako hub batek ere ez ditu oraindik txartelak egiaztatzen, beraz ez dago txartel hau irekitzeko tokirik.",
             },
         },
         electionSelectionScreen: {
@@ -975,6 +976,8 @@ const basqueTranslation: TranslationType = {
                 selected: "Hautatuta. Sakatu Ctrl+C, edo ⌘C Mac-en, kopiatzeko.",
                 copyByHand:
                     "Zure nabigatzaileak ez du kopiatu. Ireki jarraipen ID osoa hautatzeko.",
+                pending: "Zure kodea lortzen…",
+                none: "Ez dago koderik txartel honentzat",
             },
             elsewhere: {
                 title: "Bilatu beste nonbait",

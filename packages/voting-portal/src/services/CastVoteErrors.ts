@@ -25,6 +25,11 @@ export const castVoteErrorMessage = (error: unknown, t: TFunction): string => {
         return t(`reviewScreen.error.${CastBallotsErrorType.INTERNAL_ERROR}`) // can happen if the backend panics
     } else if (errorExtensions?.code) {
         let errorCode = errorExtensions?.code
+        // v43: the voter prepared as many ballots as the election allows. The
+        // wire name is `too-many-received`; the Rust variant's name is read too.
+        if (errorCode === "too-many-received" || errorCode === "TooManyReceived") {
+            return t("reviewScreen.error.tooManyReceived")
+        }
         console.log(castError.name, castError.message)
         let internalErrMessage = errorExtensions?.internal?.error?.message
         console.log(errorCode, internalErrMessage)

@@ -11,6 +11,7 @@
 import type {BallotStage, ChainResult, Expect, TierName, TierStatus} from "@vitrine/verify"
 import type {blocks} from "@vitrine/verify/pure"
 import type {IVitrineSdk} from "./sdk"
+import type {ITrackingTail} from "./trackingV3"
 import {EVitrineLog} from "./types"
 
 /** The ballot the voter cast, as the portal itself knows it. */
@@ -23,7 +24,15 @@ export interface IReceiptTarget {
     /** The ballot's Tracking ID digest as 64 lowercase hex digits: what the
      * Tracking ID the voter reads is made of, and the entry's `ballot_id`. */
     ballotId: string
+    /** Whether the ballots log writes `vitrine/election/ballots/v2` entries
+     * (Tracking ID v3); the receipt run sets it from the pinned policy. */
+    v2?: boolean
+    /** A v2 `received` entry's own fields: suite, c, head0 and the VRF proof. */
+    tail?: ITrackingTail
 }
+
+const v2Tail = (target: IReceiptTarget) =>
+    target.v2 && target.stage === "received" && target.tail ? {tail: target.tail} : {}
 
 /** The voter's entry, and the `accepted_at` it was built with. */
 export interface IOwnEntry {
@@ -60,14 +69,18 @@ export const receiptExpect = (
     sdk: IVitrineSdk,
     target: IReceiptTarget,
     acceptedAt?: number
-): Expect =>
-    sdk.verify.ballotExpect({
+): Expect => {
+    const fields = {
         eventId: target.eventId,
         electionId: target.electionId,
         stage: target.stage,
         ballotId: target.ballotId.toLowerCase(),
         ...(acceptedAt === undefined ? {} : {acceptedAt}),
-    })
+    }
+    return target.v2
+        ? sdk.verify.ballotExpectV2({...fields, ...v2Tail(target)})
+        : sdk.verify.ballotExpect(fields)
+}
 
 /** The voter's entry as the ballot box accepted it at `acceptedAt`. */
 export const ownEntry = (
@@ -76,13 +89,16 @@ export const ownEntry = (
     acceptedAt: number
 ): Uint8Array | undefined => {
     try {
-        return sdk.verify.buildElectionEntry({
+        const fields = {
             eventId: target.eventId,
             electionId: target.electionId,
             stage: target.stage,
             ballotId: target.ballotId.toLowerCase(),
             acceptedAt,
-        })
+        }
+        return target.v2
+            ? sdk.verify.buildElectionEntryV2({...fields, ...v2Tail(target)})
+            : sdk.verify.buildElectionEntry(fields)
     } catch {
         return undefined
     }

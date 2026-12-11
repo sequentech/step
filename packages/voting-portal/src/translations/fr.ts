@@ -254,7 +254,7 @@ const frenchTranslation: TranslationType = {
             },
             auditConfirm: {
                 title: "Auditer ce bulletin au lieu de le déposer ?",
-                text: "Le portail publie comment il a chiffré <Id>{{id}}</Id>, pour que vous puissiez vérifier sur un nœud qu’il contient ce que vous avez choisi.",
+                text: "Cet appareil garde le secret avec lequel il a chiffré <Id>{{id}}</Id>, pour que vous puissiez l’ouvrir sur un autre appareil et vérifier qu’il contient vos choix.",
                 never: "Il n’est jamais déposé ni compté : son secret montrerait comment vous avez voté.",
                 again: "Ensuite, vous votez de nouveau, avec un nouvel identifiant de suivi.",
                 cancel: "Annuler",
@@ -374,6 +374,10 @@ const frenchTranslation: TranslationType = {
                     "Erreur lors de la conversion en bulletin de vote hashable. Veuillez réessayer ultérieurement ou contacter le support pour obtenir de l'aide.",
                 INTERNAL_ERROR:
                     "Une erreur interne s'est produite lors du vote. Veuillez réessayer ultérieurement ou contacter le support pour obtenir de l'aide.",
+                trackingUnchecked:
+                    "Cet appareil n’a pas pu vérifier le code envoyé par l’urne ; il n’en affiche donc aucun. Vous pouvez quand même déposer votre bulletin ou demander de l’aide.",
+                tooManyReceived:
+                    "Vous avez préparé le nombre maximal de bulletins autorisé pour cette élection. Déposez l’un d’eux ou demandez de l’aide.",
             },
             declineToVote: "S’abstenir de voter",
             blankBallot: "Bulletin blanc",
@@ -461,43 +465,32 @@ const frenchTranslation: TranslationType = {
             voteAgain: "Voter de nouveau",
             check: {
                 title: "Vérifiez votre bulletin audité",
-                lead: "Ce bulletin a été ouvert au lieu d’être déposé : il ne sera jamais compté. Vérifiez sur un nœud qu’il contient ce que vous avez choisi, puis votez de nouveau.",
+                lead: "Ce bulletin a été ouvert au lieu d’être déposé : il ne sera jamais compté. Vérifiez sur un autre appareil qu’il contient vos choix, puis votez à nouveau.",
                 label: "Vérification d’un bulletin audité",
                 encrypted: {
                     title: "Chiffré sur cet appareil",
                     text: "Avec son identifiant de suivi, avant que vous choisissiez de l’auditer.",
                 },
                 opened: {
-                    title: "Ouvert dans le registre public",
-                    text: "Le portail a publié le secret avec lequel il l’a chiffré. Le registre marque le bulletin comme Audité.",
-                    publishingText: "Le portail publie le secret avec lequel il l’a chiffré.",
-                    failedTitle: "Non ouvert dans le registre public",
-                    failedText:
-                        "Le portail n’a pas pu publier le secret avec lequel il l’a chiffré : aucun nœud ne peut encore vérifier ce bulletin. Le bulletin reste audité et ne sera pas compté. Réessayez, ou votez de nouveau.",
+                    title: "Audité dans le registre public",
+                    text: "Le registre marque le bulletin comme Audité. Le secret qui l’ouvre reste sur cet appareil.",
                 },
                 compare: {
-                    title: "Comparez-le sur un nœud",
-                    text: "Le nœud le déchiffre dans votre navigateur et montre les choix qu’il contient. Vous seul savez ce que vous avez choisi.",
+                    title: "Vérifiez-le sur un autre appareil",
+                    text: "Scannez le code avec votre téléphone. Un hub y ouvre le bulletin et affiche les choix qu’il contient. Vous seul savez ce que vous avez choisi.",
                 },
                 entry: "entrée n° {{index}}",
                 hubsLabel: "Nœuds qui vérifient les bulletins, selon la politique de l’élection",
                 runBy: "Géré par {{party}}",
-                hubLabel:
-                    "{{name}}, géré par {{party}} : vérifiez ce bulletin sur son propre site (s’ouvre dans un nouvel onglet)",
+                hubLabel: "{{name}}, géré par {{party}} : afficher le code pour ce hub",
                 authorityName: "Vérificateur de bulletins de l’élection",
                 runByAuthority: "Géré par l’autorité électorale",
                 authorityLabel:
-                    "Vérificateur de bulletins de l’élection, géré par l’autorité électorale : vérifiez ce bulletin sur son propre site (s’ouvre dans un nouvel onglet)",
+                    "Vérificateur de bulletins de l’élection, géré par l’autorité électorale : afficher son code",
                 footnote:
-                    "Tous les nœuds de la politique de l’élection qui vérifient les bulletins, dans un ordre aléatoire à chaque fois. Chacun s’ouvre sur son propre site avec l’identifiant de suivi dans le lien.",
+                    "Tous les hubs de la politique de l’élection qui vérifient les bulletins, dans un ordre aléatoire à chaque fois. Choisissez-en un pour afficher son code.",
                 footnoteAuthority:
-                    "Aucun nœud de la politique de l’élection ne vérifie encore les bulletins : voici donc le vérificateur de bulletins de l’autorité électorale elle-même. Il s’ouvre avec l’identifiant de suivi dans le lien.",
-                trackerText:
-                    "Aucun nœud de la politique de l’élection ne vérifie encore les bulletins. Le suivi des bulletins peut le montrer : il déchiffre le bulletin dans votre navigateur.",
-                trackerLink: "L’ouvrir dans le suivi des bulletins",
-                tip: "Plus sûr depuis un autre appareil, comme votre téléphone : ouvrez le site de n’importe quel nœud et collez l’identifiant de suivi.",
-                tipTracker:
-                    "Plus sûr depuis un autre appareil, comme votre téléphone : ouvrez-y le suivi des bulletins et collez l’identifiant de suivi.",
+                    "Aucun hub de la politique de l’élection ne vérifie encore les bulletins ; le code ouvre donc le vérificateur de bulletins de l’autorité électorale elle-même.",
                 why: "Pourquoi auditer ?",
                 faq: {
                     why: {
@@ -510,19 +503,27 @@ const frenchTranslation: TranslationType = {
                     },
                     spent: {
                         question: "Pourquoi ce bulletin ne peut-il pas être compté ?",
-                        answer: "Son secret publié, le bulletin montre comment vous avez voté. Pour garder votre vote secret, un bulletin audité n’est jamais déposé.",
+                        answer: "Son secret l’ouvre ; il montrerait donc comment vous avez voté. Pour garder votre vote secret, un bulletin audité n’est jamais déposé.",
                     },
                     hub: {
-                        question: "Pourquoi sur un nœud ?",
-                        answer: "Un portail qui modifierait votre vote pourrait aussi vous montrer une fausse vérification. Un nœud est un autre site ; le bulletin et son secret viennent du registre public, pas de cette page.",
+                        question: "Pourquoi sur un autre appareil ?",
+                        answer: "Un portail qui modifierait votre vote pourrait aussi vous montrer une fausse vérification. Sur un autre appareil, un hub ouvre le bulletin en dehors de cette page.",
                     },
                 },
                 helpDialog: {
                     title: "Vérifiez votre bulletin audité",
                     content:
-                        "<p>Auditer ouvre un bulletin au lieu de le déposer. Le portail publie le secret avec lequel il a chiffré vos choix : n’importe qui peut déchiffrer le bulletin et voir ce qu’il contient.</p><p>Vérifiez sur un nœud qu’il contient ce que vous avez choisi. Votez ensuite de nouveau : votre nouveau bulletin a un nouvel identifiant de suivi, et c’est lui qui compte.</p>",
+                        "<p>Auditer ouvre un bulletin au lieu de le déposer. Cet appareil garde le secret avec lequel il a chiffré vos choix, et le code de cet écran le transmet à un autre appareil, où un hub déchiffre le bulletin et affiche ce qu’il contient.</p><p>Vérifiez qu’il contient vos choix. Puis votez à nouveau : votre nouveau bulletin reçoit un nouvel identifiant de suivi, et c’est celui-là qui compte.</p>",
                     ok: "OK",
                 },
+                qrTitle: "Code pour {{name}}",
+                qrTip: "Scannez-le avec un autre appareil, comme votre téléphone. Le code contient le secret qui ouvre ce bulletin : gardez-le pour vous.",
+                save: "Enregistrer le fichier",
+                sameDevice: "Ouvrir {{name}} sur cet appareil",
+                weaker: "Cette vérification se fait sur le même appareil ; elle est donc plus faible.",
+                noCode: "Cet appareil ne peut pas créer le code de ce bulletin ; aucun hub ne peut donc l’ouvrir.",
+                noVerifier:
+                    "Aucun hub de la politique de l’élection ne vérifie encore les bulletins ; il n’y a donc nulle part où ouvrir ce bulletin.",
             },
         },
         electionSelectionScreen: {
@@ -975,6 +976,8 @@ const frenchTranslation: TranslationType = {
                 selected: "Sélectionné. Appuyez sur Ctrl+C, ou ⌘C sur Mac, pour le copier.",
                 copyByHand:
                     "Votre navigateur n’a pas pu le copier. Ouvrez l’identifiant de suivi complet pour le sélectionner.",
+                pending: "Obtention de votre code…",
+                none: "Aucun code pour ce bulletin",
             },
             elsewhere: {
                 title: "Chercher ailleurs",

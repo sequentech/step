@@ -36,14 +36,16 @@ import {
 import {Link as RouterLink, useLocation, useNavigate, useParams} from "react-router-dom"
 import {Typography} from "@mui/material"
 import {useAppSelector} from "../store/hooks"
-import {selectBallotForAudit} from "../store/auditableBallots/auditableBallotsSlice"
+import {
+    selectAuditSeed,
+    selectBallotForAudit,
+} from "../store/auditableBallots/auditableBallotsSlice"
 import {useAuditBallot} from "../hooks/useAuditBallot"
 import {useVitrinePolicy} from "../hooks/useVitrinePolicy"
 import {useElectionName} from "../hooks/useElectionName"
 import {AuditCheck} from "../components/Vitrine/AuditCheck"
 import {eventTransparency} from "../services/vitrine/presentation"
 import {ballotIdChars} from "../services/vitrine/ballotId"
-import {trackingIdOf} from "../services/vitrine/trackingId"
 import {selectElectionEventById} from "../store/electionEvents/electionEventsSlice"
 import {ETransparencyMode} from "../services/vitrine/types"
 import {provideBallotService} from "../services/BallotService"
@@ -126,6 +128,7 @@ const AuditScreen: React.FC = () => {
     const {globalSettings} = useContext(SettingsContext)
     const {isKiosk} = useContext(AuthContext)
     const auditableBallot = useAppSelector(selectBallotForAudit(String(electionId)))
+    const auditSeed = useAppSelector(selectAuditSeed(String(electionId)))
     const events = useAppSelector((state) => state.electionEvent)
     const transparency = eventTransparency(
         events[eventId ?? ""]?.presentation,
@@ -185,13 +188,13 @@ const AuditScreen: React.FC = () => {
         downloadBlob(file, fileName)
     }
 
-    // The audited ballot's Tracking ID, once the log holds the audit. An event
-    // that keeps a transparency log shows the check on its hubs; one that keeps
-    // none, the ballot to take to the ballot verifier.
-    const auditedTrackingId =
-        audit.ready && transparency.mode !== ETransparencyMode.DISABLED
-            ? trackingIdOf(ballotHash, auditableBallot?.voter_signing_pk)
-            : undefined
+    // The audited ballot's Tracking ID, once the log holds the audit: the one
+    // this device checked at review. An event that keeps a transparency log
+    // shows the audit code for its hubs; one that keeps none, the ballot to
+    // take to the ballot verifier.
+    const auditedTracking =
+        audit.ready && transparency.mode !== ETransparencyMode.DISABLED ? audit.tracking : undefined
+    const auditedTrackingId = auditedTracking?.trackingId
     const pinnedPolicy = useVitrinePolicy(transparency)
     const policy = audit.view?.policy ?? pinnedPolicy
     const electionName = useElectionName(electionId)
@@ -254,13 +257,14 @@ const AuditScreen: React.FC = () => {
                 <AuditCheck
                     key={policy?.id ?? ""}
                     trackingId={auditedTrackingId}
+                    shortLen={auditedTracking?.shortLen}
+                    digest={auditedTracking?.digest}
+                    auditSeed={auditSeed}
                     tenantId={tenantId ?? ""}
                     eventId={eventId ?? ""}
                     electionId={electionId ?? ""}
                     electionName={electionName}
                     view={audit.view}
-                    publication={audit.publication}
-                    onPublishRetry={() => void audit.retryPublish()}
                     policy={policy}
                     receivedAt={audit.receivedAt}
                     auditedAt={auditedAt}

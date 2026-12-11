@@ -6,7 +6,7 @@ import {shortBallotId} from "./ballotId"
 
 /** A file name for the receipt the voter saves, from the short Tracking ID:
  * `ballot-FTBE-MHRX.vitrine-receipt`. */
-export const receiptFileName = (ballotId: string): string => {
-    const short = shortBallotId(ballotId).replace(/ /g, "-")
+export const receiptFileName = (ballotId: string, shortLen?: number): string => {
+    const short = shortBallotId(ballotId, shortLen).replace(/ /g, "-")
     return `ballot${short ? `-${short}` : ""}.vitrine-receipt`
 }

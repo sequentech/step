@@ -47,7 +47,11 @@ export enum EReviewBallotIdState {
 }
 
 export interface IReviewBallotIdProps {
-    ballotId: string
+    /** The Tracking ID; none while this device checks the ballot box's answer
+     * (the box then reads "Getting your code…"), or when that check failed. */
+    ballotId?: string
+    /** The short Tracking ID's length: 8, or 12 from about a million ballots. */
+    shortLen?: number
     state?: EReviewBallotIdState
     /** The check of the ballot's `received` entry (at review) or its `audited`
      * one (audited), once the log answered. */
@@ -61,10 +65,13 @@ export interface IReviewBallotIdProps {
     onHelpClick: () => void
     /** Offers the audit in the status dialog, when the event allows it. */
     onAudit?: () => void
+    /** Without an ID: whether this device is still checking the answer. */
+    pending?: boolean
 }
 
 export const ReviewBallotId: React.FC<IReviewBallotIdProps> = ({
     ballotId,
+    shortLen,
     state = EReviewBallotIdState.NOT_CAST,
     view,
     auditedAt,
@@ -73,6 +80,7 @@ export const ReviewBallotId: React.FC<IReviewBallotIdProps> = ({
     helpLabel,
     onHelpClick,
     onAudit,
+    pending = false,
 }) => {
     const {t} = useTranslation()
     const [expanded, setExpanded] = useState(false)
@@ -128,19 +136,26 @@ export const ReviewBallotId: React.FC<IReviewBallotIdProps> = ({
                         [PHONE]: {gap: "10px"},
                     }}
                 >
-                    <BallotStatus
-                        {...(audited
-                            ? {status: EBallotStatus.AUDITABLE, view, castAt: auditedAt, trackerUrl}
-                            : view
-                              ? {view}
-                              : {status: EBallotStatus.NOT_CAST})}
-                        tag={tag}
-                        ballotId={ballotId}
-                        electionName={electionName}
-                        strokeWidth={audited ? undefined : HEAVY_DOTS}
-                        onAudit={audited ? undefined : onAudit}
-                        sx={{m: "-7px -4px -7px -12px", [PHONE]: {m: "-3px -3px -3px -5px"}}}
-                    />
+                    {ballotId ? (
+                        <BallotStatus
+                            {...(audited
+                                ? {
+                                      status: EBallotStatus.AUDITABLE,
+                                      view,
+                                      castAt: auditedAt,
+                                      trackerUrl,
+                                  }
+                                : view
+                                  ? {view}
+                                  : {status: EBallotStatus.NOT_CAST})}
+                            tag={tag}
+                            ballotId={ballotId}
+                            electionName={electionName}
+                            strokeWidth={audited ? undefined : HEAVY_DOTS}
+                            onAudit={audited ? undefined : onAudit}
+                            sx={{m: "-7px -4px -7px -12px", [PHONE]: {m: "-3px -3px -3px -5px"}}}
+                        />
+                    ) : null}
                     <Box
                         className="hash-text vitrine-tracking-id-text"
                         sx={{
@@ -156,37 +171,48 @@ export const ReviewBallotId: React.FC<IReviewBallotIdProps> = ({
                             [PHONE]: {justifyContent: "flex-start", lineHeight: "22px"},
                         }}
                     >
-                        <Box component="span" className="vitrine-tracking-id-short">
+                        {!ballotId ? (
                             <Box
                                 component="span"
-                                className="vitrine-tracking-id-prefix"
-                                sx={{[PHONE]: {display: "none"}}}
+                                className={pending ? "tracking-id-pending" : "tracking-id-none"}
+                                role="status"
+                                sx={{color: COLORS.text, fontWeight: 400}}
                             >
-                                {t("vitrine.ballotId.yours")}{" "}
+                                {t(pending ? "vitrine.ballotId.pending" : "vitrine.ballotId.none")}
                             </Box>
-                            <ButtonBase
-                                className="vitrine-short-ballot-id"
-                                aria-expanded={expanded}
-                                aria-controls={expanded ? fullId : undefined}
-                                title={t("vitrine.ballotId.showFull")}
-                                onClick={() => setExpanded((open) => !open)}
-                                sx={[
-                                    {
-                                        "font": "inherit",
-                                        "fontFamily": MONO,
-                                        "fontWeight": 700,
-                                        "whiteSpace": "nowrap",
-                                        "verticalAlign": "baseline",
-                                        "&:hover": {textDecoration: "underline"},
-                                        [PHONE]: {color: COLORS.navy, lineHeight: "22px"},
-                                    },
-                                    focusSx,
-                                ]}
-                            >
-                                {shortBallotId(ballotId)}
-                            </ButtonBase>
-                        </Box>
-                        <BallotTag tag={tag} />
+                        ) : (
+                            <Box component="span" className="vitrine-tracking-id-short">
+                                <Box
+                                    component="span"
+                                    className="vitrine-tracking-id-prefix"
+                                    sx={{[PHONE]: {display: "none"}}}
+                                >
+                                    {t("vitrine.ballotId.yours")}{" "}
+                                </Box>
+                                <ButtonBase
+                                    className="vitrine-short-ballot-id"
+                                    aria-expanded={expanded}
+                                    aria-controls={expanded ? fullId : undefined}
+                                    title={t("vitrine.ballotId.showFull")}
+                                    onClick={() => setExpanded((open) => !open)}
+                                    sx={[
+                                        {
+                                            "font": "inherit",
+                                            "fontFamily": MONO,
+                                            "fontWeight": 700,
+                                            "whiteSpace": "nowrap",
+                                            "verticalAlign": "baseline",
+                                            "&:hover": {textDecoration: "underline"},
+                                            [PHONE]: {color: COLORS.navy, lineHeight: "22px"},
+                                        },
+                                        focusSx,
+                                    ]}
+                                >
+                                    {shortBallotId(ballotId, shortLen)}
+                                </ButtonBase>
+                            </Box>
+                        )}
+                        {ballotId ? <BallotTag tag={tag} /> : null}
                     </Box>
                     <Box
                         className="hash-actions"
@@ -198,7 +224,7 @@ export const ReviewBallotId: React.FC<IReviewBallotIdProps> = ({
                             [PHONE]: {gap: "10px", ml: 0},
                         }}
                     >
-                        {expanded ? null : (
+                        {expanded || !ballotId ? null : (
                             <BallotHashCopyButton
                                 hash={groupBallotId(ballotId)}
                                 copyLabels={{
@@ -226,7 +252,7 @@ export const ReviewBallotId: React.FC<IReviewBallotIdProps> = ({
                         />
                     </Box>
                 </Box>
-                {expanded ? (
+                {expanded && ballotId ? (
                     <FullTrackingId
                         id={fullId}
                         ballotId={ballotId}

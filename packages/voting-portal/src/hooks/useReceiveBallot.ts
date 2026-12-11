@@ -10,7 +10,6 @@ import {
     IAuditableBallot,
     IAuditableMultiBallot,
     IAuditableSingleBallot,
-    IReceivedBallot,
     escapeTranslationValues,
 } from "@sequentech/ui-core"
 import {ReceiveBallotMutation} from "../gql/graphql"
@@ -20,13 +19,25 @@ import {castVoteErrorMessage} from "../services/CastVoteErrors"
 import {CastBallotsErrorType} from "../services/VotingPortalError"
 import {EStageCheck, IReceiptView, runCastReceipt} from "../services/vitrine/castReceipt"
 import type {ITransparency} from "../services/vitrine/presentation"
+import {pinnedPolicy} from "../services/vitrine/boothCheck"
+import {fetchHead0, IHead0} from "../services/vitrine/head0"
+import {IVitrineSdk, loadVitrineSdk} from "../services/vitrine/sdk"
 import {trackingDigestHex, trackingIdOf} from "../services/vitrine/trackingId"
+import {
+    checkTrackingAnswer,
+    checkTrackingWithoutKey,
+    hasVrfKey,
+    IVerifiedTracking,
+    TTrackingCheck,
+} from "../services/vitrine/trackingV3"
 import {ETransparencyMode} from "../services/vitrine/types"
 import {voterContextFor} from "../services/vitrine/voterContext"
 import {voterForward} from "../services/vitrine/forward"
 import {IBallotStyle} from "../store/ballotStyles/ballotStylesSlice"
 import {useAppDispatch, useAppSelector} from "../store/hooks"
 import {
+    IReceivedBallotV3,
+    selectReceivedBallot,
     selectReceivedBallotId,
     setReceivedBallot,
 } from "../store/receivedBallots/receivedBallotsSlice"
@@ -45,9 +56,15 @@ export interface IReceiveBallotState {
     // The ballot box's key for the ballot, once this device has checked its
     // signature. It is what the cast request names, never what the voter reads.
     ballotId?: string
-    // The Tracking ID the voter reads: known as soon as the ballot is, since
-    // nothing the ballot box returns goes into it.
+    // The Tracking ID the voter reads. With Tracking ID v3 it is known only
+    // once this device has checked the ballot box's answer (its VRF proof, the
+    // ID it gives and head0's signature); until then the review screen says
+    // it is getting the code, and when the check fails it shows none.
     trackingId?: string
+    // 8, or 12 from about a million ballots.
+    shortLen?: 8 | 12
+    // Why the ballot box's Tracking ID answer did not check, if it didn't.
+    trackingProblem?: string
     // The check of the ballot's `received` entry in the ballots log, for events
     // with transparency on; it upgrades while the review screen is open.
     view?: IReceiptView
@@ -70,12 +87,29 @@ export const isReceivedAtReview = (ballotStyle?: IBallotStyle): boolean =>
     ballotStyle?.ballot_eml.election_event_presentation?.receipts?.policy ===
     EReceiptsPolicy.SIGNED_BY_BALLOT_BOX
 
+/** The sealed policy this device checks the event against, if any. */
+const policyFor = async (
+    sdk: IVitrineSdk,
+    transparency: ITransparency | undefined,
+    context: () => Promise<{policy?: string | null} | undefined>
+) => {
+    if (!transparency || transparency.mode === ETransparencyMode.DISABLED) return undefined
+    const ctx =
+        transparency.mode === ETransparencyMode.PRIVATE
+            ? await context().catch(() => undefined)
+            : undefined
+    const pinned = pinnedPolicy(sdk, transparency.mode, transparency.vitrine, ctx?.policy)
+    return pinned.ok ? pinned.policy : undefined
+}
+
 /**
  * Sends the voter-signed ballot to the ballot box when the review screen
- * opens. The Tracking ID shows at once; the ballot counts as received only
- * once the ballot box has stored and signed it, this device has checked that
- * signature and, with transparency on, the log's receipt or promise for its
- * `received` entry.
+ * opens, with head0: the ballots log's checkpoint this device verified, when
+ * it has one within two seconds. The Tracking ID shows once this device has
+ * checked the ballot box's VRF answer (Tracking ID v3); the ballot counts as
+ * received only once the ballot box has stored and signed it, this device has
+ * checked that signature and, with transparency on, the log's receipt or
+ * promise for its `received` entry.
  */
 export const useReceiveBallot = ({
     ballotStyle,
@@ -94,13 +128,20 @@ export const useReceiveBallot = ({
     const required = isReceivedAtReview(ballotStyle) && !skip
     const electionId = ballotStyle?.election_id ?? ""
     const receivedBallotId = useAppSelector(selectReceivedBallotId(electionId, ballotHash))
+    const storedReceived = useAppSelector(selectReceivedBallot(electionId))
     const [failure, setFailure] = useState<{errorMsg: string}>()
     // The same ballot is sent once: going back to the ballot makes a new one.
     const sentBallotHash = useRef<string | undefined>(undefined)
     const [view, setView] = useState<IReceiptView>()
     const checking = useRef<AbortController | undefined>(undefined)
     useEffect(() => () => checking.current?.abort(), [])
-    const trackingId = trackingIdOf(ballotHash, auditableBallot?.voter_signing_pk)
+    // The Tracking ID once checked, for this ballot.
+    const [checked, setChecked] = useState<{
+        ballotHash: string
+        tracking?: IVerifiedTracking
+        legacyId?: string
+        problem?: string
+    }>()
 
     useEffect(() => {
         if (
@@ -125,6 +166,25 @@ export const useReceiveBallot = ({
                 return
             }
 
+            // head0: never blocks; with none, the ballot box uses its own.
+            const eventId = ballotStyle.election_event_id
+            const context = () => voterContextFor(client, eventId, ballotStyle.election_id)
+            let sdk: IVitrineSdk | undefined
+            let policy: Awaited<ReturnType<typeof policyFor>>
+            let head0: IHead0 | undefined
+            try {
+                if (transparency && transparency.mode !== ETransparencyMode.DISABLED) {
+                    sdk = await loadVitrineSdk()
+                    policy = await policyFor(sdk, transparency, context)
+                    // A private event's log is reached through Harvest only.
+                    if (policy && transparency.mode === ETransparencyMode.PUBLIC) {
+                        head0 = await fetchHead0(sdk, policy)
+                    }
+                }
+            } catch {
+                head0 = undefined
+            }
+
             let answer: NonNullable<ReceiveBallotMutation["receive_ballot"]>
             try {
                 const hashableBallot = isMultiContest
@@ -135,6 +195,7 @@ export const useReceiveBallot = ({
                         electionId: ballotStyle.election_id,
                         ballotId: ballotHash,
                         content: JSON.stringify(hashableBallot),
+                        ...(head0 ? {head0: head0.note} : {}),
                     },
                 })
                 const received = result.data?.receive_ballot
@@ -154,7 +215,7 @@ export const useReceiveBallot = ({
 
             // The signature must cover what this device sent, so only the
             // time, the key and the signatures are taken from the answer.
-            const receivedBallot: IReceivedBallot = {
+            const receivedBallot: IReceivedBallotV3 = {
                 tenant_id: ballotStyle.tenant_id,
                 election_event_id: ballotStyle.election_event_id,
                 election_id: ballotStyle.election_id,
@@ -182,6 +243,50 @@ export const useReceiveBallot = ({
                 return
             }
 
+            // Tracking ID v3: the code shows only once its answer checks. A
+            // ballot box that gives none leaves the v1 ID.
+            let tracking: IVerifiedTracking | undefined
+            let legacyId: string | undefined
+            if (answer.tracking) {
+                let check: TTrackingCheck
+                try {
+                    sdk = sdk ?? (await loadVitrineSdk())
+                    const input = {
+                        eventId,
+                        electionId: ballotStyle.election_id,
+                        ballotHash,
+                        voterSigningPk: voter_signing_pk,
+                        answer: answer.tracking,
+                    }
+                    check = hasVrfKey(policy)
+                        ? checkTrackingAnswer(sdk, {
+                              ...input,
+                              policy: policy!,
+                              ...(head0 ? {sentHead: head0.checkpoint} : {}),
+                          })
+                        : checkTrackingWithoutKey(sdk, input)
+                } catch {
+                    check = {ok: false, reason: "input"}
+                }
+                if (!check.ok) {
+                    // No code, and the problem says so; voting stays possible:
+                    // extra checks never block a vote.
+                    console.error("The ballot box's Tracking ID does not check:", check.reason)
+                    receivedBallot.trackingProblem = check.reason
+                    setChecked({ballotHash, problem: check.reason})
+                    dispatch(
+                        setReceivedBallot({electionId: ballotStyle.election_id, receivedBallot})
+                    )
+                    setErrorMsg(t("reviewScreen.error.trackingUnchecked"))
+                    return
+                }
+                tracking = check.tracking
+                receivedBallot.tracking = tracking
+            } else {
+                legacyId = trackingIdOf(ballotHash, voter_signing_pk)
+            }
+            const trackingId = tracking?.trackingId ?? legacyId
+
             // With transparency on, the stage counts as reached when the log's
             // receipt (or an acceptable promise) for the `received` entry checks.
             // A queued entry, or a log that cannot be reached, leaves the ballot
@@ -190,7 +295,8 @@ export const useReceiveBallot = ({
             // received ballot climbs to witnesses and anchors, as a cast one
             // does, and keeps its Not cast tag.
             if (transparency && transparency.mode !== ETransparencyMode.DISABLED) {
-                const digest = trackingId && (await trackingDigestHex(trackingId))
+                const digest =
+                    tracking?.digest ?? (trackingId && (await trackingDigestHex(trackingId)))
                 if (!digest) {
                     setErrorMsg(t(`reviewScreen.error.${CastBallotsErrorType.NOT_RECEIVED}`))
                     return
@@ -198,11 +304,17 @@ export const useReceiveBallot = ({
                 checking.current?.abort()
                 const controller = new AbortController()
                 checking.current = controller
-                const {election_event_id: eventId, election_id: electionId} = ballotStyle
+                const {election_id: electionId} = ballotStyle
                 const check = await new Promise<EStageCheck>((resolve) => {
                     void runCastReceipt({
                         cast: answer.vitrine ?? null,
-                        target: {eventId, electionId, stage: "received", ballotId: digest},
+                        target: {
+                            eventId,
+                            electionId,
+                            stage: "received",
+                            ballotId: digest,
+                            ...(tracking ? {tail: tracking.tail} : {}),
+                        },
                         transparency,
                         context: () => voterContextFor(client, eventId, electionId),
                         forward: voterForward(client, eventId),
@@ -216,6 +328,7 @@ export const useReceiveBallot = ({
                     return
                 }
             }
+            setChecked({ballotHash, tracking, legacyId})
             dispatch(setReceivedBallot({electionId: ballotStyle.election_id, receivedBallot}))
             // A reload now drops the key that casts this ballot; the review
             // screen tells the voter when it finds this after one.
@@ -235,16 +348,36 @@ export const useReceiveBallot = ({
     if (!required) {
         return {status: EReceiveBallotStatus.NOT_REQUIRED}
     }
+    // What this device checked for this ballot: in this hook, or before a
+    // remount (the received ballot keeps it).
+    const own = checked?.ballotHash === ballotHash ? checked : undefined
+    const stored = storedReceived?.ballot_hash === ballotHash ? storedReceived : undefined
+    const tracking = own?.tracking ?? stored?.tracking
+    const trackingProblem = own?.problem ?? stored?.trackingProblem
+    const trackingId =
+        tracking?.trackingId ??
+        own?.legacyId ??
+        (stored && !stored.trackingProblem && !stored.tracking
+            ? trackingIdOf(stored.ballot_hash, stored.voter_signing_pk)
+            : undefined)
+    const code = {
+        ...(trackingId ? {trackingId} : {}),
+        ...(tracking ? {shortLen: tracking.shortLen} : {}),
+        ...(trackingProblem ? {trackingProblem} : {}),
+    }
     if (receivedBallotId) {
         return {
             status: EReceiveBallotStatus.RECEIVED,
             ballotId: receivedBallotId,
-            trackingId,
+            ...code,
+            // A Tracking ID answer that didn't check: the ballot can still be
+            // cast, and the screen says why it shows no code.
+            ...(trackingProblem ? {errorMsg: t("reviewScreen.error.trackingUnchecked")} : {}),
             view,
         }
     }
     if (failure) {
-        return {status: EReceiveBallotStatus.FAILED, errorMsg: failure.errorMsg, trackingId, view}
+        return {status: EReceiveBallotStatus.FAILED, errorMsg: failure.errorMsg, ...code, view}
     }
-    return {status: EReceiveBallotStatus.PENDING, trackingId}
+    return {status: EReceiveBallotStatus.PENDING, ...code}
 }

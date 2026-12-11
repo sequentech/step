@@ -42,6 +42,11 @@ jest.mock("../services/vitrine/castReceipt", () => ({
 jest.mock("../services/vitrine/trackingId", () => ({
     trackingIdOf: () => "FTBE-MHRX-0123-4567",
     trackingDigestHex: async () => "ab".repeat(32),
+    receivedTrackingIdOf: (received: {trackingProblem?: string}) =>
+        received.trackingProblem ? undefined : "FTBE-MHRX-0123-4567",
+    receivedShortLen: () => 8,
+    receivedTrackingDigest: async (received: {trackingProblem?: string}) =>
+        received.trackingProblem ? undefined : "ab".repeat(32),
 }))
 
 const mockRunCastReceipt = jest.fn()
@@ -179,7 +184,9 @@ it("disposes audit plaintext after a verified cast while preserving the confirma
     try {
         expect(await cast()).toEqual({ok: true, vitrine: null})
         expect(store.getState().auditableBallots["election-1"]?.auditableBallot).toBeUndefined()
-        expect(store.getState().confirmationScreenData["election-1"]?.ballotId).toBe("FTBE-MHRX-0123-4567")
+        expect(store.getState().confirmationScreenData["election-1"]?.ballotId).toBe(
+            "FTBE-MHRX-0123-4567"
+        )
     } finally {
         mockDispatch.mockImplementation(() => undefined)
     }
@@ -303,6 +310,7 @@ describe("with transparency on", () => {
                 electionId: "election-1",
                 confirmationScreenData: {
                     ballotId: "FTBE-MHRX-0123-4567",
+                    shortLen: 8,
                     isDemo: false,
                     vitrine: {cast: VITRINE, transparency},
                 },
