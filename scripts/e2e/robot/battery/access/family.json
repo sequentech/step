@@ -1,0 +1,332 @@
+{
+  "name": "access, publication and revote",
+  "suite": "scripts/e2e/robot/battery/access/access-family.robot",
+  "fixed_intention": "One synthetic voter signs in while the administrator opens the election, votes Alice, changes to Bob, and after the administrator closes the election tries Carol from the same session.",
+  "factors": [
+    {
+      "name": "revote limit",
+      "scope": "election",
+      "field": "num_allowed_revotes",
+      "levels": [
+        1,
+        0
+      ],
+      "reader": "hasura/migrations/backend-db/1788765000000_serialize_cast_vote_area_checks/up.sql:39"
+    },
+    {
+      "name": "online channel",
+      "scope": "voting_channels",
+      "field": "online",
+      "levels": [
+        true,
+        false
+      ],
+      "reader": "packages/windmill/src/services/insert_cast_vote.rs:1163"
+    },
+    {
+      "name": "grace period",
+      "scope": "election.presentation",
+      "field": "grace_period_policy",
+      "levels": [
+        "no-grace-period",
+        "grace-period-without-alert"
+      ],
+      "reader": "packages/windmill/src/services/insert_cast_vote.rs:996"
+    },
+    {
+      "name": "voting period end",
+      "scope": "election.presentation",
+      "field": "voting_period_end",
+      "levels": [
+        "allowed",
+        "disallowed"
+      ],
+      "reader": "packages/windmill/src/services/election_event_status.rs:347"
+    },
+    {
+      "name": "initialization report",
+      "scope": "election.presentation",
+      "field": "initialization_report_policy",
+      "levels": [
+        "not-required",
+        "required"
+      ],
+      "reader": "packages/windmill/src/services/election_event_status.rs:360"
+    }
+  ],
+  "rows": [
+    {
+      "id": "A1",
+      "case": "A1 One ballot, online, no grace: the change to Bob is refused, the late ballot finds voting closed, one ballot stored",
+      "settings": {
+        "revote limit": 1,
+        "online channel": true,
+        "grace period": "no-grace-period",
+        "voting period end": "allowed",
+        "initialization report": "not-required"
+      },
+      "expected": "open accepted; Alice accepted; Bob refused for the revote limit; close accepted; Carol refused, voting closed; 1 stored",
+      "state": "observed",
+      "layer": "service"
+    },
+    {
+      "id": "A2",
+      "case": "A2 No revote limit: the change to Bob is accepted, the late ballot still finds voting closed, two ballots stored",
+      "settings": {
+        "revote limit": 0,
+        "online channel": true,
+        "grace period": "no-grace-period",
+        "voting period end": "allowed",
+        "initialization report": "not-required"
+      },
+      "expected": "open accepted; Alice accepted; Bob accepted; close accepted; Carol refused, voting closed; 2 stored",
+      "state": "observed",
+      "layer": "service"
+    },
+    {
+      "id": "A3",
+      "case": "A3 Online channel disabled: every ballot is refused before any limit applies",
+      "settings": {
+        "revote limit": 1,
+        "online channel": false,
+        "grace period": "no-grace-period",
+        "voting period end": "allowed",
+        "initialization report": "not-required"
+      },
+      "expected": "open accepted; Alice, Bob and Carol refused, online channel disabled; close accepted; 0 stored",
+      "state": "observed",
+      "layer": "service"
+    },
+    {
+      "id": "A4",
+      "case": "A4 Grace period with one ballot: the late ballot passes the close but meets the revote limit",
+      "settings": {
+        "revote limit": 1,
+        "online channel": true,
+        "grace period": "grace-period-without-alert",
+        "voting period end": "allowed",
+        "initialization report": "not-required"
+      },
+      "expected": "open accepted; Alice accepted; Bob refused for the revote limit; close accepted; Carol refused for the revote limit; 1 stored",
+      "state": "observed",
+      "layer": "service"
+    },
+    {
+      "id": "A5",
+      "case": "A5 Closing disallowed: the election stays open and the late ballot meets the revote limit",
+      "settings": {
+        "revote limit": 1,
+        "online channel": true,
+        "grace period": "no-grace-period",
+        "voting period end": "disallowed",
+        "initialization report": "not-required"
+      },
+      "expected": "open accepted; Alice accepted; Bob refused for the revote limit; close refused; Carol refused for the revote limit; 1 stored",
+      "state": "observed",
+      "layer": "service"
+    },
+    {
+      "id": "A6",
+      "case": "A6 Initialization report required and missing: voting never opens",
+      "settings": {
+        "revote limit": 1,
+        "online channel": true,
+        "grace period": "no-grace-period",
+        "voting period end": "allowed",
+        "initialization report": "required"
+      },
+      "expected": "open refused; Alice, Bob and Carol refused, voting not started; close refused; 0 stored",
+      "state": "observed",
+      "layer": "service"
+    },
+    {
+      "id": "A7",
+      "case": "A7 Grace period without a revote limit: Carol is accepted after the close, three ballots stored",
+      "settings": {
+        "revote limit": 0,
+        "online channel": true,
+        "grace period": "grace-period-without-alert",
+        "voting period end": "allowed",
+        "initialization report": "not-required"
+      },
+      "expected": "open accepted; Alice, Bob accepted; close accepted; Carol accepted within the grace period; 3 stored",
+      "state": "observed",
+      "layer": "service"
+    },
+    {
+      "id": "A8",
+      "case": "A8 No revote limit but the online channel disabled: the channel still refuses every ballot",
+      "settings": {
+        "revote limit": 0,
+        "online channel": false,
+        "grace period": "no-grace-period",
+        "voting period end": "allowed",
+        "initialization report": "not-required"
+      },
+      "expected": "open accepted; Alice, Bob and Carol refused, online channel disabled; close accepted; 0 stored",
+      "state": "observed",
+      "layer": "service"
+    },
+    {
+      "id": "A9",
+      "case": "A9 Grace period and closing disallowed: the election stays open and the revote limit decides",
+      "settings": {
+        "revote limit": 1,
+        "online channel": true,
+        "grace period": "grace-period-without-alert",
+        "voting period end": "disallowed",
+        "initialization report": "not-required"
+      },
+      "expected": "open accepted; Alice accepted; Bob refused for the revote limit; close refused; Carol refused for the revote limit; 1 stored",
+      "state": "observed",
+      "layer": "service"
+    },
+    {
+      "id": "A10",
+      "case": "A10 Everything restrictive but the revote limit: the channel refuses and voting never opens",
+      "settings": {
+        "revote limit": 0,
+        "online channel": false,
+        "grace period": "grace-period-without-alert",
+        "voting period end": "disallowed",
+        "initialization report": "required"
+      },
+      "expected": "open refused; Alice, Bob and Carol refused, online channel disabled; close refused; 0 stored",
+      "state": "observed",
+      "layer": "service"
+    }
+  ],
+  "infeasible_pairs": [],
+  "matched_controls": [
+    {
+      "row": "A2",
+      "partner": "A1",
+      "factor": "revote limit",
+      "must_differ": [
+        "Bob's ballot",
+        "stored ballots"
+      ],
+      "must_equal": [
+        "opening",
+        "Alice's ballot",
+        "closing",
+        "Carol's ballot"
+      ]
+    },
+    {
+      "row": "A3",
+      "partner": "A1",
+      "factor": "online channel",
+      "must_differ": [
+        "Alice's ballot",
+        "stored ballots"
+      ],
+      "must_equal": [
+        "opening",
+        "closing"
+      ]
+    },
+    {
+      "row": "A4",
+      "partner": "A1",
+      "factor": "grace period",
+      "must_differ": [
+        "reason Carol's ballot is refused"
+      ],
+      "must_equal": [
+        "opening",
+        "Alice's ballot",
+        "Bob's ballot",
+        "closing",
+        "stored ballots"
+      ]
+    },
+    {
+      "row": "A5",
+      "partner": "A1",
+      "factor": "voting period end",
+      "must_differ": [
+        "closing",
+        "reason Carol's ballot is refused"
+      ],
+      "must_equal": [
+        "opening",
+        "Alice's ballot",
+        "Bob's ballot",
+        "stored ballots"
+      ]
+    },
+    {
+      "row": "A6",
+      "partner": "A1",
+      "factor": "initialization report",
+      "must_differ": [
+        "opening",
+        "Alice's ballot",
+        "stored ballots"
+      ],
+      "must_equal": [
+        "published revote limit",
+        "online channel in the voter's ballot file"
+      ]
+    }
+  ],
+  "four_corners": [
+    {
+      "factors": [
+        "revote limit",
+        "grace period"
+      ],
+      "rows": [
+        "A1",
+        "A2",
+        "A4",
+        "A7"
+      ],
+      "interaction": "The grace period lets Carol's late ballot in only when the revote limit also allows it."
+    },
+    {
+      "factors": [
+        "revote limit",
+        "online channel"
+      ],
+      "rows": [
+        "A1",
+        "A2",
+        "A3",
+        "A8"
+      ],
+      "interaction": "With the online channel disabled the revote limit no longer changes any outcome."
+    },
+    {
+      "factors": [
+        "grace period",
+        "voting period end"
+      ],
+      "rows": [
+        "A1",
+        "A4",
+        "A5",
+        "A9"
+      ],
+      "interaction": "The grace period matters only when closing is allowed; with closing disallowed both levels give the same outcome."
+    }
+  ],
+  "refusals": [
+    {
+      "suite": "scripts/e2e/robot/battery/access/access-refusals.robot",
+      "case": "Opening voting is refused while the required initialization report is missing",
+      "refused": "opening online voting of the election"
+    },
+    {
+      "suite": "scripts/e2e/robot/battery/access/access-refusals.robot",
+      "case": "Closing is refused and voting stays open when the voting period end is disallowed",
+      "refused": "closing online voting of the election"
+    },
+    {
+      "suite": "scripts/e2e/robot/battery/access/access-family.robot",
+      "case": "A1 One ballot, online, no grace: the change to Bob is refused, the late ballot finds voting closed, one ballot stored",
+      "refused": "a second ballot beyond a limit of one, and a ballot after the close without grace"
+    }
+  ]
+}

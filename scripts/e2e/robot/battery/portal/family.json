@@ -1,0 +1,397 @@
+{
+ "name": "voter review and cast dialogs",
+ "lanes": {
+  "lane-browser": [
+   "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+   "scripts/e2e/robot/battery/portal/matched-companions.robot"
+  ],
+  "lane-core": [
+   "scripts/e2e/robot/battery/portal/review-rules.robot",
+   "scripts/e2e/robot/battery/portal/review-refusals.robot"
+  ]
+ },
+ "layer": {
+  "lane-browser": "portal-behaviour",
+  "lane-core": "core-library"
+ },
+ "tags": {
+  "pr": "PC-03, PC-04c, PC-07c, PC-08, PC-08a, PC-08b",
+  "nightly": "all twelve browser cases",
+  "lane-core": "the 32 rule rows and 4 refusals; no tag subset"
+ },
+ "fixed_intention": {
+  "election": "one election, one council contest: Alice, Bob, Carol; at least 0",
+  "voter": "one fresh synthetic voter per case selects Alice only, challenges one ballot, starts again, selects Alice only and casts"
+ },
+ "factors": [
+  {
+   "name": "maximum",
+   "scope": "contest",
+   "field": "max_votes",
+   "levels": [
+    "1",
+    "2"
+   ],
+   "reader": "packages/sequent-core/src/ballot_codec/checker.rs check_under_vote_policy; packages/voting-portal/src/services/UnfilledContests.ts"
+  },
+  {
+   "name": "unfilled",
+   "scope": "contest.presentation",
+   "field": "under_vote_policy",
+   "levels": [
+    "allowed",
+    "warn-and-confirm-in-review"
+   ],
+   "reader": "packages/voting-portal/src/services/UnfilledContests.ts; packages/voting-portal/src/routes/ReviewScreen.tsx:410-418"
+  },
+  {
+   "name": "confirmation",
+   "scope": "election.presentation",
+   "field": "cast_vote_confirm",
+   "levels": [
+    "false",
+    "true"
+   ],
+   "reader": "packages/voting-portal/src/routes/ReviewScreen.tsx:678,410-418"
+  },
+  {
+   "name": "audit",
+   "scope": "election.presentation",
+   "field": "audit_button_cfg",
+   "levels": [
+    "show",
+    "show-in-help"
+   ],
+   "reader": "packages/voting-portal/src/routes/ReviewScreen.tsx:675,554,987-999"
+  },
+  {
+   "name": "order",
+   "scope": "contest.presentation",
+   "field": "candidates_order",
+   "levels": [
+    "alphabetical",
+    "custom"
+   ],
+   "reader": "packages/sequent-core/src/wasm/wasm.rs:483-541",
+   "custom_order": "candidate.presentation.sort_order Carol 0, Alice 1, Bob 2"
+  }
+ ],
+ "rows": [
+  {
+   "id": "PC-01",
+   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+   "case": "PC-01 At most one, unfilled allowed, no confirmation, audit beside cast, alphabetical: cast with no dialog",
+   "settings": {
+    "maximum": "1",
+    "unfilled": "allowed",
+    "confirmation": "false",
+    "audit": "show",
+    "order": "alphabetical"
+   },
+   "state": "observed",
+   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the action row; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: none; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
+  },
+  {
+   "id": "PC-02",
+   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+   "case": "PC-02 At most one, unfilled allowed, confirmation on, audit in help, custom order: the cast confirmation",
+   "settings": {
+    "maximum": "1",
+    "unfilled": "allowed",
+    "confirmation": "true",
+    "audit": "show-in-help",
+    "order": "custom"
+   },
+   "state": "observed",
+   "expected": "listed Carol, Alice, Bob; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: the cast confirmation; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
+  },
+  {
+   "id": "PC-03",
+   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+   "case": "PC-03 At most one, confirm unfilled, no confirmation, audit in help, alphabetical: cast with no dialog",
+   "settings": {
+    "maximum": "1",
+    "unfilled": "warn-and-confirm-in-review",
+    "confirmation": "false",
+    "audit": "show-in-help",
+    "order": "alphabetical"
+   },
+   "state": "observed",
+   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: none; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
+  },
+  {
+   "id": "PC-04",
+   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+   "case": "PC-04 At most one, confirm unfilled, confirmation on, audit beside cast, custom order: the cast confirmation",
+   "settings": {
+    "maximum": "1",
+    "unfilled": "warn-and-confirm-in-review",
+    "confirmation": "true",
+    "audit": "show",
+    "order": "custom"
+   },
+   "state": "observed",
+   "expected": "listed Carol, Alice, Bob; no warning before review; review shows Alice only; audit button in the action row; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: the cast confirmation; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
+  },
+  {
+   "id": "PC-05",
+   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+   "case": "PC-05 At most two, unfilled allowed, no confirmation, audit in help, custom order: cast with no dialog",
+   "settings": {
+    "maximum": "2",
+    "unfilled": "allowed",
+    "confirmation": "false",
+    "audit": "show-in-help",
+    "order": "custom"
+   },
+   "state": "observed",
+   "expected": "listed Carol, Alice, Bob; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: none; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
+  },
+  {
+   "id": "PC-06",
+   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+   "case": "PC-06 At most two, unfilled allowed, confirmation on, audit beside cast, alphabetical: the cast confirmation",
+   "settings": {
+    "maximum": "2",
+    "unfilled": "allowed",
+    "confirmation": "true",
+    "audit": "show",
+    "order": "alphabetical"
+   },
+   "state": "observed",
+   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the action row; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: the cast confirmation; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
+  },
+  {
+   "id": "PC-07",
+   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+   "case": "PC-07 At most two, confirm unfilled, no confirmation, audit beside cast, custom order: the unfilled positions dialog",
+   "settings": {
+    "maximum": "2",
+    "unfilled": "warn-and-confirm-in-review",
+    "confirmation": "false",
+    "audit": "show",
+    "order": "custom"
+   },
+   "state": "observed",
+   "expected": "listed Carol, Alice, Bob; no warning before review; review shows Alice only; audit button in the action row; challenged ballot verifies, selects Alice only, under-vote alert yes, ballot ID equals the review's; dialog at cast: unfilled positions: Council seats 1 of 2; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
+  },
+  {
+   "id": "PC-08",
+   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+   "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
+   "settings": {
+    "maximum": "2",
+    "unfilled": "warn-and-confirm-in-review",
+    "confirmation": "true",
+    "audit": "show-in-help",
+    "order": "alphabetical"
+   },
+   "state": "observed",
+   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert yes, ballot ID equals the review's; dialog at cast: unfilled positions: Council seats 1 of 2; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
+  },
+  {
+   "id": "PC-08a",
+   "suite": "scripts/e2e/robot/battery/portal/matched-companions.robot",
+   "case": "PC-08a Like PC-08 but candidates in the custom order: only the listed order changes",
+   "settings": {
+    "maximum": "2",
+    "unfilled": "warn-and-confirm-in-review",
+    "confirmation": "true",
+    "audit": "show-in-help",
+    "order": "custom"
+   },
+   "state": "observed",
+   "expected": "listed Carol, Alice, Bob; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert yes, ballot ID equals the review's; dialog at cast: unfilled positions: Council seats 1 of 2; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
+  },
+  {
+   "id": "PC-08b",
+   "suite": "scripts/e2e/robot/battery/portal/matched-companions.robot",
+   "case": "PC-08b Like PC-08 but the audit button beside the cast button: only its place changes",
+   "settings": {
+    "maximum": "2",
+    "unfilled": "warn-and-confirm-in-review",
+    "confirmation": "true",
+    "audit": "show",
+    "order": "alphabetical"
+   },
+   "state": "observed",
+   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the action row; challenged ballot verifies, selects Alice only, under-vote alert yes, ballot ID equals the review's; dialog at cast: unfilled positions: Council seats 1 of 2; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
+  },
+  {
+   "id": "PC-04c",
+   "suite": "scripts/e2e/robot/battery/portal/matched-companions.robot",
+   "case": "PC-04c Like PC-03 but the election asks for confirmation: the cast confirmation appears",
+   "settings": {
+    "maximum": "1",
+    "unfilled": "warn-and-confirm-in-review",
+    "confirmation": "true",
+    "audit": "show-in-help",
+    "order": "alphabetical"
+   },
+   "state": "observed",
+   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: the cast confirmation; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
+  },
+  {
+   "id": "PC-07c",
+   "suite": "scripts/e2e/robot/battery/portal/matched-companions.robot",
+   "case": "PC-07c Like PC-08 but without the cast confirmation: the dialogs stay the same",
+   "settings": {
+    "maximum": "2",
+    "unfilled": "warn-and-confirm-in-review",
+    "confirmation": "false",
+    "audit": "show-in-help",
+    "order": "alphabetical"
+   },
+   "state": "observed",
+   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert yes, ballot ID equals the review's; dialog at cast: unfilled positions: Council seats 1 of 2; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
+  }
+ ],
+ "matched_controls": [
+  {
+   "row": "PC-08a",
+   "partner": "PC-08",
+   "factor": "order",
+   "must_differ": [
+    "listed order"
+   ],
+   "must_equal": [
+    "warning before review",
+    "review",
+    "audit button place",
+    "challenged ballot",
+    "dialog at cast",
+    "stored ballot",
+    "tally"
+   ]
+  },
+  {
+   "row": "PC-08b",
+   "partner": "PC-08",
+   "factor": "audit",
+   "must_differ": [
+    "audit button place"
+   ],
+   "must_equal": [
+    "listed order",
+    "warning before review",
+    "review",
+    "challenged ballot",
+    "dialog at cast",
+    "stored ballot",
+    "tally"
+   ]
+  },
+  {
+   "row": "PC-04c",
+   "partner": "PC-03",
+   "factor": "confirmation",
+   "must_differ": [
+    "dialog at cast"
+   ],
+   "must_equal": [
+    "listed order",
+    "warning before review",
+    "review",
+    "audit button place",
+    "challenged ballot",
+    "stored ballot",
+    "tally"
+   ]
+  },
+  {
+   "row": "PC-07c",
+   "partner": "PC-08",
+   "factor": "confirmation",
+   "must_differ": [
+    "cast_vote_confirm read back from the published ballot style"
+   ],
+   "must_equal": [
+    "dialog at cast",
+    "listed order",
+    "review",
+    "audit button place",
+    "challenged ballot",
+    "stored ballot",
+    "tally"
+   ]
+  }
+ ],
+ "four_corners": [
+  {
+   "factors": [
+    "maximum",
+    "confirmation"
+   ],
+   "rows": [
+    "PC-03",
+    "PC-04c",
+    "PC-07c",
+    "PC-08"
+   ],
+   "interaction": "Under warn-and-confirm-in-review with Alice alone, the confirmation question appears only at one seat; at two seats the unfilled positions dialog comes alone with or without it."
+  }
+ ],
+ "refusals": [
+  {
+   "case": "An unknown unfilled-positions policy is refused at publication",
+   "suite": "scripts/e2e/robot/battery/portal/review-refusals.robot",
+   "refused": "unfilled-positions policy warn-sometimes"
+  },
+  {
+   "case": "An unknown candidate order is refused at publication",
+   "suite": "scripts/e2e/robot/battery/portal/review-refusals.robot",
+   "refused": "candidate order by-party"
+  },
+  {
+   "case": "An unknown audit button setting is refused by the release ballot style builder",
+   "suite": "scripts/e2e/robot/battery/election/election_publication.robot",
+   "refused": "audit button setting sometimes"
+  },
+  {
+   "case": "A cast confirmation that is not true or false is refused by the release ballot style builder",
+   "suite": "scripts/e2e/robot/battery/election/election_publication.robot",
+   "refused": "cast confirmation \"yes\""
+  }
+ ],
+ "core_supplement": {
+  "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+  "rows": 32,
+  "observes": "release ballot-style publication and the release voting-screen and under-vote checks on Alice alone",
+  "state": "run locally against battery_audit_ballot: 36 of 36 passed (with refusals)"
+ },
+ "not_reachable_here": [
+  {
+   "factor": "audit",
+   "level": "not-show",
+   "why": "kept out of the fraction to keep two levels per factor; the release reader is ReviewScreen.tsx:675"
+  },
+  {
+   "factor": "order",
+   "level": "random",
+   "why": "a shuffled order has no literal expectation"
+  },
+  {
+   "factor": "unfilled",
+   "level": "warn, warn-only-in-review, warn-and-alert",
+   "why": "covered by the election and ballot streams; this family fixes the review-dialog interaction"
+  }
+ ],
+ "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+ "fraction": "PC-01..PC-08 are a 2^(5-2) fraction; the companions add the matched controls and four corners; review-rules.robot runs all 32 combinations in the core lane",
+ "caveats": [
+  "Browser cases author the event realm attribute credential-input-policy=standard (the release login theme's default, login.ftl:10) so the synthetic census passwords can be typed; the fixture's structured PIN login is not exercised.",
+  "Browser verdicts come from output.xml of the run; until the hosted run passes they are unverified."
+ ]
+}

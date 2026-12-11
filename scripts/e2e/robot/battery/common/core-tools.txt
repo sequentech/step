@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Release-crate cargo examples that scripts/e2e/build.sh builds for lane-core,
+# from packages/ with the release lock. One line per package:
+#   <package> <features or -> <example>[,<example>...]
+# Each example is installed as $STEP_E2E_BIN_DIR/<example>; a name written
+# bin:<name> is a release binary of the package instead.
+sequent-core default_features battery_rules,battery_audit_ballot
+velvet - bin:velvet

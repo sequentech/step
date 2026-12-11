@@ -1,0 +1,162 @@
+{
+  "election-north": {
+    "election": {
+      "labels": {
+        "district": "north"
+      },
+      "annotations": {
+        "ivr:i18n": "{\"fr\":{\"name\":\"Conseil\"}}",
+        "note": "synthetic"
+      },
+      "eml": "<EML>synthetic</EML>",
+      "permission_label": "north-team",
+      "description": "Two councillors for the north",
+      "image_document_id": "council-banner",
+      "external_id": "north-council-2026",
+      "is_consolidated_ballot_encoding": true,
+      "spoil_ballot_option": true,
+      "is_kiosk": true,
+      "receipts": {
+        "SMS": {
+          "allowed": false,
+          "template": null
+        },
+        "EMAIL": {
+          "allowed": true,
+          "template": "Your ballot was received"
+        },
+        "DOCUMENT": {
+          "allowed": false,
+          "template": null
+        }
+      },
+      "voting_channels": {
+        "online": true,
+        "kiosk": true,
+        "telephone": false,
+        "early_voting": false
+      },
+      "status.allow_tally": "allowed"
+    }
+  },
+  "election-south": {
+    "election": {
+      "annotations": {
+        "ivr:i18n": "{\"en\":{}}"
+      },
+      "is_consolidated_ballot_encoding": false,
+      "spoil_ballot_option": false,
+      "is_kiosk": false,
+      "status.allow_tally": "disallowed"
+    }
+  },
+  "election-east": {
+    "election": {
+      "status.allow_tally": "requires-voting-period-end"
+    },
+    "slates": "{\"version\": 1, \"slates\": [{\"id\": \"blue\", \"name\": {\"en\": \"Blue team\"}, \"members\": {\"{contest}\": [\"{Alice}\"]}}, {\"id\": \"green\", \"name\": {\"en\": \"Green team\"}, \"members\": {\"{contest}\": [\"{Bob}\"]}}]}"
+  },
+  "contest-north": {
+    "contest": {
+      "labels": {
+        "ward": "north"
+      },
+      "conditions": {
+        "requires": "registered-voter"
+      },
+      "image_document_id": "council-seat-banner",
+      "is_active": false,
+      "tally_configuration": {
+        "tie_breaking_policy": "external-procedure"
+      },
+      "voting_type": "preferential",
+      "is_encrypted": true,
+      "annotations": {
+        "ivr:i18n": "{\"en\":{}}"
+      }
+    }
+  },
+  "contest-south": {
+    "contest": {
+      "is_active": true,
+      "tally_configuration": {
+        "tie_breaking_policy": "external-procedure"
+      }
+    }
+  },
+  "published-north": {
+    "publish": true,
+    "election": {
+      "presentation.cast_vote_gold_level": "gold-level",
+      "presentation.consolidated_report_policy": "generate",
+      "presentation.dates": {
+        "start_date": "2026-03-01T08:00:00.000Z",
+        "end_date": "2026-03-01T20:00:00.000Z"
+      },
+      "presentation.init_report": "allowed",
+      "presentation.initialization_report_generated": "required",
+      "presentation.is_grace_priod": true,
+      "presentation.manual_start_voting_period": "allowed",
+      "presentation.tally": "always-allow"
+    },
+    "contest": {
+      "external_id": "north-seat-2026",
+      "is_encrypted": true,
+      "presentation.enable_checkable_lists": "allow-selecting-lists",
+      "presentation.over_vote_policy": "allowed-with-msg",
+      "presentation.show_points": true,
+      "presentation.types_presentation": {
+        "councillor": {
+          "name": "Councillors",
+          "subtypes_presentation": {
+            "ward": {
+              "name": "Ward seats"
+            }
+          }
+        },
+        "mayor": {
+          "name": "Mayor"
+        }
+      }
+    },
+    "slates": "{\"version\": 1, \"mobile_candidate_lists\": \"collapsed\", \"slates\": [{\"id\": \"blue\", \"name\": {\"en\": \"Blue team\", \"fr\": \"Équipe bleue\"}, \"members\": {\"{contest}\": [\"{Alice}\"]}, \"alias\": \"Blue\", \"description\": \"Two councillors for the north\", \"external_id\": \"blue-2026\"}]}"
+  },
+  "published-south": {
+    "publish": true,
+    "election": {
+      "presentation.cast_vote_gold_level": "no-gold-level",
+      "presentation.consolidated_report_policy": "do-not-generate",
+      "presentation.init_report": "disallowed",
+      "presentation.initialization_report_generated": "not-required",
+      "presentation.is_grace_priod": false,
+      "presentation.manual_start_voting_period": "only-when-initialization-report-has-been-performed",
+      "presentation.tally": "allow-when-voting-period-ends"
+    },
+    "contest": {
+      "is_encrypted": false,
+      "presentation.enable_checkable_lists": "disabled",
+      "presentation.over_vote_policy": "allowed-with-msg-and-alert",
+      "presentation.show_points": false
+    },
+    "slates": "{\"version\": 1, \"mobile_candidate_lists\": \"expanded\", \"slates\": [{\"id\": \"blue\", \"name\": {\"en\": \"Blue team\", \"fr\": \"Équipe bleue\"}, \"members\": {\"{contest}\": [\"{Alice}\"]}}]}"
+  },
+  "published-east": {
+    "publish": true,
+    "contest": {
+      "presentation.over_vote_policy": "not-allowed-with-msg-and-alert"
+    },
+    "area": {
+      "annotations": {
+        "tally_operation": "aggregate-results"
+      }
+    }
+  },
+  "published-west": {
+    "publish": true,
+    "contest": {
+      "presentation.over_vote_policy": "not-allowed-with-msg-and-disable",
+      "max_votes": 2
+    },
+    "slates": "{\"version\": 1, \"slates\": [{\"id\": \"blue\", \"name\": {\"en\": \"Blue team\"}, \"members\": {\"{contest}\": [\"{Carol}\", \"{Alice}\"]}}, {\"id\": \"green\", \"name\": {\"en\": \"Green team\"}, \"members\": {\"{contest}\": [\"{Bob}\"]}}]}"
+  }
+}

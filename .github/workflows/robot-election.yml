@@ -1,0 +1,369 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Robot election integration
+
+on:
+  workflow_dispatch:
+    inputs:
+      browser_set:
+        description: Browser-lane cases to run (all = every combination, pr = those tagged pr)
+        type: choice
+        options: [all, pr]
+        default: all
+      background_seed:
+        description: Seed of the seeded background suites (blank = this run's id)
+        type: string
+        required: false
+  schedule:
+    - cron: '17 2 * * *'
+  pull_request:
+    branches: [release/10.1]
+    paths:
+      - '.github/workflows/robot-election.yml'
+      - '.devcontainer/**'
+      - 'hasura/**'
+      - 'packages/**'
+      - 'scripts/e2e/**'
+      - 'docs/docusaurus/docs/07-developers/03-development-environment/testing/**'
+      - 'rust-toolchain.toml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: robot-election-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pull requests, the schedule and the default dispatch run every browser combination.
+  BROWSER_SET: ${{ inputs.browser_set || 'all' }}
+  # Pull requests replay the same backgrounds every time. A dispatch takes the seed it is given;
+  # a dispatch without one and the schedule use the run id. Each shard records the seed it used.
+  # GitHub runs the schedule only from the default branch's copy of this file, and offers a
+  # dispatch only once the file is on the default branch; a dispatch then runs the copy on the ref
+  # it is given. Both are dormant until the file is on the default branch.
+  STEP_ROBOT_BACKGROUND_SEED: ${{ github.event_name == 'pull_request' && '1' || inputs.background_seed || github.run_id }}
+  STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/results
+  STEP_E2E_CARGO_CACHE: ${{ github.workspace }}/.cache/robot-election/cargo
+  # The build job stages the binaries here and hands them to every shard as an artifact.
+  STEP_E2E_BIN_DIR: ${{ github.workspace }}/.cache/robot-election/bin
+  # The build job builds the service images under this tag and hands them to every shard.
+  STEP_E2E_IMAGE_TAG: ${{ github.sha }}
+  STEP_E2E_IMAGES_DIR: ${{ github.workspace }}/.cache/robot-election/images
+  CARGO_BUILD_JOBS: "4"
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Check the fixture and isolation of the Compose project
+        run: |
+          cp .devcontainer/.env.development .devcontainer/.env
+          python3 -m unittest scripts.e2e.test_robot -v
+
+      - name: Verify the configuration plan covers its feasible pairs and named scenarios
+        run: python3 -m unittest discover -s scripts/e2e/robot/planning -v
+
+      - name: Check the Robot stories with the pinned wheel
+        run: |
+          wheelhouse="$RUNNER_TEMP/robot-wheels"
+          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
+            -r scripts/e2e/robot/requirements.txt --dest "$wheelhouse"
+          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
+            --python-version 3.11 --implementation cp \
+            --platform manylinux_2_28_x86_64 --platform manylinux1_x86_64 \
+            -r scripts/e2e/robot/battery/portal/requirements-browser.txt --dest "$wheelhouse"
+          wheels=("$wheelhouse"/robotframework-*.whl)
+          PYTHONPATH="${wheels[0]}" python3 -m robot --dryrun --pythonpath . --name 'Dry run' \
+            --output NONE --log NONE --report NONE \
+            scripts/e2e/robot/plurality.robot scripts/e2e/robot/battery
+          rustup component add rustfmt
+          PYTHONPATH="${wheels[0]}" STEP_E2E_REQUIRE_ROBOT=1 STEP_E2E_REQUIRE_RUSTFMT=1 python3 -m scripts.e2e.preflight
+          PYTHONPATH="${wheels[0]}" python3 scripts/e2e/robot/battery/coverage/check_harness.py \
+            --require-rustfmt
+
+  build:
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-build
+      # Measured after the cache restore: cargo and Docker report running out of space themselves.
+      # Locally the target took 6.2 GB and the stack's images 4.7 GB; the portal builds and the
+      # compressed archives come on top, hence a warning below 20 GB.
+      STEP_E2E_MIN_FREE_GB: "0"
+      STEP_E2E_WARN_FREE_GB: "20"
+      # The portal images are built here too, so the browser shards never build them.
+      STEP_E2E_COMPOSE_OVERLAY: .devcontainer/docker-compose-robot-portal.yml
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Make room for the 10.1 build
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/robot-election/cargo
+          key: robot-10-1-${{ runner.os }}-${{ hashFiles('packages/Cargo.lock', 'packages/Dockerfile.cargo-packages', 'rust-toolchain.toml', 'scripts/e2e/robot/battery/common/core-tools.txt') }}
+          restore-keys: robot-10-1-${{ runner.os }}-
+
+      - name: Build the service images, the release binaries and the battery's examples once for every shard
+        run: |
+          cp .devcontainer/.env.development .devcontainer/.env
+          scripts/e2e/run.sh --suite robot --lanes core,stack --build-only --save-images "$STEP_E2E_IMAGES_DIR"
+
+      - name: Hand the binaries to the shards
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-10-1-binaries
+          path: ${{ env.STEP_E2E_BIN_DIR }}/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Hand the stack's images to the shards
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-10-1-stack-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}/stack-images.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Hand the portal images to the browser shards
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-10-1-overlay-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}/overlay-images.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  battery:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: core-plurality
+            lanes: core,plurality
+            paths: ''
+            # The original plurality smoke test publishes for 1,000 eligible voters; five still cast.
+            electorate: '1000'
+          - shard: stack-event
+            lanes: stack
+            paths: event
+          - shard: stack-election-access-ballot
+            lanes: stack
+            paths: election,access,ballot
+          - shard: stack-tally
+            lanes: stack
+            paths: tally
+          - shard: browser-admin-event
+            lanes: browser
+            paths: admin,event
+          # The ballot layout alone is estimated (unmeasured) near the 200-minute lane budget.
+          - shard: browser-portal-layout
+            lanes: browser
+            paths: portal/ballot-layout.robot
+          - shard: browser-portal-voter
+            lanes: browser
+            paths: portal/ballot-behaviour.robot,portal/cast-dialogs.robot,portal/matched-companions.robot
+    env:
+      STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+      # When a lane's budget runs out, run.sh interrupts Robot, which fails the cases left and writes its output.
+      STEP_E2E_LANE_MINUTES: "200"
+      STEP_ROBOT_ELECTORATE: ${{ matrix.electorate }}
+      # MinIO refuses a write unless more than 1% of the filesystem stays free and the disk holds
+      # twice the object, 1 GiB when its size is unknown: under 3 GB on a disk of up to 80 GB.
+      # The loaded images take about 5 GB locally and their archives are removed after loading,
+      # so less than 15 GB free only warns.
+      STEP_E2E_MIN_FREE_GB: "3"
+      STEP_E2E_WARN_FREE_GB: "15"
+      # The run-time image pull outlasts a Docker Hub degradation of several minutes: five
+      # attempts within the helper's bound, and each shard's own jitter so the shards that
+      # failed together do not retry together. Builds keep the defaults.
+      STEP_E2E_PULL_ATTEMPTS: "5"
+      STEP_E2E_PULL_DELAYS: "30,90,180,300"
+      STEP_E2E_PULL_JITTER: "60"
+      STEP_E2E_PULL_JITTER_SEED: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Make room for the 10.1 stack
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: robot-election-10-1-binaries
+          path: ${{ env.STEP_E2E_BIN_DIR }}
+
+      - name: Restore the binaries' execute permission
+        run: find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: robot-election-10-1-stack-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}
+
+      - if: contains(matrix.lanes, 'browser')
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: robot-election-10-1-overlay-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}
+
+      - name: Load the build job's images
+        run: |
+          for archive in "$STEP_E2E_IMAGES_DIR"/*.tar.zst; do
+            zstd -dc -- "$archive" | docker load
+            rm -f -- "$archive"
+          done
+          df -h / "$(docker info --format '{{.DockerRootDir}}')"
+
+      - name: Download the pinned Robot and browser wheels
+        run: |
+          wheelhouse="$RUNNER_TEMP/robot-wheels"
+          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
+            -r scripts/e2e/robot/requirements.txt --dest "$wheelhouse"
+          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
+            --python-version 3.11 --implementation cp \
+            --platform manylinux_2_28_x86_64 --platform manylinux1_x86_64 \
+            -r scripts/e2e/robot/battery/portal/requirements-browser.txt --dest "$wheelhouse"
+
+      - name: Run the ${{ matrix.shard }} shard
+        env:
+          LANES: ${{ matrix.lanes }}
+          PATHS: ${{ matrix.paths }}
+        run: |
+          args=(--suite robot --lanes "$LANES" --skip-build --skip-images)
+          if [[ -n $PATHS ]]; then args+=(--paths "$PATHS"); fi
+          if [[ $LANES == *browser* ]]; then
+            export STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml
+            if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi
+          fi
+          PIP_NO_INDEX=1 PIP_FIND_LINKS="$RUNNER_TEMP/robot-wheels" scripts/e2e/run.sh "${args[@]}"
+
+      - name: Record the background seed and its replay commands in the summary
+        if: always()
+        run: |
+          seed_file="$STEP_E2E_OUTPUT_DIR/background-seed.json"
+          if [[ -f $seed_file ]]; then
+            {
+              echo "### ${{ matrix.shard }}: background seed"
+              echo '```json'
+              cat "$seed_file"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Collect reports without credentials
+        id: collect
+        if: always()
+        run: |
+          results="$STEP_E2E_OUTPUT_DIR" upload="$RUNNER_TEMP/robot-upload"
+          mkdir -p "$upload"
+          # Only these files are published: Robot outputs and screenshots, the coverage
+          # report, bootstrap timings, the background seed and the service diagnostics.
+          (
+            cd "$results"
+            find robot coverage -type f \( -name output.xml -o -name log.html -o -name report.html \
+              -o -name '*.png' -o -name 'coverage.md' -o -name 'coverage.json' \) 2> /dev/null
+            for file in bootstrap.json background-seed.json services.txt down.log; do
+              if [[ -f $file ]]; then echo "$file"; fi
+            done
+          ) | while IFS= read -r file; do
+            mkdir -p "$upload/$(dirname "$file")"
+            cp "$results/$file" "$upload/$file"
+          done
+          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py --redact-diagnostics "$upload"
+
+      # A refused report is never uploaded. Its place in the shard's artifact goes to a summary of
+      # the cases and the scanner findings, without the refused text, so the coverage job can name
+      # the withheld shard.
+      - name: Summarize a withheld report
+        id: withheld
+        if: always() && steps.collect.outcome == 'failure'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python3 -m scripts.e2e.withheld_summary --shard "$SHARD" --results "$STEP_E2E_OUTPUT_DIR" \
+            --scanned "$RUNNER_TEMP/robot-upload" --out "$RUNNER_TEMP/robot-withheld"
+
+      - name: Upload the summary of a withheld report
+        if: always() && steps.withheld.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-10-1-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/robot-withheld/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Robot logs, screenshots and service status
+        if: always() && steps.collect.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-10-1-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/robot-upload/
+          if-no-files-found: warn
+          retention-days: 30
+
+  coverage:
+    needs: battery
+    # After failed shards, not after a cancelled run.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Every battery shard and the lanes it runs, as in the matrix above.
+      ROBOT_SHARDS: >-
+        core-plurality=core,plurality stack-event=stack stack-election-access-ballot=stack
+        stack-tally=stack browser-admin-event=browser browser-portal-layout=browser
+        browser-portal-voter=browser
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          # Shard reports only: the binaries and image archives (about 1.8 GB) never match.
+          pattern: robot-election-10-1-shard-*
+          path: ${{ runner.temp }}/shards
+
+      - name: Require every reviewed configuration row to be accounted for
+        if: always()
+        run: |
+          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
+            -r scripts/e2e/robot/requirements.txt --dest "$RUNNER_TEMP/robot-wheels"
+          wheels=("$RUNNER_TEMP"/robot-wheels/robotframework-*.whl)
+          shards=()
+          for shard in $ROBOT_SHARDS; do shards+=(--expect-shard "$shard"); done
+          PYTHONPATH="${wheels[0]}" python3 scripts/e2e/robot/battery/coverage/coverage.py --strict --require-integration \
+            --require-lanes core,stack,browser --browser-set "$BROWSER_SET" \
+            --shards-dir "$RUNNER_TEMP/shards" --shard-prefix robot-election-10-1-shard- "${shards[@]}" \
+            --report-dir "$RUNNER_TEMP/coverage/coverage"
+
+      - name: Require every shard to have passed
+        if: always()
+        run: |
+          if [[ "${{ needs.battery.result }}" != success ]]; then
+            echo "The battery shards ended with: ${{ needs.battery.result }}" >&2
+            exit 1
+          fi
+
+      - name: Check the coverage report holds no credentials
+        id: coverage-scan
+        if: always()
+        run: python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$RUNNER_TEMP/coverage"
+
+      - name: Upload the coverage report
+        if: always() && steps.coverage-scan.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-10-1-coverage
+          path: ${{ runner.temp }}/coverage/
+          if-no-files-found: warn
+          retention-days: 30

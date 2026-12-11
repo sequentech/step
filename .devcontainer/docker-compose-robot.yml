@@ -1,0 +1,202 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The 10.1 development services, on a fresh Compose network and volumes.
+x-runtime: &runtime ${STEP_E2E_RUNTIME_IMAGE:-step-robot-10-1-cargo:local}
+x-binaries: &binaries
+  type: bind
+  source: ${STEP_E2E_BIN_DIR:?}
+  target: /opt/step-e2e/bin
+  read_only: true
+
+services:
+  devcontainer:
+    container_name: !reset null
+    ports: !reset []
+    image: *runtime
+    init: true
+    entrypoint: ["sleep", "infinity"]
+    cap_add: !reset []
+    volumes: !override
+      - ..:/workspaces/step:ro
+
+  postgres-volume-init:
+    container_name: !reset null
+    ports: !reset []
+  postgres:
+    container_name: !reset null
+    ports: !reset []
+    image: step-robot-10-1-postgres:${STEP_E2E_IMAGE_TAG:-local}
+    depends_on:
+      postgres-volume-init: {condition: service_completed_successfully}
+  postgres-keycloak:
+    container_name: !reset null
+    ports: !reset []
+    image: step-robot-10-1-postgres:${STEP_E2E_IMAGE_TAG:-local}
+    depends_on:
+      postgres-volume-init: {condition: service_completed_successfully}
+  postgres-b3:
+    container_name: !reset null
+    ports: !reset []
+    image: step-robot-10-1-postgres-b3:${STEP_E2E_IMAGE_TAG:-local}
+    depends_on:
+      postgres-volume-init: {condition: service_completed_successfully}
+  minio:
+    container_name: !reset null
+    ports: !reset []
+  configure-minio:
+    container_name: !reset null
+    ports: !reset []
+    image: step-robot-10-1-configure-minio:${STEP_E2E_IMAGE_TAG:-local}
+  data-connector-agent:
+    container_name: !reset null
+    ports: !reset []
+  graphql-engine:
+    container_name: !reset null
+    ports: !reset []
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 3s
+      timeout: 5s
+      retries: 100
+  keycloak:
+    container_name: !reset null
+    ports: !reset []
+    image: step-robot-10-1-keycloak:${STEP_E2E_IMAGE_TAG:-local}
+    environment:
+      KC_HOSTNAME: http://keycloak:8090
+    volumes: !override
+      - ./keycloak/import:/opt/keycloak/data/import:ro
+  rabbitmq:
+    container_name: !reset null
+    ports: !reset []
+  immudb:
+    container_name: !reset null
+    ports: !reset []
+    image: step-robot-10-1-immudb:${STEP_E2E_IMAGE_TAG:-local}
+    depends_on: !override {}
+    healthcheck:
+      test: ["CMD", "bash", "-ec", ": >/dev/tcp/127.0.0.1/3322"]
+      interval: 3s
+      timeout: 5s
+      retries: 45
+  immudb-init:
+    container_name: !reset null
+    ports: !reset []
+    image: *runtime
+    restart: "no"
+    env_file: !override [./.env.development]
+    depends_on: !override
+      immudb: {condition: service_healthy}
+    volumes: !override [*binaries]
+    working_dir: /tmp
+    entrypoint: ["/opt/step-e2e/bin/bb_helper"]
+    command: ["--server-url", "${IMMUDB_SERVER_URL}", "--username", "${IMMUDB_USER}", "--password", "${IMMUDB_PASSWORD}", "--board-dbname", "${IMMUDB_BOARD_DB_NAME}", "--cache-dir", "/tmp/immu-board", "upsert-board-db"]
+  b3:
+    container_name: !reset null
+    ports: !reset []
+    image: *runtime
+    volumes: [*binaries]
+    entrypoint: ["/opt/step-e2e/bin/server"]
+    command: ["--host", "${B3_PG_HOST}", "--port", "${B3_PG_PORT}", "--username", "${B3_PG_USER}", "--password", "${B3_PG_PASSWORD}", "--database", "${B3_PG_DATABASE}", "--bind", "${B3_BIND}"]
+    depends_on: !override
+      postgres-b3: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "bash", "-ec", ": >/dev/tcp/127.0.0.1/50051"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+  trustee1:
+    container_name: !reset null
+    ports: !reset []
+    image: *runtime
+    build: !reset null
+    working_dir: /opt/braid
+    volumes: !override
+      - *binaries
+      - trustee1_data:/opt/braid
+      - ../packages/braid/scripts/trustee1.toml:/opt/braid/trustee1.toml:ro
+      - ../packages/braid/scripts/trustee.sh:/opt/step-e2e/trustee.sh:ro
+    environment:
+      PATH: /opt/step-e2e/bin:/usr/local/bin:/usr/bin:/bin
+    entrypoint: ["bash", "/opt/step-e2e/trustee.sh"]
+    depends_on: !override
+      b3: {condition: service_healthy}
+  trustee2:
+    container_name: !reset null
+    ports: !reset []
+    image: *runtime
+    working_dir: /opt/braid
+    volumes: !override
+      - *binaries
+      - trustee2_data:/opt/braid
+      - ../packages/braid/scripts/trustee2.toml:/opt/braid/trustee2.toml:ro
+      - ../packages/braid/scripts/trustee.sh:/opt/step-e2e/trustee.sh:ro
+    environment:
+      PATH: /opt/step-e2e/bin:/usr/local/bin:/usr/bin:/bin
+    entrypoint: ["bash", "/opt/step-e2e/trustee.sh"]
+    depends_on: !override
+      b3: {condition: service_healthy}
+  harvest:
+    container_name: !reset null
+    ports: !reset []
+    image: *runtime
+    volumes: [*binaries]
+    command: ["/opt/step-e2e/bin/harvest"]
+    environment:
+      AWS_S3_PUBLIC_URI: http://minio:9000
+    depends_on:
+      postgres: {condition: service_healthy}
+      postgres-keycloak: {condition: service_healthy}
+      configure-minio: {condition: service_completed_successfully}
+      immudb-init: {condition: service_completed_successfully}
+  windmill:
+    container_name: !reset null
+    ports: !reset []
+    image: *runtime
+    volumes: [*binaries]
+    command: ["/opt/step-e2e/bin/windmill", "consume", "-q", "beat", "short_queue", "tally_queue", "reports_queue", "communication_queue", "import_export_queue", "electoral_log_batch_queue", "electoral_log_beat_queue", "--prefetch-count", "1"]
+    environment:
+      AWS_S3_PUBLIC_URI: http://minio:9000
+    depends_on:
+      postgres: {condition: service_healthy}
+      postgres-keycloak: {condition: service_healthy}
+      immudb-init: {condition: service_completed_successfully}
+  beat:
+    container_name: !reset null
+    ports: !reset []
+    image: *runtime
+    volumes: [*binaries]
+    command: ["/opt/step-e2e/bin/beat"]
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+  driver:
+    profiles: ["e2e"]
+    image: *runtime
+    init: true
+    user: "${STEP_E2E_UID:-0}:${STEP_E2E_GID:-0}"
+    working_dir: /workspaces/step
+    volumes:
+      - ..:/workspaces/step:ro
+      - *binaries
+      - ${STEP_E2E_OUTPUT_DIR:?}:/out
+    environment:
+      HOME: /tmp
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      STEP_E2E_OUTPUT_DIR: /out
+      STEP_E2E_BIN_DIR: /opt/step-e2e/bin
+      SUPER_ADMIN_TENANT_ID: ${SUPER_ADMIN_TENANT_ID}
+      HASURA_ENDPOINT: ${HASURA_ENDPOINT}
+      HASURA_ADMIN_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
+      KEYCLOAK_URL: ${KEYCLOAK_URL}
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      ADMIN_USERNAME: ${ADMIN_PORTAL_TEST_USERNAME}
+      ADMIN_PASSWORD: ${ADMIN_PORTAL_TEST_PASSWORD}
+      API_KEY_CLIENT_SECRET: ${API_KEY_CLIENT_SECRET}
+      AWS_S3_PRIVATE_URI: ${AWS_S3_PRIVATE_URI}
+      AWS_S3_PUBLIC_BUCKET: ${AWS_S3_PUBLIC_BUCKET}
+      AWS_S3_JWKS_CERTS_PATH: ${AWS_S3_JWKS_CERTS_PATH:?}
+      VOTING_PORTAL_URL: ${VOTING_PORTAL_URL}
+    entrypoint: ["python3"]
