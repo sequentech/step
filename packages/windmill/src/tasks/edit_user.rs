@@ -78,10 +78,8 @@ pub struct EditUserOutput {
 /// which backs the operator's task widget. A Datafix voter's ballots are
 /// discarded and its voted-channel attribute reset after the Keycloak
 /// disable. A retry also resumes a partial disable when Keycloak is already
-/// disabled but active ballots remain. A voter owed a `SetNotVoted` carries
-/// the Internet voted-channel attribute from before the discard until VoterView
-/// agrees, so a run that stops or fails in between is completed by the next
-/// save of the disabled voter.
+/// disabled but active ballots remain. Whether `SetNotVoted` converges is
+/// still handled by the separate manual reconciliation process.
 #[instrument(
     skip_all,
     fields(
@@ -137,8 +135,7 @@ struct VoterReleasePlan {
     /// The edit disables the voter, so its non-discarded ballots must be
     /// discarded.
     release_attempt: bool,
-    /// The voter has an active ballot or is marked as having voted online, so
-    /// VoterView may hold it as voted and the release owes it a `SetNotVoted`.
+    /// The voter voted online, so the release owes VoterView a `SetNotVoted`.
     owes_set_not_voted: bool,
 }
 
@@ -155,10 +152,11 @@ fn plan_voter_release(
     let disable_transition = is_disable_transition(current_enabled, requested_enabled);
     let reenable_transition = is_reenable_transition(current_enabled, requested_enabled);
     let disable_requested = requested_enabled == Some(false);
-    let may_be_voted_in_voterview = cast_vote_state.has_unresolved_vote
-        || cast_vote_state.has_valid_vote
-        || voted_via_internet(current_attributes);
-    let release_attempt = disable_transition || (disable_requested && may_be_voted_in_voterview);
+    let release_attempt = disable_transition
+        || (disable_requested
+            && (cast_vote_state.has_unresolved_vote
+                || cast_vote_state.has_valid_vote
+                || voted_via_internet(current_attributes)));
 
     if reenable_transition
         && (cast_vote_state.has_unresolved_vote
@@ -177,21 +175,8 @@ fn plan_voter_release(
 
     Ok(VoterReleasePlan {
         release_attempt,
-        owes_set_not_voted: release_attempt && may_be_voted_in_voterview,
+        owes_set_not_voted: release_attempt && voted_via_internet(current_attributes),
     })
-}
-
-impl VoterReleasePlan {
-    /// The voter owes a `SetNotVoted` but nothing but its ballots says so: with
-    /// no Internet voted-channel attribute, a run that stops after the discard
-    /// commits would leave the next run no signal to resend it. The attribute
-    /// is set before the discard and reset only once VoterView agrees.
-    fn needs_voted_channel_marker(
-        &self,
-        current_attributes: &HashMap<String, Vec<String>>,
-    ) -> bool {
-        self.owes_set_not_voted && !voted_via_internet(current_attributes)
-    }
 }
 
 /// The admin a release's ballot discard is attributed to in the electoral log.
@@ -340,14 +325,11 @@ async fn discard_voter_ballots(
 /// `INTERNET` value or a no-op.
 #[instrument(skip(ctx))]
 async fn clear_voted_channel(ctx: &DatafixEditCtx<'_>) -> anyhow::Result<()> {
-    set_voted_channel(ctx, ATTR_RESET_VALUE).await
-}
-
-/// Writes the voter's `VOTED_CHANNEL` attribute.
-#[instrument(skip(ctx))]
-async fn set_voted_channel(ctx: &DatafixEditCtx<'_>, value: &str) -> anyhow::Result<()> {
     let client = KeycloakAdminClient::new().await?;
-    let attributes = HashMap::from([(VOTED_CHANNEL.to_string(), vec![value.to_string()])]);
+    let attributes = HashMap::from([(
+        VOTED_CHANNEL.to_string(),
+        vec![ATTR_RESET_VALUE.to_string()],
+    )]);
     client
         .edit_user(
             &ctx.realm,
@@ -411,17 +393,16 @@ fn set_not_voted_converged(response: &SoapRequestResponse) -> bool {
 /// Sends `SetNotVoted` to VoterView for the already-disabled, already-released
 /// voter and records the outcome in the electoral log. Every outcome —
 /// success, an application rejection, a SOAP fault, or a transport failure —
-/// is logged and nothing is rolled back: the ballots are already discarded.
-/// Returns whether VoterView agrees the voter has not voted; when it does not,
-/// the caller keeps the voted-channel attribute so a later save of the
-/// disabled voter plans the release, and so the `SetNotVoted`, again.
+/// is only logged: the ballots are already discarded, so nothing here can or
+/// should be rolled back. A divergence between the platform and VoterView is
+/// left for the manual reconciliation process to resolve.
 #[instrument(skip(ctx, election_event))]
 async fn send_set_not_voted(
     ctx: &DatafixEditCtx<'_>,
     election_event: ElectionEvent,
     username: &str,
     area_id: Option<&str>,
-) -> bool {
+) {
     let prepared = match datafix::voterview_requests::prepare(
         SoapRequest::SetNotVoted,
         ElectionEventDatafix(election_event),
@@ -439,17 +420,15 @@ async fn send_set_not_voted(
                 "SetNotVoted NotDispatched: pre-dispatch-error".to_string(),
             )
             .await;
-            return false;
+            return;
         }
     };
     let template_sha256 = prepared.template_sha256().to_string();
-    let mut converged = false;
     let operation = match datafix::voterview_requests::send_prepared(prepared).await {
         Ok(SoapRequestResult {
             response,
             template_sha256,
         }) if set_not_voted_converged(&response) => {
-            converged = true;
             format!("SetNotVoted Succeeded (template_sha256={template_sha256})")
         }
         Ok(SoapRequestResult {
@@ -475,7 +454,6 @@ async fn send_set_not_voted(
         }
     };
     audit_datafix_user_operation(ctx, username, area_id, operation).await;
-    converged
 }
 
 /// Runs the voter edit while the per-voter lock is held: validates the edit,
@@ -555,14 +533,6 @@ async fn run_datafix_voter_edit(
         .map_err(|err| {
             format!("The Datafix voter lock was lost before discarding ballots: {err}")
         })?;
-    if plan.needs_voted_channel_marker(&current_attributes) {
-        // Nothing is discarded yet, so a failure here changes nothing.
-        set_voted_channel(ctx, VOTED_CHANNEL_INTERNET_VALUE)
-            .await
-            .map_err(|err| {
-                format!("Could not mark the voter's voted channel before the discard: {err}")
-            })?;
-    }
     discard_voter_ballots(
         &body.tenant_id,
         &body.election_event_id,
@@ -572,10 +542,12 @@ async fn run_datafix_voter_edit(
     )
     .await
     .map_err(|err| format!("Error discarding Datafix cast votes: {err:?}"))?;
+    clear_voted_channel(ctx).await.map_err(|err| {
+        format!("Could not reset the voter's voted-channel attribute after discard: {err}")
+    })?;
+
     if !plan.owes_set_not_voted {
-        return clear_voted_channel(ctx).await.map_err(|err| {
-            format!("Could not reset the voter's voted-channel attribute after discard: {err}")
-        });
+        return Ok(());
     }
     let username = current_user
         .username
@@ -588,22 +560,16 @@ async fn run_datafix_voter_edit(
         .get(AREA_ID_ATTR_NAME)
         .and_then(|values| values.first().cloned())
         .or_else(|| current_user.get_area_id());
-    if !send_set_not_voted(ctx, election_event, &username, area_id.as_deref()).await {
-        // The attribute stays Internet: it is what makes the next save of this
-        // disabled voter plan the release, and the `SetNotVoted`, again.
-        return Ok(());
-    }
-    clear_voted_channel(ctx).await.map_err(|err| {
-        format!("Could not reset the voter's voted-channel attribute after discard: {err}")
-    })
+    send_set_not_voted(ctx, election_event, &username, area_id.as_deref()).await;
+    Ok(())
 }
 
 /// Applies an admin edit to a Datafix voter under the per-voter lock. On a
-/// disable it discards the voter's ballots and, when VoterView may hold the
-/// voter as voted, sends `SetNotVoted`, logging whatever VoterView answers; a
-/// re-enable is refused while the voter's Datafix voting state is unresolved.
-/// Returns `Ok(())` on success or a human-readable failure reason recorded on
-/// the task widget.
+/// disable of a voter who voted online, it discards the voter's ballots and
+/// sends `SetNotVoted`, logging whatever VoterView answers; a re-enable is
+/// refused while the voter's Datafix voting state is unresolved. Returns
+/// `Ok(())` on success or a human-readable failure reason recorded on the task
+/// widget.
 #[instrument(skip(body), err)]
 async fn apply_datafix_voter_edit(body: &EditUserTaskBody) -> std::result::Result<(), String> {
     let realm = get_event_realm(&body.tenant_id, &body.election_event_id);
@@ -714,29 +680,7 @@ mod tests {
         };
         let plan = plan_voter_release(Some(false), Some(false), &state, &HashMap::new()).unwrap();
         assert!(plan.release_attempt);
-        assert!(plan.owes_set_not_voted);
-    }
-
-    #[test]
-    fn disabling_a_voter_with_a_valid_ballot_owes_set_not_voted() {
-        let state = VoterCastVoteState {
-            has_valid_vote: true,
-            ..no_cast_votes()
-        };
-        let plan = plan_voter_release(Some(true), Some(false), &state, &HashMap::new()).unwrap();
-        assert!(plan.release_attempt);
-        assert!(plan.owes_set_not_voted);
-    }
-
-    #[test]
-    fn disabling_a_voter_with_an_in_progress_ballot_owes_set_not_voted() {
-        let state = VoterCastVoteState {
-            has_unresolved_vote: true,
-            ..no_cast_votes()
-        };
-        let plan = plan_voter_release(Some(true), Some(false), &state, &HashMap::new()).unwrap();
-        assert!(plan.release_attempt);
-        assert!(plan.owes_set_not_voted);
+        assert!(!plan.owes_set_not_voted);
     }
 
     #[test]
@@ -750,46 +694,6 @@ mod tests {
         .unwrap();
         assert!(plan.release_attempt);
         assert!(plan.owes_set_not_voted);
-    }
-
-    #[test]
-    fn a_run_stopped_after_the_discard_commits_is_resent_by_the_next_run() {
-        let valid_ballot = VoterCastVoteState {
-            has_valid_vote: true,
-            ..no_cast_votes()
-        };
-        // First run: enabled voter with a valid ballot and no voted channel.
-        let first =
-            plan_voter_release(Some(true), Some(false), &valid_ballot, &HashMap::new()).unwrap();
-        assert!(first.owes_set_not_voted);
-        assert!(first.needs_voted_channel_marker(&HashMap::new()));
-
-        // The marker is written, Keycloak is disabled and the discard commits;
-        // the task stops before the SOAP call. The next run sees no ballot,
-        // a disabled voter and the Internet attribute.
-        let second = plan_voter_release(
-            Some(false),
-            Some(false),
-            &no_cast_votes(),
-            &internet_voter(),
-        )
-        .unwrap();
-        assert!(second.release_attempt);
-        assert!(second.owes_set_not_voted);
-        assert!(!second.needs_voted_channel_marker(&internet_voter()));
-
-        // Without the marker the same state plans nothing.
-        let unmarked =
-            plan_voter_release(Some(false), Some(false), &no_cast_votes(), &HashMap::new())
-                .unwrap();
-        assert!(!unmarked.release_attempt);
-    }
-
-    #[test]
-    fn a_voter_owing_nothing_needs_no_voted_channel_marker() {
-        let plan =
-            plan_voter_release(Some(true), Some(false), &no_cast_votes(), &HashMap::new()).unwrap();
-        assert!(!plan.needs_voted_channel_marker(&HashMap::new()));
     }
 
     #[test]
