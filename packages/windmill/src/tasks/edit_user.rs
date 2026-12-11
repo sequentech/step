@@ -15,7 +15,7 @@ use crate::services::datafix::utils::{
 };
 use crate::services::datafix::voterview_requests::SoapSendError;
 use crate::services::electoral_log::{
-    post_voter_password_change, prepare_voter_ballots_discard, ElectoralLogAdminContext,
+    post_voter_password_change, voter_ballots_discard_event, ElectoralLogAdminContext,
     VoterPasswordChangeSource,
 };
 use crate::services::electoral_log_outbox::{deliver_log_event, store_log_event};
@@ -292,7 +292,7 @@ async fn discard_voter_ballots(
     tenant_id: &str,
     election_event_id: &str,
     voter_id: &str,
-    voter_username: Option<String>,
+    voter_username: Option<&str>,
     admin: &ElectoralLogAdminContext,
 ) -> anyhow::Result<()> {
     let tenant_uuid = parse_uuid_v4(tenant_id)?;
@@ -305,17 +305,14 @@ async fn discard_voter_ballots(
     let pending_log = if discarded.is_empty() {
         None
     } else {
-        let log_event = prepare_voter_ballots_discard(
-            &transaction,
+        let log_event = voter_ballots_discard_event(
             tenant_id,
             election_event_id,
             voter_id,
             voter_username,
             admin,
             &discarded,
-        )
-        .await?
-        .to_log_event(tenant_id, election_event_id)?;
+        )?;
         Some(
             store_log_event(&transaction, &tenant_uuid, &election_event_uuid, log_event)
                 .await
@@ -570,7 +567,7 @@ async fn run_datafix_voter_edit(
         &body.tenant_id,
         &body.election_event_id,
         &body.user_id,
-        current_user.username.clone(),
+        current_user.username.as_deref(),
         admin,
     )
     .await
