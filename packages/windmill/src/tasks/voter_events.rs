@@ -18,10 +18,13 @@ const DELIVERY_BUDGET: Duration = Duration::from_secs(20);
 /// outbox, storing the vote notifications they produce.
 #[instrument(skip_all, err)]
 #[wrap_map_err::wrap_map_err(TaskError)]
-// No expiry: a worker may take this task late, and an expired task is
-// acknowledged without running. A late or overlapping relay finds nothing to
-// do or takes other rows under their locks.
-#[celery::task(max_retries = 0)]
+// A long expiry: a worker may take this task late, behind a long run of
+// another task of its queue, and an expired task is acknowledged without
+// running. It still bounds what waits when the queue has no consumer for a
+// while: without it every task sent meanwhile runs when one returns. A late
+// or overlapping relay finds nothing to do or takes other rows under their
+// locks.
+#[celery::task(max_retries = 0, expires = 120)]
 pub async fn relay_voter_event_outbox() -> Result<()> {
     relay_configured_voter_events().await?;
     Ok(())
