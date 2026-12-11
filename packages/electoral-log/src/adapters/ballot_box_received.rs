@@ -166,11 +166,11 @@ pub(crate) const RECEIVED_COLUMNS: &str = "id::text, election_event_id::text, el
      area_id::text, voter_id, ballot_id, ballot_hash, content, voter_signing_pk, \
      voter_ballot_signature, received_at, key_id, received_signature, status, cast_at, \
      cast_signature, cast_receipt_signature, suite, tracking_id, vrf_commit, head_size, \
-     head_root, head_time, head_sig, vrf_proof";
+     head_root, head_time, head_sig, vrf_proof, head_log_sig";
 
 /// How many columns `RECEIVED_COLUMNS` has: the columns a caller selects after
 /// them start at this index.
-pub(crate) const RECEIVED_COLUMN_COUNT: usize = 25;
+pub(crate) const RECEIVED_COLUMN_COUNT: usize = 26;
 
 fn fixed<const N: usize>(row: &Row, index: usize) -> Result<Option<[u8; N]>> {
     row.try_get::<_, Option<Vec<u8>>>(index)?
@@ -182,7 +182,8 @@ fn fixed<const N: usize>(row: &Row, index: usize) -> Result<Option<[u8; N]>> {
 }
 
 /// The Tracking ID v3 columns of a row, from `first` on: suite, tracking_id,
-/// vrf_commit, head_size, head_root, head_time, head_sig, vrf_proof.
+/// vrf_commit, head_size, head_root, head_time, head_sig, vrf_proof,
+/// head_log_sig.
 pub(crate) fn stored_tracking(row: &Row, first: usize) -> Result<Option<StoredTracking>> {
     let suite: Option<i16> = row.try_get(first)?;
     let Some(suite) = suite else {
@@ -202,6 +203,7 @@ pub(crate) fn stored_tracking(row: &Row, first: usize) -> Result<Option<StoredTr
                 root: fixed(row, column(4))?.ok_or_else(missing)?,
                 time: u64::try_from(head_time)?,
                 sig: fixed(row, column(6))?.ok_or_else(missing)?,
+                log_sig: fixed(row, column(8))?.ok_or_else(missing)?,
             },
             vrf_proof: fixed(row, column(7))?.ok_or_else(missing)?,
         },
@@ -337,9 +339,10 @@ impl PostgresStore {
                  INSERT INTO ballot_box_received (election_event_id, election_id, area_id,
                  voter_id, ballot_id, ballot_hash, content, voter_signing_pk,
                  voter_ballot_signature, received_at, key_id, received_signature, suite,
-                 tracking_id, vrf_commit, head_size, head_root, head_time, head_sig, vrf_proof)
+                 tracking_id, vrf_commit, head_size, head_root, head_time, head_sig, vrf_proof,
+                 head_log_sig)
                  VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4, $5, $6, $7, $8,
-                 $9, $10, $11, $12, $16, $17, $18, $19, $20, $21, $22, $23)
+                 $9, $10, $11, $12, $16, $17, $18, $19, $20, $21, $22, $23, $24)
                  ON CONFLICT DO NOTHING RETURNING *
                  ), forensic AS (
                     INSERT INTO sequent_backend.forensic_network_record
@@ -364,6 +367,7 @@ impl PostgresStore {
         let head_time = tracking.map(|t| i64::try_from(t.proof.head.time)).transpose()?;
         let head_sig = tracking.map(|t| t.proof.head.sig.to_vec());
         let vrf_proof = tracking.map(|t| t.proof.vrf_proof.to_vec());
+        let head_log_sig = tracking.map(|t| t.proof.head.log_sig.to_vec());
         for attempt in 0..RECEIVE_ATTEMPTS {
             let received_at = first_received_at + Duration::milliseconds(attempt);
             let signature = sign(received_at)?;
@@ -442,6 +446,7 @@ impl PostgresStore {
                         &head_time,
                         &head_sig,
                         &vrf_proof,
+                        &head_log_sig,
                     ],
                 )
                 .await
@@ -605,7 +610,7 @@ impl PostgresStore {
         let select = format!(
             "SELECT ballot_hash, content, voter_signing_pk, area_id::text, \
                     COALESCE(audited_at, received_at), suite, tracking_id, vrf_commit, \
-                    head_size, head_root, head_time, head_sig, vrf_proof \
+                    head_size, head_root, head_time, head_sig, vrf_proof, head_log_sig \
              FROM ballot_box_received \
              WHERE election_event_id = $1::text::uuid AND election_id = $2::text::uuid \
                AND status = 'audited' AND tracking_id IS NOT NULL AND {} \

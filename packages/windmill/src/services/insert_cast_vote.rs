@@ -998,8 +998,10 @@ pub(crate) enum VitrineTarget {
     Log {
         log_id: i64,
         sidecar_name: String,
-        /// The log's origin and `log-time` vkey, which head0 is checked with.
+        /// The log's origin, its own vkey and its `log-time` vkey, which head0
+        /// is checked with.
         origin: String,
+        log_vkey: String,
         log_time_vkey: String,
     },
 }
@@ -1083,13 +1085,12 @@ pub(crate) async fn event_vrf_key(
 pub(crate) fn device_head(
     head0: Option<&str>,
     origin: &str,
+    log_vkey: &str,
     log_time_vkey: &str,
     accepted_at: u64,
 ) -> Option<electoral_log::vitrine::HeadZero> {
     let note = head0.filter(|note| !note.is_empty())?;
-    let parsed = electoral_log::vitrine::Vkey::parse(log_time_vkey).and_then(|vkey| {
-        electoral_log::vitrine::parse_head0(note, origin, &vkey)
-    });
+    let parsed = parse_head0(note, origin, log_vkey, log_time_vkey);
     match parsed {
         Ok(head)
             if electoral_log::vitrine::head_is_fresh(
@@ -1119,14 +1120,31 @@ pub(crate) fn device_head(
 async fn box_head(
     sidecar_name: &str,
     origin: &str,
+    log_vkey: &str,
     log_time_vkey: &str,
 ) -> Result<electoral_log::vitrine::HeadZero> {
     use crate::services::vitrine::client::{Service, SidecarClient};
     let sidecar = SidecarClient::from_env(Service::Harvest)
         .or_else(|_| SidecarClient::from_env(Service::Windmill))?;
     let note = sidecar.checkpoint(sidecar_name).await?;
-    let vkey = electoral_log::vitrine::Vkey::parse(log_time_vkey)?;
-    electoral_log::vitrine::parse_head0(&note, origin, &vkey)
+    parse_head0(&note, origin, log_vkey, log_time_vkey)
+}
+
+/// head0 from a `ballots` checkpoint note, checked with the log's own key and
+/// its log-time key (policy `log` and `log-time` vkeys).
+fn parse_head0(
+    note: &str,
+    origin: &str,
+    log_vkey: &str,
+    log_time_vkey: &str,
+) -> Result<electoral_log::vitrine::HeadZero> {
+    use electoral_log::vitrine::Vkey;
+    electoral_log::vitrine::parse_head0(
+        note,
+        origin,
+        &Vkey::parse(log_vkey)?,
+        &Vkey::parse(log_time_vkey)?,
+    )
 }
 
 fn sequent_head(head: &electoral_log::vitrine::HeadZero) -> sequent_core::ballot_receipt::HeadZero {
@@ -1135,6 +1153,7 @@ fn sequent_head(head: &electoral_log::vitrine::HeadZero) -> sequent_core::ballot
         root: head.root,
         time: head.time,
         sig: head.sig,
+        log_sig: head.log_sig,
     }
 }
 
@@ -1150,6 +1169,7 @@ pub(crate) fn stored_tracking(tracking: &TrackingV3) -> StoredTracking {
                 root: tracking.head.root,
                 time: tracking.head.time,
                 sig: tracking.head.sig,
+                log_sig: tracking.head.log_sig,
             },
             vrf_proof: tracking.proof,
         },
@@ -1192,6 +1212,7 @@ pub(crate) async fn ballot_tracking(
     let VitrineTarget::Log {
         sidecar_name,
         origin,
+        log_vkey,
         log_time_vkey,
         ..
     } = target
@@ -1203,9 +1224,9 @@ pub(crate) async fn ballot_tracking(
         return None;
     };
     let accepted_at = u64::try_from(accepted_at).ok()?;
-    let head = match device_head(head0, origin, log_time_vkey, accepted_at) {
+    let head = match device_head(head0, origin, log_vkey, log_time_vkey, accepted_at) {
         Some(head) => head,
-        None => match box_head(sidecar_name, origin, log_time_vkey).await {
+        None => match box_head(sidecar_name, origin, log_vkey, log_time_vkey).await {
             Ok(head) => head,
             Err(err) => {
                 warn!(
@@ -1266,6 +1287,7 @@ pub(crate) async fn vitrine_target(
             log_id: log.log_id,
             sidecar_name: log.sidecar_name,
             origin: log.origin,
+            log_vkey: log.vkey,
             log_time_vkey: log.log_time_vkey,
         },
         Ok(None) => VitrineTarget::NoLog,

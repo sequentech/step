@@ -4,8 +4,9 @@
 
 //! head0: the `ballots` checkpoint a voting device commits to in Tracking ID
 //! v3 (Vitrine v43 contract, PLAN 3.5). The device sends the checkpoint note;
-//! the ballot box keeps its size, root, log-time and the log-time
-//! cosignature, which a verifier checks with the policy's `log-time` key.
+//! the ballot box keeps its size, root, log-time, the log-time cosignature
+//! (checked with the policy's `log-time` key) and the log's own signature
+//! over the checkpoint body (checked with the policy's `log` key).
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -18,6 +19,8 @@ use super::note::{split_note, Vkey};
 pub const HEAD_MAX_AGE: u64 = 600;
 /// A log-time (timestamped Ed25519 cosignature) vkey's type byte.
 const ALG_COSIGNATURE_V1: u8 = 0x04;
+/// A log's own (Ed25519) vkey's type byte.
+const ALG_ED25519: u8 = 0x01;
 const KEY_HASH_SIZE: usize = 4;
 
 /// The message a log-time cosignature signs.
@@ -28,32 +31,68 @@ pub fn cosignature_message(time: u64, origin: &str, size: u64, root: &[u8; 32]) 
     )
 }
 
-fn log_time_key(vkey: &Vkey) -> Result<VerifyingKey> {
-    ensure!(
-        vkey.alg == ALG_COSIGNATURE_V1,
-        "the log-time key is not a cosignature/v1 key"
-    );
+/// The checkpoint body the log's own key signs.
+pub fn checkpoint_body(origin: &str, size: u64, root: &[u8; 32]) -> String {
+    format!("{origin}\n{size}\n{}\n", STANDARD.encode(root))
+}
+
+fn ed25519_key(vkey: &Vkey, alg: u8, what: &str) -> Result<VerifyingKey> {
+    ensure!(vkey.alg == alg, "the {what} key has the wrong type");
     let key: [u8; 32] = vkey
         .key
         .as_slice()
         .try_into()
-        .map_err(|_| anyhow!("a log-time key has 32 bytes"))?;
-    VerifyingKey::from_bytes(&key).context("the log-time key is not an Ed25519 key")
+        .map_err(|_| anyhow!("a {what} key has 32 bytes"))?;
+    VerifyingKey::from_bytes(&key).with_context(|| format!("the {what} key is not an Ed25519 key"))
 }
 
-/// Checks head0's log-time cosignature under the policy's `log-time` key of
-/// the log whose origin is `origin`.
-pub fn verify_head0(head: &HeadZero, origin: &str, log_time_vkey: &Vkey) -> Result<()> {
-    let key = log_time_key(log_time_vkey)?;
+/// Checks head0's log-time cosignature under the policy's `log-time` key and
+/// its log signature under the `log` key of the log whose origin is `origin`.
+pub fn verify_head0(
+    head: &HeadZero,
+    origin: &str,
+    log_vkey: &Vkey,
+    log_time_vkey: &Vkey,
+) -> Result<()> {
+    let key = ed25519_key(log_time_vkey, ALG_COSIGNATURE_V1, "log-time")?;
     let message = cosignature_message(head.time, origin, head.size, &head.root);
     key.verify_strict(message.as_bytes(), &Signature::from_bytes(&head.sig))
-        .map_err(|_| anyhow!("head0's log-time cosignature does not verify"))
+        .map_err(|_| anyhow!("head0's log-time cosignature does not verify"))?;
+    let key = ed25519_key(log_vkey, ALG_ED25519, "log")?;
+    let body = checkpoint_body(origin, head.size, &head.root);
+    key.verify_strict(body.as_bytes(), &Signature::from_bytes(&head.log_sig))
+        .map_err(|_| anyhow!("head0's log signature does not verify"))
+}
+
+/// The signature bytes after the key ID of the first line signed by `vkey`
+/// with `len` bytes of signature data.
+fn signature_line<'a>(
+    signatures: impl IntoIterator<Item = &'a str>,
+    vkey: &Vkey,
+    len: usize,
+) -> Result<Option<Vec<u8>>> {
+    let prefix = format!("{}{} ", super::note::SIGNATURE_PREFIX, vkey.name);
+    for line in signatures {
+        let Some(sig) = line.strip_prefix(prefix.as_str()) else {
+            continue;
+        };
+        let sig = STANDARD.decode(sig).context("a signature is base64")?;
+        if sig.len() == KEY_HASH_SIZE + len && sig[..KEY_HASH_SIZE] == vkey.key_hash {
+            return Ok(Some(sig[KEY_HASH_SIZE..].to_vec()));
+        }
+    }
+    Ok(None)
 }
 
 /// Reads head0 from a checkpoint note of the log `origin` and checks its
-/// log-time cosignature (the signature line named like the log-time key,
-/// with its key ID).
-pub fn parse_head0(note: &str, origin: &str, log_time_vkey: &Vkey) -> Result<HeadZero> {
+/// log-time cosignature and the log's signature (the signature lines named
+/// like each key, with its key ID).
+pub fn parse_head0(
+    note: &str,
+    origin: &str,
+    log_vkey: &Vkey,
+    log_time_vkey: &Vkey,
+) -> Result<HeadZero> {
     let (text, signatures) = split_note(note)?;
     let mut lines = text.lines();
     let (Some(first), Some(size), Some(root)) = (lines.next(), lines.next(), lines.next()) else {
@@ -70,28 +109,19 @@ pub fn parse_head0(note: &str, origin: &str, log_time_vkey: &Vkey) -> Result<Hea
         .context("a checkpoint root is base64")?
         .try_into()
         .map_err(|_| anyhow!("a checkpoint root has 32 bytes"))?;
-    let prefix = format!("{}{} ", super::note::SIGNATURE_PREFIX, log_time_vkey.name);
-    let mut cosignature = None;
-    for line in signatures {
-        let Some(sig) = line.strip_prefix(prefix.as_str()) else {
-            continue;
-        };
-        let sig = STANDARD.decode(sig).context("a signature is base64")?;
-        if sig.len() != KEY_HASH_SIZE + 8 + 64 || sig[..KEY_HASH_SIZE] != log_time_vkey.key_hash {
-            continue;
-        }
-        cosignature = Some(sig);
-        break;
-    }
-    let sig = cosignature.ok_or_else(|| anyhow!("the checkpoint has no log-time cosignature"))?;
-    let time = u64::from_be_bytes(sig[KEY_HASH_SIZE..KEY_HASH_SIZE + 8].try_into()?);
+    let signatures: Vec<&str> = signatures.into_iter().collect();
+    let sig = signature_line(signatures.iter().copied(), log_time_vkey, 8 + 64)?
+        .ok_or_else(|| anyhow!("the checkpoint has no log-time cosignature"))?;
+    let log_sig = signature_line(signatures.iter().copied(), log_vkey, 64)?
+        .ok_or_else(|| anyhow!("the checkpoint has no signature of the log"))?;
     let head = HeadZero {
         size,
         root,
-        time,
-        sig: sig[KEY_HASH_SIZE + 8..].try_into()?,
+        time: u64::from_be_bytes(sig[..8].try_into()?),
+        sig: sig[8..].try_into()?,
+        log_sig: log_sig.as_slice().try_into()?,
     };
-    verify_head0(&head, origin, log_time_vkey)?;
+    verify_head0(&head, origin, log_vkey, log_time_vkey)?;
     Ok(head)
 }
 
@@ -119,52 +149,96 @@ mod tests {
     // spike/vectors-v43.json
     const ORIGIN: &str = "example.org/ballots";
     const KEY: &str = "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618";
+    const LOG_KEY: &str = "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a";
     const ROOT: &str = "95f23ff119d0dd0ad4f0201aa43cd2fe9de892e214e45f6ab2a4cd7f3655b3fd";
     const SIG: &str = "1e41cba010d81d9b0b9134d778e6fdcc74256b42d9535f3988c87d80d42b37e03f261f613ebbbfce611628cc9fd6f1ba3d69ae0a669362ef470566196a6fc60d";
+    const LOG_SIG: &str = "71004a90daac5d0b586f4689931bd68cf189968f4c5adb14dd93bc316678f74af4f660a60a9edd54067bfa13c8672e27139f96bd291121a0574e33a621879101";
 
-    fn vkey() -> Vkey {
-        let key = hex::decode(KEY).unwrap();
+    fn vkey_of(alg: u8, key: &str) -> Vkey {
+        let key = hex::decode(key).unwrap();
         Vkey {
             name: ORIGIN.into(),
-            key_hash: key_hash(ORIGIN, ALG_COSIGNATURE_V1, &key),
-            alg: ALG_COSIGNATURE_V1,
+            key_hash: key_hash(ORIGIN, alg, &key),
+            alg,
             key,
         }
     }
 
-    fn note(time: u64, sig: &[u8]) -> String {
+    fn vkey() -> Vkey {
+        vkey_of(ALG_COSIGNATURE_V1, KEY)
+    }
+
+    fn log_vkey() -> Vkey {
+        vkey_of(ALG_ED25519, LOG_KEY)
+    }
+
+    fn note(time: u64, sig: &[u8], log_sig: &[u8]) -> String {
         let root = STANDARD.encode(hex::decode(ROOT).unwrap());
         let mut line = vkey().key_hash.to_vec();
         line.extend_from_slice(&time.to_be_bytes());
         line.extend_from_slice(sig);
+        let mut log_line = log_vkey().key_hash.to_vec();
+        log_line.extend_from_slice(log_sig);
         format!(
-            "{ORIGIN}\n1234\n{root}\n\n\u{2014} other.example/w AAAAAAAAAAAAAAAA\n\u{2014} {ORIGIN} {}\n",
+            "{ORIGIN}\n1234\n{root}\n\n\u{2014} {ORIGIN} {}\n\u{2014} other.example/w AAAAAAAAAAAAAAAA\n\u{2014} {ORIGIN} {}\n",
+            STANDARD.encode(log_line),
             STANDARD.encode(line)
         )
     }
 
+    fn sigs() -> (Vec<u8>, Vec<u8>) {
+        (hex::decode(SIG).unwrap(), hex::decode(LOG_SIG).unwrap())
+    }
+
+    #[test]
+    fn the_vector_log_key_is_seed_0x0b() {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[0x0b; 32]);
+        assert_eq!(hex::encode(key.verifying_key().as_bytes()), LOG_KEY);
+    }
+
     #[test]
     fn the_vector_head0_verifies() {
-        let sig = hex::decode(SIG).unwrap();
-        let head = parse_head0(&note(1_793_001_700, &sig), ORIGIN, &vkey()).unwrap();
+        let (sig, log_sig) = sigs();
+        let head = parse_head0(&note(1_793_001_700, &sig, &log_sig), ORIGIN, &log_vkey(), &vkey())
+            .unwrap();
         assert_eq!(head.size, 1234);
         assert_eq!(hex::encode(head.root), ROOT);
         assert_eq!(head.time, 1_793_001_700);
         assert_eq!(hex::encode(head.sig), SIG);
-        verify_head0(&head, ORIGIN, &vkey()).unwrap();
+        assert_eq!(hex::encode(head.log_sig), LOG_SIG);
+        verify_head0(&head, ORIGIN, &log_vkey(), &vkey()).unwrap();
     }
 
     #[test]
     fn a_changed_head0_is_refused() {
-        let sig = hex::decode(SIG).unwrap();
-        assert!(parse_head0(&note(1_793_001_701, &sig), ORIGIN, &vkey()).is_err());
-        assert!(parse_head0(&note(1_793_001_700, &sig), "example.org/other", &vkey()).is_err());
+        let (sig, log_sig) = sigs();
+        let parse = |note: &str, origin: &str, log: &Vkey, time: &Vkey| {
+            parse_head0(note, origin, log, time).is_err()
+        };
+        assert!(parse(&note(1_793_001_701, &sig, &log_sig), ORIGIN, &log_vkey(), &vkey()));
+        assert!(parse(&note(1_793_001_700, &sig, &log_sig), "example.org/other", &log_vkey(), &vkey()));
         let mut bad = sig.clone();
         bad[0] ^= 1;
-        assert!(parse_head0(&note(1_793_001_700, &bad), ORIGIN, &vkey()).is_err());
+        assert!(parse(&note(1_793_001_700, &bad, &log_sig), ORIGIN, &log_vkey(), &vkey()));
+        let mut bad_log = log_sig.clone();
+        bad_log[0] ^= 1;
+        assert!(parse(&note(1_793_001_700, &sig, &bad_log), ORIGIN, &log_vkey(), &vkey()));
         let mut other = vkey();
         other.alg = 1;
-        assert!(parse_head0(&note(1_793_001_700, &sig), ORIGIN, &other).is_err());
+        assert!(parse(&note(1_793_001_700, &sig, &log_sig), ORIGIN, &log_vkey(), &other));
+        // The log-time key is not the log key.
+        assert!(parse(&note(1_793_001_700, &sig, &log_sig), ORIGIN, &vkey(), &vkey()));
+    }
+
+    #[test]
+    fn a_head0_without_the_logs_signature_is_refused() {
+        let (sig, _) = sigs();
+        let root = STANDARD.encode(hex::decode(ROOT).unwrap());
+        let mut line = vkey().key_hash.to_vec();
+        line.extend_from_slice(&1_793_001_700u64.to_be_bytes());
+        line.extend_from_slice(&sig);
+        let note = format!("{ORIGIN}\n1234\n{root}\n\n\u{2014} {ORIGIN} {}\n", STANDARD.encode(line));
+        assert!(parse_head0(&note, ORIGIN, &log_vkey(), &vkey()).is_err());
     }
 
     #[test]

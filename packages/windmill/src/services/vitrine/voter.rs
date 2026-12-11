@@ -219,6 +219,7 @@ mod tests {
                 root: [8; 32],
                 time: 1_793_520_000,
                 sig: [6; 64],
+                log_sig: [4; 64],
             },
             vrf_proof: [5; 96],
         }

@@ -128,7 +128,7 @@ async fn privacy_registry_and_scoped_reads_at_large_event_shape() -> Result<()> 
     let mut later = None;
     let mut newest_ids = Vec::new();
     let pseudonym_start = &pseudonym[..4];
-    let tracking_start = scale_tracking_id(&format!("scale-hash-{}", 1), "").unwrap();
+    let tracking_start = scale_tracking_id(&format!("scale-hash-{}", 1), "", None).unwrap();
     for search in [
         None,
         Some(PrivacyBallotSearch {

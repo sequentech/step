@@ -464,7 +464,7 @@ async fn query_and_queue(
                     .execute(
                         "UPDATE ballot_box_ballot SET suite = $3, tracking_id = $4, \
                              vrf_commit = $5, head_size = $6, head_root = $7, head_time = $8, \
-                             head_sig = $9, vrf_proof = $10 \
+                             head_sig = $9, vrf_proof = $10, head_log_sig = $11 \
                          WHERE election_event_id = $1::text::uuid AND seq = $2",
                         &[
                             &ballot.election_event_id,
@@ -477,6 +477,7 @@ async fn query_and_queue(
                             &head_time,
                             &proof.head.sig.as_slice(),
                             &proof.vrf_proof.as_slice(),
+                            &proof.head.log_sig.as_slice(),
                         ],
                     )
                     .await?;

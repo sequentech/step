@@ -37,6 +37,7 @@ fn proof() -> ReceivedProof {
             root: [2; 32],
             time: 1_793_001_600,
             sig: [3; 64],
+            log_sig: [6; 64],
         },
         vrf_proof: [4; 96],
     }

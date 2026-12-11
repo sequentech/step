@@ -190,6 +190,7 @@ fn casts_in_transparent_events_carry_their_entry() {
         log_id: 7,
         sidecar_name: "tenant/event/ballots".into(),
         origin: "example.org/ballots".into(),
+        log_vkey: "example.org/ballots+00000000+AQ==".into(),
         log_time_vkey: "example.org/ballots+00000000+BA==".into(),
     };
     assert_eq!(

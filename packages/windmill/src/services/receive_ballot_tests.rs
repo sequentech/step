@@ -289,18 +289,28 @@ mod tracking_v3 {
     const LOG_TIME_KEY: &str = "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618";
     const ROOT: &str = "95f23ff119d0dd0ad4f0201aa43cd2fe9de892e214e45f6ab2a4cd7f3655b3fd";
     const HEAD_SIG: &str = "1e41cba010d81d9b0b9134d778e6fdcc74256b42d9535f3988c87d80d42b37e03f261f613ebbbfce611628cc9fd6f1ba3d69ae0a669362ef470566196a6fc60d";
+    const LOG_KEY: &str = "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a";
+    const HEAD_LOG_SIG: &str = "71004a90daac5d0b586f4689931bd68cf189968f4c5adb14dd93bc316678f74af4f660a60a9edd54067bfa13c8672e27139f96bd291121a0574e33a621879101";
     const HEAD_TIME: u64 = 1_793_001_700;
     const VRF_SECRET: &str = "0643cee9d93b438a2882ec6b92d602fb6477319a5b9ce83bde6db68511dc0246";
 
-    fn log_time_vkey() -> String {
-        let key = hex::decode(LOG_TIME_KEY).unwrap();
-        let mut data = vec![0x04];
+    fn vkey_text(alg: u8, key: &str) -> String {
+        let key = hex::decode(key).unwrap();
+        let mut data = vec![alg];
         data.extend_from_slice(&key);
         format!(
             "{ORIGIN}+{}+{}",
-            hex::encode(key_hash(ORIGIN, 0x04, &key)),
+            hex::encode(key_hash(ORIGIN, alg, &key)),
             STANDARD.encode(data)
         )
+    }
+
+    fn log_time_vkey() -> String {
+        vkey_text(0x04, LOG_TIME_KEY)
+    }
+
+    fn log_vkey() -> String {
+        vkey_text(0x01, LOG_KEY)
     }
 
     /// The vector's head0, as the device sends the checkpoint note.
@@ -309,9 +319,13 @@ mod tracking_v3 {
         let mut line = key_hash(ORIGIN, 0x04, &key).to_vec();
         line.extend_from_slice(&HEAD_TIME.to_be_bytes());
         line.extend_from_slice(&hex::decode(HEAD_SIG).unwrap());
+        let log_key = hex::decode(LOG_KEY).unwrap();
+        let mut log_line = key_hash(ORIGIN, 0x01, &log_key).to_vec();
+        log_line.extend_from_slice(&hex::decode(HEAD_LOG_SIG).unwrap());
         format!(
-            "{ORIGIN}\n1234\n{}\n\n\u{2014} {ORIGIN} {}\n",
+            "{ORIGIN}\n1234\n{}\n\n\u{2014} {ORIGIN} {}\n\u{2014} {ORIGIN} {}\n",
             STANDARD.encode(hex::decode(ROOT).unwrap()),
+            STANDARD.encode(log_line),
             STANDARD.encode(line)
         )
     }
@@ -319,10 +333,23 @@ mod tracking_v3 {
     #[test]
     fn a_fresh_head0_is_the_devices_and_a_stale_one_falls_back_to_the_box() {
         let vkey = log_time_vkey();
+        let log = log_vkey();
         let note = head0_note();
+        let device_head = |note: Option<&str>, origin: &str, vkey: &str, at: u64| {
+            device_head(note, origin, &log, vkey, at)
+        };
         let fresh = device_head(Some(&note), ORIGIN, &vkey, HEAD_TIME + 600).unwrap();
         assert_eq!((fresh.size, fresh.time), (1234, HEAD_TIME));
         assert_eq!(hex::encode(fresh.root), ROOT);
+        assert_eq!(hex::encode(fresh.log_sig), HEAD_LOG_SIG);
+        // A head0 the log itself did not sign is not the log's.
+        let unsigned: String = note
+            .lines()
+            .enumerate()
+            .filter(|(i, _)| *i != 4)
+            .map(|(_, line)| format!("{line}\n"))
+            .collect();
+        assert_eq!(device_head(Some(&unsigned), ORIGIN, &vkey, HEAD_TIME), None);
         // Older than 600 s, from the future, of another log or changed: the
         // ballot box uses its own latest checkpoint.
         assert_eq!(device_head(Some(&note), ORIGIN, &vkey, HEAD_TIME + 601), None);
@@ -337,12 +364,20 @@ mod tracking_v3 {
     #[test]
     fn a_retry_with_the_same_ballot_and_head0_gets_the_same_tracking() {
         let key = VrfSecretKey::from_hex(VRF_SECRET).unwrap();
-        let head = device_head(Some(&head0_note()), ORIGIN, &log_time_vkey(), HEAD_TIME).unwrap();
+        let head = device_head(
+            Some(&head0_note()),
+            ORIGIN,
+            &log_vkey(),
+            &log_time_vkey(),
+            HEAD_TIME,
+        )
+        .unwrap();
         let head = sequent_core::ballot_receipt::HeadZero {
             size: head.size,
             root: head.root,
             time: head.time,
             sig: head.sig,
+            log_sig: head.log_sig,
         };
         let pk = voter_key();
         let track = || {
@@ -420,6 +455,7 @@ mod tracking_v3 {
             root: [1; 32],
             time: HEAD_TIME,
             sig: [2; 64],
+            log_sig: [3; 64],
         };
         let tracking = sequent_core::ballot_receipt::tracking_v3(
             &key,

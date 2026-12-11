@@ -18,7 +18,7 @@ pub use entry::{
     Hash, HeadZero, ReceivedProof, Stage, Subject, ELECTION_MEANING_HASH, ELECTION_TAG,
     ELECTION_TAG_V2, ELECTION_V2_MEANING_HASH, EVENTS_MEANING_HASH, EVENTS_TAG, MAX_ENTRY_SIZE,
 };
-pub use head::{cosignature_message, head_is_fresh, parse_head0, verify_head0, HEAD_MAX_AGE};
+pub use head::{checkpoint_body, cosignature_message, head_is_fresh, parse_head0, verify_head0, HEAD_MAX_AGE};
 pub use note::{NoteSigner, Vkey};
 pub use proof::{receipt_chain, ChainBlock, Submitted};
 pub use statement::{

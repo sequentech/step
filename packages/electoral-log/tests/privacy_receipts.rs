@@ -618,6 +618,7 @@ fn tracking(seed: u8) -> StoredTracking {
                 root: [3; 32],
                 time: 1_793_001_700,
                 sig: [4; 64],
+                log_sig: [6; 64],
             },
             vrf_proof: [5; 96],
         },

@@ -26,7 +26,7 @@ pub const ELECTION_MEANING_HASH: &str =
 /// The reviewed meaning hash of `vitrine/election/ballots/v2`
 /// (Vitrine `profiles/election/ballots/v2`).
 pub const ELECTION_V2_MEANING_HASH: &str =
-    "sha256:797c877f4893172f7682073b64a43594aff1ce4d208759ef777405c790f82f50";
+    "sha256:41cf1e780f3a2bfa1682ff03be2d22cadb9af70b9504b74f0d2ad3e9913df132";
 pub const EVENTS_MEANING_HASH: &str =
     "sha256:a76f20437d3846a9cb930a379fe545c218e9e80f35c186fff6dd79e870b5ba51";
 
@@ -40,7 +40,7 @@ const MAX_ID: usize = 255;
 const TIME_SIZE: usize = 8;
 
 const ELECTION_FIELDS: usize = 5;
-const ELECTION_V2_FIELDS: usize = 12;
+const ELECTION_V2_FIELDS: usize = 13;
 const COSIGNATURE_SIZE: usize = 64;
 const VRF_PROOF_SIZE: usize = 96;
 const EVENTS_FIELDS: usize = 5;
@@ -283,13 +283,16 @@ pub fn is_election_tag(tag: &str) -> bool {
 }
 
 /// The log head a device committed to (head0): a `ballots` checkpoint's size,
-/// root and log-time, with the log-time cosignature over them.
+/// root and log-time, with the log-time cosignature over them and the log's
+/// own signature over the checkpoint body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeadZero {
     pub size: u64,
     pub root: Hash,
     pub time: u64,
     pub sig: [u8; COSIGNATURE_SIZE],
+    /// The log key's Ed25519 signature over `<origin>\n<size>\n<b64 root>\n`.
+    pub log_sig: [u8; COSIGNATURE_SIZE],
 }
 
 /// What a `received` entry of `ballots/v2` adds: the suite, the device's
@@ -303,7 +306,7 @@ pub struct ReceivedProof {
 }
 
 /// A `vitrine/election/ballots/v2` entry. `received` entries carry their
-/// `ReceivedProof`; `cast` and `audited` entries leave the seven tail fields
+/// `ReceivedProof`; `cast` and `audited` entries leave the eight tail fields
 /// empty and repeat the `received` entry's `ballot_id`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ElectionEntryV2 {
@@ -349,6 +352,7 @@ impl ElectionEntryV2 {
                 Field::Public(r.head.time.to_be_bytes().to_vec()),
                 Field::Public(r.head.sig.to_vec()),
                 Field::Public(r.vrf_proof.to_vec()),
+                Field::Public(r.head.log_sig.to_vec()),
             ]),
             None => fields.extend(
                 std::iter::repeat_with(|| Field::Public(Vec::new()))
@@ -371,6 +375,7 @@ impl ElectionEntryV2 {
                     root: hash_field(&f[8])?,
                     time: time_field(&f[9]).context("head_time")?,
                     sig: bytes_field(&f[10], "head_sig")?,
+                    log_sig: bytes_field(&f[12], "head_log_sig")?,
                 },
                 vrf_proof: bytes_field(&f[11], "vrf_proof")?,
             })
@@ -557,8 +562,8 @@ mod tests {
     }
 
     // spike/vectors-v43.json
-    const RECEIVED_V2: &str = "1b76697472696e652f656c656374696f6e2f62616c6c6f74732f7632019400002436663164326333622d346135392d346538372d396431302d32623363346435653666373000002430613162326333642d346535662d343036312d383237332d38343935613662376338643900000872656365697665640000206f25e9b07214c1eeb08f611bea1e8d83232657c09e871b54e4f33b12e1b47b92000008000000006adf08e90000080000000000000001000020f33d64c79be7dd93dcdb6bfeb294ad49ea2b7e49226549e109caa3022255ec2a00000800000000000004d200002095f23ff119d0dd0ad4f0201aa43cd2fe9de892e214e45f6ab2a4cd7f3655b3fd000008000000006adf08e40000401e41cba010d81d9b0b9134d778e6fdcc74256b42d9535f3988c87d80d42b37e03f261f613ebbbfce611628cc9fd6f1ba3d69ae0a669362ef470566196a6fc60d0000608ab0970270a6e6fd2cbe168ff9a534eb531ea081aadacb8174d53b9964429d95453d36b10998f7ceb417c9156bc81e071632261f5d2e3d6d5c475e623ff80db4e8722feb5e7bedf31744c080e0f3644132cb8bde0aeec0c6d6c97d233a59f947";
-    const CAST_V2: &str = "1b76697472696e652f656c656374696f6e2f62616c6c6f74732f7632009800002436663164326333622d346135392d346538372d396431302d32623363346435653666373000002430613162326333642d346535662d343036312d383237332d383439356136623763386439000004636173740000206f25e9b07214c1eeb08f611bea1e8d83232657c09e871b54e4f33b12e1b47b92000008000000006adf08ee000000000000000000000000000000000000000000";
+    const RECEIVED_V2: &str = "1b76697472696e652f656c656374696f6e2f62616c6c6f74732f763201d700002436663164326333622d346135392d346538372d396431302d32623363346435653666373000002430613162326333642d346535662d343036312d383237332d38343935613662376338643900000872656365697665640000206f25e9b07214c1eeb08f611bea1e8d83232657c09e871b54e4f33b12e1b47b92000008000000006adf08e90000080000000000000001000020f33d64c79be7dd93dcdb6bfeb294ad49ea2b7e49226549e109caa3022255ec2a00000800000000000004d200002095f23ff119d0dd0ad4f0201aa43cd2fe9de892e214e45f6ab2a4cd7f3655b3fd000008000000006adf08e40000401e41cba010d81d9b0b9134d778e6fdcc74256b42d9535f3988c87d80d42b37e03f261f613ebbbfce611628cc9fd6f1ba3d69ae0a669362ef470566196a6fc60d0000608ab0970270a6e6fd2cbe168ff9a534eb531ea081aadacb8174d53b9964429d95453d36b10998f7ceb417c9156bc81e071632261f5d2e3d6d5c475e623ff80db4e8722feb5e7bedf31744c080e0f3644132cb8bde0aeec0c6d6c97d233a59f94700004071004a90daac5d0b586f4689931bd68cf189968f4c5adb14dd93bc316678f74af4f660a60a9edd54067bfa13c8672e27139f96bd291121a0574e33a621879101";
+    const CAST_V2: &str = "1b76697472696e652f656c656374696f6e2f62616c6c6f74732f7632009b00002436663164326333622d346135392d346538372d396431302d32623363346435653666373000002430613162326333642d346535662d343036312d383237332d383439356136623763386439000004636173740000206f25e9b07214c1eeb08f611bea1e8d83232657c09e871b54e4f33b12e1b47b92000008000000006adf08ee000000000000000000000000000000000000000000000000";
 
     fn arr<const N: usize>(text: &str) -> [u8; N] {
         hex::decode(text).unwrap().try_into().unwrap()
@@ -579,6 +584,7 @@ mod tests {
                     root: arr("95f23ff119d0dd0ad4f0201aa43cd2fe9de892e214e45f6ab2a4cd7f3655b3fd"),
                     time: 1_793_001_700,
                     sig: arr("1e41cba010d81d9b0b9134d778e6fdcc74256b42d9535f3988c87d80d42b37e03f261f613ebbbfce611628cc9fd6f1ba3d69ae0a669362ef470566196a6fc60d"),
+                    log_sig: arr("71004a90daac5d0b586f4689931bd68cf189968f4c5adb14dd93bc316678f74af4f660a60a9edd54067bfa13c8672e27139f96bd291121a0574e33a621879101"),
                 },
                 vrf_proof: arr("8ab0970270a6e6fd2cbe168ff9a534eb531ea081aadacb8174d53b9964429d95453d36b10998f7ceb417c9156bc81e071632261f5d2e3d6d5c475e623ff80db4e8722feb5e7bedf31744c080e0f3644132cb8bde0aeec0c6d6c97d233a59f947"),
             }),
@@ -592,7 +598,7 @@ mod tests {
         assert_eq!(hex::encode(&bytes), RECEIVED_V2);
         assert_eq!(
             hex::encode(leaf_hash(&bytes)),
-            "b8922b11bcfb61ee2a7893bffb0d937422e7f412425c31846af21de96163a339"
+            "b5aa904f2adf0165dfed3ac373733b3c4d7ab3e813172cd04cab3093b0ae8a08"
         );
         assert_eq!(ElectionEntryV2::decode(&bytes).unwrap(), received);
 
@@ -606,7 +612,7 @@ mod tests {
         assert_eq!(hex::encode(&bytes), CAST_V2);
         assert_eq!(
             hex::encode(leaf_hash(&bytes)),
-            "117f2121f938cf7b08c01be2f33ed0c05d7d6234a678834a983a0431a141ee86"
+            "eefb130c78ffc2c6fb62472b874dd7d21496ad59a8e75abcc31f8d6c7aff6466"
         );
         assert_eq!(ElectionEntryV2::decode(&bytes).unwrap(), cast);
         assert!(ElectionEntry::decode(&bytes).is_err());

@@ -265,9 +265,13 @@ async fn a_public_event_logs_its_ballots_and_statements_on_the_sidecar() -> Resu
     let ballot_id = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     // Its Tracking ID v3, against the ballots log's latest checkpoint, proved
     // with the policy's VRF key.
-    let (ballots_origin, ballots_time_vkey) = {
+    let (ballots_origin, ballots_vkey, ballots_time_vkey) = {
         let (_, origin, created) = &logs[&LogName::Ballots];
-        (origin.clone(), electoral_log::vitrine::Vkey::parse(&created.log_time_vkey)?)
+        (
+            origin.clone(),
+            electoral_log::vitrine::Vkey::parse(&created.vkey)?,
+            electoral_log::vitrine::Vkey::parse(&created.log_time_vkey)?,
+        )
     };
     let head = eventually("a checkpoint of the ballots log", || async {
         Ok(sidecar
@@ -275,8 +279,13 @@ async fn a_public_event_logs_its_ballots_and_statements_on_the_sidecar() -> Resu
             .await
             .ok()
             .and_then(|note| {
-                electoral_log::vitrine::parse_head0(&note, &ballots_origin, &ballots_time_vkey)
-                    .ok()
+                electoral_log::vitrine::parse_head0(
+                    &note,
+                    &ballots_origin,
+                    &ballots_vkey,
+                    &ballots_time_vkey,
+                )
+                .ok()
             }))
     })
     .await?;
@@ -291,6 +300,7 @@ async fn a_public_event_logs_its_ballots_and_statements_on_the_sidecar() -> Resu
             root: head.root,
             time: head.time,
             sig: head.sig,
+            log_sig: head.log_sig,
         },
     )?;
     let accepted = store

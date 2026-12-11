@@ -1834,6 +1834,7 @@ type BallotTrackingV3 {
     head_root: String!
     head_time: String!
     head_sig: String!
+    head_log_sig: String!
     vrf_proof: String!
     short_len: Int!
 }

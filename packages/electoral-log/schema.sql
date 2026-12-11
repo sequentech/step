@@ -187,6 +187,8 @@ ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS head_sig BYTEA
     CHECK (octet_length(head_sig) = 64);
 ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS vrf_proof BYTEA
     CHECK (octet_length(vrf_proof) = 96);
+ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS head_log_sig BYTEA
+    CHECK (octet_length(head_log_sig) = 64);
 -- The same for a vote cast with no receipt (its `received` entry is logged with the
 -- cast); a cast received ballot keeps them on its received row.
 ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS suite SMALLINT;
@@ -202,6 +204,8 @@ ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS head_sig BYTEA
     CHECK (octet_length(head_sig) = 64);
 ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS vrf_proof BYTEA
     CHECK (octet_length(vrf_proof) = 96);
+ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS head_log_sig BYTEA
+    CHECK (octet_length(head_log_sig) = 64);
 -- Seals of ballot boxes, the ballots of one election's area. A box with a seal, sealed
 -- or failed, takes no more writes. A seal is stored with its record on the event's board
 -- in one transaction, and never changes.
