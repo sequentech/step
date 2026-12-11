@@ -1053,12 +1053,11 @@ async fn a_session_without_annotations_closes_without_an_executer() {
 }
 
 #[tokio::test]
-async fn an_error_marking_the_session_completed_is_ignored() {
-    // Pinned as found: the error is swallowed, so the caller carries on as if
-    // the session had completed.
+async fn an_error_marking_the_session_completed_is_returned() {
     let ceremony = ceremony(&IN_PROGRESS, &restored_pair());
     ceremony.fail(TallyCall::MarkCompleted, "database unavailable");
-    complete(&ceremony).await.unwrap();
+    let error = complete(&ceremony).await.unwrap_err();
+    assert_eq!(error.to_string(), "database unavailable");
     assert_eq!(stored_status(&ceremony), Some(IN_PROGRESS.to_string()));
     assert_eq!(ceremony.audit_entries(), vec![]);
 }

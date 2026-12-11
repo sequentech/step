@@ -1276,10 +1276,9 @@ pub async fn set_tally_session_completed(
     .await
 }
 
-/// An error marking the session completed is swallowed: nothing is posted to
-/// the electoral log and `Ok` is returned. The same holds for a session that
-/// is no longer `IN_PROGRESS`, such as one cancelled while the tally ran: it
-/// keeps its status.
+/// A session that is no longer `IN_PROGRESS`, such as one cancelled while the
+/// tally ran, keeps its status: nothing is posted to the electoral log and `Ok`
+/// is returned.
 pub async fn set_tally_session_completed_with(
     sessions: &impl TallySessions,
     election_events: &impl ElectionEventReader,
@@ -1295,8 +1294,7 @@ pub async fn set_tally_session_completed_with(
             tally_session_id,
             TallyExecutionStatus::SUCCESS,
         )
-        .await
-        .unwrap_or(false);
+        .await?;
 
     if is_updated {
         let election_event = election_events.get(tenant_id, election_event_id).await?;
