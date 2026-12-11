@@ -604,6 +604,33 @@ describe("the result for an event with transparency", () => {
             tag.getAttribute("data-tone"),
         ])
 
+    it("shows a 12-character short ID once the log holds 2^20 entries, as review did", () => {
+        const result = VERIFIED.result!
+        mockTracked.mockReturnValue(
+            tracked({
+                view: {
+                    ...VERIFIED,
+                    result: {
+                        ...result,
+                        entry: {
+                            log: "ballots",
+                            leafHash: "00",
+                            index: 2 ** 20 + 5,
+                            promised: false,
+                        },
+                    },
+                },
+            })
+        )
+        renderAt(`/${FULL}`)
+        expect(
+            within(section()).getByText("FTBE-MHRX-0123", {selector: ".tracker-short-id"})
+        ).toBeVisible()
+        expect(screen.getByText(/ballotLocator\.found /)).toHaveTextContent(
+            '"ballotId":"FTBE-MHRX-0123"'
+        )
+    })
+
     it("names the ballot by its short ID, for assistive technology only, and shows both IDs", () => {
         renderAt(`/${FULL}`)
         expect(screen.getByTestId("steps")).toHaveTextContent("1")

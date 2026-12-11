@@ -8,6 +8,9 @@
 
 export const BALLOT_ID_GROUP = 4
 export const SHORT_BALLOT_ID_LENGTH = 8
+/** The short ID once the log holds 2^20 entries (Tracking ID v3). */
+export const LONG_SHORT_BALLOT_ID_LENGTH = 12
+const LONG_SHORT_FROM = 2 ** 20
 export const FULL_BALLOT_ID_LENGTH = 52
 export const BALLOT_ID_SEPARATOR = "-"
 /** Groups per line of a full ID: two lines on wide screens, four on phones. */
@@ -50,6 +53,19 @@ export const groupBallotId = (value: string): string =>
  * holds about a million ballots (the answer's `short_len`). */
 export const shortBallotId = (value: string, length: number = SHORT_BALLOT_ID_LENGTH): string =>
     groupBallotId(ballotIdChars(value).slice(0, length))
+
+/** The short ID's length for a ballot the log holds: 12 once the checkpoint
+ * the Tracking ID was made against held 2^20 entries, else 8. The locator
+ * reads only the cast or audited entry, which has no checkpoint: the length
+ * the voter typed (8 or 12) wins, else the entry's index decides. The
+ * checkpoint is older than the entry, so an index under 2^20 always means 8. */
+export const locatedShortLen = (typed: string | undefined, index: number | undefined): 8 | 12 => {
+    const length = typed ? ballotIdChars(typed).length : 0
+    if (length === SHORT_BALLOT_ID_LENGTH || length === LONG_SHORT_BALLOT_ID_LENGTH) {
+        return length
+    }
+    return index !== undefined && index >= LONG_SHORT_FROM ? 12 : 8
+}
 
 /** The full ID's groups, `perLine` to a line. */
 export const ballotIdLines = (value: string, perLine: number): string[][] => {

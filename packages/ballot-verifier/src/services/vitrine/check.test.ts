@@ -21,12 +21,14 @@ import {
     referenceReceiptUrl,
     WITNESSES,
 } from "../../fixtures/vitrine"
-import {groupBallotId} from "./ballotId"
+import {V43} from "../../fixtures/vitrineV43"
+import {groupBallotId, shortBallotId} from "./ballotId"
 import {
     chainFromReference,
     checkRound,
     ECheckRound,
     expectedBallotId,
+    expectedShortLen,
     expectFromForm,
     fullRoundDelay,
     logUrls,
@@ -108,7 +110,14 @@ describe("expectFromForm", () => {
                 ballotId: ` ${TRACKING_ID.toLowerCase()}\n`,
                 stage: "cast",
             })
-        ).toEqual({fields: {event_id: EVENT_ID, election_id: ELECTION_ID, stage: "cast", ballot_id: BALLOT_ID}})
+        ).toEqual({
+            fields: {
+                event_id: EVENT_ID,
+                election_id: ELECTION_ID,
+                stage: "cast",
+                ballot_id: BALLOT_ID,
+            },
+        })
     })
 
     it("reads a tracking ID in groups of four, as the field shows it", () => {
@@ -119,7 +128,14 @@ describe("expectFromForm", () => {
                 ballotId: groupBallotId(TRACKING_ID),
                 stage: "cast",
             })
-        ).toEqual({fields: {event_id: EVENT_ID, election_id: ELECTION_ID, stage: "cast", ballot_id: BALLOT_ID}})
+        ).toEqual({
+            fields: {
+                event_id: EVENT_ID,
+                election_id: ELECTION_ID,
+                stage: "cast",
+                ballot_id: BALLOT_ID,
+            },
+        })
     })
 
     it.each([
@@ -129,7 +145,13 @@ describe("expectFromForm", () => {
         ["no election", {electionId: ""}],
         ["no event", {eventId: ""}],
     ])("refuses %s", (_what, change) => {
-        const form = {eventId: EVENT_ID, electionId: ELECTION_ID, ballotId: TRACKING_ID, stage: "cast" as const, ...change}
+        const form = {
+            eventId: EVENT_ID,
+            electionId: ELECTION_ID,
+            ballotId: TRACKING_ID,
+            stage: "cast" as const,
+            ...change,
+        }
         expect(expectFromForm(sdk, form)).toBeUndefined()
     })
 })
@@ -145,6 +167,32 @@ describe("expectedBallotId", () => {
         expect(expect_ && expectedBallotId(sdk, expect_)).toBe(TRACKING_ID)
         expect(expectedBallotId(sdk, {entry: ballotEntry()})).toBe(TRACKING_ID)
         expect(expectedBallotId(sdk, {entry: Uint8Array.of(1, 2, 3)})).toBeUndefined()
+    })
+})
+
+describe("expectedShortLen", () => {
+    const received = (): Uint8Array => Uint8Array.from(Buffer.from(V43.receivedEntryHex, "hex"))
+    // The vector's received entry with its head_size at 2^20.
+    const largeLog = (): Uint8Array => {
+        const entry = pure.entries.parseEntry(received())
+        const size = new Uint8Array(8)
+        new DataView(size.buffer).setBigUint64(0, BigInt(2 ** 20))
+        entry.fields[7] = {...entry.fields[7]!, value: size}
+        return pure.entries.encodeEntry(entry.tag, entry.fields)
+    }
+
+    it("reads head_size from a received entry: the vector's is 8, 2^20 entries make 12", () => {
+        expect(expectedShortLen(sdk, {entry: received()}, 2 ** 21)).toBe(8)
+        expect(expectedShortLen(sdk, {entry: largeLog()}, 3)).toBe(12)
+        expect(shortBallotId(TRACKING_ID, expectedShortLen(sdk, {entry: largeLog()}, 3))).toBe(
+            groupBallotId(TRACKING_ID).slice(0, 14)
+        )
+    })
+
+    it("falls back to the proven index for a cast entry, and to 8", () => {
+        expect(expectedShortLen(sdk, {entry: ballotEntry()}, 2 ** 20 - 1)).toBe(8)
+        expect(expectedShortLen(sdk, {entry: ballotEntry()}, 2 ** 20)).toBe(12)
+        expect(expectedShortLen(sdk, undefined, undefined)).toBe(8)
     })
 })
 

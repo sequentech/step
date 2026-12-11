@@ -11,7 +11,13 @@
 // private event's logs serve no one, so its receipt is checked with what the
 // file holds.
 
-import type {BallotStage, ChainResult, Expect, PolicyHistory, ReceiptReference} from "@vitrine/verify"
+import type {
+    BallotStage,
+    ChainResult,
+    Expect,
+    PolicyHistory,
+    ReceiptReference,
+} from "@vitrine/verify"
 import {FetchLike, sdkFetch} from "./http"
 import type {IPolicyView} from "./policies"
 import type {IVitrineSdk} from "./sdk"
@@ -166,4 +172,29 @@ export const expectedBallotId = (sdk: IVitrineSdk, expect: Expect): string | und
     } catch {
         return undefined
     }
+}
+
+/** The short ID's length, 8 or 12 (Tracking ID v3): from the head_size of a
+ * received entry the expectation carries, else from the entry's place in the
+ * log once proven (the checkpoint is older than the entry, so an index under
+ * 2^20 always means 8), else 8. */
+export const expectedShortLen = (
+    sdk: IVitrineSdk,
+    expect: Expect | undefined,
+    index: number | undefined
+): 8 | 12 => {
+    try {
+        if (expect && "entry" in expect) {
+            const headSize = sdk.pure.entries.fieldU64(
+                sdk.pure.entries.parseEntry(expect.entry),
+                "head_size"
+            )
+            if (headSize !== undefined) return sdk.verify.shortLength(headSize)
+        } else if (expect?.fields.head_size) {
+            return sdk.verify.shortLength(BigInt(expect.fields.head_size))
+        }
+    } catch {
+        /* An unreadable expectation falls back to the index. */
+    }
+    return index !== undefined && index >= 2 ** 20 ? 12 : 8
 }

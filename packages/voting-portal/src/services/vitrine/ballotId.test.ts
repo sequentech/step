@@ -7,6 +7,7 @@ import {
     ballotIdLines,
     EBallotIdInput,
     groupBallotId,
+    locatedShortLen,
     shortBallotId,
     typedBallotId,
 } from "./ballotId"
@@ -15,7 +16,9 @@ const FULL = "FTBEMHRX0123456789ABCDEFGHJKMNPQRSTVWXYZ0123456789AB"
 
 describe("Tracking IDs", () => {
     it("groups an ID in fours with hyphens, whatever its spacing and case", () => {
-        expect(groupBallotId(FULL)).toBe("FTBE-MHRX-0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ-0123-4567-89AB")
+        expect(groupBallotId(FULL)).toBe(
+            "FTBE-MHRX-0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ-0123-4567-89AB"
+        )
         expect(groupBallotId(" ftbe mh rx ")).toBe("FTBE-MHRX")
         expect(groupBallotId("ftbo-mhrl")).toBe("FTB0-MHR1")
         expect(groupBallotId("")).toBe("")
@@ -54,5 +57,16 @@ describe("Tracking IDs", () => {
         expect(typedBallotId("ft-be:mh rx")).toBe("FTBE-:MHR-X")
         expect(typedBallotId("ftbe mhrx u")).toBe("FTBE-MHRX")
         expect(typedBallotId(`${FULL}FFFF`)).toBe(groupBallotId(FULL))
+    })
+})
+
+describe("the located ballot's short ID length", () => {
+    it("follows the code the voter typed, else the entry's place in the log", () => {
+        expect(locatedShortLen("FTBE-MHRX", 2 ** 21)).toBe(8)
+        expect(locatedShortLen("FTBE-MHRX-0123", 3)).toBe(12)
+        expect(locatedShortLen(FULL, 2 ** 20 - 1)).toBe(8)
+        expect(locatedShortLen(FULL, 2 ** 20)).toBe(12)
+        expect(locatedShortLen(FULL, undefined)).toBe(8)
+        expect(shortBallotId(FULL, locatedShortLen(FULL, 2 ** 20))).toBe("FTBE-MHRX-0123")
     })
 })

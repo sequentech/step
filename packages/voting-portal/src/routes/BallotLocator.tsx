@@ -47,6 +47,7 @@ import {
     EBallotIdInput,
     groupBallotId,
     shortBallotId,
+    locatedShortLen,
     typedBallotId,
 } from "../services/vitrine/ballotId"
 import {EShortIdKind, EShortIdStatus} from "../services/vitrine/shortId"
@@ -868,6 +869,8 @@ const BallotLocatorLogic: React.FC<IBallotLocatorLogicProps> = ({
             : undefined,
         transparency
     )
+    // The short ID as long as the voter's code: 8, or 12 in a large log.
+    const shortLen = locatedShortLen(ballotId, tracked.view?.result?.entry?.index)
 
     // Where an audited ballot opens: the scan page of the first hub of the
     // policy with a ballot verifier, else the election's own verifier.
@@ -1077,7 +1080,10 @@ const BallotLocatorLogic: React.FC<IBallotLocatorLogicProps> = ({
                                 sx={visuallyHidden}
                             >
                                 {translateHtml(t, "ballotLocator.found", {
-                                    ballotId: shortBallotId(trackedBallotId ?? ballotId ?? ""),
+                                    ballotId: shortBallotId(
+                                        trackedBallotId ?? ballotId ?? "",
+                                        shortLen
+                                    ),
                                 })}
                             </Box>
                         ) : (
@@ -1156,6 +1162,7 @@ const BallotLocatorLogic: React.FC<IBallotLocatorLogicProps> = ({
                         content={ballotContent}
                         audit={audit}
                         tracked={tracked}
+                        shortLen={shortLen}
                         policy={eventPolicy}
                         verifierUrl={globalSettings.BALLOT_VERIFIER_URL}
                         language={vitrineLanguage(i18n.language)}

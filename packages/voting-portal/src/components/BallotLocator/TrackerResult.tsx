@@ -584,6 +584,8 @@ export interface ITrackerResultProps {
     /** The audit of the record, when it holds an audited ballot. */
     audit?: TAudit
     tracked: ITrackerReceipt
+    /** The short ID's length, 8 or 12 (Tracking ID v3). */
+    shortLen?: 8 | 12
     /** The event's policy, when the receipt has none to give. */
     policy?: Policy
     verifierUrl: string
@@ -613,6 +615,7 @@ export const TrackerResult: React.FC<ITrackerResultProps> = ({
     content,
     audit,
     tracked,
+    shortLen,
     policy: eventPolicy,
     verifierUrl,
     language,
@@ -702,7 +705,7 @@ export const TrackerResult: React.FC<ITrackerResultProps> = ({
                             [PHONE]: {font: `700 24px/30px ${MONO}`},
                         }}
                     >
-                        {shortBallotId(ballotId)}
+                        {shortBallotId(ballotId, shortLen)}
                     </Box>
                     <Box
                         className="tracker-tags"
