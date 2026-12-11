@@ -53,6 +53,13 @@ UNFILLED_OK = f"{UNFILLED_DIALOG} .ok-button"
 UNFILLED_ITEM = ".unfilled-contests-dialog .unfilled-contest"
 CONFIRM_DIALOG = ".confirm-cast-ballot-dialog"
 CONFIRM_OK = f"{CONFIRM_DIALOG} .ok-button"
+# The unfilled-positions dialog is a SlateDialog (voting-portal/src/components/SlateDialog/
+# SlateDialog.tsx:151, paper "slate-dialog-paper"); the cast confirmation is the ui-essentials
+# Dialog (ui-essentials/src/components/Dialog/Dialog.tsx:183, paper "dialog-paper").
+DIALOG_PAPER = {
+    "unfilled": f"{UNFILLED_DIALOG} .slate-dialog-paper",
+    "confirm": f"{CONFIRM_DIALOG} .dialog-paper",
+}
 RECEIPT_ID = ".confirmation-screen .ballot-id-value-desktop"
 CONFIRMATION_SCREEN = ".confirmation-screen"
 
@@ -67,6 +74,7 @@ class PortalVoter:
         self.language = "en"
         self.next_dialog = None
         self.cast_seen = None
+        self.open_dialog = None
         self.after_accept = None
         self.review_id = None
         self.challenged_id = None
@@ -109,8 +117,10 @@ class PortalVoter:
 
     @keyword("a screenshot of the open dialog named ${name} is saved")
     def screenshot_dialog(self, name):
-        """Only the dialog, not the review of the ballot being cast behind it."""
-        paper = self.page.locator(".dialog .dialog-paper").filter(visible=True)
+        """Only the dialog the cast step asserted, not the review of the ballot behind it."""
+        if self.open_dialog is None:
+            raise AssertionError("No dialog is open to capture")
+        paper = self.page.locator(DIALOG_PAPER[self.open_dialog])
         session.screenshot(self.page, f"browser/{name}", element=paper)
 
     @keyword("a screenshot of the ballot ID help named ${name} is saved")
@@ -142,10 +152,23 @@ class PortalVoter:
         if self._first_visible({"login": LOGIN_BUTTON, "chooser": CLICK_TO_VOTE}) == "login":
             # The synthetic census sets each voter's password to the username.
             session.keycloak_login(self.page, {"username": username}, username)
-        self._first_visible({"chooser": CLICK_TO_VOTE})
+        try:
+            self._first_visible({"chooser": CLICK_TO_VOTE})
+        except AssertionError as error:
+            raise AssertionError(f"{error}; {self._diagnose('sign-in')}") from None
         if not self.page.evaluate("window.isSecureContext"):
             raise AssertionError("The portal did not run as a secure context")
         logger.info("Voter 1 signed in through the event realm's login form.")
+
+    def _diagnose(self, step):
+        """Keycloak's visible error text, and a screenshot when the page may be captured."""
+        detail = f"visible login error: {session.login_error(self.page)}"
+        try:
+            session.screenshot(self.page, f"browser/diagnostics/{step}", keep_on_failure=True)
+            detail += f"; screenshot browser/diagnostics/{step}.png"
+        except AssertionError as refused:
+            detail += f"; no screenshot ({refused})"
+        return detail
 
     @keyword("the voter opens the ballot")
     def open_ballot(self):
@@ -410,6 +433,7 @@ class PortalVoter:
                     )
                 )
         self.cast_seen = seen.cast_dialog(kind, entries)
+        self.open_dialog = kind if kind in DIALOG_PAPER else None
         logger.info(f"After Cast the voter met: {self.cast_seen}.")
 
     @keyword("the dialog at cast should be ${expected}")
@@ -419,13 +443,18 @@ class PortalVoter:
 
     @keyword("the voter accepts the dialog")
     def accept(self):
-        dialog = UNFILLED_DIALOG if self.page.locator(UNFILLED_OK).is_visible() else CONFIRM_DIALOG
-        self.page.locator(f"{dialog} .ok-button").click()
+        if self.open_dialog is None:
+            raise AssertionError("No dialog is open to accept")
+        paper = session.the_one(self.page.locator(DIALOG_PAPER[self.open_dialog]), "The open dialog")
+        paper.locator(".ok-button").click()
         # MUI keeps the closing dialog visible while it fades out.
-        self.page.locator(f"{dialog} .dialog-paper").wait_for(state="hidden")
+        paper.wait_for(state="hidden")
+        self.open_dialog = None
         self.after_accept = self._first_visible(
             {"the cast confirmation": CONFIRM_OK, "the receipt": CONFIRMATION_SCREEN}
         )
+        if self.after_accept == "the cast confirmation":
+            self.open_dialog = "confirm"
         logger.info(f"After accepting, the voter met {self.after_accept}.")
 
     @keyword("the ballot should be cast without a second confirmation")

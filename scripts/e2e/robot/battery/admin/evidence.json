@@ -8,7 +8,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/event-form.robot",
   "case": "The administrator sets random election order in the event form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1356), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1356), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "event.presentation",
@@ -19,7 +19,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/event-form.robot",
   "case": "The administrator sets the custom election order in the event form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1356), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1356), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "event.presentation",
@@ -30,7 +30,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/event-form.robot",
   "case": "The administrator sets alphabetical election order in the event form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1356), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1356), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "event.presentation",
@@ -41,7 +41,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/event-form.robot",
   "case": "The administrator shows the cast vote log tab in the event form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1361), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1361), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "event.presentation",
@@ -52,7 +52,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/event-form.robot",
   "case": "The administrator hides the cast vote log tab in the event form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1361), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1361), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "event.presentation",
@@ -63,7 +63,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/event-form.robot",
   "case": "The administrator turns on skipping the election list in the event form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1347), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1347), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "event.presentation",
@@ -74,7 +74,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/event-form.robot",
   "case": "The administrator turns off skipping the election list in the event form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1347), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1347), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "event.presentation",
@@ -85,7 +85,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/event-form.robot",
   "case": "The administrator sets the logo address in the event form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1395), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx:1395), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "election.presentation",
@@ -96,7 +96,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/election-form.robot",
   "case": "The administrator turns on the cast confirmation in the election form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Election/ElectionDataForm.tsx:849), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Election/ElectionDataForm.tsx:849), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "election.presentation",
@@ -107,7 +107,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/election-form.robot",
   "case": "The administrator turns off the cast confirmation in the election form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Election/ElectionDataForm.tsx:849), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Election/ElectionDataForm.tsx:849), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "election.presentation",
@@ -118,7 +118,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/election-form.robot",
   "case": "The administrator shows the audit button in the election form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Election/ElectionDataForm.tsx:741), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Election/ElectionDataForm.tsx:741), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "election.presentation",
@@ -129,7 +129,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/election-form.robot",
   "case": "The administrator hides the audit button in the election form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Election/ElectionDataForm.tsx:741), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Election/ElectionDataForm.tsx:741), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "election.presentation",
@@ -140,7 +140,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/election-form.robot",
   "case": "The administrator moves the audit button into help in the election form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Election/ElectionDataForm.tsx:741), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Election/ElectionDataForm.tsx:741), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "contest.presentation",
@@ -151,7 +151,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/contest-form.robot",
   "case": "The administrator allows under-votes in the contest form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:848), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:848), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "contest.presentation",
@@ -162,7 +162,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/contest-form.robot",
   "case": "The administrator sets an under-vote warning in the contest form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:848), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:848), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "contest.presentation",
@@ -173,7 +173,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/contest-form.robot",
   "case": "The administrator sets an under-vote warning only in review in the contest form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:848), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:848), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "contest.presentation",
@@ -184,7 +184,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/contest-form.robot",
   "case": "The administrator sets an under-vote warning with an alert in the contest form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:848), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:848), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "contest.presentation",
@@ -195,7 +195,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/contest-form.robot",
   "case": "The administrator sets an under-vote warning with confirmation in review in the contest form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:848), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:848), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "contest.presentation",
@@ -206,7 +206,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/contest-form.robot",
   "case": "The administrator sets random candidate order in the contest form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:774), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:774), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "contest.presentation",
@@ -217,7 +217,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/contest-form.robot",
   "case": "The administrator sets the custom candidate order in the contest form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:774), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:774), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "contest.presentation",
@@ -228,7 +228,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/contest-form.robot",
   "case": "The administrator sets alphabetical candidate order in the contest form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:774), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Contest/EditContestDataForm.tsx:774), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "candidate",
@@ -239,7 +239,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/candidate-and-area-forms.robot",
   "case": "The administrator sets a candidate's type in the candidate form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Candidate/CandidateDataForm.tsx:432), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Candidate/CandidateDataForm.tsx:432), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "candidate.presentation",
@@ -250,7 +250,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/candidate-and-area-forms.robot",
   "case": "The administrator marks a candidate as a category list in the candidate form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Candidate/CandidateDataForm.tsx:446), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Candidate/CandidateDataForm.tsx:446), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "candidate.presentation",
@@ -261,7 +261,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/candidate-and-area-forms.robot",
   "case": "The administrator marks a candidate as not a category list in the candidate form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Candidate/CandidateDataForm.tsx:446), saves, reloads the page and sees it again; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Candidate/CandidateDataForm.tsx:446), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record and, after publication with step-cli, the published ballot style. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "area",
@@ -272,7 +272,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/candidate-and-area-forms.robot",
   "case": "The administrator describes an area in the area form",
-  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Area/FormContent.tsx:170), saves, reloads the page and sees it again; the case then reads the stored record. Selectors and their sources: admin/README.md."
+  "rationale": "A real administrator in a real browser changes the value with the release admin portal's own form control (packages/admin-portal/src/resources/Area/FormContent.tsx:170), saves, leaves the form and opens it again through the sidebar and sees it; the case then reads the stored record. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "tenant.theme",
@@ -283,7 +283,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/tenant-settings-forms.robot",
   "case": "The tenant administrator sets the tenant logo in the look and feel settings",
-  "rationale": "A real tenant administrator in a real browser changes the value in the release admin portal's Settings screen (packages/admin-portal/src/resources/Settings/SettingsLookAndFeel.tsx:106-111), saves through the screen, reloads it and sees the value again, and the case reads the tenant row the product stored. Selectors and their sources: admin/README.md."
+  "rationale": "A real tenant administrator in a real browser changes the value in the release admin portal's Settings screen (packages/admin-portal/src/resources/Settings/SettingsLookAndFeel.tsx:106-111), saves through the screen, leaves it and opens it again from the Settings menu and sees the value, and the case reads the tenant row the product stored. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "tenant.theme",
@@ -294,7 +294,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/tenant-settings-forms.robot",
   "case": "The tenant administrator sets the tenant style sheet in the look and feel settings",
-  "rationale": "A real tenant administrator in a real browser changes the value in the release admin portal's Settings screen (packages/admin-portal/src/resources/Settings/SettingsLookAndFeel.tsx:112-118), saves through the screen, reloads it and sees the value again, and the case reads the tenant row the product stored. Selectors and their sources: admin/README.md."
+  "rationale": "A real tenant administrator in a real browser changes the value in the release admin portal's Settings screen (packages/admin-portal/src/resources/Settings/SettingsLookAndFeel.tsx:112-118), saves through the screen, leaves it and opens it again from the Settings menu and sees the value, and the case reads the tenant row the product stored. Selectors and their sources: admin/README.md."
  },
  {
   "scope": "tenant.settings",
@@ -338,6 +338,6 @@
   "kind": "container",
   "suite": "scripts/e2e/robot/battery/admin/tenant-settings-forms.robot",
   "case": "The tenant administrator offers French in the language settings",
-  "rationale": "A real tenant administrator in a real browser changes the value in the release admin portal's Settings screen (packages/admin-portal/src/resources/Settings/SettingsLanguages.tsx:155-160, saved at :81-130), saves through the screen, reloads it and sees the switch on, and the case reads the tenant row the product stored. Selectors and their sources: admin/README.md."
+  "rationale": "A real tenant administrator in a real browser changes the value in the release admin portal's Settings screen (packages/admin-portal/src/resources/Settings/SettingsLanguages.tsx:155-160, saved at :81-130), saves through the screen, leaves it and opens it again from the Settings menu and sees the switch on, and the case reads the tenant row the product stored. Selectors and their sources: admin/README.md."
  }
 ]

@@ -149,13 +149,19 @@ def read_outputs(outputs):
     """Verdicts per (suite, case), and how many tests each output really executed.
 
     A --dryrun output marks tests PASS while every keyword is NOT RUN; such a
-    test counts as NOT RUN.
+    test counts as NOT RUN. An output Robot cannot read, such as one cut off
+    when its run died, holds the reading error instead of a count.
     """
     from robot.api import ExecutionResult
+    from robot.errors import DataError
 
     verdicts, executed = {}, {}
     for output in outputs:
-        result = ExecutionResult(str(output))
+        try:
+            result = ExecutionResult(str(output))
+        except DataError as error:
+            executed[str(output)] = str(error).splitlines()[0][:300]
+            continue
         count = 0
         for test in result.suite.all_tests:
             steps = [test.setup, *test.body, test.teardown]
@@ -195,7 +201,12 @@ def output_problems(outputs, executed, scope):
     if not outputs:
         problems.append("No Robot output.xml was given, so no case can be verified")
     for output, count in executed.items():
-        if count == 0:
+        if isinstance(count, str):
+            problems.append(
+                f"Lane {output_lane(output) or 'unknown'}: {output} is unreadable, "
+                f"probably cut off when its run died ({count})"
+            )
+        elif count == 0:
             problems.append(f"{output} holds no executed test (empty or --dryrun)")
     present = {output_lane(output) for output in outputs}
     for lane in scope.lanes:

@@ -7,6 +7,7 @@ import unittest
 from scripts.e2e.robot.battery.common import settings
 from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection
 from scripts.e2e.robot.battery.event import EventContracts
+from scripts.e2e.robot.battery.event.BallotBuilderRefusals import plain
 
 
 class ConfiguredEventTests(unittest.TestCase):
@@ -49,6 +50,18 @@ class ConfiguredEventTests(unittest.TestCase):
             with self.subTest(event=name):
                 self.assertIsInstance(event["encryption_protocol"], str)
                 self.assertIsInstance(event["is_archived"], bool)
+
+
+
+class BallotBuilderReasonTests(unittest.TestCase):
+    def test_a_debug_quoted_reason_reads_as_serde_wrote_it(self):
+        self.assertEqual(
+            plain('Error("invalid type: string \\"robot-x\\", expected a boolean")'),
+            'Error("invalid type: string "robot-x", expected a boolean")',
+        )
+
+    def test_a_reason_without_quotes_is_unchanged(self):
+        self.assertEqual(plain("urls[0]: missing field `url`"), "urls[0]: missing field `url`")
 
 
 if __name__ == "__main__":

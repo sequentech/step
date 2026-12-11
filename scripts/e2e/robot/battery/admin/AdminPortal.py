@@ -2,12 +2,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The battery's administrator in a real browser on the release admin portal.
 
-Each case signs in with a fresh browser context, opens the data form of a record
-of its own election event (see BatteryElection), changes one setting through the
-form's own control, saves, reloads the page and reads the control again. Inputs
-are found by the react-admin `source` they are bound to; README.md lists every
-selector with the release file and line it comes from. Credentials and one-time
-codes are passed as Python values and never logged or captured.
+Each case signs in at the portal's root with a fresh browser context, then reaches
+the data form of a record of its own election event (see BatteryElection) the way
+an administrator does: the sidebar's event search and tree, the record's tabs, or
+the Settings menu entry. It changes one setting through the form's own control,
+saves, leaves the form and opens it again through the same navigation, and reads
+the control. After sign-in the page is never loaded by address, so the browser
+does not go back through the sign-in redirect. Inputs are found by the
+react-admin `source` they are bound to; README.md lists every selector with the
+release file and line it comes from. Credentials and one-time codes are passed
+as Python values and never logged or captured.
 """
 
 import contextlib
@@ -30,12 +34,17 @@ ACCORDION = 'xpath=ancestor::div[contains(concat(" ", @class, " "), " MuiAccordi
 ACCORDION_SUMMARY = ".MuiAccordionSummary-root"
 AREA_EDIT = ".edit-area-icon"
 AREA_DRAWER = ".MuiDrawer-paper"
-FORMS = {
-    "event": ("sequent_backend_election_event", "Data"),
-    "election": ("sequent_backend_election", "Data"),
-    "contest": ("sequent_backend_contest", None),
-    "candidate": ("sequent_backend_candidate", None),
-}
+SIDEBAR = ".RaSidebar-paper"
+TREE_SEARCH = "Search"
+SETTINGS_MENU = 'a[href="/settings"]'
+EVENTS_MENU = 'a[href="/sequent_backend_election_event"]'
+TREE = [
+    ("event", "sequent_backend_election_event"),
+    ("election", "sequent_backend_election"),
+    ("contest", "sequent_backend_contest"),
+    ("candidate", "sequent_backend_candidate"),
+]
+DATA_TABS = {"event": "Data", "election": "Data"}
 SCREENSHOTS = "admin-screenshots"
 SETTINGS_TABS = {"look and feel": "Look & Feel", "integrations": "Integrations", "languages": "LANGUAGES"}
 ADMIN_LANGUAGES = ["en", "es", "cat", "fr", "tl", "gl", "nl", "eu"]
@@ -53,6 +62,16 @@ def select_option(source, value):
 
 def bound_input(source):
     return f'input[name="{source}"], textarea[name="{source}"]'
+
+
+def tree_link(resource, record_id):
+    return f'a[href="/{resource}/{record_id}"]'
+
+
+def tree_levels(form):
+    """The tree levels clicked, from the event down, to reach a form."""
+    kinds = [kind for kind, _ in TREE]
+    return TREE[: kinds.index(form) + 1]
 
 
 def admin_origin(url):
@@ -121,27 +140,52 @@ class AdminPortal:
             )
         logger.info(f"The administrator is on the admin portal at {session.path_of(self.page)}.")
 
-    def _record_id(self, owner):
+    def _record_id(self, kind, owner):
+        if kind == "event":
+            return self.election.event
         return self.election.stored_item(owner, "id")["id"]
 
+    def _event_name(self):
+        row = self.election.stored_item("event", "presentation")
+        return row["presentation"]["i18n"]["en"]["name"]
+
+    def _go(self, link):
+        """Click a sidebar link and wait for the router to show its page."""
+        sidebar = self.page.locator(SIDEBAR)
+        target = sidebar.locator(link).first
+        href = target.get_attribute("href", timeout=session.TRANSITION_MS)
+        target.click(timeout=session.TRANSITION_MS)
+        self.page.wait_for_url(
+            lambda url: urllib.parse.urlsplit(url).path.rstrip("/") == href.rstrip("/"),
+            timeout=session.TRANSITION_MS,
+        )
+
+    def _follow_tree(self, form, owner):
+        search = self.page.locator(SIDEBAR).get_by_label(TREE_SEARCH, exact=True)
+        name = self._event_name()
+        if search.input_value(timeout=session.TRANSITION_MS) != name:
+            search.fill(name)
+        for kind, resource in tree_levels(form):
+            record_owner = owner if kind == form else kind
+            self._go(tree_link(resource, self._record_id(kind, record_owner)))
+
     def _open(self, form, owner):
-        resource, tab = FORMS[form]
-        self.page.goto(f"{self.url}/{resource}/{self._record_id(owner)}")
+        self._follow_tree(form, owner)
+        tab = DATA_TABS.get(form)
         if tab:
             self.page.get_by_role("tab", name=tab, exact=True).click(timeout=session.TRANSITION_MS)
         self.page.locator(SAVE).first.wait_for(timeout=session.TRANSITION_MS)
         self.form, self.owner = form, owner
 
     def _open_area(self):
-        resource, _ = FORMS["event"]
-        self.page.goto(f"{self.url}/{resource}/{self.election.event}")
+        self._follow_tree("event", "event")
         self.page.get_by_role("tab", name="Areas", exact=True).click(timeout=session.TRANSITION_MS)
         self.page.locator(AREA_EDIT).first.click(timeout=session.TRANSITION_MS)
         self.page.locator(f"{AREA_DRAWER} {SAVE}").first.wait_for(timeout=session.TRANSITION_MS)
         self.form, self.owner = "area", "area"
 
     def _open_settings(self, tab):
-        self.page.goto(f"{self.url}/settings/")
+        self._go(SETTINGS_MENU)
         self.page.get_by_role("tab", name=SETTINGS_TABS[tab], exact=True).click(
             timeout=session.TRANSITION_MS
         )
@@ -231,12 +275,17 @@ class AdminPortal:
         with self._saved():
             self.page.locator(f"{scope}{SAVE}").first.click()
 
-    @keyword("the administrator reloads the form")
-    def reload(self):
+    @keyword("the administrator leaves the form and opens it again")
+    def reopen(self):
+        """Leave for another page of the portal, then come back through the same navigation."""
+        if self.form == "settings":
+            self._go(EVENTS_MENU)
+            self.open_settings(self.owner)
+            return
+        election = self._record_id("election", "election")
+        self._go(tree_link("sequent_backend_election", election))
         if self.form == "area":
             self._open_area()
-        elif self.form == "settings":
-            self.open_settings(self.owner)
         else:
             self._open(self.form, self.owner)
 

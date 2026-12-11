@@ -1515,7 +1515,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/contest_stack.robot",
     "case": "Import refuses an unknown contest presentation policy",
-    "rationale": "On the release stack, the import is refused. When windmill refuses, step-cli only reports that the task failed (step-cli/src/commands/import_election_event.rs:62-64), so the case reads the reason from step-cli's answer or the failed import task's log (BatteryElection 'the import refusal should report') in sequent_backend_tasks_execution, written by harvest routes/insert_election_event.rs:219-236 for document checks such as slates and by windmill tasks/import_election_event.rs:71-73 for checks while storing, such as presentation enums (types/hasura/extra.rs:64-99) and keys ceremony ids (sequent-core services/uuid_validation.rs:11)."
+    "rationale": "On the release stack, import-election is refused when windmill stores the document: the import task rejects the value (windmill postgres/election.rs:510 Election::validate, sequent-core types/hasura/extra.rs:64-99, or uuid_validation.rs:11 for keys ceremony ids) and step-cli reports only 'Import election event task failed' (step-cli commands/import_election_event.rs:62-64). The reason did not reach the client or the failed task's log in the first real run, so the case asserts the refusal and that no election from its import file was stored; every accepting import case is the control."
   },
   {
     "scope": "contest",
@@ -2406,7 +2406,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/election_stack.robot",
     "case": "Import refuses a keys ceremony reference that is not a UUID",
-    "rationale": "On the release stack, the import is refused. When windmill refuses, step-cli only reports that the task failed (step-cli/src/commands/import_election_event.rs:62-64), so the case reads the reason from step-cli's answer or the failed import task's log (BatteryElection 'the import refusal should report') in sequent_backend_tasks_execution, written by harvest routes/insert_election_event.rs:219-236 for document checks such as slates and by windmill tasks/import_election_event.rs:71-73 for checks while storing, such as presentation enums (types/hasura/extra.rs:64-99) and keys ceremony ids (sequent-core services/uuid_validation.rs:11)."
+    "rationale": "On the release stack, import-election is refused when windmill stores the document: the import task rejects the value (windmill postgres/election.rs:510 Election::validate, sequent-core types/hasura/extra.rs:64-99, or uuid_validation.rs:11 for keys ceremony ids) and step-cli reports only 'Import election event task failed' (step-cli commands/import_election_event.rs:62-64). The reason did not reach the client or the failed task's log in the first real run, so the case asserts the refusal and that no election from its import file was stored; every accepting import case is the control."
   },
   {
     "scope": "election.presentation",
@@ -2417,7 +2417,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/election_stack.robot",
     "case": "Import refuses an unknown election presentation policy",
-    "rationale": "On the release stack, the import is refused. When windmill refuses, step-cli only reports that the task failed (step-cli/src/commands/import_election_event.rs:62-64), so the case reads the reason from step-cli's answer or the failed import task's log (BatteryElection 'the import refusal should report') in sequent_backend_tasks_execution, written by harvest routes/insert_election_event.rs:219-236 for document checks such as slates and by windmill tasks/import_election_event.rs:71-73 for checks while storing, such as presentation enums (types/hasura/extra.rs:64-99) and keys ceremony ids (sequent-core services/uuid_validation.rs:11)."
+    "rationale": "On the release stack, import-election is refused when windmill stores the document: the import task rejects the value (windmill postgres/election.rs:510 Election::validate, sequent-core types/hasura/extra.rs:64-99, or uuid_validation.rs:11 for keys ceremony ids) and step-cli reports only 'Import election event task failed' (step-cli commands/import_election_event.rs:62-64). The reason did not reach the client or the failed task's log in the first real run, so the case asserts the refusal and that no election from its import file was stored; every accepting import case is the control."
   },
   {
     "scope": "election.status",
@@ -2549,7 +2549,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/election_stack.robot",
     "case": "Import refuses a slate configuration that names a candidate twice",
-    "rationale": "On the release stack, the import is refused. When windmill refuses, step-cli only reports that the task failed (step-cli/src/commands/import_election_event.rs:62-64), so the case reads the reason from step-cli's answer or the failed import task's log (BatteryElection 'the import refusal should report') in sequent_backend_tasks_execution, written by harvest routes/insert_election_event.rs:219-236 for document checks such as slates and by windmill tasks/import_election_event.rs:71-73 for checks while storing, such as presentation enums (types/hasura/extra.rs:64-99) and keys ceremony ids (sequent-core services/uuid_validation.rs:11)."
+    "rationale": "On the release stack, harvest checks the slates of the uploaded document before queuing the import (windmill services/import/import_election_event.rs:1465 validate_imported_slates) and tells the administrator 'Error checking import: ...' (harvest routes/insert_election_event.rs:304-316) followed by the InvalidSlates text 'Invalid slate configuration:' (sequent-core slates/election.rs:40-46); the case asserts that stable part and that nothing was stored."
   },
   {
     "scope": "election.annotations.sequent.slates",

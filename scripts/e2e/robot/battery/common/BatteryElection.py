@@ -239,13 +239,18 @@ class BatteryElection:
         where = dict(tenant, execution_status={"_eq": "FAILED"})
         if before:
             where["created_at"] = {"_gt": before[0]["created_at"]}
-        for row in self._tasks(where, 5):
-            lines += [
-                entry.get("log_text", "") if isinstance(entry, dict) else str(entry)
-                for entry in row["logs"] or []
-                if "Error" in str(entry)
-            ]
-        self.last_outcome = Outcome("Import", False, "import-refused", "\n".join(lines))
+        failed = self._tasks(where, 5)
+        reasons = [
+            entry.get("log_text", "") if isinstance(entry, dict) else str(entry)
+            for row in failed
+            for entry in row["logs"] or []
+            if "Error" in str(entry)
+        ]
+        logger.info(
+            f"{len(failed)} failed task(s) since this import began; their error lines:\n"
+            + ("\n".join(reason[:500] for reason in reasons) or "none")
+        )
+        self.last_outcome = Outcome("Import", False, "import-refused", "\n".join(lines + reasons))
         logger.info(self.last_outcome.describe())
 
     @keyword('the import refusal should report "${reason}"')

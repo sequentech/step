@@ -70,7 +70,7 @@ jobs:
             --output NONE --log NONE --report NONE \
             scripts/e2e/robot/plurality.robot scripts/e2e/robot/battery
           rustup component add rustfmt
-          PYTHONPATH="${wheels[0]}" STEP_E2E_REQUIRE_ROBOT=1 python3 -m unittest scripts.e2e.test_robot -v
+          PYTHONPATH="${wheels[0]}" STEP_E2E_REQUIRE_ROBOT=1 STEP_E2E_REQUIRE_RUSTFMT=1 python3 -m unittest scripts.e2e.test_robot -v
           PYTHONPATH="${wheels[0]}" python3 scripts/e2e/robot/battery/coverage/check_harness.py \
             --require-rustfmt
 
@@ -80,6 +80,10 @@ jobs:
     timeout-minutes: 340
     env:
       STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-build
+      # Measured after the cache restore: cargo reports running out of space itself, and a local
+      # build used a 6.2 GB target and a 2.6 GB build image, hence a warning below 10 GB.
+      STEP_E2E_MIN_FREE_GB: "0"
+      STEP_E2E_WARN_FREE_GB: "10"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -135,6 +139,11 @@ jobs:
       STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
       # When a lane's budget runs out, run.sh interrupts Robot, which fails the cases left and writes its output.
       STEP_E2E_LANE_MINUTES: "200"
+      # MinIO refuses a write unless more than 1% of the filesystem stays free and the disk holds
+      # twice the object, 1 GiB when its size is unknown: under 3 GB on a disk of up to 80 GB.
+      # The stack's images take about 5 GB locally, so less than 15 GB free only warns.
+      STEP_E2E_MIN_FREE_GB: "3"
+      STEP_E2E_WARN_FREE_GB: "15"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -178,10 +187,20 @@ jobs:
         run: |
           results="$STEP_E2E_OUTPUT_DIR" upload="$RUNNER_TEMP/robot-upload"
           mkdir -p "$upload"
-          for item in robot coverage services.txt bootstrap.json down.log; do
-            if [[ -e $results/$item ]]; then cp -r "$results/$item" "$upload/"; fi
+          # Only these files are published: Robot outputs and screenshots, the coverage
+          # report, bootstrap timings and the service diagnostics.
+          (
+            cd "$results"
+            find robot coverage -type f \( -name output.xml -o -name log.html -o -name report.html \
+              -o -name '*.png' -o -name 'coverage.md' -o -name 'coverage.json' \) 2> /dev/null
+            for file in bootstrap.json services.txt down.log; do
+              if [[ -f $file ]]; then echo "$file"; fi
+            done
+          ) | while IFS= read -r file; do
+            mkdir -p "$upload/$(dirname "$file")"
+            cp "$results/$file" "$upload/$file"
           done
-          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$upload"
+          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py --redact-diagnostics "$upload"
 
       - name: Upload Robot logs, screenshots and service status
         if: always() && steps.collect.outcome == 'success'

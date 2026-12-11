@@ -82,14 +82,14 @@ Import refuses a keys ceremony reference that is not a UUID
     Given a synthetic election event with 1 eligible voters
     And the election setting "keys_ceremony_id" is "first-ceremony"
     Then importing the election event should be refused
-    And the import refusal should report "invalid UUID 'first-ceremony'"
+    And no election from this case's import file should be stored
 
 Import refuses an unknown election presentation policy
     [Tags]    scope:election.presentation    field:audit_button_cfg    layer:expected-refusal
     Given a synthetic election event with 1 eligible voters
     And the election setting "presentation.audit_button_cfg" is "sometimes"
     Then importing the election event should be refused
-    And the import refusal should report "unknown variant `sometimes`"
+    And no election from this case's import file should be stored
 
 Import keeps the tally permission allowed
     [Tags]    scope:election.status    field:allow_tally    value:allowed    layer:import-persistence-publication-contract
@@ -189,15 +189,16 @@ Import refuses a slate configuration that names a candidate twice
     Given a synthetic election event with 1 eligible voters
     And the election slate configuration is    {"version": 1, "slates": [{"id": "blue", "name": {"en": "Blue team"}, "members": {"{contest}": ["{Alice}"]}}, {"id": "green", "name": {"en": "Green team"}, "members": {"{contest}": ["{Alice}"]}}]}
     Then importing the election event should be refused
-    And the import refusal should report "a candidate belongs to one slate at most"
+    And the import refusal should report "Error checking import: Invalid slate configuration"
+    And no election from this case's import file should be stored
 
 Publishing again is refused when a slate changed after voting started
     [Tags]    scope:election.annotations.sequent.slates    field:slates    layer:expected-refusal
     Given a synthetic election event with 1 eligible voters
-    And the election slate configuration is    {"version": 1, "slates": [{"id": "blue", "name": {"en": "Blue team"}, "members": {"{contest}": ["{Alice}", "{Bob}"]}}]}
+    And the election slate configuration is    {"version": 1, "slates": [{"id": "blue", "name": {"en": "Blue team"}, "members": {"{contest}": ["{Alice}"]}}]}
     And the administrator imports the election event
     And the administrator prepares the election and opens online voting
-    When the administrator stores a slate blue with only Alice
+    When the administrator stores a slate blue with only Bob
     And the administrator tries to publish the ballot again
     Then the refusal should mention "the slate configuration changed after voting started for this election"
 

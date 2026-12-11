@@ -361,7 +361,7 @@
     },
     {
       "id": "S3",
-      "case": "S3 Full election on the stack: a pending paper count leaves the Region roll-up unchanged",
+      "case": "S3 Full election on the stack: a pending paper count leaves nested areas unchanged and Region stores only its own empty result",
       "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
       "settings": {
         "area structure": "inside Region",
@@ -370,12 +370,12 @@
         "South paper count status": "pending",
         "paper count channel": "PAPER"
       },
-      "expected": "stored contest Alice 4, Bob 3, Carol 2; winner Alice; South alone Alice 1, Bob 2, Carol 2; Region roll-up Alice 4, Bob 3, Carol 2",
+      "expected": "stored contest Alice 4, Bob 3, Carol 2; winner Alice; South alone Alice 1, Bob 2, Carol 2; Region alone Alice 0, Bob 0, Carol 0",
       "state": "observed"
     },
     {
       "id": "S4",
-      "case": "S4 Full election on the stack: an approved paper count reaches the Region roll-up",
+      "case": "S4 Full election on the stack: an approved paper count changes the winner and Region stores only its own empty result",
       "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
       "settings": {
         "area structure": "inside Region",
@@ -384,7 +384,7 @@
         "South paper count status": "approved",
         "paper count channel": "PAPER"
       },
-      "expected": "stored contest Alice 4, Bob 5, Carol 2; winner Bob; South alone Alice 1, Bob 4, Carol 2; Region roll-up Alice 4, Bob 5, Carol 2",
+      "expected": "stored contest Alice 4, Bob 5, Carol 2; winner Bob; South alone Alice 1, Bob 4, Carol 2; Region alone Alice 0, Bob 0, Carol 0",
       "state": "observed"
     },
     {
@@ -556,7 +556,7 @@
       "partner": "S1",
       "factor": "area structure",
       "must_differ": [
-        "Region roll-up stored"
+        "Region's own stored result (Alice 0, Bob 0, Carol 0) instead of no Region result"
       ],
       "must_equal": [
         "stored contest totals",
@@ -603,7 +603,7 @@
         "S3",
         "S4"
       ],
-      "interaction": "On the stack the approved count changes the winner in both structures and reaches the Region roll-up only when the areas are nested."
+      "interaction": "On the stack the approved count changes the contest and the winner in both structures; nested areas add Region's own empty stored result, since stored area results carry no roll-up."
     },
     {
       "factors": [

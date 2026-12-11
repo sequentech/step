@@ -101,13 +101,36 @@ def battery_examples(base=ROOT / "packages"):
     return [path for path in found if path.suffix == ".rs"]
 
 
-def rustfmt_problems(required):
-    files = battery_examples()
-    rustfmt = os.environ.get("RUSTFMT") or shutil.which("rustfmt")
+def rustfmt_problems(required, files=None):
+    """rustfmt --check on the battery examples.
+
+    rustup installs a rustfmt proxy even without the rustfmt component; that proxy
+    exits non-zero, so usability is probed with --version, without letting rustup
+    install the pinned toolchain. An unusable rustfmt skips the check with a note,
+    or fails it with --require-rustfmt.
+    """
+    files = battery_examples() if files is None else files
     if not files:
         return []
-    if rustfmt is None:
-        return ["rustfmt is not installed"] if required else []
+    rustfmt = os.environ.get("RUSTFMT") or shutil.which("rustfmt")
+    probe = None
+    if rustfmt is not None:
+        probe = subprocess.run(
+            [rustfmt, "--version"], cwd=ROOT, capture_output=True, text=True, check=False,
+            env={**os.environ, "RUSTUP_AUTO_INSTALL": "0"},
+        )  # fmt: skip
+    if probe is None or probe.returncode != 0:
+        if probe is None:
+            detail = "not installed"
+        else:
+            said = (probe.stderr.strip() or probe.stdout.strip()).splitlines()
+            detail = f"not usable ({rustfmt} --version exits {probe.returncode}"
+            detail += f": {said[0][:200]})" if said else ")"
+        reason = f"rustfmt is {detail}; the rustfmt component is missing, install it with `rustup component add rustfmt`"
+        if required:
+            return [reason]
+        print(f"Skipping the format check of the battery examples: {reason}", file=sys.stderr)
+        return []
     result = subprocess.run(
         [rustfmt, "--check", "--edition", "2021", *map(str, files)],
         cwd=ROOT, capture_output=True, text=True, check=False,

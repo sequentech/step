@@ -8,6 +8,14 @@ Documentation    Selected rows of the tally family as complete elections on the 
 ...              enters South's paper count through step-cli, a supervisor reviews it, the trustees
 ...              tally, and the stored results are read from Hasura. Rows S1 to S4 are the
 ...              four corners of paper-count status against area structure.
+...
+...              The stored area results hold each area's own count only: windmill stores what
+...              velvet's read_reports returns (packages/velvet/src/cli/state.rs:141,
+...              packages/windmill/src/services/ceremonies/results.rs:437-438), and read_reports reads
+...              every area without its children's roll-up
+...              (packages/velvet/src/pipes/generate_reports/generate_reports.rs:571-577). Region has no
+...              voters and no paper count of its own, so it stores Alice 0, Bob 0, Carol 0. The roll-up
+...              of North and South is observed in velvet (area_settings_count.robot, family_count.robot).
 Resource         fixed_intention.resource
 Library          TallyStack.py
 Test Template    Hold the election with
@@ -15,11 +23,11 @@ Test Teardown    Archive the election event and remove the local fixture
 Test Timeout     45 minutes
 Test Tags        layer:tally-behaviour    lane-stack    family:tally-rollup    scope:tally_sheet    scope:area
 
-*** Test Cases ***                                                       STRUCTURE       NORTH WEIGHT    ALGORITHM             PAPER COUNT              CONTEST                     WINNER    SOUTH ALONE                 REGION
+*** Test Cases ***                                                       STRUCTURE       NORTH WEIGHT    ALGORITHM             PAPER COUNT              CONTEST                     WINNER    SOUTH ALONE                 REGION ALONE
 S1 Full election on the stack: a pending paper count leaves side-by-side areas unchanged            side by side    1               plurality-at-large    entered, not reviewed    Alice 4, Bob 3, Carol 2     Alice     Alice 1, Bob 2, Carol 2     none
 S2 Full election on the stack: an approved paper count changes the winner for side-by-side areas    side by side    1               plurality-at-large    approved PAPER           Alice 4, Bob 5, Carol 2     Bob       Alice 1, Bob 4, Carol 2     none
-S3 Full election on the stack: a pending paper count leaves the Region roll-up unchanged            inside Region   1               plurality-at-large    entered, not reviewed    Alice 4, Bob 3, Carol 2     Alice     Alice 1, Bob 2, Carol 2     Alice 4, Bob 3, Carol 2
-S4 Full election on the stack: an approved paper count reaches the Region roll-up                   inside Region   1               plurality-at-large    approved PAPER           Alice 4, Bob 5, Carol 2     Bob       Alice 1, Bob 4, Carol 2     Alice 4, Bob 5, Carol 2
+S3 Full election on the stack: a pending paper count leaves nested areas unchanged and Region stores only its own empty result    inside Region   1               plurality-at-large    entered, not reviewed    Alice 4, Bob 3, Carol 2     Alice     Alice 1, Bob 2, Carol 2     Alice 0, Bob 0, Carol 0
+S4 Full election on the stack: an approved paper count changes the winner and Region stores only its own empty result    inside Region   1               plurality-at-large    approved PAPER           Alice 4, Bob 5, Carol 2     Bob       Alice 1, Bob 4, Carol 2     Alice 0, Bob 0, Carol 0
 S5 Full election on the stack: north's weight of 3 outweighs an approved POSTAL count               side by side    3               plurality-at-large    approved POSTAL          Alice 10, Bob 7, Carol 2    Alice     Alice 1, Bob 4, Carol 2     none
 S6 Full election on the stack: instant runoff transfers Carol's ballots and elects Bob 5 to 4       side by side    1               instant-runoff        none                     Alice 4, Bob 5, Carol 0     Bob       no check                    none
     [Tags]    scope:area.annotations
@@ -46,7 +54,7 @@ Hold the election with
     Then the stored contest totals read ${contest}
     And the stored winner is ${winner}
     And South's stored results read ${south}
-    And the stored Region roll-up is ${region}
+    And Region's own stored results are ${region}
 
 The areas are arranged ${structure}
     IF    $structure == 'side by side'
@@ -88,9 +96,9 @@ South's stored results read ${south}
         The stored results of South alone read ${south}
     END
 
-The stored Region roll-up is ${region}
+Region's own stored results are ${region}
     IF    $region == 'none'
         The stored area results come only from North and South
     ELSE
-        The stored results of Region include the roll-up ${region}
+        The stored results of Region alone read ${region}
     END

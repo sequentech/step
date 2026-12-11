@@ -6,27 +6,47 @@
 `coverage.py` joins three sources and never merges their states:
 
 1. the denominator: release/10.1 rows of
-   `docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-fields.md`
-   (224 rows in 34 scopes; a different count is reported as a problem);
+   `docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-fields.md`,
+   pinned at 224 rows in 34 scopes, 96 finite domains and 225 release levels. A different count
+   fails every mode;
 2. every `battery/*/evidence.json` (schema in `COORDINATION.md`; `suite` is
    repo-relative, an `unreachable` rationale cites `file:line`, value `*`
    marks a whole field unreachable);
 3. Robot `output.xml` files, read with `robot.api.ExecutionResult`.
 
-Each entry gets a verdict: PASS, FAIL, SKIP, NOT RUN (the case exists but no
-output holds it, or the output came from `--dryrun`) or MISSING (no such case
-in the suite, read with Robot's parser). Only PASS counts as verified; a FAIL
-tagged `known-defect` (an ordinary functional defect of the release, never a
-security finding) is listed as a defect, not as coverage.
+Each entry gets a verdict:
+
+- PASS, FAIL or SKIP when the case ran.
+- NOT RUN when the case exists but no output holds it. A test from a `--dryrun` output counts as
+  NOT RUN, because no library keyword below it ran.
+- MISSING when the suite has no such case, read with Robot's parser.
+
+Only PASS counts as verified. Unreachable rows are counted apart and never verified. A FAIL tagged
+`known-defect` (an ordinary functional defect of the release, never a security finding) is listed
+as a defect, not as coverage.
 
 ```bash
 python3 scripts/e2e/robot/battery/coverage/coverage.py --report-only \
+    --require-lanes core,stack --browser-set all \
     --report-dir /tmp/coverage --robot-output .cache/robot-election/<project>/robot/stack/output.xml
 ```
 
-`--strict` exits 1 on schema errors, MISSING cases, rows without an observed,
-read-back or unreachable entry, discrete values without an entry, and invalid
-family files. NOT RUN alone never fails it.
+`--require-lanes` and `--browser-set` declare the run's scope. A case belongs to the scope when its
+lane is listed, and, for browser cases with `--browser-set pr`, when it is tagged `pr`. Cases outside
+the scope are reported as "outside run scope" and never fail.
+
+`--strict` exits 1 when any of these hold:
+
+- there is no output;
+- an output is unreadable, for example cut off when its run died; the problem names the lane;
+- an output holds no executed test;
+- a required lane has no output;
+- an in-scope case, row, finite level or family member is not PASS (FAIL, SKIP, NOT RUN or a
+  failing known defect);
+- MISSING cases, rows or levels without any entry, schema errors or invalid family files.
+
+A required case that did not run therefore fails strict mode. `--report-only` writes the same
+report and exits 0, except on denominator drift.
 
 ## family.json
 

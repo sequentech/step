@@ -109,8 +109,9 @@ def keycloak_login(page, fields, password):
         raise AssertionError("The realm asks for a structured PIN and this password is not one")
     for name, value in fields.items():
         box = page.locator(f'input[name="{name}"]')
-        if box.count():
-            box.fill(value)
+        if box.count() != 1:
+            raise AssertionError(f"The login form has {box.count()} fields named {name!r}")
+        box.fill(value)
     if pin.count() and pin.is_visible():
         pin.click()
         pin.press_sequentially(password)
@@ -119,12 +120,54 @@ def keycloak_login(page, fields, password):
     page.locator("#kc-login").click()
 
 
-def screenshot(page, name, mask=(), element=None):
+LOGIN_ERRORS = (
+    "#input-error",
+    "#structured-credential-error",
+    ".kc-feedback-text",
+    ".pf-c-alert__title",
+    ".pf-v5-c-alert__title",
+    ".alert-error",
+)
+
+
+def login_error(page):
+    """The visible error text of a Keycloak page (never field values), or "none"."""
+    texts = []
+    for selector in LOGIN_ERRORS:
+        found = page.locator(selector)
+        for index in range(found.count()):
+            if found.nth(index).is_visible():
+                text = " ".join(found.nth(index).inner_text().split())
+                if text and text not in texts:
+                    texts.append(text)
+    return "; ".join(texts)[:300] or "none"
+
+
+NAME_OF = """element => {
+    const labelled = element.getAttribute("aria-labelledby");
+    const label = labelled && document.getElementById(labelled.split(" ")[0]);
+    const name = element.getAttribute("aria-label") || (label ? label.textContent : "");
+    return `${element.getAttribute("role") || element.tagName.toLowerCase()} "${name.trim()}"`;
+}"""
+
+
+def the_one(locator, what):
+    """The locator when it matches exactly one element; otherwise fail naming the matches
+    by role and accessible name (titles and labels, never field values)."""
+    count = locator.count()
+    if count == 1:
+        return locator
+    names = [locator.nth(index).evaluate(NAME_OF) for index in range(count)]
+    raise AssertionError(f"{what} matched {count} elements" + (f": {', '.join(names)}" if names else ""))
+
+
+def screenshot(page, name, mask=(), element=None, keep_on_failure=False):
     """Capture the visible page as <name>.png, kept only if the case passes.
 
     Refused (an assertion error) on login pages and authentication addresses.
     Each selector in `mask` must match exactly one element, which is painted over.
     With `element` (a locator matching one element) only that element is captured.
+    With `keep_on_failure` the screenshot is a diagnostic, kept only when the case fails.
     """
     reason = seen.capture_refusal(
         page.url,
@@ -141,19 +184,18 @@ def screenshot(page, name, mask=(), element=None):
         covers.append(cover)
     staged = Path(tempfile.mkdtemp(prefix="screenshot-")) / "page.png"
     if element is not None:
-        if element.count() != 1:
-            raise AssertionError(f"Screenshot {name} refused: the element is not unique")
-        element.screenshot(path=str(staged), mask=covers, mask_color="#9e9e9e")
+        the_one(element, f"Screenshot {name}").screenshot(path=str(staged), mask=covers, mask_color="#9e9e9e")
     else:
         page.screenshot(path=str(staged), mask=covers, mask_color="#9e9e9e")
-    _staged.append((staged, name))
+    _staged.append((staged, name, keep_on_failure))
 
 
 def publish_screenshots(passed):
-    """Move the case's screenshots to <Robot output>/<name>.png when it passed."""
+    """Move the case's screenshots to <Robot output>/<name>.png: evidence when the case
+    passed, diagnostics when it failed."""
     output = Path(BuiltIn().get_variable_value("${OUTPUT DIR}"))
-    for staged, name in _staged:
-        if passed:
+    for staged, name, diagnostic in _staged:
+        if passed != diagnostic:
             target = output / f"{name}.png"
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(staged), target)

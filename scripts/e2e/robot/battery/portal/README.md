@@ -33,6 +33,19 @@ and windmill keeps an imported realm's attributes (`windmill/src/services/import
 `sanitize_imported_event_realm` clones the uploaded realm and reconciles only roles and
 mappers). The authored value is logged with the other fixture settings. The structured PIN
 login itself is not exercised here.
+
+The event realm's browser flow (fixture `sequent browser flow`) authenticates with the
+`multi-attribute-password-form` authenticator (`keycloak-extensions/message-otp-authenticator/.../MultiAttributePasswordAuthenticator.java`).
+It renders the theme's `login.ftl` with one text field per match attribute
+(`sequent.admin-portal/login/match-attributes.ftl:48`, `name="${name}"`) and a `password`
+field (`login.ftl:44`). The battery fixture sets the match attribute to `username`
+(`scripts/e2e/journeys/fixtures.py`). The census password is the username, and the plurality
+case's own form login, which submits the same values, passed on a real stack. The login helper
+fails before submitting if a named field is missing, or if the realm shows the PIN field and
+the password is not digits. If the election list does not appear after sign-in, the failure
+names the page path and Keycloak's visible error text, never field values. A diagnostic
+screenshot is kept only for failed cases, and the screenshot guard still refuses Keycloak
+pages.
 One fresh synthetic voter per case picks Alice only, challenges one ballot, starts again,
 picks Alice only and casts. Rule at cast (`ReviewScreen.tsx:410-418`): unfilled positions
 dialog first; accepting it casts directly (`:401-406`); otherwise the cast confirmation when

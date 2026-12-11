@@ -50,18 +50,18 @@ The stored corrected count keeps version 2 and the stored first count is withdra
     Then the stored corrected tally sheet has    version=2    status=APPROVED    withdrawn=False
     And the stored first tally sheet has    version=1    withdrawn=True
 
-The service refuses a second review of an approved paper count
+The service refuses a second review of an approved paper count and the stored count stays approved
     [Tags]    expected-refusal    layer:expected-refusal
     Given a clerk enters the South PAPER tally sheet for South counting    &{SOUTH PAPER COUNT}
     And a supervisor approves the South tally sheet
     When a supervisor tries to approve the South tally sheet again
-    Then the last request should be refused
+    Then step-cli should report "Failed to review tally sheet" without the reason
     And the stored South tally sheet has    status=APPROVED    version=1    reviewed=True    withdrawn=False
 
-The service refuses a paper count with more votes than its census
+The service refuses a paper count with more votes than its census and stores no count
     [Tags]    expected-refusal    layer:expected-refusal
     When a clerk tries to enter a PAPER tally sheet for South with 3 votes and a census of 2
-    Then the last request should be refused
+    Then step-cli should report "Failed to create tally sheet" without the reason
     And no tally sheet is stored for the event
 
 *** Keywords ***

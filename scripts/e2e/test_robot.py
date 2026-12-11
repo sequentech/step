@@ -7,11 +7,13 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from scripts.e2e.journeys import fixtures
 
@@ -161,6 +163,53 @@ class BatterySettingsTests(unittest.TestCase):
         self.assertEqual(item, {"presentation": {"voting_period_end": "allowed"}})
 
 
+class FreeSpaceGateTests(unittest.TestCase):
+    def gate(self, minimum, warning, *paths, github=False):
+        environment = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "STEP_E2E_WARN_FREE_GB")}
+        environment["STEP_E2E_MIN_FREE_GB"] = str(minimum)
+        if warning is not None:
+            environment["STEP_E2E_WARN_FREE_GB"] = str(warning)
+        if github:
+            environment["GITHUB_ACTIONS"] = "true"
+        return subprocess.run(["bash", str(fixtures.ROOT / "scripts/e2e/free_space.sh"), "stack lane", *map(str, paths)],
+                              env=environment, capture_output=True, text=True, check=False)  # fmt: skip
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+        self.free_gb = shutil.disk_usage(self.directory).free // 1024**3
+
+    def test_enough_space_passes_and_prints_what_it_measured(self):
+        result = self.gate(0, 0, self.directory)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Free space for the stack lane under {self.directory}: {self.free_gb}.", result.stdout)
+        self.assertEqual(result.stderr, "")
+
+    def test_less_than_the_minimum_fails_and_names_the_path(self):
+        result = self.gate(self.free_gb + 1, None, self.directory)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"under {self.directory}; the stack lane needs {self.free_gb + 1} GB", result.stderr)
+
+    def test_less_than_the_warning_level_only_warns(self):
+        result = self.gate(0, self.free_gb + 1, self.directory)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Warning: Only", result.stderr)
+        result = self.gate(0, self.free_gb + 1, self.directory, github=True)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("::warning::Only", result.stdout)
+
+    def test_missing_paths_are_skipped_and_bad_thresholds_refused(self):
+        result = self.gate(10**6, None, self.directory / "absent", "")
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+        self.assertEqual(self.gate("3.5", None, self.directory).returncode, 2)
+
+    def test_run_sh_knows_its_stack_lanes_before_the_gate_reads_them(self):
+        script = (fixtures.ROOT / "scripts/e2e/run.sh").read_text().splitlines()
+        assigned = next(i for i, line in enumerate(script) if line.startswith("stack_lanes=false"))
+        read = next(i for i, line in enumerate(script) if "$stack_lanes" in line)
+        self.assertLess(assigned, read)
+
+
 class ArtifactScanTests(unittest.TestCase):
     def test_tokens_and_configured_secrets_are_refused(self):
         from scripts.e2e.robot.battery.coverage import scan_artifacts
@@ -265,6 +314,24 @@ class CoverageIndexTests(unittest.TestCase):
              "assigns BatteryElection.election, a read-only property"],
         )
 
+    def test_service_names_equal_to_development_passwords_are_not_findings(self):
+        from scripts.e2e.robot.battery.coverage import scan_artifacts
+
+        secrets = {"trustee1": "TRUSTEE1_PASSWORD"}
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "services.txt").write_text("trustee1 running healthy 0\nb3 exited  1\n")
+            (base / "down.log").write_text(" Container step-robot-x-trustee1-1  Removed\n")
+            self.assertEqual(list(scan_artifacts.findings(base, secrets)), [])
+            (base / "services.txt").write_text("trustee1 running healthy 0\nlogin trustee1\n")
+            (base / "step-cli.log").write_text("password trustee1\n")
+            found = sorted((p.name, d) for p, d in scan_artifacts.findings(base, secrets))
+            self.assertEqual(found, [("services.txt", "value of TRUSTEE1_PASSWORD"),
+                                     ("step-cli.log", "value of TRUSTEE1_PASSWORD")])  # fmt: skip
+            scan_artifacts.redact_diagnostics(base)
+            self.assertEqual((base / "services.txt").read_text().splitlines(),
+                             ["trustee1 running healthy 0", scan_artifacts.DROPPED])  # fmt: skip
+
     def test_the_harness_check_refuses_unknown_options(self):
         from scripts.e2e.robot.battery.coverage import check_harness
 
@@ -279,6 +346,80 @@ class CoverageIndexTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / "Cargo.lock").write_text("")
             self.assertEqual(len(check_harness.stray_workspaces(Path(directory))), 1)
+
+
+def usable_rustfmt():
+    found = os.environ.get("RUSTFMT") or shutil.which("rustfmt") or shutil.which("rustfmt", path=str(Path.home() / ".cargo/bin"))
+    if found and subprocess.run([found, "--version"], capture_output=True, check=False).returncode == 0:
+        return found
+    return None
+
+
+class RustfmtProbeTests(unittest.TestCase):
+    def setUp(self):
+        from scripts.e2e.robot.battery.coverage import check_harness
+
+        self.check_harness = check_harness
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+        self.example = self.directory / "example.rs"
+        self.example.write_text("fn main() {}\n")
+
+    def problems(self, required, path, rustfmt=None):
+        environment = {"PATH": str(path)}
+        if rustfmt:
+            environment["RUSTFMT"] = rustfmt
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, environment), contextlib.redirect_stderr(stderr):
+            if not rustfmt:
+                os.environ.pop("RUSTFMT", None)
+            found = self.check_harness.rustfmt_problems(required, [self.example])
+        return found, stderr.getvalue()
+
+    def fake_proxy(self):
+        bin_dir = self.directory / "bin"
+        bin_dir.mkdir()
+        proxy = bin_dir / "rustfmt"
+        proxy.write_text("#!/bin/sh\necho \"error: 'rustfmt' is not installed for the toolchain '1.96.0'\" >&2\nexit 1\n")
+        proxy.chmod(0o755)
+        return bin_dir
+
+    def test_an_absent_rustfmt_skips_with_a_note_or_fails_when_required(self):
+        empty = self.directory / "empty"
+        empty.mkdir()
+        found, note = self.problems(False, empty)
+        self.assertEqual(found, [])
+        self.assertIn("Skipping the format check", note)
+        found, _ = self.problems(True, empty)
+        self.assertEqual(len(found), 1)
+        self.assertIn("rustfmt is not installed", found[0])
+        self.assertIn("rustup component add rustfmt", found[0])
+
+    def test_a_rustup_proxy_without_the_component_is_not_usable(self):
+        bin_dir = self.fake_proxy()
+        found, note = self.problems(False, bin_dir)
+        self.assertEqual(found, [])
+        self.assertIn("not usable", note)
+        self.assertIn("is not installed for the toolchain '1.96.0'", note)
+        found, _ = self.problems(True, bin_dir)
+        self.assertEqual(len(found), 1)
+        self.assertIn("not usable", found[0])
+        self.assertIn("the rustfmt component is missing", found[0])
+
+    def test_a_working_rustfmt_passes_a_formatted_file_and_fails_a_badly_formatted_one(self):
+        rustfmt = usable_rustfmt()
+        if rustfmt is None:
+            if os.environ.get("STEP_E2E_REQUIRE_RUSTFMT"):
+                self.fail("STEP_E2E_REQUIRE_RUSTFMT is set but no usable rustfmt was found")
+            self.skipTest("needs a usable rustfmt")
+        empty = self.directory / "empty"
+        empty.mkdir()
+        self.assertEqual(self.problems(True, empty, rustfmt), ([], ""))
+        self.example.write_text("fn main(){let x=1;println!(\"{}\",x);}\n")
+        found, _ = self.problems(True, empty, rustfmt)
+        self.assertEqual(len(found), 1)
+        self.assertIn("rustfmt --check fails", found[0])
+        self.assertIn("example.rs", found[0])
 
 
 STRICTNESS_SUITE = """*** Test Cases ***
@@ -377,6 +518,17 @@ class CoverageStrictnessTests(unittest.TestCase):
         self.assertTrue(any("Lane stack was required" in f for f in report["failures"]))
         report, _ = self.report([])
         self.assertTrue(any("No Robot output.xml" in f for f in report["failures"]))
+
+    def test_an_output_cut_off_by_a_dying_run_names_its_lane(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cut = Path(directory) / "browser" / "output.xml"
+            cut.parent.mkdir()
+            data = self.outputs["run"].read_bytes()
+            cut.write_bytes(data[: len(data) // 2])
+            report, _ = self.report([cut], lanes=("browser",))
+        problems = [f for f in report["failures"] if "unreadable" in f]
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("Lane browser: "))
 
     def test_unreachable_is_never_verified(self):
         report, rows = self.report([self.outputs["run"]])

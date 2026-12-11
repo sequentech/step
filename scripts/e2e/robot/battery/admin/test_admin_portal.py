@@ -30,6 +30,23 @@ class SelectorTests(unittest.TestCase):
 class AddressTests(unittest.TestCase):
     ORIGIN = "http://127.0.0.1:3002"
 
+    def test_a_tree_link_is_found_by_the_record_route(self):
+        self.assertEqual(
+            admin.tree_link("sequent_backend_contest", "c-1"),
+            'a[href="/sequent_backend_contest/c-1"]',
+        )
+
+    def test_a_form_is_reached_from_the_event_down_to_its_own_level(self):
+        self.assertEqual([kind for kind, _ in admin.tree_levels("event")], ["event"])
+        self.assertEqual(
+            [kind for kind, _ in admin.tree_levels("candidate")],
+            ["event", "election", "contest", "candidate"],
+        )
+
+    def test_an_unknown_form_has_no_tree_path(self):
+        with self.assertRaises(ValueError):
+            admin.tree_levels("area")
+
     def test_the_portal_origin_ignores_path_and_query(self):
         self.assertEqual(admin.admin_origin("http://127.0.0.1:3002/x?y=1"), self.ORIGIN)
 

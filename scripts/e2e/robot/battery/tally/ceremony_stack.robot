@@ -36,24 +36,24 @@ The stored key ceremony for one election is not marked event-wide
     Then the key ceremony should be started
     And the stored key ceremony has    name=Mayor only    event-wide=False
 
-The service refuses a key ceremony threshold of one trustee
+The service refuses a key ceremony threshold of one trustee and stores no ceremony
     [Tags]    expected-refusal    layer:expected-refusal
     When the administrator starts an event-wide automatic key ceremony named "Too low" with threshold 1
-    Then the last request should be refused
+    Then step-cli should report "Failed to start Keys Ceremony" without the reason
     And the event has 0 stored key ceremonies
 
-The service refuses a key ceremony threshold above the number of trustees
+The service refuses a key ceremony threshold above the number of trustees and stores no ceremony
     [Tags]    expected-refusal    layer:expected-refusal
     When the administrator starts an event-wide automatic key ceremony named "Too high" with threshold 3
-    Then the last request should be refused
+    Then step-cli should report "Failed to start Keys Ceremony" without the reason
     And the event has 0 stored key ceremonies
 
-The service refuses a second event-wide key ceremony
+The service refuses a second event-wide key ceremony and keeps only the first
     [Tags]    expected-refusal    layer:expected-refusal
     Given the administrator starts an event-wide automatic key ceremony named "First" with threshold 2
     And the key ceremony should be started
     When the administrator starts an event-wide automatic key ceremony named "Second" with threshold 2
-    Then the last request should be refused
+    Then step-cli should report "Failed to start Keys Ceremony" without the reason
     And the event has 1 stored key ceremonies
 
 *** Keywords ***

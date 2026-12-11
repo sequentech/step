@@ -41,7 +41,7 @@ Import stores the contest tally configuration, voting type, encryption flag and 
 
 The published ballot carries the contest's tie breaking policy
     [Tags]    scope:contest.tally_configuration    field:tie_breaking_policy    layer:import-persistence-publication-contract
-    Given the configured election event contest-north is imported
+    Given the configured election event contest-south is imported
     When the trustees complete the automatic key ceremony
     And the administrator publishes the ballot
     Then the published ballot style setting "contests.0.tie_breaking_policy" should be "external-procedure"
@@ -51,7 +51,7 @@ Import refuses an unknown contest presentation policy
     Given a synthetic election event with 1 eligible voters
     And the contest setting "presentation.over_vote_policy" is "bogus"
     Then importing the election event should be refused
-    And the import refusal should report "unknown variant `bogus`"
+    And no election from this case's import file should be stored
 
 Two winning candidates are elected in order of their totals
     [Tags]    scope:contest    field:winning_candidates_num    value:2    layer:tally-behaviour

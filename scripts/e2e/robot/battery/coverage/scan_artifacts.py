@@ -7,7 +7,8 @@ service lists, bootstrap timings): text for the stack's configured secret
 values, token shapes and auditable-ballot openings, every file name for
 auditable-ballot downloads. Robot's log.html and report.html compress their text, so their
 source, output.xml, is what is checked. Exit 1 names each file and finding,
-never the secret itself.
+never the secret itself. --redact-diagnostics first reduces services.txt and
+down.log to their Compose status lines.
 """
 
 import re
@@ -30,6 +31,40 @@ RANDOMNESS = re.compile(r'"randomness"\s*:')
 OPENING_NAME = re.compile(r"auditable[-_ ]?ballot|ballot[-_ ]?opening", re.I)
 TEXT = {".xml", ".json", ".md", ".txt", ".log", ".csv", ".yml", ".yaml", ".html"}
 MINIMUM_SECRET = 8
+# Service diagnostics run.sh writes, line by line in a fixed grammar. Lines outside it are
+# dropped before upload. Their identifier field is a Compose service or container name, and
+# some development credential values equal service names (TRUSTEE1_PASSWORD is "trustee1"),
+# so only that field is left out of the value check.
+DIAGNOSTICS = {
+    "services.txt": re.compile(
+        r"^(?P<id>[a-z0-9][a-z0-9_.-]*) (?:running|exited|created|restarting|paused|dead|removing)"
+        r" (?:healthy|unhealthy|starting)? ?-?\d+$"
+    ),
+    "down.log": re.compile(
+        r"^ *(?:Container|Network|Volume) (?P<id>[A-Za-z0-9_.-]+) +"
+        r"(?:Stopping|Stopped|Removing|Removed|Killing|Killed|Creating|Created|Started|Starting)$"
+    ),
+}
+DROPPED = "[line dropped: not a Compose status line]"
+
+
+def redact_diagnostics(directory):
+    """Keep only grammar lines in the service diagnostics under a directory."""
+    for name, grammar in DIAGNOSTICS.items():
+        for path in Path(directory).rglob(name):
+            lines = path.read_text(errors="replace").splitlines()
+            path.write_text("\n".join(line if grammar.match(line) else DROPPED for line in lines) + "\n")
+
+
+def checked_text(path, text):
+    grammar = DIAGNOSTICS.get(path.name)
+    if grammar is None:
+        return text
+    kept = []
+    for line in text.splitlines():
+        match = grammar.match(line)
+        kept.append(line[: match.start("id")] + line[match.end("id") :] if match else line)
+    return "\n".join(kept)
 
 
 def configured_secrets(path=ENV_FILE):
@@ -57,8 +92,9 @@ def findings(directory, secrets):
             yield path, "auditable ballot"
         if RANDOMNESS.search(text):
             yield path, "ballot encryption randomness"
+        values_text = checked_text(path, text)
         for value, name in secrets.items():
-            if value in text:
+            if value in values_text:
                 yield path, f"value of {name}"
         for description, pattern in PATTERNS.items():
             if pattern.search(text):
@@ -66,9 +102,14 @@ def findings(directory, secrets):
 
 
 def main(arguments):
+    redact = arguments[:1] == ["--redact-diagnostics"]
+    arguments = arguments[1:] if redact else arguments
     if not arguments:
-        print("usage: scan_artifacts.py DIRECTORY...", file=sys.stderr)
+        print("usage: scan_artifacts.py [--redact-diagnostics] DIRECTORY...", file=sys.stderr)
         return 2
+    if redact:
+        for directory in arguments:
+            redact_diagnostics(directory)
     secrets = configured_secrets()
     found = [item for directory in arguments for item in findings(directory, secrets)]
     for path, description in found:

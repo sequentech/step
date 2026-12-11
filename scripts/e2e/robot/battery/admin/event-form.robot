@@ -3,9 +3,9 @@
 
 *** Settings ***
 Documentation    An administrator edits the election event's Data form in the release admin portal,
-...              in a real browser: chooses a value with the form's own control, saves, reloads the
-...              page and sees the value again, then publishes and the product's ballot style
-...              carries it. Each case starts from a different stored value, so the save is a change.
+...              in a real browser: reaches it through the sidebar's event tree, chooses a value with
+...              the form's own control, saves, leaves the form and opens it again, sees the value,
+...              then publishes and the product's ballot style carries it. Each case starts from a different stored value, so the save is a change.
 Resource         admin-forms.resource
 Test Teardown    Close the admin session and remove the event
 Suite Teardown   The sign-in code step is back to its normal mode
@@ -19,7 +19,7 @@ The administrator chooses an event policy in the form
     When the administrator opens the event data form
     And the administrator chooses "${value}" for "presentation.${setting}"
     And the administrator saves the form
-    And the administrator reloads the form
+    And the administrator leaves the form and opens it again
     Then the form should show "${value}" for "presentation.${setting}"
     And the stored event setting "presentation.${setting}" should be "${value}"
     When the administrator publishes the ballot
@@ -31,7 +31,7 @@ The administrator switches an event setting in the form
     When the administrator opens the event data form
     And the administrator turns "presentation.${setting}" ${state}
     And the administrator saves the form
-    And the administrator reloads the form
+    And the administrator leaves the form and opens it again
     Then the switch "presentation.${setting}" should be ${state}
     And the stored event setting "presentation.${setting}" should be ${value}
     When the administrator publishes the ballot
@@ -79,7 +79,7 @@ The administrator sets the logo address in the event form
     When the administrator opens the event data form
     And the administrator writes "https://example.invalid/robot/admin-logo.png" in "presentation.logo_url"
     And the administrator saves the form
-    And the administrator reloads the form
+    And the administrator leaves the form and opens it again
     Then the form should show "https://example.invalid/robot/admin-logo.png" for "presentation.logo_url"
     And a screenshot of the admin form named event-logo-saved is saved
     When the administrator publishes the ballot

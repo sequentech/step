@@ -365,15 +365,13 @@ class TallyStack(BatteryElection):
             )
         logger.info(outcome.describe())
 
-    @keyword("the last request should be refused")
-    def refused(self):
-        """For harvest routes that answer with plain text, which Hasura does not pass on
-        (packages/harvest/src/routes/tally_sheets.rs:153-162,298-309; keys_ceremony.rs:262-336),
-        the refusal is asserted together with the stored state it leaves."""
-        outcome = self.last_outcome
-        if outcome is None or outcome.accepted:
-            raise AssertionError(f"Expected a refusal; {outcome.describe() if outcome else 'nothing was requested'}")
-        logger.info(outcome.describe())
+    @keyword('step-cli should report "${text}" without the reason')
+    def refused_without_reason(self, text):
+        """harvest answers these refusals in plain text (packages/harvest/src/routes/tally_sheets.rs:153-162,
+        298-309; packages/harvest/src/routes/keys_ceremony.rs:262-336). Hasura relays only "not a valid
+        json response from webhook", so neither step-cli nor the admin portal sees the reason, and the
+        case asserts the refusal together with the stored state it leaves."""
+        self.refused_mentioning(text)
 
     @keyword("no tally sheet is stored for the event")
     def no_sheets(self):
@@ -506,21 +504,6 @@ class TallyStack(BatteryElection):
         found = self._area_rows(area)
         _equal({n: v for n, (v,) in found.items()} if all(len(v) == 1 for v in found.values())
                else found, _counts(text), f"Stored results of {area}")  # fmt: skip
-
-    @keyword("the stored results of Region include the roll-up ${text}")
-    def region_rollup(self, text):
-        """Region's own result (no ballots of its own) and the roll-up of its children share Region's area id.
-
-        save_results stores area rows without telling the two apart
-        (packages/windmill/src/services/ceremonies/results.rs:121-215), so each candidate must have
-        exactly the roll-up figure plus, at most, Region's own zero.
-        """
-        found = self._area_rows("Region")
-        expected = _counts(text)
-        _equal(sorted(found), sorted(expected), "Candidates in Region's stored results")
-        for name, votes in expected.items():
-            if sorted(found[name]) not in ([votes], sorted([0, votes])):
-                raise AssertionError(f"Region roll-up: {name} should read {votes}, stored rows read {found[name]}")
 
     @keyword("the stored area results come only from North and South")
     def only_leaf_results(self):

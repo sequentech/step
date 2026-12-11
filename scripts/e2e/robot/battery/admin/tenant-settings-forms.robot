@@ -6,7 +6,8 @@ Documentation    The tenant administrator edits the tenant's settings in the rel
 ...              Settings screen, in a real browser: Look & Feel
 ...              (admin-portal src/resources/Settings/SettingsLookAndFeel.tsx:106-129), Integrations
 ...              (SettingsIntegrations.tsx:111-121) and Languages (SettingsLanguages.tsx:155-160). Each
-...              case saves through the screen, reloads it, and reads the tenant row the product
+...              case opens the screen from the Settings menu entry, saves through it, leaves it and
+...              opens it again, and reads the tenant row the product
 ...              stored; the teardown puts the tenant back as it was.
 Resource         admin-forms.resource
 Library          ../event/EventContracts.py
@@ -31,7 +32,7 @@ The tenant administrator sets the tenant logo in the look and feel settings
     When the tenant administrator opens the look and feel settings
     And the administrator writes "https://example.invalid/robot/tenant-admin-logo.png" in "annotations.logo_url"
     And the administrator saves the form
-    And the administrator reloads the form
+    And the administrator leaves the form and opens it again
     Then the form should show "https://example.invalid/robot/tenant-admin-logo.png" for "annotations.logo_url"
     And the stored tenant annotations setting "logo_url" should be "https://example.invalid/robot/tenant-admin-logo.png"
     And a screenshot of the admin form named tenant-logo-saved is saved
@@ -41,7 +42,7 @@ The tenant administrator sets the tenant style sheet in the look and feel settin
     When the tenant administrator opens the look and feel settings
     And the administrator writes ".robot-tenant-admin { color: #345678; }" in "annotations.css"
     And the administrator saves the form
-    And the administrator reloads the form
+    And the administrator leaves the form and opens it again
     Then the form should show ".robot-tenant-admin { color: #345678; }" for "annotations.css"
     And the stored tenant annotations setting "css" should be ".robot-tenant-admin { color: #345678; }"
 
@@ -71,6 +72,6 @@ The tenant administrator offers French in the language settings
     Given the tenant administrator saves the tenant settings setting "language_conf" as {"enabled_language_codes": ["en"], "default_language_code": "en"}
     When the tenant administrator opens the languages settings
     And the tenant administrator turns the language "fr" on
-    And the administrator reloads the form
+    And the administrator leaves the form and opens it again
     Then the language "fr" should be on in the settings
     And the stored tenant settings setting "language_conf.enabled_language_codes" should be ["en", "fr"]

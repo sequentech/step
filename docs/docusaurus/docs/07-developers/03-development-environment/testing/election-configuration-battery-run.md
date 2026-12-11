@@ -26,6 +26,29 @@ produces, for example `layer:portal-behaviour` or `layer:import-persistence-publ
 the stack starts. The stack runs in its own Compose project. Each run uses a project name and an output
 directory of its own, so it does not touch a developer stack.
 
+## First start
+
+1. Check free space on the filesystems that hold Docker's data and the results directory. MinIO
+   refuses a write with `507 XMinioStorageFull` unless more than 1% of the filesystem stays free
+   and the disk holds twice the object (1 GiB when its size is unknown), and Robot cannot finish
+   its output without space. `run.sh` prints the free space and stops before a stack run and
+   before each stack lane when there is less than `STEP_E2E_MIN_FREE_GB` (20 GB by default);
+   below `STEP_E2E_WARN_FREE_GB` it only warns. `--build-only` only warns, below 10 GB by
+   default. CI sets both per job: the build job only warns below 10 GB, and the shards fail below
+   3 GB and warn below 15 GB. The stack's object storage is a Compose volume of the run's own
+   project, which `--down` and the normal teardown remove.
+2. Prefer the core lane and a dry run first: `scripts/e2e/run.sh --suite robot --lanes core`. It
+   needs no services.
+3. For the browser lane, set `STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml`.
+   The overlay builds the release voting and admin portals and pulls a pinned Playwright image.
+   Without it the browser lane is skipped with a message, and strict coverage then counts the
+   browser cases as outside the run.
+4. Read `results/coverage/coverage.md` and the per-lane `log.html` under the results directory
+   that `run.sh` prints at the start.
+
+Before each stack lane, `run.sh` also stops with the names of any service that is unhealthy,
+restarting or exited with an error, rather than letting the cases fail one by one.
+
 ## Run it
 
 ```bash
@@ -46,8 +69,9 @@ scripts/e2e/run.sh --suite robot --dry-run-only
 
 Without `--nightly` the browser lane runs only the cases tagged `pr`. `--paths event,tally` limits the
 core, stack and browser lanes to those battery directories. `--build-only` builds the images and
-binaries and stops. `--include TAG`, `--exclude TAG` and `--test NAME` narrow every lane. Several `--include` options select the union. `--test` and
-`--include` together select their intersection. `--keep` leaves the stack running. Remove it later
+binaries and stops. `--include TAG`, `--exclude TAG` and `--test NAME` narrow every lane.
+Several `--include` options select the union. `--test` and `--include` together select their
+intersection. `--keep` leaves the stack running. Remove it later
 with `STEP_E2E_PROJECT=<name> scripts/e2e/run.sh --down`.
 
 `run.sh` and `build.sh` need Bash 3.2 or newer, so the Bash that ships with macOS works. CI rejects
@@ -146,6 +170,10 @@ the image builds and stack start (about 20 to 40 minutes) to the time after the 
 
 Shard jobs time out after 300 minutes and lanes stop after 200.
 
+A green result from an older revision, or from a smoke test such as the plurality election alone,
+says nothing about this revision's battery. Only this revision's workflow run, with its `coverage`
+job passing, shows that every in-scope case passed.
+
 `workflow_dispatch` takes `browser_set` (`all` or `pr`). GitHub offers it only once the workflow file
 exists on the default branch:
 
@@ -210,9 +238,11 @@ The report states the run scope: the lanes that ran and the browser set. With `-
 in any of these cases:
 
 - no lane output was given;
+- a lane output is unreadable, for example cut off when its run died (the problem names the lane);
 - a lane output holds no executed test;
 - a required lane has no output;
-- an in-scope case, row, level or family member did not pass;
+- an in-scope case, row, level or family member did not pass, including a required case that
+  never ran;
 - an evidence or family file is malformed.
 
 Local runs report without failing. Set `STEP_E2E_COVERAGE=strict` to get the CI behaviour.

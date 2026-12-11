@@ -6,20 +6,33 @@ SPDX-License-Identifier: AGPL-3.0-only
 # Admin form lane
 
 A real administrator changes settings through the release admin portal's own forms in a real
-browser. Each case imports its own synthetic election event, signs in, opens the event, election,
-contest, candidate or area form, changes one value with the form's control (select, switch or text),
-saves, reloads the page and reads the control again. It then reads the stored record and, where the
+browser. Each case imports its own synthetic election event, signs in at the portal's root, reaches
+the event, election, contest, candidate or area form through the sidebar's event search and tree
+(tenant settings through the Settings menu entry), changes one value with the form's control
+(select, switch or text), saves, leaves the form and opens it again the same way, and reads the
+control. It then reads the stored record and, where the
 release ballot style carries the value, publishes with step-cli and reads the published ballot style.
 Evidence layer: `admin-authoring`.
+
+After sign-in the page is never loaded by address. A page load runs the portal's Keycloak start
+with `login-required` and no `redirectUri` (`providers/AuthContextProvider.tsx:386-394`), so
+keycloak-js sends the current address as `redirect_uri`. At the root that address is accepted (the
+sign-in passed in the first real runs); a deep route was refused, so the cases move only with the
+portal's own links. The tenant realm's `admin-portal` client registers `/*` relative to its rootUrl
+`http://127.0.0.1:3002/` and the absolute `http://localhost:3002/*`
+(`.devcontainer/keycloak/import/tenant-90505c8a-23a9-4cdf-a26b-4e19f6a097d5.json:3154`, `:3161-3164`);
+`.devcontainer/docker-compose-robot-portal.yml:8-10` describes the admin portal as
+`http://localhost:3002`, which is what `ADMIN_PORTAL_URL` should hold.
 
 Lane `lane-browser`; tag `pr` marks the small pull-request subset, `nightly` the rest. The browser,
 its session handling and screenshot rules come from `../portal/browser_session.py` and
 `../portal/observations.py` (imported, not changed). The admin portal is served by the portal
 stream's overlay (`.devcontainer/docker-compose-robot-portal.yml`) at `ADMIN_PORTAL_URL`.
 
-These suites have not run yet: they were checked with `robot --dryrun` and the unit checks in
-`test_admin_portal.py`. Every selector below is an assumption taken from the release source
-(commit 6b25e68); the first CI run confirms or corrects it.
+In the first real runs the sign-in at the root passed and every case stopped when it loaded a form
+by address. The sidebar navigation below has been checked with `robot --dryrun` and the unit checks
+in `test_admin_portal.py` only. Every selector below is taken from the release source (commit
+6b25e68); the next real run confirms or corrects it.
 
 ## Selectors and their release source
 
@@ -32,7 +45,10 @@ and MUI is `@mui/material` 7.3.2 (versions from `packages/yarn.lock`).
 | Email code step | `#kc-message-code-login-form`, first `.otp-input`, `#kc-form-submit` | `packages/keycloak-extensions/message-otp-authenticator/src/main/resources/theme-resources/templates/message-otp.login.ftl:17`, `:35`, `:47` |
 | Code value | the authenticator's test mode, switched on for the sign-in only and restored | as the stack bootstrap enrolls the administrator: `scripts/e2e/journeys/bootstrap.py:109-163` |
 | Portal loaded | `#root .layout` | `public/index.html:142`; `ra-ui-materialui/src/layout/Layout.tsx:50` |
-| Routes | `/<resource>/<id>` with a browser router | `index.tsx:30`; resources `App.tsx:170`, `:186`, `:202`, `:214` |
+| Sidebar | `.RaSidebar-paper` | `components/menu/CustomSidebar.tsx:42-46` |
+| Event search | the sidebar text field labelled `Search`, filled with the event's English name; the tree keeps an event whose name matches, with its whole subtree | `components/menu/items/ElectionEvents.tsx:705-711`, filter `:192-213`, names `:466-508`; label `translations/en.ts:1796` |
+| Tree links | `a[href="/<resource>/<id>"]` for the event, then its election, contest and candidate, each shown once its parent's page is open | `components/menu/items/election-events/TreeMenu.tsx:527-537`; levels `ElectionEvents.tsx:133-138` |
+| Settings menu | `a[href="/settings"]`; leaving the settings uses `a[href="/sequent_backend_election_event"]` | `components/CustomMenu.tsx:179-185`; `ElectionEvents.tsx:687-690` |
 | Event Data tab | tab named `Data` | `resources/ElectionEvent/ElectionEventTabs.tsx:389`; `translations/en.ts:838`; MUI tabs `components/Tabs.tsx:81-86` |
 | Event Areas tab | tab named `Areas` | `resources/ElectionEvent/ElectionEventTabs.tsx:412` |
 | Election Data tab | tab named `Data` | `resources/Election/ElectionTabs.tsx:235` |

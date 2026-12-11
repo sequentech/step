@@ -3,8 +3,9 @@
 
 *** Settings ***
 Documentation    An administrator edits the contest's Data form in the release admin portal, in a
-...              real browser: chooses a value with the form's own control, saves, reloads the page
-...              and sees the value again, then publishes and the product's ballot style carries it.
+...              real browser: reaches it through the sidebar's event tree, chooses a value with the
+...              form's own control, saves, leaves the form and opens it again, sees the value, then
+...              publishes and the product's ballot style carries it.
 Resource         admin-forms.resource
 Test Teardown    Close the admin session and remove the event
 Suite Teardown   The sign-in code step is back to its normal mode
@@ -19,7 +20,7 @@ The administrator chooses a contest policy in the form
     When the administrator opens the contest data form
     And the administrator chooses "${value}" for "presentation.${setting}"
     And the administrator saves the form
-    And the administrator reloads the form
+    And the administrator leaves the form and opens it again
     Then the form should show "${value}" for "presentation.${setting}"
     And the stored contest setting "presentation.${setting}" should be "${value}"
     When the administrator publishes the ballot

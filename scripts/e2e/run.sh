@@ -164,11 +164,23 @@ if [[ -z ${STEP_E2E_EXTRA_SERVICES+set} && -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; 
 fi
 read -r -a extra_services <<< "${STEP_E2E_EXTRA_SERVICES:-}"
 
+# MinIO refuses writes (507 XMinioStorageFull) on a nearly full filesystem, and Robot cannot
+# finish its output without space, so a stack run checks free space before and between lanes.
+# A build only warns by default: cargo reports running out of space itself.
+free_space() {
+    scripts/e2e/free_space.sh "$1" "$STEP_E2E_OUTPUT_DIR" "$(docker info --format '{{.DockerRootDir}}' 2> /dev/null)"
+}
+stack_lanes=false
+for lane in plurality stack browser; do if selected "$lane"; then stack_lanes=true; fi; done
+if $build_only; then
+    STEP_E2E_MIN_FREE_GB=${STEP_E2E_MIN_FREE_GB:-0} STEP_E2E_WARN_FREE_GB=${STEP_E2E_WARN_FREE_GB:-10} \
+        free_space build || exit 1
+elif $stack_lanes; then
+    free_space "stack run" || exit 1
+fi
 if $images; then
     compose build postgres postgres-b3 configure-minio keycloak harvest immudb ${extra_services[@]+"${extra_services[@]}"}
 fi
-stack_lanes=false
-for lane in plurality stack browser; do if selected "$lane"; then stack_lanes=true; fi; done
 if $build && $stack_lanes; then scripts/e2e/build.sh; elif $build; then scripts/e2e/build.sh --core-only; fi
 if $stack_lanes; then
     for binary in harvest windmill beat step-cli server bb_helper trustee gen_trustee_config; do
@@ -189,6 +201,19 @@ services=(devcontainer postgres postgres-keycloak postgres-b3 minio configure-mi
           b3 trustee1 trustee2 harvest windmill beat)
 results="$STEP_E2E_OUTPUT_DIR/robot"
 failed=()
+# Before a stack lane: enough space, and no service unhealthy, restarting or exited with an error.
+stack_ready() {
+    local failing
+    free_space "$1 lane" || return 1
+    failing=$(compose ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' | awk '
+        $3 == "unhealthy" || $2 == "restarting" || $2 == "dead" || ($2 == "exited" && $NF != 0) {
+            print $1
+        }' | sort -u | tr '\n' ' ')
+    if [[ -n $failing ]]; then
+        echo "Not starting the $1 lane: services not healthy: $failing" >&2
+        return 1
+    fi
+}
 robot_in() {
     local service=$1 lane=$2 watchdog=''
     shift 2
@@ -291,12 +316,14 @@ else
     bootstrap
 fi
 if selected plurality; then
+    stack_ready plurality || exit 1
     plain=(${filters[@]+"${filters[@]}"})
     for include in ${includes[@]+"${includes[@]}"}; do plain+=(--include "$include"); done
     robot_in driver plurality ${plain[@]+"${plain[@]}"} \
         --variable "ELECTORATE:${STEP_ROBOT_ELECTORATE:-5}" scripts/e2e/robot/plurality.robot
 fi
 if selected stack; then
+    stack_ready stack || exit 1
     args=()
     while IFS= read -r arg; do args+=("$arg"); done < <(lane_filters lane-stack)
     robot_in driver stack --name 'Stack lane' "${args[@]}" "${targets[@]}"
@@ -305,6 +332,7 @@ if selected browser; then
     if [[ -z ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
         echo 'Browser lane skipped: set STEP_E2E_COMPOSE_OVERLAY to the portal overlay.'
     else
+        stack_ready browser || exit 1
         scope='lane-browserANDpr'
         $nightly && scope='lane-browser'
         args=()

@@ -1,8 +1,13 @@
 {
   "election-north": {
     "election": {
-      "labels": {"district": "north"},
-      "annotations": {"ivr:i18n": "{\"fr\":{\"name\":\"Conseil\"}}", "note": "synthetic"},
+      "labels": {
+        "district": "north"
+      },
+      "annotations": {
+        "ivr:i18n": "{\"fr\":{\"name\":\"Conseil\"}}",
+        "note": "synthetic"
+      },
       "eml": "<EML>synthetic</EML>",
       "permission_label": "north-team",
       "description": "Two councillors for the north",
@@ -12,17 +17,33 @@
       "spoil_ballot_option": true,
       "is_kiosk": true,
       "receipts": {
-        "SMS": {"allowed": false, "template": null},
-        "EMAIL": {"allowed": true, "template": "Your ballot was received"},
-        "DOCUMENT": {"allowed": false, "template": null}
+        "SMS": {
+          "allowed": false,
+          "template": null
+        },
+        "EMAIL": {
+          "allowed": true,
+          "template": "Your ballot was received"
+        },
+        "DOCUMENT": {
+          "allowed": false,
+          "template": null
+        }
       },
-      "voting_channels": {"online": true, "kiosk": true, "telephone": false, "early_voting": false},
+      "voting_channels": {
+        "online": true,
+        "kiosk": true,
+        "telephone": false,
+        "early_voting": false
+      },
       "status.allow_tally": "allowed"
     }
   },
   "election-south": {
     "election": {
-      "annotations": {"ivr:i18n": "{\"en\":{}}"},
+      "annotations": {
+        "ivr:i18n": "{\"en\":{}}"
+      },
       "is_consolidated_ballot_encoding": false,
       "spoil_ballot_option": false,
       "is_kiosk": false,
@@ -37,19 +58,30 @@
   },
   "contest-north": {
     "contest": {
-      "labels": {"ward": "north"},
-      "conditions": {"requires": "registered-voter"},
+      "labels": {
+        "ward": "north"
+      },
+      "conditions": {
+        "requires": "registered-voter"
+      },
       "image_document_id": "council-seat-banner",
       "is_active": false,
-      "tally_configuration": {"tie_breaking_policy": "external-procedure"},
+      "tally_configuration": {
+        "tie_breaking_policy": "external-procedure"
+      },
       "voting_type": "preferential",
       "is_encrypted": true,
-      "annotations": {"ivr:i18n": "{\"en\":{}}"}
+      "annotations": {
+        "ivr:i18n": "{\"en\":{}}"
+      }
     }
   },
   "contest-south": {
     "contest": {
-      "is_active": true
+      "is_active": true,
+      "tally_configuration": {
+        "tie_breaking_policy": "external-procedure"
+      }
     }
   }
 }

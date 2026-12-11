@@ -39,6 +39,18 @@ cases and the two election channel read-backs each imported their own event), wi
 ceremonies, 14 publications and no tally. The browser companion `event-branding-in-portal.robot`
 (lane-browser) adds 9 imports and 9 ceremonies in its own lane.
 
+## Why an import refuses a value
+
+Most values in `settings-refused-at-import.robot` pass harvest's check of the file and are refused by
+the import task. The task log keeps only the name of the step that failed (windmill
+`services/import/import_election_event.rs:2087` formats the error with Display) and step-cli says only
+that the task failed, so those cases check the refusal and that nothing was stored. The reason is read
+in lane-core by `settings-refused-by-ballot-builder.robot` (43 cases, no stack): the release ballot
+style builder parses the same typed structs and reports serde's reason. The event channel flags are not
+read by that builder and have only the import refusal. Values that fail harvest's own check of the file
+(archive, audit and candidate visibility flags, a missing encryption protocol) keep their reason in the
+import case, because step-cli prints harvest's answer.
+
 Every suite sets a `Test Timeout`: 2 minutes for the tenant, 5 for refusals and results website,
 10 for read-back suites (the first case may import and publish a configured event), 15 for cases
 that run a key ceremony.

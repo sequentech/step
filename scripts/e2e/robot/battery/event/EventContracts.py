@@ -21,6 +21,7 @@ from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Ou
 
 CONFIGURED_EVENTS = Path(__file__).with_name("configured-events.json")
 FIXTURE_EVENT_ID = "bdb79900-a46f-4539-8eb6-09c428b5e9c9"
+IMPORT_TASK_FAILED = "Import election event task failed"
 _IMPORTED = {}
 _FAILED = {}
 
@@ -170,6 +171,17 @@ class EventContracts:
                 f"{election.last_outcome.message[:300] if election.last_outcome else 'nothing'}"
             )
         logger.info(f"The failed import task reported: {found[0][:800]}")
+
+    @keyword("the import task should have failed")
+    def import_task_failed(self):
+        """step-cli's answer when the import task ends FAILED (step-cli commands/import_election_event.rs:63)."""
+        outcome = self.election().last_outcome
+        if not outcome or IMPORT_TASK_FAILED not in outcome.message:
+            raise AssertionError(
+                "The import was not refused by its task; step-cli said "
+                f"{outcome.message[:300] if outcome else 'nothing'}"
+            )
+        logger.info("step-cli reported that the import task failed.")
 
     @keyword("no election event from this case should be stored")
     def no_event_stored(self):

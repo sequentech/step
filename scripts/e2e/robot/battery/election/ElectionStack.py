@@ -66,6 +66,20 @@ class ElectionStack:
     def _ids(self):
         return {name: identifier for identifier, name in self.election.names.items()}
 
+    @keyword("no election from this case's import file should be stored")
+    def nothing_stored(self):
+        """A refused import keeps nothing: no stored election has this case's external id."""
+        election = self.election
+        external_ids = [item["external_id"] for item in election.document["elections"]]
+        rows = election.admin.query(
+            """query ($external: [String!]!) {
+              rows: sequent_backend_election(where: {external_id: {_in: $external}}) { election_event_id }
+            }""",
+            {"external": external_ids},
+        )["rows"]
+        if rows:
+            raise AssertionError(f"Elections with external ids {external_ids} were stored: {rows}")
+
     @keyword("the election slate configuration is")
     def author_slates(self, text):
         """`{Alice}` stands for Alice's candidate id and `{contest}` for the contest id."""
