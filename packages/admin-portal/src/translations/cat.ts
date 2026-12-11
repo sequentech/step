@@ -2341,6 +2341,11 @@ const catalanTranslation: TranslationType = {
             keysCeremonySubTitle: "Selecciona la Cerimònia de Claus per a aquest recompte",
             ceremonyTitle: "Eleccions per al Recompte",
             ceremonySubTitle: "Seleccioneu les eleccions per al recompte",
+            inProgress: {
+                warning:
+                    "Hi ha una sessió de recompte creada el {{date}} que encara està en curs. Obriu-la abans de crear-ne una de nova.",
+                open: "Obre la sessió de recompte",
+            },
             tallyTitle: "Progrés del Recompte d'Eleccions",
             logsTitle: "Registres",
             resultsTitle: "Resultats & Participació",

@@ -2332,6 +2332,11 @@ const spanishTranslation: TranslationType = {
             ceremonyTitle: "Elecciones para el Recuento",
             initializationTitle: "Elecciones para el informe de inicialización",
             ceremonySubTitle: "Seleccione las elecciones para el recuento",
+            inProgress: {
+                warning:
+                    "Hay una sesión de recuento creada el {{date}} que sigue en curso. Ábrala antes de crear una nueva.",
+                open: "Abrir sesión de recuento",
+            },
             tallyTitle: "Progreso del Recuento de Elecciones",
             logsTitle: "Logs",
             resultsTitle: "Resultados & Participación",
