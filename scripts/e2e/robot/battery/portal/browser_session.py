@@ -161,7 +161,7 @@ def the_one(locator, what):
     raise AssertionError(f"{what} matched {count} elements" + (f": {', '.join(names)}" if names else ""))
 
 
-def screenshot(page, name, mask=(), element=None, keep_on_failure=False):
+def screenshot(page, name, *, mask=(), element=None, keep_on_failure=False):
     """Capture the visible page as <name>.png, kept only if the case passes.
 
     Refused (an assertion error) on login pages and authentication addresses.
@@ -169,6 +169,8 @@ def screenshot(page, name, mask=(), element=None, keep_on_failure=False):
     With `element` (a locator matching one element) only that element is captured.
     With `keep_on_failure` the screenshot is a diagnostic, kept only when the case fails.
     """
+    if isinstance(mask, (str, bytes)):
+        raise TypeError("mask must be a sequence of selectors, not a single string")
     reason = seen.capture_refusal(
         page.url,
         os.environ.get("KEYCLOAK_URL", ""),

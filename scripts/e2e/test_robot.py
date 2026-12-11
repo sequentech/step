@@ -128,6 +128,112 @@ class StackIsolationTests(unittest.TestCase):
         )
 
 
+def compose_services(*overlays):
+    with tempfile.TemporaryDirectory() as directory:
+        env = {**os.environ, "STEP_E2E_BIN_DIR": directory, "STEP_E2E_OUTPUT_DIR": directory,
+               "STEP_E2E_ROBOT_LIBRARIES": directory, "AWS_S3_JWKS_CERTS_PATH": directory}  # fmt: skip
+        files = [".devcontainer/docker-compose.yml", ".devcontainer/docker-compose-robot.yml", *overlays]
+        result = subprocess.check_output(
+            ["docker", "compose", "-p", "robot-image-test", "--env-file", ".devcontainer/.env.development",
+             "--profile", "full", "--profile", "e2e", *[a for f in files for a in ("-f", f)],
+             "config", "--format", "json"],
+            cwd=fixtures.ROOT, env=env, stderr=subprocess.DEVNULL,
+        )  # fmt: skip
+    return json.loads(result)["services"]
+
+
+def run_sh_array(name):
+    import re
+
+    text = (fixtures.ROOT / "scripts/e2e/run.sh").read_text()
+    return re.search(rf"^{name}=\(([^)]*)\)", text, re.MULTILINE).group(1).split()
+
+
+class ShardImageTests(unittest.TestCase):
+    """Shards load the build job's images and start with --no-build, so those must be all they need."""
+
+    def test_the_loaded_images_are_every_image_the_started_services_build(self):
+        overlay = ".devcontainer/docker-compose-robot-portal.yml"
+        base = compose_services()
+        full = compose_services(overlay)
+        started = run_sh_array("services") + ["driver"]
+        extra = sorted(set(full) - set(base))
+        saved = {base[name]["image"] for name in run_sh_array("image_services")}
+        saved_overlay = {full[name]["image"] for name in extra if full[name].get("build")}
+        built = {s["image"] for s in full.values() if s.get("build")}
+        for services, images, label in ((base, saved, "stack"), (full, saved | saved_overlay, "overlay")):
+            names = started + (extra if label == "overlay" else [])
+            needed = {services[name]["image"] for name in names if services[name]["image"] in built}
+            self.assertEqual(needed - images, set(), label)
+        self.assertEqual(sorted(saved_overlay), sorted(full[n]["image"] for n in ("voting-portal", "admin-portal")))
+
+
+class TransientRetryTests(unittest.TestCase):
+    def setUp(self):
+        from scripts.e2e import transient_retry
+
+        self.retry = transient_retry
+
+    def test_rate_limits_server_errors_and_resets_are_transient(self):
+        for output in (
+            "[ERROR] Non-resolvable parent POM: Could not transfer artifact org.keycloak:keycloak-parent:pom:26.5.5"
+            " from/to central (https://repo.maven.apache.org/maven2): status code: 429, reason phrase:"
+            " Too Many Requests (429)",
+            "Error response from daemon: toomanyrequests: You have reached your pull rate limit.",
+            "error: failed to fetch https://registry.yarnpkg.com/x: 503 Service Unavailable",
+            "ERROR: failed to solve: read tcp 10.1.0.4:443: connection reset by peer",
+            "E: Failed to fetch http://deb.debian.org/debian/pool/x.deb  Connection timed out",
+        ):
+            self.assertEqual(self.retry.classify(output)[0], "transient", output)
+
+    def test_missing_artifacts_refused_logins_and_compile_errors_fail_at_once(self):
+        for output in (
+            "[ERROR] Failed to execute goal: Could not find artifact org.example:missing:jar:1.0 in central"
+            " (https://repo.maven.apache.org/maven2), status code: 404",
+            "[ERROR] COMPILATION ERROR : Foo.java:[12,5] cannot find symbol",
+            "Error response from daemon: pull access denied for step-robot-10-1-cargo, repository does not exist",
+            "error[E0425]: cannot find value `x` in this scope",
+            "Error: unauthorized: authentication required",
+            "ERROR: failed to solve: process did not complete successfully: exit code: 1",
+        ):
+            self.assertEqual(self.retry.classify(output)[0], "permanent", output)
+        self.assertEqual(self.retry.classify("#12 0.4 429 files copied\nexit code: 2")[0], "permanent")
+
+    def test_retries_are_bounded_and_only_follow_transient_failures(self):
+        def runner(results):
+            calls = []
+
+            def once(command):
+                calls.append(command)
+                return results[len(calls) - 1]
+
+            return calls, once
+
+        slept = []
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            calls, once = runner([(1, "ERROR: status code: 429"), (0, "")])
+            self.assertEqual(self.retry.run(["build"], 3, [30, 90], slept.append, once), 0)
+            self.assertEqual((len(calls), slept), (2, [30]))
+            calls, once = runner([(1, "ERROR: 503 Service Unavailable")] * 3)
+            self.assertEqual(self.retry.run(["build"], 3, [30, 90], slept.append, once), 1)
+            self.assertEqual((len(calls), slept), (3, [30, 30, 90]))
+            calls, once = runner([(2, "[ERROR] Could not find artifact x, status code: 404")])
+            self.assertEqual(self.retry.run(["build"], 3, [30, 90], slept.append, once), 2)
+            self.assertEqual(len(calls), 1)
+        self.assertIn("Attempt 1 of 3 failed with a transient error", log.getvalue())
+        self.assertIn("Attempt 3 of 3 failed", log.getvalue())
+        self.assertIn("not a transient error, not retried", log.getvalue())
+
+    def test_the_command_line_bounds_attempts_and_delays(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            for arguments in (["--attempts", "9", "--", "true"], ["--delays", "9999", "--", "true"], []):
+                with self.assertRaises(SystemExit):
+                    self.retry.main(arguments)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.retry.main(["--", "true"]), 0)
+            self.assertEqual(self.retry.main(["--attempts", "1", "--", "false"]), 1)
+
+
 class BatterySettingsTests(unittest.TestCase):
     def setUp(self):
         from scripts.e2e.robot.battery.common import settings
@@ -161,6 +267,17 @@ class BatterySettingsTests(unittest.TestCase):
         item = {"presentation": None}
         self.settings.write(item, "presentation.voting_period_end", "allowed")
         self.assertEqual(item, {"presentation": {"voting_period_end": "allowed"}})
+
+
+class WorkflowShardTests(unittest.TestCase):
+    def test_the_coverage_job_expects_exactly_the_matrix_shards_and_lanes(self):
+        import re
+
+        workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
+        matrix = re.findall(r"- shard: (\S+)\n\s+lanes: (\S+)", workflow)
+        listed = re.search(r"ROBOT_SHARDS: >-\n((?:\s+.+\n)+?)\s+steps:", workflow).group(1).split()
+        self.assertEqual(len(matrix), 6)
+        self.assertEqual(sorted(f"{name}={lanes}" for name, lanes in matrix), sorted(listed))
 
 
 class FreeSpaceGateTests(unittest.TestCase):
@@ -332,6 +449,63 @@ class CoverageIndexTests(unittest.TestCase):
             self.assertEqual((base / "services.txt").read_text().splitlines(),
                              ["trustee1 running healthy 0", scan_artifacts.DROPPED])  # fmt: skip
 
+    def test_identifier_and_short_secret_values_are_refused_where_credentials_go(self):
+        import base64
+
+        from scripts.e2e.robot.battery.coverage import scan_artifacts
+
+        secrets = {"trustee1": "TRUSTEE1_PASSWORD", "admin": "ADMIN_PORTAL_TEST_PASSWORD"}
+        services = scan_artifacts.service_names()
+        self.assertIn("trustee1", services)
+        ordinary = (
+            '<msg>Trustees: ["trustee1", "trustee2"] Error! Failed to start the key ceremony</msg>\n'
+            "<msg>admin signed in to the admin portal as admin</msg>\n"
+            "<msg>Container step-robot-x-trustee1-1 Started</msg>\n"
+            "<msg>All 32 rows pass; the admin user passes the check. Passing trustee1 to the ceremony</msg>\n"
+            '<msg>{"type": "password", "value": "", "user": "trustee1"}</msg>\n'
+        )
+        basic = base64.b64encode(b"admin:admin").decode()
+        credentials = {
+            "key=value": "<msg>connecting with password=trustee1</msg>",
+            "HTML-escaped JSON": "<msg>{&quot;password&quot;: &quot;admin&quot;}</msg>",
+            "JSON": '{"username": "admin", "password": "admin"}',
+            "flag": "step-cli --password admin login",
+            "key and space": "password trustee1",
+            "URL user information": "postgres://postgres:trustee1@postgres/db",
+            "Authorization": "Authorization: trustee1",
+            "Basic credentials": f"Authorization: Basic {basic}",
+            "Keycloak credential": '{"credentials": [{"type": "password", "value": "admin", "temporary": false}]}',
+            "Keycloak credential, value first": '{"value": "trustee1", "temporary": false, "type": "password"}',
+            "escaped JSON": '<msg>body: "{\\"username\\":\\"admin\\",\\"password\\":\\"admin\\"}"</msg>',
+            "curl -u": "curl -sf -u admin:admin http://keycloak:8090/",
+            "pass key": "pass=trustee1",
+            "pw key": "pw: admin",
+            "percent-encoded user information": "postgres://postgres:%74rustee1@postgres/db",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "output.xml").write_text(ordinary)
+            self.assertEqual(list(scan_artifacts.findings(base, secrets, services)), [])
+            for description, text in credentials.items():
+                (base / "output.xml").write_text(ordinary + text)
+                found = [d for _, d in scan_artifacts.findings(base, secrets, services)]
+                self.assertEqual(len(found), 1, description)
+                self.assertIn("where a credential goes", found[0], description)
+            (base / "output.xml").write_text("password=Trustee1 and password=trustee10")
+            self.assertEqual(list(scan_artifacts.findings(base, secrets, services)), [])
+
+    def test_a_long_secret_is_still_refused_anywhere(self):
+        from scripts.e2e.robot.battery.coverage import scan_artifacts
+
+        secrets = scan_artifacts.configured_secrets()
+        anywhere, _ = scan_artifacts.split_secrets(secrets, scan_artifacts.service_names())
+        self.assertNotIn("TRUSTEE1_PASSWORD", anywhere.values())
+        value, name = next(iter(anywhere.items()))
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "report.md").write_text(f"row {value} row")
+            found = [d for _, d in scan_artifacts.findings(directory, secrets, scan_artifacts.service_names())]
+        self.assertEqual(found, [f"value of {name}"])
+
     def test_the_harness_check_refuses_unknown_options(self):
         from scripts.e2e.robot.battery.coverage import check_harness
 
@@ -422,9 +596,13 @@ class RustfmtProbeTests(unittest.TestCase):
         self.assertIn("example.rs", found[0])
 
 
-STRICTNESS_SUITE = """*** Test Cases ***
+STRICTNESS_SUITE = """*** Settings ***
+Library    ${CURDIR}/AuditProbe.py
+
+*** Test Cases ***
 Audit button shown
     [Tags]    lane-core
+    [Template]    Checked through
     The audit button is shown
 Audit button not shown
     [Tags]    lane-core
@@ -434,12 +612,18 @@ Audit button in help
     Fail    the help dialog has no button
 
 *** Keywords ***
+Checked through
+    [Arguments]    ${check}
+    Run Keyword    ${check}
+
 The audit button is shown
     IF    True
         Log    shown
+        Audit Button Is Read
         RETURN
     END
 """
+AUDIT_PROBE = "def audit_button_is_read():\n    pass\n"
 
 
 # Skipped without Robot Framework, except where STEP_E2E_REQUIRE_ROBOT makes its absence an error.
@@ -462,6 +646,7 @@ class CoverageStrictnessTests(unittest.TestCase):
         base = Path(cls.directory.name)
         cls.suite = base / "audit.robot"
         cls.suite.write_text(STRICTNESS_SUITE)
+        (base / "AuditProbe.py").write_text(AUDIT_PROBE)
         cls.outputs = {}
         for name, extra in (("run", []), ("dry", ["--dryrun"]), ("empty", ["--include", "none"])):
             lane = base / name / "core"
@@ -529,6 +714,67 @@ class CoverageStrictnessTests(unittest.TestCase):
         problems = [f for f in report["failures"] if "unreadable" in f]
         self.assertEqual(len(problems), 1)
         self.assertTrue(problems[0].startswith("Lane browser: "))
+
+    def test_a_failing_case_fails_strict_even_when_no_row_needs_it(self):
+        report, _ = self.report([self.outputs["run"]])
+        suite = self.coverage.relative(self.suite)
+        self.assertIn(f"{suite}: 'Audit button in help' is FAIL", report["failures"])
+        self.assertIn(f"{suite}: 'Audit button not shown' is SKIP", report["failures"])
+
+    def test_every_case_is_referenced_or_listed_as_supplementary_with_a_reason(self):
+        with tempfile.TemporaryDirectory() as directory:
+            battery = Path(directory) / "battery"
+            shutil.copytree(self.battery, battery)
+            (battery / "extra").mkdir()
+            (battery / "extra" / "extra.robot").write_text(
+                "*** Test Cases ***\nLonely case\n    [Tags]    lane-core\n    No Operation\n"
+            )
+            suite = self.coverage.relative(battery / "extra" / "extra.robot")
+            listing = battery / "coverage" / "supplementary.json"
+            listing.parent.mkdir()
+
+            def problems():
+                self.coverage._SUITES.clear()
+                found = self.coverage.build_report([], self.coverage.RunScope(("core",), "all"), base=battery)
+                return [p for p in found["problems"] if "Lonely" in p or "Gone" in p]
+
+            self.assertTrue(any("'Lonely case' is named by no evidence" in p for p in problems()))
+            listing.write_text(json.dumps([{"suite": suite, "case": "Lonely case", "reason": ""}]))
+            self.assertTrue(any("needs a reason" in p for p in problems()))
+            listing.write_text(json.dumps([{"suite": suite, "case": "Lonely case", "reason": "harness check"}]))
+            self.assertEqual(problems(), [])
+            listing.write_text(json.dumps([{"suite": suite, "case": "Gone", "reason": "harness check"}]))
+            self.assertTrue(any("'Gone' is not in" in p for p in problems()))
+
+    def test_a_missing_shard_is_named_and_fails_strict(self):
+        with tempfile.TemporaryDirectory() as directory:
+            shards = Path(directory) / "shards"
+            present = shards / "robot-x-core-plurality" / "robot" / "core"
+            present.mkdir(parents=True)
+            shutil.copy(self.outputs["run"], present / "output.xml")
+            arguments = ["--report-dir", str(Path(directory) / "out"), "--require-lanes", "core,stack",
+                         "--shards-dir", str(shards), "--shard-prefix", "robot-x-",
+                         "--expect-shard", "core-plurality=core", "--expect-shard", "stack-event=stack"]  # fmt: skip
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(self.coverage.main(["--strict", *arguments]), 1)
+            failures = json.loads((Path(directory) / "out" / "coverage.json").read_text())["failures"]
+        self.assertTrue(any(f.startswith("Shard stack-event, lane stack: no output.xml") for f in failures))
+        self.assertFalse(any(f.startswith("Shard core-plurality") for f in failures))
+
+    def test_the_strongest_evidence_keeps_refusals_and_read_backs_apart(self):
+        entry = dict(scope="event.presentation", field="f", state="observed", value="x")
+        classify = self.coverage.evidence_class
+        self.assertEqual(classify(dict(entry, layer="portal-behaviour")), "behaviour")
+        self.assertEqual(classify(dict(entry, layer="admin-authoring")), "admin authoring only")
+        self.assertEqual(classify(dict(entry, layer="expected-refusal", value='refused: "y"')), "refusal only")
+        builder = dict(entry, layer="core-library", value='core-library refusal reason: "y"')
+        self.assertEqual(classify(builder), "refusal only")
+        self.assertEqual(classify(dict(entry, layer="core-library", state="read-back")), "read-back only")
+        report, rows = self.report([self.outputs["run"]])
+        row = rows[("election.presentation", "audit_button_cfg")]
+        self.assertEqual(row["evidence"], {"declared": "behaviour", "passing": "behaviour"})
+        self.assertEqual(row["value_evidence"]["show-in-help"], {"declared": "behaviour", "passing": "none"})
+        self.assertEqual(report["rows_by_evidence"]["passing"]["behaviour"], 1)
 
     def test_unreachable_is_never_verified(self):
         report, rows = self.report([self.outputs["run"]])
@@ -631,6 +877,28 @@ class SeveralElectionsTests(unittest.TestCase):
         library.elections.append({"id": "second", "external_id": "council-b"})
         with self.assertRaisesRegex(AssertionError, "2 elections"):
             library.election
+
+    def test_an_import_refusal_keeps_the_reason_lines_and_drops_the_backtrace(self):
+        from scripts.e2e.robot.battery.common.BatteryElection import _error_messages
+
+        output = (
+            "Importing the election event\n"
+            "Error! Failed to create election event: Error checking import: Invalid slate configuration:\n"
+            "- election e1: sequent.slates.slates[1].members: candidate 'c1' is in slates 'blue' and 'green'\n"
+            "\n"
+            "Stack backtrace:\n"
+            "   0: anyhow::error::<impl core::convert::From<E> for anyhow::Error>::from\n"
+            "             at /rust/src/backtrace.rs:12:5\n"
+            "   1: windmill::services::import::import_election_event::validate_imported_slates\n"
+        )
+        self.assertEqual(_error_messages(output), [
+            "Error! Failed to create election event: Error checking import: Invalid slate configuration:",
+            "- election e1: sequent.slates.slates[1].members: candidate 'c1' is in slates 'blue' and 'green'",
+        ])  # fmt: skip
+        self.assertEqual(_error_messages("Importing\nDone"), [])
+        self.assertEqual(_error_messages("Error: refused\n\nCaused by:\n    0: bad key\nlater\n\nnext command"),
+                         ["Error: refused", "Caused by:", "    0: bad key", "later"])  # fmt: skip
+        self.assertEqual(_error_messages("Error: refused\n\nnext command\n"), ["Error: refused"])
 
     def test_an_import_refusal_matches_display_and_debug_formatted_reasons(self):
         from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Outcome

@@ -65,6 +65,32 @@ def _target(text):
     return kind, name.strip() or None
 
 
+def _error_messages(output):
+    """Lines that carry an error, each with the reason lines that follow it.
+
+    harvest answers with the Debug form of the error, so a reason such as an invalid slate's
+    "- <reason>" follows on its own line (sequent-core/src/slates/election.rs:40-46). A
+    message ends at a blank line unless anyhow's "Caused by:" follows; a stack backtrace
+    runs to the next blank line and is left out.
+    """
+    kept, state = [], None
+    for line in output.splitlines():
+        if line.strip() == "Stack backtrace:":
+            state = "backtrace"
+        elif not line.strip():
+            state = "gap" if state == "message" else None
+        elif state == "backtrace":
+            continue
+        elif "Error" in line or (state == "gap" and line.strip() == "Caused by:"):
+            kept.append(line)
+            state = "message"
+        elif state == "message":
+            kept.append(line)
+        else:
+            state = None
+    return kept
+
+
 def _equal(actual, expected, description):
     if actual != expected:
         raise AssertionError(
@@ -235,7 +261,7 @@ class BatteryElection:
         status, output = self._import()
         if status == 0 and not re.search(r"^Error!", output, re.MULTILINE):
             raise AssertionError("The import was accepted")
-        lines = [line for line in output.splitlines() if "Error" in line]
+        lines = _error_messages(output)
         where = dict(tenant, execution_status={"_eq": "FAILED"})
         if before:
             where["created_at"] = {"_gt": before[0]["created_at"]}

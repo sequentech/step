@@ -183,8 +183,8 @@ class EventContracts:
             )
         logger.info("step-cli reported that the import task failed.")
 
-    @keyword("no election event from this case should be stored")
-    def no_event_stored(self):
+    def _stored_elections(self):
+        """Elections whose external id is this case file's own (scripts/e2e/journeys/fixtures.py:41)."""
         election = self.election()
         external_id = f"council-{election.tag}"
         rows = election.admin.query(
@@ -193,7 +193,18 @@ class EventContracts:
             }""",
             {"external": external_id},
         )["rows"]
+        return external_id, rows
+
+    @keyword("no election event from this case should be stored")
+    def no_event_stored(self):
+        external_id, rows = self._stored_elections()
         _equal(rows, [], f"Stored elections of this case's event ({external_id})")
+
+    @keyword("an election event from this case should be stored")
+    def event_stored(self):
+        external_id, rows = self._stored_elections()
+        _equal([row["election_event_id"] for row in rows], [self.election().event],
+               f"Stored elections of this case's event ({external_id})")  # fmt: skip
 
     @keyword("the administrator tries to publish the ballot")
     def try_publish(self):

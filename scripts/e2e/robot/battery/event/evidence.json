@@ -2285,7 +2285,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown election order",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2296,7 +2296,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown ceremonies policy",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2307,7 +2307,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown contest encryption policy",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2318,7 +2318,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown decoded ballot inclusion policy",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2329,7 +2329,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown delegated voting policy",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2340,7 +2340,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown enrollment policy",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2351,7 +2351,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown one-time password policy",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2362,7 +2362,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown key ceremony policy",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2373,7 +2373,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a key ceremony policy written in lower case",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2384,7 +2384,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown lockdown state",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2395,7 +2395,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown publish policy",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2406,7 +2406,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown cast vote log policy",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2417,7 +2417,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown voter certificate policy",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2428,7 +2428,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses the credential signing policy, which this release does not offer",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2439,7 +2439,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown weighted voting policy",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2450,7 +2450,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown date format",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2461,7 +2461,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a profile setting that is not yes or no",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2472,7 +2472,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an election list setting that is not yes or no",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation",
@@ -2483,7 +2483,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses event titles that are not translations",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation.custom_urls",
@@ -2494,7 +2494,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a custom sign-in address that is not text",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation.custom_urls",
@@ -2505,7 +2505,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a custom enrollment address that is not text",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation.custom_urls",
@@ -2516,7 +2516,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a custom SAML address that is not text",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation.materials",
@@ -2527,7 +2527,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown support materials policy",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation.voting_portal_countdown_policy",
@@ -2538,7 +2538,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown countdown policy",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation.voting_portal_countdown_policy",
@@ -2549,7 +2549,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a countdown that starts after closing time",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event.presentation.voting_portal_countdown_policy",
@@ -2560,7 +2560,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a countdown alert time written as words",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "presentation.language_conf",
@@ -2571,7 +2571,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an unknown language detection policy",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "presentation.language_conf",
@@ -2582,7 +2582,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses offered languages given as one text",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "presentation.language_conf",
@@ -2593,7 +2593,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a default language that is not text",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "voting_channels",
@@ -2604,7 +2604,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses an online channel flag that is not yes or no",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "voting_channels",
@@ -2615,7 +2615,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a kiosk channel flag that is not yes or no",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "voting_channels",
@@ -2626,7 +2626,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a telephone channel flag that is not yes or no",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "voting_channels",
@@ -2637,7 +2637,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a paper channel flag that is not yes or no",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting election event\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "event",
@@ -2670,7 +2670,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a candidate disabled flag that is not yes or no",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting candidates\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "candidate.presentation",
@@ -2681,7 +2681,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a candidate category list flag that is not yes or no",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting candidates\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "candidate.presentation",
@@ -2692,7 +2692,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a candidate explicit blank flag that is not yes or no",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting candidates\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "candidate.presentation",
@@ -2703,7 +2703,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a candidate explicit invalid flag that is not yes or no",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting candidates\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "candidate.presentation",
@@ -2714,7 +2714,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a candidate write-in flag that is not yes or no",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting candidates\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "candidate.presentation",
@@ -2725,7 +2725,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a candidate position written as words",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting candidates\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "candidate.presentation",
@@ -2736,7 +2736,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a candidate position with a fraction",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting candidates\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "candidate.presentation",
@@ -2747,7 +2747,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses candidate names that are not translations",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting candidates\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "candidate.presentation",
@@ -2758,7 +2758,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses candidate links given as one text",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting candidates\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "candidate.presentation.urls",
@@ -2769,7 +2769,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a candidate link without an address",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting candidates\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "candidate.presentation.urls",
@@ -2780,7 +2780,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a candidate link without the image flag",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting candidates\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "candidate.presentation.urls",
@@ -2791,7 +2791,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a candidate link image flag that is not yes or no",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting candidates\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "candidate.presentation.urls",
@@ -2802,7 +2802,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a candidate link kind that is not text",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting candidates\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "candidate.presentation.urls",
@@ -2813,7 +2813,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
   "case": "The import refuses a candidate link title that is not text",
-  "rationale": "The import is refused by its task: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110, called from windmill postgres/election_event.rs:53 and postgres/candidate.rs:96). The task log names only the failing step, because windmill formats the error with Display (services/import/import_election_event.rs:2087), and step-cli says only that the task failed (step-cli commands/import_election_event.rs:63); the case checks that answer and that no election of the case was stored. The reason is shown by the same structs in settings-refused-by-ballot-builder.robot where they read the value."
+  "rationale": "The import is refused by its task at the step that validates this value: windmill writes the event and its candidates through the typed release structs (sequent-core types/hasura/extra.rs:34-110), and the failed task's log keeps the failing step, here \"Error inserting candidates\" (windmill tasks/import_election_event.rs:71-73, services/import/import_election_event.rs:1585-1587 and :1658-1665), though not serde's reason (:2087). The case checks that step, step-cli's failed-task answer (step-cli commands/import_election_event.rs:63) and that no election with this case file's external id was stored; the unchanged file is the accepted control in the same suite. The reason is shown in lane-core by settings-refused-by-ballot-builder.robot."
  },
  {
   "scope": "candidate",
@@ -3170,474 +3170,474 @@
  {
   "scope": "event.presentation",
   "field": "elections_order",
-  "value": "refused: \"robot-shuffled\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-shuffled\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown election order",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "ceremonies_policy",
-  "value": "refused: \"robot-ceremonies\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-ceremonies\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown ceremonies policy",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "contest_encryption_policy",
-  "value": "refused: \"robot-encryption\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-encryption\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown contest encryption policy",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "decoded_ballot_inclusion_policy",
-  "value": "refused: \"robot-inclusion\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-inclusion\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown decoded ballot inclusion policy",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "delegated_voting_policy",
-  "value": "refused: \"robot-delegation\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-delegation\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown delegated voting policy",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "enrollment",
-  "value": "refused: \"robot-enrollment\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-enrollment\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown enrollment policy",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "otp",
-  "value": "refused: \"robot-otp\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-otp\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown one-time password policy",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "keys_ceremony_policy",
-  "value": "refused: \"robot-keys\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-keys\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown key ceremony policy",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "keys_ceremony_policy",
-  "value": "refused: \"election-event\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"election-event\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a key ceremony policy written in lower case",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "locked_down",
-  "value": "refused: \"robot-lock\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-lock\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown lockdown state",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "publish_policy",
-  "value": "refused: \"robot-publish\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-publish\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown publish policy",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "show_cast_vote_logs",
-  "value": "refused: \"robot-logs\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-logs\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown cast vote log policy",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "voter_certificate_policy",
-  "value": "refused: \"robot-certificates\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-certificates\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown voter certificate policy",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "voter_signing_policy",
-  "value": "refused: \"with-credential\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"with-credential\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses the credential signing policy, which this release does not offer",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "weighted_voting_policy",
-  "value": "refused: \"robot-weights\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-weights\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown weighted voting policy",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "voting_portal_datetime_format",
-  "value": "refused: \"robot-calendar\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-calendar\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown date format",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "show_user_profile",
-  "value": "refused: \"robot-yes-profile\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-yes-profile\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a profile setting that is not yes or no",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "skip_election_list",
-  "value": "refused: \"robot-yes-skip\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-yes-skip\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an election list setting that is not yes or no",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation",
   "field": "i18n",
-  "value": "refused: \"robot-title\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-title\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses event titles that are not translations",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation.custom_urls",
   "field": "login",
-  "value": "refused: 4401",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: 4401",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a custom sign-in address that is not text",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation.custom_urls",
   "field": "enrollment",
-  "value": "refused: 4402",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: 4402",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a custom enrollment address that is not text",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation.custom_urls",
   "field": "saml",
-  "value": "refused: 4403",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: 4403",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a custom SAML address that is not text",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation.materials",
   "field": "policy",
-  "value": "refused: \"robot-materials\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-materials\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown support materials policy",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation.voting_portal_countdown_policy",
   "field": "policy",
-  "value": "refused: {\"policy\": \"robot-countdown\"}",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: {\"policy\": \"robot-countdown\"}",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown countdown policy",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation.voting_portal_countdown_policy",
   "field": "countdown_anticipation_secs",
-  "value": "refused: {\"policy\": \"COUNTDOWN\", \"countdown_anticipation_secs\": -4404}",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: {\"policy\": \"COUNTDOWN\", \"countdown_anticipation_secs\": -4404}",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a countdown that starts after closing time",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "event.presentation.voting_portal_countdown_policy",
   "field": "countdown_alert_anticipation_secs",
-  "value": "refused: {\"policy\": \"COUNTDOWN_WITH_ALERT\", \"countdown_alert_anticipation_secs\": \"robot-a-minute\"}",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: {\"policy\": \"COUNTDOWN_WITH_ALERT\", \"countdown_alert_anticipation_secs\": \"robot-a-minute\"}",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a countdown alert time written as words",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "presentation.language_conf",
   "field": "language_detection_policy",
-  "value": "refused: {\"enabled_language_codes\": [\"en\"], \"default_language_code\": \"en\", \"language_detection_policy\": \"robot-detect\"}",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: {\"enabled_language_codes\": [\"en\"], \"default_language_code\": \"en\", \"language_detection_policy\": \"robot-detect\"}",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses an unknown language detection policy",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "presentation.language_conf",
   "field": "enabled_language_codes",
-  "value": "refused: {\"enabled_language_codes\": \"robot-en\", \"default_language_code\": \"en\"}",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: {\"enabled_language_codes\": \"robot-en\", \"default_language_code\": \"en\"}",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses offered languages given as one text",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "presentation.language_conf",
   "field": "default_language_code",
-  "value": "refused: {\"enabled_language_codes\": [\"en\"], \"default_language_code\": 4405}",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: {\"enabled_language_codes\": [\"en\"], \"default_language_code\": 4405}",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a default language that is not text",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "candidate.presentation",
   "field": "is_disabled",
-  "value": "refused: \"robot-yes-disabled\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-yes-disabled\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a candidate disabled flag that is not yes or no",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "candidate.presentation",
   "field": "is_category_list",
-  "value": "refused: \"robot-yes-category\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-yes-category\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a candidate category list flag that is not yes or no",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "candidate.presentation",
   "field": "is_explicit_blank",
-  "value": "refused: \"robot-yes-blank\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-yes-blank\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a candidate explicit blank flag that is not yes or no",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "candidate.presentation",
   "field": "is_explicit_invalid",
-  "value": "refused: \"robot-yes-invalid\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-yes-invalid\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a candidate explicit invalid flag that is not yes or no",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "candidate.presentation",
   "field": "is_write_in",
-  "value": "refused: \"robot-yes-write-in\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-yes-write-in\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a candidate write-in flag that is not yes or no",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "candidate.presentation",
   "field": "sort_order",
-  "value": "refused: \"robot-first\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-first\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a candidate position written as words",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "candidate.presentation",
   "field": "sort_order",
-  "value": "refused: 1.5",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: 1.5",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a candidate position with a fraction",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "candidate.presentation",
   "field": "i18n",
-  "value": "refused: \"robot-candidate-title\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-candidate-title\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses candidate names that are not translations",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "candidate.presentation",
   "field": "urls",
-  "value": "refused: \"robot-link\"",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: \"robot-link\"",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses candidate links given as one text",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "candidate.presentation.urls",
   "field": "url",
-  "value": "refused: [{\"title\": \"robot-no-address\", \"is_image\": false}]",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: [{\"title\": \"robot-no-address\", \"is_image\": false}]",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a candidate link without an address",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "candidate.presentation.urls",
   "field": "is_image",
-  "value": "refused: [{\"url\": \"https://example.invalid/robot/no-flag\"}]",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: [{\"url\": \"https://example.invalid/robot/no-flag\"}]",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a candidate link without the image flag",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "candidate.presentation.urls",
   "field": "is_image",
-  "value": "refused: [{\"url\": \"https://example.invalid/robot/x\", \"is_image\": \"robot-yes-image\"}]",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: [{\"url\": \"https://example.invalid/robot/x\", \"is_image\": \"robot-yes-image\"}]",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a candidate link image flag that is not yes or no",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "candidate.presentation.urls",
   "field": "kind",
-  "value": "refused: [{\"url\": \"https://example.invalid/robot/x\", \"kind\": 4406, \"is_image\": false}]",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: [{\"url\": \"https://example.invalid/robot/x\", \"kind\": 4406, \"is_image\": false}]",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a candidate link kind that is not text",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  },
  {
   "scope": "candidate.presentation.urls",
   "field": "title",
-  "value": "refused: [{\"url\": \"https://example.invalid/robot/x\", \"title\": 4407, \"is_image\": false}]",
-  "layer": "expected-refusal",
+  "value": "core-library refusal reason: [{\"url\": \"https://example.invalid/robot/x\", \"title\": 4407, \"is_image\": false}]",
+  "layer": "core-library",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
   "case": "The release ballot style builder refuses a candidate link title that is not text",
-  "rationale": "sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the candidate presentation as CandidatePresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
  }
 ]

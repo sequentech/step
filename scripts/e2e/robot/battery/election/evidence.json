@@ -1515,7 +1515,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/contest_stack.robot",
     "case": "Import refuses an unknown contest presentation policy",
-    "rationale": "On the release stack, import-election is refused when windmill stores the document: the import task rejects the value (windmill postgres/election.rs:510 Election::validate, sequent-core types/hasura/extra.rs:64-99, or uuid_validation.rs:11 for keys ceremony ids) and step-cli reports only 'Import election event task failed' (step-cli commands/import_election_event.rs:62-64). The reason did not reach the client or the failed task's log in the first real run, so the case asserts the refusal and that no election from its import file was stored; every accepting import case is the control."
+    "rationale": "On the release stack, windmill's import task refuses the value while storing the document (Election/Contest::validate, sequent-core types/hasura/extra.rs:64-99; uuid_validation.rs:11 for keys ceremony ids). step-cli says 'Failed to create election event: Import election event task failed' (step-cli commands/import_election_event.rs:47,62-64) and the task log written at windmill tasks/import_election_event.rs:71-73 ends with the failing step 'Error inserting contest' (services/import/import_election_event.rs:1652-1656, re-wrapped at :2087, which drops the serde reason). The case asserts both, and that no election from its file was stored; 'Import accepts a known contest presentation policy' is the matched control with a valid value."
   },
   {
     "scope": "contest",
@@ -2406,7 +2406,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/election_stack.robot",
     "case": "Import refuses a keys ceremony reference that is not a UUID",
-    "rationale": "On the release stack, import-election is refused when windmill stores the document: the import task rejects the value (windmill postgres/election.rs:510 Election::validate, sequent-core types/hasura/extra.rs:64-99, or uuid_validation.rs:11 for keys ceremony ids) and step-cli reports only 'Import election event task failed' (step-cli commands/import_election_event.rs:62-64). The reason did not reach the client or the failed task's log in the first real run, so the case asserts the refusal and that no election from its import file was stored; every accepting import case is the control."
+    "rationale": "On the release stack, windmill's import task refuses the value while storing the document (Election/Contest::validate, sequent-core types/hasura/extra.rs:64-99; uuid_validation.rs:11 for keys ceremony ids). step-cli says 'Failed to create election event: Import election event task failed' (step-cli commands/import_election_event.rs:47,62-64) and the task log written at windmill tasks/import_election_event.rs:71-73 ends with the failing step 'Error inserting election' (services/import/import_election_event.rs:1652-1656, re-wrapped at :2087, which drops the serde reason). The case asserts both, and that no election from its file was stored; 'Import accepts a keys ceremony reference that is a UUID' is the matched control with a valid value."
   },
   {
     "scope": "election.presentation",
@@ -2417,7 +2417,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/election_stack.robot",
     "case": "Import refuses an unknown election presentation policy",
-    "rationale": "On the release stack, import-election is refused when windmill stores the document: the import task rejects the value (windmill postgres/election.rs:510 Election::validate, sequent-core types/hasura/extra.rs:64-99, or uuid_validation.rs:11 for keys ceremony ids) and step-cli reports only 'Import election event task failed' (step-cli commands/import_election_event.rs:62-64). The reason did not reach the client or the failed task's log in the first real run, so the case asserts the refusal and that no election from its import file was stored; every accepting import case is the control."
+    "rationale": "On the release stack, windmill's import task refuses the value while storing the document (Election/Contest::validate, sequent-core types/hasura/extra.rs:64-99; uuid_validation.rs:11 for keys ceremony ids). step-cli says 'Failed to create election event: Import election event task failed' (step-cli commands/import_election_event.rs:47,62-64) and the task log written at windmill tasks/import_election_event.rs:71-73 ends with the failing step 'Error inserting election' (services/import/import_election_event.rs:1652-1656, re-wrapped at :2087, which drops the serde reason). The case asserts both, and that no election from its file was stored; 'Import accepts a known election presentation policy' is the matched control with a valid value."
   },
   {
     "scope": "election.status",
@@ -2549,7 +2549,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/election_stack.robot",
     "case": "Import refuses a slate configuration that names a candidate twice",
-    "rationale": "On the release stack, harvest checks the slates of the uploaded document before queuing the import (windmill services/import/import_election_event.rs:1465 validate_imported_slates) and tells the administrator 'Error checking import: ...' (harvest routes/insert_election_event.rs:304-316) followed by the InvalidSlates text 'Invalid slate configuration:' (sequent-core slates/election.rs:40-46); the case asserts that stable part and that nothing was stored."
+    "rationale": "On the release stack, harvest checks the slates of the uploaded document before queuing the import (windmill services/import/import_election_event.rs:1465 validate_imported_slates) and answers 'Error checking import: ...' (harvest routes/insert_election_event.rs:304-316) with the InvalidSlates text (sequent-core slates/election.rs:40-46), whose reason line ends 'a candidate belongs to one slate at most' (slates/mod.rs:431). The case asserts that reason and that nothing was stored."
   },
   {
     "scope": "election.annotations.sequent.slates",
@@ -2858,5 +2858,38 @@
     "suite": "scripts/e2e/robot/battery/election/slates.robot",
     "case": "An unknown slate field is refused by the release ballot style builder",
     "rationale": "sequent-core ballot_style.rs:40 create_ballot_style refuses the slate configuration through slates::check_ballot_style; the case asserts the problem text. Windmill's publication service is not run in lane-core (ancestor-area contests, the packed ballot size refusal, validate_elections_slates and datafix stripping in windmill services/ballot_styles/ballot_style.rs), so a publication refusal or acceptance on the stack is shown only by election_stack.robot."
+  },
+  {
+    "scope": "election",
+    "field": "keys_ceremony_id",
+    "value": "6f1d2c3a-4b5e-4f60-8a71-92b3c4d5e6f7",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/election_stack.robot",
+    "case": "Import accepts a keys ceremony reference that is a UUID",
+    "rationale": "On the release stack, import-election accepted the same fixture with a valid value and the case reads it back from the stored row; matched control for the refusal case of this field."
+  },
+  {
+    "scope": "election.presentation",
+    "field": "audit_button_cfg",
+    "value": "show",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/election_stack.robot",
+    "case": "Import accepts a known election presentation policy",
+    "rationale": "On the release stack, import-election accepted the same fixture with a valid value and the case reads it back from the stored row; matched control for the refusal case of this field."
+  },
+  {
+    "scope": "contest.presentation",
+    "field": "over_vote_policy",
+    "value": "allowed",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/contest_stack.robot",
+    "case": "Import accepts a known contest presentation policy",
+    "rationale": "On the release stack, import-election accepted the same fixture with a valid value and the case reads it back from the stored row; matched control for the refusal case of this field."
   }
 ]

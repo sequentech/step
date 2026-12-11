@@ -36,16 +36,16 @@ The stored key ceremony for one election is not marked event-wide
     Then the key ceremony should be started
     And the stored key ceremony has    name=Mayor only    event-wide=False
 
-The service refuses a key ceremony threshold of one trustee and stores no ceremony
+Starting the key ceremony with threshold 1 instead of 2 is refused and stores no ceremony
     [Tags]    expected-refusal    layer:expected-refusal
-    When the administrator starts an event-wide automatic key ceremony named "Too low" with threshold 1
-    Then step-cli should report "Failed to start Keys Ceremony" without the reason
+    When the administrator starts an event-wide automatic key ceremony named "Mayoral keys" with threshold 1
+    Then step-cli should report "Failed to start Keys Ceremony" from a refusal answered in plain text
     And the event has 0 stored key ceremonies
 
-The service refuses a key ceremony threshold above the number of trustees and stores no ceremony
+Starting the key ceremony with threshold 3 instead of 2 is refused and stores no ceremony
     [Tags]    expected-refusal    layer:expected-refusal
-    When the administrator starts an event-wide automatic key ceremony named "Too high" with threshold 3
-    Then step-cli should report "Failed to start Keys Ceremony" without the reason
+    When the administrator starts an event-wide automatic key ceremony named "Mayoral keys" with threshold 3
+    Then step-cli should report "Failed to start Keys Ceremony" from a refusal answered in plain text
     And the event has 0 stored key ceremonies
 
 The service refuses a second event-wide key ceremony and keeps only the first
@@ -53,7 +53,7 @@ The service refuses a second event-wide key ceremony and keeps only the first
     Given the administrator starts an event-wide automatic key ceremony named "First" with threshold 2
     And the key ceremony should be started
     When the administrator starts an event-wide automatic key ceremony named "Second" with threshold 2
-    Then step-cli should report "Failed to start Keys Ceremony" without the reason
+    Then step-cli should report "Failed to start Keys Ceremony" from a refusal answered in plain text
     And the event has 1 stored key ceremonies
 
 *** Keywords ***

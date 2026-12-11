@@ -82,14 +82,32 @@ Import refuses a keys ceremony reference that is not a UUID
     Given a synthetic election event with 1 eligible voters
     And the election setting "keys_ceremony_id" is "first-ceremony"
     Then importing the election event should be refused
+    And the import refusal should report "Failed to create election event: Import election event task failed"
+    And the failed import task should name the step "Error inserting election"
     And no election from this case's import file should be stored
+
+Import accepts a keys ceremony reference that is a UUID
+    [Tags]    scope:election    field:keys_ceremony_id    layer:import-persistence-publication-contract
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "keys_ceremony_id" is "6f1d2c3a-4b5e-4f60-8a71-92b3c4d5e6f7"
+    When the administrator imports the election event
+    Then the stored election setting "keys_ceremony_id" should be "6f1d2c3a-4b5e-4f60-8a71-92b3c4d5e6f7"
 
 Import refuses an unknown election presentation policy
     [Tags]    scope:election.presentation    field:audit_button_cfg    layer:expected-refusal
     Given a synthetic election event with 1 eligible voters
     And the election setting "presentation.audit_button_cfg" is "sometimes"
     Then importing the election event should be refused
+    And the import refusal should report "Failed to create election event: Import election event task failed"
+    And the failed import task should name the step "Error inserting election"
     And no election from this case's import file should be stored
+
+Import accepts a known election presentation policy
+    [Tags]    scope:election.presentation    field:audit_button_cfg    value:show    layer:import-persistence-publication-contract
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "presentation.audit_button_cfg" is "show"
+    When the administrator imports the election event
+    Then the stored election setting "presentation.audit_button_cfg" should be "show"
 
 Import keeps the tally permission allowed
     [Tags]    scope:election.status    field:allow_tally    value:allowed    layer:import-persistence-publication-contract
@@ -190,6 +208,7 @@ Import refuses a slate configuration that names a candidate twice
     And the election slate configuration is    {"version": 1, "slates": [{"id": "blue", "name": {"en": "Blue team"}, "members": {"{contest}": ["{Alice}"]}}, {"id": "green", "name": {"en": "Green team"}, "members": {"{contest}": ["{Alice}"]}}]}
     Then importing the election event should be refused
     And the import refusal should report "Error checking import: Invalid slate configuration"
+    And the import refusal should report "a candidate belongs to one slate at most"
     And no election from this case's import file should be stored
 
 Publishing again is refused when a slate changed after voting started

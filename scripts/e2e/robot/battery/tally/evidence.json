@@ -67,17 +67,6 @@
   },
   {
     "scope": "area",
-    "field": "parent_id",
-    "value": "Region",
-    "layer": "tally-behaviour",
-    "state": "observed",
-    "kind": "configurable",
-    "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
-    "case": "S4 Full election on the stack: an approved paper count changes the winner and Region stores only its own empty result",
-    "rationale": "Through the full stack tally the contest counts North and South inside Region, and Region, with no voters of its own, stores its own result Alice 0, Bob 0, Carol 0: windmill stores each area's own result only (packages/velvet/src/pipes/generate_reports/generate_reports.rs:571-577, packages/windmill/src/services/ceremonies/results.rs:437-438). The roll-up itself is observed in velvet."
-  },
-  {
-    "scope": "area",
     "field": "area_contest_ids",
     "value": "North, South",
     "layer": "import-persistence-publication-contract",
@@ -304,8 +293,8 @@
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
-    "case": "The service refuses a key ceremony threshold of one trustee and stores no ceremony",
-    "rationale": "Refused with 'invalid threshold, minimum is 2' (packages/windmill/src/services/ceremonies/keys_ceremony.rs:390). harvest passes the refusal on as plain text (packages/harvest/src/routes/keys_ceremony.rs:262-336), so the case asserts the refusal and the number of stored ceremonies. On the stack step-cli reports only its own failure line with Hasura's \"not a valid json response from webhook\" (packages/step-cli/src/commands/start_key_ceremony.rs:65, tally_sheet.rs:374,383); the reason is not exposed through step-cli or the admin portal."
+    "case": "Starting the key ceremony with threshold 1 instead of 2 is refused and stores no ceremony",
+    "rationale": "Matched with the accepted control \"The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes\": same event-wide automatic ceremony, same name and the same two trustees, threshold 1 instead of 2. windmill refuses thresholds outside 2..trustees (packages/windmill/src/services/ceremonies/keys_ceremony.rs:389-391); harvest answers in plain text (packages/harvest/src/routes/keys_ceremony.rs:262-336), so the case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker and that no ceremony is stored."
   },
   {
     "scope": "keys_ceremony",
@@ -315,8 +304,8 @@
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
-    "case": "The service refuses a key ceremony threshold above the number of trustees and stores no ceremony",
-    "rationale": "A threshold above the two trustees is refused (packages/windmill/src/services/ceremonies/keys_ceremony.rs:389-391). harvest passes the refusal on as plain text (packages/harvest/src/routes/keys_ceremony.rs:262-336), so the case asserts the refusal and the number of stored ceremonies. On the stack step-cli reports only its own failure line with Hasura's \"not a valid json response from webhook\" (packages/step-cli/src/commands/start_key_ceremony.rs:65, tally_sheet.rs:374,383); the reason is not exposed through step-cli or the admin portal."
+    "case": "Starting the key ceremony with threshold 3 instead of 2 is refused and stores no ceremony",
+    "rationale": "Matched with the accepted control \"The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes\": same event-wide automatic ceremony, same name and the same two trustees, threshold 3 instead of 2. windmill refuses thresholds outside 2..trustees (packages/windmill/src/services/ceremonies/keys_ceremony.rs:389-391); harvest answers in plain text (packages/harvest/src/routes/keys_ceremony.rs:262-336), so the case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker and that no ceremony is stored."
   },
   {
     "scope": "keys_ceremony",
@@ -382,7 +371,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
     "case": "The service refuses a second event-wide key ceremony and keeps only the first",
-    "rationale": "A second event-wide ceremony is refused (packages/windmill/src/services/ceremonies/keys_ceremony.rs:412-418). harvest passes the refusal on as plain text (packages/harvest/src/routes/keys_ceremony.rs:262-336), so the case asserts the refusal and the number of stored ceremonies. On the stack step-cli reports only its own failure line with Hasura's \"not a valid json response from webhook\" (packages/step-cli/src/commands/start_key_ceremony.rs:65, tally_sheet.rs:374,383); the reason is not exposed through step-cli or the admin portal."
+    "rationale": "A second event-wide ceremony is refused (packages/windmill/src/services/ceremonies/keys_ceremony.rs:412-418). harvest passes the refusal on as plain text (packages/harvest/src/routes/keys_ceremony.rs:262-336), so the case asserts the refusal and the number of stored ceremonies. The case requires step-cli's own failure line and Hasura's \"not a valid json response from webhook\" (packages/step-cli/src/commands/start_key_ceremony.rs:65, tally_sheet.rs:374,383); the reason is not exposed through step-cli or the admin portal."
   },
   {
     "scope": "keys_ceremony",
@@ -470,7 +459,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/sheets_stack.robot",
     "case": "The service refuses a second review of an approved paper count and the stored count stays approved",
-    "rationale": "harvest answers 409 in plain text (packages/harvest/src/routes/tally_sheets.rs:298-309); the case asserts the refusal and that the stored sheet stays approved, version 1, not withdrawn. On the stack step-cli reports only its own failure line with Hasura's \"not a valid json response from webhook\" (packages/step-cli/src/commands/start_key_ceremony.rs:65, tally_sheet.rs:374,383); the reason is not exposed through step-cli or the admin portal."
+    "rationale": "harvest answers 409 in plain text (packages/harvest/src/routes/tally_sheets.rs:298-309); the case asserts the refusal and that the stored sheet stays approved, version 1, not withdrawn. The case requires step-cli's own failure line and Hasura's \"not a valid json response from webhook\" (packages/step-cli/src/commands/start_key_ceremony.rs:65, tally_sheet.rs:374,383); the reason is not exposed through step-cli or the admin portal."
   },
   {
     "scope": "tally_sheet",
@@ -558,7 +547,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/sheets_stack.robot",
     "case": "The service refuses a paper count with more votes than its census and stores no count",
-    "rationale": "harvest refuses the content (packages/harvest/src/routes/tally_sheets.rs:153-162; packages/sequent-core/src/services/tally_sheet_validation.rs:182) in plain text that Hasura does not pass on, so the case asserts the refusal and that no sheet was stored. On the stack step-cli reports only its own failure line with Hasura's \"not a valid json response from webhook\" (packages/step-cli/src/commands/start_key_ceremony.rs:65, tally_sheet.rs:374,383); the reason is not exposed through step-cli or the admin portal."
+    "rationale": "harvest refuses the content (packages/harvest/src/routes/tally_sheets.rs:153-162; packages/sequent-core/src/services/tally_sheet_validation.rs:182) in plain text that Hasura does not pass on, so the case asserts the refusal and that no sheet was stored. The case requires step-cli's own failure line and Hasura's \"not a valid json response from webhook\" (packages/step-cli/src/commands/start_key_ceremony.rs:65, tally_sheet.rs:374,383); the reason is not exposed through step-cli or the admin portal."
   },
   {
     "scope": "tally_sheet",

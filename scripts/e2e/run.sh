@@ -8,11 +8,12 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"
 original=("$@")
 keep=false down=false images=true build=true dry_only=false nightly=false build_only=false
+save_images='' load_images=''
 lanes=core,plurality,stack,browser
 filters=() includes=() paths=
 usage='run.sh [--suite robot] [--lanes core,plurality,stack,browser] [--paths DIR,...]
        [--include TAG] [--exclude TAG] [--test NAME] [--nightly] [--keep] [--skip-images]
-       [--skip-build] [--build-only] [--dry-run-only] | --down'
+       [--skip-build] [--build-only] [--save-images DIR] [--load-images DIR] [--dry-run-only] | --down'
 while (($#)); do
     case "$1" in
         --suite) [[ ${2:-} == robot ]] || { echo 'Use --suite robot' >&2; exit 2; }; shift ;;
@@ -27,6 +28,8 @@ while (($#)); do
         --keep) keep=true ;;
         --down) down=true ;;
         --skip-images) images=false ;;
+        --save-images) save_images=${2:?--save-images needs a directory}; shift ;;
+        --load-images) load_images=${2:?--load-images needs a directory}; images=false; shift ;;
         --skip-build) build=false ;;
         --help|-h) echo "$usage"; exit 0 ;;
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
@@ -126,6 +129,32 @@ compose() {
     docker compose -p "$STEP_E2E_PROJECT" --env-file .devcontainer/.env.development \
         --profile full --profile e2e "${files[@]}" "$@"
 }
+# Image builds and pulls fetch from registries and package mirrors; only they are retried, and
+# only after a transient network error (scripts/e2e/transient_retry.py).
+fetching() {
+    python3 scripts/e2e/transient_retry.py --attempts "${STEP_E2E_FETCH_ATTEMPTS:-3}" \
+        --delays "${STEP_E2E_FETCH_DELAYS:-30,90}" -- docker compose -p "$STEP_E2E_PROJECT" \
+        --env-file .devcontainer/.env.development --profile full --profile e2e "${files[@]}" "$@"
+}
+# images_of built|buildable|pulled SERVICE...: the images these services build, the services
+# that build one, or the services whose image no service builds.
+images_of() {
+    compose config --format json | python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+built = {s["image"] for s in services.values() if s.get("build")}
+for name in sys.argv[2:]:
+    service = services.get(name)
+    if service is None:
+        continue
+    if sys.argv[1] == "built" and service.get("build"):
+        print(service["image"])
+    elif sys.argv[1] == "buildable" and service.get("build"):
+        print(name)
+    elif sys.argv[1] == "pulled" and service["image"] not in built:
+        print(name)
+' "$@"
+}
 teardown() {
     compose down --volumes --remove-orphans --timeout 20 && rm -f -- "$marker"
 }
@@ -178,8 +207,41 @@ if $build_only; then
 elif $stack_lanes; then
     free_space "stack run" || exit 1
 fi
+image_services=(postgres postgres-b3 configure-minio keycloak harvest immudb)
+stack_images=() extra_images=()
+while IFS= read -r image; do stack_images+=("$image"); done < <(images_of built "${image_services[@]}")
+while IFS= read -r image; do extra_images+=("$image"); done \
+    < <(images_of built ${extra_services[@]+"${extra_services[@]}"})
+if [[ -n $load_images ]]; then
+    for archive in "$load_images"/*.tar.zst; do
+        [[ -f $archive ]] || { echo "No image archive in $load_images" >&2; exit 1; }
+        echo "Loading $archive"
+        zstd -dc -- "$archive" | docker load
+    done
+fi
 if $images; then
-    compose build postgres postgres-b3 configure-minio keycloak harvest immudb ${extra_services[@]+"${extra_services[@]}"}
+    buildable=()
+    while IFS= read -r service; do buildable+=("$service"); done \
+        < <(images_of buildable "${image_services[@]}" ${extra_services[@]+"${extra_services[@]}"})
+    fetching build "${buildable[@]}"
+else
+    missing=()
+    for image in "${stack_images[@]}" ${extra_images[@]+"${extra_images[@]}"}; do
+        docker image inspect "$image" > /dev/null 2>&1 || missing+=("$image")
+    done
+    if ((${#missing[@]})); then
+        echo "Missing image(s): ${missing[*]}. Build them (run.sh without --skip-images) or load" \
+            "the build job's archives with --load-images; the stack never builds them itself." >&2
+        exit 1
+    fi
+fi
+if [[ -n $save_images ]]; then
+    mkdir -p "$save_images"
+    docker save "${stack_images[@]}" | zstd -T0 -3 -q -o "$save_images/stack-images.tar.zst"
+    if ((${#extra_images[@]})); then
+        docker save "${extra_images[@]}" | zstd -T0 -3 -q -o "$save_images/overlay-images.tar.zst"
+    fi
+    ls -l "$save_images"
 fi
 if $build && $stack_lanes; then scripts/e2e/build.sh; elif $build; then scripts/e2e/build.sh --core-only; fi
 if $stack_lanes; then
@@ -215,8 +277,14 @@ stack_ready() {
     fi
 }
 robot_in() {
-    local service=$1 lane=$2 watchdog=''
+    local service=$1 lane=$2 watchdog='' lane_env=()
     shift 2
+    # The browser opens the admin portal on the origin its realm client registers for every route
+    # (http://localhost:3002/*); real runs refused deep routes on 127.0.0.1:3002. Only this lane's
+    # driver gets it: windmill builds event realms from the project's ADMIN_PORTAL_URL.
+    if [[ $lane == browser ]]; then
+        lane_env=(--env "ADMIN_PORTAL_URL=${STEP_E2E_ADMIN_PORTAL_URL:-http://localhost:3002}")
+    fi
     mkdir -p "$results/$lane"
     local container="$STEP_E2E_PROJECT-robot-$lane"
     # Past the lane budget Robot gets SIGINT inside its container (tini passes it on): it stops,
@@ -235,7 +303,7 @@ robot_in() {
         watchdog=$!
     fi
     compose run --rm --no-deps --name "$container" --volume "$libraries:/opt/robot-framework:ro" \
-        --env PYTHONPATH=/opt/robot-framework "$service" -m robot --pythonpath . \
+        --env PYTHONPATH=/opt/robot-framework ${lane_env[@]+"${lane_env[@]}"} "$service" -m robot --pythonpath . \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
     if [[ -n $watchdog ]]; then kill "$watchdog" 2>/dev/null || true; fi
 }
@@ -304,7 +372,12 @@ if selected core; then
 fi
 $stack_lanes || exit 0
 
-compose up --detach --wait --wait-timeout 900 "${services[@]}" ${extra_services[@]+"${extra_services[@]}"}
+pulled=()
+while IFS= read -r service; do pulled+=("$service"); done \
+    < <(images_of pulled "${services[@]}" ${extra_services[@]+"${extra_services[@]}"})
+if ((${#pulled[@]})); then fetching pull --quiet "${pulled[@]}"; fi
+compose up --detach --wait --wait-timeout 900 --no-build --pull never "${services[@]}" \
+    ${extra_services[@]+"${extra_services[@]}"}
 bootstrap() { compose run --rm --no-deps driver -m scripts.e2e.journeys.bootstrap; }
 if bootstrap; then
     :

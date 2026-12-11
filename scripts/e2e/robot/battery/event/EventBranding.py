@@ -15,6 +15,8 @@ from robot.api import logger
 from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
+from scripts.e2e.robot.battery.portal import browser_session as session
+
 ROOT = Path(__file__).resolve().parents[5]
 LOGOS = {
     "the platform logo": ROOT / "packages/ui-essentials/public/Sequent_logo.svg",
@@ -102,3 +104,14 @@ class EventBranding:
         if actual != value:
             raise AssertionError(f"{name}'s title has letter spacing {actual!r}, not {value!r}")
         logger.info(f"{name}'s title has letter spacing {value}.")
+
+    @keyword("a screenshot of the header logo named ${shot} is saved")
+    def screenshot_logo(self, shot):
+        """Only the header logo, not the header's voter details."""
+        session.screenshot(self.page, name=f"browser/{shot}", element=self.page.locator(HEADER_LOGO))
+
+    @keyword("a screenshot of candidate ${name}'s title named ${shot} is saved")
+    def screenshot_title(self, name, shot):
+        session.screenshot(
+            self.page, name=f"browser/{shot}", element=self.page.locator(VOTING_TITLE, has_text=name)
+        )

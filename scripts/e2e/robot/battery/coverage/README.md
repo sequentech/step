@@ -37,13 +37,24 @@ the scope are reported as "outside run scope" and never fail.
 
 `--strict` exits 1 when any of these hold:
 
-- there is no output;
+- there is no output, or a given output does not exist;
+- a shard named with `--expect-shard NAME=LANE[,LANE]` has no output for a lane under
+  `--shards-dir`/`--shard-prefix`NAME`/robot/`LANE; the problem names the shard;
 - an output is unreadable, for example cut off when its run died; the problem names the lane;
 - an output holds no executed test;
 - a required lane has no output;
+- any case in an output failed or skipped, whether a row needs it or not;
 - an in-scope case, row, finite level or family member is not PASS (FAIL, SKIP, NOT RUN or a
   failing known defect);
-- MISSING cases, rows or levels without any entry, schema errors or invalid family files.
+- MISSING cases, rows or levels without any entry, schema errors or invalid family files;
+- a battery case named by no evidence or family entry and not listed, with a reason, in
+  `supplementary.json`.
+
+The report also gives each row and each finite level its strongest evidence, over all entries and
+over the passing ones: behaviour, admin authoring only, refusal only, or read-back only. A refusal
+is an `expected-refusal` entry or a value written `refused: "<value>"` (the import) or
+`core-library refusal reason: "<value>"` (the core library); whatever its layer, it never counts
+as behaviour.
 
 A required case that did not run therefore fails strict mode. `--report-only` writes the same
 report and exits 0, except on denominator drift.

@@ -40,7 +40,7 @@ The voting portal header shows the event's own logo
     And the event setting "presentation.platform_branding_policy" is "show"
     When the ballot of the imported event is open for its voter
     Then the header logo should be the address "https://example.invalid/robot/event-logo.png"
-    And a screenshot named branding-event-logo is saved
+    And a screenshot of the header logo named branding-event-logo is saved
     And the voter chooses Alice and the challenged ballot selects her by candidate ID
 
 Without an event logo the voting portal header shows the platform logo and version
@@ -103,7 +103,7 @@ The event's style sheet changes how the voting portal shows candidate names
     And the event setting "presentation.css" is ".candidate-title { letter-spacing: 7px; }"
     When the ballot of the imported event is open for its voter
     Then the letter spacing of candidate Alice should be "7px"
-    And a screenshot named branding-event-css is saved
+    And a screenshot of candidate Alice's title named branding-event-css is saved
     And the voter chooses Alice and the challenged ballot selects her by candidate ID
 
 Without a style sheet the voting portal shows candidate names with normal spacing

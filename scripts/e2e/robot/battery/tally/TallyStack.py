@@ -24,6 +24,7 @@ from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Ou
 CANDIDATES = ("Alice", "Bob", "Carol")
 CHANNELS = ("PAPER", "POSTAL", "IN_PERSON")
 ERROR_LINE = re.compile(r"^Error!.*$", re.MULTILINE)
+PLAIN_TEXT_REFUSAL = "not a valid json response from webhook"
 SHARED_STATE = ("event", "elections", "contest", "names", "area_ids", "area_names", "voters", "tag", "document", "overlay")
 _SHARED = {}
 _SHARED_FAILURES = {}
@@ -365,13 +366,16 @@ class TallyStack(BatteryElection):
             )
         logger.info(outcome.describe())
 
-    @keyword('step-cli should report "${text}" without the reason')
-    def refused_without_reason(self, text):
+    @keyword('step-cli should report "${text}" from a refusal answered in plain text')
+    def refused_in_plain_text(self, text):
         """harvest answers these refusals in plain text (packages/harvest/src/routes/tally_sheets.rs:153-162,
-        298-309; packages/harvest/src/routes/keys_ceremony.rs:262-336). Hasura relays only "not a valid
-        json response from webhook", so neither step-cli nor the admin portal sees the reason, and the
-        case asserts the refusal together with the stored state it leaves."""
+        298-309; packages/harvest/src/routes/keys_ceremony.rs:262-336). Hasura (graphql-engine v2.33.1,
+        .devcontainer/docker-compose-base.yml:213) turns a handler answer that is not JSON into the GraphQL
+        error "not a valid json response from webhook", which step-cli prints after its own failure line.
+        A transport failure never reaches the handler and carries no such marker. The reason itself is
+        not exposed, so each case also asserts the stored state the refusal leaves."""
         self.refused_mentioning(text)
+        self.refused_mentioning(PLAIN_TEXT_REFUSAL)
 
     @keyword("no tally sheet is stored for the event")
     def no_sheets(self):

@@ -51,7 +51,16 @@ Import refuses an unknown contest presentation policy
     Given a synthetic election event with 1 eligible voters
     And the contest setting "presentation.over_vote_policy" is "bogus"
     Then importing the election event should be refused
+    And the import refusal should report "Failed to create election event: Import election event task failed"
+    And the failed import task should name the step "Error inserting contest"
     And no election from this case's import file should be stored
+
+Import accepts a known contest presentation policy
+    [Tags]    scope:contest.presentation    field:over_vote_policy    value:allowed    layer:import-persistence-publication-contract
+    Given a synthetic election event with 1 eligible voters
+    And the contest setting "presentation.over_vote_policy" is "allowed"
+    When the administrator imports the election event
+    Then the stored contest setting "presentation.over_vote_policy" should be "allowed"
 
 Two winning candidates are elected in order of their totals
     [Tags]    scope:contest    field:winning_candidates_num    value:2    layer:tally-behaviour

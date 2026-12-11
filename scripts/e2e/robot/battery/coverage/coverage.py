@@ -41,11 +41,27 @@ CASE_STATES = {"observed", "read-back"}
 KINDS = {"configurable", "container", "alias", "output", "immutable"}
 LANES = ("core", "stack", "browser")
 KEYWORD_TYPES = {"KEYWORD", "SETUP", "TEARDOWN"}
+STANDARD_LIBRARIES = {"BuiltIn", "Collections", "DateTime", "Dialogs", "OperatingSystem", "Process",
+                      "Screenshot", "String", "Telnet", "XML"}  # fmt: skip
+# BuiltIn keywords --dryrun executes rather than marking NOT RUN.
+DRY_RUN_EXECUTED = re.compile(
+    r"^(Run Keyword.*|Run Keywords|Repeat Keyword|Wait Until Keyword Succeeds|Import (Library|Resource|Variables)"
+    r"|Set Library Search Order|Keyword Should Exist)$",
+    re.I,
+)
 VERDICTS = ("PASS", "FAIL", "SKIP", "NOT RUN", "MISSING")
 ROW_CLASSES = (
     "verified", "unreachable", "known defect", "failed", "skipped", "not run in scope",
     "outside run scope", "missing case", "no entry",
 )  # fmt: skip
+# What the strongest entry of a row or level shows, strongest first. A refusal, by the
+# import or by the core library, shows only that an invalid value is refused.
+EVIDENCE_CLASSES = ("behaviour", "admin authoring only", "refusal only", "read-back only", "none")
+BEHAVIOUR_LAYERS = {"portal-behaviour", "service-behaviour", "tally-behaviour", "core-library"}
+# An import refusal's value is 'refused: "<value>"'; a core-library refusal's is
+# 'core-library refusal reason: "<value>"', so it cannot stand for the import's.
+REFUSAL_VALUE = re.compile(r"^(refused|core-library refusal reason)\b")
+SUPPLEMENTARY = "coverage/supplementary.json"
 SOURCE_LINE = re.compile(r"[\w./-]+\.\w+:\d+")
 LEVEL = re.compile(r"`([^`]+)`")
 
@@ -177,7 +193,11 @@ def any_leaf_ran(items):
 
     In a --dryrun output user keywords and control structures report PASS while
     every library keyword below them is NOT RUN; statements such as RETURN
-    report PASS too, so only keyword calls count.
+    report PASS too, so only keyword calls count. The dry run does execute the
+    Run Keyword family, which then reports PASS without running its argument,
+    so those never count, nor do calls of unknown keywords. A standard library
+    keyword that passed is not evidence either; one that skipped or failed is,
+    because the dry run leaves Skip and Fail NOT RUN.
     """
     for item in items:
         if not item or not hasattr(item, "status"):
@@ -186,9 +206,18 @@ def any_leaf_ran(items):
         if children:
             if any_leaf_ran(children):
                 return True
-        elif getattr(item, "type", "") in KEYWORD_TYPES and item.status in ("PASS", "FAIL", "SKIP"):
+        elif getattr(item, "type", "") in KEYWORD_TYPES and leaf_ran(item):
             return True
     return False
+
+
+def leaf_ran(keyword):
+    owner = getattr(keyword, "owner", None)
+    if not owner or (owner == "BuiltIn" and DRY_RUN_EXECUTED.match(keyword.name or "")):
+        return False
+    if owner in STANDARD_LIBRARIES:
+        return keyword.status in ("FAIL", "SKIP")
+    return keyword.status in ("PASS", "FAIL", "SKIP")
 
 
 def output_lane(path):
@@ -196,18 +225,16 @@ def output_lane(path):
     return name if name in LANES else None
 
 
-def output_problems(outputs, executed, scope):
+def output_problems(outputs, executed, scope, labels=None):
     problems = []
     if not outputs:
         problems.append("No Robot output.xml was given, so no case can be verified")
     for output, count in executed.items():
+        where = (labels or {}).get(output) or f"Lane {output_lane(output) or 'unknown'}"
         if isinstance(count, str):
-            problems.append(
-                f"Lane {output_lane(output) or 'unknown'}: {output} is unreadable, "
-                f"probably cut off when its run died ({count})"
-            )
+            problems.append(f"{where}: {output} is unreadable, probably cut off when its run died ({count})")
         elif count == 0:
-            problems.append(f"{output} holds no executed test (empty or --dryrun)")
+            problems.append(f"{where}: {output} holds no executed test (empty or --dryrun)")
     present = {output_lane(output) for output in outputs}
     for lane in scope.lanes:
         if lane not in present:
@@ -261,6 +288,60 @@ def entry_errors(entry, known):
     if entry["state"] != "unreachable" and not (entry.get("suite") and entry.get("case")):
         errors.append(f"{where}: {entry['state']} needs a suite and a case")
     return errors
+
+
+def evidence_class(entry):
+    """What one entry can show about its row, whatever its verdict."""
+    if entry["state"] not in CASE_STATES:
+        return "none"
+    if REFUSAL_VALUE.match(str(entry["value"])) or entry["layer"] == "expected-refusal":
+        return "refusal only" if entry["state"] == "observed" else "read-back only"
+    if entry["state"] == "observed" and entry["layer"] in BEHAVIOUR_LAYERS:
+        return "behaviour"
+    if entry["state"] == "observed" and entry["layer"] == "admin-authoring":
+        return "admin authoring only"
+    return "read-back only"
+
+
+def strongest(entries, passing=False):
+    found = {evidence_class(e) for e in entries if not passing or e.get("class") == "verified"}
+    return next((name for name in EVIDENCE_CLASSES if name in found), "none")
+
+
+def referenced_cases(entries, base):
+    cases = {(e.get("suite"), e.get("case")) for e in entries if e.get("suite") and e.get("case")}
+    for path in base.glob("*/family.json"):
+        try:
+            family = json.loads(path.read_text())
+        except json.JSONDecodeError:
+            continue
+        for item in (family.get("rows") or []) + (family.get("open_rules") or []) + (family.get("refusals") or []):
+            cases.add((item.get("suite", family.get("suite")), item.get("case")))
+    return cases
+
+
+def case_reference_problems(entries, base):
+    """Every battery case is named by evidence or a family, or listed as supplementary with a reason."""
+    problems = []
+    cases = [(relative(p), name) for p in sorted(base.rglob("*.robot")) for name in suite_cases(relative(p)) or {}]
+    referenced = referenced_cases(entries, base)
+    listed, where = {}, base / SUPPLEMENTARY
+    if where.is_file():
+        for item in json.loads(where.read_text()):
+            key = (item.get("suite"), item.get("case"))
+            if not str(item.get("reason", "")).strip():
+                problems.append(f"{relative(where)}: {key[1]!r} needs a reason")
+            if key in referenced:
+                problems.append(f"{relative(where)}: {key[1]!r} is also named by evidence or a family")
+            listed[key] = item
+    known = set(cases)
+    problems += [f"{relative(where)}: {case!r} is not in {suite}" for suite, case in listed if (suite, case) not in known]
+    problems += [
+        f"{suite}: case {case!r} is named by no evidence or family entry and not listed in {SUPPLEMENTARY}"
+        for suite, case in cases
+        if (suite, case) not in referenced and (suite, case) not in listed
+    ]
+    return problems
 
 
 def entry_class(entry):
@@ -401,7 +482,7 @@ def check_family(path, verdicts, scope):
     }  # fmt: skip
 
 
-def build_report(outputs, scope, base=BATTERY):
+def build_report(outputs, scope, base=BATTERY, labels=None, missing=()):
     excluded = {}
     rows = index_rows(excluded=excluded)
     known = {(row["scope"], row["field"]) for row in rows}
@@ -418,9 +499,12 @@ def build_report(outputs, scope, base=BATTERY):
             f"{EXPECTED_SCOPES}, {EXPECTED_DOMAINS} and {EXPECTED_LEVELS}"
         )
     verdicts, executed = read_outputs(outputs)
-    failures += output_problems(outputs, executed, scope)
+    failures += list(missing) + output_problems(outputs, executed, scope, labels)
+    failures += [f"{suite}: {case!r} is {verdict}" for (suite, case), verdict in verdicts.items()
+                 if verdict in ("FAIL", "SKIP")]  # fmt: skip
     entries, errors = load_evidence(base)
     problems += errors
+    problems += case_reference_problems(entries, base)
     by_row = defaultdict(list)
     for entry in entries:
         entry_problems = entry_errors(entry, known)
@@ -444,19 +528,23 @@ def build_report(outputs, scope, base=BATTERY):
         elif row["class"] not in ("verified", "unreachable", "outside run scope"):
             failures.append(f"{name}: not verified ({row['class']})")
         field_unreachable = any(e["state"] == "unreachable" and e["value"] in ("", "*") for e in mine)
-        values = {}
+        values, value_evidence = {}, {}
         for value in row["discrete"]:
             matching = [e for e in mine if e["value"] == value]
             values[value] = "unreachable" if field_unreachable else row_class(matching)
+            value_evidence[value] = {"declared": strongest(matching), "passing": strongest(matching, True)}
             if values[value] == "no entry":
                 problems.append(f"{name}: value {value} has no case, refusal or rationale")
             elif values[value] not in ("verified", "unreachable", "outside run scope"):
                 failures.append(f"{name}: value {value} not verified ({values[value]})")
-        report_rows.append(dict(row, entries=mine, value_classes=values))
+        evidence = {"declared": strongest(mine), "passing": strongest(mine, True)}
+        report_rows.append(dict(row, entries=mine, value_classes=values, evidence=evidence,
+                                value_evidence=value_evidence))  # fmt: skip
     families = [check_family(path, verdicts, scope) for path in sorted(base.glob("*/family.json"))]
     for family in families:
         problems += family["errors"]
         failures += family["failures"]
+    failures = list(dict.fromkeys(failures))
     report = summarize(report_rows, families, problems, failures, outputs, scope)
     report["index"] = {
         "path": str(INDEX.relative_to(ROOT)),
@@ -512,6 +600,15 @@ def summarize(rows, families, problems, failures, outputs, scope):
         "scope": scope.label(),
         "totals": totals,
         "rows_by_class": {name: by_class.get(name, 0) for name in ROW_CLASSES},
+        "rows_by_evidence": {
+            kind: {name: sum(r["evidence"][kind] == name for r in rows) for name in EVIDENCE_CLASSES}
+            for kind in ("declared", "passing")
+        },
+        "values_by_evidence": {
+            kind: {name: sum(v[kind] == name for r in rows for v in r["value_evidence"].values())
+                   for name in EVIDENCE_CLASSES}
+            for kind in ("declared", "passing")
+        },  # fmt: skip
         "entries_by_state_and_verdict": {state: dict(c) for state, c in by_state.items()},
         "entries_by_layer_and_verdict": {layer: dict(c) for layer, c in by_layer.items()},
         "scopes": {s: dict(c) for s, c in sorted(by_scope.items())},
@@ -545,8 +642,19 @@ def markdown(report):
         "## Rows by class", "",
         "| " + " | ".join(ROW_CLASSES) + " |", "| --- " * len(ROW_CLASSES) + "|",
         "| " + " | ".join(str(report["rows_by_class"][c]) for c in ROW_CLASSES) + " |", "",
-        "## Evidence entries by declared state and verdict", "",
+        "## Strongest evidence", "",
+        "Each row and each release level is counted once, by its strongest entry: behaviour observed, "
+        "admin authoring only, a refused invalid value only (by the import or by the core library), or "
+        "a read-back only. Declared counts every entry; passing counts only entries whose case passed "
+        "in this run.", "",
+        "| | " + " | ".join(EVIDENCE_CLASSES) + " |", "| --- " * (len(EVIDENCE_CLASSES) + 1) + "|",
     ]  # fmt: skip
+    for unit in ("rows", "values"):
+        for kind in ("declared", "passing"):
+            counts = report[f"{unit}_by_evidence"][kind]
+            label = "Rows" if unit == "rows" else "Release levels"
+            lines.append(f"| {label}, {kind} | " + " | ".join(str(counts[c]) for c in EVIDENCE_CLASSES) + " |")
+    lines += ["", "## Evidence entries by declared state and verdict", ""]
     columns = (*VERDICTS, "outside run scope", "no case")
     lines += ["| State | " + " | ".join(columns) + " |", "| --- " * (len(columns) + 1) + "|"]
     for state, counts in report["entries_by_state_and_verdict"].items():
@@ -568,7 +676,7 @@ def markdown(report):
               "| Scope | Field | Row class | Value | Layer | State | Verdict | Robot case or rationale |",
               "| --- | --- | --- | --- | --- | --- | --- | --- |"]  # fmt: skip
     for row in report["rows"]:
-        head = f"| `{row['scope']}` | `{row['field']}` | {row['class']} "
+        head = f"| `{row['scope']}` | `{row['field']}` | {row['class']} ({row['evidence']['passing']}) "
         if not row["entries"]:
             lines.append(head + "| | | | | |")
         for entry in row["entries"]:
@@ -623,13 +731,37 @@ def main(arguments=None):
     parser.add_argument("--require-lanes", default=",".join(LANES),
                         help="comma-separated lanes this run executed: core, stack, browser")  # fmt: skip
     parser.add_argument("--browser-set", choices=("pr", "all"), default="all")
+    parser.add_argument("--shards-dir", type=Path,
+                        help="directory holding one downloaded artifact directory per shard")  # fmt: skip
+    parser.add_argument("--shard-prefix", default="", help="artifact name before the shard name")
+    parser.add_argument("--expect-shard", action="append", default=[], metavar="NAME=LANE[,LANE]",
+                        help="a shard whose lanes must each have an output under --shards-dir")  # fmt: skip
     options = parser.parse_args(arguments)
+    if options.expect_shard and not options.shards_dir:
+        parser.error("--expect-shard needs --shards-dir")
     lanes = tuple(lane for lane in options.require_lanes.split(",") if lane)
     unknown = set(lanes) - set(LANES)
     if unknown:
         parser.error(f"unknown lanes {sorted(unknown)}")
     scope = RunScope(lanes, options.browser_set)
-    report = build_report([p for p in options.robot_output if p.is_file()], scope)
+    outputs, labels, missing = [], {}, []
+    for path in options.robot_output:
+        if path.is_file():
+            outputs.append(path)
+        else:
+            missing.append(f"Robot output {path} does not exist")
+    for expected in options.expect_shard:
+        name, _, shard_lanes = expected.partition("=")
+        if not name or not shard_lanes:
+            parser.error(f"--expect-shard {expected!r} is not NAME=LANE[,LANE]")
+        for lane in shard_lanes.split(","):
+            path = options.shards_dir / f"{options.shard_prefix}{name}" / "robot" / lane / "output.xml"
+            if path.is_file():
+                outputs.append(path)
+                labels[str(path)] = f"Shard {name}, lane {lane}"
+            else:
+                missing.append(f"Shard {name}, lane {lane}: no output.xml (expected {path})")
+    report = build_report(outputs, scope, labels=labels, missing=missing)
     options.report_dir.mkdir(parents=True, exist_ok=True)
     (options.report_dir / "coverage.json").write_text(json.dumps(report, indent=2, default=serializable))
     (options.report_dir / "coverage.md").write_text(markdown(report))

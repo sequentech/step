@@ -9,10 +9,21 @@ auditable-ballot downloads. Robot's log.html and report.html compress their text
 source, output.xml, is what is checked. Exit 1 names each file and finding,
 never the secret itself. --redact-diagnostics first reduces services.txt and
 down.log to their Compose status lines.
+
+A configured value of at least eight characters is refused anywhere, unless it
+is also a Compose service name (TRUSTEE1_PASSWORD is "trustee1"): such values,
+and shorter ones such as the admin test password, are ordinary words in reports
+and are refused where credentials go: after a password, secret or token key or
+flag, in a Keycloak credential, in URL user information (also percent-encoded) or
+curl's -u, and in an Authorization header, also inside escaped JSON.
 """
 
+import base64
+import binascii
+import html
 import re
 import sys
+import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[5]
@@ -31,6 +42,21 @@ RANDOMNESS = re.compile(r'"randomness"\s*:')
 OPENING_NAME = re.compile(r"auditable[-_ ]?ballot|ballot[-_ ]?opening", re.I)
 TEXT = {".xml", ".json", ".md", ".txt", ".log", ".csv", ".yml", ".yaml", ".html"}
 MINIMUM_SECRET = 8
+MINIMUM_POSITIONED_SECRET = 4
+COMPOSE_FILES = ROOT / ".devcontainer"
+SERVICE_NAME = re.compile(r"^  ([a-z0-9][a-z0-9_.-]*):\s*$", re.MULTILINE)
+CREDENTIAL_KEY = r"(?i:password|passwd|pwd|secret|token|credential|api[_-]?key)"
+CREDENTIAL_POSITIONS = (
+    CREDENTIAL_KEY + r"[\w.-]{0,40}[\"']?(?:\s{0,3}[:=]\s{0,3}|\s{1,3})[\"']?(?P<value>%s)(?![\w-])",
+    r"--?[\w-]{0,40}" + CREDENTIAL_KEY + r"[\w-]{0,20}\s{1,3}[\"']?(?P<value>%s)(?![\w-])",
+    r"://[^\s/@:]{0,200}:(?P<value>%s)@",
+    r"(?i:authorization)[\"']?\s{0,3}[:=]\s{0,3}[\"']?(?i:basic\s+|bearer\s+|token\s+)?(?P<value>%s)(?![\w-])",
+    r"(?<![A-Za-z])(?i:pass|pw)[\w.-]{0,20}[\"']?\s{0,3}[:=]\s{0,3}[\"']?(?P<value>%s)(?![\w-])",
+    r"(?:\s-u|--user)[\s=]{1,3}[\"']?[^\s:\"']{0,100}:(?P<value>%s)(?![\w-])",
+    r"\"type\"\s{0,3}:\s{0,3}\"(?i:password)\"[^{}]{0,300}?\"value\"\s{0,3}:\s{0,3}\"(?P<value>%s)\"",
+    r"\"value\"\s{0,3}:\s{0,3}\"(?P<value>%s)\"[^{}]{0,300}?\"type\"\s{0,3}:\s{0,3}\"(?i:password)\"",
+)
+BASIC_CREDENTIALS = re.compile(r"\bbasic\s+([A-Za-z0-9+/]{4,400}={0,2})", re.I)
 # Service diagnostics run.sh writes, line by line in a fixed grammar. Lines outside it are
 # dropped before upload. Their identifier field is a Compose service or container name, and
 # some development credential values equal service names (TRUSTEE1_PASSWORD is "trustee1"),
@@ -74,12 +100,51 @@ def configured_secrets(path=ENV_FILE):
         if line.startswith("#") or not separator or not SECRET_NAME.search(name):
             continue
         value = value.strip().strip("'\"")
-        if len(value) >= MINIMUM_SECRET:
-            secrets[value] = name.strip()
+        if len(value) >= MINIMUM_POSITIONED_SECRET:
+            secrets[value] = " or ".join(filter(None, (secrets.get(value), name.strip())))
     return secrets
 
 
-def findings(directory, secrets):
+def service_names(directory=COMPOSE_FILES):
+    names = set()
+    for compose in Path(directory).glob("docker-compose*.yml"):
+        text = compose.read_text()
+        start = re.search(r"^services:\s*$", text, re.MULTILINE)
+        if start:
+            names.update(SERVICE_NAME.findall(text[start.end() :].split("\nvolumes:")[0]))
+    return names
+
+
+def split_secrets(secrets, services):
+    """Values refused anywhere, and values refused only where credentials go."""
+    anywhere = {v: n for v, n in secrets.items() if len(v) >= MINIMUM_SECRET and v not in services}
+    return anywhere, secrets
+
+
+def positioned(text, secrets):
+    if not secrets:
+        return set()
+    names = set()
+    values = "|".join(re.escape(value) for value in sorted(secrets, key=len, reverse=True))
+    text = html.unescape(text)
+    # JSON logged inside a string escapes its quotes; URL user information may be percent-encoded.
+    readings = {text, text.replace('\\"', '"'), urllib.parse.unquote(text)}
+    for position in CREDENTIAL_POSITIONS:
+        for reading in readings:
+            names.update(secrets[match.group("value")] for match in re.finditer(position % values, reading))
+    for match in BASIC_CREDENTIALS.finditer(text):
+        try:
+            decoded = base64.b64decode(match.group(1), validate=True).decode("utf-8", "replace")
+        except (binascii.Error, ValueError):
+            continue
+        _, separator, password = decoded.partition(":")
+        if separator and password in secrets:
+            names.add(secrets[password])
+    return names
+
+
+def findings(directory, secrets, services=frozenset()):
+    anywhere, everywhere_positioned = split_secrets(secrets, services)
     for path in sorted(Path(directory).rglob("*")):
         if not path.is_file():
             continue
@@ -93,9 +158,11 @@ def findings(directory, secrets):
         if RANDOMNESS.search(text):
             yield path, "ballot encryption randomness"
         values_text = checked_text(path, text)
-        for value, name in secrets.items():
-            if value in values_text:
-                yield path, f"value of {name}"
+        found = {name for value, name in anywhere.items() if value in values_text}
+        for name in sorted(found):
+            yield path, f"value of {name}"
+        for name in sorted(positioned(text, everywhere_positioned) - found):
+            yield path, f"value of {name} where a credential goes"
         for description, pattern in PATTERNS.items():
             if pattern.search(text):
                 yield path, description
@@ -111,7 +178,8 @@ def main(arguments):
         for directory in arguments:
             redact_diagnostics(directory)
     secrets = configured_secrets()
-    found = [item for directory in arguments for item in findings(directory, secrets)]
+    services = service_names()
+    found = [item for directory in arguments for item in findings(directory, secrets, services)]
     for path, description in found:
         print(f"Refusing to publish {path}: it contains a {description}", file=sys.stderr)
     return 1 if found else 0

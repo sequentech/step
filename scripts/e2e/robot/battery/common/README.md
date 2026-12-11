@@ -38,7 +38,7 @@ they parse (`2`, `true`, `null`, `"text"`), otherwise plain text.
 | `The fixture leaves out the ${owner} setting "${path}"` | Remove a key, to test the absent value |
 | `Apply fixture settings    election.num_allowed_revotes=2` | Several settings; `candidate:Alice.path=...` |
 | `The administrator imports the election event` | `step-cli step import-election --is-local`, then census import |
-| `Importing the election event should be refused` | Same import, expected to fail; keeps step-cli's error lines and the `Error:` lines the failed import task wrote to `tasks_execution` |
+| `Importing the election event should be refused` | Same import, expected to fail; keeps step-cli's error messages with the reason lines that follow them (an invalid slate's `- <reason>`), without the stack backtrace, and the `Error:` lines the failed import task wrote to `tasks_execution` |
 | `The import refusal should report "${reason}"` | The refusal's own reason, e.g. a serde message from the import task; step-cli alone only says the task failed. Matches Debug-formatted logs too, whose quotes arrive escaped (`\"`) |
 | `The stored ${owner} setting "${path}" should be ${value}` | Hasura row read-back |
 | `The stored ${owner} has no "${path}" setting` | Absent or null after import |

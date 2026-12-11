@@ -66,6 +66,18 @@ class ElectionStack:
     def _ids(self):
         return {name: identifier for identifier, name in self.election.names.items()}
 
+    @keyword('the failed import task should name the step "${step}"')
+    def failed_step(self, step):
+        """windmill logs `Error processing election event document: {error:#}`
+        (tasks/import_election_event.rs:71-73); the chain ends with the step that
+        failed, re-wrapped at services/import/import_election_event.rs:2087."""
+        outcome = self.election.last_outcome
+        if outcome is None or outcome.code != "import-refused":
+            raise AssertionError("No import was refused in this case")
+        ending = f"Error processing election event file: {step}"
+        if not any(line.rstrip().endswith(ending) for line in outcome.message.splitlines()):
+            raise AssertionError(f"No failed import task ends with {ending!r}: {outcome.message[:800]}")
+
     @keyword("no election from this case's import file should be stored")
     def nothing_stored(self):
         """A refused import keeps nothing: no stored election has this case's external id."""

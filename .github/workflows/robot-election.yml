@@ -38,6 +38,9 @@ env:
   STEP_E2E_CARGO_CACHE: ${{ github.workspace }}/.cache/robot-election/cargo
   # The build job stages the binaries here and hands them to every shard as an artifact.
   STEP_E2E_BIN_DIR: ${{ github.workspace }}/.cache/robot-election/bin
+  # The build job builds the service images under this tag and hands them to every shard.
+  STEP_E2E_IMAGE_TAG: ${{ github.sha }}
+  STEP_E2E_IMAGES_DIR: ${{ github.workspace }}/.cache/robot-election/images
   CARGO_BUILD_JOBS: "4"
 
 jobs:
@@ -80,10 +83,13 @@ jobs:
     timeout-minutes: 340
     env:
       STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-build
-      # Measured after the cache restore: cargo reports running out of space itself, and a local
-      # build used a 6.2 GB target and a 2.6 GB build image, hence a warning below 10 GB.
+      # Measured after the cache restore: cargo and Docker report running out of space themselves.
+      # Locally the target took 6.2 GB and the stack's images 4.7 GB; the portal builds and the
+      # compressed archives come on top, hence a warning below 20 GB.
       STEP_E2E_MIN_FREE_GB: "0"
-      STEP_E2E_WARN_FREE_GB: "10"
+      STEP_E2E_WARN_FREE_GB: "20"
+      # The portal images are built here too, so the browser shards never build them.
+      STEP_E2E_COMPOSE_OVERLAY: .devcontainer/docker-compose-robot-portal.yml
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -96,10 +102,10 @@ jobs:
           key: robot-10-1-${{ runner.os }}-${{ hashFiles('packages/Cargo.lock', 'packages/Dockerfile.cargo-packages', 'rust-toolchain.toml', 'scripts/e2e/robot/battery/common/core-tools.txt') }}
           restore-keys: robot-10-1-${{ runner.os }}-
 
-      - name: Build the release binaries and the battery's examples once for every shard
+      - name: Build the service images, the release binaries and the battery's examples once for every shard
         run: |
           cp .devcontainer/.env.development .devcontainer/.env
-          scripts/e2e/run.sh --suite robot --lanes core,stack --build-only
+          scripts/e2e/run.sh --suite robot --lanes core,stack --build-only --save-images "$STEP_E2E_IMAGES_DIR"
 
       - name: Hand the binaries to the shards
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -107,6 +113,24 @@ jobs:
           name: robot-election-10-1-binaries
           path: ${{ env.STEP_E2E_BIN_DIR }}/
           if-no-files-found: error
+          retention-days: 1
+
+      - name: Hand the stack's images to the shards
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-10-1-stack-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}/stack-images.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Hand the portal images to the browser shards
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-10-1-overlay-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}/overlay-images.tar.zst
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 1
 
   battery:
@@ -141,7 +165,8 @@ jobs:
       STEP_E2E_LANE_MINUTES: "200"
       # MinIO refuses a write unless more than 1% of the filesystem stays free and the disk holds
       # twice the object, 1 GiB when its size is unknown: under 3 GB on a disk of up to 80 GB.
-      # The stack's images take about 5 GB locally, so less than 15 GB free only warns.
+      # The loaded images take about 5 GB locally and their archives are removed after loading,
+      # so less than 15 GB free only warns.
       STEP_E2E_MIN_FREE_GB: "3"
       STEP_E2E_WARN_FREE_GB: "15"
     steps:
@@ -158,6 +183,25 @@ jobs:
       - name: Restore the binaries' execute permission
         run: find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
 
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: robot-election-10-1-stack-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}
+
+      - if: contains(matrix.lanes, 'browser')
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: robot-election-10-1-overlay-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}
+
+      - name: Load the build job's images
+        run: |
+          for archive in "$STEP_E2E_IMAGES_DIR"/*.tar.zst; do
+            zstd -dc -- "$archive" | docker load
+            rm -f -- "$archive"
+          done
+          df -h / "$(docker info --format '{{.DockerRootDir}}')"
+
       - name: Download the pinned Robot and browser wheels
         run: |
           wheelhouse="$RUNNER_TEMP/robot-wheels"
@@ -173,7 +217,7 @@ jobs:
           LANES: ${{ matrix.lanes }}
           PATHS: ${{ matrix.paths }}
         run: |
-          args=(--suite robot --lanes "$LANES" --skip-build)
+          args=(--suite robot --lanes "$LANES" --skip-build --skip-images)
           if [[ -n $PATHS ]]; then args+=(--paths "$PATHS"); fi
           if [[ $LANES == *browser* ]]; then
             export STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml
@@ -216,6 +260,11 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      # Every battery shard and the lanes it runs, as in the matrix above.
+      ROBOT_SHARDS: >-
+        core-plurality=core,plurality stack-event=stack stack-election-access-ballot=stack
+        stack-tally=stack browser-admin-event=browser browser-portal=browser
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -230,19 +279,28 @@ jobs:
           python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
             -r scripts/e2e/robot/requirements.txt --dest "$RUNNER_TEMP/robot-wheels"
           wheels=("$RUNNER_TEMP"/robot-wheels/robotframework-*.whl)
-          lanes=core,stack
-          if [[ -f .devcontainer/docker-compose-robot-portal.yml ]]; then lanes+=,browser; fi
-          outputs=()
-          shopt -s nullglob
-          for output in "$RUNNER_TEMP"/shards/*/robot/{core,stack,browser}/output.xml; do
-            outputs+=(--robot-output "$output")
-          done
+          shards=()
+          for shard in $ROBOT_SHARDS; do shards+=(--expect-shard "$shard"); done
           PYTHONPATH="${wheels[0]}" python3 scripts/e2e/robot/battery/coverage/coverage.py --strict \
-            --require-lanes "$lanes" --browser-set "$BROWSER_SET" \
-            --report-dir "$RUNNER_TEMP/coverage/coverage" ${outputs[@]+"${outputs[@]}"}
+            --require-lanes core,stack,browser --browser-set "$BROWSER_SET" \
+            --shards-dir "$RUNNER_TEMP/shards" --shard-prefix robot-election-10-1- "${shards[@]}" \
+            --report-dir "$RUNNER_TEMP/coverage/coverage"
+
+      - name: Require every shard to have passed
+        if: always()
+        run: |
+          if [[ "${{ needs.battery.result }}" != success ]]; then
+            echo "The battery shards ended with: ${{ needs.battery.result }}" >&2
+            exit 1
+          fi
+
+      - name: Check the coverage report holds no credentials
+        id: coverage-scan
+        if: always()
+        run: python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$RUNNER_TEMP/coverage"
 
       - name: Upload the coverage report
-        if: always()
+        if: always() && steps.coverage-scan.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: robot-election-10-1-coverage

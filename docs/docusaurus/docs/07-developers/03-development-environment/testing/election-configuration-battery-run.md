@@ -34,15 +34,20 @@ directory of its own, so it does not touch a developer stack.
    its output without space. `run.sh` prints the free space and stops before a stack run and
    before each stack lane when there is less than `STEP_E2E_MIN_FREE_GB` (20 GB by default);
    below `STEP_E2E_WARN_FREE_GB` it only warns. `--build-only` only warns, below 10 GB by
-   default. CI sets both per job: the build job only warns below 10 GB, and the shards fail below
-   3 GB and warn below 15 GB. The stack's object storage is a Compose volume of the run's own
+   default. CI sets both per job: the build job only warns below 20 GB, and the shards fail below
+   3 GB and warn below 15 GB, measured after the build job's images are loaded and their archives
+   removed. The stack's object storage is a Compose volume of the run's own
    project, which `--down` and the normal teardown remove.
 2. Prefer the core lane and a dry run first: `scripts/e2e/run.sh --suite robot --lanes core`. It
    needs no services.
 3. For the browser lane, set `STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml`.
    The overlay builds the release voting and admin portals and pulls a pinned Playwright image.
    Without it the browser lane is skipped with a message, and strict coverage then counts the
-   browser cases as outside the run.
+   browser cases as outside the run. The browser lane opens the admin portal as
+   `http://localhost:3002`, the origin the tenant's `admin-portal` client registers for every route;
+   set `STEP_E2E_ADMIN_PORTAL_URL` to use another. Only that lane's driver gets this address: the
+   services keep the `ADMIN_PORTAL_URL` of the environment file, which windmill uses to build event
+   realms.
 4. Read `results/coverage/coverage.md` and the per-lane `log.html` under the results directory
    that `run.sh` prints at the start.
 
@@ -140,8 +145,8 @@ The work is too long for one hosted job, so the workflow splits it:
 | Job | What it does |
 | --- | --- |
 | `checks` | Unit tests, the plan tests, a Robot dry run and `check_harness.py` |
-| `build` | Builds the release binaries and examples once, uploads them for the shards and saves the cargo cache |
-| `battery` | Six shards on separate runners, each with its own stack and the build job's binaries: `core-plurality`, `stack-event`, `stack-election-access-ballot`, `stack-tally`, `browser-admin-event` and `browser-portal` |
+| `build` | Builds the service images, the release binaries and the examples once, uploads them for the shards and saves the cargo cache |
+| `battery` | Six shards on separate runners, each with its own stack from the build job's images and binaries: `core-plurality`, `stack-event`, `stack-election-access-ballot`, `stack-tally`, `browser-admin-event` and `browser-portal` |
 | `coverage` | Strict coverage over every shard's `output.xml`; runs even when a shard failed |
 
 Each shard gives its lane a budget (`STEP_E2E_LANE_MINUTES`). When the budget runs out, `run.sh` sends
@@ -155,18 +160,44 @@ at most 10 GB of caches per repository and evicts the least recently used. A fai
 makes the next build job cold, but never a shard. A shard missing a binary stops with
 `Missing <bin dir>/<binary>`.
 
-The times below are estimates from the steps each case runs, not measurements. Every shard job adds
-the image builds and stack start (about 20 to 40 minutes) to the time after the stack is up.
+Every image the stack builds downloads dependencies: Keycloak's extensions from Maven Central, the
+runtime image's packages and JDK, immudb's Go modules, the PostgreSQL packages and the portals' yarn
+packages. So the build job builds them once, under the commit as tag, with
+`run.sh --build-only --save-images DIR`:
 
-| Job or shard | Cases | Estimated time |
+| Artifact | Images | Shards that load it |
 | --- | --- | --- |
-| `build`, cold cache | none | 2 to 4 hours; warm cache 10 to 20 minutes |
-| `core-plurality` | about 410 core cases and the plurality smoke test | 15 to 30 minutes |
-| `stack-event` | 242 stack cases, mostly import and read-back | 60 to 120 minutes |
-| `stack-election-access-ballot` | 60 stack cases with key ceremonies, casts and tallies | 90 to 180 minutes |
-| `stack-tally` | 37 stack cases with ceremonies, sheets and tallies | 60 to 150 minutes |
-| `browser-admin-event` | 40 cases: 31 admin forms, 9 event branding | 50 to 90 minutes |
-| `browser-portal` | 34 voter portal cases: the family, its companions and the ballot layout | 60 to 100 minutes |
+| `robot-election-10-1-stack-images` | runtime (harvest, windmill, trustees, driver), Keycloak, PostgreSQL, PostgreSQL for B3, MinIO setup, immudb | all six |
+| `robot-election-10-1-overlay-images` | voting portal, admin portal | the two browser shards |
+
+Each shard loads its archives, deletes them, and runs with `--skip-images`. `run.sh` then checks that
+every image its services build is present and stops with `Missing image(s): <names>` otherwise; it
+never builds one itself, and it starts the stack with `--no-build --pull never`. Images that are only
+published (Hasura, RabbitMQ, MinIO, the Playwright browser) are pulled once before that.
+
+Only those two fetching steps are retried: the image build and the pull of published images, through
+`scripts/e2e/transient_retry.py`. A failure is retried only when its error lines show a rate limit
+(429), a 5xx answer, a reset connection or a timeout, and never when they show a missing artifact
+(404), a refused login or a compile error. There are three attempts, 30 and 90 seconds apart
+(`STEP_E2E_FETCH_ATTEMPTS`, `STEP_E2E_FETCH_DELAYS`), and each attempt is logged with its number.
+After the last attempt the step fails. Robot runs, scenarios and coverage are never retried.
+
+The stack shards' times are measured: one local run of the whole stack lane (338 cases, 64.5
+minutes of Robot time, at 7a17219) gave each case's elapsed time, applied to the cases each shard
+holds now. "Upper bound" counts every case that failed in that run at the time of its suite's
+slowest passing case, since a failure can end early. The other times are estimates from the steps
+each case runs. Every shard job adds the image builds and stack start (about 20 to 40 minutes) to
+the time after the stack is up, and a hosted runner can be slower than the local machine.
+
+| Job or shard | Cases | Time after the stack is up |
+| --- | --- | --- |
+| `build`, cold cache | none | estimated 2 to 4 hours; warm cache 10 to 20 minutes |
+| `core-plurality` | about 460 core cases and the plurality smoke test | estimated 15 to 30 minutes |
+| `stack-event` | 243 stack cases, mostly import and read-back | measured 9.6 minutes, upper bound 27.9 |
+| `stack-election-access-ballot` | 63 stack cases with key ceremonies, casts and tallies | measured 28.9 minutes, upper bound 36.3 |
+| `stack-tally` | 37 stack cases with ceremonies, sheets and tallies | measured 20.2 minutes, upper bound 21.7 |
+| `browser-admin-event` | 40 cases: 31 admin forms, 9 event branding | estimated 50 to 90 minutes |
+| `browser-portal` | 34 voter portal cases: the family, its companions and the ballot layout | estimated 60 to 100 minutes |
 
 Shard jobs time out after 300 minutes and lanes stop after 200.
 
@@ -198,11 +229,16 @@ uploads `robot-election-10-1-coverage`. A shard's artifact holds:
 | `coverage/coverage.md`, `coverage/coverage.json` | The shard's own report, without failing (in the coverage artifact: the strict report over all shards) |
 | `services.txt`, `bootstrap.json`, `down.log` | Service states, bootstrap timings and teardown log |
 
-The secret scan is `scripts/e2e/robot/battery/coverage/scan_artifacts.py`. It fails the upload if any
-file holds:
+Nothing else is uploaded: the shard copies exactly these files to a separate directory, reduces
+`services.txt` and `down.log` to their Compose status lines, scans that directory and uploads it
+only if the scan passes. The coverage job scans its report the same way. The secret scan is
+`scripts/e2e/robot/battery/coverage/scan_artifacts.py`. It fails the upload if any file holds:
 
-- a configured password or secret, a JSON web token, a bearer header, a token response or a Keycloak
-  session cookie;
+- a configured password or secret of at least eight characters, a JSON web token, a bearer header, a
+  token response or a Keycloak session cookie;
+- a configured value that is also a Compose service name (`trustee1`) or is shorter (`admin`) where a
+  credential goes: after a password, secret or token key or flag, in URL user information, or in an
+  `Authorization` header, Basic credentials included. Elsewhere such values are ordinary names;
 - a downloaded auditable ballot, matched by file name or content, or a ballot `randomness` value.
 
 Logs use the default Robot log level. Command-line sessions and voter fixtures live in temporary
@@ -234,16 +270,37 @@ The report puts each row and each finite level in one class:
 | outside run scope | The case belongs to a lane or browser set this run did not include |
 | missing case, no entry | The evidence names no existing case, or the row has no evidence |
 
+Each row and each release level also gets its strongest evidence, once over every entry and once
+over the entries whose case passed in this run:
+
+| Evidence | Meaning |
+| --- | --- |
+| behaviour | An observed case of the portal, service, tally or core-library layer |
+| admin authoring only | Only the admin portal's forms were observed |
+| refusal only | Only an invalid value was refused, by the import (`refused: "<value>"`) or by the core library (`core-library refusal reason: "<value>"`, layer `core-library`); a valid level was never seen doing anything |
+| read-back only | Only stored or published values were read back |
+
+Every case in the battery is named by an evidence or family entry, or listed with a reason in
+`battery/coverage/supplementary.json`, for example a harness check or a cell of a full grid whose
+family names the rows it needs. Anything else is a structural problem.
+
 The report states the run scope: the lanes that ran and the browser set. With `--strict` the check fails
 in any of these cases:
 
-- no lane output was given;
+- no lane output was given, or a given output does not exist;
+- an expected shard (`--expect-shard NAME=LANE[,LANE]` under `--shards-dir`) has no output for one of
+  its lanes; the problem names the shard and the lane;
 - a lane output is unreadable, for example cut off when its run died (the problem names the lane);
 - a lane output holds no executed test;
 - a required lane has no output;
+- any case in a given output failed or skipped, whether or not a row needs it;
 - an in-scope case, row, level or family member did not pass, including a required case that
   never ran;
-- an evidence or family file is malformed.
+- a case is neither referenced nor listed as supplementary, or an evidence or family file is
+  malformed.
+
+The CI coverage job lists the six shards and their lanes, and a unit test keeps that list equal to the
+matrix. It also fails when any shard job did not succeed.
 
 Local runs report without failing. Set `STEP_E2E_COVERAGE=strict` to get the CI behaviour.
 

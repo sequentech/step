@@ -28,7 +28,17 @@ from scripts.e2e.robot.battery.portal import observations as seen
 OTP_FORM = "#kc-message-code-login-form"
 OTP_DIGITS = ".otp-input"
 OTP_SUBMIT = "#kc-form-submit"
-SAVE = ".RaToolbar-root button"
+TOOLBAR = '[role="toolbar"]'
+FORM_TOOLBAR = f"form {TOOLBAR}"
+SAVE = f"{FORM_TOOLBAR} button"
+SAVE_PERMISSION = {
+    "event": "election-event-write",
+    "election": "election-write",
+    "contest": "contest-write",
+    "candidate": "contest-write",
+    "area": "area-write",
+    "settings": "tenant-write",
+}
 PORTAL_READY = "#root .layout"
 ACCORDION = 'xpath=ancestor::div[contains(concat(" ", @class, " "), " MuiAccordion-root ")][1]'
 ACCORDION_SUMMARY = ".MuiAccordionSummary-root"
@@ -45,6 +55,13 @@ TREE = [
     ("candidate", "sequent_backend_candidate"),
 ]
 DATA_TABS = {"event": "Data", "election": "Data"}
+# Selectors Playwright evaluates inside another element (locator.locator, filter(has=...)).
+# They are relative to that element, so none may start with the scope element itself.
+SCOPED = {
+    "form": (TOOLBAR,),
+    "accordion": (ACCORDION_SUMMARY,),
+    "sidebar": (SETTINGS_MENU, EVENTS_MENU),
+}
 SCREENSHOTS = "admin-screenshots"
 SETTINGS_TABS = {"look and feel": "Look & Feel", "integrations": "Integrations", "languages": "LANGUAGES"}
 ADMIN_LANGUAGES = ["en", "es", "cat", "fr", "tl", "gl", "nl", "eu"]
@@ -52,8 +69,14 @@ LANGUAGE_SWITCH = "input.MuiSwitch-input"
 _NORMAL_MODE = {}
 
 
-def select_box(source):
-    return f'[id="mui-component-select-{source}"]'
+def select_box(source, scope="form"):
+    """The combobox of the innermost MUI FormControl holding the select's hidden input[name=<source>]."""
+    holds = f'input[name="{source}"]'
+    control = (
+        f"div.MuiFormControl-root:has({holds})"
+        f":not(:has(div.MuiFormControl-root {holds}))"
+    )
+    return f'{scope} {control} [role="combobox"]'
 
 
 def select_option(source, value):
@@ -72,6 +95,13 @@ def tree_levels(form):
     """The tree levels clicked, from the event down, to reach a form."""
     kinds = [kind for kind, _ in TREE]
     return TREE[: kinds.index(form) + 1]
+
+
+def capture(page, name, element, mask=()):
+    """Stage <SCREENSHOTS>/<name>.png of one element through the portal's screenshot rules."""
+    if isinstance(mask, str):
+        raise TypeError("mask is a list of selectors, not one string")
+    session.screenshot(page, name=f"{SCREENSHOTS}/{name}", mask=tuple(mask), element=element)
 
 
 def admin_origin(url):
@@ -174,15 +204,24 @@ class AdminPortal:
         tab = DATA_TABS.get(form)
         if tab:
             self.page.get_by_role("tab", name=tab, exact=True).click(timeout=session.TRANSITION_MS)
-        self.page.locator(SAVE).first.wait_for(timeout=session.TRANSITION_MS)
+        self._save_offered("", form)
         self.form, self.owner = form, owner
 
     def _open_area(self):
         self._follow_tree("event", "event")
         self.page.get_by_role("tab", name="Areas", exact=True).click(timeout=session.TRANSITION_MS)
         self.page.locator(AREA_EDIT).first.click(timeout=session.TRANSITION_MS)
-        self.page.locator(f"{AREA_DRAWER} {SAVE}").first.wait_for(timeout=session.TRANSITION_MS)
+        self._save_offered(f"{AREA_DRAWER} ", "area")
         self.form, self.owner = "area", "area"
+
+    def _save_offered(self, scope, form):
+        """The form's toolbar is drawn; its Save button only for an administrator allowed to save."""
+        self.page.locator(f"{scope}{FORM_TOOLBAR}").first.wait_for(timeout=session.TRANSITION_MS)
+        if not self.page.locator(f"{scope}{SAVE}").count():
+            raise AssertionError(
+                f"The {form} form offers no Save button to this administrator; the release shows it "
+                f"only with the {SAVE_PERMISSION[form]} permission"
+            )
 
     def _open_settings(self, tab):
         self._go(SETTINGS_MENU)
@@ -195,7 +234,7 @@ class AdminPortal:
     def open_settings(self, tab):
         self._open_settings(tab)
         if tab != "languages":
-            self.page.locator(SAVE).first.wait_for(timeout=session.TRANSITION_MS)
+            self._save_offered("", "settings")
         else:
             self.page.locator(LANGUAGE_SWITCH).first.wait_for(timeout=session.TRANSITION_MS)
 
@@ -242,7 +281,12 @@ class AdminPortal:
 
     @keyword('the administrator chooses "${value}" for "${source}"')
     def choose(self, value, source):
-        self._reveal(select_box(source)).click()
+        scope = f"{AREA_DRAWER} form" if self.form == "area" else "form"
+        boxes = self.page.locator(select_box(source, scope))
+        boxes.first.wait_for(state="attached", timeout=session.TRANSITION_MS)
+        if boxes.count() != 1:
+            raise AssertionError(f"The select for {source} matched {boxes.count()} comboboxes, not one")
+        self._reveal(select_box(source, scope)).click()
         self.page.locator(select_option(source, value)).click()
         self.page.locator(f'[id="menu-{source}"]').wait_for(state="hidden")
 
@@ -303,8 +347,17 @@ class AdminPortal:
             raise AssertionError(f"The {self.form} form shows {source} {actual}, not {state}")
         logger.info(f"The {self.form} form shows {source} {state}.")
 
+    def _form(self):
+        """The release form the case edits: the one holding a toolbar (in the area drawer)."""
+        scope = f"{AREA_DRAWER} " if self.form == "area" else ""
+        forms = self.page.locator(f"{scope}form").filter(has=self.page.locator(TOOLBAR))
+        if forms.count() != 1:
+            raise AssertionError(f"The edited form matched {forms.count()} forms with a toolbar, not one")
+        return forms
+
     @keyword("a screenshot of the admin form named ${name} is saved")
     def screenshot(self, name):
+        """Only the form is captured: the account menu sits in the portal's header, outside it."""
         reason = seen.capture_refusal(
             self.page.url,
             os.environ.get("KEYCLOAK_URL", ""),
@@ -312,7 +365,7 @@ class AdminPortal:
         )
         if reason:
             raise AssertionError(f"No screenshot: {reason}")
-        session.screenshot(self.page, SCREENSHOTS, name)
+        capture(self.page, name, element=self._form())
 
     @keyword("the sign-in code step is back to its normal mode")
     def restore_code_step(self):
@@ -330,5 +383,6 @@ class AdminPortal:
 
     @keyword("the admin browser session is closed")
     def close(self):
+        session.publish_screenshots(BuiltIn().get_variable_value("${TEST STATUS}") == "PASS")
         session.close_page(self.page)
         self.page = None

@@ -116,6 +116,34 @@ class TheOne(unittest.TestCase):
             session.the_one(Found([]), "The open dialog")
 
 
+class ScreenshotArguments(unittest.TestCase):
+    def page(self):
+        page = mock.MagicMock()
+        page.url = "http://localhost:3000/tenant/t/event/e/election-chooser"
+        page.locator.return_value.count.return_value = 0
+        return page
+
+    def test_a_string_mask_is_rejected_before_capturing(self):
+        page = self.page()
+        for mask in ("case-name", b"case-name"):
+            with self.assertRaisesRegex(TypeError, "mask must be a sequence of selectors"):
+                session.screenshot(page, "browser/x", mask=mask)
+        page.screenshot.assert_not_called()
+
+    def test_options_cannot_be_passed_by_position(self):
+        with self.assertRaises(TypeError):
+            session.screenshot(self.page(), "browser/x", [".audit-screen .auditable-ballot-data"])
+
+    def test_options_bind_by_keyword(self):
+        page = self.page()
+        page.locator.return_value.count.side_effect = [0, 1]
+        with mock.patch.dict(session.os.environ, {"KEYCLOAK_URL": "http://keycloak:8090/"}):
+            session.screenshot(page, "browser/x", mask=[".auditable-ballot-data"], keep_on_failure=True)
+        staged, name, diagnostic = session._staged.pop()
+        self.assertEqual((name, diagnostic), ("browser/x", True))
+        self.assertEqual(len(page.screenshot.call_args.kwargs["mask"]), 1)
+
+
 class LoginError(unittest.TestCase):
     def test_visible_error_texts_only(self):
         page = Page({"#input-error": [Element(" Invalid  username or password. ")],

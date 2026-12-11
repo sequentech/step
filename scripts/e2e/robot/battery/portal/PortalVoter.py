@@ -113,7 +113,7 @@ class PortalVoter:
         On the audit screen the challenged ballot's revealed content is painted over.
         """
         mask = [AUDIT_DATA] if self.page.locator(".audit-screen").count() else []
-        session.screenshot(self.page, f"browser/{name}", mask)
+        session.screenshot(self.page, f"browser/{name}", mask=mask)
 
     @keyword("a screenshot of the open dialog named ${name} is saved")
     def screenshot_dialog(self, name):

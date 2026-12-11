@@ -15,7 +15,7 @@ Documentation    Why the release refuses each event and candidate setting that
 Resource         ../election/election.resource
 Library          BallotBuilderRefusals.py
 Test Template    The release ballot style builder refuses the setting
-Test Tags        lane-core    expected-refusal    layer:expected-refusal
+Test Tags        lane-core    core-refusal-reason    layer:core-library
 
 *** Keywords ***
 The release ballot style builder refuses the setting
