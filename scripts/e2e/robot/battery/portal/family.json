@@ -89,7 +89,8 @@
     "order": "alphabetical"
    },
    "state": "observed",
-   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the action row; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: none; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0"
+   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the action row; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: none; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
   },
   {
    "id": "PC-02",
@@ -103,7 +104,8 @@
     "order": "custom"
    },
    "state": "observed",
-   "expected": "listed Carol, Alice, Bob; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: the cast confirmation; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0"
+   "expected": "listed Carol, Alice, Bob; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: the cast confirmation; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
   },
   {
    "id": "PC-03",
@@ -117,7 +119,8 @@
     "order": "alphabetical"
    },
    "state": "observed",
-   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: none; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0"
+   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: none; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
   },
   {
    "id": "PC-04",
@@ -131,7 +134,8 @@
     "order": "custom"
    },
    "state": "observed",
-   "expected": "listed Carol, Alice, Bob; no warning before review; review shows Alice only; audit button in the action row; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: the cast confirmation; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0"
+   "expected": "listed Carol, Alice, Bob; no warning before review; review shows Alice only; audit button in the action row; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: the cast confirmation; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
   },
   {
    "id": "PC-05",
@@ -145,7 +149,8 @@
     "order": "custom"
    },
    "state": "observed",
-   "expected": "listed Carol, Alice, Bob; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: none; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0"
+   "expected": "listed Carol, Alice, Bob; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: none; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
   },
   {
    "id": "PC-06",
@@ -159,7 +164,8 @@
     "order": "alphabetical"
    },
    "state": "observed",
-   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the action row; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: the cast confirmation; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0"
+   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the action row; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: the cast confirmation; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
   },
   {
    "id": "PC-07",
@@ -173,7 +179,8 @@
     "order": "custom"
    },
    "state": "observed",
-   "expected": "listed Carol, Alice, Bob; no warning before review; review shows Alice only; audit button in the action row; challenged ballot verifies, selects Alice only, under-vote alert yes, ballot ID equals the review's; dialog at cast: unfilled positions: Council seats 1 of 2; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0"
+   "expected": "listed Carol, Alice, Bob; no warning before review; review shows Alice only; audit button in the action row; challenged ballot verifies, selects Alice only, under-vote alert yes, ballot ID equals the review's; dialog at cast: unfilled positions: Council seats 1 of 2; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
   },
   {
    "id": "PC-08",
@@ -187,7 +194,8 @@
     "order": "alphabetical"
    },
    "state": "observed",
-   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert yes, ballot ID equals the review's; dialog at cast: unfilled positions: Council seats 1 of 2; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0"
+   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert yes, ballot ID equals the review's; dialog at cast: unfilled positions: Council seats 1 of 2; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
   },
   {
    "id": "PC-08a",
@@ -201,7 +209,8 @@
     "order": "custom"
    },
    "state": "observed",
-   "expected": "listed Carol, Alice, Bob; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert yes, ballot ID equals the review's; dialog at cast: unfilled positions: Council seats 1 of 2; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0"
+   "expected": "listed Carol, Alice, Bob; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert yes, ballot ID equals the review's; dialog at cast: unfilled positions: Council seats 1 of 2; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
   },
   {
    "id": "PC-08b",
@@ -215,7 +224,8 @@
     "order": "alphabetical"
    },
    "state": "observed",
-   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the action row; challenged ballot verifies, selects Alice only, under-vote alert yes, ballot ID equals the review's; dialog at cast: unfilled positions: Council seats 1 of 2; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0"
+   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the action row; challenged ballot verifies, selects Alice only, under-vote alert yes, ballot ID equals the review's; dialog at cast: unfilled positions: Council seats 1 of 2; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
   },
   {
    "id": "PC-04c",
@@ -229,7 +239,8 @@
     "order": "alphabetical"
    },
    "state": "observed",
-   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: the cast confirmation; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0"
+   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert no, ballot ID equals the review's; dialog at cast: the cast confirmation; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
   },
   {
    "id": "PC-07c",
@@ -243,7 +254,8 @@
     "order": "alphabetical"
    },
    "state": "observed",
-   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert yes, ballot ID equals the review's; dialog at cast: unfilled positions: Council seats 1 of 2; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0"
+   "expected": "listed Alice, Bob, Carol; no warning before review; review shows Alice only; audit button in the ballot ID help; challenged ballot verifies, selects Alice only, under-vote alert yes, ballot ID equals the review's; dialog at cast: unfilled positions: Council seats 1 of 2; one stored ballot, the receipt's; tally Alice 1, Bob 0, Carol 0",
+   "layer": "portal"
   }
  ],
  "matched_controls": [

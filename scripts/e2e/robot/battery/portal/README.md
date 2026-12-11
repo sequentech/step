@@ -59,6 +59,8 @@ dialog first; accepting it casts directly (`:401-406`); otherwise the cast confi
 | `matched-companions.robot` | `lane-browser nightly pr matched-pair layer:portal-behaviour` | PC-08a (order), PC-08b (audit), PC-04c and PC-07c (confirmation, four corners with PC-03/PC-08) |
 | `review-rules.robot` | `lane-core layer:core-library` | all 32 combinations through release ballot-style publication and the release voting-screen and under-vote checks |
 | `review-refusals.robot` | `lane-core expected-refusal layer:expected-refusal` | unknown policy, order, placement and non-boolean confirmation refused at publication |
+| `ballot-layout.robot` | `lane-browser companion nightly layer:portal-behaviour` | presentation companions P1-P21, below |
+| `ballot-behaviour.robot` | `lane-browser nightly layer:portal-behaviour` | BB1-BB8: blank, invalid, packed, write-in, rank, over-vote, checkable and gold-level behaviour, below |
 
 Each browser case: import its own election event (`BatteryElection`), set the five settings,
 read them back from the published style, open online voting, sign in as its own voter in a
@@ -67,7 +69,7 @@ review contents and the audit button's place, challenge one ballot and verify it
 portal with `battery_audit_ballot` (meaning, under-vote alert, ballot ID equal to the one on
 the review screen, a copy with an altered opening failing verification, nothing stored),
 start again, cast, check the dialog at cast, one stored ballot equal to the receipt, and the
-tally (Alice 1, Bob 0, Carol 0). Each browser suite sets `Test Timeout 10 minutes`.
+tally (Alice 1, Bob 0, Carol 0). Each browser suite sets `Test Timeout 10 minutes`, except `ballot-behaviour.robot` (20 minutes, several elections per case).
 
 ## Running
 
@@ -75,7 +77,10 @@ Core lane (needs only the `battery_audit_ballot` example binary, found through
 `STEP_BALLOT_AUDIT_BIN`, `$STEP_E2E_BIN_DIR` or `.cache/battery-target/debug/examples`):
 
     python3 -m robot --pythonpath . --include lane-core scripts/e2e/robot/battery/portal
-    python3 -m unittest scripts.e2e.robot.battery.portal.test_observations
+    python3 -m unittest scripts.e2e.robot.battery.portal.test_observations \
+        scripts.e2e.robot.battery.portal.test_ballot_layout \
+        scripts.e2e.robot.battery.portal.test_ballot_behaviour \
+        scripts.e2e.robot.battery.portal.test_browser_session
 
 Browser lane: `scripts/e2e/run.sh --lanes browser` with
 `STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml`. The overlay
@@ -164,7 +169,7 @@ returns the Playwright page.
 
 ## Presentation companions (`ballot-layout.robot`)
 
-Twenty-two `lane-browser companion` cases, each with its own event and voter, observe ballot
+Forty-three `lane-browser companion` cases, each with its own event and voter, observe ballot
 presentation fields that other families only read back. The voter's choice stays fixed (Alice
 for Council seats, plus Dan where a second contest exists). Each case requires that the review
 lists exactly that choice and that the challenged ballot, opened outside the portal, selects
@@ -173,9 +178,9 @@ exactly those stored candidate ids. The DOM carries no candidate id (`Candidate.
 seats for Dan and Eve) for the same voter. The voter opens City council by its title, and the
 challenged ballot is verified against that election's own published ballot style.
 
-Browser case count: `ballot-layout.robot` 22, `cast-dialogs.robot` 8 and
-`matched-companions.robot` 4, so 34 portal cases. Across the battery `--include lane-browser`
-selects 74 (admin 31, event 9, portal 34). Pull requests run all of them: the workflow's
+Browser case count: `ballot-layout.robot` 43, `ballot-behaviour.robot` 8, `cast-dialogs.robot` 8
+and `matched-companions.robot` 4, so 63 portal cases. Across the battery `--include lane-browser`
+selects 103 (admin 31, event 9, portal 63). Pull requests run all of them: the workflow's
 default `browser_set=all` passes `--nightly`. Only 16 carry `pr`.
 
 | Pair | Field | Screen element compared |
@@ -190,11 +195,56 @@ default `browser_set=all` passes `--nightly`. Only 16 carry `pr`.
 | P9a/b/c | `election`/`contest` `presentation.i18n` descriptions, `election.description` | start screen and contest descriptions, English, French, plain |
 | P10a/P10b | `contest.presentation.types_presentation` (names, order, subtypes) | list and subtype headings |
 | P11a/P11b | `election.presentation.sort_order` with `event.presentation.elections_order=custom` | order of the election list (`.election-item .election-title`, `ui-essentials/src/components/SelectElection/SelectElection.tsx:310`) |
+| P12a/P12b | `contest.description` without an English i18n description | contest description, or none |
+| P13a/P13b | `contest.presentation.candidates_icon_checkbox_policy` | round icon on every candidate, or on none (`Candidate.tsx:401`) |
+| P14a/P14b | `contest.presentation.columns` | computed `column-count` of `.candidates-singles-container` at 1280 px (`Question.tsx:95-103`, theme `lg` 1170) |
+| P15a/P15b | `types_presentation.subtypes_presentation.sort_order` | subtype heading order (`AnswersList.tsx:180`) |
+| P16a/P16b | `contest.presentation.shuffle_categories` | list headings over 8 visits: one configured order, or one set in at least 2 orders |
+| P17a/P17b | `election.presentation.language_conf.default_language_code` | start screen description for an English reader (`StartScreen.tsx:73-78`) |
+| P18a/P18b | `contest.presentation.max_selections_per_type` | the challenged ballot's per-type error |
+| P19a/P19b | `contest.presentation.candidates_selection_policy` | marks left after clicking Alice then Bob |
+| P20a/b/c | `election.presentation.contests_order` | contest order on the review (`ReviewScreen.tsx:932-933`) |
+| P21a/P21b | `contest.presentation.shuffle_category_list` | candidate order of the north list over 8 visits |
 
-Not covered here:
-- The two `enable_checkable_lists` levels that make candidates unselectable (`allow-selecting-lists`,
-  `disabled`). They would break the fixed choice.
-- P8, event branding. That belongs to the contracts stream.
+The random orders (P16b, P20c, P21a) are unseeded in the release, so no single order is
+asserted. P16b and P21a open the voting screen 8 times from the start screen and require the
+same set every time and at least two different orders; with three items, 8 identical orders
+have probability 6^-7. The review never shuffles contests (`sortContestList` is called without
+`applyRandom`), so P20c asserts the set only.
+
+Not shown by the voting portal, recorded as `unreachable` in `evidence.json` with the source line:
+`types_presentation.name` and `subtypes_presentation.name` (replaced by the key,
+`AnswersList.tsx:168-175`), and `contest.presentation.show_points` (read only by the standalone
+ballot verifier). P8, event branding, belongs to the contracts stream.
+
+## Ballot behaviour (`ballot-behaviour.robot`)
+
+Each case is one event whose elections differ only in the setting under test (`a council
+election "<title>" whose contest setting "<path>" is <value>`); one import, key ceremony and
+publication serve every value, and one voter visits the elections in turn from the election
+list. The voter marks only what the screen offers, presses Next, and the case compares what Next
+led to (`the review`, `a warning "<title>" the voter may continue past`, `a refusal "<title>"`),
+the review's notes, and the challenged ballot decoded by `battery_audit_ballot` (selected stored
+candidate ids, ranks, flags, error and alert keys, write-ins). BB8 casts for real and compares
+the receipts with the stored ballots.
+
+| Case | Setting | Values | Where the value changes the ballot |
+|---|---|---|---|
+| BB1 | `contest.presentation.blank_vote_policy` | all four | dialog at Next, review note, decoded alert |
+| BB2 | `contest.presentation.invalid_vote_policy` | all five | under `allowed-with-exclusive-explicit` marking Alice clears the invalid mark: the same clicks decode as valid instead of explicitly invalid |
+| BB3 | `election.presentation.blank_ballots_policy`, `decline_to_vote_policy` (packed contests) | enabled, disabled | the whole-ballot blank mark in the decode; the decline control |
+| BB4 | `contest.presentation.allow_writeins` | true, false | write-in field; decoded text `ZOE PARK` for "Zoë Park" |
+| BB5 | `duplicated_rank_policy`, `preference_gaps_policy` | both values each | warning or refusal at Next; decoded ranks and error keys |
+| BB6 | `contest.presentation.over_vote_policy` | all four | third mark kept or not made; warning or refusal; decoded selection |
+| BB7 | `contest.presentation.enable_checkable_lists` | `allow-selecting-lists`, `disabled` | candidate and list checkboxes |
+| BB8 | `election.presentation.cast_vote_gold_level` | both | sign-in again before the receipt |
+
+Not observable in the voting portal, left to the ballot stream's service and contract cases:
+`cumulative_number_of_checkboxes` (one checkbox per candidate, `Candidate.tsx:401-430`; read by
+the codec, `contest_context.rs:127`) and `base32_writeins` (no voting-portal reader; codec
+`ballot.rs`). `election.presentation.css` has no voting-portal reader (the portal applies only
+the event's CSS, `App.tsx:87-89`, `EventBranding.tsx:45`); results publication reads it
+(`windmill/src/services/results_publication.rs:751-757`).
 
 Companion selectors (release/10.1): `.screen-title-text` and `.screen-description`
 (`voting-portal/src/routes/StartScreen.tsx:150`, `:158`); `.security-confirmation-checkbox`

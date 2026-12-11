@@ -333,6 +333,10 @@ class WorkflowShardTests(unittest.TestCase):
         self.assertEqual(len(matrix), 6)
         self.assertEqual(sorted(f"{name}={lanes}" for name, lanes in matrix), sorted(listed))
 
+    def test_the_coverage_job_requires_the_integration_account(self):
+        workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
+        self.assertIn("coverage.py --strict --require-integration", workflow)
+
 
 class FreeSpaceGateTests(unittest.TestCase):
     def gate(self, minimum, warning, *paths, github=False):
@@ -720,7 +724,8 @@ class CoverageStrictnessTests(unittest.TestCase):
             dict(entry, value="not-show", case="Audit button not shown"),
             dict(entry, value="show-in-help", case="Audit button in help"),
             dict(scope="election", field="eml", value="*", layer="service-behaviour",
-                 state="unreachable", kind="output", rationale="packages/windmill/src/x.rs:1"),  # fmt: skip
+                 state="unreachable", kind="output", reason="no-release-reader",
+                 rationale="packages/windmill/src/x.rs:1"),  # fmt: skip
         ]
         (battery / "probe" / "evidence.json").write_text(json.dumps(evidence))
         cls.battery = battery
@@ -830,6 +835,113 @@ class CoverageStrictnessTests(unittest.TestCase):
         self.assertEqual(row["value_evidence"]["show-in-help"], {"declared": "behaviour", "passing": "none"})
         self.assertEqual(report["rows_by_evidence"]["passing"]["behaviour"], 1)
 
+    def test_a_row_with_only_a_lane_core_pass_is_an_integration_gap(self):
+        report, rows = self.report([self.outputs["run"]])
+        row = rows[("election.presentation", "audit_button_cfg")]
+        self.assertEqual(row["evidence"]["passing"], "behaviour")
+        self.assertEqual(row["integration"]["passing"], "none")
+        self.assertIn("election.presentation.audit_button_cfg", report["integration"]["gaps"]["passing"]["rows"])
+        scope = self.coverage.RunScope(("core",), "all")
+        strict = self.coverage.build_report([self.outputs["run"]], scope, base=self.battery, require_integration=True)
+        self.assertIn("election.presentation.audit_button_cfg: has no stack or browser case (integration)",
+                      strict["failures"])  # fmt: skip
+        self.assertIn("election.presentation.audit_button_cfg: value show has no stack or browser case "
+                      "(integration)", strict["failures"])  # fmt: skip
+
+    def test_an_output_row_with_only_a_lane_core_pass_still_fails_integration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            battery = Path(directory) / "battery"
+            shutil.copytree(self.battery, battery)
+            evidence = json.loads((battery / "probe" / "evidence.json").read_text())
+            for entry in evidence:
+                entry["kind"] = "output"
+            (battery / "probe" / "evidence.json").write_text(json.dumps(evidence))
+            scope = self.coverage.RunScope(("core",), "all")
+            report = self.coverage.build_report([self.outputs["run"]], scope, base=battery, require_integration=True)
+        self.assertIn("election.presentation.audit_button_cfg: has no stack or browser case (integration)",
+                      report["failures"])  # fmt: skip
+        self.assertEqual(report["integration"]["inaccessible"]["rows"][0][0], "election.eml")
+        self.assertEqual(len(report["integration"]["inaccessible"]["rows"]), 1)
+
+    def test_an_unreachable_entry_needs_a_known_reason_and_a_citation(self):
+        entry = dict(scope="election", field="eml", value="*", layer="service-behaviour", state="unreachable",
+                     kind="output", reason="no-release-reader", rationale="packages/windmill/src/x.rs:1",
+                     origin="probe")  # fmt: skip
+        known = {("election", "eml")}
+        errors = self.coverage.entry_errors
+        self.assertEqual(errors(entry, known), [])
+        self.assertTrue(any("needs a reason" in e for e in errors({**entry, "reason": None}, known)))
+        self.assertTrue(any("needs a reason" in e for e in errors({**entry, "reason": "an output"}, known)))
+        self.assertTrue(any("file:line" in e for e in errors({**entry, "rationale": "no reader"}, known)))
+        external = {**entry, "reason": "external-system-not-in-stack", "rationale": "the bank sends it"}
+        self.assertTrue(any("names" in e for e in errors(external, known)))
+        self.assertEqual(errors({**external, "system": "a payment provider"}, known), [])
+        self.assertIsNone(self.coverage.inaccessible([{**entry, "reason": "an output"}]))
+
+    def test_deleting_the_stack_mapping_of_an_editable_container_leaf_fails_integration(self):
+        coverage = self.coverage
+        name = "tenant.settings.gapi_key"
+        scope = coverage.RunScope(("core", "stack", "browser"), "all")
+        coverage._SUITES.clear()
+        before = coverage.build_report([], scope, require_integration=True)
+        self.assertNotIn(name, before["integration"]["gaps"]["declared"]["rows"])
+        self.assertNotIn(f"{name}: has no stack or browser case (integration)", before["failures"])
+        lane_core = next(
+            e for e in coverage.load_evidence()[0]
+            if "lane-core" in ((coverage.suite_cases(e["suite"]) or {}).get(e["case"]) or [])
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            battery = Path(directory) / "battery"
+            shutil.copytree(coverage.BATTERY, battery, ignore=shutil.ignore_patterns("__pycache__"))
+            mapped = 0
+            for path in battery.glob("*/evidence.json"):
+                entries = json.loads(path.read_text())
+                kept = [e for e in entries if (e["scope"], e["field"]) != ("tenant.settings", "gapi_key")]
+                mapped += len(entries) - len(kept)
+                if path.parent.name == "admin":
+                    kept.append(dict(scope="tenant.settings", field="gapi_key", value="object",
+                                     layer=lane_core["layer"], state="observed", kind="container",
+                                     suite=lane_core["suite"], case=lane_core["case"], rationale="core only"))  # fmt: skip
+                path.write_text(json.dumps(kept))
+            self.assertGreater(mapped, 0)
+            after = coverage.build_report([], scope, base=battery, require_integration=True)
+        row = next(r for r in after["rows"] if f"{r['scope']}.{r['field']}" == name)
+        self.assertEqual([e["kind"] for e in row["entries"]], ["container"])
+        self.assertIsNone(row["integration"]["inaccessible"])
+        self.assertIn(name, after["integration"]["gaps"]["declared"]["rows"])
+        self.assertIn(f"{name}: has no stack or browser case (integration)", after["failures"])
+
+    def test_a_stack_read_back_satisfies_integration_as_a_read_back(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            battery = base / "battery"
+            shutil.copytree(self.battery, battery)
+            (base / "AuditProbe.py").write_text(AUDIT_PROBE)
+            suite = base / "stored.robot"
+            suite.write_text(
+                "*** Settings ***\nLibrary    ${CURDIR}/AuditProbe.py\n\n*** Test Cases ***\n"
+                "Stored audit button read back\n    [Tags]    lane-stack\n    Audit Button Is Read\n"
+            )
+            evidence = json.loads((battery / "probe" / "evidence.json").read_text())
+            evidence.append(dict(scope="election.presentation", field="audit_button_cfg", value="show",
+                                 layer="import-persistence-publication-contract", state="read-back",
+                                 kind="configurable", suite=str(suite), case="Stored audit button read back",
+                                 rationale="probe"))  # fmt: skip
+            (battery / "probe" / "evidence.json").write_text(json.dumps(evidence))
+            output = base / "stack" / "output.xml"
+            subprocess.run([sys.executable, "-m", "robot", "--output", str(output), "--log", "NONE",
+                            "--report", "NONE", "--console", "none", str(suite)], check=False)  # fmt: skip
+            self.coverage._SUITES.clear()
+            scope = self.coverage.RunScope(("core", "stack"), "all")
+            report = self.coverage.build_report([self.outputs["run"], output], scope, base=battery)
+        row = next(r for r in report["rows"] if r["field"] == "audit_button_cfg")
+        self.assertEqual(row["integration"]["passing"], "read-back only")
+        self.assertEqual(row["value_integration"]["show"]["passing"], "read-back only")
+        self.assertEqual(row["evidence"]["passing"], "behaviour")
+        self.assertNotIn("election.presentation.audit_button_cfg", report["integration"]["gaps"]["passing"]["rows"])
+        self.assertIn(["election.presentation.audit_button_cfg", "not-show"],
+                      report["integration"]["gaps"]["passing"]["values"])  # fmt: skip
+
     def test_unreachable_is_never_verified(self):
         report, rows = self.report([self.outputs["run"]])
         self.assertEqual(rows[("election", "eml")]["class"], "unreachable")
@@ -918,6 +1030,36 @@ class FamilyOpenRuleTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in result["open_rules"]], ["O1"])
         self.assertNotIn("O1", result["rows"])
         self.assertFalse(any("O1" in f for f in result["failures"]))
+        layered = result["by_layer"]
+        self.assertEqual(layered["rows"]["unspecified"], len(family["rows"]))
+        self.assertEqual((layered["pairs_only_in_open_rules"], layered["infeasible_pairs"], layered["open_rules"]),
+                         (1, 0, 1))  # fmt: skip
+        self.assertEqual(layered["pairs"]["unspecified"], layered["feasible_pairs"] - 1)
+
+    def test_family_rows_and_pairs_are_counted_by_their_layer(self):
+        from scripts.e2e.robot.battery.coverage import coverage
+
+        factors = [dict(name=n, levels=["a", "b"]) for n in "PQRST"]
+        base = dict(zip("PQRST", "aaaaa"))
+        rows = [dict(id=f"R{n}", case="none", settings=dict(base, **{k: "b" for k in flip}), expected="x",
+                     state="observed", layer="service" if n % 2 else "core")
+                for n, flip in enumerate(["", "PQ", "PRS", "QRT", "PST", "QS", "RT", "PT", "QT", "RS"])]  # fmt: skip
+        rows[0]["layer"] = "browser"
+        family = dict(name="probe", suite="nowhere.robot", fixed_intention="x", factors=factors, rows=rows,
+                      infeasible_pairs=[dict(factors=dict(P="b", Q="b"), reason="probe")],
+                      four_corners=[{"factors": ["P", "Q"], "rows": ["R0", "R0", "R0", "R0"]}])  # fmt: skip
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "family.json"
+            path.write_text(json.dumps(family))
+            result = coverage.check_family(path, {}, coverage.RunScope(("core",), "all"))
+        self.assertIn("row R0 has layer 'browser'", " ".join(result["errors"]))
+        layered = result["by_layer"]
+        self.assertEqual((layered["rows"]["core"], layered["rows"]["service"], layered["rows"]["portal"]), (4, 5, 0))
+        self.assertEqual(layered["rows_passing"]["service"], 0)
+        self.assertEqual(layered["feasible_pairs"], 39)
+        self.assertEqual(layered["infeasible_pairs"], 0)
+        self.assertEqual(layered["pairs"]["portal"], 0)
+        self.assertLessEqual(layered["pairs"]["service"], layered["feasible_pairs"])
 
 
 @needs_robot

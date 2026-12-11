@@ -42,6 +42,8 @@ LIST_TOGGLE = ".voting-screen .candidates-list-toggle"
 LIST_CHECKBOX = ".voting-screen .candidates-list-checkbox"
 LIST_TITLE = ".voting-screen .candidates-list-title"
 SUBTYPE_TITLE = ".voting-screen .candidates-subtype-title"
+SINGLES = ".voting-screen .candidates-singles-container"
+ROUND_ICON = ".candidate-unchecked-icon, .candidate-checked-icon"
 
 
 def _texts(page, selector):
@@ -58,6 +60,8 @@ class BallotLayout:
 
     def __init__(self):
         self.pages = []
+        self.visits = []
+        self.visited_candidates = []
 
     @property
     def election(self):
@@ -87,7 +91,8 @@ class BallotLayout:
         document = self.election.document
         first = document["contests"][0]
         contest = copy.deepcopy(first)
-        contest.update(id=str(uuid.uuid4()), external_id=f"{first['external_id'] or 'contest'}-2")
+        number = len(document["contests"]) + 1
+        contest.update(id=str(uuid.uuid4()), external_id=f"{first['external_id'] or 'contest'}-{number}")
         fixtures.set_name(contest, name)
         document["contests"].append(contest)
         link = copy.deepcopy(document["area_contests"][0])
@@ -102,7 +107,8 @@ class BallotLayout:
         document = self.election.document
         first = document["elections"][0]
         second = copy.deepcopy(first)
-        second.update(id=str(uuid.uuid4()), external_id=f"{first['external_id']}-2")
+        number = len(document["elections"]) + 1
+        second.update(id=str(uuid.uuid4()), external_id=f"{first['external_id']}-{number}")
         fixtures.set_name(second, election)
         document["elections"].append(second)
         self.add_contest(contest, names)
@@ -196,6 +202,79 @@ class BallotLayout:
         actual = _texts(self.page, CONTEST_DESCRIPTION)
         if actual != [text]:
             raise AssertionError(f"The contest description reads {actual}, expected {[text]}")
+
+    @keyword("the council contest should show no description")
+    def check_no_contest_description(self):
+        actual = _texts(self.page, CONTEST_DESCRIPTION)
+        if actual:
+            raise AssertionError(f"The contest description reads {actual}, expected none")
+
+    @keyword("the candidates should show ${shape} checkboxes")
+    def check_checkbox_shape(self, shape):
+        items = self.page.locator(VOTING_ITEM)
+        total = items.count()
+        rounded = sum(1 for index in range(total) if items.nth(index).locator(ROUND_ICON).count())
+        actual = "round" if total and rounded == total else "square" if rounded == 0 else f"mixed ({rounded} of {total} round)"
+        if actual != shape:
+            raise AssertionError(f"The candidates show {actual} checkboxes, expected {shape}")
+
+    @keyword("the candidate column count should be ${count}")
+    def check_columns(self, count):
+        singles = session.the_one(self.page.locator(SINGLES), "The candidate list")
+        actual = singles.evaluate("element => getComputedStyle(element).columnCount")
+        if actual != count:
+            raise AssertionError(f"The candidates are laid out with column-count {actual}, expected {count}")
+
+    @keyword("the voter opens the voting screen ${times:\\d+} times from the start screen")
+    def visit_voting_screen(self, times):
+        """Record the list headings and candidates, then go back to the start screen and start again."""
+        voter = BuiltIn().get_library_instance("PortalVoter")
+        self.visits = []
+        self.visited_candidates = []
+        for visit in range(int(times)):
+            if visit:
+                self.page.locator(BACK).click()
+                session.first_visible(self.page, {"start": START_BUTTON})
+                voter.start_voting()
+            session.first_visible(self.page, {"lists": LIST_TITLE})
+            self.visits.append(_texts(self.page, LIST_TITLE))
+            self.visited_candidates.append(_texts(self.page, f"{VOTING_ITEM} {ITEM_TITLE}"))
+        logger.info(f"List headings per visit: {self.visits}")
+        logger.info(f"Candidates per visit: {self.visited_candidates}")
+
+    @keyword("every visit should list")
+    def check_every_visit(self, *titles):
+        wrong = [visit for visit in self.visits if visit != list(titles)]
+        if wrong or not self.visits:
+            raise AssertionError(f"Visits listed {self.visits}, expected {list(titles)} every time")
+
+    @keyword("every visit should list, in any order")
+    def check_every_visit_unordered(self, *titles):
+        wrong = [visit for visit in self.visits if sorted(visit) != sorted(titles)]
+        if wrong or not self.visits:
+            raise AssertionError(f"Visits listed {self.visits}, expected {sorted(titles)} in some order")
+
+    @keyword("the visits should have shown at least ${count:\\d+} different orders")
+    def check_orders_seen(self, count):
+        orders = {tuple(visit) for visit in self.visits}
+        if len(orders) < int(count):
+            raise AssertionError(f"{len(self.visits)} visits showed {len(orders)} order(s): {sorted(orders)}")
+        logger.info(f"{len(self.visits)} visits showed {len(orders)} different orders.")
+
+    @keyword("every visit should list the candidates ${names} in one order")
+    def check_candidates_one_order(self, names):
+        orders = {tuple(visit) for visit in self.visited_candidates}
+        if len(orders) != 1 or sorted(next(iter(orders))) != sorted(_names(names)):
+            raise AssertionError(f"Visits listed the candidates as {sorted(orders)}, expected {names} in one order")
+
+    @keyword("the visits should have listed the candidates ${names} in at least ${count:\\d+} different orders")
+    def check_candidate_orders(self, names, count):
+        orders = {tuple(visit) for visit in self.visited_candidates}
+        if any(sorted(order) != sorted(_names(names)) for order in orders):
+            raise AssertionError(f"Visits listed the candidates as {sorted(orders)}, expected {names}")
+        if len(orders) < int(count):
+            raise AssertionError(f"{len(self.visited_candidates)} visits showed {len(orders)} candidate order(s)")
+        logger.info(f"{len(self.visited_candidates)} visits showed {len(orders)} candidate orders.")
 
     @keyword("the voter selects ${names} on each page until the review")
     def select_through_pages(self, names):

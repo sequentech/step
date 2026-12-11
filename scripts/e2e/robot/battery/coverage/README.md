@@ -10,7 +10,7 @@
    pinned at 224 rows in 34 scopes, 96 finite domains and 225 release levels. A different count
    fails every mode;
 2. every `battery/*/evidence.json` (schema in `COORDINATION.md`; `suite` is
-   repo-relative, an `unreachable` rationale cites `file:line`, value `*`
+   repo-relative, an `unreachable` entry gives a `reason` and cites `file:line`, value `*`
    marks a whole field unreachable);
 3. Robot `output.xml` files, read with `robot.api.ExecutionResult`.
 
@@ -55,6 +55,27 @@ over the passing ones: behaviour, admin authoring only, refusal only, or read-ba
 is an `expected-refusal` entry or a value written `refused: "<value>"` (the import) or
 `core-library refusal reason: "<value>"` (the core library); whatever its layer, it never counts
 as behaviour.
+
+The integration account repeats that over the entries whose case is tagged `lane-stack` or
+`lane-browser` only, so a lane-core pass never satisfies it. Every row and finite level needs one,
+whatever its kind: output, derived and read-back values are observed by their stack or browser
+read-back. The report gives the raw totals first, `rows_with_integration` out of 224 and
+`values_with_integration` out of 225, then the inaccessible rows and levels, then the gaps by name;
+the markdown report puts native (all lanes) and integration level counts side by side.
+
+The only way out is an `unreachable` entry with a `reason`: `no-release-reader`,
+`no-release-writer`, `not-exposed-on-service-or-portal` (with a `file:line` rationale) or
+`external-system-not-in-stack` (with a `system` naming it). An unreachable entry without one of these
+is a structural problem. With `--require-integration` (on in the CI coverage job) strict also fails
+for every other row or level without a passing stack or browser case.
+
+Each family file gets a table of rows and pairs by the row's `layer` (`core`, `service` or
+`portal`; rows without one are "unspecified"). Pairs only in open rules and infeasible pairs are
+counted apart and never as coverage.
+
+File:line citations in rationales and READMEs point at the battery's original base `6b25e68`
+unless the line names another commit. Many lines moved when the branch merged the release tip
+`110a58a`.
 
 A required case that did not run therefore fails strict mode. `--report-only` writes the same
 report and exits 0, except on denominator drift.

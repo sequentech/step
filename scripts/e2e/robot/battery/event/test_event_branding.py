@@ -5,6 +5,7 @@
 import base64
 import urllib.parse
 import unittest
+from unittest import mock
 
 from scripts.e2e.robot.battery.event import EventBranding as branding
 
@@ -27,6 +28,43 @@ class LogoTests(unittest.TestCase):
 
     def test_any_other_image_is_unknown(self):
         self.assertEqual(branding.logo_name(b"<svg/>"), "an unknown image")
+
+
+
+class Captured:
+    def count(self):
+        return 1
+
+
+class CapturePage:
+    def __init__(self):
+        self.selectors = []
+
+    def locator(self, selector, has_text=None):
+        self.selectors.append(selector)
+        return Captured()
+
+
+class BrandingScreenshotTests(unittest.TestCase):
+    def shoot(self, keyword, *args):
+        library = branding.EventBranding()
+        page = CapturePage()
+        with mock.patch.object(branding, "BuiltIn") as builtin:
+            builtin.return_value.get_library_instance.return_value.page = page
+            with mock.patch.object(branding.framing, "clear_of") as framed:
+                with mock.patch.object(branding.session, "screenshot") as shot:
+                    getattr(library, keyword)(*args)
+        return framed, shot
+
+    def test_the_logo_is_kept_clear_of_the_voter_details_which_are_masked(self):
+        framed, shot = self.shoot("screenshot_logo", "logo")
+        self.assertEqual(framed.call_args.args[2], branding.VOTER_DETAILS)
+        self.assertEqual(shot.call_args.kwargs["mask"], (branding.VOTER_DETAILS,))
+
+    def test_a_title_is_kept_clear_of_the_page_header(self):
+        framed, shot = self.shoot("screenshot_title", "Alice", "title")
+        self.assertEqual(framed.call_args.args[2], branding.HEADER)
+        self.assertIs(framed.call_args.args[1], shot.call_args.kwargs["element"])
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ from robot.api import logger
 from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
+from scripts.e2e.robot.battery.admin import framing
 from scripts.e2e.robot.battery.portal import browser_session as session
 
 ROOT = Path(__file__).resolve().parents[5]
@@ -26,6 +27,8 @@ HEADER_LOGO = ".header-logo"
 APP_VERSION = ".app-version"
 BRANDING_ICON = "link[rel=icon][data-page-branding]"
 VOTING_TITLE = ".voting-screen .contest .candidate-item .candidate-title"
+HEADER = "header.header-class"
+VOTER_DETAILS = f"{HEADER} .header-actions"
 
 
 def data_uri_bytes(src):
@@ -107,11 +110,14 @@ class EventBranding:
 
     @keyword("a screenshot of the header logo named ${shot} is saved")
     def screenshot_logo(self, shot):
-        """Only the header logo, not the header's voter details."""
-        session.screenshot(self.page, name=f"browser/{shot}", element=self.page.locator(HEADER_LOGO))
+        """Only the header logo, clear of the header's voter details, which are masked."""
+        logo = session.the_one(self.page.locator(HEADER_LOGO), "The header logo")
+        framing.clear_of(self.page, logo, VOTER_DETAILS, "header's voter details")
+        session.screenshot(self.page, name=f"browser/{shot}", element=logo, mask=(VOTER_DETAILS,))
 
     @keyword("a screenshot of candidate ${name}'s title named ${shot} is saved")
     def screenshot_title(self, name, shot):
-        session.screenshot(
-            self.page, name=f"browser/{shot}", element=self.page.locator(VOTING_TITLE, has_text=name)
-        )
+        """Only the candidate's title, clear of the page header, whose voter details are masked."""
+        title = session.the_one(self.page.locator(VOTING_TITLE, has_text=name), f"{name}'s title")
+        framing.clear_of(self.page, title, HEADER, "page header")
+        session.screenshot(self.page, name=f"browser/{shot}", element=title, mask=(VOTER_DETAILS,))

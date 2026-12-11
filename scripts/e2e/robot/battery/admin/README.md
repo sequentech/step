@@ -58,11 +58,21 @@ and MUI is `@mui/material` 7.3.2 (versions from `packages/yarn.lock`).
 | Select control | `form div.MuiFormControl-root:has(input[name="<source>"]):not(:has(div.MuiFormControl-root input[name="<source>"])) [role="combobox"]` (inside `.MuiDrawer-paper form` for the area), exactly one match or the case fails naming the count. The innermost FormControl holding the hidden input is taken; the event, election and contest forms wrap no select in another FormControl (no `FormControl` in `EditElectionEventDataForm.tsx`, `Election/ElectionDataForm.tsx`, `Contest/EditContestDataForm.tsx`), so it is the select's own. This is the shape measured on the real contest form (one match). It is the same element the earlier `ra-input-<source>` class locator found (which passed for the contest and election selects at 7958a93): react-admin puts that class on MUI's `TextField`, whose root is the `FormControl` carrying `MuiFormControl-root` (`@mui/material/TextField/TextField.js:42`, `:177`; `FormControl/FormControl.js:29-31`, `:225`), and that root holds the hidden `input[name="<source>"]`. The locator is evaluated from the page, not inside a form locator. The combobox has no `mui-component-select-<source>` id because react-admin hands MUI its own input id | `ra-ui-materialui/src/input/SelectInput.tsx:316-320` (MUI `TextField`); id `ra-core/src/form/useInput.ts:48`, `:137`; `@mui/material/Select/Select.js:136-138`, `Select/SelectInput.js:432`, role `:455`, hidden input `:481-490` (MUI 7.3.2) |
 | Select option | `[id="menu-<source>"] li[role=option][data-value="<value>"]` | `@mui/material/Select/SelectInput.js:386-390`, `:500`; choice ids are the enum values, e.g. `resources/Contest/EditContestDataForm.tsx:395-400` |
 | Select value | hidden `input[name="<source>"]` | `@mui/material/Select/SelectInput.js:481-490` |
-| Switch | `input[name="<source>"]` (checked state) | `ra-ui-materialui/src/input/BooleanInput.tsx:84-89` |
+| Switch | clicked through its label, `form label:has(input[name="<source>"])` (MUI `FormControlLabel` around the switch), without forcing, so Playwright waits for the opening section; the state is read from `input[name="<source>"]` and must reach the wanted value before Save, or the case fails saying the form did not let the administrator change it. The release renders no condition on these switches (`Candidate/CandidateDataForm.tsx:437-452`; `disabled` only from `disabled`/`readOnly` props, none given). An earlier forced `set_checked` left the category-list switch unchanged in a real run | `ra-ui-materialui/src/input/BooleanInput.tsx:75-104` |
 | Text | `input[name="<source>"]` or `textarea[name="<source>"]` | `ra-ui-materialui/src/input/TextInput.tsx:72` |
 | Tenant settings | `/settings/`, tab named `Look & Feel`, `Integrations` or `LANGUAGES` | `screens/SettingsScreen.tsx:57-108`; `translations/en.ts` `electionTypeScreen.tabs` |
 | Language switches | the n-th `input.MuiSwitch-input` on the Languages tab, n from the order en, es, cat, fr, tl, gl, nl, eu; a toggle saves at once | `resources/Settings/SettingsLanguages.tsx:38`, `:155-160`; order `services/i18n.ts:39-48` through `ui-core/src/services/i18n.ts:242` |
 | Save | first button in the form's toolbar, `form [role="toolbar"] button`; done when the portal's GraphQL mutation answers without errors. react-admin's toolbar has no `RaToolbar-root` class: it is styled with a name and no slot, so it carries `role="toolbar"` and `RaToolbar-desktopToolbar` | `ra-ui-materialui` 5.14.1 `src/form/Toolbar.tsx:60-90`, `:107-110`; event `EditElectionEventDataForm.tsx:1212-1221`, election `Election/ElectionDataForm.tsx:618-629`, contest `Contest/EditContestDataForm.tsx:653`, candidate `Candidate/CandidateDataForm.tsx:378`, area `Area/FormContent.tsx:158-161`, settings `Settings/SettingsLookAndFeel.tsx:92-100`, `Settings/SettingsIntegrations.tsx:96-104` |
+
+## Leaving a form and opening it again
+
+The case leaves through the sidebar's Election Events entry and waits until the edited form's toolbar
+(or the language switches) is gone. It then opens the form again through the same navigation while
+waiting for a GraphQL query, not a mutation, that names the record's table and id: react-admin reads
+the record again when the form mounts (the portal sets no query cache time, `App.tsx`; `useEditController`
+in the settings screens, `EditBase` in the record forms), so the value read from the form afterwards is
+the server's. The stored and published read-backs stay the pass criteria. A sidebar click waits for the
+record's route, which may carry a tab segment after it.
 
 ## Selectors inside a scope
 
@@ -109,7 +119,7 @@ keeps its collapsed content mounted, `@mui/material/Accordion/Accordion.js:242-2
 | area `description` | `TextInput` | edit drawer, no sections, `Area/FormContent.tsx:170` | text in the drawer | not yet |
 | tenant `annotations.logo_url`, `annotations.css`, `settings.help_links` | `TextInput` | Look & Feel tab, no sections, `SettingsLookAndFeel.tsx:106-125` | text | not yet |
 | tenant `settings.gapi_key`, `settings.gapi_email` | `TextInput` | Integrations tab, `SettingsIntegrations.tsx:111-121` | text | not yet |
-| tenant languages | MUI `Switch` (not a react-admin input; saves on toggle) | Languages tab, `SettingsLanguages.tsx:155-160` | n-th `input.MuiSwitch-input` | not yet |
+| tenant languages | MUI `Switch` (not a react-admin input; saves on toggle) | Languages tab, `SettingsLanguages.tsx:155-160` | n-th `input.MuiSwitch-input`, clicked without forcing; its state must change | not yet |
 
 ## Fields driven through a form
 
@@ -141,7 +151,15 @@ battery and are not relabelled here.
 
 ## Artifacts
 
-Two screenshots of saved forms (`admin-screenshots/event-logo-saved.png`,
-`admin-screenshots/candidate-type-saved.png`). A screenshot is refused on any Keycloak page, with a
+Three screenshots of a saved field after the form is opened again
+(`admin-screenshots/event-logo-saved.png`, `tenant-logo-saved.png`, `candidate-type-saved.png`).
+Each shows only the control the case changed, with its label: the field's innermost MUI
+FormControl, or a switch's label. The app bar stays drawn at the top while the page scrolls
+(`CustomLayout.tsx`, `position: sticky`), so a capture of a whole form could draw it over the
+fields; an earlier run did, with the account greeting in the picture. Before the capture the control
+is scrolled with the mouse wheel until its box no longer meets the app bar's box, and the
+capture is refused if it still does. The app bar's actions (account menu, version, language,
+`Header.tsx` `.header-actions`) are also given to Playwright as a screenshot mask, which paints
+over them in the image only. A screenshot is refused on any Keycloak page, with a
 password field on screen, or with authentication parameters in the address. No credential, code,
 token or field value from the sign-in is logged.

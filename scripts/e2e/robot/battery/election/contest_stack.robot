@@ -62,6 +62,18 @@ Import accepts a known contest presentation policy
     When the administrator imports the election event
     Then the stored contest setting "presentation.over_vote_policy" should be "allowed"
 
+A three-way instant-runoff tie is decided by lot under random tie breaking
+    [Tags]    scope:contest.tally_configuration    field:tie_breaking_policy    value:random    layer:tally-behaviour
+    Given a three-way first-preference tie in an instant-runoff contest with tie breaking random
+    When the administrator closes voting and completes the tally
+    Then exactly one of Alice, Bob and Carol should be elected
+
+A three-way instant-runoff tie waits for the administrator under external-procedure tie breaking
+    [Tags]    scope:contest.tally_configuration    field:tie_breaking_policy    value:external-procedure    layer:tally-behaviour
+    Given a three-way first-preference tie in an instant-runoff contest with tie breaking external-procedure
+    When the administrator closes voting and starts the tally
+    Then the tally should wait for an administrator tie-break between Alice, Bob and Carol
+
 Two winning candidates are elected in order of their totals
     [Tags]    scope:contest    field:winning_candidates_num    value:2    layer:tally-behaviour
     [Template]    Four ballots in a two-mark contest elect
@@ -112,6 +124,16 @@ Two marks above a maximum of one are tallied as invalid and not counted
     And the candidate totals should be    Alice=1    Bob=0    Carol=0
 
 *** Keywords ***
+A three-way first-preference tie in an instant-runoff contest with tie breaking ${policy}
+    Given a synthetic election event with 3 eligible voters
+    And apply fixture settings    contest.counting_algorithm=instant-runoff    contest.min_votes=1    contest.max_votes=3
+    And the contest setting "tally_configuration" is {"tie_breaking_policy": "${policy}"}
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    And voter 1 casts a ballot for Alice
+    And voter 2 casts a ballot for Bob
+    And voter 3 casts a ballot for Carol
+
 Four ballots in a two-mark contest elect
     [Arguments]    ${winners}    @{elected}
     Given a synthetic election event with 4 eligible voters

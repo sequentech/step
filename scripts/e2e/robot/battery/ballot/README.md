@@ -112,6 +112,9 @@ that object unchanged as `auditable_ballot`.
 | --- | --- | --- |
 | `ballot-meaning.robot` | `lane-core` | The fixed voters under 29 setting rows: voting screen decision, encryption, opened and decrypted meaning, tamper control |
 | `audit-verification.robot` | `lane-core` | Verification and ballot ID of challenge ballots in both layouts, changed openings, another trustee key |
+| `ballot-service-packed.robot` | `lane-stack` | The 11 packed setting rows as elections of one event: published ballot, ballot box and persisted tally of the fixed voters, one tally for all rows |
+| `ballot-service-per-contest.robot` | `lane-stack` | The same for the 9 per-contest rows |
+| `ballot-published-contests.robot` | `lane-stack` | The published ballot carries write-in, cumulative and ranking contest settings (contract only) |
 | `packed-codec.robot` | `lane-core` | Matched pairs: Ada's same selection encodes differently with decline or whole blank ballots flipped, the same with a display-only setting flipped |
 | `ballot-backgrounds.robot` | `lane-core` | Non-interference: seeded display backgrounds (candidate order, listing order, audit button, cast confirmation) leave every voter's ballot meaning unchanged |
 | `ballot-stack.robot` | `lane-stack` | Encryption x decline corners on the isolated stack: ordinary unopened casts (`BatteryElection.py`, `BallotStack.py`) and the release tally's literal counts |
@@ -149,6 +152,21 @@ whole-ballot blank mark and Di's decline are test inputs mirroring the voting po
 where the portal offers them, so a product that ignored either setting would pass. Their effect needs
 a voting-portal case. `ballot-stack.robot` and `ballot-backgrounds.robot` are non-interference
 checks (read back): equal tallies across layouts, unchanged meaning under display settings.
+
+The service rows cast only the intentions they list, each written in words per voter (a voter
+"does not cast" where the published ballot offers no such choice or the voting screen would refuse
+it), and check what the service stored and counted, with every expected count labelled in the case.
+They do not show that a prohibited intention is blocked: the real voter UI shows that, with no
+ballot stored, in the portal stream's `portal/ballot-behaviour.robot` ("BB1 Each blank vote policy
+answers an empty contest in its own way", "BB2 Each invalid vote policy answers the explicit
+invalid option in its own way", "BB3 Packed contests: whole blank ballots and the decline control
+follow the election").
+
+`BallotService.py` drives the service rows (one event per encryption layout; one import, key
+ceremony, publication and tally each). Its pure parts are unit-tested in `test_ballot_service.py`
+(`python3 -m unittest scripts.e2e.robot.battery.ballot.test_ballot_service`). Every family row has a
+`layer`: `core` for the 128 per-voter lane-core rows, `service` for the 20 stack rows, which together
+carry all 86 level pairs.
 
 `family.json` lists the factors, levels, fixed intentions, rows, pairs, matched controls,
 interactions and what is unreachable in this lane. `evidence.json` maps inventory fields and

@@ -29,10 +29,12 @@ S2 Full election on the stack: an approved paper count changes the winner for si
 S3 Full election on the stack: a pending paper count leaves nested areas unchanged and Region stores only its own empty result    inside Region   1               plurality-at-large    entered, not reviewed    Alice 4, Bob 3, Carol 2     Alice     Alice 1, Bob 2, Carol 2     Alice 0, Bob 0, Carol 0
 S4 Full election on the stack: an approved paper count changes the winner and Region stores only its own empty result    inside Region   1               plurality-at-large    approved PAPER           Alice 4, Bob 5, Carol 2     Bob       Alice 1, Bob 4, Carol 2     Alice 0, Bob 0, Carol 0
 S5 Full election on the stack: north's weight of 3 outweighs an approved POSTAL count               side by side    3               plurality-at-large    approved POSTAL          Alice 10, Bob 7, Carol 2    Alice     Alice 1, Bob 4, Carol 2     none
-S6 Full election on the stack: instant runoff transfers Carol's ballots and elects Bob 5 to 4       side by side    1               instant-runoff        none                     Alice 4, Bob 5, Carol 0     Bob       no check                    none
+S6 Full election on the stack: instant runoff transfers Carol's ballots and elects Bob 5 to 4 while a PAPER count is pending    side by side    1               instant-runoff        entered, not reviewed    Alice 4, Bob 5, Carol 0     Bob       no check                    none
     [Tags]    scope:area.annotations
 S7 Full election on the stack: a disapproved paper count is left out of the tally                   side by side    1               plurality-at-large    disapproved PAPER        Alice 4, Bob 3, Carol 2     Alice     Alice 1, Bob 2, Carol 2     none
 S8 Full election on the stack: north's weight of 3 outweighs the same approved PAPER count as S2    side by side    3               plurality-at-large    approved PAPER           Alice 10, Bob 7, Carol 2    Alice     Alice 1, Bob 4, Carol 2     none
+S9 Full election on the stack: instant runoff inside Region with North's weight of 3 elects Alice outright while a POSTAL count is pending    inside Region   3               instant-runoff        pending POSTAL           Alice 10, Bob 5, Carol 2    Alice     no check                    no candidate totals
+S10 Full election on the stack: an approved POSTAL count changes the winner for nested areas    inside Region   1               plurality-at-large    approved POSTAL          Alice 4, Bob 5, Carol 2     Bob       Alice 1, Bob 4, Carol 2     Alice 0, Bob 0, Carol 0
 
 *** Keywords ***
 Hold the election with
@@ -79,7 +81,7 @@ South's paper count is ${paper}
     IF    $paper == 'none'
         RETURN
     END
-    ${channel}=    Evaluate    $paper.split()[-1] if $paper.split()[-1] in ('PAPER', 'POSTAL', 'IN_PERSON') else 'PAPER'
+    ${channel}=    Evaluate    next((word for word in $paper.split() if word in ('PAPER', 'POSTAL', 'IN_PERSON')), 'PAPER')
     A clerk enters the South ${channel} tally sheet for South counting    &{SOUTH PAPER COUNT}
     IF    $paper.startswith('approved')
         A supervisor approves the South tally sheet
@@ -99,6 +101,8 @@ South's stored results read ${south}
 Region's own stored results are ${region}
     IF    $region == 'none'
         The stored area results come only from North and South
+    ELSE IF    $region == 'no candidate totals'
+        The stored results of Region list no candidate totals
     ELSE
         The stored results of Region alone read ${region}
     END

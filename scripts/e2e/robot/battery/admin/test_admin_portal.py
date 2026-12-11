@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 from scripts.e2e.robot.battery.admin import AdminPortal as admin
+from scripts.e2e.robot.battery.admin import framing
 
 
 class SelectorTests(unittest.TestCase):
@@ -113,8 +114,10 @@ class FakePage:
     def __init__(self, url, password_fields=0):
         self.url = url
         self.password_fields = password_fields
+        self.selectors = []
 
     def locator(self, selector):
+        self.selectors.append(selector)
         if selector == 'input[type="password"]':
             return FakeLocator(self.password_fields)
         return FakeLocator(1)
@@ -123,10 +126,16 @@ class FakePage:
 class ScreenshotTests(unittest.TestCase):
     PORTAL = "http://localhost:3002/sequent_backend_candidate/c-1"
 
-    def portal(self, page, form="candidate"):
+    def portal(self, page, form="candidate", edited=("type", "field")):
         adapter = admin.AdminPortal()
-        adapter.page, adapter.form = page, form
+        adapter.page, adapter.form, adapter.edited = page, form, edited
         return adapter
+
+    def shoot(self, adapter, name="candidate-type-saved"):
+        with mock.patch.object(admin.framing, "clear_of") as framed:
+            with mock.patch.object(admin.session, "screenshot") as shot:
+                adapter.screenshot(name)
+        return framed, shot
 
     def test_the_name_and_masks_bind_to_their_own_parameters(self):
         page, element = FakePage(self.PORTAL), FakeLocator(1)
@@ -142,11 +151,37 @@ class ScreenshotTests(unittest.TestCase):
                 admin.capture(FakePage(self.PORTAL), "x", FakeLocator(1), mask="header")
         shot.assert_not_called()
 
-    def test_only_the_edited_form_is_captured(self):
-        adapter = self.portal(FakePage(self.PORTAL))
-        with mock.patch.object(admin.session, "screenshot") as shot:
-            adapter.screenshot("candidate-type-saved")
+    def test_the_capture_is_the_edited_control_not_the_form(self):
+        page = FakePage(self.PORTAL)
+        _, shot = self.shoot(self.portal(page))
         self.assertIsNotNone(shot.call_args.kwargs["element"])
+        self.assertIn(admin.field_root("type", "form"), page.selectors)
+        self.assertNotIn("form", page.selectors)
+
+    def test_a_switch_is_captured_with_its_label(self):
+        page = FakePage(self.PORTAL)
+        self.shoot(self.portal(page, edited=("presentation.is_category_list", "switch")))
+        self.assertIn('form label:has(input[name="presentation.is_category_list"])', page.selectors)
+
+    def test_the_control_is_kept_clear_of_the_app_bar_before_the_capture(self):
+        framed, shot = self.shoot(self.portal(FakePage(self.PORTAL)))
+        self.assertEqual(framed.call_args.args[2], admin.APP_BAR)
+        self.assertIs(framed.call_args.args[1], shot.call_args.kwargs["element"])
+
+    def test_the_account_menu_is_masked_by_keyword(self):
+        _, shot = self.shoot(self.portal(FakePage(self.PORTAL)))
+        self.assertEqual(shot.call_args.kwargs["mask"], (admin.ACCOUNT,))
+        self.assertEqual(len(shot.call_args.args), 1)
+
+    def test_a_case_that_changed_nothing_has_no_screenshot(self):
+        with self.assertRaisesRegex(AssertionError, "no control was changed"):
+            self.shoot(self.portal(FakePage(self.PORTAL), edited=None))
+
+    def test_a_field_root_is_the_innermost_form_control_with_the_field(self):
+        root = admin.field_root("type", "form")
+        self.assertTrue(root.startswith("form div.MuiFormControl-root:has("))
+        self.assertIn('textarea[name="type"]', root)
+        self.assertIn(':not(:has(div.MuiFormControl-root input[name="type"], div.MuiFormControl-root textarea[name="type"]))', root)
 
     def test_a_keycloak_page_is_still_refused(self):
         page = FakePage("http://keycloak:8090/realms/tenant-t/protocol/openid-connect/auth")
@@ -163,6 +198,145 @@ class ScreenshotTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "password field"):
                 adapter.screenshot("x")
         shot.assert_not_called()
+
+
+class Box:
+    def __init__(self, x, y, width, height):
+        self.box = {"x": x, "y": y, "width": width, "height": height}
+        self.scrolled = 0
+
+    def count(self):
+        return 1
+
+    def bounding_box(self):
+        return dict(self.box)
+
+    def scroll_into_view_if_needed(self, timeout=None):
+        self.scrolled += 1
+
+
+class WheelPage:
+    """A page whose content moves by the wheel distance; the bar stays where it is drawn."""
+
+    def __init__(self, bar, target, moves=True):
+        self.bar, self.target, self.moves, self.wheels = bar, target, moves, []
+        self.mouse = self
+
+    def locator(self, selector):
+        return self.bar
+
+    def move(self, x, y):
+        pass
+
+    def wheel(self, dx, dy):
+        self.wheels.append(dy)
+        if self.moves:
+            self.target.box["y"] -= dy
+
+    def wait_for_timeout(self, ms):
+        pass
+
+
+class FramingTests(unittest.TestCase):
+    def test_boxes_that_only_touch_do_not_overlap(self):
+        self.assertFalse(framing.overlaps({"x": 0, "y": 0, "width": 10, "height": 64},
+                                          {"x": 0, "y": 64, "width": 10, "height": 30}))  # fmt: skip
+        self.assertTrue(framing.overlaps({"x": 0, "y": 0, "width": 10, "height": 64},
+                                         {"x": 0, "y": 40, "width": 10, "height": 30}))  # fmt: skip
+
+    def test_a_control_under_the_bar_is_scrolled_down_below_it(self):
+        bar, target = Box(0, 0, 1200, 64), Box(300, 20, 400, 56)
+        page = WheelPage(bar, target)
+        framing.clear_of(page, target, admin.APP_BAR, "app bar")
+        self.assertEqual(page.wheels, [-(64 - 20 + framing.MARGIN_PX)])
+        self.assertFalse(framing.overlaps(target.box, bar.box))
+
+    def test_a_control_already_clear_is_not_scrolled(self):
+        bar, target = Box(0, 0, 1200, 64), Box(300, 200, 400, 56)
+        page = WheelPage(bar, target)
+        framing.clear_of(page, target, admin.APP_BAR, "app bar")
+        self.assertEqual(page.wheels, [])
+        self.assertEqual(target.scrolled, 1)
+
+    def test_a_control_still_under_the_bar_is_refused(self):
+        bar, target = Box(0, 0, 1200, 64), Box(300, 20, 400, 56)
+        page = WheelPage(bar, target, moves=False)
+        with self.assertRaisesRegex(AssertionError, "app bar still overlaps"):
+            framing.clear_of(page, target, admin.APP_BAR, "app bar", timeout_ms=300)
+
+    def test_a_region_beside_the_element_needs_no_scroll(self):
+        actions, logo = Box(900, 0, 300, 47), Box(20, 5, 120, 37)
+        self.assertEqual(framing.lift(logo.box, actions.box), 0)
+
+
+class FakeSwitch:
+    def __init__(self, checked, responds=True, disabled=False):
+        self.checked, self.responds, self.disabled, self.clicks = checked, responds, disabled, 0
+
+    def is_checked(self):
+        return self.checked
+
+    def is_disabled(self):
+        return self.disabled
+
+    def click(self):
+        self.clicks += 1
+        if self.responds:
+            self.checked = not self.checked
+
+
+class ToggleTests(unittest.TestCase):
+    def test_a_switch_that_follows_the_click_passes(self):
+        switch = FakeSwitch(False)
+        admin.toggle(switch, switch, True, "presentation.is_category_list", lambda ms: None)
+        self.assertTrue(switch.checked)
+        self.assertEqual(switch.clicks, 1)
+
+    def test_a_switch_that_ignores_the_click_fails_naming_the_state(self):
+        switch = FakeSwitch(False, responds=False)
+        with self.assertRaisesRegex(AssertionError, "does not let this administrator change .* stayed off"):
+            admin.toggle(switch, switch, True, "presentation.is_category_list", lambda ms: None,
+                         timeout_ms=300)  # fmt: skip
+
+    def test_a_disabled_switch_is_not_clicked(self):
+        switch = FakeSwitch(True, disabled=True)
+        with self.assertRaisesRegex(AssertionError, "disabled, state stayed on"):
+            admin.toggle(switch, switch, False, "x", lambda ms: None)
+        self.assertEqual(switch.clicks, 0)
+
+    def test_a_switch_already_in_the_wanted_state_is_refused(self):
+        switch = FakeSwitch(True)
+        with self.assertRaisesRegex(AssertionError, "already on"):
+            admin.toggle(switch, switch, True, "x", lambda ms: None)
+
+    def test_a_boolean_input_is_clicked_through_its_label_from_the_page(self):
+        self.assertEqual(
+            admin.switch_label("presentation.is_category_list"),
+            'form label:has(input[name="presentation.is_category_list"])',
+        )
+
+
+class ReopenTests(unittest.TestCase):
+    URL = "http://localhost:3002/v1/graphql"
+
+    def test_a_route_may_carry_a_tab_after_the_record(self):
+        self.assertTrue(admin.on_route("/sequent_backend_election_event/e-1/2", "/sequent_backend_election_event/e-1"))
+        self.assertTrue(admin.on_route("/sequent_backend_election_event/e-1/", "/sequent_backend_election_event/e-1"))
+
+    def test_another_record_is_not_the_route(self):
+        self.assertFalse(admin.on_route("/sequent_backend_election_event/e-12", "/sequent_backend_election_event/e-1"))
+        self.assertFalse(admin.on_route("/sequent_backend_election/x", "/sequent_backend_election_event/e-1"))
+
+    def test_a_query_naming_the_table_and_id_is_a_fresh_read(self):
+        body = '{"query":"query { sequent_backend_contest(where: {id: {_eq: $id}}) { id } }","variables":{"id":"c-1"}}'
+        self.assertTrue(admin.reads_record("POST", self.URL, body, "sequent_backend_contest", "c-1"))
+
+    def test_a_mutation_or_another_record_is_not_a_fresh_read(self):
+        save = '{"query":"mutation { update_sequent_backend_contest_by_pk }","variables":{"id":"c-1"}}'
+        other = '{"query":"query { sequent_backend_contest }","variables":{"id":"c-2"}}'
+        self.assertFalse(admin.reads_record("POST", self.URL, save, "sequent_backend_contest", "c-1"))
+        self.assertFalse(admin.reads_record("POST", self.URL, other, "sequent_backend_contest", "c-1"))
+        self.assertFalse(admin.reads_record("POST", self.URL, None, "sequent_backend_contest", "c-1"))
 
 
 if __name__ == "__main__":

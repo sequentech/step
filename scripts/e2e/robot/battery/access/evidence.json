@@ -173,7 +173,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/access/access-family.robot",
     "case": "A7 Grace period without a revote limit: all three ballots are stored and Carol is the latest",
-    "rationale": "With grace a ballot from a session opened before the close is accepted after the close."
+    "rationale": "With grace, when the election is closed by hand with no scheduled close, a ballot from a session opened before the close is accepted after the close."
   },
   {
     "scope": "election.presentation",

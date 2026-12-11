@@ -86,12 +86,13 @@ Import refuses a keys ceremony reference that is not a UUID
     And the failed import task should name the step "Error inserting election"
     And no election from this case's import file should be stored
 
-Import accepts a keys ceremony reference that is a UUID
+Import accepts a keys ceremony reference that is a UUID and stores it under the event's own identifiers
     [Tags]    scope:election    field:keys_ceremony_id    layer:import-persistence-publication-contract
     Given a synthetic election event with 1 eligible voters
     And the election setting "keys_ceremony_id" is "6f1d2c3a-4b5e-4f60-8a71-92b3c4d5e6f7"
+    And the election setting "annotations" is {"ceremony-reference": "6f1d2c3a-4b5e-4f60-8a71-92b3c4d5e6f7"}
     When the administrator imports the election event
-    Then the stored election setting "keys_ceremony_id" should be "6f1d2c3a-4b5e-4f60-8a71-92b3c4d5e6f7"
+    Then the stored keys ceremony reference should be the stored annotation "ceremony-reference", rewritten as a new UUID
 
 Import refuses an unknown election presentation policy
     [Tags]    scope:election.presentation    field:audit_button_cfg    layer:expected-refusal

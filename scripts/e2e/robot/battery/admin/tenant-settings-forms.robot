@@ -35,7 +35,7 @@ The tenant administrator sets the tenant logo in the look and feel settings
     And the administrator leaves the form and opens it again
     Then the form should show "https://example.invalid/robot/tenant-admin-logo.png" for "annotations.logo_url"
     And the stored tenant annotations setting "logo_url" should be "https://example.invalid/robot/tenant-admin-logo.png"
-    And a screenshot of the admin form named tenant-logo-saved is saved
+    And a screenshot of the edited field named tenant-logo-saved is saved
 
 The tenant administrator sets the tenant style sheet in the look and feel settings
     [Tags]    scope:tenant.theme

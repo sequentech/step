@@ -24,7 +24,7 @@ The administrator sets a candidate's type in the candidate form
     And the administrator leaves the form and opens it again
     Then the form should show "robot-admin-type" for "type"
     And the stored candidate Alice setting "type" should be "robot-admin-type"
-    And a screenshot of the admin form named candidate-type-saved is saved
+    And a screenshot of the edited field named candidate-type-saved is saved
     When the administrator publishes the ballot
     Then the published ballot style setting "contests.0.candidates[Alice].candidate_type" should be "robot-admin-type"
 

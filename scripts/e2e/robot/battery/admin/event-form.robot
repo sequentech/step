@@ -81,6 +81,6 @@ The administrator sets the logo address in the event form
     And the administrator saves the form
     And the administrator leaves the form and opens it again
     Then the form should show "https://example.invalid/robot/admin-logo.png" for "presentation.logo_url"
-    And a screenshot of the admin form named event-logo-saved is saved
+    And a screenshot of the edited field named event-logo-saved is saved
     When the administrator publishes the ballot
     Then the published ballot style setting "election_event_presentation.logo_url" should be "https://example.invalid/robot/admin-logo.png"

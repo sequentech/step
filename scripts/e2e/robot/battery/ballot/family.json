@@ -93,7 +93,8 @@
       "case": "Row 01: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 01 Bo",
@@ -107,7 +108,8 @@
       "case": "Row 01: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Invalid vote + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 01 Cy",
@@ -121,7 +123,8 @@
       "case": "Row 01: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 01 Di",
@@ -135,7 +138,8 @@
       "case": "Row 01: Di declines the whole election",
       "state": "observed",
       "expected": "voting screen: not shown; ballot: accepted; Mayor: nothing; Council: nothing; marks: declined",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 01 Ed",
@@ -149,7 +153,8 @@
       "case": "Row 01: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; Council: nothing; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 02 Ada",
@@ -163,7 +168,8 @@
       "case": "Row 02: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 02 Bo",
@@ -177,7 +183,8 @@
       "case": "Row 02: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 02 Cy",
@@ -191,7 +198,8 @@
       "case": "Row 02: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 02 Ed",
@@ -205,7 +213,8 @@
       "case": "Row 02: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; Council: nothing; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 03 Ada",
@@ -219,7 +228,8 @@
       "case": "Row 03: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 03 Bo",
@@ -233,7 +243,8 @@
       "case": "Row 03: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: warned; ballot: accepted; Mayor: Invalid vote + invalid mark; alerts: explicit.alert; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 03 Cy",
@@ -247,7 +258,8 @@
       "case": "Row 03: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 03 Di",
@@ -261,7 +273,8 @@
       "case": "Row 03: Di declines the whole election",
       "state": "observed",
       "expected": "voting screen: not shown; ballot: accepted; Mayor: nothing; Council: nothing; marks: declined",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 03 Ed",
@@ -275,7 +288,8 @@
       "case": "Row 03: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; Council: nothing; marks: whole blank",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 04 Ada",
@@ -289,7 +303,8 @@
       "case": "Row 04: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 04 Bo",
@@ -303,7 +318,8 @@
       "case": "Row 04: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: must change the ballot; ballot: -; Mayor: -; Council: -; marks: -",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 04 Cy",
@@ -317,7 +333,8 @@
       "case": "Row 04: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 04 Di",
@@ -331,7 +348,8 @@
       "case": "Row 04: Di declines the whole election",
       "state": "observed",
       "expected": "voting screen: not shown; ballot: accepted; Mayor: nothing; Council: nothing; marks: declined",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 04 Ed",
@@ -345,7 +363,8 @@
       "case": "Row 04: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; Council: nothing; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 05 Ada",
@@ -359,7 +378,8 @@
       "case": "Row 05: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 05 Bo",
@@ -373,7 +393,8 @@
       "case": "Row 05: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 05 Cy",
@@ -387,7 +408,8 @@
       "case": "Row 05: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 05 Ed",
@@ -401,7 +423,8 @@
       "case": "Row 05: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; Council: nothing; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 06 Ada",
@@ -415,7 +438,8 @@
       "case": "Row 06: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 06 Bo",
@@ -429,7 +453,8 @@
       "case": "Row 06: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 06 Cy",
@@ -443,7 +468,8 @@
       "case": "Row 06: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 06 Ed",
@@ -457,7 +483,8 @@
       "case": "Row 06: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: warned; ballot: accepted; Mayor: nothing; alerts: implicit.blankVote; Council: nothing; alerts: implicit.blankVote; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 07 Ada",
@@ -471,7 +498,8 @@
       "case": "Row 07: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 07 Bo",
@@ -485,7 +513,8 @@
       "case": "Row 07: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 07 Cy",
@@ -499,7 +528,8 @@
       "case": "Row 07: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 07 Ed",
@@ -513,7 +543,8 @@
       "case": "Row 07: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: warned; ballot: accepted; Mayor: nothing; alerts: implicit.blankVote; Council: nothing; alerts: implicit.blankVote; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 08 Ada",
@@ -527,7 +558,8 @@
       "case": "Row 08: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 08 Bo",
@@ -541,7 +573,8 @@
       "case": "Row 08: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: warned; ballot: accepted; Mayor: Invalid vote + invalid mark; alerts: explicit.alert; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 08 Cy",
@@ -555,7 +588,8 @@
       "case": "Row 08: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 08 Di",
@@ -569,7 +603,8 @@
       "case": "Row 08: Di declines the whole election",
       "state": "observed",
       "expected": "voting screen: not shown; ballot: accepted; Mayor: nothing; Council: nothing; marks: declined",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 08 Ed",
@@ -583,7 +618,8 @@
       "case": "Row 08: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: warned; ballot: accepted; Mayor: nothing; alerts: implicit.blankVote; Council: nothing; alerts: implicit.blankVote; marks: whole blank",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 09 Ada",
@@ -597,7 +633,8 @@
       "case": "Row 09: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 09 Bo",
@@ -611,7 +648,8 @@
       "case": "Row 09: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: must change the ballot; ballot: -; Mayor: -; Council: -; marks: -",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 09 Cy",
@@ -625,7 +663,8 @@
       "case": "Row 09: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 09 Ed",
@@ -639,7 +678,8 @@
       "case": "Row 09: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: warned; ballot: accepted; Mayor: nothing; alerts: implicit.blankVote; Council: nothing; alerts: implicit.blankVote; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 10 Ada",
@@ -653,7 +693,8 @@
       "case": "Row 10: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 10 Bo",
@@ -667,7 +708,8 @@
       "case": "Row 10: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 10 Cy",
@@ -681,7 +723,8 @@
       "case": "Row 10: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 10 Ed",
@@ -695,7 +738,8 @@
       "case": "Row 10: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: warned; ballot: accepted; Mayor: nothing; alerts: implicit.blankVote; Council: nothing; alerts: implicit.blankVote; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 11 Ada",
@@ -709,7 +753,8 @@
       "case": "Row 11: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 11 Bo",
@@ -723,7 +768,8 @@
       "case": "Row 11: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Invalid vote + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 11 Cy",
@@ -737,7 +783,8 @@
       "case": "Row 11: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 11 Di",
@@ -751,7 +798,8 @@
       "case": "Row 11: Di declines the whole election",
       "state": "observed",
       "expected": "voting screen: not shown; ballot: accepted; Mayor: nothing; Council: nothing; marks: declined",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 11 Ed",
@@ -765,7 +813,8 @@
       "case": "Row 11: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; alerts: implicit.blankVote; Council: nothing; alerts: implicit.blankVote; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 12 Ada",
@@ -779,7 +828,8 @@
       "case": "Row 12: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 12 Bo",
@@ -793,7 +843,8 @@
       "case": "Row 12: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Invalid vote + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 12 Cy",
@@ -807,7 +858,8 @@
       "case": "Row 12: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 12 Ed",
@@ -821,7 +873,8 @@
       "case": "Row 12: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; alerts: implicit.blankVote; Council: nothing; alerts: implicit.blankVote; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 13 Ada",
@@ -835,7 +888,8 @@
       "case": "Row 13: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 13 Bo",
@@ -849,7 +903,8 @@
       "case": "Row 13: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: warned; ballot: accepted; Mayor: Invalid vote + invalid mark; alerts: explicit.alert; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 13 Cy",
@@ -863,7 +918,8 @@
       "case": "Row 13: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 13 Di",
@@ -877,7 +933,8 @@
       "case": "Row 13: Di declines the whole election",
       "state": "observed",
       "expected": "voting screen: not shown; ballot: accepted; Mayor: nothing; Council: nothing; marks: declined",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 13 Ed",
@@ -891,7 +948,8 @@
       "case": "Row 13: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; alerts: implicit.blankVote; Council: nothing; alerts: implicit.blankVote; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 14 Ada",
@@ -905,7 +963,8 @@
       "case": "Row 14: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 14 Bo",
@@ -919,7 +978,8 @@
       "case": "Row 14: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: must change the ballot; ballot: -; Mayor: -; Council: -; marks: -",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 14 Cy",
@@ -933,7 +993,8 @@
       "case": "Row 14: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 14 Ed",
@@ -947,7 +1008,8 @@
       "case": "Row 14: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; alerts: implicit.blankVote; Council: nothing; alerts: implicit.blankVote; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 15 Ada",
@@ -961,7 +1023,8 @@
       "case": "Row 15: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 15 Bo",
@@ -975,7 +1038,8 @@
       "case": "Row 15: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Invalid vote + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 15 Cy",
@@ -989,7 +1053,8 @@
       "case": "Row 15: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 15 Ed",
@@ -1003,7 +1068,8 @@
       "case": "Row 15: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; alerts: implicit.blankVote; Council: nothing; alerts: implicit.blankVote; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 16 Ada",
@@ -1017,7 +1083,8 @@
       "case": "Row 16: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 16 Bo",
@@ -1031,7 +1098,8 @@
       "case": "Row 16: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Invalid vote + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 16 Cy",
@@ -1045,7 +1113,8 @@
       "case": "Row 16: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 16 Ed",
@@ -1059,7 +1128,8 @@
       "case": "Row 16: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: must change the ballot; ballot: -; Mayor: -; Council: -; marks: -",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 17 Ada",
@@ -1073,7 +1143,8 @@
       "case": "Row 17: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 17 Bo",
@@ -1087,7 +1158,8 @@
       "case": "Row 17: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 17 Cy",
@@ -1101,7 +1173,8 @@
       "case": "Row 17: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 17 Ed",
@@ -1115,7 +1188,8 @@
       "case": "Row 17: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: must change the ballot; ballot: -; Mayor: -; Council: -; marks: -",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 18 Ada",
@@ -1129,7 +1203,8 @@
       "case": "Row 18: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 18 Bo",
@@ -1143,7 +1218,8 @@
       "case": "Row 18: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: warned; ballot: accepted; Mayor: nothing + invalid mark; alerts: explicit.alert; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 18 Cy",
@@ -1157,7 +1233,8 @@
       "case": "Row 18: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 18 Ed",
@@ -1171,7 +1248,8 @@
       "case": "Row 18: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: must change the ballot; ballot: -; Mayor: -; Council: -; marks: -",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 19 Ada",
@@ -1185,7 +1263,8 @@
       "case": "Row 19: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 19 Bo",
@@ -1199,7 +1278,8 @@
       "case": "Row 19: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: must change the ballot; ballot: -; Mayor: -; Council: -; marks: -",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 19 Cy",
@@ -1213,7 +1293,8 @@
       "case": "Row 19: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 19 Ed",
@@ -1227,7 +1308,8 @@
       "case": "Row 19: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: must change the ballot; ballot: -; Mayor: -; Council: -; marks: -",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 20 Ada",
@@ -1241,7 +1323,8 @@
       "case": "Row 20: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 20 Bo",
@@ -1255,7 +1338,8 @@
       "case": "Row 20: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Invalid vote + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 20 Cy",
@@ -1269,7 +1353,8 @@
       "case": "Row 20: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 20 Di",
@@ -1283,7 +1368,8 @@
       "case": "Row 20: Di declines the whole election",
       "state": "observed",
       "expected": "voting screen: not shown; ballot: accepted; Mayor: nothing; Council: nothing; marks: declined",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Row 20 Ed",
@@ -1297,7 +1383,8 @@
       "case": "Row 20: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: must change the ballot; ballot: -; Mayor: -; Council: -; marks: -",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control base Ada",
@@ -1311,7 +1398,8 @@
       "case": "Control base: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control base Bo",
@@ -1325,7 +1413,8 @@
       "case": "Control base: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Invalid vote + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control base Cy",
@@ -1339,7 +1428,8 @@
       "case": "Control base: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control base Di",
@@ -1353,7 +1443,8 @@
       "case": "Control base: Di declines the whole election",
       "state": "observed",
       "expected": "voting screen: not shown; ballot: accepted; Mayor: nothing; Council: nothing; marks: declined",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control base Ed",
@@ -1367,7 +1458,8 @@
       "case": "Control base: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; Council: nothing; marks: whole blank",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control per contest Ada",
@@ -1381,7 +1473,8 @@
       "case": "Control per contest: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control per contest Bo",
@@ -1395,7 +1488,8 @@
       "case": "Control per contest: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control per contest Cy",
@@ -1409,7 +1503,8 @@
       "case": "Control per contest: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control per contest Ed",
@@ -1423,7 +1518,8 @@
       "case": "Control per contest: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; Council: nothing; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control no decline Ada",
@@ -1437,7 +1533,8 @@
       "case": "Control no decline: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control no decline Bo",
@@ -1451,7 +1548,8 @@
       "case": "Control no decline: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Invalid vote + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control no decline Cy",
@@ -1465,7 +1563,8 @@
       "case": "Control no decline: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control no decline Ed",
@@ -1479,7 +1578,8 @@
       "case": "Control no decline: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; Council: nothing; marks: whole blank",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control no whole blank Ada",
@@ -1493,7 +1593,8 @@
       "case": "Control no whole blank: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control no whole blank Bo",
@@ -1507,7 +1608,8 @@
       "case": "Control no whole blank: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Invalid vote + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control no whole blank Cy",
@@ -1521,7 +1623,8 @@
       "case": "Control no whole blank: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control no whole blank Di",
@@ -1535,7 +1638,8 @@
       "case": "Control no whole blank: Di declines the whole election",
       "state": "observed",
       "expected": "voting screen: not shown; ballot: accepted; Mayor: nothing; Council: nothing; marks: declined",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control no whole blank Ed",
@@ -1549,7 +1653,8 @@
       "case": "Control no whole blank: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; Council: nothing; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control invalid refused Ada",
@@ -1563,7 +1668,8 @@
       "case": "Control invalid refused: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control invalid refused Bo",
@@ -1577,7 +1683,8 @@
       "case": "Control invalid refused: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: must change the ballot; ballot: -; Mayor: -; Council: -; marks: -",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control invalid refused Cy",
@@ -1591,7 +1698,8 @@
       "case": "Control invalid refused: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control invalid refused Di",
@@ -1605,7 +1713,8 @@
       "case": "Control invalid refused: Di declines the whole election",
       "state": "observed",
       "expected": "voting screen: not shown; ballot: accepted; Mayor: nothing; Council: nothing; marks: declined",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control invalid refused Ed",
@@ -1619,7 +1728,8 @@
       "case": "Control invalid refused: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; Council: nothing; marks: whole blank",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control blank refused Ada",
@@ -1633,7 +1743,8 @@
       "case": "Control blank refused: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control blank refused Bo",
@@ -1647,7 +1758,8 @@
       "case": "Control blank refused: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Invalid vote + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control blank refused Cy",
@@ -1661,7 +1773,8 @@
       "case": "Control blank refused: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control blank refused Di",
@@ -1675,7 +1788,8 @@
       "case": "Control blank refused: Di declines the whole election",
       "state": "observed",
       "expected": "voting screen: not shown; ballot: accepted; Mayor: nothing; Council: nothing; marks: declined",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control blank refused Ed",
@@ -1689,7 +1803,8 @@
       "case": "Control blank refused: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: must change the ballot; ballot: -; Mayor: -; Council: -; marks: -",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control per contest no whole blank Ada",
@@ -1703,7 +1818,8 @@
       "case": "Control per contest no whole blank: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control per contest no whole blank Bo",
@@ -1717,7 +1833,8 @@
       "case": "Control per contest no whole blank: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control per contest no whole blank Cy",
@@ -1731,7 +1848,8 @@
       "case": "Control per contest no whole blank: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control per contest no whole blank Ed",
@@ -1745,7 +1863,8 @@
       "case": "Control per contest no whole blank: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing; Council: nothing; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control blank refused no whole blank Ada",
@@ -1759,7 +1878,8 @@
       "case": "Control blank refused no whole blank: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control blank refused no whole blank Bo",
@@ -1773,7 +1893,8 @@
       "case": "Control blank refused no whole blank: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Invalid vote + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control blank refused no whole blank Cy",
@@ -1787,7 +1908,8 @@
       "case": "Control blank refused no whole blank: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control blank refused no whole blank Di",
@@ -1801,7 +1923,8 @@
       "case": "Control blank refused no whole blank: Di declines the whole election",
       "state": "observed",
       "expected": "voting screen: not shown; ballot: accepted; Mayor: nothing; Council: nothing; marks: declined",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control blank refused no whole blank Ed",
@@ -1815,7 +1938,8 @@
       "case": "Control blank refused no whole blank: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: must change the ballot; ballot: -; Mayor: -; Council: -; marks: -",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control per contest blank refused Ada",
@@ -1829,7 +1953,8 @@
       "case": "Control per contest blank refused: Ada votes A for Mayor and X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: A; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control per contest blank refused Bo",
@@ -1843,7 +1968,8 @@
       "case": "Control per contest blank refused: Bo marks Mayor invalid and votes Y for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: nothing + invalid mark; Council: Y; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control per contest blank refused Cy",
@@ -1857,7 +1983,8 @@
       "case": "Control per contest blank refused: Cy chooses Mayor's blank option and votes X for Council",
       "state": "observed",
       "expected": "voting screen: continues; ballot: accepted; Mayor: Blank vote; Council: X; marks: none",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
     },
     {
       "id": "Control per contest blank refused Ed",
@@ -1871,7 +1998,328 @@
       "case": "Control per contest blank refused: Ed leaves both contests empty",
       "state": "observed",
       "expected": "voting screen: must change the ballot; ballot: -; Mayor: -; Council: -; marks: -",
-      "read_back": "the five settings are read back from the published ballot style in the case"
+      "read_back": "the five settings are read back from the published ballot style in the case",
+      "layer": "core"
+    },
+    {
+      "id": "Service Row 01",
+      "settings": {
+        "blank votes": "allowed",
+        "invalid votes": "allowed",
+        "whole blank ballots": "disabled",
+        "decline": "enabled",
+        "encryption": "multiple-contests"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
+      "case": "Packed Row 01: the published ballot carries blank votes allowed, invalid votes allowed, whole blank ballots disabled and decline enabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=declines; Ed=leaves Mayor empty; valid=3    explicit blank=1    implicit blank=1    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=1    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 03",
+      "settings": {
+        "blank votes": "allowed",
+        "invalid votes": "warn-invalid-implicit-and-explicit",
+        "whole blank ballots": "enabled",
+        "decline": "enabled",
+        "encryption": "multiple-contests"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
+      "case": "Packed Row 03: the published ballot carries blank votes allowed, invalid votes warn-invalid-implicit-and-explicit, whole blank ballots enabled and decline enabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=declines; Ed=leaves Mayor empty, ballot marked wholly blank; valid=3    explicit blank=1    implicit blank=1    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=1    whole blank ballots=1",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 04",
+      "settings": {
+        "blank votes": "allowed",
+        "invalid votes": "not-allowed",
+        "whole blank ballots": "disabled",
+        "decline": "enabled",
+        "encryption": "multiple-contests"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
+      "case": "Packed Row 04: the published ballot carries blank votes allowed, invalid votes not-allowed, whole blank ballots disabled and decline enabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=does not cast: the voting screen refuses the invalid mark; Cy=chooses the blank option; Di=declines; Ed=leaves Mayor empty; valid=3    explicit blank=1    implicit blank=1    explicit invalid=0; A=1    B=0    Blank vote option=1    Invalid vote option=0; declined=1    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 08",
+      "settings": {
+        "blank votes": "warn",
+        "invalid votes": "warn-invalid-implicit-and-explicit",
+        "whole blank ballots": "enabled",
+        "decline": "enabled",
+        "encryption": "multiple-contests"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
+      "case": "Packed Row 08: the published ballot carries blank votes warn, invalid votes warn-invalid-implicit-and-explicit, whole blank ballots enabled and decline enabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=declines; Ed=leaves Mayor empty, ballot marked wholly blank; valid=3    explicit blank=1    implicit blank=1    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=1    whole blank ballots=1",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 11",
+      "settings": {
+        "blank votes": "warn-only-in-review",
+        "invalid votes": "allowed",
+        "whole blank ballots": "disabled",
+        "decline": "enabled",
+        "encryption": "multiple-contests"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
+      "case": "Packed Row 11: the published ballot carries blank votes warn-only-in-review, invalid votes allowed, whole blank ballots disabled and decline enabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=declines; Ed=leaves Mayor empty; valid=3    explicit blank=1    implicit blank=1    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=1    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 12",
+      "settings": {
+        "blank votes": "warn-only-in-review",
+        "invalid votes": "warn",
+        "whole blank ballots": "disabled",
+        "decline": "disabled",
+        "encryption": "multiple-contests"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
+      "case": "Packed Row 12: the published ballot carries blank votes warn-only-in-review, invalid votes warn, whole blank ballots disabled and decline disabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=does not cast: the ballot offers no decline; Ed=leaves Mayor empty; valid=3    explicit blank=1    implicit blank=1    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=0    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 13",
+      "settings": {
+        "blank votes": "warn-only-in-review",
+        "invalid votes": "warn-invalid-implicit-and-explicit",
+        "whole blank ballots": "disabled",
+        "decline": "enabled",
+        "encryption": "multiple-contests"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
+      "case": "Packed Row 13: the published ballot carries blank votes warn-only-in-review, invalid votes warn-invalid-implicit-and-explicit, whole blank ballots disabled and decline enabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=declines; Ed=leaves Mayor empty; valid=3    explicit blank=1    implicit blank=1    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=1    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 15",
+      "settings": {
+        "blank votes": "warn-only-in-review",
+        "invalid votes": "allowed-with-exclusive-explicit",
+        "whole blank ballots": "disabled",
+        "decline": "disabled",
+        "encryption": "multiple-contests"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
+      "case": "Packed Row 15: the published ballot carries blank votes warn-only-in-review, invalid votes allowed-with-exclusive-explicit, whole blank ballots disabled and decline disabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=does not cast: the ballot offers no decline; Ed=leaves Mayor empty; valid=3    explicit blank=1    implicit blank=1    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=0    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 16",
+      "settings": {
+        "blank votes": "not-allowed",
+        "invalid votes": "allowed",
+        "whole blank ballots": "enabled",
+        "decline": "disabled",
+        "encryption": "multiple-contests"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
+      "case": "Packed Row 16: the published ballot carries blank votes not-allowed, invalid votes allowed, whole blank ballots enabled and decline disabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=does not cast: the ballot offers no decline; Ed=does not cast: the voting screen refuses an empty contest; valid=2    explicit blank=1    implicit blank=0    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=0    whole blank ballots=0",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 19",
+      "settings": {
+        "blank votes": "not-allowed",
+        "invalid votes": "not-allowed",
+        "whole blank ballots": "disabled",
+        "decline": "disabled",
+        "encryption": "multiple-contests"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
+      "case": "Packed Row 19: the published ballot carries blank votes not-allowed, invalid votes not-allowed, whole blank ballots disabled and decline disabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=does not cast: the voting screen refuses the invalid mark; Cy=chooses the blank option; Di=does not cast: the ballot offers no decline; Ed=does not cast: the voting screen refuses an empty contest; valid=2    explicit blank=1    implicit blank=0    explicit invalid=0; A=1    B=0    Blank vote option=1    Invalid vote option=0; declined=0    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 20",
+      "settings": {
+        "blank votes": "not-allowed",
+        "invalid votes": "allowed-with-exclusive-explicit",
+        "whole blank ballots": "enabled",
+        "decline": "enabled",
+        "encryption": "multiple-contests"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
+      "case": "Packed Row 20: the published ballot carries blank votes not-allowed, invalid votes allowed-with-exclusive-explicit, whole blank ballots enabled and decline enabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=declines; Ed=does not cast: the voting screen refuses an empty contest; valid=2    explicit blank=1    implicit blank=0    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=1    whole blank ballots=0",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 02",
+      "settings": {
+        "blank votes": "allowed",
+        "invalid votes": "warn",
+        "whole blank ballots": "disabled",
+        "decline": "disabled",
+        "encryption": "single-contest"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-per-contest.robot",
+      "case": "Per-contest Row 02: the published ballot carries blank votes allowed, invalid votes warn, whole blank ballots disabled and decline disabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=does not cast: the ballot offers no decline; Ed=leaves Mayor empty; valid=3    explicit blank=1    implicit blank=1    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=0    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 05",
+      "settings": {
+        "blank votes": "allowed",
+        "invalid votes": "allowed-with-exclusive-explicit",
+        "whole blank ballots": "disabled",
+        "decline": "enabled",
+        "encryption": "single-contest"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-per-contest.robot",
+      "case": "Per-contest Row 05: the published ballot carries blank votes allowed, invalid votes allowed-with-exclusive-explicit, whole blank ballots disabled and decline enabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=does not cast: the ballot offers no decline; Ed=leaves Mayor empty; valid=3    explicit blank=1    implicit blank=1    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=0    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 06",
+      "settings": {
+        "blank votes": "warn",
+        "invalid votes": "allowed",
+        "whole blank ballots": "disabled",
+        "decline": "enabled",
+        "encryption": "single-contest"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-per-contest.robot",
+      "case": "Per-contest Row 06: the published ballot carries blank votes warn, invalid votes allowed, whole blank ballots disabled and decline enabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=does not cast: the ballot offers no decline; Ed=leaves Mayor empty; valid=3    explicit blank=1    implicit blank=1    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=0    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 07",
+      "settings": {
+        "blank votes": "warn",
+        "invalid votes": "warn",
+        "whole blank ballots": "enabled",
+        "decline": "enabled",
+        "encryption": "single-contest"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-per-contest.robot",
+      "case": "Per-contest Row 07: the published ballot carries blank votes warn, invalid votes warn, whole blank ballots enabled and decline enabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=does not cast: the ballot offers no decline; Ed=leaves Mayor empty; valid=3    explicit blank=1    implicit blank=1    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=0    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 09",
+      "settings": {
+        "blank votes": "warn",
+        "invalid votes": "not-allowed",
+        "whole blank ballots": "enabled",
+        "decline": "disabled",
+        "encryption": "single-contest"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-per-contest.robot",
+      "case": "Per-contest Row 09: the published ballot carries blank votes warn, invalid votes not-allowed, whole blank ballots enabled and decline disabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=does not cast: the voting screen refuses the invalid mark; Cy=chooses the blank option; Di=does not cast: the ballot offers no decline; Ed=leaves Mayor empty; valid=3    explicit blank=1    implicit blank=1    explicit invalid=0; A=1    B=0    Blank vote option=1    Invalid vote option=0; declined=0    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 10",
+      "settings": {
+        "blank votes": "warn",
+        "invalid votes": "allowed-with-exclusive-explicit",
+        "whole blank ballots": "enabled",
+        "decline": "disabled",
+        "encryption": "single-contest"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-per-contest.robot",
+      "case": "Per-contest Row 10: the published ballot carries blank votes warn, invalid votes allowed-with-exclusive-explicit, whole blank ballots enabled and decline disabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=does not cast: the ballot offers no decline; Ed=leaves Mayor empty; valid=3    explicit blank=1    implicit blank=1    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=0    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 14",
+      "settings": {
+        "blank votes": "warn-only-in-review",
+        "invalid votes": "not-allowed",
+        "whole blank ballots": "enabled",
+        "decline": "disabled",
+        "encryption": "single-contest"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-per-contest.robot",
+      "case": "Per-contest Row 14: the published ballot carries blank votes warn-only-in-review, invalid votes not-allowed, whole blank ballots enabled and decline disabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=does not cast: the voting screen refuses the invalid mark; Cy=chooses the blank option; Di=does not cast: the ballot offers no decline; Ed=leaves Mayor empty; valid=3    explicit blank=1    implicit blank=1    explicit invalid=0; A=1    B=0    Blank vote option=1    Invalid vote option=0; declined=0    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 17",
+      "settings": {
+        "blank votes": "not-allowed",
+        "invalid votes": "warn",
+        "whole blank ballots": "enabled",
+        "decline": "disabled",
+        "encryption": "single-contest"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-per-contest.robot",
+      "case": "Per-contest Row 17: the published ballot carries blank votes not-allowed, invalid votes warn, whole blank ballots enabled and decline disabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=does not cast: the ballot offers no decline; Ed=does not cast: the voting screen refuses an empty contest; valid=2    explicit blank=1    implicit blank=0    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=0    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
+    },
+    {
+      "id": "Service Row 18",
+      "settings": {
+        "blank votes": "not-allowed",
+        "invalid votes": "warn-invalid-implicit-and-explicit",
+        "whole blank ballots": "disabled",
+        "decline": "disabled",
+        "encryption": "single-contest"
+      },
+      "suite": "scripts/e2e/robot/battery/ballot/ballot-service-per-contest.robot",
+      "case": "Per-contest Row 18: the published ballot carries blank votes not-allowed, invalid votes warn-invalid-implicit-and-explicit, whole blank ballots disabled and decline disabled, and the tally counts its voters",
+      "state": "observed",
+      "layer": "service",
+      "expected": "Ada=votes A; Bo=marks Mayor invalid; Cy=chooses the blank option; Di=does not cast: the ballot offers no decline; Ed=does not cast: the voting screen refuses an empty contest; valid=2    explicit blank=1    implicit blank=0    explicit invalid=1; A=1    B=0    Blank vote option=1    Invalid vote option=1; declined=0    whole blank ballots=not reported",
+      "intentions": "one Mayor contest; each voter's action is written in words in the case; voters who 'do not cast' are not offered or would be refused that choice by the voting portal"
     }
   ],
   "feasible_pairs": [
@@ -3375,5 +3823,662 @@
       }
     ],
     "tool": "battery_audit_ballot packed_plaintexts_equal returns only the boolean; no plaintext is exposed or logged"
+  },
+  "service_layer": {
+    "summary": "The 20 all-pairs setting rows run at service level as one election each: every one of the 86 feasible level pairs of the five factors is carried by at least one service row.",
+    "cost": "2 events (packed 11 elections, per-contest 9 elections): 2 imports, 2 key ceremonies, 2 publications, 2 tallies; up to 5 casts per election (at most 100 casts). The contract suite ballot-published-contests.robot adds 1 import, 1 ceremony, 1 publication, no tally.",
+    "expected_source": "Hand-derived from release rules, not from STEP output: who casts follows the voting portal (StartScreen.tsx:99-108 decline offer; VotingScreen.tsx:507-532 whole-blank mark; voting_screen.rs:19 refusal of invalid/blank under not-allowed); counts follow velvet classify_ballot (counting_algorithm/utils.rs:81-111), plurality_at_large.rs:50-110, candidate rows tally.rs:161-260, election blank_ballots generate_reports.rs:613-630.",
+    "what_differs_by_setting_at_service": {
+      "whole blank ballots": "results_election.blank_ballots is a count only when enabled and packed, otherwise not reported (generate_reports.rs:613-630) - a product reaction with any voter input.",
+      "decline": "the declined count comes from Di, who declines only where the portal offers it; the setting's own codec reaction is shown in packed-codec.robot (core).",
+      "blank votes / invalid votes": "the tally of the same ballots does not depend on these settings; under not-allowed the portal stops Ed or Bo, so fewer ballots are cast. The warn variants are portal behaviour (requests/ballot-portal-1.md).",
+      "encryption": "the persisted tally of the same intentions is the same under both layouts."
+    },
+    "pairs": [
+      {
+        "pair": "blank votes=allowed, invalid votes=allowed",
+        "service_rows": [
+          "Service Row 01"
+        ]
+      },
+      {
+        "pair": "blank votes=allowed, invalid votes=warn",
+        "service_rows": [
+          "Service Row 02"
+        ]
+      },
+      {
+        "pair": "blank votes=allowed, invalid votes=warn-invalid-implicit-and-explicit",
+        "service_rows": [
+          "Service Row 03"
+        ]
+      },
+      {
+        "pair": "blank votes=allowed, invalid votes=not-allowed",
+        "service_rows": [
+          "Service Row 04"
+        ]
+      },
+      {
+        "pair": "blank votes=allowed, invalid votes=allowed-with-exclusive-explicit",
+        "service_rows": [
+          "Service Row 05"
+        ]
+      },
+      {
+        "pair": "blank votes=warn, invalid votes=allowed",
+        "service_rows": [
+          "Service Row 06"
+        ]
+      },
+      {
+        "pair": "blank votes=warn, invalid votes=warn",
+        "service_rows": [
+          "Service Row 07"
+        ]
+      },
+      {
+        "pair": "blank votes=warn, invalid votes=warn-invalid-implicit-and-explicit",
+        "service_rows": [
+          "Service Row 08"
+        ]
+      },
+      {
+        "pair": "blank votes=warn, invalid votes=not-allowed",
+        "service_rows": [
+          "Service Row 09"
+        ]
+      },
+      {
+        "pair": "blank votes=warn, invalid votes=allowed-with-exclusive-explicit",
+        "service_rows": [
+          "Service Row 10"
+        ]
+      },
+      {
+        "pair": "blank votes=warn-only-in-review, invalid votes=allowed",
+        "service_rows": [
+          "Service Row 11"
+        ]
+      },
+      {
+        "pair": "blank votes=warn-only-in-review, invalid votes=warn",
+        "service_rows": [
+          "Service Row 12"
+        ]
+      },
+      {
+        "pair": "blank votes=warn-only-in-review, invalid votes=warn-invalid-implicit-and-explicit",
+        "service_rows": [
+          "Service Row 13"
+        ]
+      },
+      {
+        "pair": "blank votes=warn-only-in-review, invalid votes=not-allowed",
+        "service_rows": [
+          "Service Row 14"
+        ]
+      },
+      {
+        "pair": "blank votes=warn-only-in-review, invalid votes=allowed-with-exclusive-explicit",
+        "service_rows": [
+          "Service Row 15"
+        ]
+      },
+      {
+        "pair": "blank votes=not-allowed, invalid votes=allowed",
+        "service_rows": [
+          "Service Row 16"
+        ]
+      },
+      {
+        "pair": "blank votes=not-allowed, invalid votes=warn",
+        "service_rows": [
+          "Service Row 17"
+        ]
+      },
+      {
+        "pair": "blank votes=not-allowed, invalid votes=warn-invalid-implicit-and-explicit",
+        "service_rows": [
+          "Service Row 18"
+        ]
+      },
+      {
+        "pair": "blank votes=not-allowed, invalid votes=not-allowed",
+        "service_rows": [
+          "Service Row 19"
+        ]
+      },
+      {
+        "pair": "blank votes=not-allowed, invalid votes=allowed-with-exclusive-explicit",
+        "service_rows": [
+          "Service Row 20"
+        ]
+      },
+      {
+        "pair": "blank votes=allowed, whole blank ballots=disabled",
+        "service_rows": [
+          "Service Row 01",
+          "Service Row 04",
+          "Service Row 02",
+          "Service Row 05"
+        ]
+      },
+      {
+        "pair": "blank votes=allowed, whole blank ballots=enabled",
+        "service_rows": [
+          "Service Row 03"
+        ]
+      },
+      {
+        "pair": "blank votes=warn, whole blank ballots=disabled",
+        "service_rows": [
+          "Service Row 06"
+        ]
+      },
+      {
+        "pair": "blank votes=warn, whole blank ballots=enabled",
+        "service_rows": [
+          "Service Row 08",
+          "Service Row 07",
+          "Service Row 09",
+          "Service Row 10"
+        ]
+      },
+      {
+        "pair": "blank votes=warn-only-in-review, whole blank ballots=disabled",
+        "service_rows": [
+          "Service Row 11",
+          "Service Row 12",
+          "Service Row 13",
+          "Service Row 15"
+        ]
+      },
+      {
+        "pair": "blank votes=warn-only-in-review, whole blank ballots=enabled",
+        "service_rows": [
+          "Service Row 14"
+        ]
+      },
+      {
+        "pair": "blank votes=not-allowed, whole blank ballots=disabled",
+        "service_rows": [
+          "Service Row 19",
+          "Service Row 18"
+        ]
+      },
+      {
+        "pair": "blank votes=not-allowed, whole blank ballots=enabled",
+        "service_rows": [
+          "Service Row 16",
+          "Service Row 20",
+          "Service Row 17"
+        ]
+      },
+      {
+        "pair": "blank votes=allowed, decline=disabled",
+        "service_rows": [
+          "Service Row 02"
+        ]
+      },
+      {
+        "pair": "blank votes=allowed, decline=enabled",
+        "service_rows": [
+          "Service Row 01",
+          "Service Row 03",
+          "Service Row 04",
+          "Service Row 05"
+        ]
+      },
+      {
+        "pair": "blank votes=warn, decline=disabled",
+        "service_rows": [
+          "Service Row 09",
+          "Service Row 10"
+        ]
+      },
+      {
+        "pair": "blank votes=warn, decline=enabled",
+        "service_rows": [
+          "Service Row 08",
+          "Service Row 06",
+          "Service Row 07"
+        ]
+      },
+      {
+        "pair": "blank votes=warn-only-in-review, decline=disabled",
+        "service_rows": [
+          "Service Row 12",
+          "Service Row 15",
+          "Service Row 14"
+        ]
+      },
+      {
+        "pair": "blank votes=warn-only-in-review, decline=enabled",
+        "service_rows": [
+          "Service Row 11",
+          "Service Row 13"
+        ]
+      },
+      {
+        "pair": "blank votes=not-allowed, decline=disabled",
+        "service_rows": [
+          "Service Row 16",
+          "Service Row 19",
+          "Service Row 17",
+          "Service Row 18"
+        ]
+      },
+      {
+        "pair": "blank votes=not-allowed, decline=enabled",
+        "service_rows": [
+          "Service Row 20"
+        ]
+      },
+      {
+        "pair": "blank votes=allowed, encryption=single-contest",
+        "service_rows": [
+          "Service Row 02",
+          "Service Row 05"
+        ]
+      },
+      {
+        "pair": "blank votes=allowed, encryption=multiple-contests",
+        "service_rows": [
+          "Service Row 01",
+          "Service Row 03",
+          "Service Row 04"
+        ]
+      },
+      {
+        "pair": "blank votes=warn, encryption=single-contest",
+        "service_rows": [
+          "Service Row 06",
+          "Service Row 07",
+          "Service Row 09",
+          "Service Row 10"
+        ]
+      },
+      {
+        "pair": "blank votes=warn, encryption=multiple-contests",
+        "service_rows": [
+          "Service Row 08"
+        ]
+      },
+      {
+        "pair": "blank votes=warn-only-in-review, encryption=single-contest",
+        "service_rows": [
+          "Service Row 14"
+        ]
+      },
+      {
+        "pair": "blank votes=warn-only-in-review, encryption=multiple-contests",
+        "service_rows": [
+          "Service Row 11",
+          "Service Row 12",
+          "Service Row 13",
+          "Service Row 15"
+        ]
+      },
+      {
+        "pair": "blank votes=not-allowed, encryption=single-contest",
+        "service_rows": [
+          "Service Row 17",
+          "Service Row 18"
+        ]
+      },
+      {
+        "pair": "blank votes=not-allowed, encryption=multiple-contests",
+        "service_rows": [
+          "Service Row 16",
+          "Service Row 19",
+          "Service Row 20"
+        ]
+      },
+      {
+        "pair": "invalid votes=allowed, whole blank ballots=disabled",
+        "service_rows": [
+          "Service Row 01",
+          "Service Row 11",
+          "Service Row 06"
+        ]
+      },
+      {
+        "pair": "invalid votes=allowed, whole blank ballots=enabled",
+        "service_rows": [
+          "Service Row 16"
+        ]
+      },
+      {
+        "pair": "invalid votes=warn, whole blank ballots=disabled",
+        "service_rows": [
+          "Service Row 12",
+          "Service Row 02"
+        ]
+      },
+      {
+        "pair": "invalid votes=warn, whole blank ballots=enabled",
+        "service_rows": [
+          "Service Row 07",
+          "Service Row 17"
+        ]
+      },
+      {
+        "pair": "invalid votes=warn-invalid-implicit-and-explicit, whole blank ballots=disabled",
+        "service_rows": [
+          "Service Row 13",
+          "Service Row 18"
+        ]
+      },
+      {
+        "pair": "invalid votes=warn-invalid-implicit-and-explicit, whole blank ballots=enabled",
+        "service_rows": [
+          "Service Row 03",
+          "Service Row 08"
+        ]
+      },
+      {
+        "pair": "invalid votes=not-allowed, whole blank ballots=disabled",
+        "service_rows": [
+          "Service Row 04",
+          "Service Row 19"
+        ]
+      },
+      {
+        "pair": "invalid votes=not-allowed, whole blank ballots=enabled",
+        "service_rows": [
+          "Service Row 09",
+          "Service Row 14"
+        ]
+      },
+      {
+        "pair": "invalid votes=allowed-with-exclusive-explicit, whole blank ballots=disabled",
+        "service_rows": [
+          "Service Row 15",
+          "Service Row 05"
+        ]
+      },
+      {
+        "pair": "invalid votes=allowed-with-exclusive-explicit, whole blank ballots=enabled",
+        "service_rows": [
+          "Service Row 20",
+          "Service Row 10"
+        ]
+      },
+      {
+        "pair": "invalid votes=allowed, decline=disabled",
+        "service_rows": [
+          "Service Row 16"
+        ]
+      },
+      {
+        "pair": "invalid votes=allowed, decline=enabled",
+        "service_rows": [
+          "Service Row 01",
+          "Service Row 11",
+          "Service Row 06"
+        ]
+      },
+      {
+        "pair": "invalid votes=warn, decline=disabled",
+        "service_rows": [
+          "Service Row 12",
+          "Service Row 02",
+          "Service Row 17"
+        ]
+      },
+      {
+        "pair": "invalid votes=warn, decline=enabled",
+        "service_rows": [
+          "Service Row 07"
+        ]
+      },
+      {
+        "pair": "invalid votes=warn-invalid-implicit-and-explicit, decline=disabled",
+        "service_rows": [
+          "Service Row 18"
+        ]
+      },
+      {
+        "pair": "invalid votes=warn-invalid-implicit-and-explicit, decline=enabled",
+        "service_rows": [
+          "Service Row 03",
+          "Service Row 08",
+          "Service Row 13"
+        ]
+      },
+      {
+        "pair": "invalid votes=not-allowed, decline=disabled",
+        "service_rows": [
+          "Service Row 19",
+          "Service Row 09",
+          "Service Row 14"
+        ]
+      },
+      {
+        "pair": "invalid votes=not-allowed, decline=enabled",
+        "service_rows": [
+          "Service Row 04"
+        ]
+      },
+      {
+        "pair": "invalid votes=allowed-with-exclusive-explicit, decline=disabled",
+        "service_rows": [
+          "Service Row 15",
+          "Service Row 10"
+        ]
+      },
+      {
+        "pair": "invalid votes=allowed-with-exclusive-explicit, decline=enabled",
+        "service_rows": [
+          "Service Row 20",
+          "Service Row 05"
+        ]
+      },
+      {
+        "pair": "invalid votes=allowed, encryption=single-contest",
+        "service_rows": [
+          "Service Row 06"
+        ]
+      },
+      {
+        "pair": "invalid votes=allowed, encryption=multiple-contests",
+        "service_rows": [
+          "Service Row 01",
+          "Service Row 11",
+          "Service Row 16"
+        ]
+      },
+      {
+        "pair": "invalid votes=warn, encryption=single-contest",
+        "service_rows": [
+          "Service Row 02",
+          "Service Row 07",
+          "Service Row 17"
+        ]
+      },
+      {
+        "pair": "invalid votes=warn, encryption=multiple-contests",
+        "service_rows": [
+          "Service Row 12"
+        ]
+      },
+      {
+        "pair": "invalid votes=warn-invalid-implicit-and-explicit, encryption=single-contest",
+        "service_rows": [
+          "Service Row 18"
+        ]
+      },
+      {
+        "pair": "invalid votes=warn-invalid-implicit-and-explicit, encryption=multiple-contests",
+        "service_rows": [
+          "Service Row 03",
+          "Service Row 08",
+          "Service Row 13"
+        ]
+      },
+      {
+        "pair": "invalid votes=not-allowed, encryption=single-contest",
+        "service_rows": [
+          "Service Row 09",
+          "Service Row 14"
+        ]
+      },
+      {
+        "pair": "invalid votes=not-allowed, encryption=multiple-contests",
+        "service_rows": [
+          "Service Row 04",
+          "Service Row 19"
+        ]
+      },
+      {
+        "pair": "invalid votes=allowed-with-exclusive-explicit, encryption=single-contest",
+        "service_rows": [
+          "Service Row 05",
+          "Service Row 10"
+        ]
+      },
+      {
+        "pair": "invalid votes=allowed-with-exclusive-explicit, encryption=multiple-contests",
+        "service_rows": [
+          "Service Row 15",
+          "Service Row 20"
+        ]
+      },
+      {
+        "pair": "whole blank ballots=disabled, decline=disabled",
+        "service_rows": [
+          "Service Row 12",
+          "Service Row 15",
+          "Service Row 19",
+          "Service Row 02",
+          "Service Row 18"
+        ]
+      },
+      {
+        "pair": "whole blank ballots=disabled, decline=enabled",
+        "service_rows": [
+          "Service Row 01",
+          "Service Row 04",
+          "Service Row 11",
+          "Service Row 13",
+          "Service Row 05",
+          "Service Row 06"
+        ]
+      },
+      {
+        "pair": "whole blank ballots=enabled, decline=disabled",
+        "service_rows": [
+          "Service Row 16",
+          "Service Row 09",
+          "Service Row 10",
+          "Service Row 14",
+          "Service Row 17"
+        ]
+      },
+      {
+        "pair": "whole blank ballots=enabled, decline=enabled",
+        "service_rows": [
+          "Service Row 03",
+          "Service Row 08",
+          "Service Row 20",
+          "Service Row 07"
+        ]
+      },
+      {
+        "pair": "whole blank ballots=disabled, encryption=single-contest",
+        "service_rows": [
+          "Service Row 02",
+          "Service Row 05",
+          "Service Row 06",
+          "Service Row 18"
+        ]
+      },
+      {
+        "pair": "whole blank ballots=disabled, encryption=multiple-contests",
+        "service_rows": [
+          "Service Row 01",
+          "Service Row 04",
+          "Service Row 11",
+          "Service Row 12",
+          "Service Row 13",
+          "Service Row 15",
+          "Service Row 19"
+        ]
+      },
+      {
+        "pair": "whole blank ballots=enabled, encryption=single-contest",
+        "service_rows": [
+          "Service Row 07",
+          "Service Row 09",
+          "Service Row 10",
+          "Service Row 14",
+          "Service Row 17"
+        ]
+      },
+      {
+        "pair": "whole blank ballots=enabled, encryption=multiple-contests",
+        "service_rows": [
+          "Service Row 03",
+          "Service Row 08",
+          "Service Row 16",
+          "Service Row 20"
+        ]
+      },
+      {
+        "pair": "decline=disabled, encryption=single-contest",
+        "service_rows": [
+          "Service Row 02",
+          "Service Row 09",
+          "Service Row 10",
+          "Service Row 14",
+          "Service Row 17",
+          "Service Row 18"
+        ]
+      },
+      {
+        "pair": "decline=disabled, encryption=multiple-contests",
+        "service_rows": [
+          "Service Row 12",
+          "Service Row 15",
+          "Service Row 16",
+          "Service Row 19"
+        ]
+      },
+      {
+        "pair": "decline=enabled, encryption=single-contest",
+        "service_rows": [
+          "Service Row 05",
+          "Service Row 06",
+          "Service Row 07"
+        ]
+      },
+      {
+        "pair": "decline=enabled, encryption=multiple-contests",
+        "service_rows": [
+          "Service Row 01",
+          "Service Row 03",
+          "Service Row 04",
+          "Service Row 08",
+          "Service Row 11",
+          "Service Row 13",
+          "Service Row 20"
+        ]
+      }
+    ],
+    "core_only": [
+      {
+        "what": "the 9 single-setting controls and the two four-corner interactions (Control rows)",
+        "reason": "core rows observe voting-screen decisions and per-voter decoded detail (alerts, invalid-mark listing); the service tally only stores aggregate counters, and the pairs they add are already carried by service rows"
+      },
+      {
+        "what": "per-voter alerts (errors.implicit.blankVote, explicit.alert) and the packed decoder listing Mayor's invalid option",
+        "reason": "not persisted by the tally; observed in lane-core only"
+      },
+      {
+        "what": "voting-screen continue/warn/refuse for each policy",
+        "reason": "portal behaviour; core observes the release voting-screen utils, the browser lane owns the UI"
+      }
+    ]
   }
 }

@@ -73,6 +73,33 @@ asserted is read back from Hasura: stored sheets, ceremonies, areas, published
 ballot styles, the tally session configuration and the stored results.
 Connection settings come only from the environment (`scripts/e2e/journeys/client.py`).
 
+### Service-level family rows, counted by hand
+
+North: Alice, Alice, Alice, Bob. South: Alice, Bob, Bob, Carol then Bob, Carol then Bob.
+South's paper count: Alice 0, Bob 2, Carol 0. Plurality counts first preferences only.
+North's ballots count three times when its weight is 3. Instant runoff first round with weight 1:
+Alice 4, Bob 3, Carol 2; Carol is eliminated and both her ballots go to Bob: Alice 4, Bob 5.
+With weight 3 Alice has 10 of 17 first preferences and wins outright: Alice 10, Bob 5, Carol 2.
+Only an approved count is added (to South). Region has no voters, so its own stored result is
+zero, or no candidate totals under instant runoff, whose areas skip candidate results by default.
+
+| Row | Areas | North weight | Method | Paper count | Contest | Winner | South alone | Region alone |
+|---|---|---|---|---|---|---|---|---|
+| S1 | side by side | 1 | plurality | pending PAPER | A4 B3 C2 | Alice | A1 B2 C2 | none |
+| S2 | side by side | 1 | plurality | approved PAPER | A4 B5 C2 | Bob | A1 B4 C2 | none |
+| S3 | inside Region | 1 | plurality | pending PAPER | A4 B3 C2 | Alice | A1 B2 C2 | A0 B0 C0 |
+| S4 | inside Region | 1 | plurality | approved PAPER | A4 B5 C2 | Bob | A1 B4 C2 | A0 B0 C0 |
+| S5 | side by side | 3 | plurality | approved POSTAL | A10 B7 C2 | Alice | A1 B4 C2 | none |
+| S6 | side by side | 1 | instant runoff | pending PAPER | A4 B5 C0 | Bob | not checked | none |
+| S7 | side by side | 1 | plurality | disapproved PAPER | A4 B3 C2 | Alice | A1 B2 C2 | none |
+| S8 | side by side | 3 | plurality | approved PAPER | A10 B7 C2 | Alice | A1 B4 C2 | none |
+| S9 | inside Region | 3 | instant runoff | pending POSTAL | A10 B5 C2 | Alice | not checked | no candidate totals |
+| S10 | inside Region | 1 | plurality | approved POSTAL | A4 B5 C2 | Bob | A1 B4 C2 | A0 B0 C0 |
+
+`family.json` `pair_layers` lists, for every pair of factor levels, the service rows (S) and core
+rows (F) holding it. 39 of the 40 pairs are held by a service row. The 40th, instant runoff with
+an approved paper count, is held only by the open rules F17 to F20.
+
 ## Evidence
 
 `evidence.json` maps each release/10.1 row of the scopes `area`,

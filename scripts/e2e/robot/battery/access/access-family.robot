@@ -5,9 +5,10 @@
 Documentation    Who may vote, when, and how often: five election settings, one voter.
 ...
 ...              Every row keeps the same intention. The voter signs in, votes Alice,
-...              changes to Bob, and after the administrator closes the election tries
-...              Carol from the session opened before the close. The grace period is
-...              600 seconds wherever it applies.
+...              changes to Bob, and after the administrator closes the election by hand
+...              (closed by hand, with no scheduled close) tries Carol from the session
+...              opened before the close. The grace period is 600 seconds wherever it
+...              applies.
 ...
 ...              | Setting | Levels |
 ...              | revote limit (num_allowed_revotes) | 1 ballot, 0 = no limit |

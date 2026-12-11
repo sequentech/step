@@ -83,5 +83,63 @@
         "tie_breaking_policy": "external-procedure"
       }
     }
+  },
+  "published-north": {
+    "publish": true,
+    "election": {
+      "presentation.cast_vote_gold_level": "gold-level",
+      "presentation.consolidated_report_policy": "generate",
+      "presentation.dates": {
+        "start_date": "2026-03-01T08:00:00.000Z",
+        "end_date": "2026-03-01T20:00:00.000Z"
+      },
+      "presentation.init_report": "allowed",
+      "presentation.initialization_report_generated": "required",
+      "presentation.is_grace_priod": true,
+      "presentation.manual_start_voting_period": "allowed",
+      "presentation.tally": "always-allow"
+    },
+    "contest": {
+      "external_id": "north-seat-2026",
+      "is_encrypted": true,
+      "presentation.enable_checkable_lists": "allow-selecting-lists",
+      "presentation.over_vote_policy": "allowed-with-msg"
+    },
+    "slates": "{\"version\": 1, \"mobile_candidate_lists\": \"collapsed\", \"slates\": [{\"id\": \"blue\", \"name\": {\"en\": \"Blue team\", \"fr\": \"Équipe bleue\"}, \"members\": {\"{contest}\": [\"{Alice}\"]}, \"alias\": \"Blue\", \"description\": \"Two councillors for the north\", \"external_id\": \"blue-2026\"}]}"
+  },
+  "published-south": {
+    "publish": true,
+    "election": {
+      "presentation.cast_vote_gold_level": "no-gold-level",
+      "presentation.consolidated_report_policy": "do-not-generate",
+      "presentation.init_report": "disallowed",
+      "presentation.initialization_report_generated": "not-required",
+      "presentation.is_grace_priod": false,
+      "presentation.manual_start_voting_period": "only-when-initialization-report-has-been-performed",
+      "presentation.tally": "allow-when-voting-period-ends"
+    },
+    "contest": {
+      "is_encrypted": false,
+      "presentation.enable_checkable_lists": "disabled",
+      "presentation.over_vote_policy": "allowed-with-msg-and-alert"
+    },
+    "slates": "{\"version\": 1, \"mobile_candidate_lists\": \"expanded\", \"slates\": [{\"id\": \"blue\", \"name\": {\"en\": \"Blue team\", \"fr\": \"Équipe bleue\"}, \"members\": {\"{contest}\": [\"{Alice}\"]}}]}"
+  },
+  "published-east": {
+    "publish": true,
+    "contest": {
+      "presentation.over_vote_policy": "not-allowed-with-msg-and-alert"
+    },
+    "area": {
+      "annotations": {
+        "tally_operation": "aggregate-results"
+      }
+    }
+  },
+  "published-west": {
+    "publish": true,
+    "contest": {
+      "presentation.over_vote_policy": "not-allowed-with-msg-and-disable"
+    }
   }
 }

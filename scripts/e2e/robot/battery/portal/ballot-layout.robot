@@ -11,6 +11,7 @@ Documentation    Presentation companions: what the release voting portal shows f
 ...              one field, and only the named screen element may differ between them.
 Resource         voter-review.resource
 Library          BallotLayout.py
+Library          BallotBehaviour.py
 Test Teardown    Close the voter session and the fixture
 Test Tags        lane-browser    companion    nightly    layer:portal-behaviour
 Test Timeout     10 minutes
@@ -229,6 +230,203 @@ P11b Swapping the custom order lists School board before City council
     When the voter opens the election "City council"
     Then the voter starts voting and chooses Alice and challenges the ballot
 
+P12a Without an English translation the contest shows its plain description
+    [Tags]    scope:contest
+    Given a council election for Alice, Bob and Carol
+    And the contest setting "description" is Choose one councillor.
+    And the fixture leaves out the contest setting "presentation.i18n.en.description"
+    When the voter's ballot is open
+    Then the council contest description should read "Choose one councillor."
+    And the voter chooses Alice and challenges the ballot
+
+P12b Without any description the contest shows none
+    [Tags]    scope:contest
+    Given a council election for Alice, Bob and Carol
+    And the contest setting "description" is ${EMPTY}
+    And the fixture leaves out the contest setting "presentation.i18n.en.description"
+    When the voter's ballot is open
+    Then the council contest should show no description
+    And the voter chooses Alice and challenges the ballot
+
+P13a Round checkbox icons mark every candidate with a circle
+    [Tags]    scope:contest.presentation
+    Given a council election for Alice, Bob and Carol
+    And the contest setting "presentation.candidates_icon_checkbox_policy" is round-checkbox
+    When the voter's ballot is open
+    Then the candidates should show round checkboxes
+    And the voter chooses Alice and challenges the ballot
+
+P13b Square checkbox icons mark every candidate with a box
+    [Tags]    scope:contest.presentation
+    Given a council election for Alice, Bob and Carol
+    And the contest setting "presentation.candidates_icon_checkbox_policy" is square-checkbox
+    When the voter's ballot is open
+    Then the candidates should show square checkboxes
+    And the voter chooses Alice and challenges the ballot
+
+P14a Two columns lay the candidates out in two columns on a wide screen
+    [Tags]    scope:contest.presentation
+    Given a council election for Alice, Bob and Carol
+    And the contest setting "presentation.columns" is 2
+    When the voter's ballot is open
+    Then the candidate column count should be 2
+    And the voter chooses Alice and challenges the ballot
+
+P14b One column lays the candidates out in one column
+    [Tags]    scope:contest.presentation
+    Given a council election for Alice, Bob and Carol
+    And the contest setting "presentation.columns" is 1
+    When the voter's ballot is open
+    Then the candidate column count should be 1
+    And the voter chooses Alice and challenges the ballot
+
+P15a Subtypes are headed in their configured order
+    [Tags]    scope:contest.presentation.types_presentation.subtypes_presentation
+    Given a council election with incumbent Alice and newcomer Bob on the north list
+    And the contest setting "presentation.types_presentation" is {"north": {"name_i18n": {"en": "North ward"}, "sort_order": 0, "subtypes_presentation": {"incumbent": {"name_i18n": {"en": "Incumbents"}, "sort_order": 0}, "newcomer": {"name_i18n": {"en": "Newcomers"}, "sort_order": 1}}}}
+    When the voter's ballot is open
+    Then the subtype headings should read    Incumbents    Newcomers
+    And the voter chooses Alice and challenges the ballot
+
+P15b Swapping the subtypes' sort order swaps their headings
+    [Tags]    scope:contest.presentation.types_presentation.subtypes_presentation
+    Given a council election with incumbent Alice and newcomer Bob on the north list
+    And the contest setting "presentation.types_presentation" is {"north": {"name_i18n": {"en": "North ward"}, "sort_order": 0, "subtypes_presentation": {"incumbent": {"name_i18n": {"en": "Incumbents"}, "sort_order": 1}, "newcomer": {"name_i18n": {"en": "Newcomers"}, "sort_order": 0}}}}
+    When the voter's ballot is open
+    Then the subtype headings should read    Newcomers    Incumbents
+    And the voter chooses Alice and challenges the ballot
+
+P16a Unshuffled lists keep their configured order on every visit
+    [Tags]    scope:contest.presentation
+    Given a council election with Alice, Bob and Carol on three wards
+    And the contest setting "presentation.shuffle_categories" is false
+    When the voter's ballot is open
+    And the voter opens the voting screen 8 times from the start screen
+    Then every visit should list    South ward    East ward    North ward
+    And the voter chooses Alice and challenges the ballot
+
+P16b Shuffled lists keep their set but not their order across visits
+    [Tags]    scope:contest.presentation
+    Given a council election with Alice, Bob and Carol on three wards
+    And the contest setting "presentation.shuffle_categories" is true
+    When the voter's ballot is open
+    And the voter opens the voting screen 8 times from the start screen
+    Then every visit should list, in any order    South ward    East ward    North ward
+    And the visits should have shown at least 2 different orders
+    And the voter chooses Alice and challenges the ballot
+
+P17a An election defaulting to French describes itself in French to an English reader
+    [Tags]    scope:election.presentation
+    Given a council election described in plain text and in French
+    And the election setting "presentation.language_conf.default_language_code" is fr
+    When the voter reaches the start screen
+    Then the start screen description should read "Choisissez le conseil municipal."
+    And the voter starts voting and chooses Alice and challenges the ballot
+
+P17b An election defaulting to English falls back to its plain description
+    [Tags]    scope:election.presentation
+    Given a council election described in plain text and in French
+    And the election setting "presentation.language_conf.default_language_code" is en
+    When the voter reaches the start screen
+    Then the start screen description should read "The council meets monthly."
+    And the voter starts voting and chooses Alice and challenges the ballot
+
+P18a One selection per type: two north candidates decode with the per-type error
+    [Tags]    scope:contest.presentation
+    Given a two-seat council election with Alice and Bob on the north list and Carol on the south list
+    And the contest setting "presentation.max_selections_per_type" is 1
+    When the voter's ballot is open
+    And the voter selects Alice, Bob on each page until the review
+    Then the review should show only Alice, Bob
+    And the voter challenges the ballot and it opens
+    And the challenged ballot should read    selected=Alice, Bob    errors=errors.implicit.maxSelectionsPerType
+
+P18b No per-type limit: the same two north candidates decode without an error
+    [Tags]    scope:contest.presentation
+    Given a two-seat council election with Alice and Bob on the north list and Carol on the south list
+    And the fixture leaves out the contest setting "presentation.max_selections_per_type"
+    When the voter's ballot is open
+    And the voter selects Alice, Bob on each page until the review
+    Then the review should show only Alice, Bob
+    And the voter challenges the ballot and it opens
+    And the challenged ballot should read    selected=Alice, Bob    errors=none
+
+P19a Radio selection: marking Bob after Alice replaces her
+    [Tags]    scope:contest.presentation
+    Given a council election for Alice, Bob and Carol
+    And the contest setting "presentation.over_vote_policy" is allowed-with-msg
+    And the contest setting "presentation.candidates_selection_policy" is radio
+    When the voter's ballot is open
+    And the voter marks Alice, Bob
+    Then the marked options should be Bob
+    And the voter selects Bob on each page until the review
+    And the review should show only Bob
+    And the voter challenges a ballot for Bob in Council seats
+
+P19b Cumulative selection: marking Bob after Alice keeps both
+    [Tags]    scope:contest.presentation
+    Given a council election for Alice, Bob and Carol
+    And the contest setting "presentation.over_vote_policy" is allowed-with-msg
+    And the contest setting "presentation.candidates_selection_policy" is cumulative
+    When the voter's ballot is open
+    And the voter marks Alice, Bob
+    Then the marked options should be Alice, Bob
+    When the voter unmarks Alice
+    And the voter selects Bob on each page until the review
+    And the review should show only Bob
+    And the voter challenges a ballot for Bob in Council seats
+
+P21a A list named for shuffling shows its candidates in changing orders
+    [Tags]    scope:contest.presentation
+    Given a council election with Alice, Bob and Carol on the north list in no set order
+    And the contest setting "presentation.shuffle_category_list" is ["north"]
+    When the voter's ballot is open
+    And the voter opens the voting screen 8 times from the start screen
+    Then the visits should have listed the candidates Alice, Bob, Carol in at least 2 different orders
+    And the voter chooses Alice and challenges the ballot
+
+P21b A list not named for shuffling keeps one candidate order
+    [Tags]    scope:contest.presentation
+    Given a council election with Alice, Bob and Carol on the north list in no set order
+    And the contest setting "presentation.shuffle_category_list" is []
+    When the voter's ballot is open
+    And the voter opens the voting screen 8 times from the start screen
+    Then every visit should list the candidates Alice, Bob, Carol in one order
+    And the voter chooses Alice and challenges the ballot
+
+P20a A custom contest order reviews Council seats before Board seats
+    [Tags]    scope:election.presentation
+    Given a council election for Alice, Bob and Carol
+    And a second contest "Board seats" for Dan, Eve
+    And the contests are ordered Council seats, then Board seats
+    And the election setting "presentation.contests_order" is custom
+    When the voter's ballot is open
+    And the voter selects Alice, Dan on each page until the review
+    Then the review should list the contests    Council seats    Board seats
+    And the voter challenges a ballot for Alice in Council seats, Dan in Board seats
+
+P20b An alphabetical contest order reviews Board seats before Council seats
+    [Tags]    scope:election.presentation
+    Given a council election for Alice, Bob and Carol
+    And a second contest "Board seats" for Dan, Eve
+    And the contests are ordered Council seats, then Board seats
+    And the election setting "presentation.contests_order" is alphabetical
+    When the voter's ballot is open
+    And the voter selects Alice, Dan on each page until the review
+    Then the review should list the contests    Board seats    Council seats
+    And the voter challenges a ballot for Alice in Council seats, Dan in Board seats
+
+P20c A random contest order reviews both contests
+    [Tags]    scope:election.presentation
+    Given a council election for Alice, Bob and Carol
+    And a second contest "Board seats" for Dan, Eve
+    And the contests are ordered Council seats, then Board seats
+    And the election setting "presentation.contests_order" is random
+    When the voter's ballot is open
+    And the voter selects Alice, Dan on each page until the review
+    Then the review should list the contests, in any order    Council seats    Board seats
+    And the voter challenges a ballot for Alice in Council seats, Dan in Board seats
+
 
 *** Keywords ***
 A council election for Alice, Bob and Carol
@@ -248,6 +446,43 @@ A council election with Alice and Bob on the north list and Carol on the south l
     The candidate Alice setting "presentation.subtype" is incumbent
     The candidate Bob setting "type" is north
     The candidate Carol setting "type" is south
+
+A council election with incumbent Alice and newcomer Bob on the north list
+    A council election for Alice, Bob and Carol
+    The candidate Alice setting "type" is north
+    The candidate Alice setting "presentation.subtype" is incumbent
+    The candidate Bob setting "type" is north
+    The candidate Bob setting "presentation.subtype" is newcomer
+    The candidate Carol setting "type" is south
+
+A council election with Alice, Bob and Carol on three wards
+    A council election for Alice, Bob and Carol
+    The candidate Alice setting "type" is north
+    The candidate Bob setting "type" is south
+    The candidate Carol setting "type" is east
+    The election setting "presentation.voting_screen_back_policy" is start-screen
+    The contest setting "presentation.types_presentation" is {"south": {"name_i18n": {"en": "South ward"}, "sort_order": 0}, "east": {"name_i18n": {"en": "East ward"}, "sort_order": 1}, "north": {"name_i18n": {"en": "North ward"}, "sort_order": 2}}
+
+A council election with Alice, Bob and Carol on the north list in no set order
+    A council election for Alice, Bob and Carol
+    FOR    ${name}    IN    Alice    Bob    Carol
+        The candidate ${name} setting "type" is north
+    END
+    The contest setting "presentation.candidates_order" is custom
+    The contest setting "presentation.shuffle_categories" is false
+    The election setting "presentation.voting_screen_back_policy" is start-screen
+
+A two-seat council election with Alice and Bob on the north list and Carol on the south list
+    A council election with Alice and Bob on the north list and Carol on the south list
+    The contest setting "max_votes" is 2
+    The contest setting "presentation.under_vote_policy" is allowed
+
+A council election described in plain text and in French
+    A council election for Alice, Bob and Carol
+    The election setting "presentation.start_screen_title_policy" is election
+    The election setting "description" is The council meets monthly.
+    The election setting "presentation.i18n.en.description" is ${EMPTY}
+    The election setting "presentation.i18n.fr.description" is Choisissez le conseil municipal.
 
 A council election with descriptions in English and French
     A council election for Alice, Bob and Carol

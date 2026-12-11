@@ -94,3 +94,45 @@ def decoded_meaning(contests, names):
             }
         )
     return lines
+
+
+ORDINALS = {"first": 1, "second": 2, "third": 3}
+
+
+def _listed(items):
+    return ", ".join(items) if items else "none"
+
+
+def decoded_reading(contest, names):
+    """One decoded contest of the audit tool as the literal texts the ballot cases expect.
+
+    `names` maps the contest's stored candidate ids to English names; ranks count from 1.
+    """
+    named = {cid: names.get(cid, cid) for cid in contest["selected_candidate_ids"]}
+    ranked = sorted(contest["ranks"].items(), key=lambda item: (item[1], names.get(item[0], item[0])))
+    flags = [
+        label
+        for label, key in (
+            ("blank", "is_blank_ballot"),
+            ("explicitly invalid", "is_explicit_invalid"),
+            ("declined", "is_decline_to_vote"),
+        )
+        if contest[key]
+    ]
+    return {
+        "selected": ", ".join(sorted(named.values())) or "nobody",
+        "ranks": _listed([f"{names.get(cid, cid)} {rank + 1}" for cid, rank in ranked]),
+        "flags": _listed(flags),
+        "errors": _listed(sorted(contest["invalid_errors"])),
+        "alerts": _listed(sorted(contest["invalid_alerts"])),
+        "write_ins": _listed(sorted(f"{names.get(cid, cid)}: {text}" for cid, text in contest["write_ins"].items())),
+    }
+
+
+def next_outcome(dialog_title, can_continue):
+    """What pressing Next led to: the review, or a validation dialog the voter may or may not pass."""
+    if dialog_title is None:
+        return "the review"
+    if can_continue:
+        return f'a warning "{dialog_title}" the voter may continue past'
+    return f'a refusal "{dialog_title}"'

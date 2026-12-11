@@ -522,7 +522,7 @@
   "value": "titles in two languages",
   "layer": "import-persistence-publication-contract",
   "state": "read-back",
-  "kind": "container",
+  "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-presentation-details.robot",
   "case": "The published ballot keeps the event title and alias in every language",
   "rationale": "Imported through step-cli, read back from the stored event row (Hasura) and from the published ballot style, which embeds the typed ElectionEventPresentation (sequent-core ballot_style.rs:60, :155); storage and publication contract, not voter UI behaviour."
@@ -1402,7 +1402,7 @@
   "value": "object",
   "layer": "import-persistence-publication-contract",
   "state": "read-back",
-  "kind": "container",
+  "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-record.robot",
   "case": "The stored event keeps its labels",
   "rationale": "Imported through step-cli and read back from the stored row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract."
@@ -1413,7 +1413,7 @@
   "value": "absent",
   "layer": "import-persistence-publication-contract",
   "state": "read-back",
-  "kind": "container",
+  "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-record.robot",
   "case": "The stored event has no labels when none are imported",
   "rationale": "Imported through step-cli and read back from the stored row (Hasura); the release ballot style does not carry this column (sequent-core ballot.rs:2773-2792, ballot_style.rs:134-162), so this is a storage contract."
@@ -1875,7 +1875,7 @@
   "value": "object",
   "layer": "import-persistence-publication-contract",
   "state": "read-back",
-  "kind": "container",
+  "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/candidates.robot",
   "case": "The stored candidate keeps its labels",
   "rationale": "Imported through step-cli and read back from the stored candidate row (Hasura); ballot::Candidate (sequent-core ballot.rs:515-530) does not publish this column, so this is a storage contract."
@@ -1886,7 +1886,7 @@
   "value": "absent",
   "layer": "import-persistence-publication-contract",
   "state": "read-back",
-  "kind": "container",
+  "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/candidates.robot",
   "case": "The stored candidate has no labels when none are imported",
   "rationale": "Imported through step-cli and read back from the stored candidate row (Hasura); ballot::Candidate (sequent-core ballot.rs:515-530) does not publish this column, so this is a storage contract."
@@ -1941,7 +1941,7 @@
   "value": "names in two languages",
   "layer": "import-persistence-publication-contract",
   "state": "read-back",
-  "kind": "container",
+  "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/candidates.robot",
   "case": "The published ballot keeps the candidate's names in every language",
   "rationale": "Imported through step-cli, read back from the stored candidate and from the published ballot style, which embeds the typed CandidatePresentation (sequent-core ballot_style.rs:225-270); storage and publication contract."
@@ -2887,7 +2887,7 @@
   "value": "[{\"url\": \"https://example.invalid/robot/help\", \"title\": \"Robot help\", \"i18n\": {\"fr\": {\"title\": \"Aide robot\"}}}]",
   "layer": "admin-authoring",
   "state": "read-back",
-  "kind": "container",
+  "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps help links with translated titles",
   "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release writer is the admin portal form at admin-portal src/resources/Settings/SettingsLookAndFeel.tsx:119-125; it is also driven in the browser in admin/tenant-settings-forms.robot."
@@ -2898,7 +2898,7 @@
   "value": "[]",
   "layer": "admin-authoring",
   "state": "read-back",
-  "kind": "container",
+  "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps an empty help link list",
   "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release writer is the admin portal form at admin-portal src/resources/Settings/SettingsLookAndFeel.tsx:119-125; it is also driven in the browser in admin/tenant-settings-forms.robot."
@@ -2909,7 +2909,7 @@
   "value": "{\"en\": {\"robot.contract.text\": \"Robot interface text\"}, \"fr\": {\"robot.contract.text\": \"Texte robot\"}}",
   "layer": "admin-authoring",
   "state": "read-back",
-  "kind": "container",
+  "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps its interface text overrides",
   "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release writer is the admin portal form at admin-portal src/resources/Settings/SettingsLocalization.tsx:165-180 (not driven by the battery)."
@@ -2931,7 +2931,7 @@
   "value": "[{\"id\": \"robot-schedule-1\", \"date\": \"2026-12-31T10:00:00.000Z\", \"name\": \"Robot schedule\"}]",
   "layer": "admin-authoring",
   "state": "read-back",
-  "kind": "container",
+  "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps a scheduled date",
   "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. No release screen or service writes or reads it; it is declared only in ui-core src/types/TenantSettings.ts:25."
@@ -2942,7 +2942,7 @@
   "value": "[\"robot-schedule-1\"]",
   "layer": "admin-authoring",
   "state": "read-back",
-  "kind": "container",
+  "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps its scheduled date identifiers",
   "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. No release screen or service writes or reads it; it is declared only in ui-core src/types/TenantSettings.ts:26."
@@ -2953,7 +2953,7 @@
   "value": "[]",
   "layer": "admin-authoring",
   "state": "read-back",
-  "kind": "container",
+  "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps an empty scheduled date identifier list",
   "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. No release screen or service writes or reads it; it is declared only in ui-core src/types/TenantSettings.ts:26."
@@ -2964,7 +2964,7 @@
   "value": "{\"type\": \"service_account\", \"client_email\": \"robot@example.invalid\"}",
   "layer": "admin-authoring",
   "state": "read-back",
-  "kind": "container",
+  "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps a synthetic Google API key object",
   "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release writer is the admin portal form at admin-portal src/resources/Settings/SettingsIntegrations.tsx:111-116; it is also driven in the browser in admin/tenant-settings-forms.robot."

@@ -302,7 +302,7 @@
   "value": "one link",
   "layer": "admin-authoring",
   "state": "observed",
-  "kind": "container",
+  "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/tenant-settings-forms.robot",
   "case": "The tenant administrator sets the help links in the look and feel settings",
   "rationale": "A real tenant administrator in a real browser changes the value in the release admin portal's Settings screen (packages/admin-portal/src/resources/Settings/SettingsLookAndFeel.tsx:119-125, parsed at :45-60), saves through the screen, and the case reads the tenant row the product stored. Selectors and their sources: admin/README.md."
@@ -313,7 +313,7 @@
   "value": "object",
   "layer": "admin-authoring",
   "state": "observed",
-  "kind": "container",
+  "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/admin/tenant-settings-forms.robot",
   "case": "The tenant administrator sets the Google API key in the integration settings",
   "rationale": "A real tenant administrator in a real browser changes the value in the release admin portal's Settings screen (packages/admin-portal/src/resources/Settings/SettingsIntegrations.tsx:111-116, parsed at :41-60), saves through the screen, and the case reads the tenant row the product stored. Selectors and their sources: admin/README.md."

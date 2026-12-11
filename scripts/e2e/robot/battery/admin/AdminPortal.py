@@ -22,6 +22,7 @@ from robot.api import logger
 from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
+from scripts.e2e.robot.battery.admin import framing
 from scripts.e2e.robot.battery.portal import browser_session as session
 from scripts.e2e.robot.battery.portal import observations as seen
 
@@ -63,6 +64,10 @@ SCOPED = {
     "sidebar": (SETTINGS_MENU, EVENTS_MENU),
 }
 SCREENSHOTS = "admin-screenshots"
+# CustomLayout keeps the app bar drawn at the top while the page scrolls; its actions hold the
+# account menu ("Welcome, <name>"), version and language.
+APP_BAR = ".MuiAppBar-root"
+ACCOUNT = f"{APP_BAR} .header-actions"
 SETTINGS_TABS = {"look and feel": "Look & Feel", "integrations": "Integrations", "languages": "LANGUAGES"}
 ADMIN_LANGUAGES = ["en", "es", "cat", "fr", "tl", "gl", "nl", "eu"]
 LANGUAGE_SWITCH = "input.MuiSwitch-input"
@@ -87,6 +92,20 @@ def bound_input(source):
     return f'input[name="{source}"], textarea[name="{source}"]'
 
 
+def field_root(source, scope="form"):
+    """The innermost MUI FormControl holding the field bound to <source>: its label and control."""
+    holds = bound_input(source)
+    nested = ", ".join(f"div.MuiFormControl-root {part.strip()}" for part in holds.split(","))
+    return f"{scope} div.MuiFormControl-root:has({holds}):not(:has({nested}))"
+
+
+def edited_control(source, kind, scope="form"):
+    """What a screenshot of an edited control shows: a switch with its label, or the field's root."""
+    if kind == "switch":
+        return f'{scope} label:has(input[name="{source}"])'
+    return field_root(source, scope)
+
+
 def tree_link(resource, record_id):
     return f'a[href="/{resource}/{record_id}"]'
 
@@ -102,6 +121,52 @@ def capture(page, name, element, mask=()):
     if isinstance(mask, str):
         raise TypeError("mask is a list of selectors, not one string")
     session.screenshot(page, name=f"{SCREENSHOTS}/{name}", mask=tuple(mask), element=element)
+
+
+def switch_label(source):
+    """The label MUI's FormControlLabel wraps around a react-admin BooleanInput's switch."""
+    return f'form label:has(input[name="{source}"])'
+
+
+def toggle(target, switch, want, what, wait, timeout_ms=10_000, step_ms=100):
+    """Click `target` as a user would and require `switch` to reach `want` (True for on)."""
+    before = switch.is_checked()
+    state = "on" if before else "off"
+    if switch.is_disabled():
+        raise AssertionError(
+            f"The release form does not let this administrator change {what}: "
+            f"the switch is disabled, state stayed {state}"
+        )
+    if before == want:
+        raise AssertionError(f"{what} is already {state}")
+    target.click()
+    waited = 0
+    while switch.is_checked() != want:
+        if waited >= timeout_ms:
+            raise AssertionError(
+                f"The release form does not let this administrator change {what}: "
+                f"state stayed {state} after the click"
+            )
+        wait(step_ms)
+        waited += step_ms
+
+
+def on_route(path, href):
+    """The router shows `href`'s page, possibly with a tab segment after it."""
+    path, href = path.rstrip("/"), href.rstrip("/")
+    return path == href or path.startswith(href + "/")
+
+
+def reads_record(method, url, body, table, record):
+    """A GraphQL query (not a mutation) that names the record's table and id."""
+    body = body or ""
+    return (
+        method == "POST"
+        and "/v1/graphql" in url
+        and "mutation" not in body
+        and table in body
+        and record in body
+    )
 
 
 def admin_origin(url):
@@ -122,6 +187,7 @@ class AdminPortal:
         self.page = None
         self.form = None
         self.owner = None
+        self.edited = None
 
     @property
     def election(self):
@@ -180,13 +246,13 @@ class AdminPortal:
         return row["presentation"]["i18n"]["en"]["name"]
 
     def _go(self, link):
-        """Click a sidebar link and wait for the router to show its page."""
+        """Click a sidebar link and wait for the router to show its page (a tab may follow its path)."""
         sidebar = self.page.locator(SIDEBAR)
         target = sidebar.locator(link).first
         href = target.get_attribute("href", timeout=session.TRANSITION_MS)
         target.click(timeout=session.TRANSITION_MS)
         self.page.wait_for_url(
-            lambda url: urllib.parse.urlsplit(url).path.rstrip("/") == href.rstrip("/"),
+            lambda url: on_route(urllib.parse.urlsplit(url).path, href),
             timeout=session.TRANSITION_MS,
         )
 
@@ -246,10 +312,8 @@ class AdminPortal:
         if state not in ("on", "off"):
             raise ValueError(f"A language is turned on or off, not {state!r}")
         box = self._language_switch(code)
-        if box.is_checked() == (state == "on"):
-            raise AssertionError(f"The language {code} is already {state}")
         with self._saved():
-            box.click(force=True)
+            toggle(box, box, state == "on", f"the language {code}", self.page.wait_for_timeout)
 
     @keyword('the language "${code}" should be ${state} in the settings')
     def check_language(self, code, state):
@@ -289,16 +353,23 @@ class AdminPortal:
         self._reveal(select_box(source, scope)).click()
         self.page.locator(select_option(source, value)).click()
         self.page.locator(f'[id="menu-{source}"]').wait_for(state="hidden")
+        self.edited = (source, "field")
 
     @keyword('the administrator turns "${source}" ${state}')
     def turn(self, source, state):
         if state not in ("on", "off"):
             raise ValueError(f"A switch is turned on or off, not {state!r}")
-        self._reveal(bound_input(source)).set_checked(state == "on", force=True)
+        switch = self._reveal(bound_input(source))
+        label = self.page.locator(switch_label(source))
+        if label.count() != 1:
+            raise AssertionError(f"The switch for {source} matched {label.count()} labels, not one")
+        toggle(label, switch, state == "on", source, self.page.wait_for_timeout)
+        self.edited = (source, "switch")
 
     @keyword('the administrator writes "${text}" in "${source}"')
     def write(self, text, source):
         self._reveal(bound_input(source)).fill(text)
+        self.edited = (source, "field")
 
     @contextlib.contextmanager
     def _saved(self):
@@ -321,17 +392,37 @@ class AdminPortal:
 
     @keyword("the administrator leaves the form and opens it again")
     def reopen(self):
-        """Leave for another page of the portal, then come back through the same navigation."""
+        """Leave for the event list, see the form gone, and come back through the same navigation.
+
+        The record is read again from the server while the form opens: a GraphQL query
+        naming its table and id must answer, so the form shown is not the one left behind.
+        """
+        shown = LANGUAGE_SWITCH if self.owner == "languages" else FORM_TOOLBAR
+        self.page.locator(SIDEBAR).locator(EVENTS_MENU).first.click(timeout=session.TRANSITION_MS)
+        self.page.locator(shown).first.wait_for(state="detached", timeout=session.TRANSITION_MS)
+        table, record = self._record_of_form()
+        with self.page.expect_response(
+            lambda response: reads_record(
+                response.request.method, response.url, response.request.post_data, table, record
+            ),
+            timeout=session.TRANSITION_MS,
+        ):
+            if self.form == "settings":
+                self.open_settings(self.owner)
+            elif self.form == "area":
+                self._open_area()
+            else:
+                self._open(self.form, self.owner)
+        logger.info(f"The {self.form} form was opened again after the portal read {table} again.")
+
+    def _record_of_form(self):
         if self.form == "settings":
-            self._go(EVENTS_MENU)
-            self.open_settings(self.owner)
-            return
-        election = self._record_id("election", "election")
-        self._go(tree_link("sequent_backend_election", election))
+            return "sequent_backend_tenant", self.election.client.TENANT_ID
         if self.form == "area":
-            self._open_area()
-        else:
-            self._open(self.form, self.owner)
+            return "sequent_backend_area", self.election.stored_item("area", "id")["id"]
+        kind = self.form
+        resource = dict(TREE)[kind]
+        return resource, self._record_id(kind, self.owner)
 
     @keyword('the form should show "${value}" for "${source}"')
     def check_value(self, value, source):
@@ -355,9 +446,9 @@ class AdminPortal:
             raise AssertionError(f"The edited form matched {forms.count()} forms with a toolbar, not one")
         return forms
 
-    @keyword("a screenshot of the admin form named ${name} is saved")
+    @keyword("a screenshot of the edited field named ${name} is saved")
     def screenshot(self, name):
-        """Only the form is captured: the account menu sits in the portal's header, outside it."""
+        """Only the changed control with its label, clear of the app bar, the account menu masked."""
         reason = seen.capture_refusal(
             self.page.url,
             os.environ.get("KEYCLOAK_URL", ""),
@@ -365,7 +456,13 @@ class AdminPortal:
         )
         if reason:
             raise AssertionError(f"No screenshot: {reason}")
-        capture(self.page, name, element=self._form())
+        if self.edited is None:
+            raise AssertionError("No screenshot: no control was changed in this case")
+        source, kind = self.edited
+        scope = f"{AREA_DRAWER} form" if self.form == "area" else "form"
+        target = session.the_one(self.page.locator(edited_control(source, kind, scope)), f"The {source} control")
+        framing.clear_of(self.page, target, APP_BAR, "app bar")
+        capture(self.page, name, element=target, mask=(ACCOUNT,))
 
     @keyword("the sign-in code step is back to its normal mode")
     def restore_code_step(self):

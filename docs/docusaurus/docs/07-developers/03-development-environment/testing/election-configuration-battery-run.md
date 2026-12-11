@@ -270,7 +270,7 @@ The report puts each row and each finite level in one class:
 | Class | Meaning |
 | --- | --- |
 | verified | An observed or read-back case passed |
-| unreachable | Only a rationale with a `file:line` exists; never counted as verified |
+| unreachable | Only a reason and its `file:line` or named external system exist; never counted as verified |
 | known defect | A failing case tagged `known-defect`: an ordinary functional defect, reported apart from coverage |
 | failed, skipped, not run in scope | The case belongs to this run's lanes but did not pass |
 | outside run scope | The case belongs to a lane or browser set this run did not include |
@@ -285,6 +285,34 @@ over the entries whose case passed in this run:
 | admin authoring only | Only the admin portal's forms were observed |
 | refusal only | Only an invalid value was refused, by the import (`refused: "<value>"`) or by the core library (`core-library refusal reason: "<value>"`, layer `core-library`); a valid level was never seen doing anything |
 | read-back only | Only stored or published values were read back |
+
+The integration account asks the same question of the stack and browser lanes only (cases tagged
+`lane-stack` or `lane-browser`). A pass in the core lane never satisfies it, and a field's kind never
+excuses it: output, derived and read-back values need their stack or browser read-back. The report
+first gives the raw counts, rows out of 224 and release levels out of 225 with stack or browser
+evidence. It then lists the inaccessible rows and levels and the remaining gaps by name, and shows
+native (all lanes) and integration level counts in two columns.
+
+A row or level is inaccessible only when an evidence entry marks it `unreachable` with a `reason`:
+
+| Reason | Proof |
+| --- | --- |
+| `no-release-reader` | `file:line` in the rationale |
+| `no-release-writer` | `file:line` in the rationale |
+| `not-exposed-on-service-or-portal` | `file:line` in the rationale |
+| `external-system-not-in-stack` | a `system` field naming it |
+
+Any other unreachable entry is a structural problem. With `--require-integration`, which the CI
+coverage job sets, strict mode also fails for any row or level that is not inaccessible and has no
+passing stack or browser case.
+
+For each family file the report counts rows and factor-level pairs by the layer where their case
+checks them: `core`, `service` or `portal`, from the row's `layer` field. Pairs that appear only in
+open rules, and infeasible pairs, are counted separately and never as coverage.
+
+File:line citations in evidence rationales and battery READMEs are pinned to the battery's original
+base `6b25e68`, unless the line names another commit. Many lines moved when the branch merged the
+release tip `110a58a`.
 
 Every case in the battery is named by an evidence or family entry, or listed with a reason in
 `battery/coverage/supplementary.json`, for example a harness check or a cell of a full grid whose

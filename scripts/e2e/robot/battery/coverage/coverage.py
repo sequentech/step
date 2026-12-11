@@ -38,7 +38,16 @@ LAYERS = {
 }  # fmt: skip
 STATES = ("observed", "read-back", "unreachable", "configured-only")
 CASE_STATES = {"observed", "read-back"}
-KINDS = {"configurable", "container", "alias", "output", "immutable"}
+KINDS = {"configurable", "container", "alias", "output", "immutable", "derived"}
+# The integration account counts only cases of these lanes, whatever the row's kind.
+INTEGRATION_LANES = {"stack", "browser"}
+# Why an `unreachable` entry's row or value cannot be observed on the stack or in a portal. Only
+# such an entry takes a row or value out of the integration account.
+INACCESSIBLE_REASONS = ("no-release-reader", "no-release-writer", "not-exposed-on-service-or-portal",
+                        "external-system-not-in-stack")  # fmt: skip
+EXTERNAL_SYSTEM = "external-system-not-in-stack"
+# A family row's `layer`: where its case checks the row. Rows without one are "unspecified".
+FAMILY_LAYERS = ("core", "service", "portal")
 LANES = ("core", "stack", "browser")
 KEYWORD_TYPES = {"KEYWORD", "SETUP", "TEARDOWN"}
 STANDARD_LIBRARIES = {"BuiltIn", "Collections", "DateTime", "Dialogs", "OperatingSystem", "Process",
@@ -283,8 +292,15 @@ def entry_errors(entry, known):
         errors.append(f"{where}: unknown state {entry['state']}")
     if entry["kind"] not in KINDS:
         errors.append(f"{where}: unknown kind {entry['kind']}")
-    if entry["state"] == "unreachable" and not SOURCE_LINE.search(entry["rationale"]):
-        errors.append(f"{where}: an unreachable entry needs a file:line rationale")
+    if entry["state"] == "unreachable":
+        reason = entry.get("reason")
+        if reason not in INACCESSIBLE_REASONS:
+            errors.append(f"{where}: an unreachable entry needs a reason, one of {', '.join(INACCESSIBLE_REASONS)}")
+        elif reason == EXTERNAL_SYSTEM:
+            if not str(entry.get("system", "")).strip():
+                errors.append(f"{where}: an unreachable entry for {EXTERNAL_SYSTEM} needs the system it names")
+        elif not SOURCE_LINE.search(entry["rationale"]):
+            errors.append(f"{where}: an unreachable entry needs a file:line rationale")
     if entry["state"] != "unreachable" and not (entry.get("suite") and entry.get("case")):
         errors.append(f"{where}: {entry['state']} needs a suite and a case")
     return errors
@@ -301,6 +317,31 @@ def evidence_class(entry):
     if entry["state"] == "observed" and entry["layer"] == "admin-authoring":
         return "admin authoring only"
     return "read-back only"
+
+
+def integration_entries(entries):
+    """Entries whose case runs on the stack or in the browser; a lane-core case never counts."""
+    found = []
+    for entry in entries:
+        case = entry.get("case_result")
+        lanes = {tag[5:] for tag in (case.tags if case else []) if tag.startswith("lane-")}
+        if lanes & INTEGRATION_LANES:
+            found.append(entry)
+    return found
+
+
+def inaccessible(entries, value=None):
+    """The `unreachable` entry with a known reason that takes a row (or one value) out of the account."""
+    for entry in entries:
+        if entry["state"] != "unreachable" or entry.get("reason") not in INACCESSIBLE_REASONS:
+            continue
+        if entry["value"] in ("", "*") or (value is not None and entry["value"] == value):
+            return entry
+    return None
+
+
+def inaccessible_label(entry):
+    return None if entry is None else f"{entry['reason']}: {entry['rationale']}"
 
 
 def strongest(entries, passing=False):
@@ -412,6 +453,8 @@ def check_family(path, verdicts, scope):
         if row.get("state") not in ("configured", "read back", "observed", "unreachable"):
             errors.append(f"{where}: row {identifier} has state {row.get('state')!r}")
         row_verdicts[identifier] = require("row", identifier, row.get("suite", suite), row.get("case"))
+        if row.get("layer", "unspecified") not in (*FAMILY_LAYERS, "unspecified"):
+            errors.append(f"{where}: row {identifier} has layer {row.get('layer')!r}, not one of {FAMILY_LAYERS}")
     open_settings, open_rules = {}, []
     for row in family.get("open_rules") or []:
         identifier, given = row.get("id"), row.get("settings") or {}
@@ -471,6 +514,21 @@ def check_family(path, verdicts, scope):
         corners = {(s[pair[0]], s[pair[1]]) for s in chosen}
         if len(others) != 1 or len(corners) != 4:
             errors.append(f"{where}: four-corner on {pair} must vary only those two factors over four cells")
+    layer_of = {identifier: row.get("layer", "unspecified") for identifier, row in rows.items()}
+    layers = (*FAMILY_LAYERS, "unspecified")
+    by_layer = {
+        "rows": {name: sum(layer_of[i] == name for i in rows) for name in layers},
+        "rows_passing": {name: sum(layer_of[i] == name and row_verdicts[i] == "PASS" for i in rows) for name in layers},
+        "pairs": {name: sum(any(layer_of[i] == name for i in p["rows"]) for p in pairs) for name in layers},
+        "pairs_passing": {
+            name: sum(any(layer_of[i] == name and row_verdicts[i] == "PASS" for i in p["rows"]) for p in pairs)
+            for name in layers
+        },
+        "feasible_pairs": sum(not p["infeasible"] for p in pairs),
+        "pairs_only_in_open_rules": sum(not p["rows"] and bool(p["open_rules"]) for p in pairs),
+        "infeasible_pairs": sum(p["infeasible"] and not p["rows"] for p in pairs),
+        "open_rules": len(open_rules),
+    }  # fmt: skip
     refusals = []
     for refusal in family.get("refusals") or []:
         verdict = require("refusal", refusal.get("case"), refusal.get("suite", suite), refusal.get("case"))
@@ -478,11 +536,45 @@ def check_family(path, verdicts, scope):
     return {
         "family": where, "name": family.get("name"), "factors": names, "errors": errors,
         "failures": failures, "rows": row_verdicts, "pairs": pairs, "refusals": refusals,
-        "open_rules": open_rules,
+        "open_rules": open_rules, "by_layer": by_layer,
     }  # fmt: skip
 
 
-def build_report(outputs, scope, base=BATTERY, labels=None, missing=()):
+def integration_account(rows):
+    """Raw stack and browser evidence per row and value, then the inaccessible ones, then the gaps."""
+    total_values = sum(len(r["value_integration"]) for r in rows)
+    account = {"rows": len(rows), "values": total_values, "rows_with_integration": {},
+               "values_with_integration": {}, "rows_by_evidence": {}, "values_by_evidence": {}, "gaps": {},
+               "inaccessible": {"rows": [], "values": []}}  # fmt: skip
+    for row in rows:
+        name = f"{row['scope']}.{row['field']}"
+        if row["integration"]["inaccessible"]:
+            account["inaccessible"]["rows"].append([name, row["integration"]["inaccessible"]])
+        for value, value_account in row["value_integration"].items():
+            if value_account["inaccessible"] and not row["integration"]["inaccessible"]:
+                account["inaccessible"]["values"].append([name, value, value_account["inaccessible"]])
+    for kind in ("declared", "passing"):
+        account["rows_by_evidence"][kind] = {
+            c: sum(r["integration"][kind] == c for r in rows) for c in EVIDENCE_CLASSES
+        }
+        account["values_by_evidence"][kind] = {
+            c: sum(v[kind] == c for r in rows for v in r["value_integration"].values()) for c in EVIDENCE_CLASSES
+        }
+        account["rows_with_integration"][kind] = sum(r["integration"][kind] != "none" for r in rows)
+        account["values_with_integration"][kind] = sum(
+            v[kind] != "none" for r in rows for v in r["value_integration"].values()
+        )
+        account["gaps"][kind] = {
+            "rows": [f"{r['scope']}.{r['field']}" for r in rows
+                     if r["integration"][kind] == "none" and not r["integration"]["inaccessible"]],
+            "values": [[f"{r['scope']}.{r['field']}", value] for r in rows
+                       for value, v in r["value_integration"].items()
+                       if v[kind] == "none" and not v["inaccessible"]],
+        }  # fmt: skip
+    return account
+
+
+def build_report(outputs, scope, base=BATTERY, labels=None, missing=(), require_integration=False):
     excluded = {}
     rows = index_rows(excluded=excluded)
     known = {(row["scope"], row["field"]) for row in rows}
@@ -528,24 +620,47 @@ def build_report(outputs, scope, base=BATTERY, labels=None, missing=()):
         elif row["class"] not in ("verified", "unreachable", "outside run scope"):
             failures.append(f"{name}: not verified ({row['class']})")
         field_unreachable = any(e["state"] == "unreachable" and e["value"] in ("", "*") for e in mine)
-        values, value_evidence = {}, {}
+        values, value_evidence, value_integration = {}, {}, {}
+        joined = integration_entries(mine)
+        row_inaccessible = inaccessible(mine)
         for value in row["discrete"]:
             matching = [e for e in mine if e["value"] == value]
             values[value] = "unreachable" if field_unreachable else row_class(matching)
             value_evidence[value] = {"declared": strongest(matching), "passing": strongest(matching, True)}
+            closed = row_inaccessible or inaccessible(matching, value)
+            value_integration[value] = {
+                "declared": strongest([e for e in joined if e["value"] == value]),
+                "passing": strongest([e for e in joined if e["value"] == value], True),
+                "inaccessible": inaccessible_label(closed),
+            }
             if values[value] == "no entry":
                 problems.append(f"{name}: value {value} has no case, refusal or rationale")
             elif values[value] not in ("verified", "unreachable", "outside run scope"):
                 failures.append(f"{name}: value {value} not verified ({values[value]})")
         evidence = {"declared": strongest(mine), "passing": strongest(mine, True)}
+        integration = {
+            "declared": strongest(joined), "passing": strongest(joined, True),
+            "inaccessible": inaccessible_label(row_inaccessible),
+        }  # fmt: skip
         report_rows.append(dict(row, entries=mine, value_classes=values, evidence=evidence,
-                                value_evidence=value_evidence))  # fmt: skip
+                                value_evidence=value_evidence, integration=integration,
+                                value_integration=value_integration))  # fmt: skip
     families = [check_family(path, verdicts, scope) for path in sorted(base.glob("*/family.json"))]
     for family in families:
         problems += family["errors"]
         failures += family["failures"]
+    integration = integration_account(report_rows)
+    if require_integration:
+        unmapped = set(integration["gaps"]["declared"]["rows"])
+        failures += [f"{name}: {'has no' if name in unmapped else 'no passing'} stack or browser case (integration)"
+                     for name in integration["gaps"]["passing"]["rows"]]  # fmt: skip
+        unmapped_values = {tuple(item) for item in integration["gaps"]["declared"]["values"]}
+        failures += [f"{name}: value {value} has {'no' if (name, value) in unmapped_values else 'no passing'} "
+                     "stack or browser case (integration)"
+                     for name, value in integration["gaps"]["passing"]["values"]]  # fmt: skip
     failures = list(dict.fromkeys(failures))
     report = summarize(report_rows, families, problems, failures, outputs, scope)
+    report["integration"] = integration
     report["index"] = {
         "path": str(INDEX.relative_to(ROOT)),
         "release_rows": len(rows),
@@ -654,6 +769,32 @@ def markdown(report):
             counts = report[f"{unit}_by_evidence"][kind]
             label = "Rows" if unit == "rows" else "Release levels"
             lines.append(f"| {label}, {kind} | " + " | ".join(str(counts[c]) for c in EVIDENCE_CLASSES) + " |")
+    account = report["integration"]
+    lines += ["", "## Integration account", "",
+              "Only cases of the stack and browser lanes count here; a lane-core pass never does, and a row's "
+              "kind never excuses it. The only exception is an `unreachable` entry with a reason ("
+              + ", ".join(INACCESSIBLE_REASONS) + ") and a file:line rationale or a named external system.", "",
+              f"Raw, before any exception: rows with stack or browser evidence {account['rows_with_integration']['declared']}"
+              f"/{account['rows']} declared, {account['rows_with_integration']['passing']}/{account['rows']} passing; "
+              f"release levels {account['values_with_integration']['declared']}/{account['values']} declared, "
+              f"{account['values_with_integration']['passing']}/{account['values']} passing.", "",
+              "| | Rows, all lanes | Rows, stack and browser | Release levels, all lanes (native) "
+              "| Release levels, stack and browser (integration) |", "| --- " * 5 + "|"]  # fmt: skip
+    for kind in ("declared", "passing"):
+        for c in EVIDENCE_CLASSES:
+            lines.append(
+                f"| {c}, {kind} | {report['rows_by_evidence'][kind][c]} | {account['rows_by_evidence'][kind][c]} "
+                f"| {report['values_by_evidence'][kind][c]} | {account['values_by_evidence'][kind][c]} |"
+            )
+    for kind in ("declared", "passing"):
+        gaps = account["gaps"][kind]
+        lines += ["", f"Integration gaps, {kind}: {len(gaps['rows'])} rows, {len(gaps['values'])} release levels", ""]
+        lines += [f"- `{name}`" for name in gaps["rows"]]
+        lines += [f"- `{name}` = {value}" for name, value in gaps["values"]]
+    lines += ["", f"Inaccessible on the stack and in the portals: {len(account['inaccessible']['rows'])} rows, "
+              f"{len(account['inaccessible']['values'])} further release levels", ""]  # fmt: skip
+    lines += [f"- `{name}`: {why}" for name, why in account["inaccessible"]["rows"]]
+    lines += [f"- `{name}` = {value}: {why}" for name, value, why in account["inaccessible"]["values"]]
     lines += ["", "## Evidence entries by declared state and verdict", ""]
     columns = (*VERDICTS, "outside run scope", "no case")
     lines += ["| State | " + " | ".join(columns) + " |", "| --- " * (len(columns) + 1) + "|"]
@@ -693,6 +834,14 @@ def markdown(report):
         lines += ["", f"## Family {family.get('name') or family['family']}", "",
                   "A pair listed with rows only co-occurs there; matched controls and four corners "
                   "carry the effect evidence.", ""]  # fmt: skip
+        layered = family.get("by_layer")
+        if layered:
+            lines += ["| Layer | Rows | Rows passing | Pairs | Pairs passing |", "| --- | --- | --- | --- | --- |"]
+            lines += [f"| {name} | {layered['rows'][name]} | {layered['rows_passing'][name]} | "
+                      f"{layered['pairs'][name]} | {layered['pairs_passing'][name]} |" for name in layered["rows"]]  # fmt: skip
+            lines += ["", f"{layered['feasible_pairs']} feasible pairs; {layered['pairs_only_in_open_rules']} only in "
+                      f"open rules and {layered['infeasible_pairs']} infeasible, never counted as coverage; "
+                      f"{layered['open_rules']} open rules.", ""]  # fmt: skip
         lines += [f"- Row {row}: {verdict}" for row, verdict in family.get("rows", {}).items()]
         for pair in family.get("pairs", []):
             if pair["rows"]:
@@ -731,6 +880,9 @@ def main(arguments=None):
     parser.add_argument("--require-lanes", default=",".join(LANES),
                         help="comma-separated lanes this run executed: core, stack, browser")  # fmt: skip
     parser.add_argument("--browser-set", choices=("pr", "all"), default="all")
+    parser.add_argument("--require-integration", action="store_true",
+                        help="fail when a row or finite value has no passing stack or browser case, "
+                             "unless an unreachable entry gives a reason")  # fmt: skip
     parser.add_argument("--shards-dir", type=Path,
                         help="directory holding one downloaded artifact directory per shard")  # fmt: skip
     parser.add_argument("--shard-prefix", default="", help="artifact name before the shard name")
@@ -761,7 +913,8 @@ def main(arguments=None):
                 labels[str(path)] = f"Shard {name}, lane {lane}"
             else:
                 missing.append(f"Shard {name}, lane {lane}: no output.xml (expected {path})")
-    report = build_report(outputs, scope, labels=labels, missing=missing)
+    report = build_report(outputs, scope, labels=labels, missing=missing,
+                          require_integration=options.require_integration)  # fmt: skip
     options.report_dir.mkdir(parents=True, exist_ok=True)
     (options.report_dir / "coverage.json").write_text(json.dumps(report, indent=2, default=serializable))
     (options.report_dir / "coverage.md").write_text(markdown(report))

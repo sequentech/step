@@ -71,7 +71,7 @@
     "value": "North, South",
     "layer": "import-persistence-publication-contract",
     "state": "read-back",
-    "kind": "container",
+    "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/areas_stack.robot",
     "case": "The stored area links keep the contest and each area's published ballot style carries it",
     "rationale": "The area_contest links are stored and each area's published ballot style carries the contest (packages/sequent-core/src/ballot_style.rs:122-161)."
@@ -313,7 +313,7 @@
     "value": "both trustees",
     "layer": "service-behaviour",
     "state": "read-back",
-    "kind": "container",
+    "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
     "case": "The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes",
     "rationale": "The stored ceremony lists the stack's two trustees."
@@ -324,7 +324,7 @@
     "value": "{\"policy\": \"automated-ceremonies\"}",
     "layer": "service-behaviour",
     "state": "read-back",
-    "kind": "container",
+    "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
     "case": "The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes",
     "rationale": "settings.policy is stored from the --automatic option (packages/windmill/src/services/ceremonies/keys_ceremony.rs:484)."
@@ -335,7 +335,7 @@
     "value": "{\"policy\": \"manual-ceremonies\"}",
     "layer": "service-behaviour",
     "state": "read-back",
-    "kind": "container",
+    "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
     "case": "The stored key ceremony started without the automatic option keeps the manual policy",
     "rationale": "Without --automatic the stored policy is manual-ceremonies."
@@ -877,7 +877,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
     "case": "S1 Full election on the stack: a pending paper count leaves side-by-side areas unchanged",
-    "rationale": "Full election on the stack, compared with S6 (instant runoff, no paper count; S1's paper count is only pending and not tallied): stored Alice 4, Bob 3, Carol 2, Alice elected."
+    "rationale": "Full election on the stack, matched with S6 (only the counting method differs): stored Alice 4, Bob 3, Carol 2, Alice elected."
   },
   {
     "scope": "contest",
@@ -887,7 +887,7 @@
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
-    "case": "S6 Full election on the stack: instant runoff transfers Carol's ballots and elects Bob 5 to 4",
-    "rationale": "Full election on the stack with ranked ballots, compared with S1: stored final round Alice 4, Bob 5, Carol 0, Bob elected."
+    "case": "S6 Full election on the stack: instant runoff transfers Carol's ballots and elects Bob 5 to 4 while a PAPER count is pending",
+    "rationale": "Full election on the stack with ranked ballots, matched with S1 (same areas, weight and pending PAPER count; only the counting method differs): stored final round Alice 4, Bob 5, Carol 0, Bob elected."
   }
 ]

@@ -281,7 +281,7 @@ jobs:
           wheels=("$RUNNER_TEMP"/robot-wheels/robotframework-*.whl)
           shards=()
           for shard in $ROBOT_SHARDS; do shards+=(--expect-shard "$shard"); done
-          PYTHONPATH="${wheels[0]}" python3 scripts/e2e/robot/battery/coverage/coverage.py --strict \
+          PYTHONPATH="${wheels[0]}" python3 scripts/e2e/robot/battery/coverage/coverage.py --strict --require-integration \
             --require-lanes core,stack,browser --browser-set "$BROWSER_SET" \
             --shards-dir "$RUNNER_TEMP/shards" --shard-prefix robot-election-10-1- "${shards[@]}" \
             --report-dir "$RUNNER_TEMP/coverage/coverage"

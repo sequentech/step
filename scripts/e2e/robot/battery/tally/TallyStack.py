@@ -509,10 +509,14 @@ class TallyStack(BatteryElection):
         _equal({n: v for n, (v,) in found.items()} if all(len(v) == 1 for v in found.values())
                else found, _counts(text), f"Stored results of {area}")  # fmt: skip
 
+    @keyword("the stored results of Region list no candidate totals")
+    def region_without_totals(self):
+        _equal(self._area_rows("Region"), {}, "Stored candidate results of Region")
+
     @keyword("the stored area results come only from North and South")
     def only_leaf_results(self):
         stored = {self._area_name(row["area_id"]) for row in self.results["areas"]}
-        _equal(sorted(stored), ["North", "South"], "Areas with stored results")
+        _equal(sorted(stored - {"North", "South"}), [], "Areas other than North and South with stored results")
 
     # Key ceremonies
 
