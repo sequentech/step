@@ -9,6 +9,7 @@ use crate::postgres::election_event::{get_election_event_by_id, ElectionEventDat
 use crate::services::database::get_hasura_pool;
 use crate::services::datafix;
 use crate::services::datafix::types::{SoapRequest, SoapRequestResponse, SoapRequestResult};
+use crate::services::datafix::user_profile::ensure_realm_stores_attributes;
 use crate::services::datafix::utils::{
     datafix_voter_lock_key, post_operation_result_to_electoral_log, voted_via_internet,
     voted_via_not_internet_channel, DATAFIX_VOTER_LOCK_SECS,
@@ -527,6 +528,14 @@ async fn run_datafix_voter_edit(
         None
     };
     let discard_initiator = release_initiator(body, &plan)?;
+    if plan.needs_voted_channel_marker(&current_attributes) {
+        // Keycloak silently drops an attribute the realm does not store, and
+        // without the marker a stopped release would never resend
+        // `SetNotVoted`. Checked before anything is written.
+        ensure_realm_stores_attributes(&client, &ctx.realm, &[VOTED_CHANNEL])
+            .await
+            .map_err(|err| format!("Cannot mark the voter's voted channel: {err}"))?;
+    }
 
     edit_keycloak_voter(ctx, client).await?;
 
