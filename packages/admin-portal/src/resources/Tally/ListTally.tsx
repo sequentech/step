@@ -495,6 +495,7 @@ export const ListTally: React.FC<ListAreaProps> = (props) => {
             {
                 <List
                     resource="sequent_backend_tally_session"
+                    sort={{field: "created_at", order: "DESC"}}
                     actions={
                         <ListActions
                             withColumns={showTallyColumns}

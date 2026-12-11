@@ -8,7 +8,10 @@ import ElectionHeader from "@/components/ElectionHeader"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {IPermissions} from "@/types/keycloak"
 import {useTranslation} from "react-i18next"
-import {useElectionEventTallyStore} from "@/providers/ElectionEventTallyProvider"
+import {
+    shouldResetTallyView,
+    useElectionEventTallyStore,
+} from "@/providers/ElectionEventTallyProvider"
 import {useLocation, useNavigate} from "react-router-dom"
 import {v4 as uuidv4} from "uuid"
 import {EPublishType} from "../Publish/EPublishType"
@@ -204,7 +207,7 @@ export const ElectionEventTabs: React.FC = () => {
     const {t} = useTranslation()
     const isElectionEventLocked =
         record?.presentation?.locked_down == EElectionEventLockedDown.LOCKED_DOWN
-    const {setTallyId} = useElectionEventTallyStore()
+    const {tallyId, resetTallyView} = useElectionEventTallyStore()
     const [open] = useSidebarState()
     const aliasRenderer = useAliasRenderer()
 
@@ -389,7 +392,11 @@ export const ElectionEventTabs: React.FC = () => {
                       {
                           label: t("electionEventScreen.tabs.tally"),
                           component: TallyTab,
-                          action: () => setTallyId(null),
+                          action: (_index: number, isActive: boolean) => {
+                              if (shouldResetTallyView({tallyId, isTallyTabActive: isActive})) {
+                                  resetTallyView()
+                              }
+                          },
                       },
                   ]
                 : []),
@@ -475,7 +482,8 @@ export const ElectionEventTabs: React.FC = () => {
             showApprovalList,
             t,
             handleChildMount,
-            setTallyId,
+            tallyId,
+            resetTallyView,
         ]
     )
 
