@@ -114,6 +114,33 @@ variables. Upload the objects first, then deploy the Step, beyond, and gitops
 configuration changes together. The Windmill error for a missing object names
 the configured bucket and key.
 
+### Tenant realm clients
+
+When Windmill creates a tenant realm from the template, it sets these clients:
+
+| Client | Settings |
+| --- | --- |
+| `admin-portal` | Root URL and home URL `ADMIN_PORTAL_URL`. Valid redirect URIs `<ADMIN_PORTAL_URL>/*`. Web origins and valid post logout redirect URIs `+`. PKCE method `S256`. No valid request URIs. |
+| `account-console` | Root URL `${authBaseUrl}`. Valid redirect URIs `/realms/<realm>/account/*`, the realm's own account console. Web origins and valid post logout redirect URIs `+`. PKCE method `S256`. No valid request URIs. |
+| `cli-account-admin` | No valid redirect URIs and no web origins. This client is for direct access grants only. |
+
+Set `ADMIN_PORTAL_URL` in Windmill to the admin portal URL, for example
+`https://admin.example.com`. Creating a tenant or importing a tenant
+configuration fails while it is unset.
+
+The same settings are in the tenant realm template in
+`.devcontainer/keycloak/import/`, which MinIO uploads to
+`KEYCLOAK_TENANT_REALM_CONFIG_S3_KEY` for Windmill to read. It lists
+`http://127.0.0.1:3002` and `http://localhost:3002` for development, and
+`.devcontainer/remote-deployment/configure-environment.sh` replaces them with
+the remote deployment admin portal URL. Deployments that keep their own copy of
+the tenant realm template should apply the same settings to it.
+
+Windmill does not change the clients of a realm that already exists. For each
+existing `tenant-<id>` realm, apply the settings above to its `admin-portal`,
+`account-console` and `cli-account-admin` clients in the Keycloak admin
+console, and list every URL that serves the admin portal.
+
 ## Login hint prefill configuration
 
 Voting Portal notification links can carry bounded `login_hint__<field>` query
@@ -197,10 +224,22 @@ beat task reads them in batches of `DEFAULT_SQL_BATCH_SIZE`, writes them to the
 election event's board and acknowledges each event only after its board's
 immudb transaction is committed.
 
+Windmill queues its own entries ("internal" events) already signed. One is
+stored only if both of its signatures verify, the system one with the election
+event's protocol-manager key, it was sent by that key, its statement belongs to
+the election event the queue entry names, and its `user_id` matches the voter
+pseudonym in the statement. Its `election_id` and `ballot_id` are taken from the
+statement.
+
+Known limit: the signatures cover the statement only, so an internal entry's
+`username` and `area_id` are stored as queued, unverified. Its `user_id` is
+checked against the signed pseudonym, so a changed username or area shows up
+against the voter's account.
+
 An event that can never be written is copied to the durable
 `<ENV_SLUG>_electoral_log_dead_letter_queue` and removed from the event queue.
-This covers messages that cannot be decoded, invalid tenant or election event
-IDs, election events that no longer exist or have no board, entries that
+This covers messages that cannot be decoded, internal entries that do not
+verify, invalid tenant or election event IDs, election events that no longer exist or have no board, entries that
 cannot be built, and entries with a value longer than its board column
 (`statement_kind`, `user_id`, `election_id`, `area_id` or `ballot_id`). Windmill logs the reason as
 `Moving electoral log event to the dead-letter queue`. Nothing consumes the

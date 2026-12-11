@@ -202,3 +202,21 @@ pub async fn get_hasura_pool() -> Arc<Pool> {
         .await
         .clone()
 }
+
+/// A pool for the PostgreSQL server that `HASURA_DB__*` names, for the tests
+/// that need one. It reads no other variable, unlike `PgConfig::from_env`.
+#[cfg(test)]
+pub(crate) fn hasura_test_pool() -> Pool {
+    #[derive(Deserialize)]
+    struct HasuraDb {
+        hasura_db: deadpool_postgres::Config,
+    }
+    Config::builder()
+        .add_source(Environment::default().separator("__"))
+        .build()
+        .and_then(|config| config.try_deserialize::<HasuraDb>())
+        .expect("HASURA_DB__* names a PostgreSQL server")
+        .hasura_db
+        .create_pool(Some(Runtime::Tokio1), tokio_postgres::NoTls)
+        .expect("a database pool")
+}

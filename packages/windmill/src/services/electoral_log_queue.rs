@@ -13,8 +13,8 @@ use lapin::{
         QueueDeclareOptions,
     },
     publisher_confirm::Confirmation,
-    types::FieldTable,
-    Channel,
+    types::{AMQPValue, FieldTable},
+    BasicProperties, Channel,
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -25,6 +25,12 @@ use tracing::error;
 const DEFAULT_EXCHANGE: &str = "";
 /// AMQP delivery mode that makes RabbitMQ store a message on disk.
 const PERSISTENT_DELIVERY_MODE: u8 = 2;
+/// Header of a dead-lettered delivery that says why it could never be written,
+/// so an operator can tell, say, an entry whose signature does not verify
+/// (never to be queued again) from one refused for a fixable reason.
+pub const REJECTION_REASON_HEADER: &str = "x-electoral-log-rejection-reason";
+/// The longest reason a dead letter carries; the error log has it whole.
+const MAX_REJECTION_REASON_CHARS: usize = 4_000;
 
 /// What became of one queued event before it is written to its board.
 pub enum LogEventPreparation<M> {
@@ -79,8 +85,8 @@ pub trait LogEventQueue {
 
     async fn ack(&mut self, delivery: &Self::Delivery) -> Result<()>;
 
-    /// Stores a copy of a delivery that can never be written.
-    async fn dead_letter(&mut self, delivery: &Self::Delivery) -> Result<()>;
+    /// Stores a copy of a delivery that can never be written, with the reason.
+    async fn dead_letter(&mut self, delivery: &Self::Delivery, reason: &str) -> Result<()>;
 
     /// How many messages are ready in the queue now.
     async fn ready_count(&mut self) -> Result<u32>;
@@ -389,8 +395,25 @@ where
     Q: LogEventQueue + Send,
 {
     error!(error = ?reason, "Moving electoral log event to the dead-letter queue");
-    queue.dead_letter(delivery).await?;
+    queue.dead_letter(delivery, &format!("{reason:#}")).await?;
     queue.ack(delivery).await
+}
+
+/// The properties of a delivery with `reason` added to its headers, which are
+/// otherwise kept (Celery's task headers among them).
+fn with_rejection_reason(properties: BasicProperties, reason: &str) -> BasicProperties {
+    let mut headers = properties.headers().clone().unwrap_or_default();
+    headers.insert(
+        REJECTION_REASON_HEADER.into(),
+        AMQPValue::LongString(
+            reason
+                .chars()
+                .take(MAX_REJECTION_REASON_CHARS)
+                .collect::<String>()
+                .into(),
+        ),
+    );
+    properties.with_headers(headers)
 }
 
 /// Reads electoral log events from RabbitMQ and keeps a copy of the ones that
@@ -462,7 +485,7 @@ impl LogEventQueue for AmqpLogEventQueue {
             .context("Error acknowledging message")
     }
 
-    async fn dead_letter(&mut self, delivery: &BasicGetMessage) -> Result<()> {
+    async fn dead_letter(&mut self, delivery: &BasicGetMessage, reason: &str) -> Result<()> {
         let confirmation = self
             .channel
             .basic_publish(
@@ -473,9 +496,7 @@ impl LogEventQueue for AmqpLogEventQueue {
                     ..Default::default()
                 },
                 &delivery.data,
-                delivery
-                    .properties
-                    .clone()
+                with_rejection_reason(delivery.properties.clone(), reason)
                     .with_delivery_mode(PERSISTENT_DELIVERY_MODE),
             )
             .await
@@ -524,6 +545,7 @@ mod tests {
         unacked: Vec<FakeDelivery>,
         acked: Vec<u64>,
         dead_lettered: Vec<Vec<u8>>,
+        dead_letter_reasons: Vec<String>,
         fail_acks: bool,
         /// Published while a run reads the queue, one per read.
         arrivals: VecDeque<FakeDelivery>,
@@ -587,8 +609,9 @@ mod tests {
             Ok(())
         }
 
-        async fn dead_letter(&mut self, delivery: &FakeDelivery) -> Result<()> {
+        async fn dead_letter(&mut self, delivery: &FakeDelivery, reason: &str) -> Result<()> {
             self.dead_lettered.push(delivery.2.clone());
+            self.dead_letter_reasons.push(reason.to_string());
             Ok(())
         }
 
@@ -736,8 +759,35 @@ mod tests {
         store.persisted.sort();
         assert_eq!(store.persisted, vec!["a", "c"]);
         assert_eq!(queue.dead_lettered, vec![rejected]);
+        assert_eq!(queue.dead_letter_reasons, vec!["election event not found"]);
         assert!(queue.unacked.is_empty());
         assert_eq!(queue.acked.len(), 3);
+    }
+
+    #[test]
+    fn a_dead_letter_keeps_the_delivery_headers_and_adds_the_reason() {
+        use lapin::types::ShortString;
+        let mut headers = FieldTable::default();
+        headers.insert("task".into(), AMQPValue::LongString("task-name".into()));
+        let properties = BasicProperties::default().with_headers(headers);
+
+        let headers = with_rejection_reason(properties, &"x".repeat(5_000))
+            .headers()
+            .clone()
+            .expect("headers");
+
+        assert_eq!(
+            headers.inner().get(&ShortString::from("task")),
+            Some(&AMQPValue::LongString("task-name".into()))
+        );
+        assert_eq!(
+            headers
+                .inner()
+                .get(&ShortString::from(REJECTION_REASON_HEADER)),
+            Some(&AMQPValue::LongString(
+                "x".repeat(MAX_REJECTION_REASON_CHARS).into()
+            ))
+        );
     }
 
     #[tokio::test]

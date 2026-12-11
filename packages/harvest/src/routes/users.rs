@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::services::authorization::authorize;
+use crate::services::authorization::{authorize, import_users_privileges};
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use crate::types::optional::OptionalId;
 use crate::types::resources::{Aggregate, DataList, TotalAggregate};
@@ -23,7 +23,7 @@ use sequent_core::services::keycloak::{GroupInfo, KeycloakAdminClient};
 use sequent_core::types::keycloak::{
     User, UserProfileAttribute, UserProfileConfiguration,
     EMAIL_AND_OR_MOBILE_ATTR_NAME, MOBILE_PHONE_ATTR_NAME, PERMISSION_LABELS,
-    TENANT_ID_ATTR_NAME,
+    TENANT_ID_ATTR_NAME, TRUSTEE_ATTR_NAME,
 };
 use sequent_core::types::permissions::Permissions;
 use serde::Deserialize;
@@ -297,7 +297,7 @@ pub struct DeleteUsersBody {
     authorized_to_election_alias: Option<String>,
 }
 
-#[instrument(skip(claims))]
+#[instrument(skip(claims, body))]
 #[post("/delete-users", format = "json", data = "<body>")]
 pub async fn delete_users(
     claims: jwt::JwtClaims,
@@ -587,7 +587,7 @@ pub async fn count_users(
     }))
 }
 
-#[instrument(skip(claims, body), ret)]
+#[instrument(skip(claims, body))]
 #[post("/get-users", format = "json", data = "<body>")]
 pub async fn get_users(
     claims: jwt::JwtClaims,
@@ -808,6 +808,59 @@ fn keycloak_user_error(error: anyhow::Error, context: &str) -> JsonError {
     user_profile_error(&validations)
 }
 
+/// The `trustee` attribute is the trustee a user acts as in the key and tally
+/// ceremonies, so giving it a new value needs trustee write permission. The
+/// values are compared in any order, as a form may send them back reordered.
+fn trustee_attribute_permission(
+    requested: Option<&HashMap<String, Vec<String>>>,
+    current: Option<&HashMap<String, Vec<String>>>,
+) -> Option<Permissions> {
+    let requested = requested?.get(TRUSTEE_ATTR_NAME)?;
+    let current =
+        current.and_then(|attributes| attributes.get(TRUSTEE_ATTR_NAME));
+    (!same_attribute_values(requested, current))
+        .then_some(Permissions::TRUSTEE_WRITE)
+}
+
+/// `trustee_attribute_permission` for an edit, which also leaves an unchanged
+/// `trustee` out of the update: a later write of the value read here would
+/// undo a change made in between.
+fn trustee_edit_permission(
+    requested: &mut Option<HashMap<String, Vec<String>>>,
+    current: Option<&HashMap<String, Vec<String>>>,
+) -> Option<Permissions> {
+    let permission = trustee_attribute_permission(requested.as_ref(), current);
+    if permission.is_none() {
+        if let Some(requested) = requested {
+            requested.remove(TRUSTEE_ATTR_NAME);
+        }
+    }
+    permission
+}
+
+/// A profile can mark `trustee` as encrypted, and then it arrives among the
+/// secret attributes. Those can't be compared with the stored value, so any
+/// request naming it needs trustee write permission.
+fn trustee_secret_attribute_permission(
+    secret_attributes: Option<&HashMap<String, Option<Vec<String>>>>,
+) -> Option<Permissions> {
+    secret_attributes?
+        .contains_key(TRUSTEE_ATTR_NAME)
+        .then_some(Permissions::TRUSTEE_WRITE)
+}
+
+/// Attributes for a new user: the client's ones plus the user's tenant as its
+/// only `tenant-id`. `create_user` has already refused any client `tenant-id`.
+fn new_user_attributes(
+    tenant_id: &str,
+    client_attributes: Option<HashMap<String, Vec<String>>>,
+) -> HashMap<String, Vec<String>> {
+    let mut attributes = client_attributes.unwrap_or_default();
+    attributes
+        .insert(TENANT_ID_ATTR_NAME.to_string(), vec![tenant_id.to_string()]);
+    attributes
+}
+
 #[derive(Deserialize, Debug)]
 pub struct CreateUserBody {
     tenant_id: String,
@@ -816,6 +869,67 @@ pub struct CreateUserBody {
     user_roles_ids: Option<Vec<String>>,
     #[serde(default)]
     secret_attributes: Option<HashMap<String, Option<Vec<String>>>>,
+}
+
+/// The permissions needed to create the requested user: the create permission
+/// of the scope, plus the ones for the secret attributes, the permission labels
+/// and the roles that the request sets.
+fn create_user_permissions(
+    input: &CreateUserBody,
+) -> Result<Vec<Permissions>, &'static str> {
+    let has_secret_attributes = input
+        .secret_attributes
+        .as_ref()
+        .is_some_and(|attributes| !attributes.is_empty());
+    let mut required_perms = Vec::<Permissions>::new();
+    if input.election_event_id.is_some() {
+        required_perms.push(Permissions::VOTER_CREATE);
+        if has_secret_attributes {
+            required_perms.push(Permissions::VOTER_SECRET_ATTRIBUTE_WRITE);
+        }
+    } else {
+        if has_secret_attributes {
+            return Err("Encrypted attributes are only supported for election-event voters");
+        }
+        required_perms.push(Permissions::USER_CREATE);
+        if let Some(attributes) = &input.user.attributes {
+            if attributes.contains_key(PERMISSION_LABELS) {
+                // only user who has this permission can edit the user
+                // permission_labels if it present in the body.
+                required_perms.push(Permissions::PERMISSION_LABEL_WRITE);
+            }
+        }
+    };
+    required_perms.extend(trustee_attribute_permission(
+        input.user.attributes.as_ref(),
+        None,
+    ));
+    required_perms.extend(trustee_secret_attribute_permission(
+        input.secret_attributes.as_ref(),
+    ));
+    if input
+        .user_roles_ids
+        .as_ref()
+        .is_some_and(|role_ids| !role_ids.is_empty())
+    {
+        // The same permissions the set-user-role route requires.
+        required_perms.push(Permissions::USER_WRITE);
+        required_perms.push(Permissions::ROLE_WRITE);
+    }
+    Ok(required_perms)
+}
+
+/// A new user always gets the id of the tenant it is created in, so the request
+/// must not carry a `tenant-id` attribute of its own.
+fn reject_tenant_id_attribute(user: &User) -> Result<(), String> {
+    if user
+        .attributes
+        .as_ref()
+        .is_some_and(|attributes| attributes.contains_key(TENANT_ID_ATTR_NAME))
+    {
+        return Err(format!("Cannot set {TENANT_ID_ATTR_NAME} attribute"));
+    }
+    Ok(())
 }
 
 #[instrument(skip(claims, body))]
@@ -829,29 +943,14 @@ pub async fn create_user(
         .secret_attributes
         .as_ref()
         .is_some_and(|attributes| !attributes.is_empty());
-    let mut required_perms = Vec::<Permissions>::new();
-    if input.election_event_id.is_some() {
-        required_perms.push(Permissions::VOTER_CREATE);
-        if has_secret_attributes {
-            required_perms.push(Permissions::VOTER_SECRET_ATTRIBUTE_WRITE);
-        }
-    } else {
-        if has_secret_attributes {
-            return Err(ErrorResponse::new(
+    let required_perms =
+        create_user_permissions(&input).map_err(|message| {
+            ErrorResponse::new(
                 Status::BadRequest,
-                "Encrypted attributes are only supported for election-event voters",
+                message,
                 ErrorCode::UnknownError,
-            ));
-        }
-        required_perms.push(Permissions::USER_CREATE);
-        if let Some(attributes) = &input.user.attributes {
-            if attributes.contains_key(PERMISSION_LABELS) {
-                // only user who has this permission can edit the user
-                // permission_labels if it present in the body.
-                required_perms.push(Permissions::PERMISSION_LABEL_WRITE);
-            }
-        }
-    };
+            )
+        })?;
     authorize(&claims, true, Some(input.tenant_id.clone()), required_perms)
         .map_err(|(status, message)| {
             let code = if status == Status::InternalServerError {
@@ -861,6 +960,13 @@ pub async fn create_user(
             };
             ErrorResponse::new(status, &message, code)
         })?;
+    reject_tenant_id_attribute(&input.user).map_err(|message| {
+        ErrorResponse::new(
+            Status::BadRequest,
+            &message,
+            ErrorCode::UnknownError,
+        )
+    })?;
     let realm = match input.election_event_id.clone() {
         Some(election_event_id) => {
             get_event_realm(&input.tenant_id, &election_event_id)
@@ -910,7 +1016,7 @@ pub async fn create_user(
             ErrorCode::UnknownError,
         ));
     }
-    let (tenant_id_attribute, groups) = if input.election_event_id.is_some() {
+    let groups = if input.election_event_id.is_some() {
         let voter_group_name =
             env::var("KEYCLOAK_VOTER_GROUP_NAME").map_err(|error| {
                 ErrorResponse::new(
@@ -919,41 +1025,13 @@ pub async fn create_user(
                     ErrorCode::InternalServerError,
                 )
             })?;
-        (
-            Some(HashMap::from([(
-                TENANT_ID_ATTR_NAME.to_string(),
-                vec![input.tenant_id.clone()],
-            )])),
-            Some(vec![voter_group_name]),
-        )
+        Some(vec![voter_group_name])
     } else {
-        (
-            Some(HashMap::from([(
-                TENANT_ID_ATTR_NAME.to_string(),
-                vec![input.tenant_id.clone()],
-            )])),
-            None,
-        )
+        None
     };
 
     let mut user_attributes =
-        match (&tenant_id_attribute, input.user.attributes.clone()) {
-            (Some(tenant_id_attribute), Some(user_attributes)) => {
-                let mut attributes = tenant_id_attribute.clone();
-                for (key, mut values) in user_attributes {
-                    attributes
-                        .entry(key.clone())
-                        .or_insert_with(Vec::new)
-                        .append(&mut values);
-                }
-                Some(attributes)
-            }
-            (Some(tenant_id_attribute), None) => {
-                Some(tenant_id_attribute.clone())
-            }
-            (None, Some(user_attributes)) => Some(user_attributes.clone()),
-            (None, None) => None,
-        };
+        new_user_attributes(&input.tenant_id, input.user.attributes.clone());
     let mut user = input.user.clone();
     user.email_verified = Some(true);
     let requested_enabled = user.enabled.unwrap_or(true);
@@ -1003,14 +1081,12 @@ pub async fn create_user(
                     ErrorCode::InternalServerError,
                 )
             })?;
-            user_attributes
-                .get_or_insert_with(HashMap::new)
-                .extend(encrypted);
+            user_attributes.extend(encrypted);
         }
     }
 
     let mut user = client
-        .create_user(&realm, &user, user_attributes, groups)
+        .create_user(&realm, &user, Some(user_attributes), groups)
         .await
         .map_err(|error| {
             keycloak_user_error(error, "Error creating user in Keycloak")
@@ -1275,7 +1351,7 @@ impl<'r> Responder<'r, 'static> for EditUserError {
     }
 }
 
-#[instrument(skip(claims, body), ret)]
+#[instrument(skip(claims, body))]
 #[post("/edit-user", format = "json", data = "<body>")]
 pub async fn edit_user(
     claims: jwt::JwtClaims,
@@ -1344,6 +1420,9 @@ pub async fn edit_user(
             }
         }
     };
+    required_perms.extend(trustee_secret_attribute_permission(
+        input.secret_attributes.as_ref(),
+    ));
 
     authorize(&claims, true, Some(input.tenant_id.clone()), required_perms)?;
     let realm = match input.election_event_id.clone() {
@@ -1352,6 +1431,34 @@ pub async fn edit_user(
         }
         None => get_tenant_realm(&input.tenant_id),
     };
+    if input
+        .attributes
+        .as_ref()
+        .is_some_and(|attributes| attributes.contains_key(TRUSTEE_ATTR_NAME))
+    {
+        let current_user = KeycloakAdminClient::new()
+            .await
+            .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?
+            .get_user(&realm, &input.user_id)
+            .await
+            .map_err(|error| {
+                EditUserError::from_keycloak(
+                    error,
+                    "Error reading user in Keycloak",
+                )
+            })?;
+        if let Some(permission) = trustee_edit_permission(
+            &mut input.attributes,
+            current_user.attributes.as_ref(),
+        ) {
+            authorize(
+                &claims,
+                true,
+                Some(input.tenant_id.clone()),
+                vec![permission],
+            )?;
+        }
+    }
     let secret_names = if let Some(election_event_id) =
         input.election_event_id.as_deref()
     {
@@ -1916,6 +2023,7 @@ pub async fn import_users_f(
     task_input.secret_write_initiator = task_input
         .may_write_secret_attributes
         .then(|| ElectoralLogAdminContext::from_claims(&claims));
+    task_input.privileges = import_users_privileges(&claims, &input.tenant_id);
 
     let _celery_task = match celery_app
         .send_task(import_users::import_users::new(
@@ -2270,6 +2378,163 @@ mod tests {
     }
 
     use super::{
+        new_user_attributes, trustee_attribute_permission,
+        trustee_edit_permission, trustee_secret_attribute_permission,
+    };
+    use sequent_core::types::keycloak::{
+        TENANT_ID_ATTR_NAME, TRUSTEE_ATTR_NAME,
+    };
+    use sequent_core::types::permissions::Permissions;
+    use std::collections::HashMap;
+
+    fn attributes(entries: &[(&str, &[&str])]) -> HashMap<String, Vec<String>> {
+        entries
+            .iter()
+            .map(|(name, values)| {
+                (
+                    name.to_string(),
+                    values.iter().map(|value| value.to_string()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn setting_the_trustee_attribute_requires_trustee_write() {
+        let requested = attributes(&[(TRUSTEE_ATTR_NAME, &["trustee1"])]);
+        assert_eq!(
+            trustee_attribute_permission(Some(&requested), None),
+            Some(Permissions::TRUSTEE_WRITE)
+        );
+    }
+
+    #[test]
+    fn changing_the_trustee_attribute_requires_trustee_write() {
+        let current = attributes(&[(TRUSTEE_ATTR_NAME, &["trustee1"])]);
+        for requested in [
+            attributes(&[(TRUSTEE_ATTR_NAME, &["trustee2"])]),
+            attributes(&[(TRUSTEE_ATTR_NAME, &["trustee1", "trustee2"])]),
+            attributes(&[(TRUSTEE_ATTR_NAME, &[])]),
+        ] {
+            assert_eq!(
+                trustee_attribute_permission(Some(&requested), Some(&current)),
+                Some(Permissions::TRUSTEE_WRITE)
+            );
+        }
+    }
+
+    #[test]
+    fn an_unchanged_trustee_attribute_needs_no_trustee_write() {
+        let current = attributes(&[
+            (TRUSTEE_ATTR_NAME, &["trustee1"]),
+            ("area-id", &["area"]),
+        ]);
+        let requested = attributes(&[(TRUSTEE_ATTR_NAME, &["trustee1"])]);
+        assert_eq!(
+            trustee_attribute_permission(Some(&requested), Some(&current)),
+            None
+        );
+    }
+
+    #[test]
+    fn reordered_trustee_values_need_no_trustee_write() {
+        let current =
+            attributes(&[(TRUSTEE_ATTR_NAME, &["trustee1", "trustee2"])]);
+        let mut requested = Some(attributes(&[
+            (TRUSTEE_ATTR_NAME, &["trustee2", "trustee1"]),
+            ("other", &["value"]),
+        ]));
+        assert_eq!(
+            trustee_attribute_permission(requested.as_ref(), Some(&current)),
+            None
+        );
+        assert_eq!(
+            trustee_edit_permission(&mut requested, Some(&current)),
+            None
+        );
+        assert_eq!(requested, Some(attributes(&[("other", &["value"])])));
+    }
+
+    #[test]
+    fn an_edit_leaves_an_unchanged_trustee_out_of_the_update() {
+        let current = attributes(&[(TRUSTEE_ATTR_NAME, &["trustee1"])]);
+        let mut requested = Some(attributes(&[
+            (TRUSTEE_ATTR_NAME, &["trustee1"]),
+            ("other", &["value"]),
+        ]));
+        assert_eq!(
+            trustee_edit_permission(&mut requested, Some(&current)),
+            None
+        );
+        assert_eq!(requested, Some(attributes(&[("other", &["value"])])));
+    }
+
+    #[test]
+    fn an_edit_keeps_a_changed_trustee_in_the_update() {
+        let current = attributes(&[(TRUSTEE_ATTR_NAME, &["trustee1"])]);
+        let changed = attributes(&[(TRUSTEE_ATTR_NAME, &["trustee2"])]);
+        let mut requested = Some(changed.clone());
+        assert_eq!(
+            trustee_edit_permission(&mut requested, Some(&current)),
+            Some(Permissions::TRUSTEE_WRITE)
+        );
+        assert_eq!(requested, Some(changed));
+    }
+
+    #[test]
+    fn a_secret_trustee_attribute_requires_trustee_write() {
+        for value in [None, Some(vec!["trustee1".to_string()])] {
+            let secret_attributes =
+                HashMap::from([(TRUSTEE_ATTR_NAME.to_string(), value)]);
+            assert_eq!(
+                trustee_secret_attribute_permission(Some(&secret_attributes)),
+                Some(Permissions::TRUSTEE_WRITE)
+            );
+        }
+    }
+
+    #[test]
+    fn other_secret_attributes_need_no_trustee_write() {
+        let secret_attributes =
+            HashMap::from([("national-id".to_string(), None)]);
+        assert_eq!(
+            trustee_secret_attribute_permission(Some(&secret_attributes)),
+            None
+        );
+        assert_eq!(trustee_secret_attribute_permission(None), None);
+    }
+
+    #[test]
+    fn other_attributes_need_no_trustee_write() {
+        let requested = attributes(&[("area-id", &["area"])]);
+        assert_eq!(trustee_attribute_permission(Some(&requested), None), None);
+        assert_eq!(trustee_attribute_permission(None, None), None);
+    }
+
+    #[test]
+    fn new_user_attributes_keep_a_single_own_tenant_id() {
+        let requested = attributes(&[
+            (TENANT_ID_ATTR_NAME, &["tenant-a"]),
+            ("area-id", &["area"]),
+        ]);
+        assert_eq!(
+            new_user_attributes("tenant-a", Some(requested)),
+            attributes(&[
+                (TENANT_ID_ATTR_NAME, &["tenant-a"]),
+                ("area-id", &["area"]),
+            ])
+        );
+    }
+
+    #[test]
+    fn new_user_attributes_set_the_tenant_id() {
+        assert_eq!(
+            new_user_attributes("tenant-a", None),
+            attributes(&[(TENANT_ID_ATTR_NAME, &["tenant-a"])])
+        );
+    }
+
+    use super::{
         user_profile_error, EditUserError, MAX_REPORTED_USER_PROFILE_ERRORS,
     };
     use rocket::http::Status;
@@ -2362,6 +2627,118 @@ mod tests {
             response.0 .1 .0.message,
             "Password does not contain enough digits"
         );
+    }
+
+    fn create_user_body(body: serde_json::Value) -> super::CreateUserBody {
+        serde_json::from_value(body).expect("valid create-user body")
+    }
+
+    fn required_for(body: serde_json::Value) -> Vec<Permissions> {
+        super::create_user_permissions(&create_user_body(body))
+            .expect("permissions must be computed")
+    }
+
+    /// Setting roles on a new user needs the permissions of the set-user-role
+    /// route, in the tenant scope and in the election-event scope.
+    #[test]
+    fn assigning_roles_on_create_requires_user_and_role_write() {
+        for scope in [
+            serde_json::json!({"tenant_id": "tenant"}),
+            serde_json::json!({
+                "tenant_id": "tenant", "election_event_id": "event"
+            }),
+        ] {
+            let mut body = scope.clone();
+            body["user"] = serde_json::json!({"username": "new-user"});
+            body["user_roles_ids"] = serde_json::json!(["admin-group-id"]);
+            let required = required_for(body);
+            assert!(
+                required.contains(&Permissions::USER_WRITE)
+                    && required.contains(&Permissions::ROLE_WRITE),
+                "{scope}: {required:?}"
+            );
+        }
+    }
+
+    /// The admin portal sends an empty role list when no role is selected, and
+    /// that must keep needing only the create permission.
+    #[test]
+    fn creating_without_roles_requires_only_create() {
+        for user_roles_ids in [serde_json::json!(null), serde_json::json!([])] {
+            assert_eq!(
+                required_for(serde_json::json!({
+                    "tenant_id": "tenant",
+                    "user": {"username": "new-user"},
+                    "user_roles_ids": user_roles_ids,
+                })),
+                vec![Permissions::USER_CREATE]
+            );
+            assert_eq!(
+                required_for(serde_json::json!({
+                    "tenant_id": "tenant",
+                    "election_event_id": "event",
+                    "user": {"username": "new-voter"},
+                    "user_roles_ids": user_roles_ids,
+                })),
+                vec![Permissions::VOTER_CREATE]
+            );
+        }
+    }
+
+    /// Permission labels keep needing their own permission, on top of the ones
+    /// for the roles.
+    #[test]
+    fn creating_with_permission_labels_and_roles_requires_every_permission() {
+        let required = required_for(serde_json::json!({
+            "tenant_id": "tenant",
+            "user": {
+                "username": "new-user",
+                "attributes": {"permission_labels": ["label-a"]}
+            },
+            "user_roles_ids": ["group-id"],
+        }));
+        assert_eq!(
+            required,
+            vec![
+                Permissions::USER_CREATE,
+                Permissions::PERMISSION_LABEL_WRITE,
+                Permissions::USER_WRITE,
+                Permissions::ROLE_WRITE,
+            ]
+        );
+    }
+
+    /// A new user always gets the id of the tenant it is created in, so a
+    /// request that carries a `tenant-id` attribute, whatever its value, is
+    /// refused while other attributes are accepted.
+    #[test]
+    fn creating_with_a_tenant_id_attribute_is_rejected() {
+        for tenant_id in ["tenant", "another-tenant"] {
+            let body = create_user_body(serde_json::json!({
+                "tenant_id": "tenant",
+                "user": {
+                    "username": "new-user",
+                    "attributes": {"tenant-id": [tenant_id]}
+                },
+            }));
+            let message = super::reject_tenant_id_attribute(&body.user)
+                .expect_err("tenant-id must be rejected");
+            assert!(message.contains(super::TENANT_ID_ATTR_NAME), "{message}");
+        }
+
+        for user in [
+            serde_json::json!({"username": "new-user"}),
+            serde_json::json!({
+                "username": "new-user",
+                "attributes": {"customerReference": ["REF-1"]}
+            }),
+        ] {
+            let body = create_user_body(serde_json::json!({
+                "tenant_id": "tenant",
+                "user": user,
+            }));
+            assert!(super::reject_tenant_id_attribute(&body.user).is_ok());
+        }
     }
 
     mod voter_edit_scope {
