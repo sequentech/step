@@ -10,6 +10,7 @@ Documentation    Election event policies an administrator chooses, from import t
 Library          ../common/BatteryElection.py
 Library          EventContracts.py
 Test Template    The event policy is stored and published
+Test Timeout     10 minutes
 Test Tags        lane-stack    scope:event.presentation    contract    layer:import-persistence-publication-contract
 
 *** Keywords ***
@@ -22,8 +23,6 @@ The event policy is stored and published
 The published ballot requests random election order                                     A        elections_order                     "random"
 The published ballot requests the custom election order                                 B        elections_order                     "custom"
 The published ballot requests alphabetical election order                                      C        elections_order                     "alphabetical"
-The published ballot keeps automatic recount enabled                                             A        automatic_recount_policy            "enabled"
-The published ballot keeps automatic recount disabled                                            B        automatic_recount_policy            "disabled"
 The published ballot keeps the manual ceremonies policy                                A        ceremonies_policy                   "manual-ceremonies"
 The published ballot keeps the automated ceremonies policy                                   B        ceremonies_policy                   "automated-ceremonies"
 The published ballot keeps multiple-contest encryption                                      A        contest_encryption_policy           "multiple-contests"

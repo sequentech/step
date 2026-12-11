@@ -31,17 +31,19 @@ concurrency:
   group: robot-election-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  # Pull requests, the schedule and the default dispatch run every browser combination.
+  BROWSER_SET: ${{ inputs.browser_set || 'all' }}
+  STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/results
+  STEP_E2E_CARGO_CACHE: ${{ github.workspace }}/.cache/robot-election/cargo
+  # The build job stages the binaries here and hands them to every shard as an artifact.
+  STEP_E2E_BIN_DIR: ${{ github.workspace }}/.cache/robot-election/bin
+  CARGO_BUILD_JOBS: "4"
+
 jobs:
-  election:
+  checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 340
-    env:
-      # Pull requests, the schedule and the default dispatch run every browser combination.
-      BROWSER_SET: ${{ inputs.browser_set || 'all' }}
-      STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}
-      STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/results
-      STEP_E2E_CARGO_CACHE: ${{ github.workspace }}/.cache/robot-election/cargo
-      CARGO_BUILD_JOBS: "4"
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -53,7 +55,7 @@ jobs:
       - name: Verify the configuration plan covers its feasible pairs and named scenarios
         run: python3 -m unittest discover -s scripts/e2e/robot/planning -v
 
-      - name: Check the Robot stories and cache their wheel
+      - name: Check the Robot stories with the pinned wheel
         run: |
           wheelhouse="$RUNNER_TEMP/robot-wheels"
           python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
@@ -63,17 +65,25 @@ jobs:
             --platform manylinux_2_28_x86_64 --platform manylinux1_x86_64 \
             -r scripts/e2e/robot/battery/portal/requirements-browser.txt --dest "$wheelhouse"
           wheels=("$wheelhouse"/robotframework-*.whl)
-          echo "ROBOT_WHEEL=${wheels[0]}" >> "$GITHUB_ENV"
           PYTHONPATH="${wheels[0]}" python3 -m unittest scripts.e2e.robot.test_turnout -v
           PYTHONPATH="${wheels[0]}" python3 -m robot --dryrun --pythonpath . --name 'Dry run' \
             --output NONE --log NONE --report NONE \
             scripts/e2e/robot/plurality.robot scripts/e2e/robot/battery
           rustup component add rustfmt
-          PYTHONPATH="${wheels[0]}" python3 -m unittest scripts.e2e.test_robot -v
+          PYTHONPATH="${wheels[0]}" STEP_E2E_REQUIRE_ROBOT=1 python3 -m unittest scripts.e2e.test_robot -v
           PYTHONPATH="${wheels[0]}" python3 scripts/e2e/robot/battery/coverage/check_harness.py \
             --require-rustfmt
 
-      - name: Make room for the 10.1 stack
+  build:
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-build
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Make room for the 10.1 build
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
 
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -82,14 +92,85 @@ jobs:
           key: robot-10-1-${{ runner.os }}-${{ hashFiles('packages/Cargo.lock', 'packages/Dockerfile.cargo-packages', 'rust-toolchain.toml', 'scripts/e2e/robot/battery/common/core-tools.txt') }}
           restore-keys: robot-10-1-${{ runner.os }}-
 
-      - name: Run the release election and the configuration battery
+      - name: Build the release binaries and the battery's examples once for every shard
         run: |
-          overlay=.devcontainer/docker-compose-robot-portal.yml
-          if [[ -f $overlay ]]; then export STEP_E2E_COMPOSE_OVERLAY=$overlay; fi
-          args=(--suite robot)
-          if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi
-          PIP_NO_INDEX=1 PIP_FIND_LINKS="$RUNNER_TEMP/robot-wheels" \
-            scripts/e2e/run.sh "${args[@]}"
+          cp .devcontainer/.env.development .devcontainer/.env
+          scripts/e2e/run.sh --suite robot --lanes core,stack --build-only
+
+      - name: Hand the binaries to the shards
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-10-1-binaries
+          path: ${{ env.STEP_E2E_BIN_DIR }}/
+          if-no-files-found: error
+          retention-days: 1
+
+  battery:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: core-plurality
+            lanes: core,plurality
+            paths: ''
+          - shard: stack-event
+            lanes: stack
+            paths: event
+          - shard: stack-election-access-ballot
+            lanes: stack
+            paths: election,access,ballot
+          - shard: stack-tally
+            lanes: stack
+            paths: tally
+          - shard: browser-admin-event
+            lanes: browser
+            paths: admin,event
+          - shard: browser-portal
+            lanes: browser
+            paths: portal
+    env:
+      STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+      # When a lane's budget runs out, run.sh interrupts Robot, which fails the cases left and writes its output.
+      STEP_E2E_LANE_MINUTES: "200"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Make room for the 10.1 stack
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: robot-election-10-1-binaries
+          path: ${{ env.STEP_E2E_BIN_DIR }}
+
+      - name: Restore the binaries' execute permission
+        run: find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
+
+      - name: Download the pinned Robot and browser wheels
+        run: |
+          wheelhouse="$RUNNER_TEMP/robot-wheels"
+          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
+            -r scripts/e2e/robot/requirements.txt --dest "$wheelhouse"
+          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
+            --python-version 3.11 --implementation cp \
+            --platform manylinux_2_28_x86_64 --platform manylinux1_x86_64 \
+            -r scripts/e2e/robot/battery/portal/requirements-browser.txt --dest "$wheelhouse"
+
+      - name: Run the ${{ matrix.shard }} shard
+        env:
+          LANES: ${{ matrix.lanes }}
+          PATHS: ${{ matrix.paths }}
+        run: |
+          args=(--suite robot --lanes "$LANES" --skip-build)
+          if [[ -n $PATHS ]]; then args+=(--paths "$PATHS"); fi
+          if [[ $LANES == *browser* ]]; then
+            export STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml
+            if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi
+          fi
+          PIP_NO_INDEX=1 PIP_FIND_LINKS="$RUNNER_TEMP/robot-wheels" scripts/e2e/run.sh "${args[@]}"
 
       - name: Collect reports without credentials
         id: collect
@@ -102,23 +183,50 @@ jobs:
           done
           python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$upload"
 
-      - name: Upload Robot logs, screenshots, coverage and service status
+      - name: Upload Robot logs, screenshots and service status
         if: always() && steps.collect.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: robot-election-10-1
+          name: robot-election-10-1-${{ matrix.shard }}
           path: ${{ runner.temp }}/robot-upload/
           if-no-files-found: warn
           retention-days: 30
 
+  coverage:
+    needs: battery
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: robot-election-10-1-*
+          path: ${{ runner.temp }}/shards
+
       - name: Require every reviewed configuration row to be accounted for
         if: always()
         run: |
-          outputs=() lanes=core,stack
+          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
+            -r scripts/e2e/robot/requirements.txt --dest "$RUNNER_TEMP/robot-wheels"
+          wheels=("$RUNNER_TEMP"/robot-wheels/robotframework-*.whl)
+          lanes=core,stack
           if [[ -f .devcontainer/docker-compose-robot-portal.yml ]]; then lanes+=,browser; fi
-          for output in "$STEP_E2E_OUTPUT_DIR"/robot/{core,stack,browser}/output.xml; do
-            if [[ -f $output ]]; then outputs+=(--robot-output "$output"); fi
+          outputs=()
+          shopt -s nullglob
+          for output in "$RUNNER_TEMP"/shards/*/robot/{core,stack,browser}/output.xml; do
+            outputs+=(--robot-output "$output")
           done
-          PYTHONPATH="$ROBOT_WHEEL" python3 scripts/e2e/robot/battery/coverage/coverage.py --strict \
+          PYTHONPATH="${wheels[0]}" python3 scripts/e2e/robot/battery/coverage/coverage.py --strict \
             --require-lanes "$lanes" --browser-set "$BROWSER_SET" \
-            --report-dir "$RUNNER_TEMP/coverage-strict" "${outputs[@]}"
+            --report-dir "$RUNNER_TEMP/coverage/coverage" ${outputs[@]+"${outputs[@]}"}
+
+      - name: Upload the coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-10-1-coverage
+          path: ${{ runner.temp }}/coverage/
+          if-no-files-found: warn
+          retention-days: 30

@@ -1,0 +1,55 @@
+{
+  "election-north": {
+    "election": {
+      "labels": {"district": "north"},
+      "annotations": {"ivr:i18n": "{\"fr\":{\"name\":\"Conseil\"}}", "note": "synthetic"},
+      "eml": "<EML>synthetic</EML>",
+      "permission_label": "north-team",
+      "description": "Two councillors for the north",
+      "image_document_id": "council-banner",
+      "external_id": "north-council-2026",
+      "is_consolidated_ballot_encoding": true,
+      "spoil_ballot_option": true,
+      "is_kiosk": true,
+      "receipts": {
+        "SMS": {"allowed": false, "template": null},
+        "EMAIL": {"allowed": true, "template": "Your ballot was received"},
+        "DOCUMENT": {"allowed": false, "template": null}
+      },
+      "voting_channels": {"online": true, "kiosk": true, "telephone": false, "early_voting": false},
+      "status.allow_tally": "allowed"
+    }
+  },
+  "election-south": {
+    "election": {
+      "annotations": {"ivr:i18n": "{\"en\":{}}"},
+      "is_consolidated_ballot_encoding": false,
+      "spoil_ballot_option": false,
+      "is_kiosk": false,
+      "status.allow_tally": "disallowed"
+    }
+  },
+  "election-east": {
+    "election": {
+      "status.allow_tally": "requires-voting-period-end"
+    },
+    "slates": "{\"version\": 1, \"slates\": [{\"id\": \"blue\", \"name\": {\"en\": \"Blue team\"}, \"members\": {\"{contest}\": [\"{Alice}\"]}}, {\"id\": \"green\", \"name\": {\"en\": \"Green team\"}, \"members\": {\"{contest}\": [\"{Bob}\"]}}]}"
+  },
+  "contest-north": {
+    "contest": {
+      "labels": {"ward": "north"},
+      "conditions": {"requires": "registered-voter"},
+      "image_document_id": "council-seat-banner",
+      "is_active": false,
+      "tally_configuration": {"tie_breaking_policy": "external-procedure"},
+      "voting_type": "preferential",
+      "is_encrypted": true,
+      "annotations": {"ivr:i18n": "{\"en\":{}}"}
+    }
+  },
+  "contest-south": {
+    "contest": {
+      "is_active": true
+    }
+  }
+}

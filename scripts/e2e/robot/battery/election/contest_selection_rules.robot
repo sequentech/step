@@ -4,10 +4,10 @@
 *** Settings ***
 Documentation    How a contest's selection policies treat a voter's marks.
 ...
-...              Each case publishes the ballot with the release publication code, then
+...              Each case builds the ballot style with sequent-core create_ballot_style, then
 ...              re-encodes the voter's marks and applies the voting screen rules exactly as
-...              the voting portal does through sequent-core: "stopped" means the Next
-...              button rule refuses to continue, "warned" means the confirmation dialog
+...              the voting portal does through sequent-core: "stop" means the Next
+...              button rule refuses to continue, "warn" means the confirmation dialog
 ...              rule fires. Errors make the contest count as invalid in the tally; alerts
 ...              are messages that do not invalidate it.
 Resource         election.resource
@@ -160,7 +160,7 @@ The release ballot rules accept the explicit invalid option without a message un
 A malformed selection file is reported as a runner failure, not as a parse error
     [Tags]    harness    layer:core-library
     Given A council contest with permissive policies where voters choose between 0 and 2 candidates
-    When the administrator publishes the ballot
+    When the release ballot style is built
     Then checking a selection file that is not JSON should fail because exited 1
 
 *** Keywords ***

@@ -8,6 +8,8 @@ Documentation    An administrator edits the election event's Data form in the re
 ...              carries it. Each case starts from a different stored value, so the save is a change.
 Resource         admin-forms.resource
 Test Teardown    Close the admin session and remove the event
+Suite Teardown   The sign-in code step is back to its normal mode
+Test Timeout     10 minutes
 Test Tags        lane-browser    layer:admin-authoring    scope:event.presentation
 
 *** Keywords ***

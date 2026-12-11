@@ -6,14 +6,46 @@ Works on the case's BatteryElection instance: the same fixture document,
 imported event, step-cli session and outcome that the shared keywords use.
 """
 
+import atexit
 import json
+from pathlib import Path
 
 from robot.api import logger
 from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
 from scripts.e2e.robot.battery.common import settings
-from scripts.e2e.robot.battery.common.BatteryElection import Outcome
+from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Outcome
+
+STACK_EVENTS = Path(__file__).with_name("stack-events.json")
+SHARED = ("event", "elections", "contest", "names", "document", "tag", "electorate", "voters", "overlay")
+_IMPORTED = {}
+_FAILED = {}
+
+
+
+def _cleanup_imported():
+    for election in _IMPORTED.values():
+        election.cleanup()
+
+
+atexit.register(_cleanup_imported)
+
+
+def _resolve(document, text):
+    """`{Alice}` stands for Alice's candidate id and `{contest}` for the contest id."""
+    text = text.replace("{contest}", document["contests"][0]["id"])
+    for candidate in document["candidates"]:
+        text = text.replace("{" + settings.english_name(candidate) + "}", candidate["id"])
+    return text
+
+
+def _author_slates(document, text):
+    (election,) = document["elections"]
+    annotations = election.get("annotations") or {}
+    annotations[SLATES] = _resolve(document, text)
+    election["annotations"] = annotations
+
 
 TABLES = {"election": "sequent_backend_election", "contest": "sequent_backend_contest"}
 SLATES = "sequent.slates"
@@ -34,21 +66,43 @@ class ElectionStack:
     def _ids(self):
         return {name: identifier for identifier, name in self.election.names.items()}
 
-    def _resolve(self, text):
-        text = text.replace("{contest}", self.election.document["contests"][0]["id"])
-        for candidate in self.election.document["candidates"]:
-            text = text.replace(
-                "{" + settings.english_name(candidate) + "}", candidate["id"]
-            )
-        return text
-
     @keyword("the election slate configuration is")
     def author_slates(self, text):
         """`{Alice}` stands for Alice's candidate id and `{contest}` for the contest id."""
-        (election,) = self.election.document["elections"]
-        annotations = election.get("annotations") or {}
-        annotations[SLATES] = self._resolve(text)
-        election["annotations"] = annotations
+        _author_slates(self.election.document, text)
+
+    @keyword("the configured election event ${name} is imported")
+    def configured(self, name):
+        """One import per named configuration of stack-events.json, shared by the run.
+
+        A failed import is remembered, so the cases that need it fail at once.
+        The case then reads that event like one it imported itself.
+        """
+        if name in _FAILED:
+            raise AssertionError(f"The configured event {name} could not be imported: {_FAILED[name]}")
+        if name not in _IMPORTED:
+            configured = json.loads(STACK_EVENTS.read_text())[name]
+            shared = BatteryElection()
+            shared.new_event(1)
+            for owner in ("election", "contest"):
+                for path, value in configured.get(owner, {}).items():
+                    shared.set_fixture_setting(owner, path, json.dumps(value))
+            if "slates" in configured:
+                _author_slates(shared.document, configured["slates"])
+            try:
+                shared.import_event()
+            except Exception as error:
+                _FAILED[name] = f"{type(error).__name__}: {str(error)[:300]}"
+                shared.cleanup()
+                raise
+            _IMPORTED[name] = shared
+            logger.info(f"The configured event {name} was imported as {shared.event}.")
+        election = self.election
+        election._runtime()
+        for attribute in SHARED:
+            setattr(election, attribute, getattr(_IMPORTED[name], attribute))
+        election.voting_portal = election.voting.Portal(election.event, election.cli)
+        logger.info(f"Reading the configured event {name}: {election.event}.")
 
     @keyword("the administrator tries to start the tally")
     def try_tally(self):

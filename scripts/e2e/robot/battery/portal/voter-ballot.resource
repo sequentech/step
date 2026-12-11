@@ -16,6 +16,7 @@ Library          PortalVoter.py
 
 *** Keywords ***
 The ballot of the imported event is open for its voter
+    The event realm asks voters for a plain password
     The administrator imports the election event
     The effective configuration is recorded in the log
     The administrator prepares the election and opens online voting

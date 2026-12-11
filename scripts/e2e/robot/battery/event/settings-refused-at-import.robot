@@ -10,6 +10,7 @@ Library          ../common/BatteryElection.py
 Library          EventContracts.py
 Test Template    An event with this setting is refused at import
 Test Teardown    Remove the local fixture and CLI session
+Test Timeout     5 minutes
 Test Tags        lane-stack    expected-refusal    layer:expected-refusal
 
 *** Keywords ***
@@ -25,9 +26,6 @@ An event with this setting is refused at import
 The import refuses an unknown election order
     [Tags]    scope:event.presentation
     event    presentation.elections_order    "robot-shuffled"    unknown variant `robot-shuffled`, expected one of `random`, `custom`, `alphabetical`
-The import refuses an unknown automatic recount policy
-    [Tags]    scope:event.presentation
-    event    presentation.automatic_recount_policy    "robot-sometimes"    unknown variant `robot-sometimes`, expected `enabled` or `disabled`
 The import refuses an unknown ceremonies policy
     [Tags]    scope:event.presentation
     event    presentation.ceremonies_policy    "robot-ceremonies"    unknown variant `robot-ceremonies`, expected `manual-ceremonies` or `automated-ceremonies`

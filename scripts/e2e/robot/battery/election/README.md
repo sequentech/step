@@ -49,7 +49,7 @@ asserted value comes from one of these release functions:
 
 | Command | Release functions |
 | --- | --- |
-| `publish DOCUMENT` | `create_ballot_style` (`packages/sequent-core/src/ballot_style.rs:40`), called per election and area as windmill does |
+| `publish DOCUMENT` | `create_ballot_style` (`packages/sequent-core/src/ballot_style.rs:40`), once per election and area that has contests linked to it directly |
 | `interpret STYLE SELECTION` | `encode_plaintext_contest_bigint` and `decode_plaintext_contest_bigint` (`ballot_codec/bigint.rs:112,135`, which run `services/error_checker.rs:72` `check_contest`); `check_voting_not_allowed_next_util` and `check_voting_error_dialog_util` (`util/voting_screen.rs:19,142`); `encrypt_decoded_contest` or `encrypt_decoded_multi_contest` (`encrypt.rs:467,439`) |
 | `apply-slate STYLE SLATE SELECTION` | `ballot_style_slates` (`slates/mod.rs:216`) and `apply_slate` (`slates/selection.rs:53`) |
 
@@ -58,11 +58,38 @@ and area for `publish`, and finds a selection's contest in the ballot style. A
 screen rule is reported as `false` until every contest of the ballot has a
 decoded selection, as the portal requires.
 
+`publish` is not windmill's publication service. Windmill
+(`packages/windmill/src/services/ballot_styles/ballot_style.rs`) also does the
+following, and lane-core does none of it:
+
+- it adds the contests of ancestor areas;
+- it passes only the candidates of the style's contests;
+- it refuses a multi-contest ballot over `BallotChoices::MAX_SIZE_BYTES`;
+- it runs `validate_elections_slates` over every published election;
+- it strips datafix annotations from the event.
+
+Lane-core cases therefore name the release ballot style builder, not
+publication. Refusals and acceptances by the publication service are shown
+only by the `lane-stack` cases.
+
 ## Reading the cases
 
 Expected values are literal in each case. The fixture's contest hides strict
 policies (blank votes not allowed, over-voting disabled, undervote alerts), so
-selection cases first set every policy they rely on
-(`election.resource`). Publication cases are a publication contract: they show
-that a setting reaches the ballot voters download, not what the portal shows.
-Stack read-back cases are a persistence contract.
+selection cases first set every policy they rely on (`election.resource`).
+
+Every selection case also checks that the decoded marks are the marks the case
+gave. The portal refuses a ballot whose marks change in encoding. The check
+follows the release normalisation (`util/normalize_vote.rs:14,83`): the
+explicit invalid option is left out, and any plurality mark counts as a first
+choice.
+
+Cases in `contest_publication.robot`, `election_publication.robot` and
+`slates.robot` are a `create_ballot_style` contract. They show that the builder
+carries a setting into the ballot style, not what the portal shows. Stack
+read-back cases are a persistence contract.
+
+On the stack, step-cli reports a refused import only as a failed task, so
+refusal reasons are read from the failed import task's log. Harvest returns
+election status refusals as plain text that does not reach the client, so those
+cases assert the refusal and the unchanged stored status.

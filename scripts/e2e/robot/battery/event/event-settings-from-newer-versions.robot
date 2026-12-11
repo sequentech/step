@@ -9,6 +9,7 @@ Documentation    An event exported by a newer version can carry codes this relea
 ...              Import, storage and publication contracts.
 Library          ../common/BatteryElection.py
 Library          EventContracts.py
+Test Timeout     10 minutes
 Test Tags        lane-stack    contract    layer:import-persistence-publication-contract
 
 *** Test Cases ***

@@ -11,7 +11,8 @@ Documentation    Selected rows of the tally family as complete elections on the 
 Resource         fixed_intention.resource
 Library          TallyStack.py
 Test Template    Hold the election with
-Test Teardown    Remove the local fixture and CLI session
+Test Teardown    Archive the election event and remove the local fixture
+Test Timeout     45 minutes
 Test Tags        layer:tally-behaviour    lane-stack    family:tally-rollup    scope:tally_sheet    scope:area
 
 *** Test Cases ***                                                       STRUCTURE       NORTH WEIGHT    ALGORITHM             PAPER COUNT              CONTEST                     WINNER    SOUTH ALONE                 REGION
@@ -23,6 +24,7 @@ S5 Full election on the stack: north's weight of 3 outweighs an approved POSTAL 
 S6 Full election on the stack: instant runoff transfers Carol's ballots and elects Bob 5 to 4       side by side    1               instant-runoff        none                     Alice 4, Bob 5, Carol 0     Bob       no check                    none
     [Tags]    scope:area.annotations
 S7 Full election on the stack: a disapproved paper count is left out of the tally                   side by side    1               plurality-at-large    disapproved PAPER        Alice 4, Bob 3, Carol 2     Alice     Alice 1, Bob 2, Carol 2     none
+S8 Full election on the stack: north's weight of 3 outweighs the same approved PAPER count as S2    side by side    3               plurality-at-large    approved PAPER           Alice 10, Bob 7, Carol 2    Alice     Alice 1, Bob 4, Carol 2     none
 
 *** Keywords ***
 Hold the election with
@@ -88,7 +90,7 @@ South's stored results read ${south}
 
 The stored Region roll-up is ${region}
     IF    $region == 'none'
-        No stored result belongs to an area named Region
+        The stored area results come only from North and South
     ELSE
         The stored results of Region include the roll-up ${region}
     END

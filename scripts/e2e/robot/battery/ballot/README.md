@@ -47,10 +47,11 @@ Line numbers are on release/10.1 at the battery's base commit.
 | --- | --- | --- | --- |
 | `keygen` | `{}` | `public_key`, `private_key` (base64, synthetic test key) | `strand/src/elgamal.rs:185` `PrivateKey::gen` |
 | `publish` | `style_id`, `area`, `election_event`, `election`, `contests`, `candidates` (Hasura rows), `public_key` | `ballot_style`, `refusal` | `sequent-core/src/ballot_style.rs:40` `create_ballot_style`, as windmill publishes |
-| `screen` | `ballot_style`, `selections`, optional `layout` | `layout`, `refusal`, `next_refused`, `warning_dialog`, `contests` | Re-encoding as `interpretContestSelection` (`wasm/wasm.rs:754`, `ballot_codec/bigint.rs:112,135`, `util/normalize_vote.rs:14`) or `interpretMultiContestSelection` (`ballot_codec/multi_ballot.rs:1336`); then `util/voting_screen.rs:19` and `:142` |
+| `screen` | `ballot_style`, `selections`, optional `layout` | `layout`, `refusal`, `next_refused`, `warning_dialog`, `contests` | Packed: `ballot_codec/multi_ballot.rs:1336` `test_multi_contest_reencoding`, as `interpretMultiContestSelection`. Single-contest: release `encrypt.rs:467` then `plaintext.rs:215` on a disposable challenge; the portal's wasm re-encoding (`wasm/wasm.rs:754`) is not called, so single-contest screen results are not verified to match the portal. Then `util/voting_screen.rs:19` and `:142` |
 | `encrypt` | `ballot_style`, `selections`, optional `layout` | `layout`, `encrypted`, `refusal`, `ballot_id`, `auditable_ballot` | `encrypt.rs:467` `encrypt_decoded_contest` / `encrypt.rs:439` `encrypt_decoded_multi_contest` |
 | `verify` | `auditable_ballot`, optional `ballot_style`, optional `expected_ballot_id` | see below | `encrypt.rs:150` / `:174` (re-encryption check), `encrypt.rs:565` / `:647` (ballot ID), `plaintext.rs:215` / `:310` (decode) |
 | `decrypt` | `auditable_ballot`, `private_key` | `layout`, `plaintexts_match`, `contests`, `decode_error` | `strand/src/elgamal.rs:155` `PrivateKey::decrypt`, then the decode of `verify` |
+| `packed_plaintexts_equal` | `first`, `second`: each `{ballot_style, selections}` | `equal` (boolean), `refusal` | `encrypt.rs:404` `encode_to_plaintext_decoded_multi_contest` on both; only the verdict is returned |
 | `tamper` | `auditable_ballot`, `part` (`plaintext` or `randomness`) | `auditable_ballot` with the first revealed opening changed | Negative control for `verify` on disposable challenge ballots |
 
 `layout` is `single-contest` or `multiple-contests`. When absent it follows the style's
@@ -111,6 +112,7 @@ that object unchanged as `auditable_ballot`.
 | --- | --- | --- |
 | `ballot-meaning.robot` | `lane-core` | The fixed voters under 29 setting rows: voting screen decision, encryption, opened and decrypted meaning, tamper control |
 | `audit-verification.robot` | `lane-core` | Verification and ballot ID of challenge ballots in both layouts, changed openings, another trustee key |
+| `packed-codec.robot` | `lane-core` | Matched pairs: Ada's same selection encodes differently with decline or whole blank ballots flipped, the same with a display-only setting flipped |
 | `ballot-backgrounds.robot` | `lane-core` | Non-interference: seeded display backgrounds (candidate order, listing order, audit button, cast confirmation) leave every voter's ballot meaning unchanged |
 | `ballot-stack.robot` | `lane-stack` | Encryption x decline corners on the isolated stack: ordinary unopened casts (`BatteryElection.py`, `BallotStack.py`) and the release tally's literal counts |
 
@@ -129,6 +131,24 @@ names and tags):
 PYTHONPATH="$SCRATCH/robot" python3 -m robot --pythonpath . --variable BACKGROUND_SEED:4711 \
   --outputdir "$SCRATCH/out" scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot
 ```
+
+### What each factor observes in lane-core
+
+A factor counts as observed only when release output differs for an identical voter selection:
+
+- blank votes, invalid votes: the release voting-screen decision (continue, warn, refuse) for Ed's
+  and Bo's same selections;
+- encryption: the release decode of Bo's same selection (packed lists Mayor's invalid option,
+  per contest only the mark).
+
+Whole blank ballots and decline: `packed-codec.robot` observes the release packed codec output
+differ for Ada's identical selection when only that setting flips, and stay equal when a
+display-only setting flips. That is a codec-level observation, not a voter-visible effect. In the
+meaning rows they are only read back from the published style. Ed's
+whole-ballot blank mark and Di's decline are test inputs mirroring the voting portal, given only
+where the portal offers them, so a product that ignored either setting would pass. Their effect needs
+a voting-portal case. `ballot-stack.robot` and `ballot-backgrounds.robot` are non-interference
+checks (read back): equal tallies across layouts, unchanged meaning under display settings.
 
 `family.json` lists the factors, levels, fixed intentions, rows, pairs, matched controls,
 interactions and what is unreachable in this lane. `evidence.json` maps inventory fields and

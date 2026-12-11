@@ -10,13 +10,15 @@
   that names the case.
 - Battery examples of release crates (packages/*/examples/battery_*) are
   rustfmt-clean under each package's own rustfmt.toml.
+- No battery library assigns a read-only property of BatteryElection or reads
+  an attribute BatteryElection does not define, whether it subclasses the
+  library or reaches it through Robot.
 - The runner scripts use no Bash 4 syntax: they must run under the Bash 3.2
   that macOS ships.
-
-Layer-tag problems are printed always and fail the check with
---require-layer-tags.
 """
 
+import argparse
+import ast
 import json
 import os
 import re
@@ -117,6 +119,96 @@ def rustfmt_problems(required):
     return [f"rustfmt --check fails: {detail}"]
 
 
+LIBRARY = "BatteryElection"
+
+
+def base_surface(base=BATTERY):
+    tree = ast.parse((base / "common/BatteryElection.py").read_text())
+    (cls,) = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == LIBRARY]
+    members, read_only, setters = set(), set(), set()
+    for node in cls.body:
+        if isinstance(node, ast.FunctionDef):
+            members.add(node.name)
+            for decorator in node.decorator_list:
+                if isinstance(decorator, ast.Name) and decorator.id == "property":
+                    read_only.add(node.name)
+                if isinstance(decorator, ast.Attribute) and decorator.attr == "setter":
+                    setters.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for target in getattr(node, "targets", [getattr(node, "target", None)]):
+                if isinstance(target, ast.Name):
+                    members.add(target.id)
+    for node in ast.walk(cls):
+        if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
+            if isinstance(node.value, ast.Name) and node.value.id == "self":
+                members.add(node.attr)
+    return members, read_only - setters
+
+
+def library_returns(cls):
+    """Methods or properties of a user class that return the BatteryElection instance."""
+    names = set()
+    for node in cls.body:
+        if isinstance(node, ast.FunctionDef) and any(
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Attribute)
+            and call.func.attr == "get_library_instance"
+            and call.args
+            and isinstance(call.args[0], ast.Constant)
+            and call.args[0].value == LIBRARY
+            for call in ast.walk(node)
+        ):
+            names.add(node.name)
+    return names
+
+
+def is_self_attr(node, names):
+    return isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
+        and node.value.id == "self" and node.attr in names
+
+
+def library_problems(base=BATTERY):
+    """Attribute breaks between BatteryElection and the libraries that subclass or use it."""
+    members, read_only = base_surface(base)
+    found = []
+    for path in sorted(base.glob("*/*.py")):
+        if path.name.startswith("test_") or path.name == "BatteryElection.py":
+            continue
+        tree = ast.parse(path.read_text())
+        for cls in [n for n in tree.body if isinstance(n, ast.ClassDef)]:
+            subclass = any(ast.unparse(b) == LIBRARY for b in cls.bases)
+            own = {n.name for n in cls.body if isinstance(n, ast.FunctionDef)}
+            own |= {n.attr for n in ast.walk(cls) if isinstance(n, ast.Attribute)
+                    and isinstance(n.ctx, ast.Store) and isinstance(n.value, ast.Name) and n.value.id == "self"}
+            handles = library_returns(cls)
+            for function in [n for n in ast.walk(cls) if isinstance(n, ast.FunctionDef)]:
+                aliases = set()
+                for node in ast.walk(function):
+                    if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                        value = node.value.func if isinstance(node.value, ast.Call) else node.value
+                        if is_self_attr(value, handles) or (isinstance(value, ast.Name) and value.id in handles):
+                            aliases.add(node.targets[0].id)
+                for node in ast.walk(function):
+                    if not isinstance(node, ast.Attribute):
+                        continue
+                    value = node.value.func if isinstance(node.value, ast.Call) else node.value
+                    on_library = is_self_attr(value, handles) or (isinstance(value, ast.Name) and value.id in aliases | handles)
+                    on_self = subclass and isinstance(value, ast.Name) and value.id == "self"
+                    if not (on_library or on_self):
+                        continue
+                    where = f"{relative(path)}:{node.lineno}"
+                    if isinstance(node.ctx, ast.Store) and node.attr in read_only and not (on_self and node.attr in own - members):
+                        found.append(f"{where}: assigns {LIBRARY}.{node.attr}, a read-only property")
+                    elif isinstance(node.ctx, ast.Load) and node.attr not in members and not (on_self and node.attr in own):
+                        found.append(f"{where}: reads {LIBRARY}.{node.attr}, which {LIBRARY} does not define")
+    return found
+
+
+def relative(path):
+    path = Path(path)
+    return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+
+
 def bash_problems(scripts=SCRIPTS):
     problems = []
     for script in scripts:
@@ -124,20 +216,24 @@ def bash_problems(scripts=SCRIPTS):
             code = line.split(" #", 1)[0]
             if code.lstrip().startswith("#"):
                 continue
-            problems += [f"{script.relative_to(ROOT) if script.is_relative_to(ROOT) else script}:{number}: "
+            problems += [f"{relative(script)}:{number}: "
                          f"{name} needs Bash 4" for name, pattern in BASH4.items() if pattern.search(code)]  # fmt: skip
     return problems
 
 
-def main():
-    arguments = sys.argv[1:]
+def main(arguments=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
+    parser.add_argument("--require-rustfmt", action="store_true",
+                        help="fail when rustfmt is not installed instead of skipping the format check")
+    parser.add_argument("--require-layer-tags", action="store_true",
+                        help="kept for older commands: layer-tag problems always fail")  # fmt: skip
+    options = parser.parse_args(arguments)
     lanes, layers = lane_problems()
-    problems = stray_workspaces() + lanes + bash_problems() + rustfmt_problems("--require-rustfmt" in arguments)
-    for problem in problems + layers:
+    problems = stray_workspaces() + lanes + layers + bash_problems() + library_problems()
+    problems += rustfmt_problems(options.require_rustfmt)
+    for problem in problems:
         print(problem, file=sys.stderr)
-    if layers:
-        print(f"{len(layers)} layer-tag problems", file=sys.stderr)
-    return 1 if problems or (layers and "--require-layer-tags" in arguments) else 0
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

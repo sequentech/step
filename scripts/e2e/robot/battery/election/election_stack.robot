@@ -8,111 +8,103 @@ Documentation    Election settings on the release stack: what import stores, whi
 ...
 ...              Read-back cases are an import and persistence contract: the value authored
 ...              in the import file is read from the stored election row. They do not show
-...              voter-facing behaviour.
+...              voter-facing behaviour. They read the named configurations of
+...              stack-events.json, each imported once per run.
 Library          ../common/BatteryElection.py
 Library          ElectionStack.py
 Test Teardown    Remove the local fixture and CLI session
+Test Timeout     10 minutes
 Test Tags        lane-stack
 
 *** Test Cases ***
 Import stores the election's labels, annotations, EML and permission label
     [Tags]    scope:election    field:labels    field:annotations    field:eml    field:permission_label    layer:import-persistence-publication-contract
-    Given a synthetic election event with 1 eligible voters
-    And the election setting "labels" is {"district": "north"}
-    And the election setting "annotations" is {"ivr:i18n": "{\\"en\\":{}}", "note": "synthetic"}
-    And the election setting "eml" is "<EML>synthetic</EML>"
-    And the election setting "permission_label" is "north-team"
-    When the administrator imports the election event
+    Given the configured election event election-north is imported
     Then the stored election setting "labels" should be {"district": "north"}
-    And the stored election setting "annotations" should be {"ivr:i18n": "{\\"en\\":{}}", "note": "synthetic"}
+    And the stored election setting "annotations" should be {"ivr:i18n": "{\\"fr\\":{\\"name\\":\\"Conseil\\"}}", "note": "synthetic"}
     And the stored election setting "eml" should be "<EML>synthetic</EML>"
     And the stored election setting "permission_label" should be "north-team"
 
 Import stores the election IVR translation annotation as text
     [Tags]    scope:election.annotations    field:ivr:i18n    layer:import-persistence-publication-contract
-    Given a synthetic election event with 1 eligible voters
-    And the election setting "annotations" is {"ivr:i18n": "{\\"fr\\":{\\"name\\":\\"Conseil\\"}}"}
-    When the administrator imports the election event
-    Then the stored election setting "annotations" should be {"ivr:i18n": "{\\"fr\\":{\\"name\\":\\"Conseil\\"}}"}
+    Given the configured election event election-south is imported
+    Then the stored election setting "annotations" should be {"ivr:i18n": "{\\"en\\":{}}"}
 
 Import stores the election description, external id and image reference
     [Tags]    scope:election    field:description    field:external_id    field:image_document_id    layer:import-persistence-publication-contract
-    Given a synthetic election event with 1 eligible voters
-    And the election setting "description" is "Two councillors for the north"
-    And the election setting "image_document_id" is "council-banner"
-    And the election setting "external_id" is "north-council-2026"
-    When the administrator imports the election event
+    Given the configured election event election-north is imported
     Then the stored election setting "description" should be "Two councillors for the north"
     And the stored election setting "image_document_id" should be "council-banner"
     And the stored election setting "external_id" should be "north-council-2026"
 
 Import stores consolidated ballot encoding switched on
     [Tags]    scope:election    field:is_consolidated_ballot_encoding    value:true    layer:import-persistence-publication-contract
-    [Template]    Import stores the election setting
-    is_consolidated_ballot_encoding    true
+    Given the configured election event election-north is imported
+    Then the stored election setting "is_consolidated_ballot_encoding" should be true
 
 Import stores consolidated ballot encoding switched off
     [Tags]    scope:election    field:is_consolidated_ballot_encoding    value:false    layer:import-persistence-publication-contract
-    [Template]    Import stores the election setting
-    is_consolidated_ballot_encoding    false
+    Given the configured election event election-south is imported
+    Then the stored election setting "is_consolidated_ballot_encoding" should be false
 
 Import stores the spoil ballot option switched on
     [Tags]    scope:election    field:spoil_ballot_option    value:true    layer:import-persistence-publication-contract
-    [Template]    Import stores the election setting
-    spoil_ballot_option    true
+    Given the configured election event election-north is imported
+    Then the stored election setting "spoil_ballot_option" should be true
 
 Import stores the spoil ballot option switched off
     [Tags]    scope:election    field:spoil_ballot_option    value:false    layer:import-persistence-publication-contract
-    [Template]    Import stores the election setting
-    spoil_ballot_option    false
+    Given the configured election event election-south is imported
+    Then the stored election setting "spoil_ballot_option" should be false
 
 Import stores a kiosk election
     [Tags]    scope:election    field:is_kiosk    value:true    layer:import-persistence-publication-contract
-    [Template]    Import stores the election setting
-    is_kiosk    true
+    Given the configured election event election-north is imported
+    Then the stored election setting "is_kiosk" should be true
 
 Import stores an election that is not a kiosk election
     [Tags]    scope:election    field:is_kiosk    value:false    layer:import-persistence-publication-contract
-    [Template]    Import stores the election setting
-    is_kiosk    false
+    Given the configured election event election-south is imported
+    Then the stored election setting "is_kiosk" should be false
 
 Import stores the receipt channels of the election
     [Tags]    scope:election    field:receipts    layer:import-persistence-publication-contract
-    [Template]    Import stores the election setting
-    receipts    {"SMS": {"allowed": false, "template": null}, "EMAIL": {"allowed": true, "template": "Your ballot was received"}, "DOCUMENT": {"allowed": false, "template": null}}
+    Given the configured election event election-north is imported
+    Then the stored election setting "receipts" should be {"SMS": {"allowed": false, "template": null}, "EMAIL": {"allowed": true, "template": "Your ballot was received"}, "DOCUMENT": {"allowed": false, "template": null}}
 
 Import stores the election's voting channels
     [Tags]    scope:election    field:voting_channels    layer:import-persistence-publication-contract
-    [Template]    Import stores the election setting
-    voting_channels    {"online": true, "kiosk": true, "telephone": false, "early_voting": false}
+    Given the configured election event election-north is imported
+    Then the stored election setting "voting_channels" should be {"online": true, "kiosk": true, "telephone": false, "early_voting": false}
 
 Import refuses a keys ceremony reference that is not a UUID
     [Tags]    scope:election    field:keys_ceremony_id    layer:expected-refusal
     Given a synthetic election event with 1 eligible voters
     And the election setting "keys_ceremony_id" is "first-ceremony"
     Then importing the election event should be refused
+    And the import refusal should report "invalid UUID 'first-ceremony'"
 
 Import refuses an unknown election presentation policy
     [Tags]    scope:election.presentation    field:audit_button_cfg    layer:expected-refusal
     Given a synthetic election event with 1 eligible voters
     And the election setting "presentation.audit_button_cfg" is "sometimes"
     Then importing the election event should be refused
-    And the refusal should mention "unknown variant `sometimes`"
+    And the import refusal should report "unknown variant `sometimes`"
 
 Import keeps the tally permission allowed
     [Tags]    scope:election.status    field:allow_tally    value:allowed    layer:import-persistence-publication-contract
-    [Template]    Import keeps the tally permission
-    allowed
+    Given the configured election event election-north is imported
+    Then the stored election setting "status.allow_tally" should be "allowed"
 
 Import keeps the tally permission disallowed
     [Tags]    scope:election.status    field:allow_tally    value:disallowed    layer:import-persistence-publication-contract
-    [Template]    Import keeps the tally permission
-    disallowed
+    Given the configured election event election-south is imported
+    Then the stored election setting "status.allow_tally" should be "disallowed"
 
 Import keeps the tally permission that waits for the voting period to end
     [Tags]    scope:election.status    field:allow_tally    value:requires-voting-period-end    layer:import-persistence-publication-contract
-    [Template]    Import keeps the tally permission
-    requires-voting-period-end
+    Given the configured election event election-east is imported
+    Then the stored election setting "status.allow_tally" should be "requires-voting-period-end"
 
 A tally is refused when the election disallows tallying
     [Tags]    scope:election.status    field:allow_tally    value:disallowed    layer:service-behaviour
@@ -154,7 +146,7 @@ Opening voting is refused while a required initialization report is missing
     And the administrator publishes the ballot
     When the administrator tries to set online voting of the election to OPEN
     Then the status change should be refused
-    And the refusal should mention "initialization report must be generated before opening the election"
+    And the stored online voting status of the election should be NOT_STARTED
 
 Opening voting is accepted when no initialization report is required
     [Tags]    scope:election.presentation    field:initialization_report_policy    value:not-required    layer:service-behaviour
@@ -175,7 +167,7 @@ Closing voting is refused when ending the voting period is disallowed
     And the administrator prepares the election and opens online voting
     When the administrator tries to set online voting of the election to CLOSED
     Then the status change should be refused
-    And the refusal should mention "has the voting period end disallowed"
+    And the stored online voting status of the election should be OPEN
 
 Closing voting is accepted when ending the voting period is allowed
     [Tags]    scope:election.presentation    field:voting_period_end    value:allowed    layer:service-behaviour
@@ -189,9 +181,7 @@ Closing voting is accepted when ending the voting period is allowed
 
 Import stores the slate configuration as election annotation text
     [Tags]    scope:election.annotations.sequent.slates    field:slates    layer:import-persistence-publication-contract
-    Given a synthetic election event with 1 eligible voters
-    And the election slate configuration is    {"version": 1, "slates": [{"id": "blue", "name": {"en": "Blue team"}, "members": {"{contest}": ["{Alice}"]}}, {"id": "green", "name": {"en": "Green team"}, "members": {"{contest}": ["{Bob}"]}}]}
-    When the administrator imports the election event
+    Given the configured election event election-east is imported
     Then the stored slate configuration should list slates blue and green
 
 Import refuses a slate configuration that names a candidate twice
@@ -199,7 +189,7 @@ Import refuses a slate configuration that names a candidate twice
     Given a synthetic election event with 1 eligible voters
     And the election slate configuration is    {"version": 1, "slates": [{"id": "blue", "name": {"en": "Blue team"}, "members": {"{contest}": ["{Alice}"]}}, {"id": "green", "name": {"en": "Green team"}, "members": {"{contest}": ["{Alice}"]}}]}
     Then importing the election event should be refused
-    And the refusal should mention "a candidate belongs to one slate at most"
+    And the import refusal should report "a candidate belongs to one slate at most"
 
 Publishing again is refused when a slate changed after voting started
     [Tags]    scope:election.annotations.sequent.slates    field:slates    layer:expected-refusal
@@ -230,18 +220,3 @@ Publishing again is accepted when the acclamation value is unchanged after votin
     When the administrator stores "Elect one councillor" as the contest's description
     And the administrator tries to publish the ballot again
     Then the status change outcome should be accepted
-
-*** Keywords ***
-Import stores the election setting
-    [Arguments]    ${field}    ${value}
-    Given a synthetic election event with 1 eligible voters
-    And the election setting "${field}" is ${value}
-    When the administrator imports the election event
-    Then the stored election setting "${field}" should be ${value}
-
-Import keeps the tally permission
-    [Arguments]    ${value}
-    Given a synthetic election event with 1 eligible voters
-    And the election setting "status.allow_tally" is "${value}"
-    When the administrator imports the election event
-    Then the stored election setting "status.allow_tally" should be "${value}"

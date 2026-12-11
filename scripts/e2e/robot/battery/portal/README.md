@@ -23,6 +23,16 @@ all five. `warn`, `warn-only-in-review`, `warn-and-alert`, `not-show` and `rando
 to the election and ballot families (`random` has no literal expectation).
 
 Fixed intention: one election with one council contest (Alice, Bob, Carol; at least 0).
+
+Login precondition: the release fixture's event realm sets `credential-input-policy` to
+`structured` (a `ddd-ddd` PIN), and the synthetic census passwords are not PINs. Every browser
+case therefore authors the realm attribute `credential-input-policy=standard` in the imported
+event (`The event realm asks voters for a plain password`). `standard` is the release login
+theme's own default (`keycloak-extensions/sequent-theme/src/main/resources/theme/sequent.voting-portal/login/login.ftl:10`),
+and windmill keeps an imported realm's attributes (`windmill/src/services/import/import_election_event.rs`,
+`sanitize_imported_event_realm` clones the uploaded realm and reconciles only roles and
+mappers). The authored value is logged with the other fixture settings. The structured PIN
+login itself is not exercised here.
 One fresh synthetic voter per case picks Alice only, challenges one ballot, starts again,
 picks Alice only and casts. Rule at cast (`ReviewScreen.tsx:410-418`): unfilled positions
 dialog first; accepting it casts directly (`:401-406`); otherwise the cast confirmation when
@@ -77,10 +87,13 @@ before it asserted the state shown, and embedded in `log.html` at case teardown:
 | PC-08 | `browser/demo-PC-08/03-review.png` | review shows Alice only |
 | PC-08 | `browser/demo-PC-08/04-ballot-id-help-audit.png` | audit button found in the ballot ID help |
 | PC-08 | `browser/demo-PC-08/05-audit-screen.png` | challenged ballot verified, meaning and ballot ID checked |
-| PC-08 | `browser/demo-PC-08/06-unfilled-positions-dialog.png` | dialog at cast is "unfilled positions: Council seats 1 of 2" |
+| PC-08 | `browser/demo-PC-08/06-unfilled-positions-dialog.png` | dialog at cast is "unfilled positions: Council seats 1 of 2" (the dialog alone) |
 | PC-08 | `browser/demo-PC-08/07-receipt.png` | one stored ballot equal to the receipt (the tally is checked afterwards; a failure there discards it) |
 | PC-08a | `browser/PC-08a-custom-order.png` | candidates listed Carol, Alice, Bob |
-| PC-04c | `browser/PC-04c-cast-confirmation.png` | dialog at cast is the cast confirmation |
+| PC-04c | `browser/PC-04c-cast-confirmation.png` | dialog at cast is the cast confirmation (the dialog alone) |
+
+The two dialog screenshots capture only the dialog element, never the review of the ballot
+being cast behind it. The second review's ballot ID is not logged; only the receipt's ID is.
 
 The release audit screen prints the challenged (never cast) auditable ballot as JSON in
 `.auditable-ballot-data` (`voting-portal/src/routes/AuditScreen.tsx:261-263`); the screenshot
@@ -135,6 +148,52 @@ The screenshot lands in `browser/<case>-<state>.png` under the Robot output.
 DOM reads go by ARIA role and visible text (`texts_by_role`, `shows_text` in
 `browser_session.py`), not by styling classes. From Python, `PortalVoter.open_ballot()`
 returns the Playwright page.
+
+## Presentation companions (`ballot-layout.robot`)
+
+Twenty-two `lane-browser companion` cases, each with its own event and voter, observe ballot
+presentation fields that other families only read back. The voter's choice stays fixed (Alice
+for Council seats, plus Dan where a second contest exists). Each case requires that the review
+lists exactly that choice and that the challenged ballot, opened outside the portal, selects
+exactly those stored candidate ids. The DOM carries no candidate id (`Candidate.tsx:165`, React
+`useId`), so identity is checked in the decoded ballot. No companion casts, so none tallies. P11 adds a second election (School board, contest Board
+seats for Dan and Eve) for the same voter. The voter opens City council by its title, and the
+challenged ballot is verified against that election's own published ballot style.
+
+Browser case count: `ballot-layout.robot` 22, `cast-dialogs.robot` 8 and
+`matched-companions.robot` 4, so 34 portal cases. Across the battery `--include lane-browser`
+selects 74 (admin 31, event 9, portal 34). Pull requests run all of them: the workflow's
+default `browser_set=all` passes `--nightly`. Only 16 carry `pr`.
+
+| Pair | Field | Screen element compared |
+|---|---|---|
+| P1a/P1b | `contest.presentation.pagination_policy` (+ contest `sort_order`) | contest titles per voting page |
+| P2a/P2b | `candidate.presentation.invalid_vote_position` (`top`/`bottom`) | top or bottom invalid-option block |
+| P3a/P3b | `election.presentation.start_screen_title_policy` | start screen title |
+| P4a/P4b | `election.presentation.security_confirmation_policy` | declaration checkbox, Start Voting enabled |
+| P5a/P5b | `election.presentation.voting_screen_back_policy` | where Back on the first voting page leads |
+| P6a/b/c | `contest.presentation.collapsible_lists` | list toggle state, Alice visible |
+| P7a/P7b | `contest.presentation.enable_checkable_lists` | the list's own checkbox |
+| P9a/b/c | `election`/`contest` `presentation.i18n` descriptions, `election.description` | start screen and contest descriptions, English, French, plain |
+| P10a/P10b | `contest.presentation.types_presentation` (names, order, subtypes) | list and subtype headings |
+| P11a/P11b | `election.presentation.sort_order` with `event.presentation.elections_order=custom` | order of the election list (`.election-item .election-title`, `ui-essentials/src/components/SelectElection/SelectElection.tsx:310`) |
+
+Not covered here:
+- The two `enable_checkable_lists` levels that make candidates unselectable (`allow-selecting-lists`,
+  `disabled`). They would break the fixed choice.
+- P8, event branding. That belongs to the contracts stream.
+
+Companion selectors (release/10.1): `.screen-title-text` and `.screen-description`
+(`voting-portal/src/routes/StartScreen.tsx:150`, `:158`); `.security-confirmation-checkbox`
+(`SecurityConfirmation.tsx:55`); `.voting-screen .back-button` (`VotingScreen.tsx:156`);
+`.contest-title-text` and `.contest-description` (`Question.tsx:370`, `:461`);
+`.candidates-top-blank-invalid` and `.candidates-bottom-blank-invalid` (`Question.tsx:529`,
+`:629`); `.candidates-list-toggle` (with `aria-expanded`), `.candidates-list-title` and
+`.candidates-list-checkbox` (`ui-essentials/src/components/CandidatesList/CandidatesList.tsx:198`,
+`:220`, `:261`); `.candidates-subtype-title` (`AnswersList.tsx:229`). The portal reads these
+fields from the published election snapshot and ballot style, not the live rows
+(`voting-portal/src/services/PublishedBallots.ts:84-161`). A French case passes `lang=fr`,
+which takes precedence over browser detection (`ui-core/src/services/i18n.ts:265`).
 
 ## Selectors (release/10.1)
 

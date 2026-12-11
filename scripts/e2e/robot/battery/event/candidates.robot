@@ -9,6 +9,7 @@ Documentation    Candidate settings from import to the published ballot. The con
 ...              how blank, invalid and write-in options change a ballot is the ballot family's concern.
 Library          ../common/BatteryElection.py
 Library          EventContracts.py
+Test Timeout     10 minutes
 Test Tags        lane-stack    contract    layer:import-persistence-publication-contract
 
 *** Test Cases ***

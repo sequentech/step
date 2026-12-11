@@ -7,7 +7,9 @@ Documentation    An administrator edits the contest's Data form in the release a
 ...              and sees the value again, then publishes and the product's ballot style carries it.
 Resource         admin-forms.resource
 Test Teardown    Close the admin session and remove the event
+Suite Teardown   The sign-in code step is back to its normal mode
 Test Template    The administrator chooses a contest policy in the form
+Test Timeout     10 minutes
 Test Tags        lane-browser    layer:admin-authoring    scope:contest.presentation
 
 *** Keywords ***

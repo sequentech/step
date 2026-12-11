@@ -47,7 +47,7 @@ PC-08a Like PC-08 but candidates in the custom order: only the listed order chan
     And the review should show only Alice
     And the audit button should be placed in the ballot ID help
     And the voter challenges one ballot for Alice and it opens correctly
-    And the review should have flagged the council contest as under-voted: yes
+    And the challenged ballot should carry the under-vote alert: yes
     When the voter starts again and reviews Alice alone
     And the voter casts the ballot
     Then the dialog at cast should be unfilled positions: Council seats 1 of 2
@@ -77,7 +77,7 @@ PC-08b Like PC-08 but the audit button beside the cast button: only its place ch
     And the review should show only Alice
     And the audit button should be placed in the action row
     And the voter challenges one ballot for Alice and it opens correctly
-    And the review should have flagged the council contest as under-voted: yes
+    And the challenged ballot should carry the under-vote alert: yes
     When the voter starts again and reviews Alice alone
     And the voter casts the ballot
     Then the dialog at cast should be unfilled positions: Council seats 1 of 2
@@ -106,11 +106,11 @@ PC-04c Like PC-03 but the election asks for confirmation: the cast confirmation 
     And the review should show only Alice
     And the audit button should be placed in the ballot ID help
     And the voter challenges one ballot for Alice and it opens correctly
-    And the review should have flagged the council contest as under-voted: no
+    And the challenged ballot should carry the under-vote alert: no
     When the voter starts again and reviews Alice alone
     And the voter casts the ballot
     Then the dialog at cast should be the cast confirmation
-    And a screenshot named PC-04c-cast-confirmation is saved
+    And a screenshot of the open dialog named PC-04c-cast-confirmation is saved
     When the voter accepts the dialog
     Then the ballot should be cast without a second confirmation
     And the fresh ballot is stored once and counted for Alice
@@ -136,7 +136,7 @@ PC-07c Like PC-08 but without the cast confirmation: the dialogs stay the same
     And the review should show only Alice
     And the audit button should be placed in the ballot ID help
     And the voter challenges one ballot for Alice and it opens correctly
-    And the review should have flagged the council contest as under-voted: yes
+    And the challenged ballot should carry the under-vote alert: yes
     When the voter starts again and reviews Alice alone
     And the voter casts the ballot
     Then the dialog at cast should be unfilled positions: Council seats 1 of 2

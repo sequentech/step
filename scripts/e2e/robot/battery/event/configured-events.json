@@ -134,6 +134,9 @@
       "is_audit": false,
       "audit_election_event_id": "bdb79900-a46f-4539-8eb6-09c428b5e9c9",
       "voting_channels": {"online": true, "kiosk": true, "telephone": false, "paper": false, "early_voting": true}
+    },
+    "election": {
+      "voting_channels": {"online": true, "kiosk": true, "telephone": true, "paper": true, "early_voting": true}
     }
   },
   "C": {
@@ -149,6 +152,9 @@
       },
       "is_audit": null,
       "voting_channels": {"online": false, "kiosk": false, "telephone": false, "paper": false, "early_voting": false}
+    },
+    "election": {
+      "voting_channels": {"online": true, "kiosk": false, "telephone": false, "paper": false, "early_voting": false}
     }
   },
   "D": {
@@ -183,6 +189,7 @@
         "i18n": {"en": {"name": "Contract event G"}},
         "number_format_policy": "robot-dots",
         "platform_branding_policy": "robot-sideways",
+        "automatic_recount_policy": "robot-sometimes",
         "robot_setting_from_a_newer_version": {"enabled": true}
       }
     },

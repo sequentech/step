@@ -5,7 +5,7 @@
 Documentation    How many marks a contest accepts, how rankings, points and write-ins
 ...              are recorded, and what the voter sees when they are wrong.
 ...
-...              The ballot is published and the marks are encoded, decoded and checked by
+...              The ballot style is built and the marks are encoded, decoded and checked by
 ...              release sequent-core, as the voting portal and the tally decode them.
 Resource         election.resource
 Test Tags        lane-core

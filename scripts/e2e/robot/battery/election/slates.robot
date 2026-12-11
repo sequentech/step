@@ -5,7 +5,8 @@
 Documentation    Slates: named groups of candidates a voter can choose in one step.
 ...
 ...              The slate configuration is the election annotation `sequent.slates`. The
-...              release publication code checks it and the release slate code applies a
+...              release ballot style builder checks it (create_ballot_style calls
+...              slates::check_ballot_style) and the release slate code applies a
 ...              chosen slate to the voter's marks, as the voting portal does through
 ...              sequent-core. `{Alice}` in a configuration stands for Alice's candidate id
 ...              and `{contest}` for the council contest id.
@@ -31,146 +32,146 @@ The release slate rules remove nothing when the voter's marks already match the 
     Then the selection should become Carol
     And choosing the slate should keep a mark the voter made
 
-Slates are published in the order they are configured
+The release ballot style carries slates in the order they are configured
     [Tags]    scope:slate    field:id    layer:core-library
     Given a two-seat contest with the slates    ${GREEN}, ${BLUE}
     When the voter chooses slate blue after marking nothing
-    Then the published slates should be green and blue
+    Then the ballot style slates should be green and blue
 
 Version 1 of the slate configuration is accepted
     [Tags]    scope:election.annotations.sequent.slates    field:version    value:1    layer:core-library
     Given a two-seat contest with the slate configuration    {"version": 1, "slates": [${BLUE}]}
-    When the administrator publishes the ballot
-    Then publication should succeed
+    When the release ballot style is built
+    Then building the ballot style should succeed
 
-Version 2 of the slate configuration is refused at publication
+Version 2 of the slate configuration is refused by the release ballot style builder
     [Tags]    scope:election.annotations.sequent.slates    field:version    value:2    layer:expected-refusal
     Given a two-seat contest with the slate configuration    {"version": 2, "slates": [${BLUE}]}
-    When the administrator publishes the ballot
-    Then publication should be refused because the slate configuration version must be 1, found 2
+    When the release ballot style is built
+    Then building the ballot style should be refused because the slate configuration version must be 1, found 2
 
-A slate configuration without a version is refused at publication
+A slate configuration without a version is refused by the release ballot style builder
     [Tags]    scope:election.annotations.sequent.slates    field:version    value:absent    layer:expected-refusal
     Given a two-seat contest with the slate configuration    {"slates": [${BLUE}]}
-    When the administrator publishes the ballot
-    Then publication should be refused because the slate configuration version must be 1, found none
+    When the release ballot style is built
+    Then building the ballot style should be refused because the slate configuration version must be 1, found none
 
-The published slates ask phone candidate lists to start collapsed when configured collapsed
+The release ballot style asks phone candidate lists to start collapsed when configured collapsed
     [Tags]    scope:election.annotations.sequent.slates    field:mobile_candidate_lists    value:collapsed    layer:core-library
     Given a two-seat contest with the slate configuration    {"version": 1, "mobile_candidate_lists": "collapsed", "slates": [${BLUE}]}
     When the voter chooses slate blue after marking nothing
     Then the phone candidate lists should start collapsed
 
-The published slates ask phone candidate lists to start expanded when configured expanded
+The release ballot style asks phone candidate lists to start expanded when configured expanded
     [Tags]    scope:election.annotations.sequent.slates    field:mobile_candidate_lists    value:expanded    layer:core-library
     Given a two-seat contest with the slate configuration    {"version": 1, "mobile_candidate_lists": "expanded", "slates": [${BLUE}]}
     When the voter chooses slate blue after marking nothing
     Then the phone candidate lists should start expanded
 
-The published slates ask phone candidate lists to start collapsed when not configured
+The release ballot style asks phone candidate lists to start collapsed when not configured
     [Tags]    scope:election.annotations.sequent.slates    field:mobile_candidate_lists    value:absent    layer:core-library
     Given a two-seat contest with the slate configuration    {"version": 1, "slates": [${BLUE}]}
     When the voter chooses slate blue after marking nothing
     Then the phone candidate lists should start collapsed
 
-An unknown phone list setting is refused at publication
+An unknown phone list setting is refused by the release ballot style builder
     [Tags]    scope:election.annotations.sequent.slates    field:mobile_candidate_lists    layer:expected-refusal
     Given a two-seat contest with the slate configuration    {"version": 1, "mobile_candidate_lists": "folded", "slates": [${BLUE}]}
-    When the administrator publishes the ballot
-    Then publication should be refused because the slate configuration is not valid
+    When the release ballot style is built
+    Then building the ballot style should be refused because the slate configuration is not valid
 
-A slate id that starts with a hyphen is refused at publication
+A slate id that starts with a hyphen is refused by the release ballot style builder
     [Tags]    scope:slate    field:id    layer:expected-refusal
     Given a two-seat contest with the slates    {"id": "-blue", "name": {"en": "Blue team"}, "members": {"{contest}": ["{Alice}"]}}
-    When the administrator publishes the ballot
-    Then publication should be refused because a slate id starts with a letter or digit
+    When the release ballot style is built
+    Then building the ballot style should be refused because a slate id starts with a letter or digit
 
-Two slates with the same id are refused at publication
+Two slates with the same id are refused by the release ballot style builder
     [Tags]    scope:slate    field:id    layer:expected-refusal
     Given a two-seat contest with the slates    ${BLUE}, {"id": "blue", "name": {"en": "Other"}, "members": {"{contest}": ["{Carol}"]}}
-    When the administrator publishes the ballot
-    Then publication should be refused because two slates have the id 'blue'
+    When the release ballot style is built
+    Then building the ballot style should be refused because two slates have the id 'blue'
 
-A slate without a name is refused at publication
+A slate without a name is refused by the release ballot style builder
     [Tags]    scope:slate    field:name    layer:expected-refusal
     Given a two-seat contest with the slates    {"id": "blue", "name": {}, "members": {"{contest}": ["{Alice}"]}}
-    When the administrator publishes the ballot
-    Then publication should be refused because slate 'blue' needs a name
+    When the release ballot style is built
+    Then building the ballot style should be refused because slate 'blue' needs a name
 
-Two slates with the same English name are refused at publication
+Two slates with the same English name are refused by the release ballot style builder
     [Tags]    scope:slate    field:name    layer:expected-refusal
     Given a two-seat contest with the slates    ${BLUE}, {"id": "navy", "name": {"en": "blue team"}, "members": {"{contest}": ["{Carol}"]}}
-    When the administrator publishes the ballot
-    Then publication should be refused because two slates are named 'blue team' in 'en'
+    When the release ballot style is built
+    Then building the ballot style should be refused because two slates are named 'blue team' in 'en'
 
-A slate without candidates is refused at publication
+A slate without candidates is refused by the release ballot style builder
     [Tags]    scope:slate    field:members    layer:expected-refusal
     Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "members": {}}
-    When the administrator publishes the ballot
-    Then publication should be refused because slate 'blue' has no candidates
+    When the release ballot style is built
+    Then building the ballot style should be refused because slate 'blue' has no candidates
 
-A candidate in two slates is refused at publication
+A candidate in two slates is refused by the release ballot style builder
     [Tags]    scope:slate    field:members    layer:expected-refusal
     Given a two-seat contest with the slates    ${BLUE}, {"id": "green", "name": {"en": "Green team"}, "members": {"{contest}": ["{Bob}"]}}
-    When the administrator publishes the ballot
-    Then publication should be refused because a candidate belongs to one slate at most
+    When the release ballot style is built
+    Then building the ballot style should be refused because a candidate belongs to one slate at most
 
-A slate alias is published
+The release ballot style carries a slate alias
     [Tags]    scope:slate    field:alias    layer:core-library
     Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "alias": "Blues", "members": {"{contest}": ["{Alice}"]}}
     When the voter chooses slate blue after marking nothing
-    Then the published slate blue should have alias Blues
+    Then the ballot style slate blue should have alias Blues
 
-A slate alias of 121 characters is refused at publication
+A slate alias of 121 characters is refused by the release ballot style builder
     [Tags]    scope:slate    field:alias    value:above-limit    layer:expected-refusal
     ${alias}=    Evaluate    "A" * 121
     Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "alias": "${alias}", "members": {"{contest}": ["{Alice}"]}}
-    When the administrator publishes the ballot
-    Then publication should be refused because the alias of slate 'blue' is longer than 120 characters
+    When the release ballot style is built
+    Then building the ballot style should be refused because the alias of slate 'blue' is longer than 120 characters
 
-A slate alias on two lines is refused at publication
+A slate alias on two lines is refused by the release ballot style builder
     [Tags]    scope:slate    field:alias    layer:expected-refusal
     Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "alias": "Blue\\nteam", "members": {"{contest}": ["{Alice}"]}}
-    When the administrator publishes the ballot
-    Then publication should be refused because the alias of slate 'blue' must be plain text on one line
+    When the release ballot style is built
+    Then building the ballot style should be refused because the alias of slate 'blue' must be plain text on one line
 
-A slate description on two lines is published
+The release ballot style carries a slate description on two lines
     [Tags]    scope:slate    field:description    layer:core-library
     Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "description": "Two members\\nfor the council", "members": {"{contest}": ["{Alice}"]}}
     When the voter chooses slate blue after marking nothing
-    Then the published slate blue should have description "Two members\\nfor the council"
+    Then the ballot style slate blue should have description "Two members\\nfor the council"
 
-A slate description of 1001 characters is refused at publication
+A slate description of 1001 characters is refused by the release ballot style builder
     [Tags]    scope:slate    field:description    value:above-limit    layer:expected-refusal
     ${text}=    Evaluate    "d" * 1001
     Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "description": "${text}", "members": {"{contest}": ["{Alice}"]}}
-    When the administrator publishes the ballot
-    Then publication should be refused because the description of slate 'blue' is longer than 1000 characters
+    When the release ballot style is built
+    Then building the ballot style should be refused because the description of slate 'blue' is longer than 1000 characters
 
-A slate external identifier is published
+The release ballot style carries a slate external identifier
     [Tags]    scope:slate    field:external_id    layer:core-library
     Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "external_id": "EA-0042", "members": {"{contest}": ["{Alice}"]}}
     When the voter chooses slate blue after marking nothing
-    Then the published slate blue should have external_id EA-0042
+    Then the ballot style slate blue should have external_id EA-0042
 
-A slate external identifier of 256 characters is refused at publication
+A slate external identifier of 256 characters is refused by the release ballot style builder
     [Tags]    scope:slate    field:external_id    value:above-limit    layer:expected-refusal
     ${text}=    Evaluate    "x" * 256
     Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "external_id": "${text}", "members": {"{contest}": ["{Alice}"]}}
-    When the administrator publishes the ballot
-    Then publication should be refused because the external_id of slate 'blue' is longer than 255 characters
+    When the release ballot style is built
+    Then building the ballot style should be refused because the external_id of slate 'blue' is longer than 255 characters
 
-A slate name is published per language
+The release ballot style carries a slate name per language
     [Tags]    scope:slate    field:name    layer:core-library
     Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team", "fr": "Équipe bleue"}, "members": {"{contest}": ["{Alice}"]}}
     When the voter chooses slate blue after marking nothing
-    Then the published slate blue should have name {"en": "Blue team", "fr": "Équipe bleue"}
+    Then the ballot style slate blue should have name {"en": "Blue team", "fr": "Équipe bleue"}
 
-An unknown slate field is refused at publication
+An unknown slate field is refused by the release ballot style builder
     [Tags]    scope:slate    field:members    layer:expected-refusal
     Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "colour": "blue", "members": {"{contest}": ["{Alice}"]}}
-    When the administrator publishes the ballot
-    Then publication should be refused because unknown field `colour`
+    When the release ballot style is built
+    Then building the ballot style should be refused because unknown field `colour`
 
 *** Keywords ***
 A two-seat contest with the slates

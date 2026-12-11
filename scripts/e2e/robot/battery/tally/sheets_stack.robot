@@ -11,6 +11,7 @@ Resource         fixed_intention.resource
 Library          TallyStack.py
 Test Setup       An imported mayoral election with North and South side by side
 Test Teardown    Remove the local fixture and CLI session
+Test Timeout     15 minutes
 Test Tags        lane-stack    scope:tally_sheet
 
 *** Test Cases ***
@@ -54,12 +55,14 @@ The service refuses a second review of an approved paper count
     Given a clerk enters the South PAPER tally sheet for South counting    &{SOUTH PAPER COUNT}
     And a supervisor approves the South tally sheet
     When a supervisor tries to approve the South tally sheet again
-    Then the last request should be refused mentioning "cannot be reviewed from status APPROVED"
+    Then the last request should be refused
+    And the stored South tally sheet has    status=APPROVED    version=1    reviewed=True    withdrawn=False
 
 The service refuses a paper count with more votes than its census
     [Tags]    expected-refusal    layer:expected-refusal
     When a clerk tries to enter a PAPER tally sheet for South with 3 votes and a census of 2
-    Then the last request should be refused mentioning "total_votes_exceeds_census"
+    Then the last request should be refused
+    And no tally sheet is stored for the event
 
 *** Keywords ***
 An imported mayoral election with North and South side by side

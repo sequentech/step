@@ -5,44 +5,35 @@
 Documentation    Contest settings on the release stack: what import stores and refuses, and
 ...              how the number of winners and the mark limits decide the tally of real cast
 ...              ballots. Totals are written by hand from the ballots each case casts.
+...              Read-back cases read the named configurations of stack-events.json, each
+...              imported once per run.
 Library          ../common/BatteryElection.py
+Library          ElectionStack.py
 Test Teardown    Remove the local fixture and CLI session
+Test Timeout     10 minutes
 Test Tags        lane-stack
 
 *** Test Cases ***
 Import stores the contest's labels, conditions and image reference
     [Tags]    scope:contest    field:labels    field:conditions    field:image_document_id    layer:import-persistence-publication-contract
-    Given a synthetic election event with 1 eligible voters
-    And the contest setting "labels" is {"ward": "north"}
-    And the contest setting "conditions" is {"requires": "registered-voter"}
-    And the contest setting "image_document_id" is "council-seat-banner"
-    When the administrator imports the election event
+    Given the configured election event contest-north is imported
     Then the stored contest setting "labels" should be {"ward": "north"}
     And the stored contest setting "conditions" should be {"requires": "registered-voter"}
     And the stored contest setting "image_document_id" should be "council-seat-banner"
 
 Import stores an inactive contest
     [Tags]    scope:contest    field:is_active    value:false    layer:import-persistence-publication-contract
-    Given a synthetic election event with 1 eligible voters
-    And the contest setting "is_active" is false
-    When the administrator imports the election event
+    Given the configured election event contest-north is imported
     Then the stored contest setting "is_active" should be false
 
 Import stores an active contest
     [Tags]    scope:contest    field:is_active    value:true    layer:import-persistence-publication-contract
-    Given a synthetic election event with 1 eligible voters
-    And the contest setting "is_active" is true
-    When the administrator imports the election event
+    Given the configured election event contest-south is imported
     Then the stored contest setting "is_active" should be true
 
 Import stores the contest tally configuration, voting type, encryption flag and annotations
     [Tags]    scope:contest    field:tally_configuration    field:voting_type    field:is_encrypted    field:annotations    layer:import-persistence-publication-contract
-    Given a synthetic election event with 1 eligible voters
-    And the contest setting "tally_configuration" is {"tie_breaking_policy": "external-procedure"}
-    And the contest setting "voting_type" is "preferential"
-    And the contest setting "is_encrypted" is true
-    And the contest setting "annotations" is {"ivr:i18n": "{\\"en\\":{}}"}
-    When the administrator imports the election event
+    Given the configured election event contest-north is imported
     Then the stored contest setting "tally_configuration" should be {"tie_breaking_policy": "external-procedure"}
     And the stored contest setting "voting_type" should be "preferential"
     And the stored contest setting "is_encrypted" should be true
@@ -50,10 +41,8 @@ Import stores the contest tally configuration, voting type, encryption flag and 
 
 The published ballot carries the contest's tie breaking policy
     [Tags]    scope:contest.tally_configuration    field:tie_breaking_policy    layer:import-persistence-publication-contract
-    Given a synthetic election event with 1 eligible voters
-    And the contest setting "tally_configuration" is {"tie_breaking_policy": "external-procedure"}
-    When the administrator imports the election event
-    And the trustees complete the automatic key ceremony
+    Given the configured election event contest-north is imported
+    When the trustees complete the automatic key ceremony
     And the administrator publishes the ballot
     Then the published ballot style setting "contests.0.tie_breaking_policy" should be "external-procedure"
 
@@ -62,7 +51,7 @@ Import refuses an unknown contest presentation policy
     Given a synthetic election event with 1 eligible voters
     And the contest setting "presentation.over_vote_policy" is "bogus"
     Then importing the election event should be refused
-    And the refusal should mention "unknown variant `bogus`"
+    And the import refusal should report "unknown variant `bogus`"
 
 Two winning candidates are elected in order of their totals
     [Tags]    scope:contest    field:winning_candidates_num    value:2    layer:tally-behaviour

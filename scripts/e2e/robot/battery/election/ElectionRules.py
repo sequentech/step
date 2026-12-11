@@ -212,7 +212,7 @@ class ElectionRules:
         candidate["presentation"][flags[kind]] = True
         self.document["candidates"].append(candidate)
 
-    @keyword("the administrator publishes the ballot")
+    @keyword("the release ballot style is built")
     def publish(self):
         self.published = self._run("publish", self._write("document.json", self.document))
         logger.info(f"Publication: {json.dumps(self.published)[:2000]}")
@@ -225,11 +225,11 @@ class ElectionRules:
         (style,) = self.published["styles"]
         return style
 
-    @keyword("publication should succeed")
+    @keyword("building the ballot style should succeed")
     def publication_succeeds(self):
         self._style()
 
-    @keyword("publication should be refused because ${reason}")
+    @keyword("building the ballot style should be refused because ${reason}")
     def publication_refused(self, reason):
         if self.published is None:
             self.publish()
@@ -239,7 +239,7 @@ class ElectionRules:
         if reason not in refused:
             raise AssertionError(f"Refusal {refused!r} does not mention {reason!r}")
 
-    @keyword("the published ${part} setting ${path} should be ${value}")
+    @keyword("the ballot style ${part} setting ${path} should be ${value}")
     def published_value(self, part, path, value):
         style = self._style()
         records = {
@@ -303,6 +303,37 @@ class ElectionRules:
             self._write("selection.json", selection),
         )
         logger.info(f"Interpretation: {json.dumps(self.result)}")
+        self._check_round_trip(style, selection)
+
+    def _check_round_trip(self, style, selection):
+        """The decoded marks must be the marks the case gave.
+
+        The portal re-encodes every selection and refuses it if the marks change
+        (wasm.rs test_contest_reencoding_js). It compares after the release
+        normalisation (util/normalize_vote.rs:14,83), which leaves out the
+        explicit invalid option and counts any plurality mark as a first choice,
+        so the expected marks follow the same two rules.
+        """
+        contests = {contest["id"]: contest for contest in style["contests"]}
+        given_by_contest = {given["contest_id"]: given for given in selection}
+        for decoded in self.result["contests"]:
+            if not decoded.get("encoded"):
+                continue
+            given = given_by_contest[decoded["contest_id"]]
+            contest = contests[decoded["contest_id"]]
+            invalid = {
+                c["id"] for c in contest["candidates"]
+                if (c.get("presentation") or {}).get("is_explicit_invalid")
+            }  # fmt: skip
+            plurality = contest["counting_algorithm"] == "plurality-at-large"
+            expected = {
+                c["id"]: (0 if plurality and c["selected"] >= 0 else c["selected"])
+                for c in given["choices"]
+                if c["id"] not in invalid
+            }
+            actual = {c["id"]: c["selected"] for c in decoded["choices"] if c["id"] not in invalid}
+            if actual != expected:
+                raise AssertionError(f"The marks changed in encoding: gave {expected}, decoded {actual}")
 
     @keyword("the voter marks ${candidates}")
     def mark(self, candidates):
@@ -473,7 +504,7 @@ class ElectionRules:
         if self.slate_result.get("removes_choices") != expected:
             raise AssertionError(f"Slate change report: {self.slate_result}")
 
-    @keyword("the published slate ${slate} should have ${field} ${value}")
+    @keyword("the ballot style slate ${slate} should have ${field} ${value}")
     def published_slate(self, slate, field, value):
         if "problems" in self.slate_result:
             raise AssertionError(f"The slates were refused: {self.slate_result['problems']}")
@@ -482,7 +513,7 @@ class ElectionRules:
         if actual != literal(value):
             raise AssertionError(f"Slate {slate} {field}: expected {value!r}, got {actual!r}")
 
-    @keyword("the published slates should be ${ids}")
+    @keyword("the ballot style slates should be ${ids}")
     def published_slates(self, ids):
         if "problems" in self.slate_result:
             raise AssertionError(f"The slates were refused: {self.slate_result['problems']}")

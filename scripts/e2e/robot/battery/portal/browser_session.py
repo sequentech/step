@@ -104,11 +104,13 @@ def keycloak_login(page, fields, password):
     into the plain field or the structured PIN field, whichever the realm renders.
     """
     page.locator("#kc-login").wait_for(timeout=TRANSITION_MS)
+    pin = page.locator("#structured-password")
+    if pin.count() and pin.is_visible() and not password.isdigit():
+        raise AssertionError("The realm asks for a structured PIN and this password is not one")
     for name, value in fields.items():
         box = page.locator(f'input[name="{name}"]')
         if box.count():
             box.fill(value)
-    pin = page.locator("#structured-password")
     if pin.count() and pin.is_visible():
         pin.click()
         pin.press_sequentially(password)
@@ -117,11 +119,12 @@ def keycloak_login(page, fields, password):
     page.locator("#kc-login").click()
 
 
-def screenshot(page, name, mask=()):
+def screenshot(page, name, mask=(), element=None):
     """Capture the visible page as <name>.png, kept only if the case passes.
 
     Refused (an assertion error) on login pages and authentication addresses.
     Each selector in `mask` must match exactly one element, which is painted over.
+    With `element` (a locator matching one element) only that element is captured.
     """
     reason = seen.capture_refusal(
         page.url,
@@ -137,7 +140,12 @@ def screenshot(page, name, mask=()):
             raise AssertionError(f"Screenshot {name} refused: cannot mask {selector}")
         covers.append(cover)
     staged = Path(tempfile.mkdtemp(prefix="screenshot-")) / "page.png"
-    page.screenshot(path=str(staged), mask=covers, mask_color="#9e9e9e")
+    if element is not None:
+        if element.count() != 1:
+            raise AssertionError(f"Screenshot {name} refused: the element is not unique")
+        element.screenshot(path=str(staged), mask=covers, mask_color="#9e9e9e")
+    else:
+        page.screenshot(path=str(staged), mask=covers, mask_color="#9e9e9e")
     _staged.append((staged, name))
 
 

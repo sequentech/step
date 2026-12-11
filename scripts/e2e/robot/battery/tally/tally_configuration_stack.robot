@@ -10,7 +10,8 @@ Documentation    The configuration a tally session records when the administrato
 ...              voter-weighted tallies that other settings would contradict. Each refusal has the
 ...              valid voter-weighted control "The stored tally configuration keeps voter-weighted voting and its weight batch count".
 Library          TallyStack.py
-Test Teardown    Remove the local fixture and CLI session
+Test Teardown    Archive the election event and remove the local fixture
+Test Timeout     30 minutes
 Test Tags        lane-stack    scope:tally.configuration
 
 *** Test Cases ***

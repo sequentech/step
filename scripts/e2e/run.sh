@@ -7,21 +7,23 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"
 original=("$@")
-keep=false down=false images=true build=true dry_only=false nightly=false
+keep=false down=false images=true build=true dry_only=false nightly=false build_only=false
 lanes=core,plurality,stack,browser
-filters=() includes=()
-usage='run.sh [--suite robot] [--lanes core,plurality,stack,browser] [--include TAG]
-       [--exclude TAG] [--test NAME] [--nightly] [--keep] [--skip-images] [--skip-build]
-       [--dry-run-only] | --down'
+filters=() includes=() paths=
+usage='run.sh [--suite robot] [--lanes core,plurality,stack,browser] [--paths DIR,...]
+       [--include TAG] [--exclude TAG] [--test NAME] [--nightly] [--keep] [--skip-images]
+       [--skip-build] [--build-only] [--dry-run-only] | --down'
 while (($#)); do
     case "$1" in
         --suite) [[ ${2:-} == robot ]] || { echo 'Use --suite robot' >&2; exit 2; }; shift ;;
         --lanes) lanes=${2:?--lanes needs a list}; shift ;;
+        --paths) paths=${2:?--paths needs battery directories}; shift ;;
         --include) includes+=("${2:?--include needs a tag}"); shift ;;
         --exclude) filters+=(--exclude "${2:?--exclude needs a tag}"); shift ;;
         --test) filters+=(--test "${2:?--test needs a name}"); shift ;;
         --nightly) nightly=true ;;
         --dry-run-only) dry_only=true ;;
+        --build-only) build_only=true ;;
         --keep) keep=true ;;
         --down) down=true ;;
         --skip-images) images=false ;;
@@ -37,6 +39,15 @@ for lane in ${lanes//,/ }; do
 done
 battery=scripts/e2e/robot/battery
 suites=(scripts/e2e/robot/plurality.robot "$battery")
+# The battery directories the core, stack and browser lanes run, for sharded CI jobs.
+targets=("$battery")
+if [[ -n $paths ]]; then
+    targets=()
+    for path in ${paths//,/ }; do
+        [[ -d $battery/$path ]] || { echo "No battery directory $path" >&2; exit 2; }
+        targets+=("$battery/$path")
+    done
+fi
 
 install_robot() {
     python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps \
@@ -74,7 +85,29 @@ if ! python3 scripts/e2e/project_lock.py --check "$STEP_E2E_PROJECT"; then
     exec python3 scripts/e2e/project_lock.py "$STEP_E2E_PROJECT" "$root/scripts/e2e/run.sh" ${original[@]+"${original[@]}"}
 fi
 
-export STEP_E2E_IMAGE_TAG=${STEP_E2E_IMAGE_TAG:-$(git rev-parse --short=12 HEAD)}
+# Uncommitted changes get their own images: the tag adds a digest of them.
+tree_tag() {
+    python3 - <<'PYTHON'
+import hashlib, subprocess
+
+def git(*arguments):
+    return subprocess.run(["git", *arguments], capture_output=True, check=True).stdout
+
+head = git("rev-parse", "--short=12", "HEAD").decode().strip()
+diff = git("diff", "HEAD", "--binary")
+untracked = [n for n in git("ls-files", "-o", "--exclude-standard", "-z", "--", ".", ":!.cache").split(b"\0") if n]
+if not diff and not untracked:
+    print(head)
+else:
+    digest = hashlib.sha256(diff)
+    for name in untracked:
+        digest.update(name + b"\0")
+        with open(name, "rb") as file:
+            digest.update(file.read())
+    print(f"{head}-dirty-{digest.hexdigest()[:12]}")
+PYTHON
+}
+export STEP_E2E_IMAGE_TAG=${STEP_E2E_IMAGE_TAG:-$(tree_tag)}
 export STEP_E2E_RUNTIME_IMAGE=${STEP_E2E_RUNTIME_IMAGE:-step-robot-10-1-cargo:$STEP_E2E_IMAGE_TAG}
 export STEP_E2E_BIN_DIR=${STEP_E2E_BIN_DIR:-$root/.cache/robot-election/bin/$STEP_E2E_IMAGE_TAG}
 export STEP_E2E_OUTPUT_DIR=${STEP_E2E_OUTPUT_DIR:-$root/.cache/robot-election/$STEP_E2E_PROJECT}
@@ -142,18 +175,44 @@ if $stack_lanes; then
         [[ -x "$STEP_E2E_BIN_DIR/$binary" ]] || { echo "Missing $STEP_E2E_BIN_DIR/$binary" >&2; exit 1; }
     done
 fi
+$build_only && exit 0
+if selected browser && [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
+    driver_python=$(compose run --rm --no-deps -T driver -c \
+        'import sys; print("%d.%d" % sys.version_info[:2])')
+    if [[ $driver_python != 3.11 ]]; then
+        echo "The driver runs Python $driver_python; the browser wheels are for 3.11" >&2
+        exit 1
+    fi
+fi
 services=(devcontainer postgres postgres-keycloak postgres-b3 minio configure-minio
           graphql-engine data-connector-agent keycloak rabbitmq immudb immudb-init
           b3 trustee1 trustee2 harvest windmill beat)
 results="$STEP_E2E_OUTPUT_DIR/robot"
 failed=()
 robot_in() {
-    local service=$1 lane=$2
+    local service=$1 lane=$2 watchdog=''
     shift 2
     mkdir -p "$results/$lane"
-    compose run --rm --no-deps --volume "$libraries:/opt/robot-framework:ro" \
+    local container="$STEP_E2E_PROJECT-robot-$lane"
+    # Past the lane budget Robot gets SIGINT inside its container (tini passes it on): it stops,
+    # fails the cases left and writes its output. 15 minutes later the container is killed.
+    if [[ -n ${STEP_E2E_LANE_MINUTES:-} ]]; then
+        (
+            trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
+            sleep $((STEP_E2E_LANE_MINUTES * 60)) & sleeper=$!
+            wait "$sleeper"
+            echo "Lane $lane used its ${STEP_E2E_LANE_MINUTES} minutes; stopping after the running case" >&2
+            docker kill --signal INT "$container" > /dev/null 2>&1 || exit 0
+            sleep 900 & sleeper=$!
+            wait "$sleeper"
+            docker kill "$container" > /dev/null 2>&1 || true
+        ) &
+        watchdog=$!
+    fi
+    compose run --rm --no-deps --name "$container" --volume "$libraries:/opt/robot-framework:ro" \
         --env PYTHONPATH=/opt/robot-framework "$service" -m robot --pythonpath . \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
+    if [[ -n $watchdog ]]; then kill "$watchdog" 2>/dev/null || true; fi
 }
 lane_filters() {
     local tag=$1
@@ -216,7 +275,7 @@ trap 'exit 143' TERM
 if selected core; then
     args=()
     while IFS= read -r arg; do args+=("$arg"); done < <(lane_filters lane-core)
-    robot_in driver core --name 'Core lane' "${args[@]}" "$battery"
+    robot_in driver core --name 'Core lane' "${args[@]}" "${targets[@]}"
 fi
 $stack_lanes || exit 0
 
@@ -240,7 +299,7 @@ fi
 if selected stack; then
     args=()
     while IFS= read -r arg; do args+=("$arg"); done < <(lane_filters lane-stack)
-    robot_in driver stack --name 'Stack lane' "${args[@]}" "$battery"
+    robot_in driver stack --name 'Stack lane' "${args[@]}" "${targets[@]}"
 fi
 if selected browser; then
     if [[ -z ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
@@ -250,6 +309,6 @@ if selected browser; then
         $nightly && scope='lane-browser'
         args=()
         while IFS= read -r arg; do args+=("$arg"); done < <(lane_filters "$scope")
-        robot_in "${STEP_E2E_BROWSER_DRIVER:-driver}" browser --name 'Browser lane' "${args[@]}" "$battery"
+        robot_in "${STEP_E2E_BROWSER_DRIVER:-driver}" browser --name 'Browser lane' "${args[@]}" "${targets[@]}"
     fi
 fi

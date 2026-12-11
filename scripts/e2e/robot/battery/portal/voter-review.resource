@@ -14,6 +14,7 @@ An event with one election and one council contest for Alice, Bob and Carol
     ...                keeps a custom position (Carol 1st, Alice 2nd, Bob 3rd) that only counts when
     ...                the custom order is chosen; no candidate keeps its alphabetical place in it.
     A synthetic election event with 1 eligible voters
+    The event realm asks voters for a plain password
     The contest setting "min_votes" is 0
     The contest setting "winning_candidates_num" is 1
     The candidate Carol setting "presentation.sort_order" is 0

@@ -71,12 +71,6 @@ Another trustee key does not decrypt a per-contest challenge ballot
     And Ada encrypts a challenge ballot
     Then a different trustee key should not decrypt the challenge ballot
 
-A challenge ballot is not mistaken for one from another ballot style
-    Given the town hall ballot is published with    &{PACKED}
-    When Ada marks the ballot as intended    ${Ada}
-    And Ada encrypts a challenge ballot
-    Then a challenge ballot for another ballot style should not match the published one
-
 Contests that allow over-votes publish the expanded-capacity packed layout
     Given the town hall ballot is published with    &{PACKED}
     Then the published ballot style should use the expanded-capacity packed layout

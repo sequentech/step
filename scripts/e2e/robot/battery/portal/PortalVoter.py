@@ -25,6 +25,7 @@ from scripts.e2e.robot.battery.portal import browser_session as session
 from scripts.e2e.robot.battery.portal import observations as seen
 
 UNDER_VOTE = "errors.implicit.underVote"
+CREDENTIAL_POLICY = "credential-input-policy"
 
 # Selectors, each from the release source; README.md lists file and line.
 LOGIN_BUTTON = "#kc-login"
@@ -47,9 +48,11 @@ AUDIT_CONFIRM = ".audit-ballot-dialog .ok-button"
 AUDIT_SCREEN_DOWNLOAD = ".audit-screen .download-auditable-ballot-button"
 RESTART = ".audit-screen .restart-voting-button"
 AUDIT_DATA = ".audit-screen .auditable-ballot-data"
-UNFILLED_OK = ".unfilled-contests-dialog .ok-button"
+UNFILLED_DIALOG = ".unfilled-contests-dialog"
+UNFILLED_OK = f"{UNFILLED_DIALOG} .ok-button"
 UNFILLED_ITEM = ".unfilled-contests-dialog .unfilled-contest"
-CONFIRM_OK = ".confirm-cast-ballot-dialog .ok-button"
+CONFIRM_DIALOG = ".confirm-cast-ballot-dialog"
+CONFIRM_OK = f"{CONFIRM_DIALOG} .ok-button"
 RECEIPT_ID = ".confirmation-screen .ballot-id-value-desktop"
 CONFIRMATION_SCREEN = ".confirmation-screen"
 
@@ -61,10 +64,12 @@ class PortalVoter:
     def __init__(self):
         self.page = None
         self.private = None
+        self.language = "en"
         self.next_dialog = None
         self.cast_seen = None
         self.after_accept = None
         self.review_id = None
+        self.challenged_id = None
         self.audit = None
         self.challenged = None
         self.receipt_id = None
@@ -102,6 +107,12 @@ class PortalVoter:
         mask = [AUDIT_DATA] if self.page.locator(".audit-screen").count() else []
         session.screenshot(self.page, f"browser/{name}", mask)
 
+    @keyword("a screenshot of the open dialog named ${name} is saved")
+    def screenshot_dialog(self, name):
+        """Only the dialog, not the review of the ballot being cast behind it."""
+        paper = self.page.locator(".dialog .dialog-paper").filter(visible=True)
+        session.screenshot(self.page, f"browser/{name}", element=paper)
+
     @keyword("a screenshot of the ballot ID help named ${name} is saved")
     def screenshot_help(self, name):
         self._help_dialog_has_audit()
@@ -110,13 +121,24 @@ class PortalVoter:
 
     # Voter journey
 
+    @keyword("the event realm asks voters for a plain password")
+    def plain_password(self):
+        """The release login theme renders a plain password field unless the realm's
+        `credential-input-policy` is `structured` or `pattern` (sequent.voting-portal
+        login.ftl:10). The release fixture asks for a ddd-ddd PIN; the synthetic census
+        passwords are not PINs, so browser cases author the release default instead."""
+        election = self.election
+        realm = election.document["keycloak_event_realm"]
+        realm.setdefault("attributes", {})[CREDENTIAL_POLICY] = "standard"
+        election.overlay.append(("event realm", f"attributes.{CREDENTIAL_POLICY}", "standard"))
+
     @keyword("the voter signs in to the voting portal")
     def sign_in(self):
         election = self.election
         username = election.voter(1)
         tenant = os.environ["SUPER_ADMIN_TENANT_ID"]
         portal = os.environ["VOTING_PORTAL_URL"].rstrip("/")
-        self.page.goto(f"{portal}/tenant/{tenant}/event/{election.event}/login?lang=en")
+        self.page.goto(f"{portal}/tenant/{tenant}/event/{election.event}/login?lang={self.language}")
         if self._first_visible({"login": LOGIN_BUTTON, "chooser": CLICK_TO_VOTE}) == "login":
             # The synthetic census sets each voter's password to the username.
             session.keycloak_login(self.page, {"username": username}, username)
@@ -148,17 +170,27 @@ class PortalVoter:
         if session.shows_text(self.page, text):
             raise AssertionError(f"A visible element reads {text!r}")
 
-    @keyword("the voter starts voting")
-    def start_voting(self):
+    @keyword("the voter reads the portal in ${language}")
+    def set_language(self, language):
+        self.language = {"English": "en", "French": "fr"}[language]
+
+    @keyword("the voter opens the election's start screen")
+    def open_start_screen(self):
         if self._first_visible({"chooser": CLICK_TO_VOTE, "start": START_VOTING}) == "chooser":
             self.page.locator(CLICK_TO_VOTE).first.click()
         if self._first_visible({"start": START_VOTING, "demo": DEMO_DIALOG}) == "demo":
             raise AssertionError("The portal treats the election as a demo")
+
+    @keyword("the voter starts voting")
+    def start_voting(self):
+        self.open_start_screen()
         checkbox = self.page.locator(ELIGIBILITY_CHECKBOX)
         if checkbox.count() and checkbox.is_visible():
             checkbox.check()
         self.page.locator(START_VOTING).click()
-        self.page.locator(VOTING_CANDIDATE).first.wait_for(timeout=session.TRANSITION_MS)
+        # Candidates in a collapsed list are attached but hidden; Next is always shown.
+        self.page.locator(NEXT_BUTTON).wait_for(timeout=session.TRANSITION_MS)
+        self.page.locator(VOTING_CANDIDATE).first.wait_for(state="attached")
 
     def _voting_names(self):
         return [
@@ -205,7 +237,7 @@ class PortalVoter:
         if actual != expected:
             raise AssertionError(f"The review shows {actual}, expected {expected}")
         self.review_id = seen.ballot_id(self.page.locator(REVIEW_BALLOT_ID).inner_text())
-        logger.info(f"The review shows {', '.join(actual)} with ballot ID {self.review_id}.")
+        logger.info(f"The review shows {', '.join(actual)}.")
 
     def _help_dialog_has_audit(self):
         self.page.locator(REVIEW_HELP_BUTTON).click()
@@ -244,6 +276,8 @@ class PortalVoter:
             if not self._help_dialog_has_audit():
                 raise AssertionError("There is no audit button to challenge the ballot with")
             self.page.locator(f"{HELP_DIALOG} .audit-button").click()
+        self.challenged_id = self.review_id
+        logger.info(f"The voter challenges the ballot with ID {self.challenged_id}.")
         self.page.locator(AUDIT_CONFIRM).click()
         download_button = self.page.locator(AUDIT_SCREEN_DOWNLOAD)
         download_button.wait_for(timeout=session.TRANSITION_MS)
@@ -254,13 +288,21 @@ class PortalVoter:
         self.challenged = json.loads(target.read_text())
         logger.info("The challenged ballot was downloaded to a private directory.")
 
+    def _challenged_style(self):
+        """The published ballot style of the election the challenged ballot belongs to."""
+        election_id = self.challenged["config"]["election_id"]
+        styles = [s for s in self.election.published_styles() if s["election_id"] == election_id]
+        if len(styles) != 1:
+            raise AssertionError(f"Expected one published ballot style for the election, found {len(styles)}")
+        return styles[0]
+
     def _verify(self, ballot):
         return audit_tool.run(
             "verify",
             {
                 "auditable_ballot": ballot,
-                "ballot_style": self.election.published_style(),
-                "expected_ballot_id": self.review_id,
+                "ballot_style": self._challenged_style(),
+                "expected_ballot_id": self.challenged_id,
             },
             self.private,
         )
@@ -268,7 +310,7 @@ class PortalVoter:
     @keyword("the downloaded ballot should open correctly against the published election key")
     def check_opens(self):
         self.audit = self._verify(self.challenged)
-        published_key = self.election.published_style()["public_key"]["public_key"]
+        published_key = self._challenged_style()["public_key"]["public_key"]
         embedded_key = self.challenged["config"]["public_key"]["public_key"]
         verdict = {
             "ciphertext re-encrypts from the revealed plaintext and randomness": self.audit["ciphertext_verified"],
@@ -295,8 +337,14 @@ class PortalVoter:
         (contest,) = self.audit["contests"]
         if contest["contest_id"] != self.election.contest:
             raise AssertionError("The ballot opened for a different contest")
+        # The portal's DOM carries no candidate id (Candidate.tsx uses React useId), so
+        # identity is checked here: the stored ids of the named candidates, from import.
+        wanted = sorted(i for i, name in self.election.names.items() if name in chosen)
+        if len(wanted) != len(chosen) or sorted(contest["selected_candidate_ids"]) != wanted:
+            raise AssertionError("The decoded selection is not the stored ids of " + ", ".join(chosen))
+        logger.info("The decoded selection is the stored candidate id of " + ", ".join(chosen) + ".")
 
-    @keyword("the review should have flagged the council contest as under-voted: ${flagged}")
+    @keyword("the challenged ballot should carry the under-vote alert: ${flagged}")
     def check_alert(self, flagged):
         (contest,) = self.audit["contests"]
         actual = "yes" if UNDER_VOTE in contest["invalid_alerts"] else "no"
@@ -308,9 +356,9 @@ class PortalVoter:
         if not (self.audit["ballot_id_matches_file"] and self.audit["ballot_id_matches_expected"]):
             raise AssertionError(
                 f"Recomputed ID {self.audit['ballot_id']}, file {self.audit['ballot_id_in_file']}, "
-                f"review {self.review_id}"
+                f"review {self.challenged_id}"
             )
-        logger.info(f"The recomputed ballot ID equals the review's {self.review_id}.")
+        logger.info(f"The recomputed ballot ID equals the review's {self.challenged_id}.")
 
     @keyword("a copy with an altered opening should fail verification")
     def check_altered(self):
@@ -371,10 +419,10 @@ class PortalVoter:
 
     @keyword("the voter accepts the dialog")
     def accept(self):
-        if self.page.locator(UNFILLED_OK).is_visible():
-            self.page.locator(UNFILLED_OK).click()
-        else:
-            self.page.locator(CONFIRM_OK).click()
+        dialog = UNFILLED_DIALOG if self.page.locator(UNFILLED_OK).is_visible() else CONFIRM_DIALOG
+        self.page.locator(f"{dialog} .ok-button").click()
+        # MUI keeps the closing dialog visible while it fades out.
+        self.page.locator(f"{dialog} .dialog-paper").wait_for(state="hidden")
         self.after_accept = self._first_visible(
             {"the cast confirmation": CONFIRM_OK, "the receipt": CONFIRMATION_SCREEN}
         )
@@ -398,6 +446,6 @@ class PortalVoter:
         expected = [(self.receipt_id, "valid", self.election.election)]
         if stored != expected:
             raise AssertionError(f"Stored ballots {stored}, expected {expected}")
-        if self.receipt_id == self.review_id:
-            raise AssertionError("The receipt shows the first review's ballot ID, not a fresh one")
-        logger.info("One valid ballot is stored with the receipt's ID, a fresh ballot ID.")
+        if self.receipt_id == self.challenged_id:
+            raise AssertionError("The receipt shows the challenged ballot's ID, not a fresh one")
+        logger.info("One valid ballot is stored with the receipt's ID; the challenged ID is not stored.")

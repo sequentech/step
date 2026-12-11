@@ -38,7 +38,8 @@ they parse (`2`, `true`, `null`, `"text"`), otherwise plain text.
 | `The fixture leaves out the ${owner} setting "${path}"` | Remove a key, to test the absent value |
 | `Apply fixture settings    election.num_allowed_revotes=2` | Several settings; `candidate:Alice.path=...` |
 | `The administrator imports the election event` | `step-cli step import-election --is-local`, then census import |
-| `Importing the election event should be refused` | Same import, expected to fail |
+| `Importing the election event should be refused` | Same import, expected to fail; keeps step-cli's error lines and the `Error:` lines the failed import task wrote to `tasks_execution` |
+| `The import refusal should report "${reason}"` | The refusal's own reason, e.g. a serde message from the import task; step-cli alone only says the task failed. Matches Debug-formatted logs too, whose quotes arrive escaped (`\"`) |
 | `The stored ${owner} setting "${path}" should be ${value}` | Hasura row read-back |
 | `The stored ${owner} has no "${path}" setting` | Absent or null after import |
 | `The stored ${owner} settings should be    path=value ...` | Several read-backs |
@@ -56,6 +57,7 @@ they parse (`2`, `true`, `null`, `"text"`), otherwise plain text.
 | `Voter ${n} casts a ballot for Alice` | Encrypts with `step-cli load encrypt`, sends `InsertCastVote`; must be accepted |
 | `Voter ${n} tries to cast a ballot for Alice,Bob` | Records the outcome; an empty list is a ballot with no selection |
 | `The ballot should be accepted` | Last cast accepted |
+| `The ballot outcome should be refused` | Refused with any code: asserts the refusal only, never its reason |
 | `The ballot should be refused with "${code}"` | GraphQL `extensions.code`, e.g. `InsertFailedExceedsAllowedRevotes` |
 | `The refusal should mention "${text}"` | Text in the refusal message of the last cast, status change or import |
 | `Voter ${n} should have ${k} stored ballots` | The voter's own `GetVoterStatus` view |
@@ -66,6 +68,7 @@ they parse (`2`, `true`, `null`, `"text"`), otherwise plain text.
 | `The candidate totals should be    Alice=1    Bob=0` | `results_contest_candidate` |
 | `The elected candidates in order should be    Alice` | Winning positions |
 | `Remove the local fixture and CLI session` | Teardown |
+| `Archive the election event and remove the local fixture` | Teardown for a case that leaves a key ceremony or tally running on an event it imported itself: archives the event so the trustees' board review skips it. Never use it for events shared between cases |
 
 ## From another Python library
 

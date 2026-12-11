@@ -84,6 +84,16 @@ class BatteryElection:
         self.last_outcome = None
         self.results = None
         self.cli = None
+        self.elections = []
+
+    @property
+    def election(self):
+        """The id of the event's only election; keywords about "the election" need exactly one."""
+        if len(self.elections) != 1:
+            raise AssertionError(
+                f"The event has {len(self.elections)} elections; this keyword needs exactly one"
+            )
+        return self.elections[0]["id"]
 
     # Fixture authoring
 
@@ -182,16 +192,16 @@ class BatteryElection:
             raise AssertionError(f"The import was refused:\n{output[-1500:]}")
         self.event = self.client.StepCli.last_id(output)
         self.voting_portal = self.voting.Portal(self.event, self.cli)
-        (election,) = self.stored_rows("election", "id external_id")
-        self.election = election["id"]
+        self.elections = self.stored_rows("election", "id external_id")
         contests = self.stored_rows("contest", "id")
         self.contest = contests[0]["id"] if len(contests) == 1 else None
         candidates = self.stored_rows("candidate", "id presentation")
         self.names = {row["id"]: settings.english_name(row) for row in candidates}
         census = self.cli.directory / "census.csv"
-        self.voters = fixtures.write_census(
-            census, self.tag, self.electorate, election["external_id"]
-        )
+        # Every voter may vote in every election; release splits the ids on "|"
+        # (MULTIVALUE_USER_ATTRIBUTE_SEPARATOR, sequent-core/src/services/keycloak/user.rs:24).
+        authorized = "|".join(sorted(str(row["external_id"]) for row in self.elections))
+        self.voters = fixtures.write_census(census, self.tag, self.electorate, authorized)
         self.step(
             "import-voters", "--election-event-id", self.event, "--file-path",
             str(census), "--is-local",
@@ -201,14 +211,55 @@ class BatteryElection:
             f"{len(self.names)} candidates and {self.electorate} synthetic voters."
         )
 
+    def _tasks(self, where, limit):
+        return self.admin.query(
+            """query ($where: sequent_backend_tasks_execution_bool_exp!, $limit: Int!) {
+              rows: sequent_backend_tasks_execution(
+                where: $where, order_by: {created_at: desc}, limit: $limit
+              ) { created_at execution_status logs }
+            }""",
+            {"where": where, "limit": limit},
+        )["rows"]
+
     @keyword("importing the election event should be refused")
     def import_refused(self):
+        """step-cli says only that the import task failed; the task's own log holds the reason.
+
+        The import task appends "Error: ..." to its tasks_execution logs when it fails
+        (windmill/src/tasks/import_election_event.rs:71-73, services/tasks_execution.rs:464-480).
+        Refusals harvest gives before queuing the task are in step-cli's answer.
+        """
+        self._runtime()
+        tenant = {"tenant_id": {"_eq": self.client.TENANT_ID}}
+        before = self._tasks(tenant, 1)
         status, output = self._import()
         if status == 0 and not re.search(r"^Error!", output, re.MULTILINE):
             raise AssertionError("The import was accepted")
         lines = [line for line in output.splitlines() if "Error" in line]
+        where = dict(tenant, execution_status={"_eq": "FAILED"})
+        if before:
+            where["created_at"] = {"_gt": before[0]["created_at"]}
+        for row in self._tasks(where, 5):
+            lines += [
+                entry.get("log_text", "") if isinstance(entry, dict) else str(entry)
+                for entry in row["logs"] or []
+                if "Error" in str(entry)
+            ]
         self.last_outcome = Outcome("Import", False, "import-refused", "\n".join(lines))
         logger.info(self.last_outcome.describe())
+
+    @keyword('the import refusal should report "${reason}"')
+    def import_refusal_reports(self, reason):
+        """The reason from step-cli's answer or the failed import task's log."""
+        if self.last_outcome is None or self.last_outcome.code != "import-refused":
+            raise AssertionError("No import was refused in this case")
+        # harvest logs some schema errors Debug-formatted, with escaped quotes
+        # (harvest/src/routes/insert_election_event.rs:278-307).
+        message = self.last_outcome.message
+        if reason not in message and reason not in message.replace('\\"', '"'):
+            raise AssertionError(
+                f"The refusal does not report {reason!r}: {self.last_outcome.message[:500]}"
+            )
 
     # Read-back from the product
 
@@ -597,6 +648,30 @@ class BatteryElection:
             if row["winning_position"] is not None
         )
         _equal([name for _, name in winners], list(expected), "Persisted winner order")
+
+    @keyword("archive the election event and remove the local fixture")
+    def archive_and_cleanup(self):
+        """Teardown for cases that start a key ceremony or a tally they do not wait out.
+
+        The trustees' board review reads only events with is_archived = false
+        (windmill/src/postgres/election_event.rs:660-666), so archiving, as the admin
+        portal's Archive action does (MenuActions.tsx:150-156), takes this event's
+        unfinished work out of later cases' way. Teardown runs after the case's own
+        checks. Use it only for an event this case imported itself.
+        """
+        try:
+            if self.event is not None:
+                self.admin.query(
+                    """mutation ($event: uuid!) {
+                      update_sequent_backend_election_event(
+                        where: {id: {_eq: $event}}, _set: {is_archived: true}
+                      ) { affected_rows }
+                    }""",
+                    {"event": self.event},
+                )
+                logger.info("Archived the case's election event.")
+        finally:
+            self.cleanup()
 
     @keyword("remove the local fixture and CLI session")
     def cleanup(self):

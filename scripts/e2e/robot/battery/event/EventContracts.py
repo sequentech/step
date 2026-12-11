@@ -22,6 +22,7 @@ from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Ou
 CONFIGURED_EVENTS = Path(__file__).with_name("configured-events.json")
 FIXTURE_EVENT_ID = "bdb79900-a46f-4539-8eb6-09c428b5e9c9"
 _IMPORTED = {}
+_FAILED = {}
 
 
 def authored_events():
@@ -51,10 +52,11 @@ def _equal(actual, expected, description):
 
 
 def _messages(logs):
+    """The log texts of a task, with quotes unescaped where a log holds a Debug-formatted error."""
     return " ".join(
         entry.get("log_text", "") if isinstance(entry, dict) else str(entry)
         for entry in (logs or [])
-    )
+    ).replace('\\"', '"')
 
 
 @library(scope="SUITE")
@@ -65,6 +67,8 @@ class EventContracts:
     # Configured events shared by read-back suites
 
     def configured(self, name):
+        if name in _FAILED:
+            raise AssertionError(f"Configured event {name} could not be prepared: {_FAILED[name]}")
         if name not in _IMPORTED:
             authored = authored_events()
             if name not in authored:
@@ -72,8 +76,13 @@ class EventContracts:
             election = BatteryElection()
             election.new_event(1)
             author(election, authored[name])
-            election.import_event()
-            election.publish()
+            try:
+                election.import_event()
+                election.publish()
+            except Exception as error:
+                _FAILED[name] = f"{type(error).__name__}: {str(error)[:300]}"
+                election.cleanup()
+                raise
             _IMPORTED[name] = election
             logger.info(f"Configured event {name} was imported as {election.event} and published.")
         return _IMPORTED[name]
@@ -150,7 +159,7 @@ class EventContracts:
     def import_reported(self, reason):
         """The reason a refused import gives, in step-cli's answer or its task log."""
         election = self.election()
-        if election.last_outcome and reason in election.last_outcome.message:
+        if election.last_outcome and reason in election.last_outcome.message.replace('\\"', '"'):
             logger.info(f"step-cli reported: {election.last_outcome.message[:500]}")
             return
         texts = [_messages(row["logs"]) for row in self.failed_tasks()]
@@ -206,17 +215,49 @@ class EventContracts:
             raise AssertionError(f"No failed task of this event reports {reason!r}: {texts[:3]}")
         logger.info(f"The failed ballot generation reported: {found[0][:800]}")
 
-    @keyword("the administrator asks to open online voting for the whole event")
-    def ask_open(self):
+    @keyword("the administrator asks to ${action:open|close} online voting for the whole event")
+    def ask_voting_status(self, action):
         election = self.election()
+        wanted = {"open": "OPEN", "close": "CLOSED"}[action]
         status, output = election.step(
             "update-event-voting-status", "--election-event-id", election.event,
-            "--voting-status", "OPEN", "--voting-channel", "ONLINE", check=False,
+            "--voting-status", wanted, "--voting-channel", "ONLINE", check=False,
         )  # fmt: skip
         refused = status != 0 or re.search(r"^Error!", output, re.MULTILINE)
-        election.last_outcome = Outcome("Opening online voting", not refused, "",
+        election.last_outcome = Outcome(f"Setting online voting to {wanted}", not refused, "",
                                         "\n".join(l for l in output.splitlines() if "rror" in l))  # fmt: skip
         logger.info(election.last_outcome.describe())
+
+    @keyword("the administrator archives the election event")
+    def archive_event(self):
+        """The admin portal's Archive action: an update of the event row as the tenant administrator."""
+        election = self.election()
+        client, hasura = self.tenant_admin()
+        result = hasura.query(
+            """mutation ($id: uuid!) {
+              update_sequent_backend_election_event(where: {id: {_eq: $id}}, _set: {is_archived: true}) { affected_rows }
+            }""",
+            {"id": election.event},
+        )
+        _equal(result["update_sequent_backend_election_event"]["affected_rows"], 1, "Archived events")
+
+    @keyword('the refusal message should be exactly "${text}"')
+    def refusal_exactly(self, text):
+        outcome = self.election().last_outcome
+        if not outcome or outcome.accepted or outcome.message != text:
+            raise AssertionError(f"Expected a refusal reading exactly {text!r}; "
+                                 f"{outcome.describe() if outcome else 'nothing happened'}")  # fmt: skip
+
+    @keyword("no ballot publication should exist for the event")
+    def no_publication(self):
+        election = self.election()
+        rows = election.admin.query(
+            """query ($event: uuid!) {
+              rows: sequent_backend_ballot_publication(where: {election_event_id: {_eq: $event}}) { id }
+            }""",
+            {"event": election.event},
+        )["rows"]
+        _equal(rows, [], "Ballot publications of the event")
 
     @keyword("the stored online voting status of the event should be ${status}")
     def check_event_voting(self, status):
@@ -226,7 +267,13 @@ class EventContracts:
 
     @keyword("voter ${number:\\d+} asks for the cast vote log of the election")
     def ask_cast_vote_log(self, number):
-        election = self.election()
+        self._ask_cast_vote_log(self.election(), number)
+
+    @keyword("in event ${name} voter ${number:\\d+} asks for the cast vote log of the election")
+    def ask_configured_cast_vote_log(self, name, number):
+        self.election().last_outcome = self._ask_cast_vote_log(self.configured(name), number)
+
+    def _ask_cast_vote_log(self, election, number):
         if int(number) not in election.tokens:
             election.sign_in(number)
         query = election.voting.portal_query("listCastVoteMessages")
@@ -246,6 +293,7 @@ class EventContracts:
             logger.info(f"The log listed {listing.get('total')} cast vote messages.")
         election.last_outcome = outcome
         logger.info(outcome.describe())
+        return outcome
 
     @keyword("the request should be accepted")
     def request_accepted(self):
@@ -259,26 +307,26 @@ class EventContracts:
         if not outcome or outcome.accepted:
             raise AssertionError(outcome.describe() if outcome else "No request")
 
-    def voter_realm(self):
-        election = self.election()
+    def voter_realm(self, name):
+        election = self.configured(name)
         realm = election.client.event_realm(election.event)
         return election.client.Keycloak().admin("GET", realm)
 
-    @keyword('the voter sign-in realm of the event should default to the language "${locale}"')
-    def check_realm_locale(self, locale):
-        _equal(self.voter_realm().get("defaultLocale"), locale, "Voter realm default locale")
+    @keyword('in event ${name} the voter sign-in realm should default to the language "${locale}"')
+    def check_realm_locale(self, name, locale):
+        _equal(self.voter_realm(name).get("defaultLocale"), locale, "Voter realm default locale")
 
-    @keyword('the voter sign-in realm should force the language "${code}"')
-    def check_realm_forced(self, code):
-        attributes = self.voter_realm().get("attributes") or {}
+    @keyword('in event ${name} the voter sign-in realm should force the language "${code}"')
+    def check_realm_forced(self, name, code):
+        attributes = self.voter_realm(name).get("attributes") or {}
         _equal(
             (attributes.get("language_detection_policy"), attributes.get("forced_language_code")),
             ("force-default", code), "Voter realm language attributes",
         )  # fmt: skip
 
-    @keyword("the voter sign-in realm should not force a language")
-    def check_realm_not_forced(self):
-        attributes = self.voter_realm().get("attributes") or {}
+    @keyword("in event ${name} the voter sign-in realm should not force a language")
+    def check_realm_not_forced(self, name):
+        attributes = self.voter_realm(name).get("attributes") or {}
         _equal(
             (attributes.get("language_detection_policy"), attributes.get("forced_language_code")),
             (None, None), "Voter realm language attributes",
@@ -330,7 +378,13 @@ class EventContracts:
         client, hasura = self.tenant_admin()
         actual = settings.read(self.tenant_row(hasura, client)[column], path)
         _equal(actual, settings.literal(value), f"Stored tenant {column} {path}")
-        logger.info(f"The product stored tenant {column} {path} = {settings.show(actual)}.")
+        logger.info(f"The tenant row holds {column} {path} = {settings.show(actual)}.")
+
+    @keyword("the current tenant settings are kept to be restored")
+    def remember_tenant(self):
+        client, hasura = self.tenant_admin()
+        if self.original_tenant is None:
+            self.original_tenant = self.tenant_row(hasura, client)
 
     @keyword("restore the tenant settings")
     def restore_tenant(self):

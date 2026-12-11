@@ -37,6 +37,10 @@ FORMS = {
     "candidate": ("sequent_backend_candidate", None),
 }
 SCREENSHOTS = "admin-screenshots"
+SETTINGS_TABS = {"look and feel": "Look & Feel", "integrations": "Integrations", "languages": "LANGUAGES"}
+ADMIN_LANGUAGES = ["en", "es", "cat", "fr", "tl", "gl", "nl", "eu"]
+LANGUAGE_SWITCH = "input.MuiSwitch-input"
+_NORMAL_MODE = {}
 
 
 def select_box(source):
@@ -87,6 +91,7 @@ class AdminPortal:
         config = runtime.bootstrap.email_otp_config(keycloak)
         path = f"{runtime.client.TENANT_REALM}/authentication/config/{config['id']}"
         original = config["config"].get("test-mode", "false")
+        _NORMAL_MODE.setdefault("test-mode", original)
         config["config"]["test-mode"] = "true"
         keycloak.admin("PUT", path, config, expect=(204,))
         try:
@@ -135,6 +140,40 @@ class AdminPortal:
         self.page.locator(f"{AREA_DRAWER} {SAVE}").first.wait_for(timeout=session.TRANSITION_MS)
         self.form, self.owner = "area", "area"
 
+    def _open_settings(self, tab):
+        self.page.goto(f"{self.url}/settings/")
+        self.page.get_by_role("tab", name=SETTINGS_TABS[tab], exact=True).click(
+            timeout=session.TRANSITION_MS
+        )
+        self.form, self.owner = "settings", tab
+
+    @keyword("the tenant administrator opens the ${tab:look and feel|integrations|languages} settings")
+    def open_settings(self, tab):
+        self._open_settings(tab)
+        if tab != "languages":
+            self.page.locator(SAVE).first.wait_for(timeout=session.TRANSITION_MS)
+        else:
+            self.page.locator(LANGUAGE_SWITCH).first.wait_for(timeout=session.TRANSITION_MS)
+
+    def _language_switch(self, code):
+        return self.page.locator(LANGUAGE_SWITCH).nth(ADMIN_LANGUAGES.index(code))
+
+    @keyword('the tenant administrator turns the language "${code}" ${state}')
+    def turn_language(self, code, state):
+        if state not in ("on", "off"):
+            raise ValueError(f"A language is turned on or off, not {state!r}")
+        box = self._language_switch(code)
+        if box.is_checked() == (state == "on"):
+            raise AssertionError(f"The language {code} is already {state}")
+        with self._saved():
+            box.click(force=True)
+
+    @keyword('the language "${code}" should be ${state} in the settings')
+    def check_language(self, code, state):
+        actual = "on" if self._language_switch(code).is_checked() else "off"
+        if actual != state:
+            raise AssertionError(f"The settings show the language {code} {actual}, not {state}")
+
     @keyword("the administrator opens the ${form:event|election|contest} data form")
     def open_form(self, form):
         self._open(form, form)
@@ -173,24 +212,31 @@ class AdminPortal:
     def write(self, text, source):
         self._reveal(bound_input(source)).fill(text)
 
-    @keyword("the administrator saves the form")
-    def save(self):
-        scope = f"{AREA_DRAWER} " if self.form == "area" else ""
+    @contextlib.contextmanager
+    def _saved(self):
         with self.page.expect_response(
             lambda response: response.request.method == "POST"
             and "/v1/graphql" in response.url
             and "mutation" in (response.request.post_data or ""),
             timeout=session.TRANSITION_MS,
         ) as saved:
-            self.page.locator(f"{scope}{SAVE}").first.click()
+            yield
         response = saved.value
         if response.status != 200 or "errors" in response.json():
             raise AssertionError(f"The admin portal's save returned HTTP {response.status} with errors")
+
+    @keyword("the administrator saves the form")
+    def save(self):
+        scope = f"{AREA_DRAWER} " if self.form == "area" else ""
+        with self._saved():
+            self.page.locator(f"{scope}{SAVE}").first.click()
 
     @keyword("the administrator reloads the form")
     def reload(self):
         if self.form == "area":
             self._open_area()
+        elif self.form == "settings":
+            self.open_settings(self.owner)
         else:
             self._open(self.form, self.owner)
 
@@ -218,6 +264,20 @@ class AdminPortal:
         if reason:
             raise AssertionError(f"No screenshot: {reason}")
         session.screenshot(self.page, SCREENSHOTS, name)
+
+    @keyword("the sign-in code step is back to its normal mode")
+    def restore_code_step(self):
+        """Put back the mode seen before the first sign-in, in case a case stopped inside one."""
+        if "test-mode" not in _NORMAL_MODE:
+            return
+        runtime = self.election
+        runtime._runtime()
+        keycloak = runtime.client.Keycloak()
+        config = runtime.bootstrap.email_otp_config(keycloak)
+        if config["config"].get("test-mode") != _NORMAL_MODE["test-mode"]:
+            config["config"]["test-mode"] = _NORMAL_MODE["test-mode"]
+            path = f"{runtime.client.TENANT_REALM}/authentication/config/{config['id']}"
+            keycloak.admin("PUT", path, config, expect=(204,))
 
     @keyword("the admin browser session is closed")
     def close(self):

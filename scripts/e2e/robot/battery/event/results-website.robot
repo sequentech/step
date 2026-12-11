@@ -10,6 +10,7 @@ Documentation    The administrator configures the event's results website with
 Library          ../common/BatteryElection.py
 Library          EventContracts.py
 Test Teardown    Remove the local fixture and CLI session
+Test Timeout     5 minutes
 Test Tags        lane-stack    scope:event.presentation.results_website    admin-authoring    layer:admin-authoring
 
 *** Test Cases ***

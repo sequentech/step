@@ -42,6 +42,11 @@ The voter's access attempts end as
     [Arguments]    ${limit}    ${online}    ${opening}    ${alice}    ${bob}    ${closing}    ${carol}    ${stored}
     When the administrator tries to set online voting of the election to OPEN
     Then the status change outcome should be ${opening}
+    IF    $opening == 'accepted'
+        And the stored online voting status of the election should be OPEN
+    ELSE
+        And the stored online voting status of the election should be NOT_STARTED
+    END
     When voter 1 signs in
     Then the ballot voter 1 receives should show "num_allowed_revotes" as ${limit}
     And the ballot voter 1 receives should show "voting_channels.online" as ${online}
@@ -51,6 +56,13 @@ The voter's access attempts end as
     Then the ballot outcome should be ${bob}
     When the administrator tries to set online voting of the election to CLOSED
     Then the status change outcome should be ${closing}
+    IF    $closing == 'accepted'
+        And the stored online voting status of the election should be CLOSED
+    ELSE IF    $opening == 'accepted'
+        And the stored online voting status of the election should be OPEN
+    ELSE
+        And the stored online voting status of the election should be NOT_STARTED
+    END
     When voter 1 tries to cast a ballot for Carol
     Then the ballot outcome should be ${carol}
     And voter 1 should have ${stored} stored ballots

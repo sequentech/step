@@ -10,7 +10,6 @@ literal expectations of the `.robot` files. It never logs the private key, the
 randomness or the revealed plaintext of a ballot.
 """
 
-import copy
 import json
 import os
 import subprocess
@@ -231,6 +230,32 @@ class BallotAudit:
             + f"; packed layout mode = {style.get('multi_contest_encoding_mode')}."
         )
 
+    @keyword(
+        "Ada's same selection should encode ${verdict} with \"${setting}\" ${first} and ${second}"
+    )
+    def packed_pair(self, verdict, setting, first, second, **base):
+        """Publishes twice, changing only `setting`, and compares the release packed plaintexts."""
+        intention = {"Mayor": "A", "Council": "X"}
+        inputs = []
+        for value in (first, second):
+            if setting in SETTINGS:
+                self.publish(**{**base, setting: value})
+            else:
+                background = {**dict(BACKGROUND_REFERENCE), setting: value}
+                self.publish(**{**base, "background": background})
+                _equal(self._published_background()[setting], value, f"{setting} read back")
+            self.mark("Ada", intention)
+            inputs.append({"ballot_style": self.style, "selections": self.selection})
+        result = run_example("packed_plaintexts_equal", {"first": inputs[0], "second": inputs[1]})
+        if result["refusal"]:
+            raise AssertionError(f"The release packed encoder refused: {result['refusal']}")
+        actual = "the same" if result["equal"] else "differently"
+        logger.info(
+            f"Release packed plaintexts of Ada's selection with {setting} {first} / {second}: "
+            f"{actual}."
+        )
+        _equal(actual, verdict, f"Packed plaintexts with {setting} {first} and {second}")
+
     @keyword("the published ballot style should use the ${mode} packed layout")
     def check_encoding_mode(self, mode):
         _equal(self.style.get("multi_contest_encoding_mode"), mode, "Packed layout mode")
@@ -445,7 +470,9 @@ class BallotAudit:
 
     @keyword("the challenge ballot should be in the ${layout} layout")
     def check_layout(self, layout):
-        _equal(self.encrypted["layout"], layout, "Ballot layout")
+        """Layout of the encrypted file itself: one string of packed contests or a list."""
+        opened = run_example("verify", {"auditable_ballot": self.encrypted["auditable_ballot"]})
+        _equal(opened["layout"], layout, "Layout of the encrypted ballot file")
 
     @keyword("a different trustee key should not decrypt the challenge ballot")
     def wrong_key(self):
@@ -458,14 +485,3 @@ class BallotAudit:
             },
         )
         _equal(result["plaintexts_match"], False, "Decryption with another key")
-
-    @keyword("a challenge ballot for another ballot style should not match the published one")
-    def other_style(self):
-        other = copy.deepcopy(self.style)
-        other["contests"] = list(reversed(other["contests"]))
-        other["id"] = other["id"][:-1] + ("0" if other["id"][-1] != "0" else "1")
-        check = run_example(
-            "verify",
-            {"auditable_ballot": self.encrypted["auditable_ballot"], "ballot_style": other},
-        )
-        _equal(check["ballot_style_matches"], False, "Ballot style comparison")

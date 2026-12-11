@@ -44,6 +44,8 @@ and MUI is `@mui/material` 7.3.2 (versions from `packages/yarn.lock`).
 | Select value | hidden `input[name="<source>"]` | `@mui/material/Select/SelectInput.js:481-490` |
 | Switch | `input[name="<source>"]` (checked state) | `ra-ui-materialui/src/input/BooleanInput.tsx:84-89` |
 | Text | `input[name="<source>"]` or `textarea[name="<source>"]` | `ra-ui-materialui/src/input/TextInput.tsx:72` |
+| Tenant settings | `/settings/`, tab named `Look & Feel`, `Integrations` or `LANGUAGES` | `screens/SettingsScreen.tsx:57-108`; `translations/en.ts` `electionTypeScreen.tabs` |
+| Language switches | the n-th `input.MuiSwitch-input` on the Languages tab, n from the order en, es, cat, fr, tl, gl, nl, eu; a toggle saves at once | `resources/Settings/SettingsLanguages.tsx:38`, `:155-160`; order `services/i18n.ts:39-48` through `ui-core/src/services/i18n.ts:242` |
 | Save | first button in `.RaToolbar-root`; done when the portal's GraphQL mutation answers without errors | `ra-ui-materialui/src/form/Toolbar.tsx:99`; event `EditElectionEventDataForm.tsx:1213-1219`, election `Election/ElectionDataForm.tsx:619-627`, contest `Contest/EditContestDataForm.tsx:653`, candidate `Candidate/CandidateDataForm.tsx:378`, area `Area/FormContent.tsx:158-161` |
 
 ## Fields driven through a form
@@ -61,6 +63,15 @@ and MUI is `@mui/material` 7.3.2 (versions from `packages/yarn.lock`).
 | `candidate` | `type` | a text | `Candidate/CandidateDataForm.tsx:432` |
 | `candidate.presentation` | `is_category_list` | on, off | `Candidate/CandidateDataForm.tsx:446` |
 | `area` | `description` | a text (stored only: the release ballot style has no area description) | `Area/FormContent.tsx:170` |
+
+| `tenant.theme` | `logo_url`, `css` | a text each | `resources/Settings/SettingsLookAndFeel.tsx:106-118` |
+| `tenant.settings` | `help_links` | a JSON list (stored row only: the form re-renders it from its own state) | `SettingsLookAndFeel.tsx:119-125` |
+| `tenant.settings` | `gapi_key`, `gapi_email` | a JSON object, an address (stored row only: the screen clears its inputs after saving) | `resources/Settings/SettingsIntegrations.tsx:111-121`, cleared at `:84-88` |
+| `tenant.settings` | `language_conf` | French turned on | `resources/Settings/SettingsLanguages.tsx:155-160` |
+
+The tenant's `sms` and `mail` switches are always disabled on release (`SettingsTemplates.tsx:80-82`) and
+`schedules` / `schedulesIds` have no release screen; those rows, and `i18n` (its Localization drawer is not
+driven here), keep the persistence contract in `../event/tenant.robot`.
 
 Fields with no 10.1 form binding keep their import and publication contract cases elsewhere in the
 battery and are not relabelled here.

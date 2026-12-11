@@ -9,6 +9,7 @@ Documentation    The election event record itself: identifiers, labels, audit li
 ...              exercised with real ballots in voting-channels.robot.
 Library          ../common/BatteryElection.py
 Library          EventContracts.py
+Test Timeout     10 minutes
 Test Tags        lane-stack    contract    layer:import-persistence-publication-contract
 
 *** Test Cases ***

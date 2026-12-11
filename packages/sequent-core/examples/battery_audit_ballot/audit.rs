@@ -12,11 +12,11 @@ use sequent_core::ballot::{
     StringifiedPeriodDates,
 };
 use sequent_core::ballot_codec::multi_ballot::test_multi_contest_reencoding;
-use sequent_core::ballot_codec::BigUIntCodec;
 use sequent_core::ballot_style::create_ballot_style;
 use sequent_core::encrypt::{
-    encrypt_decoded_contest, encrypt_decoded_multi_contest, hash_ballot,
-    hash_multi_ballot, verify_auditable_ballot_ciphertexts,
+    encode_to_plaintext_decoded_multi_contest, encrypt_decoded_contest,
+    encrypt_decoded_multi_contest, hash_ballot, hash_multi_ballot,
+    verify_auditable_ballot_ciphertexts,
     verify_auditable_multi_ballot_ciphertext,
 };
 use sequent_core::error::BallotError;
@@ -28,7 +28,6 @@ use sequent_core::plaintext::{
 };
 use sequent_core::serialization::base64::{Base64Deserialize, Base64Serialize};
 use sequent_core::types::hasura::core as hasura;
-use sequent_core::util::normalize_vote::normalize_vote_contest;
 use sequent_core::util::voting_screen::{
     check_voting_error_dialog_util, check_voting_not_allowed_next_util,
 };
@@ -421,29 +420,40 @@ fn publish(request: &Value) -> Result<Value> {
     })
 }
 
-/// The portal's `interpretContestSelection` (`test_contest_reencoding_js`).
-fn reencode_single(
-    selection: &DecodedVoteContest,
+/// Single-contest selections go through the release native path a ballot
+/// takes (`encrypt_decoded_contest`, then `map_to_decoded_contest`) on a
+/// disposable challenge. The portal re-encodes in the wasm binding instead
+/// (`test_contest_reencoding_js`); that binding is not called here.
+fn decode_single(
+    selections: &Vec<DecodedVoteContest>,
     style: &BallotStyle,
-) -> Result<DecodedVoteContest, String> {
-    let contest = style
-        .contests
-        .iter()
-        .find(|contest| contest.id == selection.contest_id)
-        .ok_or_else(|| format!("No contest {}", selection.contest_id))?;
-    if contest.is_acclaimed() {
-        return Ok(selection.clone());
-    }
-    let bigint = contest.encode_plaintext_contest_bigint(selection)?;
-    let decoded = contest.decode_plaintext_contest_bigint(&bigint)?;
-    let invalid_ids = contest.get_invalid_candidate_ids();
-    let algorithm = contest.get_counting_algorithm();
-    if normalize_vote_contest(selection, algorithm, true, &invalid_ids)
-        != normalize_vote_contest(&decoded, algorithm, true, &invalid_ids)
-    {
-        return Err("Consistency check failed".to_string());
-    }
-    Ok(decoded)
+) -> Result<Vec<DecodedVoteContest>, String> {
+    let ballot = encrypt_decoded_contest::<C>(&RistrettoCtx, selections, style)
+        .map_err(|error| format!("{error:?}"))?;
+    map_to_decoded_contest::<C>(&ballot)
+}
+
+/// Whether the release packed plaintexts of two inputs are equal. Only the
+/// verdict leaves this function.
+fn packed_plaintexts_equal(request: &Value) -> Result<Value> {
+    let encode = |name: &str| -> Result<Result<[u8; 30], String>> {
+        let input: Value = field(request, name)?;
+        let style: BallotStyle = field(&input, "ballot_style")?;
+        let selections: Vec<DecodedVoteContest> = field(&input, "selections")?;
+        Ok(
+            encode_to_plaintext_decoded_multi_contest(&selections, &style)
+                .map(|(plaintext, _)| plaintext)
+                .map_err(|error| format!("{error:?}")),
+        )
+    };
+    Ok(match (encode("first")?, encode("second")?) {
+        (Ok(first), Ok(second)) => {
+            json!({ "equal": first == second, "refusal": null })
+        }
+        (Err(error), _) | (_, Err(error)) => {
+            json!({ "equal": null, "refusal": error })
+        }
+    })
 }
 
 fn screen(request: &Value) -> Result<Value> {
@@ -454,10 +464,7 @@ fn screen(request: &Value) -> Result<Value> {
         &style,
     )?;
     let reencoded = match layout {
-        Layout::SingleContest => selections
-            .iter()
-            .map(|selection| reencode_single(selection, &style))
-            .collect(),
+        Layout::SingleContest => decode_single(&selections, &style),
         Layout::MultipleContests => {
             test_multi_contest_reencoding(&selections, &style)
         }
@@ -496,6 +503,7 @@ pub fn run(command: &str, request: &Value) -> Result<Value> {
         "decrypt" => decrypt(request),
         "publish" => publish(request),
         "screen" => screen(request),
+        "packed_plaintexts_equal" => packed_plaintexts_equal(request),
         other => bail!("Unknown command {other:?}"),
     }
 }

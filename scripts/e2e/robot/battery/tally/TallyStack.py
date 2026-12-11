@@ -24,6 +24,9 @@ from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Ou
 CANDIDATES = ("Alice", "Bob", "Carol")
 CHANNELS = ("PAPER", "POSTAL", "IN_PERSON")
 ERROR_LINE = re.compile(r"^Error!.*$", re.MULTILINE)
+SHARED_STATE = ("event", "elections", "contest", "names", "area_ids", "area_names", "voters", "tag", "document", "overlay")
+_SHARED = {}
+_SHARED_FAILURES = {}
 
 
 def _equal(actual, expected, description):
@@ -112,6 +115,52 @@ class TallyStack(BatteryElection):
             self.voter_areas.append((area, [n.strip() for n in preference.split(">")]))
         self.electorate = len(self.voter_areas)
 
+    # Events shared by read-only cases of one suite
+
+    def _author_shared(self, name):
+        self.mayoral_election("plurality-at-large")
+        if name == "authored areas":
+            self.flat_areas()
+            self.area_setting("North", "type", "ward")
+            self.area_setting("North", "labels", '{"district": "north"}')
+            self.area_setting("North", "annotations", '{"weight": 3, "tally_operation": "process-ballots-all"}')
+            self.area_setting("South", "annotations", '{"tally_operation": "skip-candidate-results"}')
+            self.area_setting("North", "presentation.allow_early_voting", "allow_early_voting")
+            self.area_setting("South", "presentation.allow_early_voting", "no_early_voting")
+            self.set_fixture_setting("contest", "presentation.over_vote_policy", "not-allowed-with-msg-and-disable")
+        elif name == "nested areas":
+            self.nested_areas()
+        elif name == "over-votes allowed":
+            self.flat_areas()
+            self.set_fixture_setting("contest", "presentation.over_vote_policy", "allowed")
+        else:
+            raise ValueError(f"No shared event named {name!r}")
+        return name != "nested areas"
+
+    @keyword('the shared "${name}" event')
+    def shared_event(self, name):
+        """Import (and, where the cases read a ballot style, publish) one event per configuration and
+        suite run; read-only cases reuse it. Every case still runs on its own: the first to ask imports it."""
+        if name in _SHARED_FAILURES:
+            raise AssertionError(f"The shared {name!r} event could not be prepared: {_SHARED_FAILURES[name]}")
+        if name not in _SHARED:
+            try:
+                publish = self._author_shared(name)
+                self.import_event()
+                if publish:
+                    self.key_ceremony()
+                    self.publish()
+            except Exception as error:
+                _SHARED_FAILURES[name] = f"{type(error).__name__}: {str(error)[:300]}"
+                raise
+            _SHARED[name] = {key: getattr(self, key) for key in SHARED_STATE}
+            logger.info(f"Prepared the shared {name!r} event:\n" + self.overlay_text())
+        else:
+            self._runtime()
+            for key, value in _SHARED[name].items():
+                setattr(self, key, value)
+            logger.info(f"Reusing the shared {name!r} event:\n" + self.overlay_text())
+
     # Import with an area-by-area census
 
     @keyword("the administrator imports the election event")
@@ -121,8 +170,8 @@ class TallyStack(BatteryElection):
             raise AssertionError(f"The import was refused:\n{output[-1500:]}")
         self.event = self.client.StepCli.last_id(output)
         self.voting_portal = self.voting.Portal(self.event, self.cli)
-        (election,) = self.stored_rows("election", "id external_id")
-        self.election = election["id"]
+        self.elections = self.stored_rows("election", "id external_id")
+        (election,) = self.elections
         (contest,) = self.stored_rows("contest", "id")
         self.contest = contest["id"]
         candidates = self.stored_rows("candidate", "id presentation")
@@ -316,6 +365,20 @@ class TallyStack(BatteryElection):
             )
         logger.info(outcome.describe())
 
+    @keyword("the last request should be refused")
+    def refused(self):
+        """For harvest routes that answer with plain text, which Hasura does not pass on
+        (packages/harvest/src/routes/tally_sheets.rs:153-162,298-309; keys_ceremony.rs:262-336),
+        the refusal is asserted together with the stored state it leaves."""
+        outcome = self.last_outcome
+        if outcome is None or outcome.accepted:
+            raise AssertionError(f"Expected a refusal; {outcome.describe() if outcome else 'nothing was requested'}")
+        logger.info(outcome.describe())
+
+    @keyword("no tally sheet is stored for the event")
+    def no_sheets(self):
+        _equal(len(self.stored_sheets()), 0, "Stored tally sheets")
+
     # Tally
 
     def _start_tally(self, configuration=None):
@@ -446,15 +509,23 @@ class TallyStack(BatteryElection):
 
     @keyword("the stored results of Region include the roll-up ${text}")
     def region_rollup(self, text):
-        """Region has its own (empty) result and the roll-up of its children, stored under one area."""
-        found = self._area_rows("Region")
-        for name, votes in _counts(text).items():
-            if votes not in found.get(name, []):
-                raise AssertionError(f"Region roll-up: {name} {votes} not among stored {found}")
+        """Region's own result (no ballots of its own) and the roll-up of its children share Region's area id.
 
-    @keyword("no stored result belongs to an area named Region")
-    def no_region(self):
-        _equal("Region" in self.area_ids, False, "An area named Region exists")
+        save_results stores area rows without telling the two apart
+        (packages/windmill/src/services/ceremonies/results.rs:121-215), so each candidate must have
+        exactly the roll-up figure plus, at most, Region's own zero.
+        """
+        found = self._area_rows("Region")
+        expected = _counts(text)
+        _equal(sorted(found), sorted(expected), "Candidates in Region's stored results")
+        for name, votes in expected.items():
+            if sorted(found[name]) not in ([votes], sorted([0, votes])):
+                raise AssertionError(f"Region roll-up: {name} should read {votes}, stored rows read {found[name]}")
+
+    @keyword("the stored area results come only from North and South")
+    def only_leaf_results(self):
+        stored = {self._area_name(row["area_id"]) for row in self.results["areas"]}
+        _equal(sorted(stored), ["North", "South"], "Areas with stored results")
 
     # Key ceremonies
 
@@ -473,6 +544,14 @@ class TallyStack(BatteryElection):
             return
         self.ceremony = self.client.StepCli.last_id(output)
         self.last_outcome = Outcome("Starting the key ceremony", True)
+
+    @keyword("the event has ${count} stored key ceremonies")
+    def ceremony_count(self, count):
+        rows = self.admin.query(
+            "query ($event: uuid!) { rows: sequent_backend_keys_ceremony(where: {election_event_id: {_eq: $event}}) { id } }",
+            {"event": self.event},
+        )["rows"]
+        _equal(len(rows), int(count), "Stored key ceremonies")
 
     @keyword("the key ceremony should be started")
     def ceremony_started(self):

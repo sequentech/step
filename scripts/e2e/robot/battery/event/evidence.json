@@ -34,28 +34,6 @@
  },
  {
   "scope": "event.presentation",
-  "field": "automatic_recount_policy",
-  "value": "enabled",
-  "layer": "import-persistence-publication-contract",
-  "state": "read-back",
-  "kind": "configurable",
-  "suite": "scripts/e2e/robot/battery/event/event-presentation-policies.robot",
-  "case": "The published ballot keeps automatic recount enabled",
-  "rationale": "Imported through step-cli, read back from the stored event row (Hasura) and from the published ballot style, which embeds the typed ElectionEventPresentation (sequent-core ballot_style.rs:60, :155); storage and publication contract, not voter UI behaviour."
- },
- {
-  "scope": "event.presentation",
-  "field": "automatic_recount_policy",
-  "value": "disabled",
-  "layer": "import-persistence-publication-contract",
-  "state": "read-back",
-  "kind": "configurable",
-  "suite": "scripts/e2e/robot/battery/event/event-presentation-policies.robot",
-  "case": "The published ballot keeps automatic recount disabled",
-  "rationale": "Imported through step-cli, read back from the stored event row (Hasura) and from the published ballot style, which embeds the typed ElectionEventPresentation (sequent-core ballot_style.rs:60, :155); storage and publication contract, not voter UI behaviour."
- },
- {
-  "scope": "event.presentation",
   "field": "ceremonies_policy",
   "value": "manual-ceremonies",
   "layer": "import-persistence-publication-contract",
@@ -1240,7 +1218,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
   "case": "Forcing the default language sets the voter realm's default and forced language",
-  "rationale": "Import with force-default sets the event's voter realm default locale and forced language attributes (windmill services/import/import_election_event.rs:1567-1571, :1142-1154); read from Keycloak's admin API, with a matched browser-detect case that differs only in the policy."
+  "rationale": "Import with force-default sets the event's voter realm default locale and forced language attributes (windmill services/import/import_election_event.rs:1567-1571, :1142-1154); read from Keycloak's admin API, on configured event A (force-default, French default); configured event B (browser-detect, English only) is the contrast, which differs in the default and offered languages too, so only the forced-language attributes are compared between them."
  },
  {
   "scope": "presentation.language_conf",
@@ -1251,7 +1229,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
   "case": "Detecting the browser language leaves the voter realm without a forced language",
-  "rationale": "Import with force-default sets the event's voter realm default locale and forced language attributes (windmill services/import/import_election_event.rs:1567-1571, :1142-1154); read from Keycloak's admin API, with a matched browser-detect case that differs only in the policy."
+  "rationale": "Import with force-default sets the event's voter realm default locale and forced language attributes (windmill services/import/import_election_event.rs:1567-1571, :1142-1154); read from Keycloak's admin API, on configured event A (force-default, French default); configured event B (browser-detect, English only) is the contrast, which differs in the default and offered languages too, so only the forced-language attributes are compared between them."
  },
  {
   "scope": "presentation.language_conf",
@@ -1262,7 +1240,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
   "case": "Forcing the default language sets the voter realm's default and forced language",
-  "rationale": "Import with force-default sets the event's voter realm default locale and forced language attributes (windmill services/import/import_election_event.rs:1567-1571, :1142-1154); read from Keycloak's admin API, with a matched browser-detect case that differs only in the policy."
+  "rationale": "Import with force-default sets the event's voter realm default locale and forced language attributes (windmill services/import/import_election_event.rs:1567-1571, :1142-1154); read from Keycloak's admin API, on configured event A (force-default, French default); configured event B (browser-detect, English only) is the contrast, which differs in the default and offered languages too, so only the forced-language attributes are compared between them."
  },
  {
   "scope": "event.presentation",
@@ -1273,7 +1251,7 @@
   "kind": "container",
   "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
   "case": "Forcing the default language sets the voter realm's default and forced language",
-  "rationale": "Import with force-default sets the event's voter realm default locale and forced language attributes (windmill services/import/import_election_event.rs:1567-1571, :1142-1154); read from Keycloak's admin API, with a matched browser-detect case that differs only in the policy."
+  "rationale": "Import with force-default sets the event's voter realm default locale and forced language attributes (windmill services/import/import_election_event.rs:1567-1571, :1142-1154); read from Keycloak's admin API, on configured event A (force-default, French default); configured event B (browser-detect, English only) is the contrast, which differs in the default and offered languages too, so only the forced-language attributes are compared between them."
  },
  {
   "scope": "event.presentation",
@@ -1284,7 +1262,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
   "case": "A locked-down event cannot publish its ballot",
-  "rationale": "harvest generate-ballot-publication refuses a locked-down event (harvest routes/ballot_publication.rs:122-144); the matched not-locked-down case publishes."
+  "rationale": "harvest generate-ballot-publication refuses a locked-down event (harvest src/routes/ballot_publication.rs:155-160). That refusal is plain text and loses its wording through Hasura, so the case checks the refusal and that no ballot publication was created; the matched not-locked-down case publishes."
  },
  {
   "scope": "event.presentation",
@@ -1295,7 +1273,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
   "case": "An event that is not locked down publishes its ballot",
-  "rationale": "harvest generate-ballot-publication refuses a locked-down event (harvest routes/ballot_publication.rs:122-144); the matched not-locked-down case publishes."
+  "rationale": "harvest generate-ballot-publication refuses a locked-down event (harvest src/routes/ballot_publication.rs:155-160). That refusal is plain text and loses its wording through Hasura, so the case checks the refusal and that no ballot publication was created; the matched not-locked-down case publishes."
  },
  {
   "scope": "event.presentation",
@@ -1306,7 +1284,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
   "case": "The service gives a voter the cast vote log when the policy shows its tab",
-  "rationale": "harvest list-cast-vote-messages refuses voters when the event hides the log tab (harvest routes/voter_electoral_log.rs:86-106); the matched show-logs-tab case is accepted."
+  "rationale": "harvest list-cast-vote-messages refuses voters when the event hides the log tab (harvest routes/voter_electoral_log.rs:86-106); the matched show-logs-tab case is accepted. Read on configured events A (show-logs-tab) and B (hide-logs-tab)."
  },
  {
   "scope": "event.presentation",
@@ -1317,7 +1295,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
   "case": "The service refuses a voter the cast vote log when the policy hides its tab",
-  "rationale": "harvest list-cast-vote-messages refuses voters when the event hides the log tab (harvest routes/voter_electoral_log.rs:86-106); the matched show-logs-tab case is accepted."
+  "rationale": "harvest list-cast-vote-messages refuses voters when the event hides the log tab (harvest routes/voter_electoral_log.rs:86-106); the matched show-logs-tab case is accepted. Read on configured events A (show-logs-tab) and B (hide-logs-tab)."
  },
  {
   "scope": "event",
@@ -1327,8 +1305,8 @@
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
-  "case": "An archived event does not open and takes no ballots",
-  "rationale": "An archived event skips voting status changes (windmill services/election_event_status.rs:160-163) and the cast path refuses its ballots (windmill services/insert_cast_vote.rs:1120-1124); matched non-archived case opens and accepts."
+  "case": "An archived event takes no ballots and keeps its voting status",
+  "rationale": "The event is prepared and opened, then archived with the admin portal's Archive action (admin-portal src/components/menu/items/election-events/MenuActions.tsx:150-157, an update of the event row as the tenant administrator). The cast path refuses its ballot with the message \"Election event is archived\" (windmill src/services/insert_cast_vote.rs:1120-1124, returned as JSON by harvest src/routes/insert_cast_vote.rs:146-150) and a request to close voting is skipped (windmill src/services/election_event_status.rs:160-163); the matched non-archived case takes the ballot and closes."
  },
  {
   "scope": "event",
@@ -1338,8 +1316,8 @@
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
-  "case": "An event that is not archived opens and takes a ballot",
-  "rationale": "An archived event skips voting status changes (windmill services/election_event_status.rs:160-163) and the cast path refuses its ballots (windmill services/insert_cast_vote.rs:1120-1124); matched non-archived case opens and accepts."
+  "case": "An event that is not archived takes a ballot and closes on request",
+  "rationale": "The event is prepared and opened, then archived with the admin portal's Archive action (admin-portal src/components/menu/items/election-events/MenuActions.tsx:150-157, an update of the event row as the tenant administrator). The cast path refuses its ballot with the message \"Election event is archived\" (windmill src/services/insert_cast_vote.rs:1120-1124, returned as JSON by harvest src/routes/insert_cast_vote.rs:146-150) and a request to close voting is skipped (windmill src/services/election_event_status.rs:160-163); the matched non-archived case takes the ballot and closes."
  },
  {
   "scope": "event",
@@ -1350,7 +1328,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
   "case": "An administrator without the event's permission label cannot import it",
-  "rationale": "harvest import-election-event refuses a label outside the importing administrator's permission labels (harvest routes/insert_election_event.rs:60-75, :320-334); an empty label is stored as none (windmill postgres/election_event.rs:90-95)."
+  "rationale": "harvest import-election-event refuses a label outside the importing administrator's permission labels (harvest src/routes/insert_election_event.rs:60-75) and records the reason in the import task (:320-328, update_fail at windmill src/services/tasks_execution.rs:464-470), where the case reads it; no event is stored."
  },
  {
   "scope": "event",
@@ -1658,7 +1636,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/voting-channels.robot",
   "case": "An election that offers online voting accepts an online ballot",
-  "rationale": "The cast path refuses a ballot through a channel the election does not offer (windmill services/insert_cast_vote.rs:1153-1167); the same voter and ballot are accepted in the matched case that differs only in the online flag."
+  "rationale": "The cast path refuses a ballot through a channel the election does not offer (windmill src/services/insert_cast_vote.rs:1160-1166); harvest returns it with the code as its whole message (harvest src/routes/insert_cast_vote.rs:151-155), which the case checks exactly, unlike the descriptive status refusals (insert_cast_vote.rs:1010-1068). The matched case differs only in the online flag and is accepted."
  },
  {
   "scope": "voting_channels",
@@ -1669,7 +1647,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/voting-channels.robot",
   "case": "An election that does not offer online voting refuses an online ballot",
-  "rationale": "The cast path refuses a ballot through a channel the election does not offer (windmill services/insert_cast_vote.rs:1153-1167); the same voter and ballot are accepted in the matched case that differs only in the online flag."
+  "rationale": "The cast path refuses a ballot through a channel the election does not offer (windmill src/services/insert_cast_vote.rs:1160-1166); harvest returns it with the code as its whole message (harvest src/routes/insert_cast_vote.rs:151-155), which the case checks exactly, unlike the descriptive status refusals (insert_cast_vote.rs:1010-1068). The matched case differs only in the online flag and is accepted."
  },
  {
   "scope": "voting_channels",
@@ -2311,17 +2289,6 @@
  },
  {
   "scope": "event.presentation",
-  "field": "automatic_recount_policy",
-  "value": "refused: \"robot-sometimes\"",
-  "layer": "expected-refusal",
-  "state": "observed",
-  "kind": "configurable",
-  "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
-  "case": "The import refuses an unknown automatic recount policy",
-  "rationale": "The import is refused: windmill validates the event presentation and channels with the typed release structs (sequent-core types/hasura/extra.rs:34-62, called from windmill postgres/election_event.rs:53) and candidates likewise (extra.rs:101-110, windmill postgres/candidate.rs:96); the case finds the reason in the import task log and checks no election was stored."
- },
- {
-  "scope": "event.presentation",
   "field": "ceremonies_policy",
   "value": "refused: \"robot-ceremonies\"",
   "layer": "expected-refusal",
@@ -2879,7 +2846,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps text messages enabled",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release Templates tab shows sms and mail as switches that are always disabled (admin-portal src/resources/Settings/SettingsTemplates.tsx:80-82), so no supported screen changes them."
  },
  {
   "scope": "tenant.settings",
@@ -2890,7 +2857,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps text messages disabled",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release Templates tab shows sms and mail as switches that are always disabled (admin-portal src/resources/Settings/SettingsTemplates.tsx:80-82), so no supported screen changes them."
  },
  {
   "scope": "tenant.settings",
@@ -2901,7 +2868,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps email enabled",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release Templates tab shows sms and mail as switches that are always disabled (admin-portal src/resources/Settings/SettingsTemplates.tsx:80-82), so no supported screen changes them."
  },
  {
   "scope": "tenant.settings",
@@ -2912,7 +2879,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps email disabled",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release Templates tab shows sms and mail as switches that are always disabled (admin-portal src/resources/Settings/SettingsTemplates.tsx:80-82), so no supported screen changes them."
  },
  {
   "scope": "tenant.settings",
@@ -2923,7 +2890,7 @@
   "kind": "container",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps help links with translated titles",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release writer is the admin portal form at admin-portal src/resources/Settings/SettingsLookAndFeel.tsx:119-125; it is also driven in the browser in admin/tenant-settings-forms.robot."
  },
  {
   "scope": "tenant.settings",
@@ -2934,7 +2901,7 @@
   "kind": "container",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps an empty help link list",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release writer is the admin portal form at admin-portal src/resources/Settings/SettingsLookAndFeel.tsx:119-125; it is also driven in the browser in admin/tenant-settings-forms.robot."
  },
  {
   "scope": "tenant.settings",
@@ -2945,7 +2912,7 @@
   "kind": "container",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps its interface text overrides",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release writer is the admin portal form at admin-portal src/resources/Settings/SettingsLocalization.tsx:165-180 (not driven by the battery)."
  },
  {
   "scope": "tenant.settings",
@@ -2956,7 +2923,7 @@
   "kind": "container",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps English and French as its languages",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release writer is the admin portal form at admin-portal src/resources/Settings/SettingsLanguages.tsx:155-160 (switches) and 81-130 (saves); it is also driven in the browser in admin/tenant-settings-forms.robot."
  },
  {
   "scope": "tenant.settings",
@@ -2967,7 +2934,7 @@
   "kind": "container",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps a scheduled date",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. No release screen or service writes or reads it; it is declared only in ui-core src/types/TenantSettings.ts:25."
  },
  {
   "scope": "tenant.settings",
@@ -2978,7 +2945,7 @@
   "kind": "container",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps its scheduled date identifiers",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. No release screen or service writes or reads it; it is declared only in ui-core src/types/TenantSettings.ts:26."
  },
  {
   "scope": "tenant.settings",
@@ -2989,7 +2956,7 @@
   "kind": "container",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps an empty scheduled date identifier list",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. No release screen or service writes or reads it; it is declared only in ui-core src/types/TenantSettings.ts:26."
  },
  {
   "scope": "tenant.settings",
@@ -3000,7 +2967,7 @@
   "kind": "container",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps a synthetic Google API key object",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release writer is the admin portal form at admin-portal src/resources/Settings/SettingsIntegrations.tsx:111-116; it is also driven in the browser in admin/tenant-settings-forms.robot."
  },
  {
   "scope": "tenant.settings",
@@ -3011,7 +2978,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps the Google API account email",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release writer is the admin portal form at admin-portal src/resources/Settings/SettingsIntegrations.tsx:117-121; it is also driven in the browser in admin/tenant-settings-forms.robot."
  },
  {
   "scope": "tenant.theme",
@@ -3022,7 +2989,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps the logo address",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release writer is the admin portal form at admin-portal src/resources/Settings/SettingsLookAndFeel.tsx:106-111; it is also driven in the browser in admin/tenant-settings-forms.robot."
  },
  {
   "scope": "tenant.theme",
@@ -3033,7 +3000,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps the style sheet",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release writer is the admin portal form at admin-portal src/resources/Settings/SettingsLookAndFeel.tsx:112-118; it is also driven in the browser in admin/tenant-settings-forms.robot."
  },
  {
   "scope": "tenant.theme",
@@ -3044,6 +3011,160 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/event/tenant.robot",
   "case": "The stored tenant keeps an empty style sheet",
-  "rationale": "Saved as the tenant administrator through Hasura's tenant update (admin-user update permission, hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml), the path the admin portal Settings pages use, and read back as the same administrator; the teardown restores the tenant. Admin authoring and storage contract."
+  "rationale": "Persistence contract through the product's permission layer: the tenant administrator's own token (not the Hasura admin secret) sends the same update the admin portal sends (hasura/metadata/databases/backend-db/tables/sequent_backend_tenant.yaml:126-146, admin-user update permission); the case requires exactly one updated row and reads the row back as that administrator, so it fails if the column or permission is missing. It shows the tenant record keeps the value, not that any screen or service uses it. The release writer is the admin portal form at admin-portal src/resources/Settings/SettingsLookAndFeel.tsx:112-118; it is also driven in the browser in admin/tenant-settings-forms.robot."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "logo_url",
+  "value": "address",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+  "case": "The voting portal header shows the event's own logo",
+  "rationale": "Observed in the release voting portal in a real browser: the portal reads the branding from the published ballot style (voting-portal/src/App.tsx:87-89) and applies it (header logo: App.tsx:116, ui-core/src/services/pageBranding.ts:25-32). The voter's choice is fixed (Alice alone) and her challenged ballot, decoded with release sequent-core, must select her candidate ID in every case."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "logo_url",
+  "value": "absent",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+  "case": "Without an event logo the voting portal header shows the platform logo and version",
+  "rationale": "Observed in the release voting portal in a real browser: the portal reads the branding from the published ballot style (voting-portal/src/App.tsx:87-89) and applies it (header logo: App.tsx:116, ui-core/src/services/pageBranding.ts:25-32). The voter's choice is fixed (Alice alone) and her challenged ballot, decoded with release sequent-core, must select her candidate ID in every case."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "platform_branding_policy",
+  "value": "show",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+  "case": "Without an event logo the voting portal header shows the platform logo and version",
+  "rationale": "Observed in the release voting portal in a real browser: the portal reads the branding from the published ballot style (voting-portal/src/App.tsx:87-89) and applies it (header logo: App.tsx:116, ui-core/src/services/pageBranding.ts:25-32; version: components/EventBranding/EventBranding.tsx:28-29). The voter's choice is fixed (Alice alone) and her challenged ballot, decoded with release sequent-core, must select her candidate ID in every case."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "platform_branding_policy",
+  "value": "hide",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+  "case": "With platform branding hidden the voting portal header shows a blank logo and no version",
+  "rationale": "Observed in the release voting portal in a real browser: the portal reads the branding from the published ballot style (voting-portal/src/App.tsx:87-89) and applies it (header logo: App.tsx:116, ui-core/src/services/pageBranding.ts:25-32; version: components/EventBranding/EventBranding.tsx:28-29). The voter's choice is fixed (Alice alone) and her challenged ballot, decoded with release sequent-core, must select her candidate ID in every case."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "page_title",
+  "value": "text",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+  "case": "The voting portal browser tab shows the event's page title",
+  "rationale": "Observed in the release voting portal in a real browser: the portal reads the branding from the published ballot style (voting-portal/src/App.tsx:87-89) and applies it (tab title: pageBranding.ts:78-90, App.tsx:177). The voter's choice is fixed (Alice alone) and her challenged ballot, decoded with release sequent-core, must select her candidate ID in every case."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "favicon_url",
+  "value": "address",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+  "case": "The voting portal browser tab shows the event's icon",
+  "rationale": "Observed in the release voting portal in a real browser: the portal reads the branding from the published ballot style (voting-portal/src/App.tsx:87-89) and applies it (tab icon: pageBranding.ts:56-76, App.tsx:177). The voter's choice is fixed (Alice alone) and her challenged ballot, decoded with release sequent-core, must select her candidate ID in every case."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "favicon_url",
+  "value": "absent",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+  "case": "Without an event icon the voting portal browser tab shows the platform icon",
+  "rationale": "Observed in the release voting portal in a real browser: the portal reads the branding from the published ballot style (voting-portal/src/App.tsx:87-89) and applies it (tab icon: pageBranding.ts:56-76, App.tsx:177). The voter's choice is fixed (Alice alone) and her challenged ballot, decoded with release sequent-core, must select her candidate ID in every case."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "platform_branding_policy",
+  "value": "hide",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+  "case": "With platform branding hidden and no event icon the voting portal browser tab shows no icon",
+  "rationale": "Observed in the release voting portal in a real browser: the portal reads the branding from the published ballot style (voting-portal/src/App.tsx:87-89) and applies it (tab icon: pageBranding.ts:56-76, App.tsx:177). The voter's choice is fixed (Alice alone) and her challenged ballot, decoded with release sequent-core, must select her candidate ID in every case."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "platform_branding_policy",
+  "value": "show",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+  "case": "Without an event icon the voting portal browser tab shows the platform icon",
+  "rationale": "Observed in the release voting portal in a real browser: the portal reads the branding from the published ballot style (voting-portal/src/App.tsx:87-89) and applies it (tab icon: pageBranding.ts:56-76, App.tsx:177). The voter's choice is fixed (Alice alone) and her challenged ballot, decoded with release sequent-core, must select her candidate ID in every case."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "css",
+  "value": "text",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+  "case": "The event's style sheet changes how the voting portal shows candidate names",
+  "rationale": "Observed in the release voting portal in a real browser: the portal reads the branding from the published ballot style (voting-portal/src/App.tsx:87-89) and applies it (event style sheet: components/EventBranding/EventBranding.tsx:45-49, App.tsx:333). The voter's choice is fixed (Alice alone) and her challenged ballot, decoded with release sequent-core, must select her candidate ID in every case."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "css",
+  "value": "empty",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+  "case": "Without a style sheet the voting portal shows candidate names with normal spacing",
+  "rationale": "Observed in the release voting portal in a real browser: the portal reads the branding from the published ballot style (voting-portal/src/App.tsx:87-89) and applies it (event style sheet: components/EventBranding/EventBranding.tsx:45-49, App.tsx:333). The voter's choice is fixed (Alice alone) and her challenged ballot, decoded with release sequent-core, must select her candidate ID in every case."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "automatic_recount_policy",
+  "value": "enabled",
+  "layer": "import-persistence-publication-contract",
+  "state": "read-back",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/event/event-presentation-details.robot",
+  "case": "The stored event keeps automatic recount enabled and the published ballot leaves it out",
+  "rationale": "The release ballot style has no automatic recount field (sequent-core src/ballot.rs:1177); the import stores the value as written and its only reader is the tally sheet import (harvest src/routes/tally_sheets.rs:602) through sequent-core src/types/hasura/core.rs:118-127, which treats a code it does not know as disabled. Read back from the stored event; the published ballot is checked to leave it out. Storage contract only."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "automatic_recount_policy",
+  "value": "disabled",
+  "layer": "import-persistence-publication-contract",
+  "state": "read-back",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/event/event-presentation-details.robot",
+  "case": "The stored event keeps automatic recount disabled and the published ballot leaves it out",
+  "rationale": "The release ballot style has no automatic recount field (sequent-core src/ballot.rs:1177); the import stores the value as written and its only reader is the tally sheet import (harvest src/routes/tally_sheets.rs:602) through sequent-core src/types/hasura/core.rs:118-127, which treats a code it does not know as disabled. Read back from the stored event; the published ballot is checked to leave it out. Storage contract only."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "automatic_recount_policy",
+  "value": "unknown code",
+  "layer": "import-persistence-publication-contract",
+  "state": "read-back",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/event/event-presentation-details.robot",
+  "case": "The import keeps an unlisted automatic recount code in the stored event",
+  "rationale": "The release ballot style has no automatic recount field (sequent-core src/ballot.rs:1177); the import stores the value as written and its only reader is the tally sheet import (harvest src/routes/tally_sheets.rs:602) through sequent-core src/types/hasura/core.rs:118-127, which treats a code it does not know as disabled. Read back from the stored event; the published ballot is checked to leave it out. Storage contract only."
  }
 ]

@@ -7,6 +7,8 @@ Documentation    An administrator edits the election's Data form in the release 
 ...              and sees the value again, then publishes and the product's ballot style carries it.
 Resource         admin-forms.resource
 Test Teardown    Close the admin session and remove the event
+Suite Teardown   The sign-in code step is back to its normal mode
+Test Timeout     10 minutes
 Test Tags        lane-browser    layer:admin-authoring    scope:election.presentation
 
 *** Keywords ***

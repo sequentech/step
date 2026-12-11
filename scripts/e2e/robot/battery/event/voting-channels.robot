@@ -11,6 +11,7 @@ Documentation    The channels an election offers decide which ballots it accepts
 Library          ../common/BatteryElection.py
 Library          EventContracts.py
 Test Teardown    Remove the local fixture and CLI session
+Test Timeout     15 minutes
 Test Tags        lane-stack    scope:voting_channels
 
 *** Test Cases ***
@@ -25,6 +26,9 @@ An election that offers online voting accepts an online ballot
     And the ballot box of the election should hold 1 ballot
 
 An election that does not offer online voting refuses an online ballot
+    [Documentation]    The channel refusal carries its code as its whole message
+    ...                (harvest/src/routes/insert_cast_vote.rs:151-155), unlike the status refusals,
+    ...                whose messages describe the status (windmill/src/services/insert_cast_vote.rs:1010-1068).
     [Tags]    service-behaviour    layer:service-behaviour    expected-refusal
     Given a synthetic election event with 1 eligible voters
     And the election setting "voting_channels" is {"online": false, "kiosk": false, "telephone": false, "paper": false, "early_voting": false}
@@ -32,18 +36,15 @@ An election that does not offer online voting refuses an online ballot
     And the administrator prepares the election and opens online voting
     And voter 1 tries to cast a ballot for Alice
     Then the ballot should be refused with "CheckStatusFailed"
+    And the refusal message should be exactly "CheckStatusFailed"
     And the ballot box of the election should hold 0 ballots
 
 The stored election keeps its other channel flags on
     [Tags]    contract    layer:import-persistence-publication-contract
-    Given a synthetic election event with 1 eligible voters
-    And the election setting "voting_channels" is {"online": true, "kiosk": true, "telephone": true, "paper": true, "early_voting": true}
-    When the administrator imports the election event
-    Then the stored election setting "voting_channels" should be {"online": true, "kiosk": true, "telephone": true, "paper": true, "early_voting": true}
+    [Documentation]    Configured event B (configured-events.json).
+    Then in event B the stored election setting "voting_channels" should be {"online": true, "kiosk": true, "telephone": true, "paper": true, "early_voting": true}
 
 The stored election keeps its other channel flags off
     [Tags]    contract    layer:import-persistence-publication-contract
-    Given a synthetic election event with 1 eligible voters
-    And the election setting "voting_channels" is {"online": true, "kiosk": false, "telephone": false, "paper": false, "early_voting": false}
-    When the administrator imports the election event
-    Then the stored election setting "voting_channels" should be {"online": true, "kiosk": false, "telephone": false, "paper": false, "early_voting": false}
+    [Documentation]    Configured event C (configured-events.json).
+    Then in event C the stored election setting "voting_channels" should be {"online": true, "kiosk": false, "telephone": false, "paper": false, "early_voting": false}

@@ -43,7 +43,7 @@ PC-01 At most one, unfilled allowed, no confirmation, audit beside cast, alphabe
     And the review should show only Alice
     And the audit button should be placed in the action row
     And the voter challenges one ballot for Alice and it opens correctly
-    And the review should have flagged the council contest as under-voted: no
+    And the challenged ballot should carry the under-vote alert: no
     When the voter starts again and reviews Alice alone
     And the voter casts the ballot
     Then the dialog at cast should be none
@@ -66,7 +66,7 @@ PC-02 At most one, unfilled allowed, confirmation on, audit in help, custom orde
     And the review should show only Alice
     And the audit button should be placed in the ballot ID help
     And the voter challenges one ballot for Alice and it opens correctly
-    And the review should have flagged the council contest as under-voted: no
+    And the challenged ballot should carry the under-vote alert: no
     When the voter starts again and reviews Alice alone
     And the voter casts the ballot
     Then the dialog at cast should be the cast confirmation
@@ -92,7 +92,7 @@ PC-03 At most one, confirm unfilled, no confirmation, audit in help, alphabetica
     And the review should show only Alice
     And the audit button should be placed in the ballot ID help
     And the voter challenges one ballot for Alice and it opens correctly
-    And the review should have flagged the council contest as under-voted: no
+    And the challenged ballot should carry the under-vote alert: no
     When the voter starts again and reviews Alice alone
     And the voter casts the ballot
     Then the dialog at cast should be none
@@ -115,7 +115,7 @@ PC-04 At most one, confirm unfilled, confirmation on, audit beside cast, custom 
     And the review should show only Alice
     And the audit button should be placed in the action row
     And the voter challenges one ballot for Alice and it opens correctly
-    And the review should have flagged the council contest as under-voted: no
+    And the challenged ballot should carry the under-vote alert: no
     When the voter starts again and reviews Alice alone
     And the voter casts the ballot
     Then the dialog at cast should be the cast confirmation
@@ -140,7 +140,7 @@ PC-05 At most two, unfilled allowed, no confirmation, audit in help, custom orde
     And the review should show only Alice
     And the audit button should be placed in the ballot ID help
     And the voter challenges one ballot for Alice and it opens correctly
-    And the review should have flagged the council contest as under-voted: no
+    And the challenged ballot should carry the under-vote alert: no
     When the voter starts again and reviews Alice alone
     And the voter casts the ballot
     Then the dialog at cast should be none
@@ -163,7 +163,7 @@ PC-06 At most two, unfilled allowed, confirmation on, audit beside cast, alphabe
     And the review should show only Alice
     And the audit button should be placed in the action row
     And the voter challenges one ballot for Alice and it opens correctly
-    And the review should have flagged the council contest as under-voted: no
+    And the challenged ballot should carry the under-vote alert: no
     When the voter starts again and reviews Alice alone
     And the voter casts the ballot
     Then the dialog at cast should be the cast confirmation
@@ -188,7 +188,7 @@ PC-07 At most two, confirm unfilled, no confirmation, audit beside cast, custom 
     And the review should show only Alice
     And the audit button should be placed in the action row
     And the voter challenges one ballot for Alice and it opens correctly
-    And the review should have flagged the council contest as under-voted: yes
+    And the challenged ballot should carry the under-vote alert: yes
     When the voter starts again and reviews Alice alone
     And the voter casts the ballot
     Then the dialog at cast should be unfilled positions: Council seats 1 of 2
@@ -218,11 +218,11 @@ PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetica
     And the audit button should be placed in the ballot ID help
     And a screenshot of the ballot ID help named demo-PC-08/04-ballot-id-help-audit is saved
     And the voter challenges one ballot for Alice and it opens correctly    demo-PC-08/05-audit-screen
-    And the review should have flagged the council contest as under-voted: yes
+    And the challenged ballot should carry the under-vote alert: yes
     When the voter starts again and reviews Alice alone
     And the voter casts the ballot
     Then the dialog at cast should be unfilled positions: Council seats 1 of 2
-    And a screenshot named demo-PC-08/06-unfilled-positions-dialog is saved
+    And a screenshot of the open dialog named demo-PC-08/06-unfilled-positions-dialog is saved
     When the voter accepts the dialog
     Then the ballot should be cast without a second confirmation
     And the fresh ballot is stored once and counted for Alice    demo-PC-08/07-receipt

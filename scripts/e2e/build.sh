@@ -16,10 +16,21 @@ esac
 cache=${STEP_E2E_CARGO_CACHE:-$root/.cache/robot-election/cargo}
 mkdir -p "$STEP_E2E_BIN_DIR" "$cache"/{target,registry,git}
 cache=$(cd -- "$cache" && pwd)
-exec 8>"$STEP_E2E_BIN_DIR/.build.lock"
-flock 8
+# One build per binary directory at a time. macOS has no flock: there a lock directory
+# serves, and a run killed with SIGKILL leaves it behind for removal by hand.
+lock=''
+if command -v flock > /dev/null; then
+    exec 8>"$STEP_E2E_BIN_DIR/.build.lock"
+    flock 8
+else
+    lock="$STEP_E2E_BIN_DIR/.build.lock.d"
+    until mkdir "$lock" 2> /dev/null; do
+        echo "Waiting for the build holding $lock" >&2
+        sleep 5
+    done
+fi
 stage=$(mktemp -d "$STEP_E2E_BIN_DIR/.build-XXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
+trap 'rm -rf -- "$stage" ${lock:+"$lock"}' EXIT
 
 # Cargo must run from packages/ so it finds packages/.cargo/config.toml and the
 # release lock file stays exactly as committed.

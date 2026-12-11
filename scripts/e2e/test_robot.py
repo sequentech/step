@@ -234,6 +234,44 @@ class CoverageIndexTests(unittest.TestCase):
                          ["mapfile or readarray needs Bash 4", "associative array needs Bash 4",
                           "case conversion expansion needs Bash 4"])  # fmt: skip
 
+    def test_libraries_keep_to_what_battery_election_defines(self):
+        from scripts.e2e.robot.battery.coverage import check_harness
+
+        self.assertEqual(check_harness.library_problems(), [])
+        common = (check_harness.BATTERY / "common/BatteryElection.py").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "common").mkdir()
+            (base / "common/BatteryElection.py").write_text(common)
+            (base / "tally").mkdir()
+            (base / "tally/Stack.py").write_text(
+                "class Stack(BatteryElection):\n"
+                "    def store(self, election):\n"
+                "        self.election = election['id']\n"
+            )
+            (base / "portal").mkdir()
+            (base / "portal/Voter.py").write_text(
+                "class Voter:\n"
+                "    @property\n"
+                "    def library(self):\n"
+                '        return BuiltIn().get_library_instance("BatteryElection")\n'
+                "    def area(self):\n"
+                "        return self.library.area_id\n"
+            )
+            found = check_harness.library_problems(base)
+        self.assertEqual(
+            [problem.split(": ", 1)[1] for problem in found],
+            ["reads BatteryElection.area_id, which BatteryElection does not define",
+             "assigns BatteryElection.election, a read-only property"],
+        )
+
+    def test_the_harness_check_refuses_unknown_options(self):
+        from scripts.e2e.robot.battery.coverage import check_harness
+
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
+            check_harness.main(["--require-layer-tag"])
+        self.assertEqual(refused.exception.code, 2)
+
     def test_no_standalone_cargo_workspace_under_the_harness(self):
         from scripts.e2e.robot.battery.coverage import check_harness
 
@@ -263,7 +301,14 @@ The audit button is shown
 """
 
 
-@unittest.skipUnless(importlib.util.find_spec("robot"), "needs Robot Framework on PYTHONPATH")
+# Skipped without Robot Framework, except where STEP_E2E_REQUIRE_ROBOT makes its absence an error.
+needs_robot = unittest.skipUnless(
+    importlib.util.find_spec("robot") or os.environ.get("STEP_E2E_REQUIRE_ROBOT"),
+    "needs Robot Framework on PYTHONPATH",
+)
+
+
+@needs_robot
 class CoverageStrictnessTests(unittest.TestCase):
     """Genuine Robot outputs: an executed run, a --dryrun and a run with no test."""
 
@@ -396,6 +441,7 @@ class PortalOverlayTests(unittest.TestCase):
         self.assertIn("voting-portal", services)
 
 
+@needs_robot
 class FamilyOpenRuleTests(unittest.TestCase):
     def test_open_rules_cover_a_pair_without_counting_as_coverage(self):
         from scripts.e2e.robot.battery.coverage import coverage
@@ -420,3 +466,38 @@ class FamilyOpenRuleTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in result["open_rules"]], ["O1"])
         self.assertNotIn("O1", result["rows"])
         self.assertFalse(any("O1" in f for f in result["failures"]))
+
+
+@needs_robot
+class SeveralElectionsTests(unittest.TestCase):
+    def test_the_election_is_only_defined_for_a_single_election_event(self):
+        from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection
+
+        library = BatteryElection()
+        library.elections = [{"id": "first", "external_id": "council-a"}]
+        self.assertEqual(library.election, "first")
+        library.elections.append({"id": "second", "external_id": "council-b"})
+        with self.assertRaisesRegex(AssertionError, "2 elections"):
+            library.election
+
+    def test_an_import_refusal_matches_display_and_debug_formatted_reasons(self):
+        from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Outcome
+
+        library = BatteryElection()
+        reason = 'invalid type: string "robot-sometimes", expected a boolean'
+        for line in (
+            f"Error: Error processing election event document: {reason}",
+            'Error checking import: Error("invalid type: string \\"robot-sometimes\\", expected a boolean")',
+        ):
+            library.last_outcome = Outcome("Import", False, "import-refused", line)
+            library.import_refusal_reports(reason)
+        library.last_outcome = Outcome("Import", False, "import-refused", "Error: task failed")
+        with self.assertRaisesRegex(AssertionError, "does not report"):
+            library.import_refusal_reports(reason)
+
+    def test_the_census_authorizes_every_election(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "census.csv"
+            fixtures.write_census(path, "pair", 1, "council-a|council-b")
+            (row,) = csv.DictReader(path.open())
+        self.assertEqual(row["authorized-election-ids"], "council-a|council-b")

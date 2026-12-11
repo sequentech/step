@@ -23,7 +23,9 @@
         "warn-only-in-review",
         "not-allowed"
       ],
-      "reader": "packages/sequent-core/src/ballot_codec/checker.rs check_blank_vote_policy; packages/sequent-core/src/util/voting_screen.rs:19,142"
+      "reader": "packages/sequent-core/src/ballot_codec/checker.rs check_blank_vote_policy; packages/sequent-core/src/util/voting_screen.rs:19,142",
+      "effect_state": "observed",
+      "effect_evidence": "Same empty selection (Ed): the release voting screen continues, warns or refuses with the setting (Row 01/06/11/16; Control base vs Control blank refused)."
     },
     {
       "name": "invalid votes",
@@ -37,7 +39,9 @@
         "not-allowed",
         "allowed-with-exclusive-explicit"
       ],
-      "reader": "packages/sequent-core/src/ballot_codec/checker.rs:355; packages/sequent-core/src/util/voting_screen.rs:19,142"
+      "reader": "packages/sequent-core/src/ballot_codec/checker.rs:355; packages/sequent-core/src/util/voting_screen.rs:19,142",
+      "effect_state": "observed",
+      "effect_evidence": "Same invalid-marked selection (Bo): the release voting screen continues, warns or refuses with the setting (Row 01-05; Control base vs Control invalid refused)."
     },
     {
       "name": "whole blank ballots",
@@ -47,7 +51,9 @@
         "disabled",
         "enabled"
       ],
-      "reader": "packages/sequent-core/src/ballot_codec/multi_ballot.rs:569; packages/voting-portal/src/routes/VotingScreen.tsx:510"
+      "reader": "packages/sequent-core/src/ballot_codec/multi_ballot.rs:569; packages/voting-portal/src/routes/VotingScreen.tsx:510",
+      "effect_state": "observed at codec level",
+      "effect_evidence": "Release packed codec output differs for Ada's identical selection when only this setting flips (Whole blank ballots enabled or disabled changes the release packed plaintext of Ada's same selection, packed-codec.robot). Not a voter-visible effect: in the ballot-meaning rows the mark is still a test input, so the voter-facing effect awaits a portal case."
     },
     {
       "name": "decline",
@@ -57,7 +63,9 @@
         "disabled",
         "enabled"
       ],
-      "reader": "packages/sequent-core/src/ballot_codec/multi_ballot.rs:555; packages/voting-portal/src/routes/StartScreen.tsx:99"
+      "reader": "packages/sequent-core/src/ballot_codec/multi_ballot.rs:555; packages/voting-portal/src/routes/StartScreen.tsx:99",
+      "effect_state": "observed at codec level",
+      "effect_evidence": "Release packed codec output differs for Ada's identical selection when only this setting flips (Decline enabled or disabled changes the release packed plaintext of Ada's same selection, packed-codec.robot). Not a voter-visible effect: in the ballot-meaning rows the mark is still a test input, so the voter-facing effect awaits a portal case."
     },
     {
       "name": "encryption",
@@ -67,7 +75,9 @@
         "single-contest",
         "multiple-contests"
       ],
-      "reader": "packages/sequent-core/src/encrypt.rs:439,467; packages/voting-portal/src/routes/VotingScreen.tsx:581"
+      "reader": "packages/sequent-core/src/encrypt.rs:439,467; packages/voting-portal/src/routes/VotingScreen.tsx:581",
+      "effect_state": "observed",
+      "effect_evidence": "Same selection (Bo): release decoding differs between packed and per-contest ballots (Control base vs Control per contest)."
     }
   ],
   "rows": [
@@ -3104,77 +3114,88 @@
       "row": "Control base Ed",
       "partner": "Control per contest Ed",
       "must_differ": "marks: whole blank (packed) -> none (per contest)",
-      "must_equal": "voting screen continues; ballot accepted; Mayor and Council decode to nothing"
+      "must_equal": "voting screen continues; ballot accepted; Mayor and Council decode to nothing",
+      "state": "observed"
     },
     {
       "factor": "encryption",
       "row": "Control base Bo",
       "partner": "Control per contest Bo",
       "must_differ": "Mayor decode: Invalid vote + invalid mark (packed) -> nothing + invalid mark (per contest)",
-      "must_equal": "voting screen continues; Council Y; marks none"
+      "must_equal": "voting screen continues; Council Y; marks none",
+      "state": "observed"
     },
     {
       "factor": "encryption",
       "row": "Control base Ada",
       "partner": "Control per contest Ada",
       "must_differ": "nothing observable: control that the layout keeps Ada's meaning",
-      "must_equal": "Mayor A; Council X; marks none"
+      "must_equal": "Mayor A; Council X; marks none",
+      "state": "observed"
     },
     {
       "factor": "whole blank ballots",
       "row": "Control base Ed",
       "partner": "Control no whole blank Ed",
-      "must_differ": "marks: whole blank -> none",
-      "must_equal": "voting screen continues; Mayor and Council decode to nothing"
+      "must_differ": "not observed in lane-core: marks: whole blank -> none comes from the test's own input, not from the product; the published style differs (read back). Release-output difference awaits a portal case. Codec-level difference with identical input is observed separately in packed-codec.robot.",
+      "must_equal": "voting screen continues; Mayor and Council decode to nothing",
+      "state": "read-back"
     },
     {
       "factor": "whole blank ballots",
       "row": "Control base Cy",
       "partner": "Control no whole blank Cy",
-      "must_differ": "nothing observable: Cy's ballot is not empty",
-      "must_equal": "Mayor Blank vote; Council X; marks none"
+      "must_differ": "not observed in lane-core: nothing observable: Cy's ballot is not empty comes from the test's own input, not from the product; the published style differs (read back). Release-output difference awaits a portal case. Codec-level difference with identical input is observed separately in packed-codec.robot.",
+      "must_equal": "Mayor Blank vote; Council X; marks none",
+      "state": "read-back"
     },
     {
       "factor": "decline",
       "row": "Control base Ed",
       "partner": "Control no decline Ed",
-      "must_differ": "decline offered -> not offered: a voting-portal observation, read back only in this lane",
-      "must_equal": "Ed's whole blank ballot is identical"
+      "must_differ": "not observed in lane-core: decline offered -> not offered: a voting-portal observation, read back only in this lane comes from the test's own input, not from the product; the published style differs (read back). Release-output difference awaits a portal case. Codec-level difference with identical input is observed separately in packed-codec.robot.",
+      "must_equal": "Ed's whole blank ballot is identical",
+      "state": "read-back"
     },
     {
       "factor": "invalid votes",
       "row": "Control base Bo",
       "partner": "Control invalid refused Bo",
       "must_differ": "voting screen: continues -> must change the ballot",
-      "must_equal": "Council choice Y as intended"
+      "must_equal": "Council choice Y as intended",
+      "state": "observed"
     },
     {
       "factor": "invalid votes",
       "row": "Control base Cy",
       "partner": "Control invalid refused Cy",
       "must_differ": "nothing observable: Cy marks no invalid option",
-      "must_equal": "Mayor Blank vote; Council X"
+      "must_equal": "Mayor Blank vote; Council X",
+      "state": "observed"
     },
     {
       "factor": "blank votes",
       "row": "Control base Ed",
       "partner": "Control blank refused Ed",
       "must_differ": "voting screen: continues -> must change the ballot",
-      "must_equal": "Ed's intention"
+      "must_equal": "Ed's intention",
+      "state": "observed"
     },
     {
       "factor": "blank votes",
       "row": "Control base Cy",
       "partner": "Control blank refused Cy",
       "must_differ": "nothing observable: an explicit blank option is not a blank vote",
-      "must_equal": "Mayor Blank vote; Council X; no blank-vote error"
+      "must_equal": "Mayor Blank vote; Council X; no blank-vote error",
+      "state": "observed"
     },
     {
       "factor": "blank votes",
       "row": "Control base Di",
       "partner": "Control blank refused Di",
       "must_differ": "nothing observable: a declined ballot is exempt from the blank vote policy",
-      "must_equal": "declined in both contests with no blank-vote error"
+      "must_equal": "declined in both contests with no blank-vote error",
+      "state": "observed"
     }
   ],
   "four_corners": [
@@ -3190,7 +3211,9 @@
         "Control per contest Ed",
         "Control per contest no whole blank Ed"
       ],
-      "demonstrated": "whole blank ballots changes Ed's marks with the packed layout and changes nothing per contest"
+      "demonstrated": "whole blank ballots changes Ed's marks with the packed layout and changes nothing per contest",
+      "state": "read-back",
+      "caveat": "The whole-blank axis changes only the test's input mark, so this interaction is not a product observation in lane-core."
     },
     {
       "name": "A refused blank vote stops the voter before any whole blank mark",
@@ -3204,7 +3227,9 @@
         "Control blank refused Ed",
         "Control blank refused no whole blank Ed"
       ],
-      "demonstrated": "whole blank ballots changes Ed's ballot only while blank votes are allowed"
+      "demonstrated": "whole blank ballots changes Ed's ballot only while blank votes are allowed",
+      "state": "read-back",
+      "caveat": "The whole-blank axis changes only the test's input mark, so this interaction is not a product observation in lane-core."
     }
   ],
   "refusals": [
@@ -3271,7 +3296,7 @@
     "suite": "scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot",
     "lane": "lane-core",
     "layer": "core-library",
-    "claim": "Display-only presentation settings do not change the ballot's meaning: under the base row every voter's voting-screen decision, encryption, verification and decoded meaning stay as in ballot-meaning.robot Control base.",
+    "claim": "Non-interference with ballot meaning only, state read-back: Display-only presentation settings do not change the ballot's meaning: under the base row every voter's voting-screen decision, encryption, verification and decoded meaning stay as in ballot-meaning.robot Control base. Lane-core cannot show these settings' own effect, so a product ignoring them passes.",
     "valid_only_for": "settings whose own effect is demonstrated elsewhere: candidates_order, candidate sort_order, audit_button_cfg (portal PC-08, PC-08a, PC-08b) and cast_vote_confirm (portal PC-03, PC-04c). It shows nothing about those effects.",
     "background_levels": {
       "candidate order": [
@@ -3310,6 +3335,45 @@
     "fixed_cases": [
       "The reference background publishes as configured and keeps every voter's ballot meaning",
       "Every background setting changed from the reference keeps every voter's ballot meaning"
-    ]
+    ],
+    "state": "read-back"
+  },
+  "test_inputs_not_outputs": [
+    "'portal marks an empty ballot wholly blank' sets the is_blank_ballot mark on Ed's selection; it mirrors the portal rule and is not a release output.",
+    "Di's decline is cast only where the portal offers it; its presence is chosen by the test."
+  ],
+  "stack_corners": {
+    "suite": "scripts/e2e/robot/battery/ballot/ballot-stack.robot",
+    "executed": false,
+    "state": "read-back",
+    "note": "Dry-run only here. Packed vs per-contest tallies must stay equal (non-interference). The decline corners differ only in whether the test makes voter 3 decline, so they do not observe decline_to_vote_policy."
+  },
+  "codec_pairs": {
+    "suite": "scripts/e2e/robot/battery/ballot/packed-codec.robot",
+    "selection": "Ada: A for Mayor, X for Council (ordinary, no mark)",
+    "base": "blank votes allowed, invalid votes allowed, whole blank ballots enabled, decline enabled, multiple-contests",
+    "pairs": [
+      {
+        "case": "Decline enabled or disabled changes the release packed plaintext of Ada's same selection",
+        "flip": "decline enabled/disabled",
+        "expected": "differently"
+      },
+      {
+        "case": "Whole blank ballots enabled or disabled changes the release packed plaintext of Ada's same selection",
+        "flip": "whole blank ballots enabled/disabled",
+        "expected": "differently"
+      },
+      {
+        "case": "Cast confirmation on or off leaves the release packed plaintext of Ada's same selection unchanged",
+        "flip": "cast confirmation off/on (display only)",
+        "expected": "the same"
+      },
+      {
+        "case": "Candidate order alphabetical or custom leaves the release packed plaintext of Ada's same selection unchanged",
+        "flip": "candidate order custom/alphabetical (display only)",
+        "expected": "the same"
+      }
+    ],
+    "tool": "battery_audit_ballot packed_plaintexts_equal returns only the boolean; no plaintext is exposed or logged"
   }
 }

@@ -8,6 +8,7 @@ Documentation    Texts, addresses and grouped settings of an election event, fro
 ...              contracts only: what a voter sees is the portal family's concern.
 Library          ../common/BatteryElection.py
 Library          EventContracts.py
+Test Timeout     10 minutes
 Test Tags        lane-stack    contract    layer:import-persistence-publication-contract
 
 *** Test Cases ***
@@ -179,3 +180,26 @@ The published ballot keeps an empty telephone number empty
     [Tags]    scope:event.annotations
     Then in event B the stored event setting "annotations.ivr:phone-number" should be ""
     And in event B the published ballot style setting "election_event_annotations" should be {"ivr:phone-number": ""}
+
+The stored event keeps automatic recount enabled and the published ballot leaves it out
+    [Documentation]    The release ballot style has no automatic recount field (sequent-core
+    ...                src/ballot.rs:1177, ElectionEventPresentation); the only reader is the tally sheet import
+    ...                (harvest/src/routes/tally_sheets.rs:602), through
+    ...                sequent-core/src/types/hasura/core.rs:118-127. Storage contract only.
+    [Tags]    scope:event.presentation
+    Then in event A the stored event setting "presentation.automatic_recount_policy" should be "enabled"
+    And in event A the published ballot style has no "election_event_presentation.automatic_recount_policy" setting
+
+The stored event keeps automatic recount disabled and the published ballot leaves it out
+    [Documentation]    See the case above: storage contract only.
+    [Tags]    scope:event.presentation
+    Then in event B the stored event setting "presentation.automatic_recount_policy" should be "disabled"
+    And in event B the published ballot style has no "election_event_presentation.automatic_recount_policy" setting
+
+The import keeps an unlisted automatic recount code in the stored event
+    [Documentation]    The import does not check this value: it is stored as written and its reader
+    ...                (sequent-core/src/types/hasura/core.rs:118-127) treats any code it does not know
+    ...                as disabled. Storage contract only.
+    [Tags]    scope:event.presentation
+    Then in event G the stored event setting "presentation.automatic_recount_policy" should be "robot-sometimes"
+    And in event G the published ballot style has no "election_event_presentation.automatic_recount_policy" setting

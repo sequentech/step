@@ -2,16 +2,19 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Tenant settings and look and feel, saved the way the admin portal's Settings pages
-...              save them: the tenant administrator's own token updates the tenant row through
-...              Hasura, merging one setting into the stored settings. Each case reads the value back
-...              as the same administrator and the teardown restores the tenant as it was. Admin
-...              authoring and storage contracts: on release only the admin portal (and, for the
-...              Google API settings, the meeting service) reads these values.
+Documentation    The tenant record keeps each tenant setting: a persistence contract through the
+...              product's own permission layer. The tenant administrator's own token (not the Hasura
+...              admin secret) sends the update the admin portal's Settings screens send, Hasura applies
+...              the admin-user role's update permission, and the case checks that exactly one row was
+...              updated and reads the row back as the same administrator; it fails if the column or the
+...              permission is missing. It does not show any screen or service using the value. The
+...              teardown restores the tenant. Settings with a release form are also driven in the
+...              browser in ../admin/tenant-settings-forms.robot.
 Library          ../common/BatteryElection.py
 Library          EventContracts.py
 Test Teardown    Restore the tenant settings
 Test Template    The tenant setting is saved
+Test Timeout     2 minutes
 Test Tags        lane-stack    admin-authoring    layer:admin-authoring
 
 *** Keywords ***
