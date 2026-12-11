@@ -4,11 +4,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use colored::*;
 use serde::Serialize;
 use strum::Display;
-use tracing::info;
+use tracing::{info, warn};
 
 use b3::messages::artifact::Configuration;
 use b3::messages::message::Message;
@@ -17,7 +17,6 @@ use b3::messages::newtypes::*;
 use b3::messages::statement::StatementType;
 
 use crate::protocol::board::grpc_m::GrpcB3;
-use crate::protocol::board::Board;
 use crate::protocol::predicate::Predicate;
 use crate::protocol::trustee2::Trustee;
 
@@ -126,6 +125,7 @@ pub struct Verifier<C: Ctx> {
     board: GrpcB3,
     board_name: String,
     expected_batches: Option<Vec<BatchNumber>>,
+    expected_cfg_h: Option<ConfigurationHash>,
 }
 impl<C: Ctx> Verifier<C> {
     pub fn new(trustee: Trustee<C>, board: GrpcB3, board_name: &str) -> Verifier<C> {
@@ -134,6 +134,7 @@ impl<C: Ctx> Verifier<C> {
             board,
             board_name: board_name.to_string(),
             expected_batches: None,
+            expected_cfg_h: None,
         }
     }
 
@@ -143,23 +144,34 @@ impl<C: Ctx> Verifier<C> {
         self
     }
 
+    /// Requires the board's configuration to have the given hash.
+    pub fn with_expected_cfg_hash(mut self, cfg_h: ConfigurationHash) -> Verifier<C> {
+        self.expected_cfg_h = Some(cfg_h);
+        self
+    }
+
     pub async fn run(&mut self) -> Result<()> {
         info!(
             "{}",
             format!("Verifying board '{}'", self.board_name).bold()
         );
 
-        let messages = self.board.get_messages(&self.board_name, -1).await?;
+        let messages = self.board.get_all_messages(&self.board_name, -1).await?;
         let messages: Vec<(Message, i64)> = messages
             .iter()
-            .map(|m| (Message::strand_deserialize(&m.message).unwrap(), m.id))
-            .collect();
+            .map(|m| {
+                Message::strand_deserialize(&m.message)
+                    .map(|message| (message, m.id))
+                    .map_err(|e| anyhow!("Could not deserialize board message {}: {}", m.id, e))
+            })
+            .collect::<Result<_>>()?;
 
         verify_messages(
             &mut self.trustee,
             &self.board_name,
             messages,
             self.expected_batches.as_deref(),
+            self.expected_cfg_h.as_ref(),
         )
     }
 }
@@ -169,6 +181,7 @@ fn verify_messages<C: Ctx>(
     board_name: &str,
     messages: Vec<(Message, i64)>,
     expected_batches: Option<&[BatchNumber]>,
+    expected_cfg_h: Option<&ConfigurationHash>,
 ) -> Result<()> {
     let mut vr = VerificationResult::new(board_name);
     vr.add_target(Check::CONFIGURATION_VALID);
@@ -183,17 +196,36 @@ fn verify_messages<C: Ctx>(
         .map(|m| &m.0)
         .collect();
 
-    assert_eq!(cfg_message.len(), 1);
-
+    let cfg_message = match cfg_message.as_slice() {
+        [m] => *m,
+        _ => {
+            return Err(anyhow!(
+                "Board must have exactly one Configuration message, found {}",
+                cfg_message.len()
+            ))
+        }
+    };
     let cfg_bytes = cfg_message
-        .first()
-        .as_ref()
-        .unwrap()
         .artifact
         .as_ref()
-        .unwrap();
+        .ok_or_else(|| anyhow!("Configuration message has no artifact"))?;
     let cfg_h = strand::hash::hash_to_array(&cfg_bytes)?;
     let cfg = Configuration::<C>::strand_deserialize(&cfg_bytes)?;
+    let cfg_hex = hex::encode(cfg_h);
+    match expected_cfg_h {
+        Some(expected) if expected.0 != cfg_h => {
+            return Err(anyhow!(
+                "Board configuration hash {} does not match the expected hash {}",
+                cfg_hex,
+                hex::encode(expected.0)
+            ));
+        }
+        Some(_) => info!("Configuration matches the expected hash [{}]", cfg_hex),
+        None => warn!(
+            "No expected configuration hash given, compare the board configuration hash [{}] with its published value",
+            cfg_hex
+        ),
+    }
     info!("Verifying configuration [{}]", dbg_hash(&cfg_h));
 
     vr.add_result(
@@ -226,13 +258,16 @@ fn verify_messages<C: Ctx>(
     // Derive per-batch verification targets
 
     let mut predicates = vec![];
-    let mut ballot_batches = BTreeSet::new();
+    let mut board_batches = BTreeSet::new();
     // Skip the configuration message
-    for message in &vmessages[1..] {
+    for message in vmessages
+        .iter()
+        .filter(|m| m.statement.get_kind() != StatementType::Configuration)
+    {
         let predicate =
             Predicate::from_statement::<C>(&message.statement, message.signer_position, &cfg)?;
-        if let Predicate::Ballots(_, batch, _, _, _) = predicate {
-            ballot_batches.insert(batch);
+        if let Some(batch) = statement_batch(&predicate) {
+            board_batches.insert(batch);
         }
         predicates.push(predicate);
     }
@@ -246,7 +281,7 @@ fn verify_messages<C: Ctx>(
         vr.add_child(tvr);
     }
     let target_batches: BTreeSet<BatchNumber> = targets.iter().map(|t| t.get_batch()).collect();
-    check_batches(&mut vr, &ballot_batches, &target_batches, expected_batches);
+    check_batches(&mut vr, &board_batches, &target_batches, expected_batches);
 
     // Run verifying actions
 
@@ -288,16 +323,30 @@ fn verify_messages<C: Ctx>(
     vr.ensure_complete()
 }
 
-/// Requires a verification target for every batch with ballots and, if given,
+/// The batch a board statement belongs to, if any.
+fn statement_batch(predicate: &Predicate) -> Option<BatchNumber> {
+    match predicate {
+        Predicate::Ballots(_, batch, ..)
+        | Predicate::Mix(_, batch, ..)
+        | Predicate::MixSigned(_, batch, ..)
+        | Predicate::DecryptionFactors(_, batch, ..)
+        | Predicate::Plaintexts(_, batch, ..)
+        | Predicate::PlaintextsSigned(_, batch, ..) => Some(*batch),
+        _ => None,
+    }
+}
+
+/// Requires a verification target for every batch that a board statement
+/// names (ballots, mixes, decryption factors, plaintexts) and, if given,
 /// for exactly the expected batches. Missing batches are added as children
 /// with unpopulated checks so that the report names them.
 fn check_batches(
     vr: &mut VerificationResult,
-    ballot_batches: &BTreeSet<BatchNumber>,
+    board_batches: &BTreeSet<BatchNumber>,
     target_batches: &BTreeSet<BatchNumber>,
     expected_batches: Option<&[BatchNumber]>,
 ) {
-    let mut required: BTreeSet<BatchNumber> = ballot_batches.clone();
+    let mut required: BTreeSet<BatchNumber> = board_batches.clone();
     let mut unexpected = BTreeSet::new();
     if let Some(expected) = expected_batches {
         let expected: BTreeSet<BatchNumber> = expected.iter().cloned().collect();
@@ -764,7 +813,7 @@ mod tests {
             None,
             None,
         );
-        verify_messages(&mut trustee, "board", messages, expected_batches)
+        verify_messages(&mut trustee, "board", messages, expected_batches, None)
     }
 
     fn assert_incomplete(result: anyhow::Result<()>) {
@@ -810,6 +859,24 @@ mod tests {
             .filter(|(m, _)| m.statement.get_batch_number() == 0)
             .collect();
         assert_incomplete(verify_board::<RistrettoCtx>(without_batches, None));
+    }
+
+    /// A batch whose Ballots message is missing has no verification target;
+    /// its mixes, decryption factors and plaintexts must still be required.
+    #[test]
+    fn verifier_requires_ballots_for_every_batch() {
+        let messages = run_board(RistrettoCtx, 2);
+
+        let without_ballots: Vec<(Message, i64)> = messages
+            .iter()
+            .filter(|(m, _)| {
+                !(m.statement.get_kind() == StatementType::Ballots
+                    && m.statement.get_batch_number() == 2)
+            })
+            .map(|(m, id)| (m.try_clone().unwrap(), *id))
+            .collect();
+        assert!(without_ballots.len() < messages.len());
+        assert_incomplete(verify_board::<RistrettoCtx>(without_ballots, None));
     }
 
     /// The datalog verdict must depend on the verifier's own confirmation that
