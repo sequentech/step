@@ -18,7 +18,7 @@ use crate::services::electoral_log::{
     post_voter_password_change, voter_ballots_discard_event, ElectoralLogAdminContext,
     VoterPasswordChangeSource,
 };
-use crate::services::electoral_log_outbox::{deliver_log_event, store_log_event};
+use crate::services::electoral_log_outbox::{dispatch_log_event, store_log_event, Dispatch};
 use crate::services::pg_lock::PgLock;
 use crate::services::tasks_execution::{update_complete, update_fail};
 use crate::types::error::{Error, Result};
@@ -308,7 +308,10 @@ async fn discard_voter_ballots(
     drop(client);
     info!(?discarded, "Discarded active Datafix cast votes");
     if let Some(pending_log) = pending_log {
-        deliver_log_event(&pending_log).await;
+        let outbox_id = pending_log.id;
+        if let Dispatch::LeftForRelay(reason) = dispatch_log_event(pending_log) {
+            info!(%outbox_id, ?reason, "Electoral log event left in the outbox for the relay");
+        }
     }
     Ok(())
 }

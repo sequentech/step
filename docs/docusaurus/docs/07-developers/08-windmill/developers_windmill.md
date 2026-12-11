@@ -264,6 +264,49 @@ there. Receipts are kept by each board, which is all a redelivery needs: it
 carries the same message and resolves to the same board. Receipts are added to
 existing boards on their next write; no migration is needed.
 
+### Cast vote events
+
+An accepted vote's signed `CastVote` is stored in
+`sequent_backend.electoral_log_outbox` in the vote's own transaction. After the
+commit, Harvest publishes it in the background on one confirmed channel per
+process, and the vote's response does not wait for RabbitMQ. Once RabbitMQ
+confirms an event, its row is deleted in a batch with the others confirmed
+around the same time. The outbox row's ID is the message's correlation ID, so
+an event published twice is written to the board once. Windmill delivers the
+event naming the ballots discarded when a Datafix voter is disabled the same
+way, and reads the same variables.
+
+An event that is not confirmed is left in the outbox. That happens when
+RabbitMQ is down, rejects it or does not confirm it in time, when the process
+already has as many deliveries in flight as allowed, or when it stops before
+the event is confirmed. The `relay_electoral_log_outbox` beat task publishes
+such events, oldest first, in transactions of up to
+`WINDMILL_ELECTORAL_LOG_RELAY_BATCH` rows, and deletes those RabbitMQ confirms.
+While RabbitMQ is down, votes are still accepted and the outbox grows. The relay
+logs `oldest_age_secs`, and warns when events wait longer than a relay run:
+alert on that warning.
+
+Harvest logs its delivery counters every 10 seconds, when they changed.
+`permits_exhausted`, `unavailable`, `publish_failed` and `delete_dropped`
+count the events left to the relay.
+
+| Variable | Default | Read by | Meaning |
+|-|-|-|-|
+| `HARVEST_ELECTORAL_LOG_DELIVERY_PERMITS` | 512 | Harvest | Most deliveries in flight per process |
+| `HARVEST_ELECTORAL_LOG_DELIVERY_TIMEOUT_MS` | 5000 | Harvest | Longest a delivery waits for RabbitMQ |
+| `HARVEST_ELECTORAL_LOG_DELETE_FLUSH_MS` | 100 | Harvest | Longest a confirmed row waits for its batch delete |
+| `HARVEST_ELECTORAL_LOG_DELETE_FLUSH_MAX` | 512 | Harvest | Most rows per delete |
+| `HARVEST_ELECTORAL_LOG_DELETE_QUEUE` | 4096 | Harvest | Most confirmed rows waiting to be deleted |
+| `WINDMILL_ELECTORAL_LOG_RELAY_DELAY_SECS` | 15 | Windmill | Age before the relay publishes an event |
+| `WINDMILL_ELECTORAL_LOG_RELAY_BATCH` | 1024 | Windmill | Most rows per relay transaction |
+| `WINDMILL_ELECTORAL_LOG_RELAY_CONFIRM_WINDOW` | 512 | Windmill | Most relayed events waiting for their confirmation |
+| `WINDMILL_ELECTORAL_LOG_RELAY_BUDGET_SECS` | 30 | Windmill | Longest a relay run publishes |
+
+Values must be positive integers, and Harvest and Windmill refuse to start
+otherwise. The delivery timeout plus the delete flush interval must not exceed
+7.5 seconds, and the relay delay must be at least 15 seconds, so the relay
+rarely publishes an event that is still being delivered.
+
 Batches queued by earlier versions in `<ENV_SLUG>_electoral_log_batch_queue`
 are drained by the same dispatcher and acknowledged once all of their events
 are written. Workers started with `electoral_log_event_queue` or
