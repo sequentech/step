@@ -26,6 +26,7 @@ export const VALIDATION_ERROR_CODES = {
     TOTAL_VOTES_EXCEEDS_CENSUS: "total_votes_exceeds_census",
     INVALID_TOTAL_INVALID: "invalid_total_invalid",
     INVALID_TOTAL_VOTES: "invalid_total_votes",
+    TALLY_COUNT_OUT_OF_RANGE: "tally_count_out_of_range",
     UNKNOWN_COUNTING_ALGORITHM: "unknown_counting_algorithm",
 } as const
 
@@ -40,8 +41,17 @@ const VALIDATION_ERROR_TRANSLATION_KEYS: Record<string, string> = {
     [VALIDATION_ERROR_CODES.INVALID_TOTAL_INVALID]:
         "tallysheet.inputError.totalInvalidDoesNotMatch",
     [VALIDATION_ERROR_CODES.INVALID_TOTAL_VOTES]: "tallysheet.inputError.totalVotesDoesNotMatch",
+    [VALIDATION_ERROR_CODES.TALLY_COUNT_OUT_OF_RANGE]: "tallysheet.inputError.tallyCountOutOfRange",
     [VALIDATION_ERROR_CODES.UNKNOWN_COUNTING_ALGORITHM]:
         "tallysheet.inputError.unknownCountingAlgorithm",
+}
+
+// tally_count_out_of_range names the sum in its `field`, so the message can
+// say which counts to correct.
+const TALLY_COUNT_OUT_OF_RANGE_TRANSLATION_KEYS: Record<string, string> = {
+    total_valid_votes: "tallysheet.inputError.candidateVotesOutOfRange",
+    total_invalid: "tallysheet.inputError.totalInvalidOutOfRange",
+    total_votes: "tallysheet.inputError.totalVotesOutOfRange",
 }
 
 // `t` is typed loosely (matching react-i18next's `useTranslation().t`)
@@ -51,8 +61,14 @@ export const translateSharedValidationError = (
     t: ReturnType<typeof useTranslation>["t"],
     error: ISharedValidationError
 ): string => {
+    const fieldTranslationKey =
+        error.code === VALIDATION_ERROR_CODES.TALLY_COUNT_OUT_OF_RANGE && error.field
+            ? TALLY_COUNT_OUT_OF_RANGE_TRANSLATION_KEYS[error.field]
+            : undefined
     const translationKey =
-        VALIDATION_ERROR_TRANSLATION_KEYS[error.code] ?? `tallysheet.inputError.${error.code}`
+        fieldTranslationKey ??
+        VALIDATION_ERROR_TRANSLATION_KEYS[error.code] ??
+        `tallysheet.inputError.${error.code}`
     return String(
         t(translationKey, {
             ...(error.params ?? {}),
