@@ -1233,7 +1233,7 @@ fn census_usernames_where(
         if username.trim().is_empty() {
             return Ok(Err(format!("census row {row} has no username")));
         }
-        if !usernames.insert(super::import_users::normalize_username(username)) {
+        if !usernames.insert(sequent_core::types::keycloak::normalize_username(username)) {
             return Ok(Err(format!(
                 "census row {row} repeats an earlier username (compared ignoring case)"
             )));
