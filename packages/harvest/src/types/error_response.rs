@@ -72,6 +72,10 @@ pub enum ErrorCode {
     VitrineUnavailable,
     InvalidVitrineForward,
     VitrineForwardRefused,
+    /// The voter has the election's `max_received_ballots` ballots received
+    /// (receive_ballot).
+    #[strum(serialize = "too-many-received")]
+    TooManyReceived,
     // Add any other needed error codes
 }
 

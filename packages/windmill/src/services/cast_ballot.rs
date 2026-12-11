@@ -599,7 +599,7 @@ mod postgres_wiring_tests {
                         content: "ciphertext",
                         voter_signing_pk: &voter_signing_pk,
                         voter_ballot_signature: &voter_ballot_signature,
-            vitrine: None,
+            tracking: None, max_received: None, vitrine: None,
         },
                     truncate_to_milliseconds(Utc::now()).unwrap(),
                     |received_at| {

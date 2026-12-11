@@ -19,7 +19,11 @@ use electoral_log::adapters::privacy::{
 use uuid::Uuid;
 
 /// The crate that computes Tracking IDs depends on this one; a stand-in is enough here.
-fn stand_in_tracking_id(_ballot_hash: &str, _voter_signing_pk: &str) -> Option<String> {
+fn stand_in_tracking_id(
+    _ballot_hash: &str,
+    _voter_signing_pk: &str,
+    _stored: Option<&[u8]>,
+) -> Option<String> {
     Some("AAAA-0001-BBBB-CCCC".into())
 }
 

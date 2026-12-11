@@ -151,7 +151,7 @@ fn a_stored_ballot_reads_back_as_the_receipt_the_ballot_box_signed() {
         cast_at: None,
         cast_signature: None,
         cast_receipt_signature: None,
-        vitrine: None,
+        tracking: None, vitrine: None,
     };
 
     let read_back = stored_receipt(&tenant, stored);
@@ -264,8 +264,13 @@ fn private_received_envelope_drops_unsigned_identity_fields_without_changing_has
     assert!(!clean.contains("private-account"));
 }
 
-mod auditable_ballot_publication {
+mod tracking_v3 {
     use super::*;
+    use crate::services::ballot_checks::public_part;
+    use crate::services::insert_cast_vote::{device_head, stored_tracking, tracking_answer};
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use electoral_log::adapters::ballot_box_received::AuditedPublic;
+    use electoral_log::vitrine::note::key_hash;
     use sequent_core::ballot::{AuditableBallot, HashableBallot, SignedHashableBallot};
     use sequent_core::encrypt::{
         encrypt_decoded_contest, encrypt_decoded_multi_contest, hash_ballot, hash_multi_ballot,
@@ -276,10 +281,93 @@ mod auditable_ballot_publication {
     use sequent_core::multi_ballot::{
         AuditableMultiBallot, HashableMultiBallot, SignedHashableMultiBallot,
     };
+    use sequent_core::vrf::VrfSecretKey;
     use voting_crypto::RistrettoCtx;
 
-    const SINGLE: ContestEncryptionPolicy = ContestEncryptionPolicy::SINGLE_CONTEST;
-    const MULTI: ContestEncryptionPolicy = ContestEncryptionPolicy::MULTIPLE_CONTESTS;
+    // spike/vectors-v43.json
+    const ORIGIN: &str = "example.org/ballots";
+    const LOG_TIME_KEY: &str = "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618";
+    const ROOT: &str = "95f23ff119d0dd0ad4f0201aa43cd2fe9de892e214e45f6ab2a4cd7f3655b3fd";
+    const HEAD_SIG: &str = "1e41cba010d81d9b0b9134d778e6fdcc74256b42d9535f3988c87d80d42b37e03f261f613ebbbfce611628cc9fd6f1ba3d69ae0a669362ef470566196a6fc60d";
+    const HEAD_TIME: u64 = 1_793_001_700;
+    const VRF_SECRET: &str = "0643cee9d93b438a2882ec6b92d602fb6477319a5b9ce83bde6db68511dc0246";
+
+    fn log_time_vkey() -> String {
+        let key = hex::decode(LOG_TIME_KEY).unwrap();
+        let mut data = vec![0x04];
+        data.extend_from_slice(&key);
+        format!(
+            "{ORIGIN}+{}+{}",
+            hex::encode(key_hash(ORIGIN, 0x04, &key)),
+            STANDARD.encode(data)
+        )
+    }
+
+    /// The vector's head0, as the device sends the checkpoint note.
+    fn head0_note() -> String {
+        let key = hex::decode(LOG_TIME_KEY).unwrap();
+        let mut line = key_hash(ORIGIN, 0x04, &key).to_vec();
+        line.extend_from_slice(&HEAD_TIME.to_be_bytes());
+        line.extend_from_slice(&hex::decode(HEAD_SIG).unwrap());
+        format!(
+            "{ORIGIN}\n1234\n{}\n\n\u{2014} {ORIGIN} {}\n",
+            STANDARD.encode(hex::decode(ROOT).unwrap()),
+            STANDARD.encode(line)
+        )
+    }
+
+    #[test]
+    fn a_fresh_head0_is_the_devices_and_a_stale_one_falls_back_to_the_box() {
+        let vkey = log_time_vkey();
+        let note = head0_note();
+        let fresh = device_head(Some(&note), ORIGIN, &vkey, HEAD_TIME + 600).unwrap();
+        assert_eq!((fresh.size, fresh.time), (1234, HEAD_TIME));
+        assert_eq!(hex::encode(fresh.root), ROOT);
+        // Older than 600 s, from the future, of another log or changed: the
+        // ballot box uses its own latest checkpoint.
+        assert_eq!(device_head(Some(&note), ORIGIN, &vkey, HEAD_TIME + 601), None);
+        assert_eq!(device_head(Some(&note), ORIGIN, &vkey, HEAD_TIME - 1), None);
+        assert_eq!(device_head(Some(&note), "example.org/events", &vkey, HEAD_TIME), None);
+        let changed = note.replace("\n1234\n", "\n1235\n");
+        assert_eq!(device_head(Some(&changed), ORIGIN, &vkey, HEAD_TIME), None);
+        assert_eq!(device_head(None, ORIGIN, &vkey, HEAD_TIME), None);
+        assert_eq!(device_head(Some(""), ORIGIN, &vkey, HEAD_TIME), None);
+    }
+
+    #[test]
+    fn a_retry_with_the_same_ballot_and_head0_gets_the_same_tracking() {
+        let key = VrfSecretKey::from_hex(VRF_SECRET).unwrap();
+        let head = device_head(Some(&head0_note()), ORIGIN, &log_time_vkey(), HEAD_TIME).unwrap();
+        let head = sequent_core::ballot_receipt::HeadZero {
+            size: head.size,
+            root: head.root,
+            time: head.time,
+            sig: head.sig,
+        };
+        let pk = voter_key();
+        let track = || {
+            sequent_core::ballot_receipt::tracking_v3(
+                &key,
+                "6f1d2c3b-4a59-4e87-9d10-2b3c4d5e6f70",
+                "0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9",
+                &"ab".repeat(32),
+                Some(&pk),
+                &head,
+            )
+            .unwrap()
+        };
+        let (first, second) = (track(), track());
+        assert_eq!(first, second);
+        assert!(first.verify(&key.public_key()));
+        // What is stored answers the same as what was computed.
+        assert_eq!(tracking_answer(&stored_tracking(&first)), first.answer());
+        let answer = first.answer();
+        assert_eq!(answer.tracking_id.len(), 52);
+        assert!(!answer.tracking_id.contains('-'));
+        assert_eq!(answer.head_size, "1234");
+        assert_eq!(answer.head_time, HEAD_TIME.to_string());
+        assert_eq!(answer.short_len, 8);
+    }
 
     fn style() -> BallotStyle {
         BallotStyle {
@@ -304,7 +392,7 @@ mod auditable_ballot_publication {
         )
         .unwrap();
         ballot.voter_signing_pk = Some(voter_key());
-        ballot.voter_ballot_signature = Some("signature".into());
+        ballot.voter_ballot_signature = Some("the-voters-signature".into());
         let signed = SignedHashableBallot::try_from(&ballot).unwrap();
         ballot.ballot_hash = hash_ballot(&HashableBallot::try_from(&signed).unwrap()).unwrap();
         ballot
@@ -318,163 +406,98 @@ mod auditable_ballot_publication {
         )
         .unwrap();
         ballot.voter_signing_pk = Some(voter_key());
-        ballot.voter_ballot_signature = Some("signature".into());
+        ballot.voter_ballot_signature = Some("the-voters-signature".into());
         let signed = SignedHashableMultiBallot::try_from(&ballot).unwrap();
         ballot.ballot_hash =
             hash_multi_ballot(&HashableMultiBallot::try_from(&signed).unwrap()).unwrap();
         ballot
     }
 
-    /// The ballot box's copy of a ballot: what the portal sent to it.
-    fn stored(content: String, ballot_hash: &str, voter_signing_pk: &str) -> StoredReceivedBallot {
-        StoredReceivedBallot {
-            id: Uuid::new_v4().to_string(),
-            election_event_id: Uuid::new_v4().to_string(),
-            election_id: Uuid::new_v4().to_string(),
-            area_id: Uuid::new_v4().to_string(),
-            voter_id: "voter".into(),
-            ballot_id: "FTBE-MHRX".into(),
+    fn audited(content: String, ballot_hash: &str, voter_signing_pk: &str) -> AuditedPublic {
+        let key = VrfSecretKey::from_hex(VRF_SECRET).unwrap();
+        let head = sequent_core::ballot_receipt::HeadZero {
+            size: 1234,
+            root: [1; 32],
+            time: HEAD_TIME,
+            sig: [2; 64],
+        };
+        let tracking = sequent_core::ballot_receipt::tracking_v3(
+            &key,
+            "6f1d2c3b-4a59-4e87-9d10-2b3c4d5e6f70",
+            "0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9",
+            ballot_hash,
+            Some(voter_signing_pk),
+            &head,
+        )
+        .unwrap();
+        AuditedPublic {
             ballot_hash: ballot_hash.into(),
             content,
             voter_signing_pk: voter_signing_pk.into(),
-            voter_ballot_signature: "signature".into(),
-            received_at: Utc::now(),
-            key_id: "box-key".into(),
-            received_signature: "receipt".into(),
-            status: electoral_log::adapters::ballot_box_received::ReceivedStatus::Audited,
-            cast_at: None,
-            cast_signature: None,
-            cast_receipt_signature: None,
-            vitrine: None,
+            area_id: Uuid::new_v4().to_string(),
+            audited_at: Utc::now(),
+            tracking: stored_tracking(&tracking),
         }
     }
 
-    fn stored_single(ballot: &AuditableBallot) -> StoredReceivedBallot {
-        let signed = SignedHashableBallot::try_from(ballot).unwrap();
-        stored(
-            serde_json::to_string(&signed).unwrap(),
-            &ballot.ballot_hash,
-            ballot.voter_signing_pk.as_deref().unwrap(),
-        )
-    }
-
-    fn stored_multi(ballot: &AuditableMultiBallot) -> StoredReceivedBallot {
-        let signed = SignedHashableMultiBallot::try_from(ballot).unwrap();
-        stored(
-            serde_json::to_string(&signed).unwrap(),
-            &ballot.ballot_hash,
-            ballot.voter_signing_pk.as_deref().unwrap(),
-        )
-    }
-
     #[test]
-    fn the_stored_ballots_auditable_ballot_is_published_with_its_tracking_id() {
+    fn an_audited_ballots_public_part_has_no_signature_and_no_plaintext() {
         let ballot = single_ballot();
-        let received = stored_single(&ballot);
-        let published =
-            check_auditable_ballot(&serde_json::to_string(&ballot).unwrap(), &received, &SINGLE)
-                .unwrap();
-        let read_back: AuditableBallot = serde_json::from_str(&published.content).unwrap();
-        assert_eq!(read_back, ballot);
-        assert_eq!(
-            published.tracking_id,
-            sequent_core::ballot_receipt::tracking_id(
-                &ballot.ballot_hash,
-                ballot.voter_signing_pk.as_deref()
-            )
-            .unwrap()
-        );
-    }
-
-    #[test]
-    fn a_multi_contest_ballot_is_checked_in_its_own_format() {
-        let ballot = multi_ballot();
-        let received = stored_multi(&ballot);
-        let auditable = serde_json::to_string(&ballot).unwrap();
-        let published = check_auditable_ballot(&auditable, &received, &MULTI).unwrap();
-        let read_back: AuditableMultiBallot = serde_json::from_str(&published.content).unwrap();
-        assert_eq!(read_back, ballot);
-        assert!(matches!(
-            check_auditable_ballot(&auditable, &received, &SINGLE),
-            Err(AuditableBallotRefusal::Unreadable(_))
-        ));
-    }
-
-    #[test]
-    fn what_the_portal_added_is_not_published() {
-        let ballot = single_ballot();
-        let received = stored_single(&ballot);
-        let mut sent = serde_json::to_value(&ballot).unwrap();
-        sent["voter_id"] = "private-account".into();
-        let published = check_auditable_ballot(&sent.to_string(), &received, &SINGLE).unwrap();
-        assert!(!published.content.contains("private-account"));
-    }
-
-    #[test]
-    fn another_ballot_is_not_published() {
-        let ballot = single_ballot();
-        let received = stored_single(&ballot);
-        let other = single_ballot();
-        assert_eq!(
-            check_auditable_ballot(&serde_json::to_string(&other).unwrap(), &received, &SINGLE),
-            Err(AuditableBallotRefusal::NotTheStoredBallot)
-        );
-    }
-
-    #[test]
-    fn other_ciphertexts_under_the_same_hash_are_not_published() {
-        let ballot = single_ballot();
-        let received = stored_single(&ballot);
-        // Another encryption of the same choices, claiming the stored ballot's hash and key.
-        let mut other = encrypt_decoded_contest(
-            &RistrettoCtx,
-            &vec![get_test_decoded_vote_contest()],
-            &style(),
+        let signed = SignedHashableBallot::try_from(&ballot).unwrap();
+        let pk = ballot.voter_signing_pk.clone().unwrap();
+        let part = public_part(
+            &audited(serde_json::to_string(&signed).unwrap(), &ballot.ballot_hash, &pk),
+            serde_json::to_value(style()).unwrap(),
         )
         .unwrap();
-        other.voter_signing_pk = ballot.voter_signing_pk.clone();
-        other.voter_ballot_signature = ballot.voter_ballot_signature.clone();
-        other.ballot_hash = ballot.ballot_hash.clone();
-        assert_ne!(other.contests, ballot.contests);
-        assert_eq!(
-            check_auditable_ballot(&serde_json::to_string(&other).unwrap(), &received, &SINGLE),
-            Err(AuditableBallotRefusal::NotTheStoredBallot)
-        );
-    }
-
-    #[test]
-    fn a_ballot_whose_hash_is_not_its_own_is_not_published() {
-        let mut ballot = single_ballot();
-        ballot.ballot_hash = "0".repeat(64);
-        let received = stored_single(&ballot);
-        assert_eq!(
-            check_auditable_ballot(&serde_json::to_string(&ballot).unwrap(), &received, &SINGLE),
-            Err(AuditableBallotRefusal::NotTheStoredBallot)
-        );
-    }
-
-    #[test]
-    fn a_ballot_of_another_voter_key_is_not_published() {
-        let ballot = single_ballot();
-        let mut received = stored_single(&ballot);
-        received.voter_signing_pk = voter_key();
-        assert_eq!(
-            check_auditable_ballot(&serde_json::to_string(&ballot).unwrap(), &received, &SINGLE),
-            Err(AuditableBallotRefusal::NotTheStoredBallot)
-        );
-    }
-
-    #[test]
-    fn an_unreadable_ballot_is_not_published() {
-        let received = stored_single(&single_ballot());
-        for sent in ["", "not json", "{}", r#"{"ballot_hash":"ballot-hash"}"#] {
-            assert!(
-                matches!(
-                    check_auditable_ballot(sent, &received, &SINGLE),
-                    Err(AuditableBallotRefusal::Unreadable(_))
-                ),
-                "{sent}"
-            );
+        let text = part.to_string();
+        assert!(!text.contains("the-voters-signature"));
+        assert!(!text.contains("voter_ballot_signature"));
+        for private in ["plaintext", "randomness", "decoded", "choices"] {
+            assert!(!text.contains(private), "{private} in {text}");
         }
+        let mut keys: Vec<_> = part.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "ballot_hash",
+                "ballot_style",
+                "hashable_ballot",
+                "suite",
+                "tracking",
+                "version",
+                "voter_signing_pk"
+            ]
+        );
+        assert_eq!(part["version"], 1);
+        assert_eq!(part["suite"], 1);
+        // The hashable ballot hashes to the ballot's hash, so a device can open it.
+        let hashable: HashableBallot =
+            serde_json::from_str(part["hashable_ballot"].as_str().unwrap()).unwrap();
+        assert_eq!(hash_ballot(&hashable).unwrap(), ballot.ballot_hash);
+        assert_eq!(
+            STANDARD
+                .decode(part["voter_signing_pk"].as_str().unwrap())
+                .unwrap(),
+            sequent_core::ballot_receipt::voter_key_der(Some(&pk)).unwrap()
+        );
+        assert_eq!(part["tracking"]["tracking_id"].as_str().unwrap().len(), 52);
+    }
+
+    #[test]
+    fn a_multi_contest_ballots_public_part_is_its_hashable_ballot() {
+        let ballot = multi_ballot();
+        let signed = SignedHashableMultiBallot::try_from(&ballot).unwrap();
+        let pk = ballot.voter_signing_pk.clone().unwrap();
+        let part = public_part(
+            &audited(serde_json::to_string(&signed).unwrap(), &ballot.ballot_hash, &pk),
+            serde_json::to_value(style()).unwrap(),
+        )
+        .unwrap();
+        assert!(!part.to_string().contains("the-voters-signature"));
+        let hashable: HashableMultiBallot =
+            serde_json::from_str(part["hashable_ballot"].as_str().unwrap()).unwrap();
+        assert_eq!(hash_multi_ballot(&hashable).unwrap(), ballot.ballot_hash);
     }
 }

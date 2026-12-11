@@ -21,7 +21,7 @@ use crate::types::vitrine::{
 use anyhow::{anyhow, Result};
 use deadpool_postgres::Client as DbClient;
 use electoral_log::adapters::ballot_box_reads::BallotStage;
-use electoral_log::vitrine::{ElectionEntry, Stage, Submitted};
+use electoral_log::vitrine::{ElectionEntryV2, Stage, Submitted};
 use sequent_core::ballot::TransparencyMode;
 use serde_json::{json, Value};
 use std::str::FromStr;
@@ -75,36 +75,23 @@ pub async fn voter_context(
     })
 }
 
-/// The key a stored ballot names, if it was signed: the same for every stage.
-fn voter_signing_pk(content: &str) -> Option<String> {
-    #[derive(serde::Deserialize)]
-    struct Envelope {
-        voter_signing_pk: Option<String>,
-    }
-    serde_json::from_str::<Envelope>(content)
-        .ok()
-        .and_then(|envelope| envelope.voter_signing_pk)
-}
-
-/// The `vitrine/election/ballots/v1` entries of a voter's ballots, one per stage a
-/// ballot reached, as the ballot box queued them. A ballot whose Tracking ID can't
-/// be computed has none.
+/// The `vitrine/election/ballots/v2` entries of a voter's ballots, one per stage a
+/// ballot reached, as the ballot box queued them: rebuilt from the stored Tracking ID
+/// v3 and, for `received`, its proof. A ballot stored before v3 has none.
 pub fn ballot_entries(election_event_id: &str, stages: &[BallotStage]) -> Result<Vec<Vec<u8>>> {
     let event_id = canonical_id(election_event_id)?;
     Ok(stages
         .iter()
         .filter_map(|reached| {
-            let pk = voter_signing_pk(&reached.content);
-            ElectionEntry {
+            let tracking = reached.tracking?;
+            let stage = Stage::from_str(&reached.stage).ok()?;
+            ElectionEntryV2 {
                 event_id: event_id.clone(),
                 election_id: canonical_id(&reached.election_id).ok()?,
-                stage: Stage::from_str(&reached.stage).ok()?,
-                ballot_id: sequent_core::ballot_receipt::tracking_id_digest(
-                    &reached.ballot_hash,
-                    pk.as_deref(),
-                )
-                .ok()?,
+                stage,
+                ballot_id: tracking.tracking_id,
                 accepted_at: u64::try_from(reached.accepted_at).ok()?,
+                received: (stage == Stage::Received).then_some(tracking.proof),
             }
             .encode()
             .ok()
@@ -214,7 +201,8 @@ mod tests {
     use super::*;
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
-        use electoral_log::vitrine::leaf_hash;
+    use electoral_log::adapters::ballot_box_received::StoredTracking;
+    use electoral_log::vitrine::{leaf_hash, HeadZero, ReceivedProof};
 
     const EVENT: &str = "e7a2b3c4-0000-4000-8000-000000000001";
     const MAYOR: &str = "E7A2B3C4-0000-4000-8000-000000000002";
@@ -222,17 +210,35 @@ mod tests {
     /// The pk of a ballot signed by a voter whose key is 32 bytes of 2.
     const VOTER_PK: &str = "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=";
 
-    fn reached(ballot_hash: &str, stage: &str, accepted_at: i64, signed: bool) -> BallotStage {
+    fn proof() -> ReceivedProof {
+        ReceivedProof {
+            suite: 1,
+            commit: [7; 32],
+            head: HeadZero {
+                size: 9,
+                root: [8; 32],
+                time: 1_793_520_000,
+                sig: [6; 64],
+            },
+            vrf_proof: [5; 96],
+        }
+    }
+
+    /// A stored ballot whose Tracking ID is its hash's bytes.
+    fn reached(ballot_hash: &str, stage: &str, accepted_at: i64, stored: bool) -> BallotStage {
+        let mut tracking_id = [0; 32];
+        tracking_id[..ballot_hash.len().min(32)]
+            .copy_from_slice(&ballot_hash.as_bytes()[..ballot_hash.len().min(32)]);
         BallotStage {
             election_id: MAYOR.into(),
             ballot_hash: ballot_hash.into(),
-            content: if signed {
-                format!("{{\"voter_signing_pk\":\"{VOTER_PK}\"}}")
-            } else {
-                "{}".into()
-            },
+            content: format!("{{\"voter_signing_pk\":\"{VOTER_PK}\"}}"),
             stage: stage.into(),
             accepted_at,
+            tracking: stored.then_some(StoredTracking {
+                tracking_id,
+                proof: proof(),
+            }),
         }
     }
 
@@ -280,14 +286,16 @@ mod tests {
             ],
         )
         .unwrap();
-        let id = sequent_core::ballot_receipt::tracking_id_digest(&mine, Some(VOTER_PK)).unwrap();
-        let expected = |stage, accepted_at| {
-            ElectionEntry {
+        let mut id = [0; 32];
+        id.copy_from_slice(&mine.as_bytes()[..32]);
+        let expected = |stage, accepted_at, received| {
+            ElectionEntryV2 {
                 event_id: EVENT.into(),
                 election_id: MAYOR.to_lowercase(),
                 stage,
                 ballot_id: id,
                 accepted_at,
+                received,
             }
             .encode()
             .unwrap()
@@ -295,18 +303,18 @@ mod tests {
         assert_eq!(
             entries,
             [
-                expected(Stage::Received, 1_793_520_100),
-                expected(Stage::Cast, 1_793_520_123)
+                expected(Stage::Received, 1_793_520_100, Some(proof())),
+                expected(Stage::Cast, 1_793_520_123, None)
             ]
         );
     }
 
     #[test]
-    fn the_tracking_id_of_an_unsigned_ballot_has_no_key_in_it() {
+    fn a_ballot_stored_before_tracking_id_v3_has_no_entry() {
         let mine = "ab".repeat(32);
-        let signed = ballot_entries(EVENT, &[reached(&mine, "cast", 5, true)]).unwrap();
-        let unsigned = ballot_entries(EVENT, &[reached(&mine, "cast", 5, false)]).unwrap();
-        assert_ne!(signed, unsigned);
+        assert!(ballot_entries(EVENT, &[reached(&mine, "cast", 5, false)])
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

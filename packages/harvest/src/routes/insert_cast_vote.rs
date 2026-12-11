@@ -359,6 +359,11 @@ pub(crate) fn cast_vote_error_response(
             ErrorCode::PokValidationFailed.to_string().as_str(),
             ErrorCode::PokValidationFailed,
         ),
+        CastVoteError::TooManyReceived => ErrorResponse::new(
+            Status::BadRequest,
+            ErrorCode::TooManyReceived.to_string().as_str(),
+            ErrorCode::TooManyReceived,
+        ),
         CastVoteError::UuidParseFailed(_, _) => ErrorResponse::new(
             Status::BadRequest,
             ErrorCode::UuidParseFailed.to_string().as_str(),

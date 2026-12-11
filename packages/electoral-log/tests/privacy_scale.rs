@@ -303,7 +303,11 @@ async fn privacy_registry_and_scoped_reads_at_large_event_shape() -> Result<()> 
 }
 
 /// Tracking IDs are computed in the crate that depends on this one.
-fn scale_tracking_id(ballot_hash: &str, _voter_signing_pk: &str) -> Option<String> {
+fn scale_tracking_id(
+    ballot_hash: &str,
+    _voter_signing_pk: &str,
+    _stored: Option<&[u8]>,
+) -> Option<String> {
     let number: u64 = ballot_hash.strip_prefix("scale-hash-")?.parse().ok()?;
     Some(format!("{:04X}-{:04X}", number >> 16, number & 0xffff))
 }

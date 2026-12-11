@@ -30,6 +30,10 @@ use base64::{engine::general_purpose, Engine as _};
 use chrono::{DateTime, Duration, Local};
 use deadpool_postgres::Client as DbClient;
 use deadpool_postgres::Transaction;
+use electoral_log::adapters::ballot_box_received::StoredTracking;
+use electoral_log::vitrine::ReceivedProof;
+use sequent_core::ballot_receipt::{BallotTrackingV3, TrackingV3};
+use sequent_core::vrf::VrfSecretKey;
 use electoral_log::adapters::ballot_box::{
     AcceptBallot, AcceptOutcome, BallotStatus, VitrineEntry, VitrineQueue,
 };
@@ -316,7 +320,8 @@ fn skip_or_propagate(cast_vote_err: CastVoteError) -> Result<InsertCastVoteResul
         | CastVoteError::BallotNotReceived
         | CastVoteError::BallotCastSignatureFailed(_)
         | CastVoteError::BallotAlreadyCast
-        | CastVoteError::BallotAudited => Ok(InsertCastVoteResult::SkipRetryFailure(cast_vote_err)),
+        | CastVoteError::BallotAudited
+        | CastVoteError::TooManyReceived => Ok(InsertCastVoteResult::SkipRetryFailure(cast_vote_err)),
         _ => Err(cast_vote_err),
     }
 }
@@ -403,6 +408,10 @@ pub enum CastVoteError {
     #[serde(rename = "ballot_audited")]
     #[strum(to_string = "ballot_audited")]
     BallotAudited,
+    /// The voter has the election's `max_received_ballots` ballots received.
+    #[serde(rename = "too-many-received")]
+    #[strum(to_string = "too-many-received")]
+    TooManyReceived,
     #[serde(rename = "uuid_parse_failed")]
     UuidParseFailed(String, String),
     #[serde(rename = "ballot_id_mismatch")]
@@ -989,20 +998,27 @@ pub(crate) enum VitrineTarget {
     Log {
         log_id: i64,
         sidecar_name: String,
+        /// The log's origin and `log-time` vkey, which head0 is checked with.
+        origin: String,
+        log_time_vkey: String,
     },
 }
 
 impl VitrineTarget {
+    /// The entry to queue: a `received` entry needs `received`, the proof of
+    /// its Tracking ID v3.
     pub(crate) fn queue(
         &self,
         accepted_at: i64,
         tracking_id: Option<VitrineHash>,
+        received: Option<ReceivedProof>,
     ) -> Option<VitrineQueue> {
         match (self, tracking_id) {
             (VitrineTarget::Log { log_id, .. }, Some(tracking_id)) => Some(VitrineQueue {
                 log_id: *log_id,
                 accepted_at,
                 tracking_id,
+                received,
             }),
             (VitrineTarget::Log { .. }, None) => None,
             (VitrineTarget::Off | VitrineTarget::NoLog, _) => None,
@@ -1024,27 +1040,193 @@ impl VitrineTarget {
     }
 }
 
-/// The Tracking ID digest of a ballot, from its hash and the key that signed
-/// it. Transparency never fails a cast: a ballot whose digest can't be
-/// computed is cast without its entries.
-pub(crate) fn tracking_id_of(
-    ballot_hash: &str,
-    voter_signature_data: Option<&(VerificationKey, Signature)>,
-) -> Option<VitrineHash> {
-    let voter_key = match voter_signature_data
-        .map(|(key, _)| key.to_b64_string())
-        .transpose()
-    {
-        Ok(key) => key,
-        Err(error) => {
-            warn!("Error writing the voter's key: {error:#}");
-            return None;
-        }
+/// The event's VRF keys: a key never changes once it has proved a Tracking ID.
+static VRF_KEYS: once_cell::sync::Lazy<dashmap::DashMap<String, VrfSecretKey>> =
+    once_cell::sync::Lazy::new(dashmap::DashMap::new);
+
+/// The event's VRF key, created the first time (the policy draft normally
+/// creates it first). Read under a savepoint: an error only means that the
+/// ballot has no Tracking ID v3.
+pub(crate) async fn event_vrf_key(
+    hasura_transaction: &mut Transaction<'_>,
+    election_event: &ElectionEvent,
+) -> Option<VrfSecretKey> {
+    if let Some(key) = VRF_KEYS.get(&election_event.id) {
+        return Some(key.clone());
+    }
+    let read = async {
+        let savepoint = hasura_transaction.savepoint(VITRINE_SAVEPOINT).await?;
+        let key = crate::services::ballot_box_key::get_or_create_vrf_key(
+            &savepoint,
+            election_event,
+        )
+        .await?;
+        savepoint.commit().await?;
+        anyhow::Ok(key)
     };
-    match sequent_core::ballot_receipt::tracking_id_digest(ballot_hash, voter_key.as_deref()) {
-        Ok(digest) => Some(digest),
-        Err(error) => {
-            warn!("No Tracking ID for ballot {ballot_hash}: {error}");
+    match read.await {
+        Ok(key) => {
+            VRF_KEYS.insert(election_event.id.clone(), key.clone());
+            Some(key)
+        }
+        Err(err) => {
+            warn!("Error reading the event's VRF key: {err:#}");
+            None
+        }
+    }
+}
+
+/// The head a Tracking ID v3 commits to: the device's head0 when it verifies
+/// and is fresh (at most `HEAD_MAX_AGE` seconds before the ballot box accepts
+/// the ballot), else `None`, and the ballot box uses its own latest
+/// checkpoint. A frozen quiet period's head is what the box serves itself.
+pub(crate) fn device_head(
+    head0: Option<&str>,
+    origin: &str,
+    log_time_vkey: &str,
+    accepted_at: u64,
+) -> Option<electoral_log::vitrine::HeadZero> {
+    let note = head0.filter(|note| !note.is_empty())?;
+    let parsed = electoral_log::vitrine::Vkey::parse(log_time_vkey).and_then(|vkey| {
+        electoral_log::vitrine::parse_head0(note, origin, &vkey)
+    });
+    match parsed {
+        Ok(head)
+            if electoral_log::vitrine::head_is_fresh(
+                head.time,
+                accepted_at,
+                electoral_log::vitrine::HEAD_MAX_AGE,
+                None,
+            ) =>
+        {
+            Some(head)
+        }
+        Ok(head) => {
+            info!(
+                "head0 at {} is stale for a ballot accepted at {accepted_at}: the ballot box uses its own head",
+                head.time
+            );
+            None
+        }
+        Err(err) => {
+            info!("head0 isn't the log's checkpoint ({err:#}): the ballot box uses its own head");
+            None
+        }
+    }
+}
+
+/// The ballot box's own latest `ballots` checkpoint, as its sidecar serves it.
+async fn box_head(
+    sidecar_name: &str,
+    origin: &str,
+    log_time_vkey: &str,
+) -> Result<electoral_log::vitrine::HeadZero> {
+    use crate::services::vitrine::client::{Service, SidecarClient};
+    let sidecar = SidecarClient::from_env(Service::Harvest)
+        .or_else(|_| SidecarClient::from_env(Service::Windmill))?;
+    let note = sidecar.checkpoint(sidecar_name).await?;
+    let vkey = electoral_log::vitrine::Vkey::parse(log_time_vkey)?;
+    electoral_log::vitrine::parse_head0(&note, origin, &vkey)
+}
+
+fn sequent_head(head: &electoral_log::vitrine::HeadZero) -> sequent_core::ballot_receipt::HeadZero {
+    sequent_core::ballot_receipt::HeadZero {
+        size: head.size,
+        root: head.root,
+        time: head.time,
+        sig: head.sig,
+    }
+}
+
+/// What the ballot box stores and logs of a Tracking ID v3.
+pub(crate) fn stored_tracking(tracking: &TrackingV3) -> StoredTracking {
+    StoredTracking {
+        tracking_id: tracking.id,
+        proof: ReceivedProof {
+            suite: u64::from(tracking.suite),
+            commit: tracking.commit,
+            head: electoral_log::vitrine::HeadZero {
+                size: tracking.head.size,
+                root: tracking.head.root,
+                time: tracking.head.time,
+                sig: tracking.head.sig,
+            },
+            vrf_proof: tracking.proof,
+        },
+    }
+}
+
+/// The answer's `tracking`, from the stored Tracking ID v3.
+pub fn tracking_answer(stored: &StoredTracking) -> BallotTrackingV3 {
+    let proof = &stored.proof;
+    TrackingV3 {
+        suite: u8::try_from(proof.suite).unwrap_or(u8::MAX),
+        id: stored.tracking_id,
+        commit: proof.commit,
+        head: sequent_head(&proof.head),
+        proof: proof.vrf_proof,
+    }
+    .answer()
+}
+
+/// The ballot to track, as the ballot box checked it.
+pub(crate) struct TrackedBallot<'a> {
+    pub election_event_id: &'a str,
+    pub election_id: &'a str,
+    pub ballot_hash: &'a str,
+    /// Standard base64, as the ballot carries it; `None` when unsigned.
+    pub voter_signing_pk: Option<&'a str>,
+}
+
+/// The ballot's Tracking ID v3: commits to the ballot and head0 (the device's
+/// when fresh, else the box's latest checkpoint), proved with the event's
+/// VRF key. Transparency never fails a ballot: `None` with a warning when it
+/// can't be computed, and the ballot gets no entry.
+pub(crate) async fn ballot_tracking(
+    target: &VitrineTarget,
+    vrf_key: Option<&VrfSecretKey>,
+    ballot: &TrackedBallot<'_>,
+    head0: Option<&str>,
+    accepted_at: i64,
+) -> Option<StoredTracking> {
+    let VitrineTarget::Log {
+        sidecar_name,
+        origin,
+        log_time_vkey,
+        ..
+    } = target
+    else {
+        return None;
+    };
+    let Some(vrf_key) = vrf_key else {
+        warn!("No Tracking ID v3 for ballot {}: no VRF key", ballot.ballot_hash);
+        return None;
+    };
+    let accepted_at = u64::try_from(accepted_at).ok()?;
+    let head = match device_head(head0, origin, log_time_vkey, accepted_at) {
+        Some(head) => head,
+        None => match box_head(sidecar_name, origin, log_time_vkey).await {
+            Ok(head) => head,
+            Err(err) => {
+                warn!(
+                    "No Tracking ID v3 for ballot {}: no head of the ballots log: {err:#}",
+                    ballot.ballot_hash
+                );
+                return None;
+            }
+        },
+    };
+    match sequent_core::ballot_receipt::tracking_v3(
+        vrf_key,
+        ballot.election_event_id,
+        ballot.election_id,
+        ballot.ballot_hash,
+        ballot.voter_signing_pk,
+        &sequent_head(&head),
+    ) {
+        Ok(tracking) => Some(stored_tracking(&tracking)),
+        Err(err) => {
+            warn!("No Tracking ID v3 for ballot {}: {err}", ballot.ballot_hash);
             None
         }
     }
@@ -1083,6 +1265,8 @@ pub(crate) async fn vitrine_target(
         Ok(Some(log)) => VitrineTarget::Log {
             log_id: log.log_id,
             sidecar_name: log.sidecar_name,
+            origin: log.origin,
+            log_time_vkey: log.log_time_vkey,
         },
         Ok(None) => VitrineTarget::NoLog,
         Err(err) => {
@@ -1142,6 +1326,14 @@ async fn accept_into_ballot_box(
     .await
     .map_err(|e| CastVoteError::CheckRevotesFailed(e.to_string()))?;
     let target = vitrine_target(&mut hasura_transaction, ids, election_event).await;
+    // A vote cast with no receipt gets its Tracking ID v3 now, against the
+    // box's own head: its `received` entry is logged with the cast.
+    let vrf_key = match (&target, received) {
+        (VitrineTarget::Log { .. }, None) => {
+            event_vrf_key(&mut hasura_transaction, election_event).await
+        }
+        _ => None,
+    };
     hasura_transaction
         .commit()
         .await
@@ -1154,10 +1346,50 @@ async fn accept_into_ballot_box(
     let ballot_hash = ballot_hash.0.clone().to_inner();
     let format = format.to_string();
     let channel = effective_voting_channel.to_string();
-    // The Tracking ID the voter's client showed before it sent the ballot: a digest of the
-    // ballot's hash and of the key that signed it. It is `ballot_id` in every entry the
-    // ballot gets.
-    let tracking_id = tracking_id_of(&input.ballot_id, voter_signature_data.as_ref());
+    // The ballot's Tracking ID v3 is `ballot_id` in every entry it gets: a received
+    // ballot's is stored with it; a vote cast with no receipt gets one now.
+    let accepted_now = chrono::Utc::now().timestamp();
+    let vitrine = match received {
+        Some(received) => target.queue(
+            accepted_now,
+            received.received_ballot.tracking.map(|tracking| tracking.tracking_id),
+            None,
+        ),
+        None => {
+            let voter_signing_pk = match voter_signature_data
+                .as_ref()
+                .map(|(key, _)| key.to_b64_string())
+                .transpose()
+            {
+                Ok(key) => key,
+                Err(error) => {
+                    warn!("Error writing the voter's key: {error:#}");
+                    None
+                }
+            };
+            let tracking = match (&vrf_key, voter_signature_data.is_some() == voter_signing_pk.is_some()) {
+                (Some(vrf_key), true) => {
+                    ballot_tracking(
+                        &target,
+                        Some(vrf_key),
+                        &TrackedBallot {
+                            election_event_id: ids.election_event_id,
+                            election_id: &election_id,
+                            ballot_hash: &input.ballot_id,
+                            voter_signing_pk: voter_signing_pk.as_deref(),
+                        },
+                        None,
+                        accepted_now,
+                    )
+                    .await
+                }
+                _ => None,
+            };
+            tracking.and_then(|tracking| {
+                target.queue(accepted_now, Some(tracking.tracking_id), Some(tracking.proof))
+            })
+        }
+    };
     let accept = AcceptBallot {
         election_event_id: ids.election_event_id,
         election_id: &election_id,
@@ -1175,7 +1407,7 @@ async fn accept_into_ballot_box(
         voter_country: None,
         username: username.as_deref(),
         allowed_votes,
-        vitrine: target.queue(chrono::Utc::now().timestamp(), tracking_id),
+        vitrine,
     };
     let _phase = CastVotePhase::start("accept");
     let (outcome, receipt) = match received {

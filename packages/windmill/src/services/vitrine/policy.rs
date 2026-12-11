@@ -8,7 +8,7 @@
 
 use anyhow::{anyhow, bail, ensure, Result};
 use electoral_log::vitrine::entry::check_id;
-use electoral_log::vitrine::{Vkey, ELECTION_TAG, EVENTS_TAG};
+use electoral_log::vitrine::{Vkey, ELECTION_TAG_V2, ELECTION_V2_MEANING_HASH, EVENTS_TAG};
 use sequent_core::ballot::TransparencyMode;
 use sequent_core::types::hasura::core::Election;
 use sha2::{Digest, Sha256};
@@ -35,7 +35,7 @@ const UNLIMITED_VOTES: i64 = 0;
 /// The sidecar performs full policy parsing, signature and infrastructure
 /// validation. This application guard runs before either log is installed.
 pub fn check_step_policy_admission(note: &str) -> Result<()> {
-    use electoral_log::vitrine::{ELECTION_MEANING_HASH, EVENTS_MEANING_HASH};
+    use electoral_log::vitrine::EVENTS_MEANING_HASH;
     ensure!(note.len() <= 65536, "a policy note is at most 64 KiB");
     let text = note.split("\n\n").next().unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
@@ -61,7 +61,7 @@ pub fn check_step_policy_admission(note: &str) -> Result<()> {
         "Step requires exactly its two reviewed profile bindings"
     );
     for (name, tag, meaning) in [
-        ("ballots", ELECTION_TAG, ELECTION_MEANING_HASH),
+        ("ballots", ELECTION_TAG_V2, ELECTION_V2_MEANING_HASH),
         ("events", EVENTS_TAG, EVENTS_MEANING_HASH),
     ] {
         ensure!(profiles.iter().filter(|fields| fields.as_slice() == ["profile", name, tag, meaning]).count() == 1,
@@ -100,6 +100,9 @@ pub struct DraftLog {
     pub url: String,
     /// Its name on the sidecar, which mirrors keep.
     pub path: String,
+    /// The ballots log's VRF key, standard base64 of the 48-byte BLS12-381
+    /// G1 point; the events log has none.
+    pub vrf_key: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -184,6 +187,19 @@ fn log_lines(
     let log_name = name.as_ref();
     lines.push(&["log", log_name, &log.vkey, &log.url]);
     lines.push(&["log-time", log_name, &log.log_time_vkey]);
+    match (name, &log.vrf_key) {
+        (LogName::Ballots, Some(key)) => {
+            check_vrf_key(key)?;
+            lines.push(&["vrf", log_name, sequent_core::vrf::VRF_SCHEME, key]);
+        }
+        (LogName::Ballots, None) => {
+            return Err(anyhow!("the ballots log has no VRF key"));
+        }
+        (LogName::Events, Some(_)) => {
+            return Err(anyhow!("only the ballots log has a VRF key"));
+        }
+        (LogName::Events, None) => {}
+    }
     if public {
         for mirror in mirrors_of(config, name) {
             let url = mirror.url.replace(MIRROR_PATH_PLACEHOLDER, &log.path);
@@ -194,10 +210,24 @@ fn log_lines(
         }
     }
     let (tag, meaning) = match name {
-        LogName::Ballots => (ELECTION_TAG, &config.profiles.election),
-        LogName::Events => (EVENTS_TAG, &config.profiles.events),
+        // Tracking ID v3: the ballots log is always ballots/v2, whichever
+        // reviewed ballots meaning the deployment configuration names.
+        LogName::Ballots => (ELECTION_TAG_V2, ELECTION_V2_MEANING_HASH),
+        LogName::Events => (EVENTS_TAG, config.profiles.events.as_str()),
     };
     lines.push(&["profile", log_name, tag, meaning]);
+    Ok(())
+}
+
+fn check_vrf_key(key: &str) -> Result<()> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let bytes = STANDARD
+        .decode(key)
+        .map_err(|e| anyhow!("the ballots log's VRF key isn't base64: {e}"))?;
+    ensure!(
+        bytes.len() == sequent_core::vrf::PUBLIC_KEY_BYTES && STANDARD.encode(&bytes) == key,
+        "the ballots log's VRF key isn't a 48-byte BLS12-381 key"
+    );
     Ok(())
 }
 
@@ -585,6 +615,10 @@ pub(crate) mod tests {
         )
     }
 
+    /// spike/vectors-v43.json's policy line key.
+    pub(crate) const VRF_KEY: &str =
+        "jgNsBbt3DgevK1fEpllYQwAnk5CUszJXQgjEMHUKVglVTkrbaD93FYHaFSBOC5Zt";
+
     pub(crate) fn log(config: &DeploymentConfig, name: LogName, seed: u8) -> DraftLog {
         let origin = config.origin(TENANT, EVENT, name).unwrap();
         let path = super::super::sidecar_name(TENANT, EVENT, name).unwrap();
@@ -595,6 +629,7 @@ pub(crate) mod tests {
             url: format!("http://localhost:8094/{path}/"),
             origin,
             path,
+            vrf_key: (name == LogName::Ballots).then(|| VRF_KEY.to_string()),
         }
     }
 
@@ -718,10 +753,11 @@ pub(crate) mod tests {
             valid.replace("required on\n", "required off\n"),
             valid.replace("required on\n", ""),
             valid.replace("required on\n", "required on\nrequired on\n"),
-            valid.replace(ELECTION_TAG, "vitrine/election/v1"),
+            valid.replace(ELECTION_TAG_V2, "vitrine/election/v1"),
+            valid.replace(ELECTION_TAG_V2, "vitrine/election/ballots/v1"),
             valid.replace(EVENTS_TAG, "vitrine/events/v1"),
             valid.replace(
-                &config.profiles.election,
+                ELECTION_V2_MEANING_HASH,
                 &format!("sha256:{}", "ab".repeat(32)),
             ),
             format!(
@@ -794,7 +830,7 @@ pub(crate) mod tests {
             "explorer",
             "explorer",
         ]);
-        expected.extend(["log", "log-time"]);
+        expected.extend(["log", "log-time", "vrf"]);
         for m in mirrors_of(&config, LogName::Ballots) {
             expected.push("mirror");
             if m.party.is_some() {
@@ -893,10 +929,7 @@ pub(crate) mod tests {
         assert_eq!(
             line(&text, "profile"),
             [
-                format!(
-                    "profile ballots vitrine/election/ballots/v1 {}",
-                    config.profiles.election
-                ),
+                format!("profile ballots vitrine/election/ballots/v2 {ELECTION_V2_MEANING_HASH}"),
                 format!(
                     "profile events vitrine/election/events/v1 {}",
                     config.profiles.events

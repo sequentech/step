@@ -599,7 +599,7 @@ pub async fn ballot_box_own(
     // The voter's own ballots at every stage, newest last step first, in the
     // shape of the log's rows.
     let rows = store.client().await.map_err(unavailable)?.query(
-        "SELECT r.ballot_hash,r.voter_id,r.status,COALESCE(r.cast_at,r.audited_at,r.received_at),b.voting_channel,r.election_id::text,r.voter_signing_pk \
+        "SELECT r.ballot_hash,r.voter_id,r.status,COALESCE(r.cast_at,r.audited_at,r.received_at),b.voting_channel,r.election_id::text,r.voter_signing_pk,r.tracking_id \
          FROM ballot_box_received r LEFT JOIN ballot_box_ballot b ON b.election_event_id=r.election_event_id AND b.ballot_id=r.ballot_hash \
          AND b.election_id=r.election_id AND b.voter_id=r.voter_id AND b.status='valid' \
          WHERE r.election_event_id=$1::text::uuid AND r.area_id=$2::text::uuid AND r.voter_id=$3 \
@@ -607,7 +607,11 @@ pub async fn ballot_box_own(
          ORDER BY COALESCE(r.cast_at,r.audited_at,r.received_at) DESC, r.id DESC LIMIT 100", &[&event.id,&area,&identity,&elections]).await.map_err(unavailable)?;
     let ballots = rows.iter().filter_map(|r| -> Option<Result<Value, tokio_postgres::Error>> {
         let tracking_id = match (r.try_get::<_,String>(0), r.try_get::<_,String>(6)) {
-            (Ok(hash), Ok(key)) => tracking_id_of(&hash, &key)?,
+            (Ok(hash), Ok(key)) => tracking_id_of(
+                &hash,
+                &key,
+                r.try_get::<_, Option<Vec<u8>>>(7).ok().flatten().as_deref(),
+            )?,
             (Err(error), _) | (_, Err(error)) => return Some(Err(error)),
         };
         Some((|| Ok(json!({"tracking_id":tracking_id,"pseudonym":r.try_get::<_,String>(1)?,"stage":r.try_get::<_,String>(2)?,
@@ -657,9 +661,17 @@ fn proof_channel(
     }
 }
 
-/// The Tracking ID of a stored ballot: the screens show its first two groups.
-fn tracking_id_of(ballot_hash: &str, voter_signing_pk: &str) -> Option<String> {
-    sequent_core::ballot_receipt::tracking_id(ballot_hash, Some(voter_signing_pk)).ok()
+/// The Tracking ID of a stored ballot: its stored Tracking ID v3, or for a
+/// ballot stored before v3 its v2 one. The screens show its first groups.
+fn tracking_id_of(
+    ballot_hash: &str,
+    voter_signing_pk: &str,
+    stored: Option<&[u8]>,
+) -> Option<String> {
+    match stored.map(<[u8; 32]>::try_from) {
+        Some(Ok(digest)) => Some(sequent_core::ballot_receipt::format_tracking_id(&digest)),
+        _ => sequent_core::ballot_receipt::tracking_id(ballot_hash, Some(voter_signing_pk)).ok(),
+    }
 }
 
 /// The ballot box's key of the received ballot a typed Tracking ID names, among the
@@ -693,7 +705,7 @@ async fn receipt_key_of_tracking_id(
     let typed = sequent_core::ballot_receipt::normalize_tracking_id(typed)
         .ok_or_else(|| bad("Invalid Tracking ID"))?;
     let rows = store.client().await.map_err(unavailable)?.query(
-        "SELECT ballot_id,ballot_hash,voter_signing_pk FROM ballot_box_received WHERE election_event_id=$1::text::uuid AND election_id=$2::text::uuid AND ($3::text IS NULL OR area_id=$3::text::uuid)",
+        "SELECT ballot_id,ballot_hash,voter_signing_pk,tracking_id FROM ballot_box_received WHERE election_event_id=$1::text::uuid AND election_id=$2::text::uuid AND ($3::text IS NULL OR area_id=$3::text::uuid)",
         &[&event,&election,&area],
     ).await.map_err(unavailable)?;
     let mut found: Vec<(String, String)> = Vec::new();
@@ -703,8 +715,9 @@ async fn receipt_key_of_tracking_id(
             row.try_get(1).map_err(unavailable)?,
             row.try_get(2).map_err(unavailable)?,
         );
-        if let Ok(tracking_id) =
-            sequent_core::ballot_receipt::tracking_id(&hash, Some(&voter_key))
+        let stored: Option<Vec<u8>> = row.try_get(3).map_err(unavailable)?;
+        if let Some(tracking_id) =
+            tracking_id_of(&hash, &voter_key, stored.as_deref())
         {
             if sequent_core::ballot_receipt::tracking_id_starts_with(
                 &tracking_id,
@@ -828,11 +841,12 @@ pub async fn ballot_box_entry(
             }))
         })
         .collect();
-    let tracking_id = sequent_core::ballot_receipt::tracking_id(
+    let tracking_id = tracking_id_of(
         &received.ballot_hash,
-        Some(&received.voter_signing_pk),
+        &received.voter_signing_pk,
+        received.tracking.as_ref().map(|tracking| tracking.tracking_id.as_slice()),
     )
-    .map_err(unavailable)?;
+    .ok_or_else(|| unavailable("The ballot has no Tracking ID"))?;
     let mut response = serde_json::to_value(BallotPrivacyProof {
         ballot_id: code,
         tracking_id: Some(tracking_id),
@@ -1177,7 +1191,7 @@ pub async fn forensic_network_detail(
     let scope = json!([event.id, elections, ip]).to_string();
     let before = decode_cursor(&scope, body.cursor.as_deref())?;
     let client = store.client().await.map_err(unavailable)?;
-    let rows=client.query("SELECT f.id,r.ballot_hash,f.pseudonym,f.recorded_at,r.voter_signing_pk FROM sequent_backend.forensic_network_record f \
+    let rows=client.query("SELECT f.id,r.ballot_hash,f.pseudonym,f.recorded_at,r.voter_signing_pk,r.tracking_id FROM sequent_backend.forensic_network_record f \
         LEFT JOIN ballot_box_received r ON r.election_event_id=f.election_event_id AND r.election_id=f.election_id AND r.ballot_id=f.ballot_id \
         WHERE f.election_event_id=$1::text::uuid \
         AND ($2::text[] IS NULL OR f.election_id::text=ANY($2)) AND f.ip=$3 AND f.event_kind='cast' AND ($4::bigint IS NULL OR f.id<$4) ORDER BY f.id DESC LIMIT $5",
@@ -1190,7 +1204,7 @@ pub async fn forensic_network_detail(
     } else {
         None
     };
-    let ballots=rows.iter().take(limit as usize).map(|r| -> Result<Value> {Ok(json!({"ballot_id":match (r.try_get::<_,Option<String>>(1)?,r.try_get::<_,Option<String>>(4)?){(Some(hash),Some(key))=>tracking_id_of(&hash,&key),_=>None},"pseudonym":r.try_get::<_,String>(2)?,"cast_at":r.try_get::<_,chrono::DateTime<chrono::Utc>>(3)?.to_rfc3339()}))}).collect::<Result<Vec<_>>>().map_err(unavailable)?;
+    let ballots=rows.iter().take(limit as usize).map(|r| -> Result<Value> {Ok(json!({"ballot_id":match (r.try_get::<_,Option<String>>(1)?,r.try_get::<_,Option<String>>(4)?){(Some(hash),Some(key))=>tracking_id_of(&hash,&key,r.try_get::<_,Option<Vec<u8>>>(5)?.as_deref()),_=>None},"pseudonym":r.try_get::<_,String>(2)?,"cast_at":r.try_get::<_,chrono::DateTime<chrono::Utc>>(3)?.to_rfc3339()}))}).collect::<Result<Vec<_>>>().map_err(unavailable)?;
     let total=client.query_one("SELECT min(country),COALESCE(sum(records),0)::bigint,min(first_at),max(last_at) FROM sequent_backend.forensic_network_summary \
         WHERE election_event_id=$1::text::uuid AND ($2::text[] IS NULL OR election_id::text=ANY($2)) AND ip=$3",&[&event.id,&elections,&ip]).await.map_err(unavailable)?;
     payload(

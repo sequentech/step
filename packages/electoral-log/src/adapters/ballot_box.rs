@@ -451,13 +451,33 @@ async fn query_and_queue(
         Some(row) => {
             // A vote with no receipt logs its `received` entry now: its Tracking
             // ID is kept on the ballot, as a received ballot keeps its own.
-            if let Some(queue) = ballot.vitrine.filter(|_| stages.contains(&Stage::Received)) {
+            if let Some((queue, proof)) = ballot
+                .vitrine
+                .filter(|_| stages.contains(&Stage::Received))
+                .and_then(|queue| Some((queue, queue.received?)))
+            {
                 let seq: i64 = row.get(0);
+                let suite = i16::try_from(proof.suite).unwrap_or(i16::MAX);
+                let head_size = i64::try_from(proof.head.size).unwrap_or(i64::MAX);
+                let head_time = i64::try_from(proof.head.time).unwrap_or(i64::MAX);
                 transaction
                     .execute(
-                        "UPDATE ballot_box_ballot SET tracking_id = $3 \
+                        "UPDATE ballot_box_ballot SET suite = $3, tracking_id = $4, \
+                             vrf_commit = $5, head_size = $6, head_root = $7, head_time = $8, \
+                             head_sig = $9, vrf_proof = $10 \
                          WHERE election_event_id = $1::text::uuid AND seq = $2",
-                        &[&ballot.election_event_id, &seq, &queue.tracking_id.as_slice()],
+                        &[
+                            &ballot.election_event_id,
+                            &seq,
+                            &suite,
+                            &queue.tracking_id.as_slice(),
+                            &proof.commit.as_slice(),
+                            &head_size,
+                            &proof.head.root.as_slice(),
+                            &head_time,
+                            &proof.head.sig.as_slice(),
+                            &proof.vrf_proof.as_slice(),
+                        ],
                     )
                     .await?;
             }

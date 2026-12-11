@@ -15,7 +15,7 @@ use serde::Deserialize;
 use tracing::instrument;
 use windmill::services::ballot_checks::{
     get_checks_period, locate_ballot as locate_voter_ballot,
-    locate_ballot_output, locate_published_ballot, LocateBallotOutput,
+    locate_audited_public_part, locate_ballot_output, LocateBallotOutput,
 };
 use windmill::services::database::get_hasura_pool;
 
@@ -153,7 +153,7 @@ pub async fn locate_ballot(
     }
 }
 
-/// Published audited ballots, with no token: at most one lookup every 200
+/// Audited ballots' public parts, with no token: at most one lookup every 200
 /// milliseconds from one address. An unknown event finds nothing.
 async fn locate_public_ballot(
     input: LocateBallotInput,
@@ -188,7 +188,7 @@ async fn locate_public_ballot(
         &store,
     )
     .await?;
-    let output = locate_published_ballot(
+    let output = locate_audited_public_part(
         &transaction,
         &store,
         &tenant_id,

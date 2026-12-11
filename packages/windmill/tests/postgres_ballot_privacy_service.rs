@@ -124,6 +124,7 @@ impl Fixture {
                 election_id: self.election.parse()?,
                 ballot_id: hash,
                 content: serde_json::to_string(&signed)?,
+                head0: None,
             },
             voter_key,
         ))
@@ -148,7 +149,8 @@ impl Fixture {
         )
         .await
         .map_err(|e| anyhow::anyhow!("receive: {e:?}"))?
-        .0;
+        .0
+        .received;
         let receive_ms = start.elapsed().as_secs_f64() * 1000.0;
         verify_received_ballot(self.style.ballot_box_key.as_ref().unwrap(), &received)?;
         let cast = cast_ballot::CastBallotInput {

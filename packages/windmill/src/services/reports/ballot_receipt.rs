@@ -247,19 +247,32 @@ impl TemplateRenderer for BallotTemplate {
         // queueing this task, so its payload never carries the real voter ID.
         let in_box =
             |ballot: &StoredBallot| ballot.area_id == area_id && ballot.election_id == election;
-        // A ballot goes by its Tracking ID, or by its hash.
+        // A ballot goes by its stored Tracking ID v3 (its v2 one before v3), or
+        // by its hash.
+        let tracking_of = |stored: &std::collections::HashMap<String, [u8; 32]>,
+                           found: &electoral_log::adapters::ballot_box_reads::BallotContent| {
+            match stored.get(&found.ballot.ballot_id) {
+                Some(digest) => Some(sequent_core::ballot_receipt::format_tracking_id(digest)),
+                None => tracking_id_of_content(&found.ballot.ballot_id, &found.content),
+            }
+        };
         let found = match normalize_tracking_id(ballot_id) {
-            Some(typed) => store
-                .voter_ballot_contents(&event, voter_id, &election, BallotIdMatch::Any)
-                .await?
-                .into_iter()
-                .find(|found| {
+            Some(typed) => {
+                let contents = store
+                    .voter_ballot_contents(&event, voter_id, &election, BallotIdMatch::Any)
+                    .await?;
+                let hashes: Vec<String> = contents
+                    .iter()
+                    .map(|found| found.ballot.ballot_id.clone())
+                    .collect();
+                let stored = store.stored_tracking_ids(&event, &hashes).await?;
+                contents.into_iter().find(|found| {
                     in_box(&found.ballot)
-                        && tracking_id_of_content(&found.ballot.ballot_id, &found.content)
-                            .is_some_and(|tracking_id| {
-                                tracking_id_starts_with(&tracking_id, &typed)
-                            })
-                }),
+                        && tracking_of(&stored, found).is_some_and(|tracking_id| {
+                            tracking_id_starts_with(&tracking_id, &typed)
+                        })
+                })
+            }
             None => store
                 .voter_ballot_contents(&event, voter_id, &election, BallotIdMatch::Exact(ballot_id))
                 .await?
@@ -273,7 +286,10 @@ impl TemplateRenderer for BallotTemplate {
                 "The ballot was not found in this voter's cast votes"
             ));
         };
-        let tracking_id = tracking_id_of_content(&found.ballot.ballot_id, &found.content);
+        let stored = store
+            .stored_tracking_ids(&event, std::slice::from_ref(&found.ballot.ballot_id))
+            .await?;
+        let tracking_id = tracking_of(&stored, &found);
 
         let election_event = get_election_event_by_id(
             hasura_transaction,

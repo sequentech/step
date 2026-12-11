@@ -26,7 +26,7 @@ pub const ELECTION_MEANING_HASH: &str =
 /// The reviewed meaning hash of `vitrine/election/ballots/v2`
 /// (Vitrine `profiles/election/ballots/v2`).
 pub const ELECTION_V2_MEANING_HASH: &str =
-    "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+    "sha256:797c877f4893172f7682073b64a43594aff1ce4d208759ef777405c790f82f50";
 pub const EVENTS_MEANING_HASH: &str =
     "sha256:a76f20437d3846a9cb930a379fe545c218e9e80f35c186fff6dd79e870b5ba51";
 
