@@ -357,5 +357,72 @@ Later corrections, confirmed by isolated QA runs on the same release product unl
   for the candidate itself, and the hidden check is read once at a settled state (the candidate
   present, its list's toggle reading false).
 
+Hosted run 48868607683 (attempt 2), at published revision 54d47e777b60: the portal layout shard
+passed 49/50. P10b stopped at entry. A signed-in voter was on the ballot list, step 1, and the
+portal showed "There was a problem fetching the data. Please try again later or contact support
+for assistance." with no election card. P10a, P11a and P11b, run next to it, passed, and P10b
+passed in the preceding hosted run. P10b imports its own event, as P10a does. The two differ only
+in the imported sort order, so there is no edit after publication.
+
+That message is the ballot list's FETCH_DATA error (`ElectionSelectionScreen.tsx:577-582`, shown
+at `:655`). The page shows it when its data request fails with something other than a transport
+error or a missing area claim. In the release this happens in three ways:
+
+- The `GetVoterStatus` query returns a GraphQL error. Its `get_ballot_files_urls` action
+  (harvest `routes/ballot_files.rs:22-55`) answers 500 when it cannot read the voter's
+  publication rows or sign their storage addresses (`publication_files.rs:478-540`).
+- A download of a publication file fails: no response, an HTTP error, unreadable JSON, or a
+  scope mismatch (`PublishedBallots.ts:46-60`, `:86-99`). `useVoterContext.ts:111-113` reports
+  any of these as one error that is not a transport error.
+- The cast-vote query fails. A voter who has not voted does not send it.
+
+In the same run, on another runner and stack, PC-07c in the portal voter shard (32/33) stopped
+on the ballot list with the same message. Both cases import a fresh event, so each brings a new
+Keycloak realm, and the voter signs in shortly after the import.
+
+Before the voter enters, the harness waits for a generated, published ballot style; the release
+publishes only after the publication's files are recorded (`ballot_publication.rs:420-428`). It
+also waits for the election's stored online status to read OPEN. It does not wait for Hasura to
+accept the new realm's tokens:
+
+- Import adds the realm's keys to the shared JWKS document (`windmill services/jwks.rs:89-133`,
+  called from `import_election_event.rs:1170`).
+- Hasura verifies voter tokens against that document (`HASURA_GRAPHQL_JWT_SECRET` `jwk_url`,
+  `.devcontainer/.env.development:99`), which is served with `max-age=30` (`:60`).
+- Until Hasura refetches the document, a token from the new realm is refused with the GraphQL
+  error code `invalid-jwt`. That this comes in an HTTP 2xx answer, so not as a transport error,
+  and would therefore show this FETCH_DATA message, is inferred from the journey probe below,
+  which reads `invalid-jwt` from the answer's errors. It is unconfirmed until a captured
+  answer shows it.
+- The API journeys already wait for that signal before using a voter token
+  (`scripts/e2e/journeys/voting.py:58-75`, a `{ __typename }` probe that retries only on
+  `invalid-jwt`). The browser sign-in does not.
+
+This is a candidate cause, not yet confirmed by a captured answer. The ballot list also keeps the
+error and does not retry: `useVoterContext` has a retry (`useVoterContext.ts:43-59`), but the
+ballot list does not call it.
+
+Change: diagnostics only. There is no wait, reload or retry, and no assertion changes. The voter
+keyword's entry wait ends in one of three outcomes:
+
+- An election card appears: entry succeeds as before, whatever notice is shown beside it.
+- `PRODUCT WARNING at entry`: no card, and the warning Alert shows the release's
+  `electionSelectionScreen.errors.unableToFetchData` text in the voter's language, and a
+  second look still finds no card. The case fails at once. The ballot list never leaves that state by itself: `useVoterContext` keeps
+  the error and only an explicit `retry` clears it, which the ballot list never calls.
+- `HARNESS TIMEOUT at entry`: neither of the above within the bounded wait. Any other notice is
+  reported only at the bound.
+
+Both failures list the ballot list's requests. Each GraphQL request is named by an allowlisted
+operation (GetVoterStatus, GetCastVotes, GetSupportMaterials,
+GetSupportMaterialsAcknowledgment; anything else is "other"). The record gives its HTTP status
+class, whether the answer carried GraphQL errors (true, false or unknown), and their categories
+mapped from an allowlist of `extensions.code` values (anything else is "other"). JSON file
+downloads are listed by status class only. Collection is bounded to 20 requests. An answer
+whose Content-Length exceeds 256 KiB is not read; without that header the answer is loaded and
+parsed only within 256 KiB. Collection runs only during entry and is removed afterwards. Answers are read in the test process
+only to compute these values. Variables, messages, data, addresses and tokens are never
+recorded. Verified by unit tests and dry run only.
+
 Not yet observed: the page-reading scripts behind the failure reports (`browser_session.SHOWN`,
 `BallotLayout.HIDDEN_BY`) have not run in a browser.

@@ -200,3 +200,182 @@ class Shown(unittest.TestCase):
     def test_credentials_are_redacted_too(self):
         state = dict(self.STATE, dialogs=["Bearer abcdefghijklmnopqrstuvwxyz0123456789"])
         self.assertNotIn("abcdefghijklmnopqrstuvwxyz0123456789", session.describe(state))
+
+
+SECRETS = ("90505c8a-23a9-4cdf-a26b-4e19f6a097d5", "voter-0001", "eyJhbGciOi", "Could not verify", "$.selectionSet", "electionEventId")
+
+
+def graphql(operation, status=200, body=None, readable=True):
+    request = mock.Mock(url="http://h:8080/v1/graphql?x=1", resource_type="fetch",
+                        post_data_json={"operationName": operation, "variables": {"electionEventId": SECRETS[0]}})
+    response = mock.Mock(request=request, status=status, headers={})
+    if readable:
+        response.body.return_value = body if body is not None else json.dumps({"data": {"x": SECRETS[1]}}).encode()
+    else:
+        response.body.side_effect = RuntimeError("gone")
+    return response
+
+
+def errors(*codes):
+    return json.dumps({"errors": [
+        {"message": f"Could not verify JWT for {SECRETS[0]} {SECRETS[2]}", "extensions": {"code": code, "path": SECRETS[4]}}
+        for code in codes
+    ], "data": None}).encode()
+
+
+class Requests(unittest.TestCase):
+    def summary(self, *responses, failed=()):
+        log = session.RequestLog(mock.Mock())
+        for response in responses:
+            log._response(response)
+        for request in failed:
+            log._failed(request)
+        text = log.summary()
+        for secret in SECRETS:
+            self.assertNotIn(secret, text)
+        return text
+
+    def test_errors_on_the_voter_status_only(self):
+        self.assertEqual(
+            self.summary(graphql("GetVoterStatus", body=errors("invalid-jwt")), graphql("GetCastVotes")),
+            "GetVoterStatus 2xx errors=true (jwt), GetCastVotes 2xx errors=false",
+        )
+
+    def test_errors_on_the_cast_votes_only(self):
+        self.assertEqual(
+            self.summary(graphql("GetVoterStatus"), graphql("GetCastVotes", body=errors("access-denied"))),
+            "GetVoterStatus 2xx errors=false, GetCastVotes 2xx errors=true (access-denied)",
+        )
+
+    def test_errors_on_both(self):
+        self.assertEqual(
+            self.summary(graphql("GetVoterStatus", body=errors("unexpected", "validation-failed")),
+                         graphql("GetCastVotes", body=errors("unexpected-payload"))),
+            "GetVoterStatus 2xx errors=true (unexpected, validation-failed), GetCastVotes 2xx errors=true (action-failure)",
+        )
+
+    def test_an_answer_without_errors(self):
+        self.assertEqual(self.summary(graphql("GetVoterStatus")), "GetVoterStatus 2xx errors=false")
+
+    def test_an_answer_declared_over_the_limit_is_not_read(self):
+        declared = graphql("GetVoterStatus", body=errors("invalid-jwt"))
+        declared.headers = {"content-length": str(session.MAX_BODY_BYTES + 1)}
+        self.assertEqual(self.summary(declared), "GetVoterStatus 2xx errors=unknown")
+        declared.body.assert_not_called()
+
+    def test_an_unreadable_or_oversized_answer_is_unknown(self):
+        oversized = b"{" + b" " * session.MAX_BODY_BYTES + b"}"
+        self.assertEqual(
+            self.summary(graphql("GetVoterStatus", readable=False), graphql("GetCastVotes", body=oversized),
+                         graphql("GetVoterStatus", body=b"<html>")),
+            "GetVoterStatus 2xx errors=unknown, GetCastVotes 2xx errors=unknown, GetVoterStatus 2xx errors=unknown",
+        )
+
+    def test_an_operation_off_the_allowlist_is_other(self):
+        self.assertEqual(self.summary(graphql("StealTokens", body=errors("invalid-jwt"))), "other 2xx errors=true (jwt)")
+
+    def test_a_code_off_the_allowlist_is_other(self):
+        self.assertEqual(
+            self.summary(graphql("GetVoterStatus", body=errors(f"leak-{SECRETS[0]}"))),
+            "GetVoterStatus 2xx errors=true (other)",
+        )
+
+    def test_publication_files_keep_only_their_status_class_and_other_requests_are_ignored(self):
+        storage = mock.Mock(url=f"http://m/b/{SECRETS[0]}/summary.json?X-Amz-Signature=abc", resource_type="fetch")
+        script = mock.Mock(request=mock.Mock(url="http://p/app.js", resource_type="script"), status=200)
+        self.assertEqual(self.summary(script, failed=[storage]), "JSON file no response errors=n/a")
+
+    def test_the_log_is_bounded_and_detaches(self):
+        page = mock.Mock()
+        log = session.RequestLog(page)
+        for _ in range(session.MAX_REQUESTS + 5):
+            log._response(graphql("GetCastVotes"))
+        self.assertEqual(len(log.entries), session.MAX_REQUESTS)
+        log.stop()
+        self.assertEqual(page.remove_listener.call_args_list,
+                         [mock.call("response", log._response), mock.call("requestfailed", log._failed)])
+
+    def test_a_broken_request_never_breaks_the_log(self):
+        broken = mock.Mock(request=mock.Mock(url=None, resource_type="fetch"), status=200)
+        self.assertEqual(self.summary(broken), "no ballot list requests recorded")
+
+
+class BallotListPage:
+    """A page showing exactly the selectors in `visible`; the warning Alert reads `notice`."""
+
+    def __init__(self, visible, notice=""):
+        self.visible, self.notice = set(visible), notice
+
+    def locator(self, selector):
+        shown = selector in self.visible
+        first = mock.Mock(is_visible=mock.Mock(return_value=shown), inner_text=mock.Mock(return_value=self.notice))
+        return mock.Mock(first=first, count=mock.Mock(return_value=1 if shown else 0))
+
+    def wait_for_timeout(self, _ms):
+        pass
+
+
+class Entry(unittest.TestCase):
+    def enter(self, page):
+        from scripts.e2e.robot.battery.portal import PortalVoter as voter_module
+
+        voter = voter_module.PortalVoter.__new__(voter_module.PortalVoter)
+        voter.page, voter.language = page, "en"
+        requests = mock.Mock(summary=mock.Mock(return_value="GetVoterStatus 2xx errors=true (jwt)"))
+        clock = iter(range(0, 100_000, 50))
+        with mock.patch.object(voter_module.PortalVoter, "_diagnose", return_value="screenshot sign-in.png"), \
+             mock.patch.object(session.time, "monotonic", lambda: next(clock)):
+            voter._enter_ballot_list(requests)
+        return voter_module, voter
+
+    def test_a_card_beside_a_transient_notice_enters(self):
+        from scripts.e2e.robot.battery.portal import PortalVoter as voter_module
+
+        self.enter(BallotListPage({voter_module.CLICK_TO_VOTE, voter_module.CHOOSER_WARNING}, "The event is not published"))
+
+    def test_a_card_beside_the_fetch_warning_still_enters(self):
+        from scripts.e2e.robot.battery.portal import PortalVoter as voter_module
+
+        voter = voter_module.PortalVoter.__new__(voter_module.PortalVoter)
+        voter.language = "en"
+        self.enter(BallotListPage({voter_module.CLICK_TO_VOTE, voter._fetch_warning()}))
+
+    def test_the_fetch_warning_without_a_card_is_a_distinct_product_failure(self):
+        from scripts.e2e.robot.battery.portal import PortalVoter as voter_module
+
+        voter = voter_module.PortalVoter.__new__(voter_module.PortalVoter)
+        voter.language = "en"
+        with self.assertRaisesRegex(AssertionError, r"^PRODUCT WARNING at entry: the voter saw the portal's data-fetch warning on the ballot list, with no election card; requests: GetVoterStatus 2xx errors=true \(jwt\)"):
+            self.enter(BallotListPage({voter._fetch_warning()}))
+
+    def test_another_notice_without_a_card_waits_to_the_bound_and_is_a_harness_timeout(self):
+        from scripts.e2e.robot.battery.portal import PortalVoter as voter_module
+
+        with self.assertRaisesRegex(AssertionError, r"^HARNESS TIMEOUT at entry: None of chooser, fetch warning appeared within 90s.*ballot list notice: 'The event is not published'"):
+            self.enter(BallotListPage({voter_module.CHOOSER_WARNING}, "The event is not published"))
+
+    def test_without_the_translation_the_case_keeps_the_bounded_wait(self):
+        from scripts.e2e.robot.battery.portal import PortalVoter as voter_module
+
+        with mock.patch.object(voter_module, "TRANSLATIONS", Path("/nonexistent")), \
+             self.assertRaisesRegex(AssertionError, r"^HARNESS TIMEOUT at entry: None of chooser appeared"):
+            self.enter(BallotListPage({voter_module.CHOOSER_WARNING}, "There was a problem fetching the data."))
+
+    def test_a_card_rendered_just_after_the_warning_still_enters(self):
+        from scripts.e2e.robot.battery.portal import PortalVoter as voter_module
+
+        voter = voter_module.PortalVoter.__new__(voter_module.PortalVoter)
+        voter.language = "en"
+        page = BallotListPage({voter._fetch_warning()})
+        polls = {"card": 0}
+        original = page.locator
+
+        def locator(selector):
+            found = original(selector)
+            if selector == voter_module.CLICK_TO_VOTE:
+                polls["card"] += 1
+                found.first.is_visible.return_value = polls["card"] > 1
+            return found
+
+        page.locator = locator
+        self.enter(page)

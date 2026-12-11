@@ -219,6 +219,149 @@ def shown(page, selector):
         return f"(the page could not be read: {type(error).__name__})"
 
 
+# The GraphQL operations the release ballot list sends (voting-portal routes/ElectionSelectionScreen.tsx):
+# GetVoterStatus through useVoterContext (queries/GetVoterStatus.ts:12), GetCastVotes (:421,
+# queries/GetCastVotes.ts:7), GetSupportMaterials (:364, queries/GetSupportMaterials.ts:7) and
+# GetSupportMaterialsAcknowledgment (:372, queries/GetSupportMaterialsAcknowledgment.ts:7). The
+# data-fetch warning comes from an error of the first two (:577-582).
+CHOOSER_OPERATIONS = ("GetVoterStatus", "GetCastVotes", "GetSupportMaterials", "GetSupportMaterialsAcknowledgment")
+# Hasura's `extensions.code` values, by category; any other code is "other".
+ERROR_CATEGORIES = {
+    "access-denied": "access-denied",
+    "permission-error": "access-denied",
+    "validation-failed": "validation-failed",
+    "parse-failed": "validation-failed",
+    "invalid-jwt": "jwt",
+    "jwt-invalid-claims": "jwt",
+    "jwt-missing-role-claims": "jwt",
+    "invalid-headers": "jwt",
+    "unexpected": "unexpected",
+    "internal-error": "unexpected",
+    "unexpected-payload": "action-failure",
+    "postgres-error": "database",
+    "data-exception": "database",
+    "constraint-violation": "database",
+}
+MAX_REQUESTS = 20
+# The ballot list also downloads the publication files (and other JSON); only their status class is kept.
+PUBLICATION_FILE = "JSON file"
+MAX_BODY_BYTES = 256 * 1024
+
+
+def operation_label(operation, allowed=CHOOSER_OPERATIONS):
+    return operation if operation in allowed else "other"
+
+
+def status_class(status):
+    return "no response" if not status else f"{status // 100}xx"
+
+
+def error_reading(body, limit=MAX_BODY_BYTES):
+    """From a GraphQL answer's bytes, only whether it carried errors and their categories:
+    ("unknown", ()) when it cannot be read within the limit. Nothing else is kept."""
+    if body is None or len(body) > limit:
+        return "unknown", ()
+    try:
+        document = json.loads(body)
+    except ValueError:
+        return "unknown", ()
+    errors = document.get("errors") if isinstance(document, dict) else None
+    if not errors:
+        return "false", ()
+    categories = []
+    for error in errors if isinstance(errors, list) else [errors]:
+        code = ((error.get("extensions") or {}) if isinstance(error, dict) else {}).get("code")
+        category = ERROR_CATEGORIES.get(code, "other") if isinstance(code, str) else "other"
+        if category not in categories:
+            categories.append(category)
+    return "true", tuple(categories)
+
+
+class RequestLog:
+    """The ballot list's requests while the voter enters, at most MAX_REQUESTS: each GraphQL
+    request by allowlisted operation name (any other is "other"), its HTTP status class, whether the
+    answer carried GraphQL errors and their categories. Answers are read in this process only
+    when the summary is written, then dropped; variables, messages, data, addresses and tokens
+    are never kept. An answer whose Content-Length exceeds MAX_BODY_BYTES is not read; without
+    that header the whole answer is loaded and only one within the limit is parsed. JSON file
+    downloads are kept as their status class only. A failure inside the log never decides a case."""
+
+    def __init__(self, page):
+        self.page = page
+        self.entries = []
+        page.on("response", self._response)
+        page.on("requestfailed", self._failed)
+
+    def stop(self):
+        for event, handler in (("response", self._response), ("requestfailed", self._failed)):
+            try:
+                self.page.remove_listener(event, handler)
+            except Exception:  # noqa: BLE001 - diagnostics only
+                pass
+
+    @staticmethod
+    def _operation(request):
+        try:
+            path = request.url.split("?", 1)[0]
+            if request.resource_type not in ("fetch", "xhr"):
+                return None
+            if path.endswith(".json"):
+                return PUBLICATION_FILE
+            if not path.endswith("/graphql"):
+                return None
+            operation = (request.post_data_json or {}).get("operationName")
+            return operation_label(operation if isinstance(operation, str) else None)
+        except Exception:  # noqa: BLE001 - a request that cannot be read is not recorded
+            return None
+
+    def _record(self, request, status, response):
+        if len(self.entries) >= MAX_REQUESTS:
+            return
+        operation = self._operation(request)
+        if operation:
+            self.entries.append((operation, status, response))
+
+    def _response(self, response):
+        try:
+            self._record(response.request, status_class(response.status), response)
+        except Exception:  # noqa: BLE001 - diagnostics only
+            pass
+
+    def _failed(self, request):
+        try:
+            self._record(request, "no response", None)
+        except Exception:  # noqa: BLE001 - diagnostics only
+            pass
+
+    @staticmethod
+    def _read(operation, response):
+        if operation == PUBLICATION_FILE:
+            return "n/a", ()
+        if response is None:
+            return "unknown", ()
+        try:
+            length = (response.headers or {}).get("content-length")
+            if length is not None and int(length) > MAX_BODY_BYTES:
+                return "unknown", ()
+            return error_reading(response.body())
+        except Exception:  # noqa: BLE001 - an unreadable answer is reported as unknown
+            return "unknown", ()
+
+    def readings(self):
+        """[(operation, status class, carried errors, categories)], answers read now and dropped."""
+        return [(operation, status, *self._read(operation, response)) for operation, status, response in self.entries]
+
+    def summary(self):
+        try:
+            parts = [
+                f"{operation} {status} errors={errors}" + (f" ({', '.join(categories)})" if categories else "")
+                for operation, status, errors, categories in self.readings()
+            ]
+            return ", ".join(parts) or "no ballot list requests recorded"
+        except Exception as error:  # noqa: BLE001 - diagnostics only
+            return f"the requests could not be summarised ({type(error).__name__})"
+
+
 def click(page, selector, what, timeout_ms=ACTION_MS):
     """Click the one element matching `selector` once Playwright finds it actionable; when it
     never does, fail with what the page shows instead of the bare timeout."""

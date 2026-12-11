@@ -12,6 +12,7 @@ logged or captured contains a password, a token or a cookie.
 
 import json
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -30,6 +31,9 @@ CREDENTIAL_POLICY = "credential-input-policy"
 # Selectors, each from the release source; README.md lists file and line.
 LOGIN_BUTTON = "#kc-login"
 CLICK_TO_VOTE = ".election-item .click-to-vote-button"
+# The ballot list's error or notice in place of the description (ElectionSelectionScreen.tsx:655).
+CHOOSER_WARNING = ".election-selection-screen .election-selection-warning"
+TRANSLATIONS = Path(__file__).resolve().parents[5] / "packages/voting-portal/src/translations"
 START_VOTING = ".start-voting-button"
 DEMO_DIALOG = ".demo-dialog"
 ELIGIBILITY_CHECKBOX = ".security-confirmation-checkbox input[type=checkbox]"
@@ -148,17 +152,60 @@ class PortalVoter:
         username = election.voter(1)
         tenant = os.environ["SUPER_ADMIN_TENANT_ID"]
         portal = os.environ["VOTING_PORTAL_URL"].rstrip("/")
-        self.page.goto(f"{portal}/tenant/{tenant}/event/{election.event}/login?lang={self.language}")
-        if self._first_visible({"login": LOGIN_BUTTON, "chooser": CLICK_TO_VOTE}) == "login":
-            # The synthetic census sets each voter's password to the username.
-            session.keycloak_login(self.page, {"username": username}, username)
+        requests = session.RequestLog(self.page)
         try:
-            self._first_visible({"chooser": CLICK_TO_VOTE})
-        except AssertionError as error:
-            raise AssertionError(f"{error}; {self._diagnose('sign-in')}") from None
+            self.page.goto(f"{portal}/tenant/{tenant}/event/{election.event}/login?lang={self.language}")
+            landing = {"login": LOGIN_BUTTON, "chooser": CLICK_TO_VOTE}
+            if self._fetch_warning():
+                landing["fetch warning"] = self._fetch_warning()
+            if self._first_visible(landing) == "login":
+                # The synthetic census sets each voter's password to the username.
+                session.keycloak_login(self.page, {"username": username}, username)
+            self._enter_ballot_list(requests)
+        finally:
+            requests.stop()
         if not self.page.evaluate("window.isSecureContext"):
             raise AssertionError("The portal did not run as a secure context")
         logger.info("Voter 1 signed in through the event realm's login form.")
+
+    def _fetch_warning(self):
+        """The ballot list's data-fetch warning as the release renders it in the voter's
+        language: the warning Alert (ElectionSelectionScreen.tsx:655) holding the text of
+        `electionSelectionScreen.errors.unableToFetchData` (translations/<lang>.ts). None when
+        that text cannot be read, so the case keeps the bounded wait."""
+        try:
+            text = re.search(
+                r'unableToFetchData:\s*"((?:[^"\\]|\\.)*)"',
+                (TRANSLATIONS / f"{self.language}.ts").read_text(encoding="utf-8"),
+            ).group(1)
+        except (OSError, AttributeError):
+            return None
+        first_sentence = text.split(".")[0].replace("\\", "\\\\").replace('"', '\\"')
+        return f'{CHOOSER_WARNING}:has-text("{first_sentence}")'
+
+    def _enter_ballot_list(self, requests):
+        """Wait for an election card. Fail at once, as a product warning, only on the
+        data-fetch warning with no card, the card checked once more after the warning is seen: the ballot list keeps that error and never retries
+        by itself (useVoterContext.ts:43-59, :135; ElectionSelectionScreen.tsx:577-582). Any
+        other notice keeps the bounded wait and is reported only at its end."""
+        choices = {"chooser": CLICK_TO_VOTE}
+        fetch_warning = self._fetch_warning()
+        if fetch_warning:
+            choices["fetch warning"] = fetch_warning
+        try:
+            reached = self._first_visible(choices)
+        except AssertionError as error:
+            notice = self.page.locator(CHOOSER_WARNING)
+            shown = session.masked(" ".join(notice.first.inner_text().split())) if notice.count() else "none"
+            raise AssertionError(
+                f"HARNESS TIMEOUT at entry: {error}; ballot list notice: {shown[:session.DIALOG_CHARS]!r}; "
+                f"requests: {requests.summary()}; {self._diagnose('sign-in')}"
+            ) from None
+        if reached == "fetch warning" and not self.page.locator(CLICK_TO_VOTE).first.is_visible():
+            raise AssertionError(
+                "PRODUCT WARNING at entry: the voter saw the portal's data-fetch warning on the "
+                f"ballot list, with no election card; requests: {requests.summary()}; {self._diagnose('sign-in')}"
+            )
 
     def _diagnose(self, step):
         """Keycloak's visible error text, and a screenshot when the page may be captured."""
