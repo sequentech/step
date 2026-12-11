@@ -32,8 +32,12 @@ import {
 } from "@fortawesome/free-solid-svg-icons"
 import {Link as RouterLink, useLocation, useNavigate, useParams} from "react-router-dom"
 import {Typography} from "@mui/material"
-import {useAppSelector} from "../store/hooks"
-import {selectAuditableBallot} from "../store/auditableBallots/auditableBallotsSlice"
+import {useAppDispatch, useAppSelector} from "../store/hooks"
+import {
+    markBallotAudited,
+    selectAuditableBallot,
+} from "../store/auditableBallots/auditableBallotsSlice"
+import {clearSessionStorageBallotData} from "../store/castVotes/sessionBallotData"
 import {provideBallotService} from "../services/BallotService"
 import {SettingsContext} from "../providers/SettingsContextProvider"
 import {useRootBackLink} from "../hooks/root-back-link"
@@ -120,13 +124,18 @@ const AuditScreen: React.FC = () => {
     const isMultiContest =
         auditableBallot?.config.election_event_presentation?.contest_encryption_policy ==
         EElectionEventContestEncryptionPolicy.MULTIPLE_CONTESTS
-    const hashedBallot = isMultiContest
+    // Hashing runs during render, before the redirect effect below, so it must
+    // not be attempted once the ballot is cast and no longer stored.
+    const hashedBallot = !auditableBallot
+        ? undefined
+        : isMultiContest
         ? hashMultiBallot(auditableBallot as IAuditableMultiBallot)
         : hashBallot(auditableBallot as IAuditableSingleBallot)
     const ballotHash = auditableBallot && hashedBallot
     const backLink = useRootBackLink()
     const navigate = useNavigate()
     const location = useLocation()
+    const dispatch = useAppDispatch()
 
     if (ballotHash && auditableBallot?.ballot_hash && ballotHash !== auditableBallot.ballot_hash) {
         console.log(
@@ -140,6 +149,15 @@ const AuditScreen: React.FC = () => {
             navigate(backLink)
         }
     })
+
+    // This screen reveals the ballot's randomness, so the ballot is void from
+    // here on, including a copy waiting for the gold re-authentication.
+    useEffect(() => {
+        if (auditableBallot) {
+            dispatch(markBallotAudited(String(electionId)))
+            clearSessionStorageBallotData()
+        }
+    }, [auditableBallot, electionId, dispatch])
 
     const downloadAuditableBallot = () => {
         if (!auditableBallot) {
