@@ -35,6 +35,7 @@ pub enum ErrorCode {
     PrivateKeyDownloadUnavailable,
     BallotIdMismatch,
     BallotStyleMismatch,
+    InvalidScheduledDate,
     // Add any other needed error codes
 }
 
