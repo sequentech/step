@@ -23,6 +23,9 @@ use crate::types::number_format::{
 use crate::types::platform_branding::{
     deserialize_lenient_platform_branding_policy, PlatformBrandingPolicy,
 };
+use crate::types::public_ballot_lookup::{
+    deserialize_lenient_public_ballot_lookup_policy, PublicBallotLookupPolicy,
+};
 use ::core::convert::TryInto;
 use anyhow::anyhow;
 use borsh::{BorshDeserialize, BorshSerialize};
@@ -1229,6 +1232,12 @@ pub struct ElectionEventPresentation {
         deserialize_with = "deserialize_lenient_platform_branding_policy"
     )]
     pub platform_branding_policy: Option<PlatformBrandingPolicy>,
+    #[borsh(skip)]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lenient_public_ballot_lookup_policy"
+    )]
+    pub public_ballot_lookup_policy: Option<PublicBallotLookupPolicy>,
 }
 
 impl ElectionEvent {
@@ -3226,6 +3235,16 @@ mod presentation_borsh_compat_tests {
             borsh::to_vec(&event_with_page_branding).unwrap(),
             event_bytes
         );
+        let event_with_public_lookup = ElectionEventPresentation {
+            public_ballot_lookup_policy: Some(
+                PublicBallotLookupPolicy::Enabled,
+            ),
+            ..event_presentation.clone()
+        };
+        assert_eq!(
+            borsh::to_vec(&event_with_public_lookup).unwrap(),
+            event_bytes
+        );
 
         let election_presentation = ElectionPresentation::default();
         let election_bytes = borsh::to_vec(&election_presentation).unwrap();
@@ -3281,6 +3300,40 @@ mod page_branding_tests {
             .unwrap();
         assert_eq!(presentation.platform_branding_policy, None);
         assert_eq!(presentation.page_title.as_deref(), Some("Members' vote"));
+    }
+}
+
+#[cfg(test)]
+mod public_ballot_lookup_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_presentation_reads_its_public_ballot_lookup_policy() {
+        for (code, policy) in [
+            ("enabled", PublicBallotLookupPolicy::Enabled),
+            ("disabled", PublicBallotLookupPolicy::Disabled),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(json!({
+                    "public_ballot_lookup_policy": code,
+                }))
+                .unwrap();
+            assert_eq!(presentation.public_ballot_lookup_policy, Some(policy));
+        }
+    }
+
+    #[test]
+    fn an_older_or_unknown_policy_reads_as_none() {
+        for presentation in [
+            json!({"logo_url": null}),
+            json!({"public_ballot_lookup_policy": null}),
+            json!({"public_ballot_lookup_policy": "a-newer-policy"}),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(presentation).unwrap();
+            assert_eq!(presentation.public_ballot_lookup_policy, None);
+        }
     }
 }
 

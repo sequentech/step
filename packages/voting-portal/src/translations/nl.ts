@@ -549,6 +549,23 @@ const dutchTranslation: TranslationType = {
                 cleared: "Selecties voor {{contest}} gewist.",
             },
         },
+        publicBallotLocator: {
+            title: "Controleer of uw stembiljet in de stembus zit",
+            description:
+                "Voer de stembiljet-ID van uw ontvangstbewijs in om te controleren of uw stembiljet in de stembus is opgenomen. U hoeft niet in te loggen.",
+            note: "Deze controle laat alleen zien of het stembiljet is opgenomen. Ze toont niets over de inhoud ervan.",
+            placeholder: "Stembiljet-ID van 64 tekens",
+            check: "Controleren",
+            checking: "Bezig met controleren…",
+            invalidBallotId:
+                "Een stembiljet-ID heeft 64 tekens: de cijfers 0 tot en met 9 en de letters a tot en met f. Controleer of u de volledige ID hebt gekopieerd.",
+            found: "Uw stembiljet is opgenomen in de stembus. Stembiljet-ID: {{ballotId}}",
+            notFound: "Er is geen stembiljet met de ID {{ballotId}} opgenomen in de stembus.",
+            notFoundReasons:
+                "Controleer of de stembiljet-ID juist is ingevoerd. Let er ook op dat een geauditeerd stembiljet nooit in de stembus zit: een stembiljet auditen maakt het ongeldig in plaats van het uit te brengen, dus alleen de ID van het stembiljet dat u daarna hebt uitgebracht, kan worden gevonden.",
+            error: "Uw stembiljet kon nu niet worden gecontroleerd. Probeer het later opnieuw.",
+            unavailable: "Deze controle is niet beschikbaar voor deze verkiezing.",
+        },
         ballotLocator: {
             title: "Lokaliseer uw Stembiljet",
             titleResult: "Resultaat van uw Stembiljet Zoekopdracht",

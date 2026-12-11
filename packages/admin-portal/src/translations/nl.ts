@@ -599,6 +599,15 @@ const dutchTranslation: TranslationType = {
                 css: "Aangepaste CSS",
                 skipElectionList: "Scherm verkiezingslijst overslaan",
                 showUserProfile: "Gebruikersprofiel tonen",
+                publicBallotLookupPolicy: {
+                    policyLabel: "Openbaar stembiljet opzoeken",
+                    helperText:
+                        "Met Ingeschakeld kan iedereen met een stembiljet-ID zonder in te loggen controleren of dat stembiljet in de stembus zit. Het antwoord is alleen gevonden of niet gevonden. De link en QR-code op het ontvangstbewijs verwijzen dan naar die openbare pagina. Genereer en publiceer na een wijziging de stembiljetten opnieuw, zodat de openbare pagina die overneemt.",
+                    options: {
+                        disabled: "Uitgeschakeld",
+                        enabled: "Ingeschakeld",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Logboeken stemmen tonen",
                     options: {

@@ -600,6 +600,15 @@ const catalanTranslation: TranslationType = {
                 css: "CSS personalitzat",
                 skipElectionList: "Saltar pantalla per escollir elecció",
                 showUserProfile: "Mostra el perfil de l'usuari",
+                publicBallotLookupPolicy: {
+                    policyLabel: "Consulta pública de paperetes",
+                    helperText:
+                        "Amb Activada, qualsevol persona amb un ID de papereta pot comprovar sense iniciar la sessió si aquesta papereta és a l'urna. La resposta és només trobada o no trobada. L'enllaç i el codi QR del justificant porten llavors a aquesta pàgina pública. Després de canviar-lo, genereu i publiqueu de nou les paperetes perquè la pàgina pública el tingui en compte.",
+                    options: {
+                        disabled: "Desactivada",
+                        enabled: "Activada",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Mostra els registres de votació",
                     options: {
