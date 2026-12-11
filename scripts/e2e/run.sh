@@ -137,11 +137,22 @@ compose() {
         --profile full --profile e2e "${files[@]}" "$@"
 }
 # Image builds and pulls fetch from registries and package mirrors; only they are retried, and
-# only after a transient network error (scripts/e2e/transient_retry.py).
+# only after a transient network error (scripts/e2e/transient_retry.py). Pulls may wait longer
+# and spread their retries with a jitter chosen by STEP_E2E_PULL_JITTER_SEED.
+retrying() {
+    python3 -m scripts.e2e.transient_retry "$@"
+}
 fetching() {
-    python3 scripts/e2e/transient_retry.py --attempts "${STEP_E2E_FETCH_ATTEMPTS:-3}" \
-        --delays "${STEP_E2E_FETCH_DELAYS:-30,90}" -- docker compose -p "$STEP_E2E_PROJECT" \
-        --env-file .devcontainer/.env.development --profile full --profile e2e "${files[@]}" "$@"
+    retrying --attempts "${STEP_E2E_FETCH_ATTEMPTS:-3}" --delays "${STEP_E2E_FETCH_DELAYS:-30,90}" -- \
+        docker compose -p "$STEP_E2E_PROJECT" --env-file .devcontainer/.env.development \
+        --profile full --profile e2e "${files[@]}" "$@"
+}
+pulling() {
+    retrying --attempts "${STEP_E2E_PULL_ATTEMPTS:-${STEP_E2E_FETCH_ATTEMPTS:-3}}" \
+        --delays "${STEP_E2E_PULL_DELAYS:-${STEP_E2E_FETCH_DELAYS:-30,90}}" \
+        --jitter "${STEP_E2E_PULL_JITTER:-0}" --jitter-seed "${STEP_E2E_PULL_JITTER_SEED:-$STEP_E2E_PROJECT}" -- \
+        docker compose -p "$STEP_E2E_PROJECT" --env-file .devcontainer/.env.development \
+        --profile full --profile e2e "${files[@]}" pull "$@"
 }
 # image_plan saved|buildable|pulled|plan SERVICE...: scripts/e2e/image_plan.py over the resolved
 # configuration and every service the given ones depend on.
@@ -387,7 +398,7 @@ $stack_lanes || exit 0
 
 pulled=()
 while IFS= read -r service; do pulled+=("$service"); done < <(image_plan pulled "${started[@]}")
-if ((${#pulled[@]})); then fetching pull --quiet "${pulled[@]}"; fi
+if ((${#pulled[@]})); then pulling --quiet "${pulled[@]}"; fi
 compose up --detach --wait --wait-timeout 900 --no-build --pull never "${services[@]}" \
     ${extra_services[@]+"${extra_services[@]}"}
 bootstrap() { compose run --rm --no-deps driver -m scripts.e2e.journeys.bootstrap; }

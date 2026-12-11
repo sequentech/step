@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -278,6 +279,224 @@ class TransientRetryTests(unittest.TestCase):
         self.assertIn("Attempt 1 of 3 failed with a transient error", log.getvalue())
         self.assertIn("Attempt 3 of 3 failed", log.getvalue())
         self.assertIn("not a transient error, not retried", log.getvalue())
+
+    REGISTRY_TIMEOUT = (
+        'Error response from daemon: Get "https://auth.docker.io/token?scope=repository%3Alibrary%2Fpostgres'
+        '%3Apull&service=registry.docker.io": context deadline exceeded (Client.Timeout exceeded while awaiting'
+        " headers)"
+    )
+
+    def test_a_registry_request_that_timed_out_is_transient(self):
+        for output in (
+            self.REGISTRY_TIMEOUT,
+            'Error response from daemon: Get "https://registry-1.docker.io/v2/": net/http: request canceled while'
+            " waiting for connection (Client.Timeout exceeded while awaiting headers)",
+            'failed to resolve reference "docker.io/library/rabbitmq:3": failed to do request: Head'
+            ' "https://registry-1.docker.io/v2/library/rabbitmq/manifests/3": context deadline exceeded',
+            'Error response from daemon: Get "https://registry-1.docker.io/v2/": net/http: TLS handshake timeout',
+            "Error: dial tcp 54.1.2.3:443: i/o timeout",
+        ):
+            self.assertEqual(self.retry.classify(output)[0], "transient", output)
+
+    CANCELED = (
+        'Error response from daemon: Get "https://registry-1.docker.io/v2/": net/http: request canceled'
+        " (Client.Timeout exceeded while awaiting headers)"
+    )
+    CANCELED_TOKEN = (
+        'Error response from daemon: Get "https://auth.docker.io/token?scope=repository%3Alibrary%2Frabbitmq'
+        '%3Apull&service=registry.docker.io": net/http: request canceled (Client.Timeout exceeded while'
+        " awaiting headers)"
+    )
+
+    def test_a_request_canceled_without_a_deadline_is_transient_unless_a_permanent_failure_is_beside_it(self):
+        for output in (self.CANCELED, self.CANCELED_TOKEN, f" ✘ rabbitmq Error {self.CANCELED[27:]}"):
+            self.assertEqual(self.retry.classify(output), ("transient", "request timed out"), output)
+        for permanent in ("Error response from daemon: pull access denied for robot/missing",
+                          "Error: unauthorized: incorrect username or password"):  # fmt: skip
+            self.assertEqual(self.retry.classify(f"{self.CANCELED}\n{permanent}")[0], "permanent")
+        for unnamed in ("Error: net/http: request canceled (Client.Timeout exceeded while awaiting headers)",
+                        'Error response from daemon: Get "https://registry-1.docker.io/v2/":\n'
+                        "Error: net/http: request canceled (Client.Timeout exceeded while awaiting headers)"):  # fmt: skip
+            self.assertEqual(self.retry.classify(unnamed), ("permanent", "no transient network signature"))
+
+    def test_a_full_disk_beside_a_registry_timeout_is_never_retried(self):
+        for full in ("Error response from daemon: write /var/lib/docker/tmp/x: no space left on device",
+                     "ERROR: failed to solve: failed to copy: write /var/lib/buildkit/x: no space left on device",
+                     "Error: ENOSPC: write /tmp/step-e2e-core/x"):  # fmt: skip
+            self.assertEqual(self.retry.classify(full)[0], "permanent", full)
+            self.assertEqual(self.retry.classify(f"{self.REGISTRY_TIMEOUT}\n{full}")[0], "permanent", full)
+
+    def test_the_last_error_is_printed_without_credentials_query_or_colour(self):
+        line = (
+            "\x1b[31mError response from daemon: Get \"https://robot:SyntheticPull9@registry.example.invalid/v2/"
+            '?probe=QueryValue77&service=x": ' + f"token {SYNTHETIC_JWT} context deadline exceeded\x1b[0m"
+        )
+        with mock.patch.dict(os.environ, {"ROBOT_PROBE_PASSWORD": "SyntheticPull9"}):
+            printed = self.retry.last_error("Pulling\n" + line + "\n")
+        self.assertTrue(printed.startswith('Error response from daemon: Get "https://registry.example.invalid/v2/'))
+        for fragment in ("\x1b", "robot:", "SyntheticPull9", "QueryValue77", "probe="):
+            self.assertNotIn(fragment, printed)
+        self.assertIn("<redacted token>", printed)
+        self.assertLessEqual(len(self.retry.last_error("Error " + "x" * 5000)), 300)
+        self.assertEqual(self.retry.last_error("Error " + SYNTHETIC_JWT + " " + "y" * 400)[:24], "Error <redacted token> y")
+
+    def test_a_pathological_line_is_classified_quickly_and_a_real_line_is_unaffected(self):
+        started = time.monotonic()
+        verdict = self.retry.classify("Error " + 'get "http://x": ' * 12500 + " context deadline exceeded")
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertEqual(verdict, ("permanent", "no transient network signature"))
+        self.assertEqual(self.retry.classify(self.REGISTRY_TIMEOUT), ("transient", "request timed out"))
+        self.assertEqual(self.retry.classify(self.CANCELED_TOKEN), ("transient", "request timed out"))
+
+    def test_a_malformed_url_in_the_last_error_still_returns_the_command_status(self):
+        malformed = 'Error response from daemon: Get "http://[bad/v2/?probe=QueryValue77": context deadline exceeded'
+        self.assertEqual(self.retry.printable(malformed),
+                         'Error response from daemon: Get "http://<unreadable URL>": context deadline exceeded')  # fmt: skip
+        with mock.patch.object(self.retry.diagnostics, "redact", side_effect=RuntimeError("probe")):
+            self.assertEqual(self.retry.printable("Error: anything"), "<line not printable>")
+        calls = []
+
+        def once(command):
+            calls.append(command)
+            return 18, malformed + "\n"
+
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            self.assertEqual(self.retry.run(["docker", "compose", "pull"], 2, [30], lambda delay: None, once), 18)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("no attempts left. Last error: Error response from daemon: Get \"http://<unreadable URL>\"",
+                      log.getvalue())  # fmt: skip
+        self.assertNotIn("[bad", log.getvalue())
+        self.assertNotIn("QueryValue77", log.getvalue())
+        self.assertNotIn("Traceback", log.getvalue())
+
+    def test_the_helper_runs_as_a_file_from_anywhere_and_as_a_module(self):
+        environment = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        script = fixtures.ROOT / "scripts/e2e/transient_retry.py"
+        with tempfile.TemporaryDirectory() as elsewhere:
+            forms = (
+                ([sys.executable, "scripts/e2e/transient_retry.py"], fixtures.ROOT),
+                ([sys.executable, str(script)], elsewhere),
+                ([sys.executable, "-m", "scripts.e2e.transient_retry"], fixtures.ROOT),
+            )
+            for form, cwd in forms:
+                for command, status in ((["/usr/bin/true"], 0), (["/bin/sh", "-c", "exit 7"], 7)):
+                    result = subprocess.run([*form, "--attempts", "1", "--delays", "0", "--", *command], cwd=cwd,
+                                            env=environment, capture_output=True, text=True, check=False)  # fmt: skip
+                    self.assertEqual(result.returncode, status, (form, cwd, result.stderr))
+                    self.assertNotIn("Traceback", result.stderr)
+            printed = (
+                'echo \'Error response from daemon: Get "https://robot:SyntheticPull9@registry.example.invalid/v2/'
+                f'?probe=QueryValue77": token {SYNTHETIC_JWT} context deadline exceeded\'; exit 18'
+            )
+            result = subprocess.run([sys.executable, str(script), "--attempts", "2", "--delays", "0", "--",
+                                     "/bin/sh", "-c", printed], cwd=elsewhere, env=environment,
+                                    capture_output=True, text=True, check=False)  # fmt: skip
+        self.assertEqual(result.returncode, 18, result.stderr)
+        self.assertIn('Last error: Error response from daemon: Get "https://registry.example.invalid/v2/": token'
+                      " <redacted token>", result.stderr)  # fmt: skip
+        for fragment in ("SyntheticPull9", "QueryValue77", SYNTHETIC_JWT.split(".")[2], "Traceback"):
+            self.assertNotIn(fragment, result.stderr)
+
+    def test_a_server_error_then_a_canceled_request_then_success_returns_success(self):
+        results = iter([
+            (18, "Error response from daemon: received unexpected HTTP status: 500 Internal Server Error"),
+            (18, self.CANCELED_TOKEN),
+            (0, "Pulled"),
+        ])  # fmt: skip
+        calls, slept = [], []
+
+        def once(command):
+            calls.append(command)
+            return next(results)
+
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            self.assertEqual(self.retry.run(["docker", "compose", "pull"], 3, [30, 90], slept.append, once), 0)
+        self.assertEqual((len(calls), slept), (3, [30, 90]))
+        self.assertIn("Attempt 1 of 3 failed with a transient error (500)", log.getvalue())
+        self.assertIn("Attempt 2 of 3 failed with a transient error (request timed out)", log.getvalue())
+
+    def test_a_timeout_beside_a_permanent_failure_or_without_a_request_is_permanent(self):
+        for output in (
+            "Error response from daemon: pull access denied for robot/missing, repository does not exist",
+            'Error response from daemon: Get "https://registry-1.docker.io/v2/": unauthorized: incorrect username'
+            " or password",
+            "Error response from daemon: denied: requested access to the resource is denied",
+            "Error response from daemon: manifest for postgres:99.robot not found: manifest unknown",
+            "Error response from daemon: Head \"https://registry.example.invalid/v2/x\": 403 Forbidden",
+            "ERROR: failed to solve: process did not complete successfully: exit code: 1",
+            "service \"robot\" refers to undefined volume data: invalid compose project",
+            self.REGISTRY_TIMEOUT + "\nError response from daemon: pull access denied for robot/missing",
+            self.REGISTRY_TIMEOUT + "\nError: unauthorized: authentication required",
+        ):
+            self.assertEqual(self.retry.classify(output)[0], "permanent", output)
+        self.assertEqual(self.retry.classify("Error: health check failed: context deadline exceeded"),
+                         ("permanent", "no transient network signature"))  # fmt: skip
+
+    def test_a_registry_timeout_is_retried_to_the_bound_and_then_fails_with_its_last_error(self):
+        calls, slept = [], []
+
+        def once(command):
+            calls.append(command)
+            return 18, f"Pulling postgres\n{self.REGISTRY_TIMEOUT}\n"
+
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            self.assertEqual(self.retry.run(["docker", "compose", "pull"], 3, [30, 90], slept.append, once), 18)
+        self.assertEqual((len(calls), slept), (3, [30, 90]))
+        self.assertIn("Attempt 3 of 3 failed (request timed out); no attempts left. Last error: Error response"
+                      ' from daemon: Get "https://auth.docker.io/token', log.getvalue())  # fmt: skip
+        calls.clear()
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            def once_denied(command):
+                calls.append(command)
+                return 1, "Error: pull access denied for robot/x"
+
+            self.assertEqual(self.retry.run(["docker", "compose", "pull"], 3, [30, 90], slept.append, once_denied), 1)
+        self.assertEqual(len(calls), 1)
+
+    def test_a_seeded_jitter_spreads_shards_and_always_waits_the_same(self):
+        delays = [30, 90, 180, 300]
+        shards = ("core-plurality", "stack-event", "stack-election-access-ballot", "stack-tally",
+                  "browser-admin-event", "browser-portal-layout", "browser-portal-voter")  # fmt: skip
+        waits = {shard: self.retry.jittered(delays, 60, shard) for shard in shards}
+        for shard, wait in waits.items():
+            extra = wait[0] - 30
+            self.assertTrue(0 <= extra <= 60)
+            self.assertEqual(wait, [delay + extra for delay in delays])
+            self.assertEqual(self.retry.jittered(delays, 60, shard), wait)
+        self.assertGreater(len({wait[0] for wait in waits.values()}), 1)
+        self.assertEqual(self.retry.jittered(delays, 0, "any"), delays)
+
+    def test_the_pull_takes_its_own_bound_and_jitter_while_builds_keep_the_defaults(self):
+        seen = []
+
+        def record(command, attempts, delays):
+            seen.append((attempts, delays))
+            return 0
+
+        with mock.patch.object(self.retry, "run", side_effect=record):
+            self.retry.main(["--attempts", "5", "--delays", "30,90,180,300", "--jitter", "60",
+                             "--jitter-seed", "stack-tally", "--", "true"])  # fmt: skip
+            self.retry.main(["--", "true"])
+        self.assertEqual(seen[0], (5, self.retry.jittered([30, 90, 180, 300], 60, "stack-tally")))
+        self.assertEqual(seen[1], (3, [30, 90]))
+        with contextlib.redirect_stderr(io.StringIO()):
+            for arguments in (["--jitter", "121", "--jitter-seed", "x", "--", "true"],
+                              ["--jitter", "10", "--", "true"],
+                              ["--delays", "600", "--jitter", "10", "--jitter-seed", "x", "--", "true"],
+                              ["--attempts", "6", "--", "true"]):  # fmt: skip
+                with self.assertRaises(SystemExit):
+                    self.retry.main(arguments)
+        script = (fixtures.ROOT / "scripts/e2e/run.sh").read_text()
+        workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
+        self.assertIn('then pulling --quiet "${pulled[@]}"', script)
+        self.assertIn('fetching build "${buildable[@]}"', script)
+        self.assertNotIn("PULL", script[script.index("fetching() {"):script.index("pulling() {")])
+        battery = workflow[workflow.index("\n  battery:\n"):workflow.index("\n  coverage:\n")]
+        for line in ('STEP_E2E_PULL_ATTEMPTS: "5"', 'STEP_E2E_PULL_DELAYS: "30,90,180,300"',
+                     'STEP_E2E_PULL_JITTER: "60"', "STEP_E2E_PULL_JITTER_SEED: ${{ matrix.shard }}"):  # fmt: skip
+            self.assertIn(line, battery)
+        self.assertNotIn("STEP_E2E_FETCH_", workflow)
+        self.assertEqual(workflow.count("STEP_E2E_PULL_ATTEMPTS"), 1)
 
     def test_the_command_line_bounds_attempts_and_delays(self):
         with contextlib.redirect_stderr(io.StringIO()):

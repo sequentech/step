@@ -243,12 +243,26 @@ pulled once. `run.sh` checks that every built or reused image is present and sto
 `--no-build --pull never`. The base images of the builds, and Keycloak's extra build context, are
 only needed while building, never on a shard.
 
+The retry helper runs as a file from any directory,
+`python3 scripts/e2e/transient_retry.py --attempts 3 --delays 30,90 -- COMMAND...`, or as a module
+from the repository root, `python3 -m scripts.e2e.transient_retry ...`, which is how `run.sh` calls
+it. Either way it returns the command's own exit status.
+
 Only those two fetching steps are retried: the image build and the pull of published images, through
 `scripts/e2e/transient_retry.py`. A failure is retried only when its error lines show a rate limit
 (429), a 5xx answer, a reset connection or a timeout, and never when they show a missing artifact
-(404), a refused login or a compile error. There are three attempts, 30 and 90 seconds apart
-(`STEP_E2E_FETCH_ATTEMPTS`, `STEP_E2E_FETCH_DELAYS`), and each attempt is logged with its number.
-After the last attempt the step fails. Robot runs, scenarios and coverage are never retried.
+(404), a refused login, a full disk or a compile error. There are three attempts, 30 and 90 seconds
+apart (`STEP_E2E_FETCH_ATTEMPTS`, `STEP_E2E_FETCH_DELAYS`), and each attempt is logged with its
+number. After the last attempt the step fails with the last error line, without URL user
+information, query strings or tokens. Robot runs, scenarios and coverage are never retried.
+
+The pull of published images can be given its own bound: `STEP_E2E_PULL_ATTEMPTS` and
+`STEP_E2E_PULL_DELAYS` (by default the fetch values) and `STEP_E2E_PULL_JITTER`, at most that many
+seconds added to every delay. The jitter is derived from `STEP_E2E_PULL_JITTER_SEED` (by default
+the Compose project) through SHA-256, so a seed always waits the same and different seeds spread
+out. In CI each shard pulls with five attempts, 30, 90, 180 and 300 seconds apart, plus a jitter of
+up to 60 seconds seeded by the shard's name. That is at most 14 minutes of waiting, and only for a
+transient failure; the build keeps three attempts. Locally nothing changes unless these are set.
 
 The stack shards' times are measured: one local run of the whole stack lane (338 cases, 64.5
 minutes of Robot time, at an earlier revision of the battery) gave each case's elapsed time, applied to the cases each shard

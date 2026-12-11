@@ -185,6 +185,13 @@ jobs:
       # so less than 15 GB free only warns.
       STEP_E2E_MIN_FREE_GB: "3"
       STEP_E2E_WARN_FREE_GB: "15"
+      # The run-time image pull outlasts a Docker Hub degradation of several minutes: five
+      # attempts within the helper's bound, and each shard's own jitter so the shards that
+      # failed together do not retry together. Builds keep the defaults.
+      STEP_E2E_PULL_ATTEMPTS: "5"
+      STEP_E2E_PULL_DELAYS: "30,90,180,300"
+      STEP_E2E_PULL_JITTER: "60"
+      STEP_E2E_PULL_JITTER_SEED: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
