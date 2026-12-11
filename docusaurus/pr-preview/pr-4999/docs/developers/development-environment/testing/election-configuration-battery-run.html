@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4999/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4999/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.953b17f9.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.5755658d.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4999/assets/js/main.1c8d2035.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -173,7 +173,7 @@ only needed while building, never on a shard.</p>
 (<code>STEP_E2E_FETCH_ATTEMPTS</code>, <code>STEP_E2E_FETCH_DELAYS</code>), and each attempt is logged with its number.
 After the last attempt the step fails. Robot runs, scenarios and coverage are never retried.</p>
 <p>The stack shards&#x27; times are measured: one local run of the whole stack lane (338 cases, 64.5
-minutes of Robot time, at 7a17219) gave each case&#x27;s elapsed time, applied to the cases each shard
+minutes of Robot time, at an earlier revision of the battery) gave each case&#x27;s elapsed time, applied to the cases each shard
 holds now. &quot;Upper bound&quot; counts every case that failed in that run at the time of its suite&#x27;s
 slowest passing case, since a failure can end early. The other times are estimates from the steps
 each case runs. Every shard job adds the image builds and stack start (about 20 to 40 minutes) to
@@ -233,6 +233,15 @@ credential goes: after a password, secret or token key or flag, in URL user info
 <code>Authorization</code> header, Basic credentials included. Elsewhere such values are ordinary names;</li>
 <li class="">a downloaded auditable ballot, matched by file name or content, or a ballot <code>randomness</code> value.</li>
 </ul>
+<p>When the scan refuses a shard&#x27;s report, <code>scripts/e2e/withheld_summary.py</code> uploads in its place, under
+the same artifact name, <code>withheld.md</code> and <code>withheld.json</code>. They list each case&#x27;s name and status with
+the first line of its failure message redacted, and each finding as the scanner rule and the file it
+fired in, never the matched text. The summary is scanned too: if it is still refused, the reasons
+and then the case names are left out, down to counts per lane and status. The coverage job then
+fails with the withheld shard named, with its rules and files.</p>
+<p><code>run.sh</code> also scans the whole results directory at the end of a run. step-cli&#x27;s output is redacted
+before <code>step-cli.log</code> is written, and the failure messages and later parsing read only that
+redacted form.</p>
 <p>Logs use the default Robot log level. Command-line sessions and voter fixtures live in temporary
 directories outside the output.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="reading-the-coverage-report">Reading the coverage report<a href="#reading-the-coverage-report" class="hash-link" aria-label="Direct link to Reading the coverage report" title="Direct link to Reading the coverage report" translate="no">​</a></h2>
@@ -268,9 +277,9 @@ passing stack or browser case.</p>
 <p>For each family file the report counts rows and factor-level pairs by the layer where their case
 checks them: <code>core</code>, <code>service</code> or <code>portal</code>, from the row&#x27;s <code>layer</code> field. Pairs that appear only in
 open rules, and infeasible pairs, are counted separately and never as coverage.</p>
-<p>File<!-- -->:line<!-- --> citations in evidence rationales and battery READMEs are pinned to the battery&#x27;s original
-base <code>6b25e68</code>, unless the line names another commit. Many lines moved when the branch merged the
-release tip <code>110a58a</code>.</p>
+<p>File<!-- -->:line<!-- --> citations in evidence rationales and battery READMEs are pinned to the release/10.1
+source the battery was first written against, unless the line names a commit. Many lines moved
+when the branch merged the release tip <code>110a58a</code>.</p>
 <p>Every case in the battery is named by an evidence or family entry, or listed with a reason in
 <code>battery/coverage/supplementary.json</code>, for example a harness check or a cell of a full grid whose
 family names the rows it needs. Anything else is a structural problem.</p>
