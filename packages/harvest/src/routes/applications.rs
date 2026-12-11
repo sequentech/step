@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use std::iter::Map;
 use std::str::FromStr;
 
-use crate::services::authorization::authorize;
+use crate::services::authorization::{
+    authorize, authorize_election_event_permission_label,
+};
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use crate::types::optional::OptionalId;
 use anyhow::Result;
@@ -45,7 +47,7 @@ pub struct ApplicationVerifyBody {
     annotations: ApplicationAnnotations,
 }
 
-#[instrument(skip(claims))]
+#[instrument(skip_all)]
 #[post("/verify-application", format = "json", data = "<body>")]
 pub async fn verify_user_application(
     claims: jwt::JwtClaims,
@@ -153,7 +155,7 @@ pub struct ApplicationChangeStatusOutput {
     error: Option<String>,
 }
 
-#[instrument(skip(claims))]
+#[instrument(skip_all)]
 #[post("/change-application-status", format = "json", data = "<body>")]
 pub async fn change_application_status(
     claims: jwt::JwtClaims,
@@ -161,8 +163,7 @@ pub async fn change_application_status(
 ) -> Result<Json<ApplicationChangeStatusOutput>, JsonError> {
     let input = body.into_inner();
 
-    info!("Changing application status: {input:?}");
-    info!("claims::: {:?}", &claims);
+    info!("Changing application status");
 
     let required_perm: Permissions = Permissions::APPLICATION_WRITE;
     authorize(
@@ -196,6 +197,21 @@ pub async fn change_application_status(
                 ErrorCode::GetTransactionFailed,
             )
         })?;
+    authorize_election_event_permission_label(
+        &hasura_transaction,
+        &claims,
+        &input.tenant_id,
+        &input.election_event_id,
+    )
+    .await
+    .map_err(|(status, message)| {
+        let code = if status == Status::Forbidden {
+            ErrorCode::Unauthorized
+        } else {
+            ErrorCode::InternalServerError
+        };
+        ErrorResponse::new(status, &message, code)
+    })?;
 
     let user_id = &claims.hasura_claims.user_id;
     let tenant_realm = get_tenant_realm(&input.tenant_id);

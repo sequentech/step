@@ -6,7 +6,7 @@ use crate::postgres::area::get_area_by_id;
 use crate::postgres::ballot_style::get_ballot_styles_by_elections;
 use crate::postgres::election::{get_cast_vote_configuration, CastVoteConfiguration};
 use crate::postgres::election_event::get_election_event_by_id;
-use crate::services::cast_votes::{CastVote, CastVoteStatus};
+use crate::services::cast_votes::{ciphertext_fingerprint, CastVote, CastVoteStatus};
 use crate::services::database::get_hasura_pool;
 use crate::services::datafix::utils::{
     datafix_annotations, datafix_voter_lock_key, is_datafix_election_event, DATAFIX_VOTER_LOCK_SECS,
@@ -28,6 +28,7 @@ use sequent_core::ballot::verify_ballot_signature;
 use sequent_core::ballot::BallotStyle;
 use sequent_core::ballot::ContestEncryptionPolicy;
 use sequent_core::ballot::EGracePeriodPolicy;
+use sequent_core::ballot::PeriodDates;
 use sequent_core::ballot::{
     AreaPresentation, EarlyVotingPolicy, ElectionPresentation, ElectionStatus, VoterSigningPolicy,
     VotingPeriodDates, VotingStatus, VotingStatusChannel,
@@ -54,8 +55,8 @@ use serde_json::Serializer;
 use std::collections::HashSet;
 use std::time::Instant;
 use strand::backend::ristretto::RistrettoCtx;
-use strand::hash::{hash_to_array, Hash, HashWrapper};
-use strand::serialization::StrandSerialize;
+use strand::elgamal::Ciphertext;
+use strand::hash::{Hash, HashWrapper};
 use strand::signature::StrandSignature;
 use strand::signature::StrandSignaturePk;
 use strand::signature::StrandSignatureSk;
@@ -213,6 +214,7 @@ async fn insert_datafix_cast_vote_locked<'a>(
     voter_ip: &Option<String>,
     voter_country: &Option<String>,
     voter_signature_data: &Option<(StrandSignaturePk, StrandSignature)>,
+    ciphertext_fingerprints: &[String],
     is_early_voting_area: bool,
     initial_status: CastVoteStatus,
     audit: &CastVoteAudit<'_>,
@@ -253,6 +255,7 @@ async fn insert_datafix_cast_vote_locked<'a>(
         voter_ip,
         voter_country,
         voter_signature_data,
+        ciphertext_fingerprints,
         is_early_voting_area,
         initial_status,
         audit,
@@ -267,11 +270,12 @@ async fn insert_datafix_cast_vote_locked<'a>(
 /// Maps a post-insert error to the caller's retry contract: an exceeded revote
 /// limit is terminal and surfaced as `SkipRetryFailure`, every other error
 /// propagates for the normal retry path.
-#[instrument]
+#[instrument(skip_all)]
 fn skip_or_propagate(cast_vote_err: CastVoteError) -> Result<InsertCastVoteResult, CastVoteError> {
     match cast_vote_err {
         CastVoteError::InsertFailedExceedsAllowedRevotes
-        | CastVoteError::CheckVotesInOtherAreasFailed(_) => {
+        | CastVoteError::CheckVotesInOtherAreasFailed(_)
+        | CastVoteError::CiphertextAlreadyCast => {
             Ok(InsertCastVoteResult::SkipRetryFailure(cast_vote_err))
         }
         _ => Err(cast_vote_err),
@@ -346,6 +350,9 @@ pub enum CastVoteError {
     #[serde(rename = "ballot_id_mismatch")]
     #[strum(to_string = "ballot_id_mismatch")]
     BallotIdMismatch(String),
+    #[serde(rename = "ciphertext_already_cast")]
+    #[strum(to_string = "ciphertext_already_cast")]
+    CiphertextAlreadyCast,
     /// The contests of the ballot are not those of any published ballot style.
     #[serde(rename = "ballot_style_mismatch")]
     BallotStyleMismatch(String),
@@ -435,7 +442,7 @@ pub async fn try_insert_cast_vote(
         deserialize_and_check_ballot(&input, voter_id, &published_styles)
     };
 
-    let (pseudonym_h, vote_h, voter_signature_data) = match hash_result {
+    let (pseudonym_h, vote_h, voter_signature_data, ciphertext_fingerprints) = match hash_result {
         Ok(hash) => hash,
         Err(cv_err) => {
             return Ok(InsertCastVoteResult::SkipRetryFailure(cv_err));
@@ -522,6 +529,7 @@ pub async fn try_insert_cast_vote(
                 voter_ip,
                 voter_country,
                 &voter_signature_data,
+                &ciphertext_fingerprints,
                 is_early_voting_area,
                 initial_status,
                 &audit,
@@ -540,6 +548,7 @@ pub async fn try_insert_cast_vote(
                 voter_ip,
                 voter_country,
                 &voter_signature_data,
+                &ciphertext_fingerprints,
                 is_early_voting_area,
                 initial_status,
                 &audit,
@@ -597,6 +606,7 @@ pub fn deserialize_and_check_ballot(
         PseudonymHash,
         CastVoteHash,
         Option<(StrandSignaturePk, StrandSignature)>,
+        Vec<String>,
     ),
     CastVoteError,
 > {
@@ -648,6 +658,13 @@ pub fn deserialize_and_check_ballot(
         .collect::<Result<Vec<()>>>()
         .map_err(|e| CastVoteError::PokValidationFailed(e.to_string()))?;
 
+    let mut ciphertext_fingerprints = hashable_ballot_contests
+        .iter()
+        .map(|contest| encoded_ciphertext_fingerprint(&contest.ciphertext))
+        .collect::<Result<Vec<String>, CastVoteError>>()?;
+    ciphertext_fingerprints.sort_unstable();
+    ciphertext_fingerprints.dedup();
+
     // Check ballot signature
     let election_id = input.election_id.to_string();
     let signature_opt = verify_ballot_signature(
@@ -660,7 +677,7 @@ pub fn deserialize_and_check_ballot(
     })?;
     info!("is_signature_verified =  {}", signature_opt.is_some());
 
-    Ok((pseudonym_h, vote_h, signature_opt))
+    Ok((pseudonym_h, vote_h, signature_opt, ciphertext_fingerprints))
 }
 
 /// Checks a ballot that encrypts all its contests together, as
@@ -676,6 +693,7 @@ pub fn deserialize_and_check_multi_ballot(
         PseudonymHash,
         CastVoteHash,
         Option<(StrandSignaturePk, StrandSignature)>,
+        Vec<String>,
     ),
     CastVoteError,
 > {
@@ -723,6 +741,10 @@ pub fn deserialize_and_check_multi_ballot(
     check_popk_multi(&hashable_multi_ballot_contests)
         .map_err(|e| CastVoteError::PokValidationFailed(e.to_string()))?;
 
+    let ciphertext_fingerprints = vec![encoded_ciphertext_fingerprint(
+        &hashable_multi_ballot_contests.ciphertext,
+    )?];
+
     // Check ballot signature
     let election_id = input.election_id.to_string();
     let voter_signature_opt = verify_multi_ballot_signature(
@@ -735,7 +757,12 @@ pub fn deserialize_and_check_multi_ballot(
     })?;
     info!("is_signature_verified =  {}", voter_signature_opt.is_some());
 
-    Ok((pseudonym_h, vote_h, voter_signature_opt))
+    Ok((
+        pseudonym_h,
+        vote_h,
+        voter_signature_opt,
+        ciphertext_fingerprints,
+    ))
 }
 
 #[instrument(
@@ -745,6 +772,7 @@ pub fn deserialize_and_check_multi_ballot(
         election_event,
         signing_key,
         voter_signature_data,
+        ciphertext_fingerprints,
         audit
     ),
     err
@@ -760,6 +788,7 @@ pub async fn insert_cast_vote_and_commit<'a>(
     voter_ip: &Option<String>,
     voter_country: &Option<String>,
     voter_signature_data: &Option<(StrandSignaturePk, StrandSignature)>,
+    ciphertext_fingerprints: &[String],
     is_early_voting_area: bool,
     initial_status: CastVoteStatus,
     audit: &CastVoteAudit<'_>,
@@ -824,6 +853,7 @@ pub async fn insert_cast_vote_and_commit<'a>(
         voter_country,
         effective_voting_channel,
         initial_status,
+        ciphertext_fingerprints,
     );
 
     let cast_vote = insert.await.map_err(map_insert_error)?;
@@ -874,9 +904,16 @@ impl CastVoteAudit<'_> {
     }
 }
 
+fn encoded_ciphertext_fingerprint(
+    ciphertext: &Ciphertext<RistrettoCtx>,
+) -> Result<String, CastVoteError> {
+    ciphertext_fingerprint(ciphertext)
+        .map(|fingerprint| general_purpose::STANDARD_NO_PAD.encode(fingerprint))
+        .map_err(|e| CastVoteError::SerializeBallotFailed(e.to_string()))
+}
+
 pub(crate) fn hash_voter_id(voter_id: &str) -> Result<Hash, StrandError> {
-    let bytes = voter_id.to_string().strand_serialize()?;
-    hash_to_array(&bytes)
+    electoral_log::messages::message::hash_voter_id(voter_id)
 }
 
 #[instrument(skip_all, err)]
@@ -920,20 +957,140 @@ fn effective_voting_channel_for_status(
     }
 }
 
-/// Applies the existing vote-acceptance policy after `check_status` has loaded
-/// the election state. The requested channel continues to drive status, date,
-/// and grace-period checks; the effective channel is derived only after the
-/// vote has passed those checks so channel persistence cannot broaden access.
+/// Whether voting ran without a pause from its last start until it stopped.
+/// Only such a close can be extended by the grace period: a channel paused
+/// before it was closed, by hand or by an event-wide schedule, gets none.
+fn was_running_until_stopped(dates: &PeriodDates) -> bool {
+    dates
+        .last_started_at
+        .is_some_and(|started| dates.last_paused_at.map_or(true, |paused| paused < started))
+}
+
+/// The event-wide close that decides the grace period. Event-wide END
+/// schedules aren't unique and each one runs, so it is the latest one at or
+/// before the stop, which closed voting, or else the earliest one.
+fn event_close_for(event_end_dates: &[String], dates: &PeriodDates) -> Option<DateTime<Local>> {
+    let mut closes: Vec<DateTime<Local>> = event_end_dates
+        .iter()
+        .filter_map(|date| ISO8601::to_date(date).ok())
+        .collect();
+    closes.sort();
+    dates
+        .last_stopped_at
+        .map(|stopped| stopped.with_timezone(&Local))
+        .and_then(|stopped| closes.iter().rev().find(|close| **close <= stopped))
+        .or(closes.first())
+        .copied()
+}
+
+/// Whether a CLOSED channel of an election without a close of its own still
+/// takes a ballot in the grace period. When its event has a close, that is
+/// the scheduled close: grace extends only voting open at it, so voting closed
+/// by hand before it gets none. Otherwise grace runs from the stop, for voting
+/// that was running until then.
+fn unscheduled_grace_applies(
+    now: DateTime<Local>,
+    auth_time: DateTime<Local>,
+    dates: &PeriodDates,
+    event_close_date: Option<DateTime<Local>>,
+    grace_period: Duration,
+) -> bool {
+    match event_close_date {
+        Some(close) => {
+            now > close
+                && now <= close + grace_period
+                && auth_time <= close
+                && was_open_at_scheduled_close(&VotingStatus::CLOSED, dates, close)
+        }
+        None => dates
+            .last_stopped_at
+            .map(|stopped| stopped.with_timezone(&Local))
+            .is_some_and(|stopped| {
+                was_running_until_stopped(dates)
+                    && now < stopped + grace_period
+                    && auth_time < stopped
+            }),
+    }
+}
+
+/// Whether voting was running at the scheduled close, so the grace period
+/// can extend it: it is still OPEN and was last started by the close, or it is
+/// CLOSED after running from a start by the close until a stop at or after
+/// the close (the scheduled end). Voting closed by hand before the close,
+/// paused at it, resumed or started after it, or never started gets no grace
+/// period, even when a later automatic close records a new stop time.
+fn was_open_at_scheduled_close(
+    current_voting_status: &VotingStatus,
+    dates: &PeriodDates,
+    close_date: DateTime<Local>,
+) -> bool {
+    let started_by_close = dates
+        .last_started_at
+        .map_or(true, |started| started.with_timezone(&Local) <= close_date);
+    match current_voting_status {
+        VotingStatus::OPEN => started_by_close,
+        VotingStatus::CLOSED => {
+            was_running_until_stopped(dates)
+                && started_by_close
+                && dates
+                    .last_stopped_at
+                    .is_some_and(|stopped| stopped.with_timezone(&Local) >= close_date)
+        }
+        VotingStatus::NOT_STARTED | VotingStatus::PAUSED => false,
+    }
+}
+
+/// `check_status_with_close_dates` without an event-wide close.
+#[cfg(test)]
 fn check_status_with_loaded_election(
     now: DateTime<Local>,
     auth_time_local: DateTime<Local>,
     voting_channel: VotingStatusChannel,
     is_early_voting_area: bool,
-    mut dates: VotingPeriodDates,
+    dates: VotingPeriodDates,
     election_status: &ElectionStatus,
     election_presentation: &ElectionPresentation,
     election_id: &str,
 ) -> Result<VotingStatusChannel, CastVoteError> {
+    check_status_with_close_dates(
+        now,
+        auth_time_local,
+        voting_channel,
+        is_early_voting_area,
+        dates,
+        &[],
+        election_status,
+        election_presentation,
+        election_id,
+    )
+}
+
+/// Applies the existing vote-acceptance policy after `check_status` has loaded
+/// the election state. The requested channel continues to drive status, date,
+/// and grace-period checks; the effective channel is derived only after the
+/// vote has passed those checks so channel persistence cannot broaden access.
+/// The event-wide closes (`event_end_dates`) apply only to an election without
+/// a close of its own, and only to decide the grace period of a closed election.
+#[allow(clippy::too_many_arguments)]
+fn check_status_with_close_dates(
+    now: DateTime<Local>,
+    auth_time_local: DateTime<Local>,
+    voting_channel: VotingStatusChannel,
+    is_early_voting_area: bool,
+    mut dates: VotingPeriodDates,
+    event_end_dates: &[String],
+    election_status: &ElectionStatus,
+    election_presentation: &ElectionPresentation,
+    election_id: &str,
+) -> Result<VotingStatusChannel, CastVoteError> {
+    let event_close_date = if voting_channel == VotingStatusChannel::ONLINE {
+        event_close_for(
+            event_end_dates,
+            &election_status.dates_by_channel(VotingStatusChannel::ONLINE),
+        )
+    } else {
+        None
+    };
     if voting_channel != VotingStatusChannel::ONLINE {
         dates.end_date = None;
     }
@@ -965,6 +1122,13 @@ fn check_status_with_loaded_election(
         && voting_channel == VotingStatusChannel::ONLINE
         && current_voting_status != VotingStatus::PAUSED;
     let grace_period_duration = Duration::seconds(grace_period_secs as i64);
+    let allow_early_voting =
+        effective_voting_channel_for_status(voting_channel, is_early_voting_area, election_status)
+            == VotingStatusChannel::EARLY_VOTING;
+    // Before the scheduled close, Online must be Open, or Not started with
+    // early voting Open for the voter's Area.
+    let open_or_early = current_voting_status == VotingStatus::OPEN
+        || (current_voting_status == VotingStatus::NOT_STARTED && allow_early_voting);
 
     if let Some(close_date_esq_event) = close_date_esq_event_opt {
         let close_date_plus_grace_period = close_date_esq_event + grace_period_duration;
@@ -976,10 +1140,25 @@ fn check_status_with_loaded_election(
                 ));
             }
 
-            if now <= close_date_esq_event && current_voting_status != VotingStatus::OPEN {
+            if now <= close_date_esq_event && !open_or_early {
                 return Err(CastVoteError::CheckStatusFailed(
                     format!("Election voting status is not open (={current_voting_status:?}) while voting before the closing date of the election"),
                 ));
+            }
+
+            // The grace period extends voting that was open at the scheduled
+            // close. Voting that was closed by hand before it, paused at it,
+            // or never opened, gets no grace.
+            if now > close_date_esq_event
+                && !was_open_at_scheduled_close(
+                    &current_voting_status,
+                    &dates_by_channel,
+                    close_date_esq_event,
+                )
+            {
+                return Err(CastVoteError::CheckStatusFailed(format!(
+                    "Voting for voting_channel={voting_channel:?} was not open at the scheduled close (status {current_voting_status:?}), so the grace period does not apply"
+                )));
             }
         } else {
             if now > close_date_esq_event {
@@ -989,31 +1168,21 @@ fn check_status_with_loaded_election(
                 ));
             }
 
-            if current_voting_status != VotingStatus::OPEN {
+            if !open_or_early {
                 return Err(CastVoteError::CheckStatusFailed(format!(
                     "Election Voting Status for voting_channel={voting_channel:?} is {current_voting_status:?} instead of Open and grace_period_policy does not apply or is not set"
                 )));
             }
         }
     } else {
-        // Preserve the pre-ticket acceptance rule: this exception is only
-        // consulted when there is no configured online close date.
-        let allow_early_voting = is_early_voting_area
-            && election_status.status_by_channel(VotingStatusChannel::EARLY_VOTING)
-                == VotingStatus::OPEN
-            && election_status.status_by_channel(VotingStatusChannel::ONLINE)
-                == VotingStatus::NOT_STARTED;
-        let last_stopped_at = dates_by_channel
-            .last_stopped_at
-            .map(|val| val.with_timezone(&Local));
-        let allow_grace_period_voting = match last_stopped_at {
-            Some(close_date) => {
-                apply_grace_period
-                    && now < close_date + grace_period_duration
-                    && auth_time_local < close_date
-            }
-            None => false,
-        };
+        let allow_grace_period_voting = apply_grace_period
+            && unscheduled_grace_applies(
+                now,
+                auth_time_local,
+                &dates_by_channel,
+                event_close_date,
+                grace_period_duration,
+            );
 
         match current_voting_status {
             VotingStatus::NOT_STARTED if allow_early_voting => {}
@@ -1086,7 +1255,6 @@ async fn check_status(
             "Election event is archived".to_string(),
         ));
     }
-    let now = ISO8601::now();
 
     let auth_time_local = voter_authentication_time(*auth_time)?;
 
@@ -1098,6 +1266,7 @@ async fn check_status(
         status,
         voting_channels,
         dates,
+        event_end_dates,
     } = get_cast_vote_configuration(
         hasura_transaction,
         tenant_id,
@@ -1106,6 +1275,9 @@ async fn check_status(
     )
     .await
     .map_err(|e| CastVoteError::CheckStatusInternalFailed(e.to_string()))?;
+    // Read the clock after the status: a close committed while it was being
+    // loaded must not find `now` still before that close.
+    let now = ISO8601::now();
     let election_presentation = parse_election_presentation(presentation)?;
 
     let election_status: ElectionStatus = status
@@ -1130,16 +1302,39 @@ async fn check_status(
         )));
     }
 
-    check_status_with_loaded_election(
+    let effective_voting_channel = check_status_with_close_dates(
         now,
         auth_time_local,
         voting_channel,
         is_early_voting_area,
         dates,
+        &event_end_dates,
         &election_status,
         &election_presentation,
         election_id,
+    )?;
+    check_effective_channel_enabled(
+        voting_channel,
+        effective_voting_channel,
+        &election_voting_channels,
     )
+}
+
+/// An early vote also needs Early voting enabled in the election: an
+/// event-wide Start opens it in every election of the event.
+fn check_effective_channel_enabled(
+    voting_channel: VotingStatusChannel,
+    effective_voting_channel: VotingStatusChannel,
+    election_voting_channels: &VotingChannels,
+) -> Result<VotingStatusChannel, CastVoteError> {
+    if effective_voting_channel != voting_channel
+        && effective_voting_channel.channel_from(election_voting_channels) != Some(true)
+    {
+        return Err(CastVoteError::VotingChannelNotEnabled(format!(
+            "Voting Channel {effective_voting_channel:?} is not enabled in the election"
+        )));
+    }
+    Ok(effective_voting_channel)
 }
 
 /// Inspect the database error itself: tokio-postgres Display only says
@@ -1157,6 +1352,7 @@ fn map_insert_error(error: anyhow::Error) -> CastVoteError {
         Some("check_votes_in_other_areas_failed") => CastVoteError::CheckVotesInOtherAreasFailed(
             "Cannot insert cast vote, votes already present in other area(s)".to_string(),
         ),
+        Some("ciphertext_already_cast") => CastVoteError::CiphertextAlreadyCast,
         _ => CastVoteError::InsertFailed(format!("{error:#}")),
     }
 }

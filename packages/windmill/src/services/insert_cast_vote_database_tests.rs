@@ -7,6 +7,7 @@
 use super::super::*;
 use serde_json::json;
 
+#[derive(Clone)]
 pub(in crate::services::insert_cast_vote) struct ElectionFixture {
     pub tenant: Uuid,
     pub event: Uuid,
@@ -16,8 +17,13 @@ pub(in crate::services::insert_cast_vote) struct ElectionFixture {
 
 impl ElectionFixture {
     async fn create(transaction: &Transaction<'_>) -> Self {
+        Self::create_for_tenant(transaction, Uuid::new_v4()).await
+    }
+
+    /// An open election in a new election event of `tenant`.
+    async fn create_for_tenant(transaction: &Transaction<'_>, tenant: Uuid) -> Self {
         let fixture = Self {
-            tenant: Uuid::new_v4(),
+            tenant,
             event: Uuid::new_v4(),
             election: Uuid::new_v4(),
             area: Uuid::new_v4(),
@@ -47,7 +53,23 @@ impl ElectionFixture {
         .unwrap()
     }
 
-    async fn insert(&self, transaction: &Transaction<'_>, content: &str) -> Result<CastVote> {
+    async fn insert(
+        &self,
+        transaction: &Transaction<'_>,
+        content: &str,
+        ciphertext_fingerprints: &[String],
+    ) -> Result<CastVote> {
+        self.insert_as(transaction, "voter", content, ciphertext_fingerprints)
+            .await
+    }
+
+    async fn insert_as(
+        &self,
+        transaction: &Transaction<'_>,
+        voter_id: &str,
+        content: &str,
+        ciphertext_fingerprints: &[String],
+    ) -> Result<CastVote> {
         postgres::cast_vote::insert_cast_vote(
             transaction,
             &self.tenant,
@@ -55,15 +77,72 @@ impl ElectionFixture {
             &self.election,
             &self.area,
             content,
-            "voter",
+            voter_id,
             "ballot",
             &[0; 64],
             &None,
             &None,
             VotingStatusChannel::ONLINE,
             CastVoteStatus::Valid,
+            ciphertext_fingerprints,
         )
         .await
+    }
+
+    async fn cast(
+        &self,
+        client: &mut DbClient,
+        input: &InsertCastVoteInput,
+        voter_id: &str,
+    ) -> Result<CastVote, CastVoteError> {
+        let (_, _, voter_signature_data, ciphertext_fingerprints) =
+            deserialize_and_check_ballot(input, voter_id, &super::styles_of(input))?;
+        let tenant_id = self.tenant.to_string();
+        let election_event_id = self.event.to_string();
+        let election_id = self.election.to_string();
+        let area_id = self.area.to_string();
+        let signing_key = StrandSignatureSk::gen().unwrap();
+        let electoral_log =
+            ElectoralLog::for_voter_with_signing_key("synthetic", voter_id, &signing_key);
+        let pseudonym_h = PseudonymHash(HashWrapper::new(hash_voter_id(voter_id).unwrap()));
+        let vote_h = CastVoteHash(HashWrapper::new([7u8; 64]));
+        let audit = CastVoteAudit {
+            electoral_log: &electoral_log,
+            tenant_id: &tenant_id,
+            election_event_id: &election_event_id,
+            election_id: &election_id,
+            pseudonym_h: &pseudonym_h,
+            vote_h: &vote_h,
+            ip: "ip: ",
+            country: "country: ",
+            voter_id,
+            username: &None,
+            area_id: &area_id,
+        };
+        let transaction = client.transaction().await.unwrap();
+        insert_cast_vote_and_commit(
+            input.clone(),
+            transaction,
+            super::election_event(None),
+            VotingStatusChannel::ONLINE,
+            CastVoteIds {
+                election_event_id: &election_event_id,
+                tenant_id: &tenant_id,
+                voter_id,
+                area_id: &area_id,
+            },
+            signing_key.clone(),
+            &Some(ISO8601::now().timestamp()),
+            &None,
+            &None,
+            &voter_signature_data,
+            &ciphertext_fingerprints,
+            false,
+            CastVoteStatus::Valid,
+            &audit,
+        )
+        .await
+        .map(|(cast_vote, _, _)| cast_vote)
     }
 }
 
@@ -164,6 +243,139 @@ async fn materialized_dates_match_schedule_contract_and_remain_tenant_scoped() {
     transaction.rollback().await.unwrap();
 }
 
+/// Adds an END_VOTING_PERIOD for `election`, or for the whole event of
+/// `fixture` when `election` is `None`, and returns its task name.
+async fn insert_end_schedule(
+    transaction: &Transaction<'_>,
+    fixture: &ElectionFixture,
+    election: Option<&str>,
+    payload: serde_json::Value,
+    date: &str,
+) -> String {
+    let task = generate_manage_date_task_name(
+        &fixture.tenant.to_string(),
+        &fixture.event.to_string(),
+        election,
+        &EventProcessors::END_VOTING_PERIOD,
+    );
+    transaction
+        .execute(
+            r#"
+        INSERT INTO sequent_backend.scheduled_event
+            (tenant_id, election_event_id, task_id, event_payload, cron_config)
+        VALUES ($1, $2, $3, $4, $5)
+        "#,
+            &[
+                &fixture.tenant,
+                &fixture.event,
+                &task,
+                &payload,
+                &json!({ "scheduled_date": date }),
+            ],
+        )
+        .await
+        .unwrap();
+    task
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn event_wide_close_is_read_next_to_the_election_close() {
+    let mut client = test_client().await;
+    let transaction = client.transaction().await.unwrap();
+    let fixture = ElectionFixture::create(&transaction).await;
+    let election = fixture.election.to_string();
+    let event_close = "2026-10-01T12:00:00Z";
+    let own_close = "2026-10-01T11:00:00Z";
+    // The cast check orders the event-wide closes itself.
+    let closes = |loaded: CastVoteConfiguration| {
+        let mut event_closes = loaded.event_end_dates;
+        event_closes.sort();
+        (loaded.dates.end_date, event_closes)
+    };
+    let some = |date: &str| Some(date.to_string());
+    let all = |dates: &[&str]| {
+        dates
+            .iter()
+            .map(|date| date.to_string())
+            .collect::<Vec<_>>()
+    };
+
+    insert_end_schedule(
+        &transaction,
+        &fixture,
+        None,
+        json!({ "election_id": null, "voting_channels": ["ONLINE", "KIOSK"] }),
+        event_close,
+    )
+    .await;
+    assert_eq!(
+        closes(fixture.load(&transaction).await),
+        (None, all(&[event_close]))
+    );
+
+    // The election's own close is the close date; the event's stays apart.
+    let own = insert_end_schedule(
+        &transaction,
+        &fixture,
+        Some(&election),
+        json!({ "election_id": election }),
+        own_close,
+    )
+    .await;
+    assert_eq!(
+        closes(fixture.load(&transaction).await),
+        (some(own_close), all(&[event_close]))
+    );
+    transaction
+        .execute(
+            "UPDATE sequent_backend.scheduled_event SET archived_at = now() WHERE task_id = $1",
+            &[&own],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        closes(fixture.load(&transaction).await),
+        (None, all(&[event_close]))
+    );
+
+    // Every event-wide close is read: each one runs.
+    let later_close = "2026-10-01T13:00:00Z";
+    insert_end_schedule(&transaction, &fixture, None, json!({}), later_close).await;
+    assert_eq!(
+        closes(fixture.load(&transaction).await),
+        (None, all(&[event_close, later_close]))
+    );
+
+    // An event close without ONLINE, or an archived one, doesn't apply, and
+    // another event's close never does.
+    let kiosk_only = ElectionFixture::create_for_tenant(&transaction, fixture.tenant).await;
+    insert_end_schedule(
+        &transaction,
+        &kiosk_only,
+        None,
+        json!({ "voting_channels": ["KIOSK"] }),
+        event_close,
+    )
+    .await;
+    assert_eq!(
+        closes(kiosk_only.load(&transaction).await),
+        (None, all(&[]))
+    );
+    let archived = ElectionFixture::create_for_tenant(&transaction, fixture.tenant).await;
+    let archived_task =
+        insert_end_schedule(&transaction, &archived, None, json!({}), event_close).await;
+    transaction
+        .execute(
+            "UPDATE sequent_backend.scheduled_event SET archived_at = now() WHERE task_id = $1",
+            &[&archived_task],
+        )
+        .await
+        .unwrap();
+    assert_eq!(closes(archived.load(&transaction).await), (None, all(&[])));
+    transaction.rollback().await.unwrap();
+}
+
 #[tokio::test]
 #[ignore = "requires the disposable devenv database fixture"]
 async fn insert_preserves_response_and_maps_trigger_error_without_retrying() {
@@ -172,13 +384,16 @@ async fn insert_preserves_response_and_maps_trigger_error_without_retrying() {
     let fixture = ElectionFixture::create(&transaction).await;
     let content = "encrypted-ballot".repeat(1000);
 
-    let inserted = fixture.insert(&transaction, &content).await.unwrap();
+    let inserted = fixture.insert(&transaction, &content, &[]).await.unwrap();
     assert_eq!(inserted.content.as_deref(), Some(content.as_str()));
     assert_eq!(inserted.status, CastVoteStatus::Valid);
     assert_eq!(inserted.area_id, Some(fixture.area.to_string()));
     assert_eq!(inserted.ballot_id.as_deref(), Some("ballot"));
 
-    let error = fixture.insert(&transaction, &content).await.unwrap_err();
+    let error = fixture
+        .insert(&transaction, &content, &[])
+        .await
+        .unwrap_err();
     let mapped = map_insert_error(error);
     assert_eq!(
         serde_json::to_value(&mapped).unwrap(),
@@ -248,6 +463,100 @@ async fn channel_enablement_and_pause_are_rechecked_from_the_writer() {
         }
     }
     transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn ciphertext_cast_by_another_voter_is_rejected() {
+    let mut client = test_client().await;
+    let transaction = client.transaction().await.unwrap();
+    let fixture = ElectionFixture::create(&transaction).await;
+    transaction.commit().await.unwrap();
+
+    let original = super::encrypted_contest("contest");
+    let first = super::cast_input(fixture.election, "2026-01-01", vec![original.clone()]);
+    let copy = super::cast_input(
+        fixture.election,
+        "2026-01-02",
+        vec![HashableBallotContest {
+            contest_id: "other-contest".to_string(),
+            ..original
+        }],
+    );
+
+    fixture.cast(&mut client, &first, "first").await.unwrap();
+    assert!(matches!(
+        fixture.cast(&mut client, &copy, "second").await,
+        Err(CastVoteError::CiphertextAlreadyCast)
+    ));
+    // The same voter is not refused for its own ciphertext; the revote
+    // limit still applies.
+    assert!(matches!(
+        fixture.cast(&mut client, &copy, "first").await,
+        Err(CastVoteError::InsertFailedExceedsAllowedRevotes)
+    ));
+    let fresh = super::cast_input(
+        fixture.election,
+        "2026-01-03",
+        vec![super::encrypted_contest("contest")],
+    );
+    fixture.cast(&mut client, &fresh, "second").await.unwrap();
+
+    // Another election event of the tenant does not share ciphertexts.
+    let (_, _, _, fingerprints) =
+        deserialize_and_check_ballot(&first, "first", &super::styles_of(&first)).unwrap();
+    let transaction = client.transaction().await.unwrap();
+    let other_event = ElectionFixture::create_for_tenant(&transaction, fixture.tenant).await;
+    other_event
+        .insert_as(&transaction, "second", "ballot", &fingerprints)
+        .await
+        .unwrap();
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn concurrent_casts_of_one_ciphertext_by_two_voters_accept_one() {
+    let mut first_client = test_client().await;
+    let mut second_client = test_client().await;
+    let setup = first_client.transaction().await.unwrap();
+    let fixture = ElectionFixture::create(&setup).await;
+    setup.commit().await.unwrap();
+    let fingerprints = vec![Uuid::new_v4().to_string()];
+
+    let first = first_client.transaction().await.unwrap();
+    fixture
+        .insert_as(&first, "first", "ballot", &fingerprints)
+        .await
+        .unwrap();
+
+    // The second voter inserts the same ciphertext before the first commits.
+    let second = tokio::spawn({
+        let fixture = fixture.clone();
+        let fingerprints = fingerprints.clone();
+        async move {
+            let transaction = second_client.transaction().await.unwrap();
+            let result = fixture
+                .insert_as(&transaction, "second", "ballot", &fingerprints)
+                .await
+                .map_err(map_insert_error);
+            if result.is_ok() {
+                transaction.commit().await.unwrap();
+            }
+            result.map(|_| ())
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(
+        !second.is_finished(),
+        "the second insert must wait for the first transaction"
+    );
+    first.commit().await.unwrap();
+
+    assert!(matches!(
+        second.await.unwrap(),
+        Err(CastVoteError::CiphertextAlreadyCast)
+    ));
 }
 
 pub(in crate::services::insert_cast_vote) mod electoral_log_outbox {
@@ -373,6 +682,7 @@ pub(in crate::services::insert_cast_vote) mod electoral_log_outbox {
             &None,
             &None,
             &None,
+            &[],
             false,
             CastVoteStatus::Valid,
             &audit,
