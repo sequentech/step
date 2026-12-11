@@ -441,11 +441,15 @@ pub async fn lock_export_task_with_transaction(
     Ok(())
 }
 
+/// The event's tasks of the tenant that an admin holding `permission_labels`
+/// sees, as Hasura shows them (meta#15628): a task of no Post, or of a Post
+/// without a label or with one of `permission_labels`.
 #[instrument(skip(), err)]
 pub async fn get_tasks_by_election_event_id(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
+    permission_labels: &[String],
 ) -> Result<Vec<TasksExecution>> {
     let tenant_uuid =
         parse_uuid_v4(tenant_id).map_err(|err| anyhow!("Error parsing tenant UUID: {}", err))?;
@@ -463,12 +467,27 @@ pub async fn get_tasks_by_election_event_id(
                 tenant_id = $1
                 AND election_event_id = $2
                 AND type IS DISTINCT FROM 'CREATE_BALLOT_RECEIPT'
+                AND (
+                    election_id IS NULL
+                    OR EXISTS (
+                        SELECT 1
+                        FROM sequent_backend.election post
+                        WHERE post.tenant_id = tasks_execution.tenant_id
+                            AND post.election_event_id = tasks_execution.election_event_id
+                            AND post.id = tasks_execution.election_id
+                            AND (post.permission_label IS NULL
+                                OR post.permission_label = ANY($3))
+                    )
+                )
         "#,
         )
         .await?;
 
     let rows = hasura_transaction
-        .query(&statement, &[&tenant_uuid, &election_event_uuid])
+        .query(
+            &statement,
+            &[&tenant_uuid, &election_event_uuid, &permission_labels],
+        )
         .await
         .map_err(|err| anyhow!("Error fetching tasks: {}", err))?;
 

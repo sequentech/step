@@ -83,8 +83,9 @@ The header has two rows:
 
 - the name of the preset the event's dashboards came from (for example
   **COMELEC overseas voting**, marked **Dashboard preset**), with **Export**,
-  to export the dashboard's data, and **Edit dashboard**, for users who may
-  configure monitoring;
+  to export the dashboard's data, **Helpdesk issues**, for users who may
+  record [helpdesk issues](#helpdesk-issues), and **Edit dashboard**, for
+  users who may configure monitoring;
 - the **Dashboard** menu, to switch to another dashboard of the event, each
   listed under the heading of its section, then the
   [dashboard selectors](#dashboard-selectors), and on the right **Updated**
@@ -163,6 +164,39 @@ and by kind: a valid user whose authentication failed, or a username that
 names no account. Forgot-password requests (a new password sent) are shown
 beside the passwords reset.
 
+**Attack detections** are counted from the same sign-in events by Step's
+own rules, until an attack detection feed is connected. A detection is one
+of:
+
+- **Brute force**: an account Keycloak locks after repeated failed
+  sign-ins. The realm's brute-force protection settings decide when that
+  happens.
+- **Credential stuffing**: a quarter hour in which sign-ins fail at least 20
+  times for usernames that match no account.
+- **OTP abuse**: a quarter hour in which at least 20 password resets are
+  requested, each a code or a new password sent by message.
+
+The quarter hours are those of UTC. Both thresholds default to 20; the
+event's
+[monitoring settings](../12-monitoring-configuration.md#attack-detection-thresholds)
+can set others. The widget says under its chart "Interim figures:
+detections are counted from sign-in events by Step's own rules until an
+attack detection feed is connected." When the settings name who delivers
+the feed, the notice names them. Detections cover the whole event, so the
+Region, Post and Country selectors do not narrow them. A user limited to
+some Posts sees the detections from the sign-ins they could see in Access
+and security: attempts naming no account, and those of accounts whose area
+votes in their Posts. A wrong one-time code and a wrong password are both
+failed sign-ins and look alike here; both count towards Keycloak's
+lockouts.
+
+**Helpdesk** figures are the [issues recorded in Step](#helpdesk-issues),
+until a helpdesk system is connected. The widgets say so under their
+charts: "Interim figures: issues recorded in Step until a helpdesk system
+is connected." **Issues** counts every issue in scope, and **Pending
+issues** those not resolved yet. An issue logged without a Post counts for
+the whole event only, and only for users who see every Post.
+
 The counting rules belong to the data sources and are the same on every
 dashboard:
 
@@ -219,15 +253,18 @@ A widget that cannot show a chart says why:
 | **This widget cannot be shown** | Its configuration has a problem. |
 | **This widget could not be loaded** | The request failed. It is tried again when the dashboard updates. |
 
-Four data sources are declared but not connected yet, so their widgets show
-**Not connected** with one of these reasons:
+Every data source the platform ships is counted now, so no widget of the
+shipped presets shows **Not connected**. It would show only for a data
+source declared before what feeds it exists, and its widget would then show
+no figure, not even zero.
 
-| Data source | Reason |
-|---|---|
-| Test voting | Test elections cannot be marked yet. |
-| Final testing and lockdown | Final testing and lockdown are not recorded yet. |
-| Attack detections | No attack detection feed is connected. |
-| Helpdesk | No helpdesk system is connected. |
+**Test voting** counts the pre-enrolled voters who cast a ballot in an ERT
+test election, under the Post the test election copies. Those test ballots
+never count as votes in **Voter turnout** or the activity widgets.
+
+**Final testing and lockdown** shows each Post as **Not tested**, **Tested**
+once its final testing window has closed, or **Locked down** once tested
+while the event is locked down.
 
 ### View data
 
@@ -274,6 +311,45 @@ labels allow, and the elections that have no label:
 
 The first time a combination of allowed elections is viewed, its widgets
 show **Counting this selection** until the next pass has counted it.
+
+## Helpdesk issues
+
+Until a helpdesk system is connected, the Helpdesk figures count the issues
+recorded in Step. Users with the `monitoring-helpdesk-write` permission
+record them: **Helpdesk issues** in the dashboard header opens the event's
+issue log, where they can:
+
+- list the issues, newest first, showing **All**, **Pending** or
+  **Resolved**;
+- log an issue;
+- mark an issue **In progress** or **Resolved**, or reopen a resolved one.
+
+An issue has:
+
+- a **Post**, the election it is about. It is optional: an issue without a
+  Post is the whole event's;
+- a **region**, also optional. Choosing a Post fills in its region. Left
+  empty, the issue counts in its Post's region;
+- a **category**, in free text of up to 100 characters. Charts by category
+  show it as written, so use the same words for the same kind of issue;
+- a **status**. A new issue is open unless another status is chosen, such
+  as **Resolved** for one already solved;
+- a **reference**, optional: the issue's number in another helpdesk system.
+  A reference belongs to one issue of the event. A helpdesk system can
+  record its tickets in the same log, each under its own reference.
+
+Users limited to some Posts see and change only their Posts' issues. An
+issue without a Post counts for the whole event only, and only users who
+see every Post can see, log or change it. On an election's own Dashboard
+tab the log holds that election's issues only, and new issues are logged
+for it.
+
+An issue is pending until it is resolved, and again once reopened. The
+dashboards count a change at the next snapshot pass (see
+[Freshness](#freshness)), so the figures follow within one interval, not at
+once. Every change is recorded in the event's
+[Logs](./11-election_management_election-event_logs.md) under the name of
+the user who made it.
 
 ## Configuring dashboards
 
@@ -381,8 +457,9 @@ because widgets shown outside a dashboard use it.
 **Reset to preset** replaces every dashboard, widget and theme of the event,
 and its settings, with the chosen preset's. The current configuration stays
 in the history. The event's **settings** (time zone, where region and country
-are read, who counts as pre-enrolled, the voter dimensions) can only be
-changed this way, because they decide who is counted.
+are read, who counts as pre-enrolled, the voter dimensions, the attack
+detection thresholds) can only be changed this way, because they decide who
+and what is counted.
 
 ## Permissions
 
@@ -391,6 +468,7 @@ changed this way, because they decide who is counted.
 | `admin-dashboard-view` | The event's Dashboard tab, standard or monitoring. |
 | `monitoring-view` | See the monitoring dashboards, view a widget's data and export it. |
 | `monitoring-configure` | Edit widgets, dashboards and themes, and reset the event to a preset. Also needs `election-event-write`. |
+| `monitoring-helpdesk-write` | Record helpdesk issues and change their status, from **Helpdesk issues** in the header. |
 
 See [Permissions](../user-manual/users-and-roles/users-and-roles_permissions.md#monitoring-dashboard-permissions)
 for which roles receive them.

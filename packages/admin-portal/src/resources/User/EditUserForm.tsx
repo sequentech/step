@@ -32,6 +32,7 @@ import {
     Button,
 } from "@mui/material"
 import {SecretAttributeInput} from "./SecretAttributeInput"
+import {isRequiredOnVoterForm} from "./voterFieldRequirement"
 import {useSecretRevealGuard} from "./useSecretRevealGuard"
 import {ElectionHeaderStyles} from "@/components/styles/ElectionHeaderStyles"
 import {
@@ -193,14 +194,6 @@ const AttributeTextInput: React.FC<AttributeTextInputProps> = ({
             }}
             InputLabelProps={type === "date" ? {shrink: true} : undefined}
         />
-    )
-}
-
-const isFieldRequired = (config: UserProfileAttribute): boolean => {
-    // Keycloak controls requiredness. Username remains required by Step, while
-    // email keeps its existing optional behavior.
-    return Boolean(
-        (config?.required?.roles || config?.name === "username") && config?.name !== "email"
     )
 }
 
@@ -573,6 +566,17 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
             canEditVotersEmailTlf,
             canEditVotersWhoVoted,
         ]
+    )
+
+    // Read from the stored record, not the draft: what the voter already has
+    // decides whether an edit may leave the identity document empty.
+    const isFieldRequired = useCallback(
+        (attr: UserProfileAttribute) =>
+            isRequiredOnVoterForm(attr, {
+                createMode: Boolean(createMode),
+                storedValue: attr.name ? record?.attributes?.[attr.name] : undefined,
+            }),
+        [createMode, record]
     )
 
     const handleSelectedRolesOnCreate = useCallback(
@@ -1388,6 +1392,11 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                     htmlInput: {
                                         "maxLength": getAttributeLengthBounds(attr)?.max,
                                         "aria-invalid": !!lengthErrors[attr.name],
+                                        // A new voter's username is typed, never a
+                                        // login the browser remembers for this site.
+                                        ...(attr.name === "username" && {
+                                            autoComplete: "off",
+                                        }),
                                     },
                                 }}
                                 sx={
@@ -1435,6 +1444,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
             canWritePermissionLabels,
             createMode,
             canEditField,
+            isFieldRequired,
         ]
     )
 
@@ -1477,7 +1487,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                 </VoterField>
             )
         },
-        [renderFormInput, createMode]
+        [renderFormInput, createMode, isFieldRequired]
     )
     const formFields = (
         <VoterAttributeGroups
@@ -1633,6 +1643,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                         <PasswordInputStyle
                                             label={false}
                                             source="password"
+                                            autoComplete="new-password"
                                             onChange={handleChange}
                                             error={!!errorText}
                                             disabled={!canEditField("password")}
@@ -1651,6 +1662,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                         <PasswordInputStyle
                                             label={false}
                                             source="confirm_password"
+                                            autoComplete="new-password"
                                             onChange={handleChange}
                                             helperText={errorText}
                                             error={!!errorText}

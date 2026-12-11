@@ -23,6 +23,7 @@ use tokio::runtime::Runtime;
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 use voting_crypto::signing::SigningKey;
+use windmill::postgres::tally_provenance;
 use windmill::services::ballot_box::BallotFormat;
 use windmill::services::electoral_log_board::get_event_databases;
 
@@ -83,8 +84,18 @@ pub async fn event(pool: &Pool) -> Event {
 
 /// An election event of `tenant_id`, which is created unless it exists.
 pub async fn event_of(pool: &Pool, tenant_id: &str) -> Event {
+    event_with_id(pool, tenant_id, &Uuid::new_v4().to_string()).await
+}
+
+/// The election event `election_event_id` of `tenant_id`, for a test whose
+/// Keycloak peer must know the event's realm before the event exists.
+pub async fn event_with_id(
+    pool: &Pool,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Event {
     let tenant_id = uuid(tenant_id);
-    let election_event_id = Uuid::new_v4();
+    let election_event_id = uuid(election_event_id);
     execute(
         pool,
         "INSERT INTO sequent_backend.tenant (id, slug) VALUES ($1, $2)
@@ -475,6 +486,82 @@ impl Event {
         id.to_string()
     }
 
+    /// The results of one tally of the event, listing the event-wide
+    /// `documents`.
+    pub async fn results_event(
+        &self,
+        pool: &Pool,
+        documents: serde_json::Value,
+    ) -> String {
+        let (tenant_id, election_event_id) = self.ids();
+        let id = Uuid::new_v4();
+        execute(
+            pool,
+            "INSERT INTO sequent_backend.results_event
+                (id, tenant_id, election_event_id, documents)
+             VALUES ($1, $2, $3, $4)",
+            &[&id, &tenant_id, &election_event_id, &documents],
+        )
+        .await;
+        id.to_string()
+    }
+
+    /// A Post's results of `results_event_id`, listing its `documents` (its
+    /// election returns' PDF, HTML, ...).
+    pub async fn results_election(
+        &self,
+        pool: &Pool,
+        results_event_id: &str,
+        election_id: &str,
+        documents: serde_json::Value,
+    ) {
+        let (tenant_id, election_event_id) = self.ids();
+        execute(
+            pool,
+            "INSERT INTO sequent_backend.results_election
+                (tenant_id, election_event_id, election_id, results_event_id,
+                 documents)
+             VALUES ($1, $2, $3, $4, $5)",
+            &[
+                &tenant_id,
+                &election_event_id,
+                &uuid(election_id),
+                &uuid(results_event_id),
+                &documents,
+            ],
+        )
+        .await;
+    }
+
+    /// A Post's results in one country (`area_id`) of `results_event_id`,
+    /// listing their `documents`.
+    pub async fn results_election_area(
+        &self,
+        pool: &Pool,
+        results_event_id: &str,
+        election_id: &str,
+        area_id: &str,
+        documents: serde_json::Value,
+    ) {
+        let (tenant_id, election_event_id) = self.ids();
+        execute(
+            pool,
+            "INSERT INTO sequent_backend.results_election_area
+                (tenant_id, election_event_id, election_id, area_id,
+                 results_event_id, documents)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+            &[
+                &tenant_id,
+                &election_event_id,
+                &uuid(election_id),
+                &uuid(area_id),
+                &uuid(results_event_id),
+                &documents,
+            ],
+        )
+        .await;
+    }
+
     /// A tally session of `election_ids` whose tally finished with
     /// `execution_status`, with one recorded execution.
     pub async fn tally_session(
@@ -524,6 +611,82 @@ impl Event {
         )
         .await;
         id.to_string()
+    }
+
+    /// Records, as the tally worker does in the transaction that inserts
+    /// it, that `results_event_id` was created by a tally of
+    /// `tally_session_id` that counted `election_ids`.
+    pub async fn tally_results(
+        &self,
+        pool: &Pool,
+        results_event_id: &str,
+        tally_session_id: &str,
+        election_ids: &[String],
+    ) {
+        let mut db = pool.get().await.expect("a connection");
+        let tx = db.transaction().await.expect("a transaction");
+        tally_provenance::record_tally_results_provenance(
+            &tx,
+            &self.tenant_id,
+            &self.election_event_id,
+            results_event_id,
+            tally_session_id,
+            election_ids,
+        )
+        .await
+        .expect("the tally's results are recorded");
+        tx.commit().await.expect("the tally commits");
+    }
+
+    /// Records, as the tally worker does when it stores it, that
+    /// `document_id` is a file (an execution's SQLite) of `results_event_id`
+    /// of `tally_session_id`.
+    pub async fn tally_file(
+        &self,
+        pool: &Pool,
+        document_id: &str,
+        results_event_id: &str,
+        tally_session_id: &str,
+    ) -> tally_provenance::TallyDocumentProvenance {
+        let mut db = pool.get().await.expect("a connection");
+        let tx = db.transaction().await.expect("a transaction");
+        let recorded = tally_provenance::record_tally_document_provenance(
+            &tx,
+            &self.tenant_id,
+            &self.election_event_id,
+            document_id,
+            results_event_id,
+            tally_session_id,
+            tally_provenance::TallyFileKind::Sqlite,
+        )
+        .await
+        .expect("the tally's file is recorded");
+        tx.commit().await.expect("the tally commits");
+        recorded
+    }
+
+    /// Records, as the tally and post-tally do in the transaction that
+    /// stores them, every file the results rows of `results_event_id` list
+    /// and that has no record yet; returns how many it recorded.
+    pub async fn tally_files(
+        &self,
+        pool: &Pool,
+        results_event_id: &str,
+        tally_session_id: &str,
+    ) -> u64 {
+        let mut db = pool.get().await.expect("a connection");
+        let tx = db.transaction().await.expect("a transaction");
+        let recorded = tally_provenance::record_results_documents_provenance(
+            &tx,
+            &self.tenant_id,
+            &self.election_event_id,
+            results_event_id,
+            tally_session_id,
+        )
+        .await
+        .expect("the tally's files are recorded");
+        tx.commit().await.expect("the tally commits");
+        recorded
     }
 
     /// The executions recorded for a tally session, oldest first.

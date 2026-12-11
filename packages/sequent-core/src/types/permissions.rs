@@ -30,6 +30,10 @@ pub enum Permissions {
     TENANT_WRITE,
     #[strum(serialize = "tenant-delete")]
     TENANT_DELETE,
+    /// Return the tenant to what it was before its first configuration
+    /// package.
+    #[strum(serialize = "tenant-reset")]
+    TENANT_RESET,
     #[strum(serialize = "election-event-create")]
     ELECTION_EVENT_CREATE,
     #[strum(serialize = "election-event-read")]
@@ -116,6 +120,9 @@ pub enum Permissions {
     TALLY_READ,
     #[strum(serialize = "trustee-ceremony")]
     TRUSTEE_CEREMONY,
+    // register a trustee runner for keys sealed to the HSM
+    #[strum(serialize = "trustee-keys-register")]
+    TRUSTEE_KEYS_REGISTER,
     #[strum(serialize = "tally-start")]
     TALLY_START,
     #[strum(serialize = "tally-write")]
@@ -126,6 +133,10 @@ pub enum Permissions {
     PUBLISH_READ,
     #[strum(serialize = "publish-write")]
     PUBLISH_WRITE,
+    /// Generate and publish one election's own publication, not the whole
+    /// election event's. `publish-write` covers both.
+    #[strum(serialize = "publish-election-write")]
+    PUBLISH_ELECTION_WRITE,
     #[strum(serialize = "publish-results-read")]
     PUBLISH_RESULTS_READ,
     #[strum(serialize = "publish-results-write")]
@@ -168,6 +179,9 @@ pub enum Permissions {
     // edit their widgets, dashboards and themes, or reset them to a preset
     #[strum(serialize = "monitoring-configure")]
     MONITORING_CONFIGURE,
+    // record helpdesk issues in Step's issue log and change their status
+    #[strum(serialize = "monitoring-helpdesk-write")]
+    MONITORING_HELPDESK_WRITE,
     #[strum(serialize = "tally-sheet-view")]
     TALLY_SHEET_VIEW,
     #[strum(serialize = "tally-sheet-create")]
@@ -230,6 +244,9 @@ pub enum Permissions {
     CLOUDFLARE_WRITE,
     #[strum(serialize = "gold")]
     GOLD,
+    // gold with an OTP: the step-up sign-in that opens sealed trustee keys
+    #[strum(serialize = "gold-mfa")]
+    GOLD_MFA,
     #[strum(serialize = "silver")]
     SILVER,
     #[strum(serialize = "election-create")]
@@ -509,12 +526,18 @@ pub enum Permissions {
     SIGN_GENERATE_ELECTION_RETURNS,
     #[strum(serialize = "sign-generate-reports")]
     SIGN_GENERATE_REPORTS,
+    #[strum(serialize = "sign-generate-vvpat")]
+    SIGN_GENERATE_VVPAT,
     #[strum(serialize = "sign-transmit-results")]
     SIGN_TRANSMIT_RESULTS,
     #[strum(serialize = "sign-approve-voter")]
     SIGN_APPROVE_VOTER,
+    #[strum(serialize = "sign-authorize-manual-verification")]
+    SIGN_AUTHORIZE_MANUAL_VERIFICATION,
     #[strum(serialize = "sign-approve-configuration")]
     SIGN_APPROVE_CONFIGURATION,
+    #[strum(serialize = "sign-change-signing-rules")]
+    SIGN_CHANGE_SIGNING_RULES,
     #[strum(serialize = "sign-key-ceremony")]
     SIGN_KEY_CEREMONY,
     #[strum(serialize = "sign-tally-key")]

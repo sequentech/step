@@ -31,8 +31,8 @@ import sequent.keycloak.authenticator.messaging.VoterChannels;
  *   <li>Every enabled message OTP step of the realm must send to the voter's channel ({@code
  *       CHOSEN}). Otherwise a new channel would not get the sign-in codes of a step with a
  *       configured courier (R7-01): "A code step doesn't send to the voter's channel".
- *   <li>The voter's Post must offer at least one channel for codes that something delivers; email
- *       only when the account has an address.
+ *   <li>The voter's Post must offer at least one channel for codes that something delivers. Email
+ *       is offered whether or not the account has an address: the voter enters the address.
  * </ol>
  */
 @JBossLog
@@ -108,7 +108,6 @@ public final class ContactChange {
 
   /**
    * The channels the voter's Post offers codes on, in the ticket's order, that something delivers.
-   * Email is the account's own address, so it is offered only when the account has one.
    */
   static List<MessageChannel> offered(
       KeycloakSession session, Optional<PublicMessagingChannels> projection, UserModel user) {
@@ -116,14 +115,9 @@ public final class ContactChange {
     List<MessageChannel> offered = new ArrayList<>();
     for (MessageChannel channel :
         VoterChannels.offeredForOtp(projection, VoterChannels.elections(user))) {
-      if (!VoterChannels.deliverable(sender, channel)) {
-        continue;
+      if (VoterChannels.deliverable(sender, channel)) {
+        offered.add(channel);
       }
-      if (channel == MessageChannel.EMAIL
-          && (user.getEmail() == null || user.getEmail().isBlank())) {
-        continue;
-      }
-      offered.add(channel);
     }
     return offered;
   }

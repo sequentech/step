@@ -182,6 +182,15 @@ class PlanTests(unittest.TestCase):
             set(jobs) - {"small-crates"} | set(ci.SMALL_RUST),
         )
 
+    def test_package_unwrap_client_and_dependency_changes_run_harvest(self):
+        for path in (
+            "packages/admin-portal/src/services/SignedDeliveryWorkerClient.ts",
+            "packages/admin-portal/package.json",
+        ):
+            with self.subTest(path=path):
+                plan = self.plan(path)
+                self.assertIn("harvest", {row["service"] for row in plan["rust_jobs"]})
+
     def test_database_contracts_run_from_their_own_checks(self):
         self.assertTrue(self.full_plan()["jobs"]["run-database-contracts"])
         # step-cli's own change needs its contracts, not Windmill's job.

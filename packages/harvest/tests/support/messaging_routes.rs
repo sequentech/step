@@ -16,7 +16,7 @@ use crate::route_services::{
     http, json, post, post_as, text, Services, RELAY_SECRET,
 };
 use crate::test_claims::Claims;
-use messaging::providers::{AWS_ENDPOINT_URL_ENV, META_GRAPH_URL_ENV};
+use messaging::providers::{FAKE_PROVIDER_URL_ENV, PROVIDERS_ENV};
 use messaging::relay::{
     self, CallbackEnvelope, CallbackMethod, CallbackProvider, RelayResponse,
 };
@@ -86,7 +86,7 @@ fn uuid(id: &str) -> Uuid {
 
 /// The default SMS account, sending through Amazon SNS.
 fn texts(name: &str) -> Value {
-    json!({
+    test_account_endpoint(json!({
         "channel": "SMS",
         "name": name,
         "sender": {
@@ -96,7 +96,7 @@ fn texts(name: &str) -> Value {
             "region": "eu-west-1",
         },
         "is_default": true,
-    })
+    }))
 }
 
 /// SNS's answer to a Publish.
@@ -119,41 +119,37 @@ fn in_production() -> Reply {
     )
 }
 
-/// The loopback Graph API, as the deployment's Meta address, answering the
-/// check of a replaced Page token: the Page is found. The check's other
-/// requests find no answer, which it reports without refusing the token.
-/// The dispatcher reads it once per process: only in an isolated test,
-/// before the first request.
-async fn page_found() -> TestServer {
-    // The Page, then `debug_token`: a replacing token must be able to send
-    // (R5-11).
-    let server = TestServer::start(vec![
-        Reply::Json(200, json!({"id": "page-1", "name": "Elections"})),
-        Reply::Json(
-            200,
-            json!({"data": {"is_valid": true, "expires_at": 0,
-                            "scopes": ["pages_messaging"]}}),
-        ),
-    ])
-    .await;
-    std::env::set_var(META_GRAPH_URL_ENV, &server.base_url);
-    server
-}
-
 /// The loopback provider, as the deployment's AWS endpoint. The dispatcher
 /// reads it once per process: only in an isolated test.
 async fn sns_answering(replies: Vec<Reply>) -> TestServer {
     let server = TestServer::start(replies).await;
-    std::env::set_var(AWS_ENDPOINT_URL_ENV, &server.base_url);
+    set_test_simulator(&server.base_url);
     server
 }
 
+static TEST_SIMULATOR: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+fn set_test_simulator(url: &str) {
+    std::env::set_var(FAKE_PROVIDER_URL_ENV, url);
+    std::env::set_var(PROVIDERS_ENV, "ANY");
+    TEST_SIMULATOR.get_or_init(|| ());
+}
+
+fn test_account_endpoint(mut input: Value) -> Value {
+    if TEST_SIMULATOR.get().is_some() {
+        input["sender"]["provider_endpoint"] = json!("FAKE_PROVIDER");
+    }
+    input
+}
+
 fn sns(name: &str) -> Value {
-    json!({"name": name, "sender": {"provider": "AWS_SNS"}})
+    test_account_endpoint(
+        json!({"name": name, "sender": {"provider": "AWS_SNS"}}),
+    )
 }
 
 fn messenger() -> Value {
-    json!({
+    test_account_endpoint(json!({
         "name": "Page",
         "sender": {
             "provider": "MESSENGER_SEND_API",
@@ -162,7 +158,7 @@ fn messenger() -> Value {
             "page_username": "elections",
             "api_version": "v23.0",
         },
-    })
+    }))
 }
 
 /// A provider described by configuration; `reports` makes it take callbacks.
@@ -617,15 +613,15 @@ async fn replaced_credentials_are_named_and_the_verify_token_shown_once() {
     if !isolated("routes::messaging::route_tests::replaced_credentials_are_named_and_the_verify_token_shown_once") {
         return;
     }
-    // The replaced token is checked before it is saved.
-    let _graph = page_found().await;
+    let graph = TestServer::start(vec![]).await;
+    set_test_simulator(&graph.base_url);
     let services = services().await;
     let client = services.client().await;
     let event = rows::event(&services.hasura).await;
     let (id, token) = meta_account(&client, &event).await;
     assert_eq!(token.len(), 64, "{token}");
 
-    let (status, replaced) = json(
+    let (status, reason) = refusal(
         credentials(
             &client,
             &event,
@@ -634,14 +630,11 @@ async fn replaced_credentials_are_named_and_the_verify_token_shown_once() {
         .await,
     )
     .await;
-    assert_eq!(status, Status::Ok, "{replaced}");
-    assert_eq!(
-        replaced,
-        json!({
-            "replaced": ["ACCESS_TOKEN"], "verify_token": null,
-            "report_username": null, "report_password": null,
-        })
-    );
+    assert_eq!(status, Status::BadRequest);
+    assert!(reason.starts_with(
+        "Real credentials can only be checked with the real provider"
+    ));
+    assert!(graph.requests().is_empty());
     // Values never reach the account row, only when each was replaced.
     let recorded: Value = rows::query(
         &services.hasura,
@@ -718,6 +711,84 @@ async fn a_refused_address_is_never_called_by_the_candidate_check() {
         )
     );
     assert_eq!(internal.served(), 0, "the refused address was called");
+}
+
+/// A typed key that replaces a stored one is checked first, and refused
+/// when the provider refuses it or can't be reached (offline; see
+/// `a_bad_candidate_credential_is_refused_and_the_old_one_kept`). Having
+/// seen that, the administrator may save it anyway: it replaces the stored
+/// one without a check (a check would store its result as the status), and
+/// the account's status stays as it was until it is checked.
+#[rocket::async_test]
+async fn a_refused_replacement_key_can_be_saved_anyway() {
+    let services = services().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    // Nothing listens there: the provider can't be reached.
+    let sender = json!({
+        "provider": "VIBER_INFOBIP",
+        "base_url": "https://127.0.0.1:1",
+        "sender": "Elections",
+    });
+    let id =
+        account(&client, &event, json!({"name": "Viber", "sender": sender}))
+            .await;
+    let (status, replaced) = json(
+        credentials(
+            &client,
+            &event,
+            json!({"id": id, "credentials": {"API_KEY": "first-key"}}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{replaced}");
+    let status_of = || async {
+        let rows = rows::query(
+            &services.hasura,
+            "SELECT status, credentials FROM sequent_backend.messaging_account WHERE id = $1",
+            &[&uuid(&id)],
+        )
+        .await;
+        (rows[0].get::<_, Value>(0), rows[0].get::<_, Value>(1))
+    };
+    let (before, before_credentials) = status_of().await;
+    assert!(
+        before_credentials.get("API_KEY").is_some(),
+        "the first key is stored: {before_credentials} {replaced}"
+    );
+    let save = |check: Option<&str>| {
+        let mut body = json!({
+            "id": id,
+            "name": "Viber",
+            "sender": sender,
+            "credentials": {"API_KEY": "second-key"},
+        });
+        if let Some(check) = check {
+            body["credentials_check"] = json!(check);
+        }
+        body
+    };
+    let (status, saved) = json(
+        post(
+            &client,
+            "/messaging/accounts/upsert",
+            &admin(&event),
+            &save(Some("SKIPPED")),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{saved}");
+    let (after, after_credentials) = status_of().await;
+    assert_eq!(
+        after, before,
+        "the status stays until the account is checked"
+    );
+    assert_ne!(
+        after_credentials["API_KEY"], before_credentials["API_KEY"],
+        "the typed key replaced the stored one"
+    );
 }
 
 #[rocket::async_test]
@@ -2180,10 +2251,8 @@ async fn changes_whose_commit_fails_are_not_reported_as_done() {
         http::Exchange::json("PUT", &realm, 204, json!({})),
     ]);
     std::env::set_var("KEYCLOAK_URL", &peer.url);
-    // Set before the first request: the dispatcher reads them once. The
-    // replaced token's check connects, so the save reaches its commit.
-    let _graph = page_found().await;
-    let _sns = sns_answering(vec![in_production()]).await;
+    let simulator = TestServer::start(vec![in_production()]).await;
+    set_test_simulator(&simulator.base_url);
     let client = services.client().await;
     let (id, _) = meta_account(&client, &event).await;
     let texts = texts_account(&client, &event).await;
@@ -2214,7 +2283,7 @@ async fn changes_whose_commit_fails_are_not_reported_as_done() {
         ("/messaging/accounts/upsert", sns("Texts")),
         (
             "/messaging/accounts/credentials",
-            json!({"id": id, "credentials": {"ACCESS_TOKEN": "rotated"}}),
+            json!({"id": id, "credentials": {}, "generate_verify_token": true}),
         ),
         ("/messaging/accounts/check", json!({ "id": texts })),
         ("/messaging/accounts/delete", json!({ "id": id })),
@@ -2245,6 +2314,12 @@ async fn changes_whose_commit_fails_are_not_reported_as_done() {
     assert_eq!(stored_config(&services, &event).await, None);
     // The realm had already taken the publication when the commit failed.
     assert_eq!(peer.finish().len(), 3);
+    assert!(simulator
+        .requests()
+        .last()
+        .unwrap()
+        .path
+        .starts_with("/aws"));
 }
 
 #[rocket::async_test]
@@ -2518,7 +2593,7 @@ async fn a_provider_that_answers_too_late_leaves_the_message_unknown() {
         },
     )
     .await;
-    std::env::set_var(AWS_ENDPOINT_URL_ENV, &sns.base_url);
+    set_test_simulator(&sns.base_url);
     let id = texts_account(&client, &event).await;
     checked(&services, &id).await;
 
@@ -2556,7 +2631,7 @@ async fn a_get_started_is_answered_before_the_code_it_releases_is_sent() {
         json!({"message_id": "m_code"}),
     )])
     .await;
-    std::env::set_var(META_GRAPH_URL_ENV, &graph.base_url);
+    set_test_simulator(&graph.base_url);
     let services = services()
         .await
         .with_messaging_webhooks_url("https://callbacks.example.org");

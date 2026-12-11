@@ -750,7 +750,8 @@ async fn a_dispatched_execution_is_claimed_once_and_reported_by_its_task() {
             id,
             task,
             DispatchedResult::Failed {
-                code: "late".into()
+                code: "late".into(),
+                reasons: Vec::new(),
             }
         )
         .await

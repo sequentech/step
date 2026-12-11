@@ -26,12 +26,22 @@ window.kcContext.sequentRegistration = {
 <#-- What the voter submitted in the channel choice, when the form comes back with errors. -->
 <#if register?? && register.formData??>
 window.kcContext.messagingFormData = {
-<#list ["sequent.otp-channel", "sequent.whatsapp-number", "sequent.viber-number", "sequent.message-consent"] as field>
+<#list ["sequent.otp-channel", "sequent.second-factor", "sequent.whatsapp-number", "sequent.viber-number", "sequent.message-consent"] as field>
 <#if (register.formData[field])?? && register.formData[field]?is_string>
     "${field}": decodeHtmlEntities("${register.formData[field]?js_string}"),
 </#if>
 </#list>
 };
+</#if>
+<#-- The approved opt-in to show Email's consent before the submit button. deferred-registration-
+     user-creation sends it only when every server-side condition holds; anything unreadable leaves
+     it out, so the consent stays with the channel choice. -->
+<#if messagingConsentPlacementJson?? && messagingConsentPlacementJson?is_string>
+try {
+    window.kcContext.messagingConsentPlacement = JSON.parse(decodeHtmlEntities("${messagingConsentPlacementJson?js_string}"));
+} catch (error) {
+    delete window.kcContext.messagingConsentPlacement;
+}
 </#if>
 <#-- Fields without a value are listed too. -->
 <#if (rejectReason?? && rejectReason?is_string) || mismatchedFields??>
@@ -39,6 +49,10 @@ window.kcContext.enrollmentOutcome = {
     <#if rejectReason?? && rejectReason?is_string>reason: decodeHtmlEntities("${rejectReason?js_string}"),</#if>
     mismatchedFields: [<#if mismatchedFields??><#list mismatchedFields?keys as name>{name: decodeHtmlEntities("${name?js_string}"), value: <#if mismatchedFields[name]??>decodeHtmlEntities("${mismatchedFields[name]?js_string}")<#else>null</#if>}<#sep>, </#list></#if>]
 };
+</#if>
+<#-- Where the client starts, for the public enrollment link of the iPad notice. -->
+<#if (scanovate?? || code_id??) && client?? && client.baseUrl?? && client.baseUrl?is_string>
+window.kcContext.clientBaseUrl = decodeHtmlEntities("${client.baseUrl?js_string}");
 </#if>
 <#-- Keys only known at run time: the voter's document type and the attributes read from it. -->
 <#assign scanovateKeys = []>
@@ -61,6 +75,15 @@ window.kcContext.enrollmentOutcome = {
 </#if>
 </#list>
 </#if>
+<#-- The names of the authenticator apps the set-up page lists, as Keycloak's bundles have them. -->
+<#assign authenticatorAppKeys = []>
+<#if enrollmentAuthenticatorApp?? && enrollmentAuthenticatorApp.applications??>
+<#list enrollmentAuthenticatorApp.applications as application>
+<#if application?is_string>
+<#assign authenticatorAppKeys = authenticatorAppKeys + [application]>
+</#if>
+</#list>
+</#if>
 <#list [
     "loginAccountTitle", "doLogIn", "username", "usernameOrEmail", "email", "password",
     "rememberMe", "doForgotPassword", "noAccount", "doRegister", "doSubmit", "languages",
@@ -79,6 +102,7 @@ window.kcContext.enrollmentOutcome = {
     "messageOtp.auth.sentTo", "messageOtp.auth.sentToChannel", "messageOtp.auth.openApp",
     "messageOtp.auth.tooManyAttempts", "messageOtp.auth.restart", "messageOtp.auth.neutralSent",
     "messageOtp.delivery.unknown", "messageOtp.delivery.failed",
+    "messageOtp.delivery.failedCode", "messageOtp.delivery.retry",
     "messageOtp.messenger.title", "messageOtp.messenger.ifMessenger",
     "messageOtp.messenger.intro", "messageOtp.messenger.introPage",
     "messageOtp.messenger.connect",
@@ -144,6 +168,26 @@ window.kcContext.enrollmentOutcome = {
     "scanovateHelpFaceLight", "scanovateHelpFaceAlone", "scanovateHelpVideoDocument",
     "scanovateHelpVideoFace", "scanovateHelpVideoStill", "scanovateHelpClose",
     "scanovateStopTitle", "scanovateStopText", "scanovateStopConfirm", "scanovateStopCancel",
+    "scanovateDocumentStepTitle", "scanovateDocumentStepLead", "scanovateDocumentFrameTitle",
+    "scanovateUseFrontCamera", "scanovateUseRearCamera",
+    "scanovateFaceStepTitle", "scanovateFaceStepLead", "scanovateFaceFrameTitle",
+    "scanovateIPadTip", "scanovateIPadTipClose", "scanovateIPadOtherDevice", "scanovateIPadLead", "scanovateIPadQrLabel",
+    "scanovateDesktopSiteTitle", "scanovateDesktopSiteText", "scanovateDesktopSiteMenu",
+    "scanovateDesktopSiteSettings", "scanovateDesktopSitePortrait", "scanovateDesktopSiteCheck",
+    "scanovateDesktopSiteContinue", "scanovateIPadChromeTitle", "scanovateIPadChromeText",
+    "scanovateIPadChromeMenu", "scanovateIPadChromeCheck", "scanovateIPadChromeTip",
+    "scanovateFaceRetryTitle", "scanovateFaceRetryText",
+    "scanovateCameraDismissedTitle", "scanovateCameraDismissedText",
+    "scanovateHoldingStepTitle", "scanovateHoldingStepLead", "scanovateHoldingCameraLabel",
+    "scanovateHoldingPhotoLabel", "scanovateHoldingKeepStill", "scanovateHoldingCountdown",
+    "scanovateHoldingProgress", "scanovateHoldingRetake", "scanovateHoldingUse",
+    "scanovateHoldingClose", "scanovateHoldingSwitchCamera", "scanovateHoldingSwitchFailed",
+    "scanovateHoldingSwitching",
+    "scanovateUploadProblemTitle", "scanovateUploadProblemText",
+    "scanovateCameraProblemTitle", "scanovateCameraProblemText", "scanovateSessionExpiredTitle",
+    "scanovateSessionExpiredText", "scanovateStartAgainTitle", "scanovateStartAgainText",
+    "scanovateClosedTitle", "scanovateClosedText", "scanovateProblemTitle", "scanovateProblemText",
+    "scanovateCheckingScanned",
     "scanovateCheckingTitle", "scanovateCheckingLead",
     "scanovateCheckingVerifying", "scanovateCheckingReading", "scanovateErrorHeading",
     "scanovateErrorFinalHeading", "scanovateErrorTipsTitle", "scanovateTipLight",
@@ -163,7 +207,8 @@ window.kcContext.enrollmentOutcome = {
     "scanovateCheckingReceivedLiveness", "scanovateLivenessChecking",
     "scanovateFaceMismatchError", "scanovateFaceNotFoundError",
     "scanovateConfirmTitle", "scanovateConfirmLead", "scanovateConfirmDocument",
-    "scanovateConfirmSubmit", "scanovateConfirmRetry", "dateOfBirth",
+    "scanovateConfirmSubmit", "scanovateConfirmRetry", "scanovateConfirmNone",
+    "scanovateConfirmReviewHint", "scanovateConfirmReviewed", "dateOfBirth",
     "sequent.read-only.id-card-number",
     "registerTitle", "backToLogin", "passwordConfirm", "showPassword", "hidePassword",
     "requiredFields", "enrollmentStepDetails", "enrollmentPasswordStrength",
@@ -171,8 +216,9 @@ window.kcContext.enrollmentOutcome = {
     "enrollmentOutcomeValidated", "registerFinishTitle", "registerFinishMessage",
     "registerFinishManualTitle", "registerFinishManualMessage", "registerFinishRejectedTitle",
     "registerFinishRejectedMessage", "rejectReasonListItems", "messageFinishTitle",
-    "messageFinish", "pageExpiredMsg2", "doClickHere", "empty"
-] + scanovateKeys as key>
+    "messageFinish", "pageExpiredMsg2", "doClickHere", "empty",
+    "loginTotpType", "loginTotp.totp", "loginTotpAlgorithm", "loginTotpDigits", "loginTotpInterval"
+] + scanovateKeys + authenticatorAppKeys as key>
 <#if msg(key) != key>
 window.kcContext["x-keycloakify"].messages["${key}"] = decodeHtmlEntities("${msg(key)?js_string}");
 </#if>

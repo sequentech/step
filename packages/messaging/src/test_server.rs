@@ -41,6 +41,9 @@ impl Recorded {
     }
 }
 
+/// Every answer carries this request id, as AWS's answers carry theirs.
+pub const TEST_REQUEST_ID: &str = "req-7f3a";
+
 #[derive(Debug, Clone)]
 pub enum Reply {
     Json(u16, serde_json::Value),
@@ -234,7 +237,7 @@ async fn serve(mut stream: TcpStream, shared: Arc<Shared>) {
             Some((status, content_type, body)) => {
                 let connection = if keep_alive { "keep-alive" } else { "close" };
                 let response = format!(
-                    "HTTP/1.1 {status} X\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: {connection}\r\n\r\n{body}",
+                    "HTTP/1.1 {status} X\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: {connection}\r\nx-amzn-requestid: {TEST_REQUEST_ID}\r\n\r\n{body}",
                     body.len()
                 );
                 stream.write_all(response.as_bytes()).await.is_ok()

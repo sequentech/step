@@ -6,22 +6,24 @@
 // application: who applied, what happened to it and how it compares with a
 // voter of the registry.
 import {IApplicationsStatus} from "@/types/applications"
-import {EFieldMatch, EIdentityMethod, FieldLabel, Translate, readConditions} from "./approvalMatrix"
+import {
+    EFieldMatch,
+    EIdentityMethod,
+    EMatrixReason,
+    FieldLabel,
+    Translate,
+    readConditions,
+} from "./approvalMatrix"
 import type {IRuleConditions} from "./approvalMatrix"
+import type {ILogRow} from "@/components/logs/LogEntryDialog"
 
 const KEY = "approvalsScreen"
 
-/** Identity documents whose first and middle name are compared together. */
-const JOINT_NAME_DOCUMENTS = ["seamanBook", "driversLicense"]
-/**
- * A passport's machine-readable zone gives every given name, the middle name
- * included, in one field: they are compared together unless the enrollment
- * has a middle name of its own.
- */
-const PASSPORT = "philippinePassport"
-const ID_CARD_TYPE_FIELD = "sequent.read-only.id-card-type"
-const FIRST_NAME = "firstName"
 const MIDDLE_NAME = "middleName"
+/** How sure viz-ocr is of the passport's middle name: A, B, or C when it wasn't read. */
+const MIDDLE_NAME_OCR_TIER = "middleNameOcrTier"
+/** Registry values that mean "no middle name" (`MATERNALNAME` may be empty or a placeholder). */
+const NO_MIDDLE_NAME = ["", "n/a", "na", "-", "_"]
 
 /** The voter attributes the registry lookup filters by name instead of as an attribute. */
 const VOTER_COLUMNS: Record<string, "first_name" | "last_name" | "email" | "username"> = {
@@ -46,6 +48,8 @@ export interface IRegistryVoter {
     last_name?: string | null
     email?: string | null
     attributes?: Record<string, string[] | string | null | undefined> | null
+    /** The voter's area, which the Voters list shows. */
+    area?: {name?: string | null} | null
 }
 
 /** What the rules saw of the enrollment, as stored with the application. */
@@ -63,7 +67,7 @@ export interface IDecisionDetails {
 }
 
 export interface IComparedDetail {
-    /** The compared field, or the fields compared together. */
+    /** The compared field: each detail compares one. */
     fields: string[]
     enrollment: string
     registry: string
@@ -110,6 +114,30 @@ export function initials(name: string): string {
     const letters = words.length === 1 ? [words[0]] : [words[0], words[words.length - 1]]
     return letters.map((word) => word.charAt(0).toUpperCase()).join("")
 }
+
+/**
+ * The Voter column's name: the enrollment's own middle name when it has one (read by viz-ocr
+ * or typed), otherwise the matched registry voter's, which approval keeps.
+ * `middleFromRegistry` says the middle name came from the voter list.
+ */
+export function applicantNameWithMiddle(
+    application: IApplication,
+    voter?: IRegistryVoter | null
+): {name: string; middleFromRegistry: boolean} {
+    const data = applicantData(application)
+    const registryMiddle = voter ? voterValue(voter, MIDDLE_NAME) : ""
+    if (foldMiddleName(data.middleName ?? "") || !foldMiddleName(registryMiddle)) {
+        return {name: applicantName(application), middleFromRegistry: false}
+    }
+    return {
+        name: [data.firstName, registryMiddle, data.lastName].filter((part) => part).join(" "),
+        middleFromRegistry: true,
+    }
+}
+
+/** The registry voter an application is stored under; empty when none. */
+export const matchedVoterId = (application: {applicant_id?: string | null}): string =>
+    application.applicant_id && application.applicant_id !== "null" ? application.applicant_id : ""
 
 /** A comma separated annotation as a list. */
 export function listAnnotation(application: IApplication, name: string): string[] {
@@ -267,6 +295,33 @@ export const comparable = (value: string): string =>
 export const sameValue = (enrollment: string, registry: string): boolean =>
     comparable(enrollment) === comparable(registry)
 
+/**
+ * A middle name as the rules compare it, like the other names: a hyphen is a space, periods
+ * and accents (Ñ is N) are left out, any case, trimmed and with single spaces. The registry's
+ * placeholders for "no middle name" are empty.
+ */
+export function foldMiddleName(value: string): string {
+    const folded = value
+        .replace(/-/g, " ")
+        .replace(/\./g, "")
+        .normalize("NFKD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim()
+    return NO_MIDDLE_NAME.includes(folded.toLowerCase()) ? "" : folded
+}
+
+/** Whether two middle names are the same once folded; empty and "N/A" are the same. */
+export const sameMiddleName = (enrollment: string, registry: string): boolean =>
+    foldMiddleName(enrollment) === foldMiddleName(registry)
+
+/** The viz-ocr tier of the enrollment's middle name (A, B or C); empty when it has none. */
+export function middleNameOcrTier(application: IApplication): string {
+    const tier = (applicantData(application)[MIDDLE_NAME_OCR_TIER] ?? "").toUpperCase()
+    return ["A", "B", "C"].includes(tier) ? tier : ""
+}
+
 /** A registry voter's value of a compared field. */
 export function voterValue(voter: IRegistryVoter, field: string): string {
     const column = VOTER_COLUMNS[field]
@@ -277,19 +332,9 @@ export function voterValue(voter: IRegistryVoter, field: string): string {
     return text(Array.isArray(value) ? value[0] : value)
 }
 
-/** Whether the enrollment's first and middle name are compared together, as the rules do. */
-export function jointNames(data: Record<string, string | undefined>): boolean {
-    const document = data[ID_CARD_TYPE_FIELD] ?? ""
-    return (
-        JOINT_NAME_DOCUMENTS.includes(document) ||
-        (document === PASSPORT && !(data[MIDDLE_NAME] ?? "").trim())
-    )
-}
-
 /**
- * Compares the enrollment with a registry voter on the compared fields, the
- * way the rules do: first and middle name together for the identity documents
- * that give them together.
+ * Compares the enrollment with a registry voter on the compared fields, each
+ * on its own, the way the rules do, whatever the identity document.
  */
 export function compareWithVoter(
     application: IApplication,
@@ -297,24 +342,15 @@ export function compareWithVoter(
     comparedFields: string[]
 ): IComparedDetail[] {
     const data = applicantData(application)
-    const joint = jointNames(data) && comparedFields.includes(FIRST_NAME)
-    const details: IComparedDetail[] = []
-    comparedFields.forEach((field) => {
-        if (joint && field === MIDDLE_NAME) {
-            return
-        }
-        const fields = joint && field === FIRST_NAME ? [FIRST_NAME, MIDDLE_NAME] : [field]
-        const enrollment = fields
-            .map((name) => data[name] ?? "")
-            .join(" ")
-            .trim()
-        const registry = fields
-            .map((name) => voterValue(voter, name))
-            .join(" ")
-            .trim()
-        details.push({fields, enrollment, registry, same: sameValue(enrollment, registry)})
+    return comparedFields.map((field) => {
+        const enrollment = data[field] ?? ""
+        const registry = voterValue(voter, field)
+        const same =
+            field === MIDDLE_NAME
+                ? sameMiddleName(enrollment, registry)
+                : sameValue(enrollment, registry)
+        return {fields: [field], enrollment, registry, same}
     })
-    return details
 }
 
 /** A voter is already enrolled when an attribute that enrolling sets is set. */
@@ -448,6 +484,28 @@ export const voterName = (voter: IRegistryVoter): string =>
         .filter((part) => part)
         .join(" ") || text(voter.username)
 
+/** "Juan Dela Cruz (jdelacruz)", or the username of a voter without a name. */
+export const voterNameAndUsername = (voter: IRegistryVoter): string => {
+    const name = voterName(voter)
+    const username = text(voter.username)
+    return !username || name === username ? name : `${name} (${username})`
+}
+
+/** An application stored under no voter yet. */
+const NO_APPLICANT = "null"
+
+/** The voter an approved application enrolled; `null` until one is. */
+export const enrolledVoterId = (
+    application: IApplication & {applicant_id?: string | null}
+): string | null => {
+    const id = text(application.applicant_id)
+    return String(application.status ?? "").toUpperCase() === IApplicationsStatus.ACCEPTED &&
+        id &&
+        id !== NO_APPLICANT
+        ? id
+        : null
+}
+
 /** "the first name is “Juan Carlos” on the enrollment and “Juan” in the registry". */
 export function differenceText(
     detail: IComparedDetail,
@@ -462,4 +520,188 @@ export function differenceText(
         enrollment: detail.enrollment || "—",
         registry: detail.registry || "—",
     })
+}
+
+/** What the enrollment flow does with an enrollment whose identity matches no registry voter. */
+export enum ENoMatchingVoterPolicy {
+    REJECT = "REJECT",
+    PENDING_APPROVAL = "PENDING_APPROVAL",
+}
+
+const NO_MATCHING_VOTER_POLICY = "no-matching-voter-policy"
+
+/** The event's no-matching-voter policy the enrollment flow sent with an application; empty when it sent none. */
+export function noMatchingVoterPolicy(application: IApplication): ENoMatchingVoterPolicy | null {
+    const value = annotations(application)[NO_MATCHING_VOTER_POLICY]
+    return value === ENoMatchingVoterPolicy.REJECT ||
+        value === ENoMatchingVoterPolicy.PENDING_APPROVAL
+        ? value
+        : null
+}
+
+/** What the approval rules decided when the enrollment was sent, which its status may not be. */
+export interface IRecordedOutcome {
+    decision: IApplicationsStatus | null
+    /** The rejection reason the rules gave, such as `no-matching-voter`. */
+    reason: string | null
+    policy: ENoMatchingVoterPolicy | null
+}
+
+const STATUSES: string[] = Object.values(IApplicationsStatus)
+
+/** The decision the rules recorded for an application; empty when it has none. */
+export function recordedOutcome(application: IApplication): IRecordedOutcome | null {
+    const record = annotations(application).decision
+    if (!isRecord(record) || typeof record.matrix_version !== "number") {
+        return null
+    }
+    return {
+        decision: STATUSES.includes(String(record.decision))
+            ? (record.decision as IApplicationsStatus)
+            : null,
+        reason: typeof record.reason === "string" ? record.reason : null,
+        policy: noMatchingVoterPolicy(application),
+    }
+}
+
+/**
+ * Whether the enrollment waits for a person because the event's no-matching-voter policy
+ * overrode the rules, as Windmill does: only a recorded rejection with the `NO_VOTER`
+ * reason under a stored `PENDING_APPROVAL` policy. No other pending rejection is claimed
+ * as the policy's doing.
+ */
+export function sentToPersonByPolicy(application: IApplication): boolean {
+    const outcome = recordedOutcome(application)
+    return (
+        String(application.status ?? "").toUpperCase() === IApplicationsStatus.PENDING &&
+        outcome?.decision === IApplicationsStatus.REJECTED &&
+        outcome.reason === EMatrixReason.NO_VOTER &&
+        outcome.policy === ENoMatchingVoterPolicy.PENDING_APPROVAL
+    )
+}
+
+/** The attributes, among those enrolling sets, that a voter already has: why they count as enrolled. */
+export const enrolledAttributes = (voter: IRegistryVoter, unsetAttributes: string[]): string[] =>
+    unsetAttributes.filter((attribute) => voterValue(voter, attribute) !== "")
+
+/** How the registry now differs from what the rules saw when they decided. */
+export enum ERegistryChange {
+    /** A voter now has every compared detail of the enrollment. */
+    NOW_MATCHES = "NOW_MATCHES",
+    /**
+     * The voter whose details all matched no longer does. The record doesn't say which
+     * voter that was, so this change never names one.
+     */
+    NO_LONGER_MATCHES = "NO_LONGER_MATCHES",
+    /** The matching voter's enrollment changed: enrolled since, or no longer. */
+    ENROLLED_CHANGED = "ENROLLED_CHANGED",
+}
+
+export interface IRegistryChange {
+    change: ERegistryChange
+    /** The registry voter that changed, when it can be told. */
+    voter: IRegistryVoter | null
+}
+
+/**
+ * How the registry voters found now disagree with the comparison recorded when the
+ * enrollment was decided; empty when they agree or there is no record.
+ */
+export function registryChange(
+    decision: IDecisionDetails | null,
+    candidates: ICandidate[]
+): IRegistryChange | null {
+    if (!decision) {
+        return null
+    }
+    const full = candidates.filter(
+        (candidate) =>
+            candidate.details.length > 0 && candidate.matching === candidate.details.length
+    )
+    if (!decision.voterFound) {
+        return full.length > 0 ? {change: ERegistryChange.NOW_MATCHES, voter: full[0].voter} : null
+    }
+    const recordedDiffering = differingFields(decision)
+    if (recordedDiffering.length > 0) {
+        const now = full.find((candidate) => !candidate.alreadyEnrolled) ?? full[0]
+        return now ? {change: ERegistryChange.NOW_MATCHES, voter: now.voter} : null
+    }
+    if (Object.keys(decision.fields).length > 0 && full.length === 0) {
+        // The closest voter now isn't necessarily the one that matched then.
+        return {change: ERegistryChange.NO_LONGER_MATCHES, voter: null}
+    }
+    if (full.length === 1 && full[0].alreadyEnrolled !== decision.alreadyEnrolled) {
+        return {change: ERegistryChange.ENROLLED_CHANGED, voter: full[0].voter}
+    }
+    return null
+}
+
+export interface IClosestCandidates {
+    /** The candidates the review lists: the closest few, and the changed voter if not among them. */
+    shown: ICandidate[]
+    /** How every voter the lookup returned disagrees with the recorded comparison. */
+    change: IRegistryChange | null
+    /** Whether the voter the change names is already enrolled now. */
+    changedNowEnrolled: boolean
+}
+
+/**
+ * The registry voters a lookup returned, ranked and compared with the recorded decision.
+ * Every returned voter is compared before the list is cut to `limit`: the ranking puts
+ * voters not yet enrolled first, so near matches would otherwise hide an exact one.
+ */
+export function closestCandidates(
+    application: IApplication,
+    decision: IDecisionDetails | null,
+    voters: IRegistryVoter[],
+    comparedFields: string[],
+    unsetAttributes: string[],
+    limit: number
+): IClosestCandidates {
+    const ranked = rankCandidates(application, voters, comparedFields, unsetAttributes)
+    const change = registryChange(decision, ranked)
+    const changed = change?.voter
+        ? ranked.find((candidate) => candidate.voter.id === change.voter?.id)
+        : undefined
+    const shown = ranked.slice(0, limit)
+    if (changed && !shown.includes(changed)) {
+        shown.push(changed)
+    }
+    return {shown, change, changedNowEnrolled: changed?.alreadyEnrolled ?? false}
+}
+
+const eventSeconds = (row: ILogRow): number | null => {
+    const seconds = row.statement_timestamp ?? row.created
+    return typeof seconds === "number" && Number.isFinite(seconds) ? seconds : null
+}
+
+/**
+ * The audit event that proves who edited the registry voter `voterId` after the rules
+ * decided at `decidedAt`: the latest identity provider event that is exactly
+ * "Keycloak: UPDATE USER users/<voterId>", by a named user, timed after the decision.
+ * Empty when nothing proves it, so the change is shown without naming anyone.
+ */
+export const voterEdit = (
+    rows: ILogRow[],
+    voterId: string,
+    decidedAt: string | null | undefined
+): ILogRow | null => {
+    const decided = decidedAt ? new Date(decidedAt).getTime() / 1000 : NaN
+    if (!voterId || Number.isNaN(decided)) {
+        return null
+    }
+    const message = `Keycloak: UPDATE USER users/${voterId}`
+    return (
+        rows
+            .filter((row) => {
+                const seconds = eventSeconds(row)
+                return (
+                    (row.message ?? "").trim() === message &&
+                    text(row.username) !== "" &&
+                    seconds !== null &&
+                    seconds > decided
+                )
+            })
+            .sort((a, b) => (eventSeconds(b) ?? 0) - (eventSeconds(a) ?? 0))[0] ?? null
+    )
 }

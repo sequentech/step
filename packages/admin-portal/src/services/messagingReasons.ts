@@ -18,6 +18,10 @@ import {parseActionResponseBody} from "@/services/graphqlActionError"
  * the provider checks (`messaging::providers`) and `callback_readiness`,
  * and harvest's and windmill's refusals of an account or insights request.
  */
+/** How the account save says the provider refused the typed credentials (`CANDIDATE_REFUSED_REASON`). */
+export const CANDIDATE_REFUSED_REASON =
+    "The new credentials didn't connect: the previous ones are kept"
+
 export const KNOWN_REASONS: Record<string, string> = {
     // MessageReason
     "No contact channel": "NO_CONTACT_CHANNEL",
@@ -35,6 +39,8 @@ export const KNOWN_REASONS: Record<string, string> = {
     "The worker stopped before sending": "WORKER_STOPPED_BEFORE_SENDING",
     "The worker stopped before recording the outcome": "WORKER_STOPPED_AFTER_SENDING",
     "The code expired before it could be sent": "CODE_EXPIRED_BEFORE_SENDING",
+    "The code expired before its delivery was confirmed": "CODE_EXPIRED_UNCONFIRMED",
+    "A newer code was sent before this one was confirmed": "CODE_REPLACED_UNCONFIRMED",
     "Not sent: the voter is connected to another Messenger Page": "MESSENGER_PAGE_CHANGED",
     // The account's shared sending capacity (windmill::postgres::rate_bucket)
     "Not sent: the account stayed at its sending limit for too long": "CAPACITY_BUSY",
@@ -59,9 +65,13 @@ export const KNOWN_REASONS: Record<string, string> = {
         "REPORT_CREDENTIALS_MISSING",
     "Enter the credentials again for the new address": "CREDENTIALS_FOLLOW_ENDPOINT",
     "The provider address must start with https://": "ENDPOINT_NOT_HTTPS",
+    "This deployment has no local provider": "FAKE_PROVIDER_NOT_CONFIGURED",
+    // Older deployments and saved check results use the previous wording.
+    "This deployment has no fake provider": "FAKE_PROVIDER_NOT_CONFIGURED",
     // Account checks and changes (windmill::services::messaging::accounts,
     // windmill::postgres::messaging, the provider checks)
-    "The new credentials didn't connect: the previous ones are kept": "CANDIDATE_REFUSED",
+    [CANDIDATE_REFUSED_REASON]: "CANDIDATE_REFUSED",
+    "Real credentials can only be checked with the real provider": "REAL_CREDENTIALS_CHECK",
     "Used by an election event's messaging settings: remove it there first": "ACCOUNT_IN_USE",
     "A voter changed their WhatsApp number: ask them to verify their contact again":
         "NUMBER_CHANGED",

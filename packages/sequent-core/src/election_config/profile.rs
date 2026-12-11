@@ -733,17 +733,26 @@ pub fn apply_profile(
         }
     }
 
-    serde_json::from_value(document).map_err(|error| {
-        one(Problem::error(
-            Code::InvalidValue,
-            "profile.defaults",
-            format!(
-                "applying this profile produced something that is not a plan, so \
-                 one of its defaults is the wrong shape for where it was put: \
-                 {error}"
-            ),
-        ))
-    })
+    let applied = super::architect::read_plan_value(document)
+        .map_err(|problem| {
+            if problem.id.as_deref() != Some("plan.unreadable") {
+                return one(problem);
+            }
+            one(Problem::error(
+                Code::InvalidValue,
+                "profile.defaults",
+                format!(
+                    "applying this profile produced something that is not a plan, so \
+                     one of its defaults is the wrong shape for where it was put: \
+                     {}", problem.message
+                ),
+            ))
+        })?
+        .plan;
+    plan.signing
+        .check_manual_rule_preserved(&applied.signing)
+        .map_err(one)?;
+    Ok(applied)
 }
 
 /// Start a new plan: the profile's seeds where the plan says nothing, then
@@ -892,6 +901,10 @@ fn shape_of_a_plan() -> Value {
     // key and `hidden: ["messages"]` — which is how the Voter Messaging screen
     // is dropped — read as a typo. Same trap as `Overrides` and `shared` below.
     plan.messages.push(Default::default());
+    // `message_templates` is the same: `skip_serializing_if` on an empty list,
+    // so `hidden: ["message_templates"]` read as a typo and the release build's
+    // contract check refused the catalogue's *Message templates* row.
+    plan.message_templates.push(Default::default());
     // `css` and `i18n` carry `skip_serializing_if` too, so an empty plan has
     // neither key and a profile naming either is refused as a typo. Third time
     // this trap has been hit — `Overrides`, then `messages`, now these — and it
@@ -925,6 +938,10 @@ fn shape_of_a_plan() -> Value {
     plan.schedule.key_ceremony = moment.clone();
     plan.schedule.voting_opens = moment.clone();
     plan.schedule.voting_closes = moment.clone();
+    // The display-only planned close (meta#15607) is the same kind of
+    // `Option`, skipped while empty, so the release build's contract check
+    // found the catalogue's *Planned Close* row refused.
+    plan.schedule.planned_close = moment.clone();
     plan.schedule.tally_ceremony = moment;
     // The same trap once more. `auth_preset` is an `Option` that skips
     // serialising while empty, so a shape built from defaults has no such key
@@ -933,6 +950,12 @@ fn shape_of_a_plan() -> Value {
     // the wizard offers it. A profile downloaded from the client profile builder
     // with that setting touched could not be loaded at all.
     plan.auth_preset = Some(String::new());
+    // And again for `max_receiver_reuse`, the same kind of field: filled, so a
+    // profile can lock or hide how many voters may share a contact.
+    plan.max_receiver_reuse = Some(1);
+    // `companion_events` is skipped while `none`: set, so a profile can lock
+    // or hide whether a plan's package also creates its final test.
+    plan.companion_events = super::companion::CompanionEventsPolicy::FinalTest;
     // **The sixth.** `ivr` is an `Option` that serialises as `null`, which has no
     // keys to walk into, and its `flow` and `prompts` are empty collections — so a
     // shape built from defaults would make `ivr.phone_number` and every path under

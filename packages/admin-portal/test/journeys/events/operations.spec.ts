@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type {Page} from "@playwright/test"
 import {test, expect, type AdminPortal} from "../fixtures"
-import {EVENT_ID, EVENT_ROLES, TENANT_ID, electionEvent, mockEvent, openEvent} from "./data"
+import {EVENT_ID, EVENT_ROLES, TENANT_ID, electionEvent, listOf, mockEvent, openEvent} from "./data"
 import {mockTask, taskExecution} from "../settings/data"
 
 const sidebarRoles = [
@@ -112,6 +112,8 @@ const logRoles = [...EVENT_ROLES, "election-event-logs-tab", "logs-read", "logs-
 const LOG_TABLE_VIEWPORT = {width: 1920, height: 1080}
 function mockLogs(portal: AdminPortal) {
     mockEvent(portal)
+    // The export dialog lists the event's areas for its scope and report filters.
+    portal.graphql.on("sequent_backend_area", listOf("sequent_backend_area", []))
     portal.graphql.on("listElectoralLog", () => ({
         data: {
             listElectoralLog: {
@@ -188,6 +190,11 @@ test.describe("event activity log exports", () => {
                 electionId: null,
                 areaId: null,
                 username: null,
+                // The whole log as CSV or PDF is the activity logs report, with its
+                // filters (none chosen); SQL takes none.
+                areaIds: null,
+                accountKind: null,
+                tallyAuthorization: format === "SQL" ? null : false,
                 createdFrom: null,
                 createdTo: null,
                 timeZone: "UTC",
@@ -242,6 +249,9 @@ test.describe("event activity log exports", () => {
             electionId: null,
             areaId: null,
             username: "synthetic-admin",
+            areaIds: null,
+            accountKind: null,
+            tallyAuthorization: null,
             createdFrom: null,
             createdTo: null,
             timeZone: "UTC",

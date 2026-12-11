@@ -152,6 +152,10 @@ const DocumentCard: React.FC<{data: ISigningPanelData; view: ISignedView; api: I
 
 /** The subject field of open and close voting with each channel's status before. */
 const FROM_KEY = "from"
+/** The subject field of an event-wide opening with the names of the Posts it opens. */
+const POSTS_KEY = "posts"
+/** Its Post ids: the `posts` row names the same Posts. */
+const POST_IDS_KEY = "election_ids"
 /** The subject field of a configuration version with the signing rules it changes. */
 const SIGNING_RULES_KEY = "signing_rules"
 /** A rule's value in a `signing_rules` entry when it needs no signatures. */
@@ -185,6 +189,7 @@ const ruleChange = (t: TFunction, code: string): string => {
 export const worded = (t: TFunction, key: string, raw: unknown, shown: string): string => {
     const word = (code: unknown) => {
         if (typeof code !== "string") return String(code)
+        if (key === POSTS_KEY) return code
         if (key === SIGNING_RULES_KEY) return ruleChange(t, code)
         const separator = code.indexOf("=")
         if (key === FROM_KEY && separator > 0) {
@@ -220,9 +225,24 @@ const NOTES: Partial<Record<SigningAction, Array<[label: string, value: string]>
     ],
 }
 
-/** What the details table adds after the signed rows of `action` (drafts Other staff 1 and 3). */
-export const subjectNotes = (t: TFunction, action: SigningAction): ISubjectNote[] =>
-    (NOTES[action] ?? []).map(([label, value]) => ({
+/** A voter's rejection: the same protected action as its approval, with its own note. */
+const REJECTION_NOTES: Array<[label: string, value: string]> = [
+    ["afterRejection", "afterRejectionValue"],
+]
+
+/**
+ * What the details table adds after the signed rows of `action` (drafts Other
+ * staff 1 and 3); `subject` tells a voter's rejection from its approval.
+ */
+export const subjectNotes = (
+    t: TFunction,
+    action: SigningAction,
+    subject?: Record<string, unknown>
+): ISubjectNote[] =>
+    (action === SigningAction.ApproveVoter && subject?.decision === "reject"
+        ? REJECTION_NOTES
+        : (NOTES[action] ?? [])
+    ).map(([label, value]) => ({
         label: t(`signing.notes.${label}`),
         value: t(`signing.notes.${value}`),
     }))
@@ -241,11 +261,13 @@ export const SigningSubject: React.FC<{
     const {t} = useTranslation()
     const {view, problem} = useSignedView(data)
     const kind = documentKindOf(data.request)
-    const notes = subjectNotes(t, data.request.action)
+    const notes = subjectNotes(t, data.request.action, data.request.subject)
     // A configuration approval shows its lifecycle snapshot in words, not as rows.
     const configuration = data.request.action === SigningAction.ApproveConfiguration
     const rows = (view?.rows ?? []).filter(
-        (row) => !configuration || !LIFECYCLE_SUBJECT_KEYS.includes(row.key)
+        (row) =>
+            (!configuration || !LIFECYCLE_SUBJECT_KEYS.includes(row.key)) &&
+            !(row.key === POST_IDS_KEY && view?.subject && POSTS_KEY in view.subject)
     )
 
     return (

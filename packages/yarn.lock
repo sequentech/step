@@ -3837,24 +3837,17 @@
   resolved "https://registry.yarnpkg.com/@mui/core-downloads-tracker/-/core-downloads-tracker-5.18.0.tgz#85019a8704b0f63305fc5600635ee663810f2b66"
   integrity sha512-jbhwoQ1AY200PSSOrNXmrFCaSDSJWP7qk6urkTmIirvRXDROkqe+QwcLlUiw/PrREwsIF/vm3/dAXvjlMHF0RA==
 
-"@mui/core-downloads-tracker@^7.3.2", "@mui/core-downloads-tracker@^7.3.7":
+"@mui/core-downloads-tracker@^7.3.2":
   version "7.3.7"
   resolved "https://registry.yarnpkg.com/@mui/core-downloads-tracker/-/core-downloads-tracker-7.3.7.tgz#99d9c60be3ce5632ec915b2c287682020ce19a99"
   integrity sha512-8jWwS6FweMkpyRkrJooamUGe1CQfO1yJ+lM43IyUJbrhHW/ObES+6ry4vfGi8EKaldHL3t3BG1bcLcERuJPcjg==
 
-"@mui/icons-material@7.3.2":
+"@mui/icons-material@7.3.2", "@mui/icons-material@^5.16.12 || ^6.0.0 || ^7.0.0":
   version "7.3.2"
   resolved "https://registry.yarnpkg.com/@mui/icons-material/-/icons-material-7.3.2.tgz#050049cd6195b815e85888aaebd436e8e95084b8"
   integrity sha512-TZWazBjWXBjR6iGcNkbKklnwodcwj0SrChCNHc9BhD9rBgET22J1eFhHsEmvSvru9+opDy3umqAimQjokhfJlQ==
   dependencies:
     "@babel/runtime" "^7.28.3"
-
-"@mui/icons-material@^5.16.12 || ^6.0.0 || ^7.0.0":
-  version "7.3.7"
-  resolved "https://registry.yarnpkg.com/@mui/icons-material/-/icons-material-7.3.7.tgz#01a6019c552e27c7f8a3451bcb47171ede8b34ac"
-  integrity sha512-3Q+ulAqG+A1+R4ebgoIs7AccaJhIGy+Xi/9OnvX376jQ6wcy+rz4geDGrxQxCGzdjOQr4Z3NgyFSZCz4T999lA==
-  dependencies:
-    "@babel/runtime" "^7.28.4"
 
 "@mui/icons-material@^5.8.0":
   version "5.18.0"
@@ -3863,7 +3856,7 @@
   dependencies:
     "@babel/runtime" "^7.23.9"
 
-"@mui/material@7.3.2":
+"@mui/material@7.3.2", "@mui/material@^5.16.12 || ^6.0.0 || ^7.0.0":
   version "7.3.2"
   resolved "https://registry.yarnpkg.com/@mui/material/-/material-7.3.2.tgz#21ad66bba695e2cd36e4a93e2e4ff5e04d8636a1"
   integrity sha512-qXvbnawQhqUVfH1LMgMaiytP+ZpGoYhnGl7yYq2x57GYzcFL/iPzSZ3L30tlbwEjSVKNYcbiKO8tANR1tadjUg==
@@ -3879,24 +3872,6 @@
     csstype "^3.1.3"
     prop-types "^15.8.1"
     react-is "^19.1.1"
-    react-transition-group "^4.4.5"
-
-"@mui/material@^5.16.12 || ^6.0.0 || ^7.0.0":
-  version "7.3.7"
-  resolved "https://registry.yarnpkg.com/@mui/material/-/material-7.3.7.tgz#50fc9b9f8645a4d26a48d7c5f7fa0c9876a8c679"
-  integrity sha512-6bdIxqzeOtBAj2wAsfhWCYyMKPLkRO9u/2o5yexcL0C3APqyy91iGSWgT3H7hg+zR2XgE61+WAu12wXPON8b6A==
-  dependencies:
-    "@babel/runtime" "^7.28.4"
-    "@mui/core-downloads-tracker" "^7.3.7"
-    "@mui/system" "^7.3.7"
-    "@mui/types" "^7.4.10"
-    "@mui/utils" "^7.3.7"
-    "@popperjs/core" "^2.11.8"
-    "@types/react-transition-group" "^4.4.12"
-    clsx "^2.1.1"
-    csstype "^3.2.3"
-    prop-types "^15.8.1"
-    react-is "^19.2.3"
     react-transition-group "^4.4.5"
 
 "@mui/material@^5.8.1":
@@ -3972,7 +3947,7 @@
     csstype "^3.1.3"
     prop-types "^15.8.1"
 
-"@mui/system@^7.3.2", "@mui/system@^7.3.7":
+"@mui/system@^7.3.2":
   version "7.3.7"
   resolved "https://registry.yarnpkg.com/@mui/system/-/system-7.3.7.tgz#530932e078ba58031cd9bcc71494a544fa635a27"
   integrity sha512-DovL3k+FBRKnhmatzUMyO5bKkhMLlQ9L7Qw5qHrre3m8zCZmE+31NDVBFfqrbrA7sq681qaEIHdkWD5nmiAjyQ==
@@ -11975,6 +11950,11 @@ joi@^17.13.4:
     "@sideway/formula" "^3.0.1"
     "@sideway/pinpoint" "^2.0.0"
 
+jose@6.2.19:
+  version "6.2.19"
+  resolved "https://registry.npmjs.org/jose/-/jose-6.2.19.tgz#c7a81823ad688f0291bcc34ce72b4719d0d0a2c7"
+  integrity sha512-NnThKzdK4dJTUQOBoMB0bF3Xmw4EtbFTo4xzeLaoBwcuOdBVDQcKB3/86DUTWjVMXkZOdaqZVo2OU6DllhS+9Q==
+
 jotai@^2.6.0:
   version "2.17.1"
   resolved "https://registry.yarnpkg.com/jotai/-/jotai-2.17.1.tgz#ae7b50b003cb5f06ce334ca9eda45cdca98dceef"
@@ -16084,23 +16064,23 @@ sentence-case@^3.0.4:
 
 "sequent-core@file:./admin-portal/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./admin-portal/rust/sequent-core-0.1.0.tgz#a13fcf262ca51a1ded6a3d12427ad9553ff11909"
+  resolved "file:./admin-portal/rust/sequent-core-0.1.0.tgz#009878f9b351bb2627b0702def6f03450c92229c"
 
 "sequent-core@file:./ballot-verifier/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./ballot-verifier/rust/sequent-core-0.1.0.tgz#a13fcf262ca51a1ded6a3d12427ad9553ff11909"
+  resolved "file:./ballot-verifier/rust/sequent-core-0.1.0.tgz#009878f9b351bb2627b0702def6f03450c92229c"
 
 "sequent-core@file:./voting-portal/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./voting-portal/rust/sequent-core-0.1.0.tgz#a13fcf262ca51a1ded6a3d12427ad9553ff11909"
+  resolved "file:./voting-portal/rust/sequent-core-0.1.0.tgz#009878f9b351bb2627b0702def6f03450c92229c"
 
 "sequent-core@file:voting-portal/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:voting-portal/rust/sequent-core-0.1.0.tgz#a13fcf262ca51a1ded6a3d12427ad9553ff11909"
+  resolved "file:voting-portal/rust/sequent-core-0.1.0.tgz#009878f9b351bb2627b0702def6f03450c92229c"
 
 "sequent-election-config@file:./admin-portal/rust/sequent-election-config-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./admin-portal/rust/sequent-election-config-0.1.0.tgz#7510ecdd8a870a20bbdb052f129bf078e4503faf"
+  resolved "file:./admin-portal/rust/sequent-election-config-0.1.0.tgz#94fd7f6ab886af505c1795c014b0c55d868b5463"
 
 serialize-javascript@^6.0.0, serialize-javascript@^6.0.2, serialize-javascript@^7.0.5:
   version "7.1.1"

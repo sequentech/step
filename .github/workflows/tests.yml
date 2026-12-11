@@ -141,7 +141,7 @@ jobs:
     # Harvest's route tests create their own database on this server.
     services:
       postgres:
-        image: ${{ matrix.service == 'harvest' && 'postgres:16' || '' }}
+        image: ${{ matrix.service == 'harvest' && 'postgres:18' || '' }}
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
@@ -161,6 +161,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Rust tests
+        id: rust_setup
         uses: ./.github/actions/setup-rust-tests
         with:
           cache-epoch: ${{ vars.STEP_RUST_CACHE_EPOCH || 'v1' }}
@@ -181,6 +182,10 @@ jobs:
           "$RUNNER_TEMP/cli-python/bin/pip" install Faker==13.3.4 "psycopg[binary]==3.3.3"
           "$RUNNER_TEMP/cli-python/bin/python" -m unittest discover -s packages/windmill/external-bin/janitor/scripts -p 'test_voter_keys.py'
           "$RUNNER_TEMP/cli-python/bin/python" -m unittest discover -s packages/voting-load -p 'test_capture.py' -k PreflightTests
+
+      - name: Check the trustee image's start script
+        if: matrix.service == 'trustee'
+        run: python3 packages/trustee/scripts/test_trustee.py -v
 
       - name: Run tests
         env:
@@ -213,6 +218,58 @@ jobs:
           CARGO_BUILD_JOBS: ${{ matrix.build_jobs || 4 }}
           TEST_SCRIPT: ${{ matrix.script }}
         run: bash -euo pipefail -c "$TEST_SCRIPT"
+
+      # Report interoperability even if the preceding Rust suite fails.
+      # Keep it in the same job to reuse the compiled test binary.
+      - name: Set up Node for the package unwrap interoperability test
+        id: unwrap_node
+        if: ${{ !cancelled() && matrix.service == 'harvest' && steps.rust_setup.outcome == 'success' }}
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.22.0'
+
+      - name: Install the locked browser cryptography dependency
+        id: unwrap_jose
+        if: ${{ !cancelled() && steps.unwrap_node.outcome == 'success' }}
+        shell: bash
+        run: |
+          # Only jose is needed to call the real Admin Portal TypeScript client.
+          # Use the same exact dependency and integrity as the workspace build.
+          npm install --global --ignore-scripts yarn@1.22.22
+          fixture="$(mktemp -d "$RUNNER_TEMP/package-unwrap-jose.XXXXXXXX")"
+          node --eval '
+            const {jose} = require("./packages/admin-portal/package.json").dependencies;
+            if (!/^\d+\.\d+\.\d+$/.test(jose)) throw new Error("jose must be pinned");
+            process.stdout.write(JSON.stringify({private: true, dependencies: {jose}}));
+          ' > "$fixture/package.json"
+          cp packages/yarn.lock "$fixture/yarn.lock"
+          yarn --cwd "$fixture" install --frozen-lockfile --ignore-scripts --non-interactive
+          mkdir -p packages/admin-portal/node_modules
+          ln -s "$fixture/node_modules/jose" packages/admin-portal/node_modules/jose
+
+      - name: Verify Admin Portal WebCrypto to Harvest package unwrap
+        if: ${{ !cancelled() && steps.unwrap_jose.outcome == 'success' }}
+        shell: bash
+        working-directory: packages/harvest
+        env:
+          PROTOC: "/usr/bin/protoc"
+          CARGO_BUILD_JOBS: ${{ matrix.build_jobs || 4 }}
+        run: |
+          cargo test --locked --lib \
+            routes::configuration_package_seal::tests::admin_portal_jwe_opens_in_harvest_at_the_full_password_limit \
+            -- --ignored --exact --color never | tee "$RUNNER_TEMP/package-unwrap-interop.log"
+          # An empty Cargo filter is successful unless we require a result.
+          grep --quiet '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/package-unwrap-interop.log"
+
+      # The operational signing candidate modules are off by default; compile
+      # them here so they cannot drift from the default build unnoticed.
+      - name: Check the operational signing candidate features
+        if: matrix.service == 'harvest'
+        env:
+          PROTOC: "/usr/bin/protoc"
+          CARGO_BUILD_JOBS: ${{ matrix.build_jobs || 4 }}
+        working-directory: packages/harvest
+        run: cargo check --locked --features operational-signing-private-ca-candidate --lib
 
   # Windmill has PostgreSQL-backed tests, so it uses a dedicated job with an
   # unconditional service container instead of matrix-dependent service YAML.
@@ -258,9 +315,15 @@ jobs:
       CARGO_INCREMENTAL: "0"
       WBRAID_BOARD_DATABASE_URL: postgres://test:test@127.0.0.1:3322/test
       # The ballot box seal tests post to boards of their own on this server.
+      # The service's test database gets the Hasura migrations below, so code
+      # reading HASURA_DB__* finds the outbox; PGMQ and the tests' queues live
+      # in pgmq_test, the task-queue database of the code under test.
+      HASURA_TEST_DATABASE_URL: postgres://test:test@127.0.0.1:3322/test
+      PGMQ_TEST_DATABASE_URL: postgres://test:test@127.0.0.1:3322/pgmq_test
+      QUEUE_DB__URL: postgres://test:test@127.0.0.1:3322/pgmq_test
     services:
       postgres:
-        image: postgres:16
+        image: postgres:18
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
@@ -296,12 +359,16 @@ jobs:
           profile: dev
           features: default
 
+      - name: Prepare the Hasura and task-queue test databases
+        run: |
+          docker run --rm --network host --user "$(id -u):$(id -g)" --env HOME=/tmp \
+            --volume "$PWD:/step:ro" --workdir /step postgres:18 \
+            scripts/postgres/hasura_test_database.sh "$HASURA_TEST_DATABASE_URL"
+          docker exec "${{ job.services.postgres.id }}" createdb -U test pgmq_test
+
       - name: Run PGMQ transport contracts
-        env:
-          PGMQ_TEST_DATABASE_URL: postgres://test:test@127.0.0.1:3322/pgmq_test
         run: |
           # The tests install PGMQ and their queues themselves, as the setup job does.
-          docker exec "${{ job.services.postgres.id }}" createdb -U test pgmq_test
           cargo test --locked -p pgmq-broker -- --include-ignored --test-threads=1
           cargo test --locked -p windmill --lib pgmq_tests -- --ignored --test-threads=1
         working-directory: packages
@@ -340,6 +407,29 @@ jobs:
           services::users::tests::delegate_count_only_counts_eligible_delegators_without_a_ballot
           -- --ignored --exact
         working-directory: packages/windmill
+
+      - name: Run PostgreSQL-backed voter import regression
+        run: >-
+          cargo test
+          services::import::import_users::tests::ert_voters_with_a_blank_election_cell_are_stored_with_their_area_only
+          -- --ignored --exact
+        working-directory: packages/windmill
+
+      - name: Run the PostgreSQL-backed electoral log signer tests
+        shell: bash
+        env:
+          # Synthetic test values only.
+          SECRETS_BACKEND: EnvVarMasterSecret
+          MASTER_SECRET: "1111111111111111111111111111111111111111111111111111111111111111"
+          ELECTORAL_LOG_PG_PROVISIONING_USER: ""
+          ELECTORAL_LOG_PG_READER_USER: ""
+          ELECTORAL_LOG_PG_BACKUP_USER: ""
+        run: |
+          cargo test --locked -p windmill --test postgres_external_log_signers -- --ignored --test-threads=1 \
+            | tee "$RUNNER_TEMP/external-log-signer-tests.log"
+          # An empty filter also succeeds; require that the tests actually ran.
+          grep --quiet --extended-regexp 'test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/external-log-signer-tests.log"
+        working-directory: packages
 
   # The PostgreSQL-backed checks of electoral-log, step-cli and Trellis. Each
   # selects a different package set, so in the Windmill job they rebuilt
@@ -386,7 +476,7 @@ jobs:
       # The ballot box seal tests post to boards of their own on this server.
     services:
       postgres:
-        image: postgres:16
+        image: postgres:18
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test

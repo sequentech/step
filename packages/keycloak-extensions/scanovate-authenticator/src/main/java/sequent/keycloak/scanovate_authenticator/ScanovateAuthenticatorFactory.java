@@ -37,6 +37,11 @@ public class ScanovateAuthenticatorFactory implements AuthenticatorFactory {
       "document-liveness-min-probability";
   public static final String HOLDING_PHOTO = "holding-photo";
 
+  /** Which camera the document scan starts with on a phone or tablet. */
+  public static final String DOCUMENT_CAMERA = "document-camera";
+
+  public static final String PAGE_LANGUAGES = "page-languages";
+
   /** Holding time of the holding photo; the key of the earlier capture page's setting. */
   public static final String HOLDING_SECONDS = "video-seconds";
 
@@ -190,6 +195,16 @@ public class ScanovateAuthenticatorFactory implements AuthenticatorFactory {
         .defaultValue(String.valueOf(DEFAULT_LIVENESS_RESULT_WAIT_SECONDS))
         .add()
         .property()
+        .name(PAGE_LANGUAGES)
+        .label("Languages of the capture pages")
+        .helpText(
+            "Comma-separated languages that both OCR and Liveness Plus have a locale file for"
+                + " (locales/<variant>/<language>.json), e.g. en,tl. A voter whose language is"
+                + " listed gets the pages in it; any other voter, and every voter when empty,"
+                + " gets the default language of the services.")
+        .type(ProviderConfigProperty.STRING_TYPE)
+        .add()
+        .property()
         .name(FACE_MATCH_URL)
         .label("Face Match URL")
         .helpText(
@@ -246,6 +261,18 @@ public class ScanovateAuthenticatorFactory implements AuthenticatorFactory {
                 + " for the document to be physical.")
         .type(ProviderConfigProperty.STRING_TYPE)
         .defaultValue(String.valueOf(DocumentLivenessSettings.DEFAULT_MIN_PROBABILITY))
+        .add()
+        .property()
+        .name(DOCUMENT_CAMERA)
+        .label("Document camera")
+        .helpText(
+            "The camera the document scan starts with on a phone or tablet. REAR: the one facing"
+                + " away from the voter, for voters scanning with their own phone. FRONT: the one"
+                + " facing the voter, for a tablet on a stand. The voter can change it on the"
+                + " page, and the device then keeps that choice.")
+        .type(ProviderConfigProperty.LIST_TYPE)
+        .options(Arrays.stream(DocumentCamera.values()).map(Enum::name).toList())
+        .defaultValue(DocumentCamera.REAR.name())
         .add()
         .property()
         .name(HOLDING_PHOTO)

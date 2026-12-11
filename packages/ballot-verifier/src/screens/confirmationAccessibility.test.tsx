@@ -29,11 +29,13 @@ jest.mock("../providers/SettingsContextProvider", () => ({
 }))
 jest.mock("@sequentech/ui-core", () => ({
     sortContestList: (contests: unknown[]) => contests,
+    isMatchingBallotId: (ballot: {ballotId: string}, typed: string) => ballot.ballotId === typed,
     isAcclaimedContest: () => false,
     EDeclineToVotePolicy: {ENABLED: "enabled"},
     EBlankBallotsPolicy: {ENABLED: "enabled"},
     EElectionEventContestEncryptionPolicy: {MULTIPLE_CONTESTS: "multiple-contests"},
 }))
+jest.mock("../components/ReviewedBallot", () => ({ReviewedBallot: () => null}))
 jest.mock("@sequentech/ui-essentials", () => ({
     theme: {palette: {customGrey: {main: "#666"}, black: "#000", red: {dark: "#900"}}},
     PageLimit: ({children}: React.PropsWithChildren) => <div>{children}</div>,
@@ -58,6 +60,7 @@ afterEach(cleanup)
 const renderConfirmation = (description = "") => {
     const ballot = {
         ballot_hash: "test-ballot-id",
+        ballot_id: "test-ballot-id",
         election_config: {description, contests: []},
         decoded_questions: [],
     } as unknown as IConfirmationBallot

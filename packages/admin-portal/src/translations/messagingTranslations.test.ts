@@ -26,7 +26,7 @@ const leaves = (tree: Tree, prefix = ""): Array<[string, string]> =>
 // The same in every language: brand and product names, placeholders only, and
 // words that are the same in a language ("Status" in Dutch, "Post" for a Post).
 const SAME_EVERYWHERE =
-    /^(messaging\.channel\.|messaging\.provider\.(AWS_SES|AWS_SNS|WHATSAPP_CLOUD_API|MESSENGER_SEND_API|VIBER_INFOBIP)$)/
+    /^(messaging\.channel\.|messaging\.provider\.(AWS_SES|AWS_SNS|WHATSAPP_CLOUD_API|MESSENGER_SEND_API|VIBER_INFOBIP|WHATSAPP_INFOBIP)$)/
 // Only placeholders and punctuation: "{{channel}}: {{purpose}}", never words.
 const PLACEHOLDERS_ONLY = /^(\s|[:·-]|\{\{\w+\}\})*$/
 const SAME_IN: Record<string, string[]> = {
@@ -92,6 +92,21 @@ describe("messaging translations", () => {
 
     it("has the permission label in English", () => {
         expect(english.get(EXTRA_KEYS[0])).toBeTruthy()
+    })
+
+    it("uses the Local provider name in messaging settings and Sent messages", () => {
+        expect(english.get("messaging.providerChoice.local")).toBe("Local provider")
+        expect(english.get("messaging.providerChoice.useLocal")).toBe("Use the local provider")
+        expect(english.get("messaging.blocker.FAKE_PROVIDER_NOT_CONFIGURED")).toBe(
+            "This deployment has no local provider"
+        )
+        const viewer = leaves(en.translations.sentMessages)
+        const copy = [...Array.from(english.values()), ...viewer.map(([, value]) => value)].join(
+            "\n"
+        )
+        expect(copy).not.toMatch(/\b(?:fake|demo) provider\b/i)
+        expect(en.translations.sentMessages.description).toContain("local provider")
+        expect(en.translations.sentMessages.description).not.toContain("development stack")
     })
 
     it.each(Object.entries({es, ca, eu, fr, gl, nl, tl}))(

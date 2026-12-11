@@ -22,6 +22,7 @@ interface IDensityMetrics {
     minHeight: string
     markSize: string
     paddingBlock: string
+    portraitSize: string
 }
 
 const DENSITY_METRICS: Record<EPaperGridDensity, IDensityMetrics> = {
@@ -30,18 +31,21 @@ const DENSITY_METRICS: Record<EPaperGridDensity, IDensityMetrics> = {
         minHeight: "44px",
         markSize: "14px",
         paddingBlock: "6px",
+        portraitSize: "48px",
     },
     [EPaperGridDensity.COMPACT]: {
         fontSize: "12px",
         minHeight: "36px",
         markSize: "12px",
         paddingBlock: "4px",
+        portraitSize: "36px",
     },
     [EPaperGridDensity.DENSE]: {
         fontSize: "11px",
         minHeight: "24px",
         markSize: "11px",
         paddingBlock: "2px",
+        portraitSize: "28px",
     },
 }
 
@@ -165,6 +169,27 @@ const PaperCell = styled("li", {
         cursor: not-allowed;
     }
 
+    .paper-candidate-identity {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+    }
+
+    .paper-candidate-portrait {
+        display: block;
+        flex-shrink: 0;
+        width: ${({density}) => DENSITY_METRICS[density].portraitSize};
+        max-width: 40%;
+        height: auto;
+        max-height: calc(${({density}) => DENSITY_METRICS[density].portraitSize} * 1.25);
+        object-fit: cover;
+    }
+
+    .paper-candidate-name {
+        min-width: 0;
+    }
+
     .paper-candidate-subtitle {
         font-weight: normal;
     }
@@ -180,14 +205,6 @@ const PaperCell = styled("li", {
         summary {
             cursor: pointer;
             text-decoration: underline;
-        }
-
-        .candidate-image {
-            display: block;
-            width: 64px;
-            max-width: 100%;
-            height: auto;
-            margin-top: 4px;
         }
 
         a {
@@ -235,11 +252,15 @@ export interface PaperBallotCandidateProps {
 }
 
 /**
- * One cell of a paper-style ballot: a fill-in circle and a numbered name.
+ * One cell of a paper-style ballot: a fill-in circle and a numbered name, with
+ * the candidate's portrait beside the name when one is supplied.
  *
  * The checkbox is real and covers the whole cell, so a click anywhere on the
  * cell, a keyboard and assistive technology all reach the same control; only its
- * drawing is replaced by the circle.
+ * drawing is replaced by the circle. The portrait is decorative and sits under
+ * that checkbox, so it is never a control of its own; the details disclosure is
+ * drawn only for a description or a link, above the checkbox, so opening it
+ * never marks the candidate.
  */
 export const PaperBallotCandidate: React.FC<PaperBallotCandidateProps> = ({
     ballotNumber,
@@ -284,21 +305,29 @@ export const PaperBallotCandidate: React.FC<PaperBallotCandidateProps> = ({
                 />
             ) : null}
             <span className="paper-candidate-mark" aria-hidden="true" />
-            <span className="candidate-title paper-candidate-name" id={nameId}>
-                {`${ballotNumber}. `}
-                {title}
-                {subtitle ? (
-                    <span className="candidate-subtitle paper-candidate-subtitle">
-                        {` (${subtitle})`}
-                    </span>
+            <span className="paper-candidate-identity">
+                {imageUrl ? (
+                    <img
+                        className="candidate-image paper-candidate-portrait"
+                        src={imageUrl}
+                        alt=""
+                    />
                 ) : null}
+                <span className="candidate-title paper-candidate-name" id={nameId}>
+                    {`${ballotNumber}. `}
+                    {title}
+                    {subtitle ? (
+                        <span className="candidate-subtitle paper-candidate-subtitle">
+                            {` (${subtitle})`}
+                        </span>
+                    ) : null}
+                </span>
             </span>
-            {description || imageUrl || url ? (
+            {description || url ? (
                 <details className="paper-candidate-details">
                     <summary aria-labelledby={`${detailsLabelId} ${nameId}`}>
                         <span id={detailsLabelId}>{t("candidate.moreInformationLink")}</span>
                     </summary>
-                    {imageUrl ? <img className="candidate-image" src={imageUrl} alt="" /> : null}
                     {description ? (
                         <div className="candidate-description">{description}</div>
                     ) : null}

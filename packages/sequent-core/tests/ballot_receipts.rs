@@ -656,3 +656,63 @@ fn a_cast_receipt_reads_back_from_its_published_form() {
     let read: CastReceipt = serde_json::from_value(json).unwrap();
     assert_eq!(read, receipt);
 }
+
+/// A browser's ECDSA P-256 key signs the ballot and its cast, and the
+/// ballot box's receipts bind that key as they bind an Ed25519 one.
+#[test]
+fn a_browser_key_receives_and_casts_its_ballot() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use p256::ecdsa::signature::Signer as _;
+    use sequent_core::ballot_receipt::cast_statement_bytes;
+    let voter = p256::ecdsa::SigningKey::from_slice(&[6; 32]).unwrap();
+    let sign = |message: &[u8]| -> String {
+        let signature: p256::ecdsa::Signature = voter.sign(message);
+        STANDARD.encode(signature.to_bytes())
+    };
+    let received = sign_received_ballot(
+        &ballot_box_sk(),
+        ReceivedStatement {
+            voter_signing_pk: STANDARD
+                .encode(voter.verifying_key().to_sec1_bytes()),
+            voter_ballot_signature: sign(b"fixture-ballot"),
+            ..statement()
+        },
+    )
+    .unwrap();
+    verify_received_ballot(&published_key(), &received).unwrap();
+    let statement = &received.statement;
+    let cast_signature = sign(&cast_statement_bytes(
+        &statement.election_id,
+        &received.ballot_id,
+    ));
+    verify_cast_signature(
+        &statement.voter_signing_pk,
+        &statement.election_id,
+        &received.ballot_id,
+        &cast_signature,
+    )
+    .unwrap();
+    assert_eq!(
+        verify_cast_signature(
+            &statement.voter_signing_pk,
+            &statement.election_id,
+            "0000-0000",
+            &cast_signature,
+        ),
+        Err(BallotReceiptError::InvalidCastSignature)
+    );
+    let receipt = sign_cast_receipt(
+        &ballot_box_sk(),
+        CastReceiptStatement {
+            election_event_id: statement.election_event_id.clone(),
+            election_id: statement.election_id.clone(),
+            ballot_id: received.ballot_id.clone(),
+            received_at: statement.received_at.clone(),
+            cast_at: CAST_AT.into(),
+            key_id: BALLOT_BOX_KEY_ID.into(),
+            cast_signature,
+        },
+    )
+    .unwrap();
+    verify_cast_receipt(&published_key(), &receipt).unwrap();
+}

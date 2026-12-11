@@ -4,8 +4,10 @@
 
 import {
     isCustodyRequestDownloadUnavailableError,
+    isSealedKeysPendingError,
     CUSTODY_REQUEST_DOWNLOAD_UNAVAILABLE_ERROR_CODE,
 } from "./custodyRequestDownloadError"
+import {ETrusteeKeysErrorCode} from "./serverCustodyErrors"
 
 describe("isCustodyRequestDownloadUnavailableError", () => {
     it("recognizes a direct Hasura error code", () => {
@@ -54,5 +56,46 @@ describe("isCustodyRequestDownloadUnavailableError", () => {
             })
         ).toBe(false)
         expect(isCustodyRequestDownloadUnavailableError(new Error("Network error"))).toBe(false)
+    })
+})
+
+describe("isSealedKeysPendingError", () => {
+    it("recognizes keys the runner is still sealing", () => {
+        expect(
+            isSealedKeysPendingError({
+                graphQLErrors: [{extensions: {code: ETrusteeKeysErrorCode.SealedKeysPending}}],
+            })
+        ).toBe(true)
+        expect(
+            isSealedKeysPendingError({
+                graphQLErrors: [
+                    {
+                        extensions: {
+                            internal: {
+                                response: {
+                                    status: 409,
+                                    body: JSON.stringify({
+                                        message: "The trustee's keys are being sealed",
+                                        extensions: {code: ETrusteeKeysErrorCode.SealedKeysPending},
+                                    }),
+                                },
+                            },
+                        },
+                    },
+                ],
+            })
+        ).toBe(true)
+    })
+
+    it("does not retry a download that is gone or failed", () => {
+        expect(
+            isSealedKeysPendingError({
+                graphQLErrors: [
+                    {extensions: {code: CUSTODY_REQUEST_DOWNLOAD_UNAVAILABLE_ERROR_CODE}},
+                ],
+            })
+        ).toBe(false)
+        expect(isSealedKeysPendingError(new Error("Network error"))).toBe(false)
+        expect(isSealedKeysPendingError(undefined)).toBe(false)
     })
 })

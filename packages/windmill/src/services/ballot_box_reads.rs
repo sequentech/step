@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
 use electoral_log::adapters::ballot_box::BallotStatus;
 use electoral_log::adapters::ballot_box_reads::{BallotIdMatch, StoredBallot};
-use electoral_log::adapters::postgres::PostgresStore;
+use electoral_log::adapters::postgres::{PostgresConnection, PostgresStore};
 use sequent_core::ballot::ReceiptsPolicy;
 use serde::Serialize;
 use serde_json::Value;
@@ -33,6 +33,56 @@ pub async fn get_event_ballot_box(
     tenant_id: &str,
     election_event_id: &str,
 ) -> Result<EventBallotBox> {
+    let board = event_ballot_box_board(hasura_transaction, tenant_id, election_event_id).await?;
+    Ok(EventBallotBox {
+        store: get_event_store(election_event_id).await?,
+        board,
+    })
+}
+
+/// A read-only store of a board already provisioned for this election event.
+pub async fn get_event_ballot_box_read_only(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<EventBallotBox> {
+    let board = event_ballot_box_board(hasura_transaction, tenant_id, election_event_id).await?;
+    let store = existing_event_store_read_only(election_event_id, tenant_id).await?;
+    Ok(EventBallotBox { store, board })
+}
+
+// Open only existing catalog and event databases. Keep this readiness-specific
+// observation in Windmill so the shared electoral-log implementation stays
+// byte-identical. Neither connection may initialize schemas or write.
+async fn existing_event_store_read_only(
+    election_event_id: &str,
+    tenant_id: &str,
+) -> Result<PostgresStore> {
+    let event = Uuid::parse_str(election_event_id)?;
+    let tenant = Uuid::parse_str(tenant_id)?;
+    let connection = PostgresConnection::from_env()?;
+    let catalog = connection.read_only_store_of(connection.database(), 1)?;
+    let entry = catalog
+        .client()
+        .await?
+        .query_opt(
+            "SELECT database_name FROM electoral_log_events
+             WHERE election_event_id = $1 AND tenant_id = $2",
+            &[&event, &tenant],
+        )
+        .await?
+        .with_context(|| {
+            format!("Election event {event} has no electoral-log database in this tenant")
+        })?;
+    let database: String = entry.try_get(0)?;
+    connection.read_only_store_of(&database, 1)
+}
+
+async fn event_ballot_box_board(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<String> {
     let row = hasura_transaction
         .query_opt(
             "SELECT bulletin_board_reference FROM sequent_backend.election_event \
@@ -43,12 +93,7 @@ pub async fn get_event_ballot_box(
         .context("Error reading the election event's board")?
         .ok_or_else(|| anyhow!("Election event {election_event_id} not found"))?;
     let reference: Option<Value> = row.try_get(0)?;
-    let board =
-        get_election_event_board(reference).context("Election event has no electoral-log board")?;
-    Ok(EventBallotBox {
-        store: get_event_store(election_event_id).await?,
-        board,
-    })
+    get_election_event_board(reference).context("Election event has no electoral-log board")
 }
 
 /// Ballots of an election's area whose outcome is pending, which the tally refuses
@@ -90,6 +135,37 @@ pub fn cast_vote_status(status: BallotStatus) -> CastVoteStatus {
 pub fn ballot_box_time(micros: i64) -> Result<DateTime<Utc>> {
     DateTime::from_timestamp_micros(micros)
         .ok_or_else(|| anyhow!("Ballot box time out of range: {micros}"))
+}
+
+/// The voters with a valid ballot in an election, each once, in voter order,
+/// with the time the first of those ballots was accepted, in microseconds
+/// since the epoch. Pending and rejected ballots don't count, and neither do
+/// the voter's ballots in any other election, such as their Post's TEST
+/// election. The voters are the population `participation` counts.
+pub async fn first_accepted_ballots<C: deadpool_postgres::GenericClient>(
+    client: &C,
+    election_event_id: &str,
+    election_id: &str,
+) -> Result<Vec<(String, i64)>> {
+    let rows = client
+        .query(
+            "SELECT voter_id, (extract(epoch FROM min(accepted_at)) * 1000000)::bigint \
+             FROM ballot_box_ballot \
+             WHERE election_event_id = $1::text::uuid AND election_id = $2::text::uuid \
+               AND status = $3 \
+             GROUP BY voter_id \
+             ORDER BY voter_id",
+            &[
+                &election_event_id,
+                &election_id,
+                &BallotStatus::Valid.to_string(),
+            ],
+        )
+        .await
+        .context("Error reading the voters' first accepted ballots")?;
+    rows.iter()
+        .map(|row| Ok((row.try_get(0)?, row.try_get(1)?)))
+        .collect()
 }
 
 /// A voter's cast vote, as the voting portal reads it.
@@ -164,6 +240,19 @@ pub async fn get_voter_cast_votes(
         ..*scope
     };
     let mut votes = ballot_box_voter_votes(&ballot_box.store, &private_scope, which).await?;
+    // A sealed cast vote is never shown: the HSM stays off voter-facing reads.
+    if crate::services::cast_vote_seal::sealing(
+        hasura_transaction,
+        scope.tenant_id,
+        scope.election_event_id,
+    )
+    .await?
+        != crate::services::cast_vote_seal::Sealing::Legacy
+    {
+        for vote in &mut votes {
+            vote.content = None;
+        }
+    }
     if let VoterCastVotes::All = which {
         let policy =
             get_election_event_by_id(hasura_transaction, scope.tenant_id, scope.election_event_id)
@@ -292,5 +381,56 @@ mod tests {
         assert!(in_scope(&scope, &ballot("a1", "e1")));
         assert!(!in_scope(&scope, &ballot("a2", "e1")));
         assert!(!in_scope(&scope, &ballot("a1", "e2")));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires PostgreSQL configured through KEYCLOAK_DB__*"]
+    async fn each_voter_is_dated_by_their_first_accepted_ballot_in_the_election() -> Result<()> {
+        let pool = crate::services::database::generate_keycloak_pool().await?;
+        let mut client = pool.get().await?;
+        let transaction = client.transaction().await?;
+        let event = "00000000-0000-4000-8000-0000000000e1";
+        let official = "00000000-0000-4000-8000-0000000000a1";
+        let test_twin = "00000000-0000-4000-8000-0000000000b1";
+        transaction
+            .batch_execute(&format!(
+                r#"
+                CREATE TEMP TABLE ballot_box_ballot (
+                    election_event_id UUID NOT NULL, election_id UUID NOT NULL,
+                    voter_id TEXT NOT NULL, status TEXT NOT NULL,
+                    accepted_at TIMESTAMPTZ NOT NULL
+                ) ON COMMIT DROP;
+                INSERT INTO ballot_box_ballot VALUES
+                    ('{event}', '{official}', 'v1', 'valid', '2026-12-06T02:00:00Z'),
+                    ('{event}', '{official}', 'v1', 'valid', '2026-12-06T04:00:00Z'),
+                    ('{event}', '{test_twin}', 'v1', 'valid', '2026-12-06T00:00:00Z'),
+                    ('{event}', '{official}', 'v2', 'rejected', '2026-12-06T00:00:00Z'),
+                    ('{event}', '{official}', 'v2', 'pending', '2026-12-06T01:00:00Z'),
+                    ('{event}', '{official}', 'v2', 'valid', '2026-12-06T03:00:00Z'),
+                    ('{event}', '{official}', 'v3', 'pending', '2026-12-06T01:00:00Z'),
+                    ('{event}', '{test_twin}', 'v4', 'valid', '2026-12-06T01:00:00Z'),
+                    ('00000000-0000-4000-8000-0000000000e2', '{official}', 'v5', 'valid',
+                        '2026-12-05T23:00:00Z');
+                "#
+            ))
+            .await?;
+
+        assert_eq!(
+            first_accepted_ballots(&transaction, event, official).await?,
+            [
+                ("v1".to_string(), 1_796_522_400_000_000),
+                ("v2".to_string(), 1_796_526_000_000_000),
+            ],
+            "the first valid ballot of the election only: not the TEST twin's, \
+             a rejected or pending one, or another event's"
+        );
+        assert_eq!(
+            first_accepted_ballots(&transaction, event, test_twin).await?,
+            [
+                ("v1".to_string(), 1_796_515_200_000_000),
+                ("v4".to_string(), 1_796_518_800_000_000),
+            ]
+        );
+        Ok(())
     }
 }

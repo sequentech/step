@@ -28,6 +28,7 @@ REACT_PAGES = (
     "login.ftl",
     "login-username.ftl",
     "message-otp.login.ftl",
+    "login-otp.ftl",
     "scanovate-capture.ftl",
     "scanovate-confirmation.ftl",
     "scanovate-error.ftl",
@@ -36,6 +37,7 @@ REACT_PAGES = (
     "registration-manual-finish.ftl",
     "registration-rejected-finish.ftl",
     "message-finish.ftl",
+    "enrollment-authenticator-app.ftl",
 )
 HOT_CLIENT = '<script type="module" src="/@vite/client"></script>'
 HOT_SCRIPTS = (

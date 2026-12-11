@@ -187,6 +187,8 @@ const StyledTitle = styled(Typography)<{component?: React.ElementType}>`
 export interface SelectElectionProps {
     isActive: boolean // it could be active and closed in the demo/preview
     isOpen: boolean
+    /** Voting is paused, not closed: the card then reads "Paused". */
+    isPaused?: boolean
     title: string
     electionHomeUrl?: string
     hasVoted: boolean
@@ -235,6 +237,7 @@ const formatDate = (input: string, timeZone?: string): string => {
 const SelectElection: React.FC<SelectElectionProps> = ({
     isActive,
     isOpen,
+    isPaused = false,
     title,
     electionHomeUrl,
     hasVoted,
@@ -253,7 +256,7 @@ const SelectElection: React.FC<SelectElectionProps> = ({
     const formatElectionDate = formatDateTime ?? formatDate
     const startVotingDate = getStartDate(electionDates) ?? ""
     const now = new Date()
-    const closedAt = !isOpen && isStarted ? now : undefined
+    const closedAt = !isOpen && !isPaused && isStarted ? now : undefined
     const endVotingDate = getEndDate(electionDates, closedAt) ?? ""
     const zoned = timeZone
         ? getElectionTimes({
@@ -377,7 +380,17 @@ const SelectElection: React.FC<SelectElectionProps> = ({
                     )}
                 </TextContainer>
                 <StatusBanner className="election-open-status" isopen={String(!!isOpen)}>
-                    {t(`selectElection.${isOpen ? "openElection" : "closedElection"}`)}
+                    {t(
+                        `selectElection.${
+                            isOpen
+                                ? "openElection"
+                                : isPaused
+                                  ? "pausedElection"
+                                  : isStarted
+                                    ? "closedElection"
+                                    : "notStartedElection"
+                        }`
+                    )}
                 </StatusBanner>
                 <DatesUrlWrap className="election-dates-and-website">
                     <DatesContainer className="election-dates" stacked={String(!!zoned)}>
@@ -420,18 +433,20 @@ const SelectElection: React.FC<SelectElectionProps> = ({
                             </Typography>
                         ) : null}
                     </DatesContainer>
-                    <Box
-                        className="election-website-mobile"
-                        sx={{display: {xs: "block", md: "none"}}}
-                    >
-                        <StyledLink
-                            className="election-website-link"
-                            href={electionHomeUrl}
-                            target="_blank"
+                    {electionHomeUrl && (
+                        <Box
+                            className="election-website-mobile"
+                            sx={{display: {xs: "block", md: "none"}}}
                         >
-                            {t("selectElection.electionWebsite")}
-                        </StyledLink>
-                    </Box>
+                            <StyledLink
+                                className="election-website-link"
+                                href={electionHomeUrl}
+                                target="_blank"
+                            >
+                                {t("selectElection.electionWebsite")}
+                            </StyledLink>
+                        </Box>
+                    )}
                 </DatesUrlWrap>
                 <ElectionActions className="election-actions">
                     {displayBallotLocator && (
