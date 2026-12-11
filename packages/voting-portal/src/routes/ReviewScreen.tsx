@@ -764,7 +764,8 @@ export const ReviewScreen: React.FC = () => {
 
     // The review shows the selections in the store and casts the encrypted
     // ballot. They differ when the selections changed after encrypting, for
-    // example through the browser history.
+    // example through the browser history. A ballot that can't be decoded can't
+    // be compared, so it isn't cast either.
     const hasStaleBallot = useMemo(() => {
         if (!auditableBallot || !selectionState) {
             return false
@@ -773,12 +774,10 @@ export const ReviewScreen: React.FC = () => {
             const encryptedSelection = isMultiContest
                 ? decodeAuditableMultiBallot(auditableBallot as IAuditableMultiBallot)
                 : decodeAuditableBallot(auditableBallot as IAuditableSingleBallot)
-            return (
-                !!encryptedSelection && !isSameBallotSelection(encryptedSelection, selectionState)
-            )
+            return !encryptedSelection || !isSameBallotSelection(encryptedSelection, selectionState)
         } catch (error) {
             console.log(`Error decoding the ballot under review: ${error}`)
-            return false
+            return true
         }
     }, [auditableBallot, selectionState, isMultiContest])
 

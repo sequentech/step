@@ -176,8 +176,8 @@ jest.mock("../services/BallotService", () => ({
         hashMultiBallot: () => "0123456789abcdef".repeat(4),
         toHashableBallot: () => ({}),
         toHashableMultiBallot: () => ({}),
-        decodeAuditableBallot: () => mockDecodedBallot,
-        decodeAuditableMultiBallot: () => mockDecodedBallot,
+        decodeAuditableBallot: () => mockDecodeBallot(),
+        decodeAuditableMultiBallot: () => mockDecodeBallot(),
         forgetVoterSigningKey: (...args: unknown[]) => mockForgetVoterSigningKey(...args),
     }),
 }))
@@ -247,7 +247,7 @@ let mockEmptyHashTranslation = false
 let mockUserId = "voter-1"
 let mockIsGoldUser = false
 let mockDisableAuth = true
-let mockDecodedBallot: BallotSelection | null = null
+const mockDecodeBallot = jest.fn<BallotSelection | null | undefined, []>()
 let mockDecodedContests: Array<IDecodedVoteContest> = []
 let mockElectionQueryData:
     | {
@@ -377,7 +377,9 @@ beforeEach(() => {
     mockUserId = "voter-1"
     mockEmptyHashTranslation = false
     mockDisableAuth = true
-    mockDecodedBallot = null
+    // The ballot holds the selections on the screen unless a test says otherwise.
+    mockDecodeBallot.mockReset()
+    mockDecodeBallot.mockImplementation(() => mockState.ballotSelections["election-1"])
     mockDecodedContests = []
     mockIsKiosk = false
     mockVoterContext = {loading: false}
@@ -1946,7 +1948,7 @@ describe("a ballot encrypted before the selections changed", () => {
 
     it("is reviewed when it holds the current selections", () => {
         mockState.ballotSelections = {"election-1": selectionOf(0)}
-        mockDecodedBallot = selectionOf(0)
+        mockDecodeBallot.mockReturnValue(selectionOf(0))
         const {router} = renderRoute(<ReviewScreen />, "review")
 
         expect(router.state.location.pathname).toBe(`${ELECTION_PATH}/review`)
@@ -1955,7 +1957,7 @@ describe("a ballot encrypted before the selections changed", () => {
 
     it("is not offered for casting: the voter continues from the voting screen", async () => {
         mockState.ballotSelections = {"election-1": selectionOf(1)}
-        mockDecodedBallot = selectionOf(0)
+        mockDecodeBallot.mockReturnValue(selectionOf(0))
         const {router} = renderRoute(<ReviewScreen />, "review")
 
         await waitFor(() => expect(router.state.location.pathname).toBe(`${ELECTION_PATH}/vote`))
@@ -1964,12 +1966,22 @@ describe("a ballot encrypted before the selections changed", () => {
         expect(mockInsertCastVote).not.toHaveBeenCalled()
     })
 
-    it("is reviewed as before when it cannot be decoded", () => {
-        mockState.ballotSelections = {"election-1": selectionOf(1)}
-        mockDecodedBallot = null
+    it.each([
+        [
+            "decoding fails",
+            () =>
+                mockDecodeBallot.mockImplementation(() => {
+                    throw new Error("The ballot can't be decoded")
+                }),
+        ],
+        ["decoding returns nothing", () => mockDecodeBallot.mockReturnValue(null)],
+    ])("is not offered for casting when %s", async (_, setUpDecoding) => {
+        mockState.ballotSelections = {"election-1": selectionOf(0)}
+        setUpDecoding()
         const {router} = renderRoute(<ReviewScreen />, "review")
 
-        expect(router.state.location.pathname).toBe(`${ELECTION_PATH}/review`)
+        await waitFor(() => expect(router.state.location.pathname).toBe(`${ELECTION_PATH}/vote`))
+        expect(screen.queryByRole("button", {name: "reviewScreen.castBallotButton"})).toBeNull()
     })
 })
 
