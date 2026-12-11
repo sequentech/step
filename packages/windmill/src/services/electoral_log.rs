@@ -47,6 +47,7 @@ use strum_macros::{Display, EnumString};
 use tempfile::NamedTempFile;
 use tokio_stream::StreamExt;
 use tracing::{event, info, instrument, warn, Level};
+use uuid::Uuid;
 
 pub const IMMUDB_ROWS_LIMIT: usize = 2500;
 pub const MAX_ROWS_PER_PAGE: usize = 50;
@@ -330,6 +331,66 @@ pub async fn post_voter_password_change(
         .post()
         .await
         .context("Failed to post the voter password-change electoral-log entry")
+}
+
+const VOTER_BALLOTS_DISCARD_EVENT_TYPE: &str = "DISCARD_BALLOTS: VOTER_DISABLED";
+
+#[derive(Serialize)]
+struct VoterBallotsDiscardBody<'a> {
+    action: &'static str,
+    voter: ElectoralLogUser<'a>,
+    initiated_by: ElectoralLogUser<'a>,
+    cast_vote_ids: Vec<String>,
+}
+
+fn voter_ballots_discard_body(
+    voter_id: &str,
+    voter_username: Option<&str>,
+    admin: &ElectoralLogAdminContext,
+    cast_vote_ids: &[Uuid],
+) -> Result<String> {
+    serde_json::to_string(&VoterBallotsDiscardBody {
+        action: "voter_ballots_discarded",
+        voter: ElectoralLogUser {
+            user_id: voter_id,
+            username: voter_username,
+        },
+        initiated_by: ElectoralLogUser {
+            user_id: &admin.user_id,
+            username: admin.username.as_deref(),
+        },
+        cast_vote_ids: cast_vote_ids.iter().map(Uuid::to_string).collect(),
+    })
+    .context("Failed to serialize voter ballot-discard electoral-log details")
+}
+
+/// The queued event whose entry names the ballots discarded when an admin
+/// disables a voter, and that admin. The log worker builds the entry and signs
+/// it with the board's system key, as it does for Keycloak's own events: it
+/// takes an already signed message only from the voting producers. The caller
+/// stores the event in the electoral-log outbox, in the discard's transaction.
+#[instrument(skip_all, err)]
+pub fn voter_ballots_discard_event(
+    tenant_id: &str,
+    election_event_id: &str,
+    voter_id: &str,
+    voter_username: Option<&str>,
+    admin: &ElectoralLogAdminContext,
+    cast_vote_ids: &[Uuid],
+) -> Result<LogEventInput> {
+    Ok(LogEventInput {
+        election_event_id: election_event_id.to_string(),
+        message_type: LogMessageType::KeycloakEvent(VOTER_BALLOTS_DISCARD_EVENT_TYPE.to_string()),
+        user_id: Some(voter_id.to_string()),
+        username: voter_username.map(str::to_string),
+        tenant_id: tenant_id.to_string(),
+        body: LogEventBody::Plain(voter_ballots_discard_body(
+            voter_id,
+            voter_username,
+            admin,
+            cast_vote_ids,
+        )?),
+    })
 }
 
 /// What an administrator did with one or more secret voter attributes.
@@ -2400,6 +2461,85 @@ mod voter_secret_attribute_audit_tests {
         assert_eq!(body["voter"]["user_id"], "voter-id");
         assert_eq!(body["initiated_by"]["username"], "admin");
         assert!(body.get("document_id").is_none());
+    }
+}
+
+#[cfg(test)]
+mod voter_ballots_discard_tests {
+    use super::*;
+    use crate::tasks::electoral_log::build_keycloak_event_messages;
+    use serde_json::json;
+
+    fn admin() -> ElectoralLogAdminContext {
+        ElectoralLogAdminContext {
+            user_id: "admin-id".to_string(),
+            username: Some("admin".to_string()),
+            authorized_election_ids: None,
+            area_id: None,
+        }
+    }
+
+    #[test]
+    fn the_worker_turns_a_queued_discard_into_a_signed_entry_naming_admin_and_ballots() {
+        let (valid, in_progress) = (Uuid::new_v4(), Uuid::new_v4());
+        let queued = voter_ballots_discard_event(
+            "tenant-id",
+            "event-id",
+            "voter-id",
+            Some("voter"),
+            &admin(),
+            &[valid, in_progress],
+        )
+        .unwrap();
+        // The outbox and the queue keep the event as JSON.
+        let input: LogEventInput =
+            serde_json::from_value(serde_json::to_value(&queued).unwrap()).unwrap();
+        assert_eq!(input.tenant_id, "tenant-id");
+        // The worker rejects an internal event of any kind but the voting
+        // producers' own.
+        let LogMessageType::KeycloakEvent(event_type) = &input.message_type else {
+            panic!("not a Keycloak event: {:?}", input.message_type);
+        };
+
+        let system_sk = StrandSignatureSk::r#gen().unwrap();
+        let log = ElectoralLog {
+            sd: SigningData::new(system_sk.clone(), "", system_sk.clone()),
+            elog_database: "board".to_string(),
+        };
+        let entries = build_keycloak_event_messages(
+            &log,
+            &input,
+            event_type,
+            input.user_id.clone().unwrap(),
+            None,
+        )
+        .unwrap();
+
+        let [entry] = entries.as_slice() else {
+            panic!("{} entries instead of one", entries.len());
+        };
+        entry.check_column_limits().unwrap();
+        assert_eq!(entry.user_id.as_deref(), Some("voter-id"));
+        assert_eq!(entry.username.as_deref(), Some("voter"));
+        let message = Message::strand_deserialize(&entry.message).unwrap();
+        message
+            .verify(&StrandSignaturePk::from_sk(&system_sk).unwrap())
+            .unwrap();
+        assert_eq!(message.statement.head.event.0, "event-id");
+        let StatementBody::KeycloakUserEvent(details, event_type) = &message.statement.body else {
+            panic!("not a Keycloak user event: {:?}", message.statement.body);
+        };
+        assert_eq!(event_type.0, "DISCARD_BALLOTS: VOTER_DISABLED");
+        let details: serde_json::Value = serde_json::from_str(&details.0).unwrap();
+        assert_eq!(
+            details,
+            json!({
+                "action": "voter_ballots_discarded",
+                "voter": {"user_id": "voter-id", "username": "voter"},
+                "initiated_by": {"user_id": "admin-id", "username": "admin"},
+                "cast_vote_ids": [valid.to_string(), in_progress.to_string()],
+            })
+        );
     }
 }
 
