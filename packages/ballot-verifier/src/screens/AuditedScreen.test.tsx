@@ -20,18 +20,20 @@ import {
     KEYS,
     LOG_URLS,
     NOW,
-    OTHER_TRACKING_ID,
     receiptUrlOf,
     TestLog,
     TRACKING_ID,
+    BALLOT_ID,
     WITNESSES,
 } from "../fixtures/vitrine"
-import {recordSequentCore, RecordedBallot, singleContestBallot} from "../__mocks__/auditableBallots"
-import {resetSequentCore} from "../__mocks__/sequentCore"
+import {ballotStyle, firstCandidateChosen} from "../__mocks__/auditableBallots"
+import {resetSequentCore, sequentCore} from "../__mocks__/sequentCore"
+import {V43_ANSWER} from "../fixtures/vitrineV43"
 import {GlobalSettings, SettingsContext} from "../providers/SettingsContextProvider"
-import {AUDITED_ROUTE, publicConfigUrl} from "../services/vitrine/auditedBallot"
+import {auditFragment, hexToBytes} from "../services/vitrine/auditQr"
+import {AUDIT_ROUTE, AUDITED_ROUTE, publicConfigUrl} from "../services/vitrine/auditedBallot"
 import type {IVitrineSdk} from "../services/vitrine/sdk"
-import {AuditedScreen} from "./AuditedScreen"
+import {AuditedScreen, AuditScanScreen} from "./AuditedScreen"
 import type {IAuditedDeps} from "./hooks/useAuditedBallot"
 
 // The key, and the values it is given: what the screen says, and with what.
@@ -43,10 +45,28 @@ jest.mock("react-i18next", () => ({
     }),
 }))
 
-const sdk: IVitrineSdk = {verify, pure}
+// The ballot box's answer is checked by the real SDK on the v43 vectors in
+// services/vitrine/ballotAudit.test.ts; here it says whether it verifies.
+let trackingOk = true
+const sdk: IVitrineSdk = {
+    verify: {
+        ...verify,
+        verifyTrackingAnswer: () =>
+            trackingOk
+                ? ({ok: true, id: hexToBytes(BALLOT_ID)} as ReturnType<
+                      typeof verify.verifyTrackingAnswer
+                  >)
+                : {ok: false, reason: "proof"},
+    },
+    pure,
+}
 const TENANT_ID = "7c1e5d0a-2b3f-4c4d-8e5f-6a7b8c9d0e1f"
 const IDS = {tenantId: TENANT_ID, eventId: EVENT_ID, electionId: ELECTION_ID}
-const PAGE = `/tenant/${TENANT_ID}/event/${EVENT_ID}/election/${ELECTION_ID}/audited`
+const PAGE = "/audit"
+const OLD_PAGE = `/tenant/${TENANT_ID}/event/${EVENT_ID}/election/${ELECTION_ID}/audited`
+const HASH = "42e75541f9c3129cf4294bfa5c67dbad77d9d31176e532517f30523023c02e2f"
+const SEED = "12051bccf79222601e3c9a3998ab5339a4651237d66079461351a1c05310aeb5"
+const STYLE = ballotStyle()
 const SETTINGS: GlobalSettings = {
     DISABLE_AUTH: true,
     QUERY_POLL_INTERVAL_MS: 60000,
@@ -73,6 +93,7 @@ beforeAll(async () => {
 beforeEach(() => {
     localStorage.clear()
     resetSequentCore()
+    trackingOk = true
     net = new FakeNet()
 })
 
@@ -80,26 +101,45 @@ afterEach(() => {
     jest.restoreAllMocks()
 })
 
-/** The audited ballot the locator has: its Tracking ID is the fixtures'. */
-const audited = (trackingId = TRACKING_ID): RecordedBallot => ({
-    ...singleContestBallot(),
-    trackingId,
+/** The audited ballot's public part, as the locator answers it. */
+const publicPart = () => ({
+    version: 1,
+    suite: 1,
+    ballot_hash: HASH,
+    hashable_ballot: JSON.stringify({contests: ["EQ"], config: STYLE.id}),
+    ballot_style: STYLE,
+    voter_signing_pk: null,
+    tracking: V43_ANSWER,
 })
 
-const located = (record: RecordedBallot) =>
+const located = () =>
     JSON.stringify({
         data: {
             locate_ballot: {
                 status: "found",
                 ballot_id: TRACKING_ID,
-                content: JSON.stringify(record.ballot),
+                content: null,
+                public_part: publicPart(),
             },
         },
     })
 
+/** What sequent-core answers: the hash, and the ballot the seed opens. */
+const recordOpening = (opens = true) => {
+    sequentCore.hash_hashable_ballot_js.mockImplementation(() => HASH)
+    sequentCore.open_hashable_ballot_with_seed_js.mockImplementation(() => {
+        if (!opens) throw new Error("The seed does not open this ballot")
+        return {
+            ballot_hash: HASH,
+            auditable_ballot: {config: STYLE},
+            decoded_contests: firstCandidateChosen(STYLE),
+        }
+    })
+}
+
 /** The public record of the scenario: the event's config with its policy,
  * the bucket, the log's receipt and checkpoint, and the locator's ballot. */
-const serveRecord = (s: IAuditedScenario, record: RecordedBallot | undefined = audited()) => {
+const serveRecord = (s: IAuditedScenario, withPart = true) => {
     net.serve(
         publicConfigUrl(SETTINGS.PUBLIC_BUCKET_URL, IDS),
         JSON.stringify({
@@ -116,15 +156,28 @@ const serveRecord = (s: IAuditedScenario, record: RecordedBallot | undefined = a
     )
     // The events log, read for successor policies: it has none.
     net.serve(`${LOG_URLS.events}checkpoint`, EVENTS.checkpoint(0, WITNESSES))
-    if (record) {
-        recordSequentCore(record)
-        net.serve(SETTINGS.HASURA_URL, located(record), 200, "POST")
+    if (withPart) {
+        recordOpening()
+        net.serve(SETTINGS.HASURA_URL, located(), 200, "POST")
     }
 }
 
-const fragment = (s: IAuditedScenario, id = TRACKING_ID) => `#id=${id}&policy=${s.policyId}`
+/** The audit code's fragment, as the voting portal's QR code holds it. */
+const fragment = (s: IAuditedScenario, ballotId = BALLOT_ID) =>
+    `#${auditFragment({
+        tenantId: TENANT_ID,
+        eventId: EVENT_ID,
+        electionId: ELECTION_ID,
+        ballotId: hexToBytes(ballotId),
+        seed: hexToBytes(SEED),
+        policyHash: hexToBytes(s.policyId.replace(/^sha256:/, "")),
+    })}`
 
-const renderScreen = (hash: string, settings: Partial<GlobalSettings> = {}) => {
+const renderScreen = (
+    hash: string,
+    settings: Partial<GlobalSettings> = {},
+    page: string = PAGE
+) => {
     const deps: Partial<IAuditedDeps> = {
         loadSdk: async () => sdk,
         fetch: net.fetch,
@@ -136,8 +189,9 @@ const renderScreen = (hash: string, settings: Partial<GlobalSettings> = {}) => {
             <SettingsContext.Provider
                 value={{loaded: true, globalSettings: {...SETTINGS, ...settings}}}
             >
-                <MemoryRouter initialEntries={[{pathname: PAGE, hash}]}>
+                <MemoryRouter initialEntries={[{pathname: page, hash}]}>
                     <Routes>
+                        <Route path={AUDIT_ROUTE} element={<AuditScanScreen deps={deps} />} />
                         <Route path={AUDITED_ROUTE} element={<AuditedScreen deps={deps} />} />
                     </Routes>
                 </MemoryRouter>
@@ -158,14 +212,23 @@ const checkStates = () =>
 
 const locatorCalls = () => net.calls.filter((c) => c.url === SETTINGS.HASURA_URL)
 
-describe("the audited ballot screen", () => {
-    it("decodes an audited ballot of the record in the browser, for the voter to compare", async () => {
+describe("the audit screen", () => {
+    it("opens the ballot the audit code names, in the browser, for the voter to compare", async () => {
         const s = auditedScenario()
         serveRecord(s)
         renderScreen(fragment(s))
 
         const compare = await screen.findByText("auditedScreen.compare.question")
         expect(compare).toBeInTheDocument()
+        expect(compare.closest(".audit-scan-result")).not.toBeNull()
+        // The seed went to sequent-core, here, and nowhere else.
+        expect(sequentCore.open_hashable_ballot_with_seed_js).toHaveBeenCalledWith(
+            publicPart().hashable_ballot,
+            JSON.stringify(STYLE),
+            SEED
+        )
+        expect(net.calls.some((c) => String(c.init?.body ?? "").includes(SEED))).toBe(false)
+        expect(net.calls.some((c) => c.url.includes(SEED))).toBe(false)
         expect(checkStates()).toEqual({record: "done", secret: "done", decoded: "done"})
         // The hub's own header and words, the Audited tag and the full ID.
         expect(document.querySelector(".hub-header-name")).toHaveTextContent("h1")
@@ -185,7 +248,7 @@ describe("the audited ballot screen", () => {
         expect(screen.queryByRole("button", {name: /print/i})).toBeNull()
 
         // Nothing went with credentials, and the hub's server heard only of
-        // the whole Tracking ID, which the locator needs.
+        // the whole Tracking ID, which the locator needs, never the code.
         expect(net.calls.every((c) => c.init?.credentials === "omit")).toBe(true)
         expect(net.requests()).toEqual(
             expect.arrayContaining([
@@ -218,7 +281,7 @@ describe("the audited ballot screen", () => {
         expect(back).toHaveBeenCalled()
     })
 
-    it("never decodes, or fetches, a cast ballot", async () => {
+    it("never opens, or fetches, a cast ballot", async () => {
         const s = auditedScenario({}, "cast")
         serveRecord(s)
         renderScreen(fragment(s))
@@ -228,10 +291,23 @@ describe("the audited ballot screen", () => {
         expect(screen.queryByText("auditedScreen.tag")).toBeNull()
     })
 
-    it("says so when the link isn't complete, and asks nothing", async () => {
-        const s = auditedScenario()
-        renderScreen(`#id=${TRACKING_ID.slice(0, 9)}&policy=${s.policyId}`)
+    it("says so when the code isn't an audit code, and asks nothing", async () => {
+        renderScreen("#v1.AAAA")
         expect(await stateOf()).toHaveClass("audited-state-bad-link")
+        expect(net.calls).toEqual([])
+    })
+
+    it("says a newer code needs a newer verifier, and asks nothing", async () => {
+        const s = auditedScenario()
+        renderScreen(fragment(s).replace("#v1.", "#v2."))
+        expect(await stateOf()).toHaveClass("audited-state-newer-code")
+        expect(net.calls).toEqual([])
+    })
+
+    it("asks to scan the code on the voting screen at the old address", async () => {
+        const s = auditedScenario()
+        renderScreen(`#id=${TRACKING_ID}&policy=${s.policyId}`, {}, OLD_PAGE)
+        expect(await stateOf()).toHaveClass("audited-state-scan-code")
         expect(net.calls).toEqual([])
     })
 
@@ -271,19 +347,32 @@ describe("the audited ballot screen", () => {
         expect(screen.queryByText("auditedScreen.compare.question")).toBeNull()
     })
 
-    it("fails the audit of a ballot that isn't the one its Tracking ID names", async () => {
+    it("fails the audit of a ballot that isn't the one the code names", async () => {
         const s = auditedScenario()
-        serveRecord(s, audited(OTHER_TRACKING_ID))
+        serveRecord(s)
+        trackingOk = false
         renderScreen(fragment(s))
         const state = await stateOf()
         expect(state).toHaveClass("audited-state-mismatch")
         expect(checkStates()).toEqual({record: "done", secret: "failed", decoded: "waiting"})
+        expect(sequentCore.open_hashable_ballot_with_seed_js).not.toHaveBeenCalled()
+        expect(screen.queryByText("Alice Example")).toBeNull()
+    })
+
+    it("fails the audit when the code's seed doesn't open the ballot", async () => {
+        const s = auditedScenario()
+        serveRecord(s)
+        recordOpening(false)
+        renderScreen(fragment(s))
+        const state = await stateOf()
+        expect(state).toHaveClass("audited-state-mismatch")
+        expect(checkStates()).toEqual({record: "done", secret: "done", decoded: "failed"})
         expect(screen.queryByText("Alice Example")).toBeNull()
     })
 
     it("says so when the locator doesn't have the audited ballot yet", async () => {
         const s = auditedScenario()
-        serveRecord(s, undefined)
+        serveRecord(s, false)
         net.serve(
             SETTINGS.HASURA_URL,
             JSON.stringify({data: {locate_ballot: {status: "not-found"}}}),

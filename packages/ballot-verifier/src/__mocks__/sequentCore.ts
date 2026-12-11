@@ -43,6 +43,10 @@ const defaults = {
     ),
     generate_sample_auditable_ballot_js: noAnswer("generate_sample_auditable_ballot_js"),
     tracking_id_js: noAnswer("tracking_id_js"),
+    hash_hashable_ballot_js: noAnswer("hash_hashable_ballot_js"),
+    hash_hashable_multi_ballot_js: noAnswer("hash_hashable_multi_ballot_js"),
+    open_hashable_ballot_with_seed_js: noAnswer("open_hashable_ballot_with_seed_js"),
+    open_hashable_multi_ballot_with_seed_js: noAnswer("open_hashable_multi_ballot_with_seed_js"),
 } satisfies Record<string, Binding>
 
 type Name = keyof typeof defaults
@@ -82,4 +86,8 @@ export const {
     verify_auditable_multi_ballot_ciphertext_js,
     generate_sample_auditable_ballot_js,
     tracking_id_js,
+    hash_hashable_ballot_js,
+    hash_hashable_multi_ballot_js,
+    open_hashable_ballot_with_seed_js,
+    open_hashable_multi_ballot_with_seed_js,
 } = sequentCore

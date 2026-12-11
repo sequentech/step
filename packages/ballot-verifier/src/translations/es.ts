@@ -134,7 +134,8 @@ const spanishTranslation: TranslationType = {
                     "Los recibos se comprueban con la política de confianza que publicó la autoridad electoral. Indíquela aquí, con su texto o su dirección https, tal como figura en el anuncio oficial de la elección.",
                 fromLink:
                     "El enlace del recibo indica dónde está su política de confianza. Antes de fijarla en este dispositivo, compare los cuatro primeros grupos de su ID de política con el anuncio oficial de la elección.",
-                compareGroups: "Compare los cuatro primeros grupos, en negrita, con el anuncio. Las herramientas comparan los 13.",
+                compareGroups:
+                    "Compare los cuatro primeros grupos, en negrita, con el anuncio. Las herramientas comparan los 13.",
                 inputLabel: "Política de confianza o su dirección",
                 inputPlaceholder: "Pegue la política o su dirección https",
                 load: "Cargar la política",
@@ -356,16 +357,16 @@ const spanishTranslation: TranslationType = {
                     failed: "La prueba del registro para esta auditoría no es válida.",
                 },
                 secret: {
-                    title: "El secreto corresponde a la papeleta",
-                    text: "Al volver a cifrar con él se obtiene la misma papeleta, byte a byte.",
+                    title: "El código coincide con la papeleta",
+                    text: "La respuesta firmada de la urna nombra esta papeleta, y su ID es el de su código.",
                     waiting: "Se comprueba cuando se haya comprobado el registro.",
-                    failed: "Al volver a cifrar con él no se obtiene esta papeleta.",
+                    failed: "Su código nombra otra papeleta distinta de esta.",
                 },
                 decoded: {
-                    title: "Descodificada",
-                    text: "Las opciones de la izquierda, según el diseño de papeleta publicado de la elección.",
-                    waiting: "Solo cuando el secreto corresponda.",
-                    failed: "No se pudo descodificar.",
+                    title: "Abierta con su código",
+                    text: "El secreto de su código abrió cada opción cifrada. Están a la izquierda.",
+                    waiting: "Solo cuando el código coincida.",
+                    failed: "El secreto de su código no abre esta papeleta.",
                 },
             },
             note: {
@@ -375,32 +376,32 @@ const spanishTranslation: TranslationType = {
             },
             states: {
                 "bad-link": {
-                    title: "Este enlace no está completo",
-                    text: "Necesita el ID de seguimiento completo de la papeleta y el ID de política de la elección. Ábralo de nuevo desde el sitio de votación.",
+                    title: "Esto no es un código de auditoría",
+                    text: "Escanee de nuevo el código de su pantalla de votación, o abra el archivo que guardó con él.",
                 },
                 "no-policy": {
                     title: "No se encontró la política de la elección",
-                    text: "Esta página solo comprueba una papeleta con la política que indica el enlace, y no pudo obtenerla de la elección. Inténtelo más tarde.",
+                    text: "Esta página solo comprueba una papeleta con la política que nombra su código, y no pudo obtenerla de la elección. Inténtelo más tarde.",
                 },
                 "other-election": {
-                    title: "Este enlace es de otra elección",
-                    text: "La política que indica el enlace no cubre esta elección, así que la papeleta no se puede comprobar con ella.",
+                    title: "Este código es de otra elección",
+                    text: "La política que nombra su código no cubre esta elección, así que no se puede comprobar la papeleta con ella.",
                 },
                 "not-found": {
                     title: "No hay ninguna papeleta con este ID de seguimiento",
-                    text: "El registro público de la elección no tiene ninguna papeleta con este ID de seguimiento. Compruebe que el enlace está completo o inténtelo de nuevo en un minuto.",
+                    text: "El registro público de la elección no tiene ninguna papeleta con este Tracking ID. Compruebe que escaneó el código entero, o inténtelo de nuevo en un minuto.",
                 },
                 "cast": {
                     title: "Esta papeleta se emitió, no se auditó",
-                    text: "Solo se puede descodificar una papeleta auditada. Una papeleta emitida sigue cifrada, así que nadie ve cómo se votó, ni aquí ni en ningún otro sitio.",
+                    text: "Solo se puede abrir una papeleta auditada. Una papeleta emitida sigue cifrada, así que nadie ve cómo se votó, ni aquí ni en ningún otro sitio.",
                 },
                 "pending": {
                     title: "Esta papeleta aún no está auditada",
                     text: "El registro público tiene esta papeleta, pero aún no su auditoría. Inténtelo de nuevo en un minuto.",
                 },
                 "no-content": {
-                    title: "La papeleta auditada aún no está publicada",
-                    text: "El registro público tiene la auditoría de esta papeleta, pero no la papeleta y su secreto, así que aún no se puede descodificar aquí. Inténtelo más tarde.",
+                    title: "La papeleta auditada aún no está disponible",
+                    text: "El registro público tiene la auditoría de esta papeleta, pero aún no la papeleta cifrada, así que no se puede abrir aquí. Inténtelo más tarde.",
                 },
                 "unavailable": {
                     title: "No se pudo comprobar la papeleta",
@@ -412,17 +413,25 @@ const spanishTranslation: TranslationType = {
                 },
                 "mismatch": {
                     title: "Auditoría fallida",
-                    text: "La papeleta del registro público no es la que indica su ID de seguimiento, o el secreto que publicó el portal no la reproduce. No vote en el dispositivo desde el que auditó y avise a la autoridad electoral.",
+                    text: "La papeleta del registro público no es la que nombra su código, o el secreto de su código no la abre. No vote en el dispositivo desde el que auditó y avise a la autoridad electoral.",
                 },
                 "unchecked": {
                     title: "No se pudo comprobar la auditoría",
                     text: "Esta página no pudo comprobar esta papeleta auditada, por lo que no se muestra ninguna opción. Inténtelo más tarde o en otro dispositivo.",
                 },
+                "newer-code": {
+                    title: "Este código es más nuevo que esta página",
+                    text: "Su código de auditoría es de una versión más nueva. Ábralo con un verificador de papeletas actualizado, como el que ofrece su pantalla de votación.",
+                },
+                "scan-code": {
+                    title: "Escanee el código de su pantalla de votación",
+                    text: "Una papeleta auditada ahora solo se abre con el código que muestra su pantalla de votación tras una auditoría. Escanéelo con otro dispositivo, o abra el archivo que guardó con él.",
+                },
             },
             compare: {
                 kicker: "Auditoría de la papeleta",
                 title: "Compruebe que su papeleta se cifró como usted eligió",
-                note: "Esta es la papeleta que auditó, descodificada por su navegador. Solo usted sabe lo que eligió, así que solo usted puede hacer esta comprobación.",
+                note: "Esta es la papeleta que auditó, abierta por su navegador con el código de su pantalla de votación. Solo usted sabe lo que eligió, así que solo usted puede hacer esta comprobación.",
                 steps: {
                     label: "Cómo funciona la comprobación",
                     encrypted: {
@@ -430,15 +439,15 @@ const spanishTranslation: TranslationType = {
                         text: "El portal cifró sus opciones y dio a la papeleta su ID de seguimiento, antes de que usted decidiera auditarla.",
                     },
                     decoded: {
-                        title: "Descodificada en su navegador",
-                        text: "La papeleta y el secreto que publicó el portal vienen del registro público. Esta página descodificó una con el otro.",
+                        title: "Abierta en su navegador",
+                        text: "La papeleta cifrada viene del registro público. Su secreto viene solo del código de su pantalla de votación. Esta página abrió una con el otro.",
                     },
                     compare: {
                         title: "Usted compara",
                         text: "Mire las opciones de abajo. ¿Son las que eligió?",
                     },
                 },
-                choices: "Opciones descodificadas de esta papeleta",
+                choices: "Opciones abiertas de esta papeleta",
                 question: "¿Coinciden con lo que eligió?",
                 yes: "Sí, coinciden",
                 no: "No, hay algo distinto",
@@ -450,7 +459,7 @@ const spanishTranslation: TranslationType = {
                 },
                 mismatch: {
                     title: "No vote en este dispositivo",
-                    text: "Lo que se cifró no es lo que eligió, así que este dispositivo o el portal de votación pueden haber sido manipulados. Su navegador guardó la prueba: la papeleta cifrada del registro público, el secreto que reveló el portal y lo que descodifica.",
+                    text: "Lo que se cifró no es lo que eligió, así que este dispositivo o el portal de votación pueden haber sido manipulados. Su navegador guardó las pruebas: la papeleta cifrada del registro público, el secreto de su código y lo que se abre con ellos.",
                     report: "Avise a la autoridad electoral",
                     reportNoContact: "Avise a la autoridad electoral.",
                     fromPolicy: "De la política publicada de la elección, no de esta página.",
@@ -474,7 +483,7 @@ const spanishTranslation: TranslationType = {
                     },
                     spent: {
                         question: "¿Por qué no puede contar esta papeleta?",
-                        answer: "Con su secreto revelado, la papeleta muestra cómo votó usted. Para mantener su voto en secreto, una papeleta auditada nunca se emite.",
+                        answer: "Su secreto, en su código, muestra cómo votó. Para mantener su voto en secreto, una papeleta auditada nunca se emite.",
                     },
                     differ: {
                         question: "¿Y si no coinciden?",

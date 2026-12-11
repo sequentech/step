@@ -2,24 +2,26 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Runs the audited ballot screen's checks (services/vitrine/auditedBallot.ts):
-// the link's policy, the ballot's entries in a bucket of the ballots log,
-// then, for an audited ballot, the proof of its `audited` entry, asked of the
-// log alone, and the ballot from the public locator, checked against its
-// Tracking ID and decoded. Nothing is shown as the voter's until all of them
-// pass; a cast ballot is never fetched, let alone decoded.
+// Runs the audit screen's checks (services/vitrine/auditedBallot.ts): the
+// code's policy, the ballot's entries in a bucket of the ballots log, then,
+// for an audited ballot, the proof of its `audited` entry, asked of the log
+// alone, and its public part from the locator, checked against the code and
+// opened with the code's seed (services/vitrine/ballotAudit.ts). Nothing is
+// shown as the voter's until all of them pass; a cast ballot is never
+// fetched, let alone opened.
 
 import {useCallback, useEffect, useRef, useState} from "react"
 import type {BallotStageEntry} from "@vitrine/verify"
 import {
-    auditBallot,
+    asPublicPart,
+    EAuditFailure,
     EAuditOutcome,
-    provideAuditService,
+    IOpenService,
+    openAuditedBallot,
+    provideOpenService,
     TAudit,
-    TAuditedRecord,
-    TAuditService,
 } from "../../services/vitrine/ballotAudit"
-import {ERecordKind, classifyRecord} from "../../services/vitrine/ballotRecord"
+import {bytesToHex, hexToBytes} from "../../services/vitrine/auditQr"
 import {
     auditedReference,
     ballotStage,
@@ -29,6 +31,7 @@ import {
     EStageKind,
     findBallotEntries,
     hubIdentity,
+    isBallotsV2,
     IAuditedIds,
     IAuditedLink,
     IHubIdentity,
@@ -49,8 +52,12 @@ import {IVitrineSdk, loadVitrineSdk} from "../../services/vitrine/sdk"
 /** Where the screen is. */
 export enum EAuditedPhase {
     LOADING = "loading",
-    /** The link lacks the full Tracking ID or the policy ID. */
+    /** Not an audit code. */
     BAD_LINK = "bad-link",
+    /** An audit code of a later version than this verifier reads. */
+    NEWER_CODE = "newer-code",
+    /** A link from before v43, which named only the Tracking ID. */
+    SCAN_CODE = "scan-code",
     /** The link's policy can't be had: not pinned, and not the event's. */
     NO_POLICY = "no-policy",
     /** The policy is for another election than the link's. */
@@ -67,8 +74,8 @@ export enum EAuditedPhase {
     UNAVAILABLE = "unavailable",
     /** The log's proof of the audited entry doesn't check out. */
     RECORD_FAILED = "record-failed",
-    /** The ballot isn't the one the Tracking ID names, or its secret doesn't
-     * reproduce it. */
+    /** The ballot isn't the one the code names, or the code's seed doesn't
+     * open it. */
     MISMATCH = "mismatch",
     /** The ballot couldn't be checked or decoded here. */
     UNCHECKED = "unchecked",
@@ -93,9 +100,12 @@ export interface IAuditedBallot {
     phase: EAuditedPhase
     hub: IHubIdentity
     view?: IPolicyView
+    /** The full Tracking ID the code names, once the SDK has read it. */
+    trackingId?: string
+    /** 8, or 12 from about a million ballots. */
+    shortLen?: 8 | 12
     /** The ballot's `audited` entry in the log. */
     entry?: BallotStageEntry
-    record?: TAuditedRecord
     audit?: TAudit
     checks: IAuditedChecks
     retry: () => void
@@ -106,14 +116,18 @@ export interface IAuditedDeps {
     fetch?: FetchLike
     /** The device clock, POSIX seconds. */
     now?: () => number
-    auditService: () => TAuditService
+    openService: () => IOpenService
     /** The page's address, which may say which hub this verifier is. */
     location: () => string
 }
 
 export interface IAuditedInput {
     ids: IAuditedIds
+    /** What the code names; none for a bad code. */
     link: IAuditedLink | undefined
+    /** Why there is no link: the code is not one, is newer, or the page is the
+     * old route. */
+    noLink?: EAuditedPhase
     publicBucketUrl: string
     graphqlUrl: string
     /** The hub this verifier is, as the settings name it. */
@@ -124,8 +138,9 @@ interface IState {
     phase: EAuditedPhase
     hub: IHubIdentity
     view?: IPolicyView
+    trackingId?: string
+    shortLen?: 8 | 12
     entry?: BallotStageEntry
-    record?: TAuditedRecord
     audit?: TAudit
     checks: IAuditedChecks
 }
@@ -138,7 +153,7 @@ const WAITING: IAuditedChecks = {
 
 const DEFAULT_DEPS: IAuditedDeps = {
     loadSdk: loadVitrineSdk,
-    auditService: provideAuditService,
+    openService: provideOpenService,
     location: () => window.location.href,
 }
 
@@ -154,16 +169,18 @@ const proveAudited = async (
     sdk: IVitrineSdk,
     view: IPolicyView,
     ids: IAuditedIds,
-    link: IAuditedLink,
+    trackingId: string,
     reference: ReturnType<typeof auditedReference>,
     opts: {fetch?: FetchLike; now?: () => number; signal: AbortSignal}
 ): Promise<ERecordProof> => {
-    const expect = expectFromForm(sdk, {
-        eventId: ids.eventId,
-        electionId: ids.electionId,
-        ballotId: link.trackingId,
-        stage: "audited",
-    })
+    const expect = isBallotsV2(sdk, view.policy)
+        ? {entry: reference.entry}
+        : expectFromForm(sdk, {
+              eventId: ids.eventId,
+              electionId: ids.electionId,
+              ballotId: trackingId,
+              stage: "audited",
+          })
     if (!expect) return ERecordProof.FAILED
     const history = new sdk.verify.PolicyHistory(view.policy)
     try {
@@ -201,15 +218,16 @@ export const useAuditedBallot = (
     const depsRef = useRef<IAuditedDeps>({...DEFAULT_DEPS, ...deps})
     depsRef.current = {...DEFAULT_DEPS, ...deps}
     const [attempt, setAttempt] = useState(0)
-    const {ids, link, publicBucketUrl, graphqlUrl, hubName} = input
+    const {ids, link, noLink, publicBucketUrl, graphqlUrl, hubName} = input
     const {tenantId, eventId, electionId} = ids
-    const trackingId = link?.trackingId
     const policyId = link?.policyId
+    const ballotHex = link ? bytesToHex(link.ballotId) : undefined
+    const seedHex = link ? bytesToHex(link.seed) : undefined
 
     useEffect(() => {
         const controller = new AbortController()
         const {signal} = controller
-        const {loadSdk, fetch, now, auditService, location} = depsRef.current
+        const {loadSdk, fetch, now, openService, location} = depsRef.current
         const route: IAuditedIds = {tenantId, eventId, electionId}
         const named: IHubIdentity = hubName ? {name: hubName} : {}
         const opts = {...(fetch ? {fetch} : {}), signal}
@@ -217,14 +235,20 @@ export const useAuditedBallot = (
             if (!signal.aborted) setState((s) => ({...s, ...next}))
         }
         setState({phase: EAuditedPhase.LOADING, hub: named, checks: WAITING})
-        if (!trackingId || !policyId) {
-            show({phase: EAuditedPhase.BAD_LINK})
+        if (!ballotHex || !seedHex || !policyId) {
+            show({phase: noLink ?? EAuditedPhase.BAD_LINK})
             return () => controller.abort()
         }
-        const target: IAuditedLink = {trackingId, policyId}
+        const target: IAuditedLink = {
+            policyId,
+            ballotId: hexToBytes(ballotHex),
+            seed: hexToBytes(seedHex),
+        }
         void (async () => {
             try {
                 const sdk = await loadSdk()
+                const trackingId = sdk.verify.trackingId(target.ballotId)
+                show({phase: EAuditedPhase.LOADING, trackingId})
                 const loaded = await loadAuditedPolicy(sdk, publicBucketUrl, route, policyId, opts)
                 if (!loaded.ok) {
                     show({
@@ -265,7 +289,7 @@ export const useAuditedBallot = (
                 const page = location().split("#")[0]
                 const reference = auditedReference(sdk, view, found.match, entry, page)
                 const [proof, located] = await Promise.all([
-                    proveAudited(sdk, view, route, target, reference, {
+                    proveAudited(sdk, view, route, trackingId, reference, {
                         ...opts,
                         ...(now ? {now} : {}),
                     }),
@@ -293,29 +317,42 @@ export const useAuditedBallot = (
                     })
                     return
                 }
-                const record = classifyRecord(located.content)
-                if (record.kind !== ERecordKind.AUDITED) {
+                const part = asPublicPart(located.publicPart)
+                if (!part) {
                     show({phase: EAuditedPhase.UNCHECKED, checks: recordDone})
                     return
                 }
-                const audit = auditBallot(auditService(), record, trackingId)
+                const shortLen = sdk.verify.shortLength(BigInt(part.tracking.head_size || "0"))
+                const audit = openAuditedBallot(sdk, openService(), {
+                    policy: view.policy,
+                    eventId,
+                    electionId,
+                    part,
+                    ballotId: target.ballotId,
+                    seed: target.seed,
+                })
                 if (audit.outcome === EAuditOutcome.MISMATCH) {
                     show({
                         phase: EAuditedPhase.MISMATCH,
-                        record,
                         audit,
-                        checks: {...recordDone, secret: ECheckState.FAILED},
+                        shortLen,
+                        checks: {
+                            ...recordDone,
+                            ...(audit.failure === EAuditFailure.SEED
+                                ? {secret: ECheckState.DONE, decoded: ECheckState.FAILED}
+                                : {secret: ECheckState.FAILED}),
+                        },
                     })
                     return
                 }
                 if (audit.outcome === EAuditOutcome.NOT_VERIFIABLE) {
-                    show({phase: EAuditedPhase.UNCHECKED, record, audit, checks: recordDone})
+                    show({phase: EAuditedPhase.UNCHECKED, audit, shortLen, checks: recordDone})
                     return
                 }
                 show({
                     phase: EAuditedPhase.READY,
-                    record,
                     audit,
+                    shortLen,
                     checks: {
                         record: ECheckState.DONE,
                         secret: ECheckState.DONE,
@@ -333,8 +370,10 @@ export const useAuditedBallot = (
         tenantId,
         eventId,
         electionId,
-        trackingId,
+        ballotHex,
+        seedHex,
         policyId,
+        noLink,
         publicBucketUrl,
         graphqlUrl,
         hubName,

@@ -2,39 +2,45 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The audited ballot screen (design boards HubAudit and PhoneHubAudit): the
-// ballot verifier that a transparency hub runs opens an audited ballot from
-// the link the voting portal's audit screen gives,
-// `<verifier>tenant/<t>/event/<e>/election/<el>/audited#id=<Tracking ID>&policy=sha256:<hex>`.
-// The Tracking ID and the policy ID ride in the fragment, so the hub's server
-// never sees them. The rest comes from the public record and is checked here:
-// the election's policy must have the link's policy ID; the ballot's entries
-// come from a bucket of the policy's ballots log, which names 3 characters of
-// the Tracking ID and nothing more, and the audited one is proved in the log
-// like a receipt; and the ballot itself, with the secret the portal
-// published, comes from Step's public ballot locator, as for the voting
-// portal's ballot tracker.
+// The audit screen of a ballot verifier (design boards HubAudit and
+// PhoneHubAudit, v43): it opens an audited ballot from the audit code the
+// voting portal's audit screen shows, `<verifier>audit#v1.<base64url>`
+// (services/vitrine/auditQr.ts). The code rides in the fragment, so the
+// verifier's server never sees it. It names the election, the ballot ID, the
+// policy by its hash and the seed that opens the ballot. The rest comes from
+// the public record and is checked here: the election's policy must have the
+// code's hash; the ballot's entries come from a bucket of the policy's
+// ballots log, which names 3 characters of the Tracking ID and nothing more,
+// and the audited one is proved in the log like a receipt; and the ballot's
+// public part comes from Step's public ballot locator, with no credentials.
+// The old route, `.../audited#id=`, now only says to scan the code.
 
 import type {BallotMatch, BallotStageEntry, Policy, ReceiptReference} from "@vitrine/verify"
-import {ballotIdChars, ballotIdInput, EBallotIdInput, groupBallotId} from "./ballotId"
+import {bytesToHex, IAuditPayload} from "./auditQr"
+import {ballotIdChars, groupBallotId} from "./ballotId"
 import {FetchLike, fetchJson, sdkFetch} from "./http"
 import {examinePolicy, IPolicyView, pinnedPolicies, policyElections} from "./policies"
 import type {IVitrineSdk} from "./sdk"
 
-/** The route of the screen, under the app's base. */
+/** The route that opens an audit code, under the app's base. */
+export const AUDIT_ROUTE = "/audit"
+
+/** The route of the screen before v43, whose links named a Tracking ID only:
+ * it now asks the voter to scan the code on their voting screen. */
 export const AUDITED_ROUTE = "/tenant/:tenantId/event/:eventId/election/:electionId/audited"
 
 /** The log whose entries are the ballots'. */
 const BALLOTS_LOG = "ballots"
 
-const POLICY_ID = /^sha256:[0-9a-f]{64}$/
-
-/** What the link names: the ballot and the policy to check it with. */
+/** What the code names: the ballot, the policy to check it with, and the
+ * seed that opens it. */
 export interface IAuditedLink {
-    /** The full Tracking ID, in groups. */
-    trackingId: string
     /** `sha256:<hex>`. */
     policyId: string
+    /** The ballot ID: the Tracking ID's 32 bytes. */
+    ballotId: Uint8Array
+    /** The seed the voter's device drew for the ballot, 32 bytes. */
+    seed: Uint8Array
 }
 
 /** Where the ballot is: the route's IDs. */
@@ -44,37 +50,17 @@ export interface IAuditedIds {
     electionId: string
 }
 
-/** The fragment's Tracking ID and policy ID, or nothing when it lacks either
- * or has a short Tracking ID: only the whole ID names one ballot. */
-export const parseAuditedFragment = (hash: string): IAuditedLink | undefined => {
-    const params = new URLSearchParams(hash.replace(/^#/, ""))
-    const id = params.get("id") ?? ""
-    const policyId = (params.get("policy") ?? "").trim().toLowerCase()
-    if (ballotIdInput(id) !== EBallotIdInput.FULL || !POLICY_ID.test(policyId)) return undefined
-    return {trackingId: groupBallotId(id), policyId}
-}
-
-/** The link to a hub's ballot verifier for an audited ballot (the voting
- * portal's side of the same contract). */
-export const auditedBallotLink = (
-    verifier: string,
-    ids: IAuditedIds,
-    link: IAuditedLink
-): string => {
-    const base = verifier.endsWith("/") ? verifier : `${verifier}/`
-    const path = [
-        "tenant",
-        ids.tenantId,
-        "event",
-        ids.eventId,
-        "election",
-        ids.electionId,
-        "audited",
-    ]
-        .map(encodeURIComponent)
-        .join("/")
-    return `${base}${path}#id=${groupBallotId(link.trackingId)}&policy=${link.policyId}`
-}
+/** The code's election and link. */
+export const auditedFromPayload = (
+    payload: IAuditPayload
+): {ids: IAuditedIds; link: IAuditedLink} => ({
+    ids: {tenantId: payload.tenantId, eventId: payload.eventId, electionId: payload.electionId},
+    link: {
+        policyId: `sha256:${bytesToHex(payload.policyHash)}`,
+        ballotId: payload.ballotId,
+        seed: payload.seed,
+    },
+})
 
 // -- The policy ------------------------------------------------------------------
 
@@ -288,9 +274,16 @@ export const ballotStage = (match: BallotMatch): TStage => {
     return last ? {kind: EStageKind.AUDITED, entry: last} : {kind: EStageKind.PENDING}
 }
 
+/** Whether the policy's ballots log writes ballots/v2 entries. */
+export const isBallotsV2 = (sdk: IVitrineSdk, policy: Policy): boolean => {
+    const profiles = policy.logs.get(BALLOTS_LOG)?.profiles ?? []
+    return profiles[profiles.length - 1]?.tag === sdk.verify.ELECTION_TAG_V2
+}
+
 /** The reference of the ballot's `audited` entry, which the log's receipt
  * route serves the proof of, as for a receipt's reference. The entry is the
- * one the bucket listed, rebuilt from its fields. */
+ * one the bucket listed, rebuilt from its fields: a ballots/v2 one when the
+ * policy's log writes them (an `audited` entry has no tail). */
 export const auditedReference = (
     sdk: IVitrineSdk,
     view: IPolicyView,
@@ -302,7 +295,9 @@ export const auditedReference = (
     policyPrefix: sdk.pure.policyPrefix(view.policy.id),
     log: BALLOTS_LOG,
     index: BigInt(entry.index),
-    entry: sdk.pure.entries.buildElectionEntry({
+    entry: (isBallotsV2(sdk, view.policy)
+        ? sdk.pure.entries.buildElectionEntryV2
+        : sdk.pure.entries.buildElectionEntry)({
         eventId: match.event,
         electionId: match.election,
         stage: "audited",
@@ -319,7 +314,7 @@ const LOCATE_BALLOT = `query LocateBallot($electionEventId: uuid!, $electionId: 
     locate_ballot(election_event_id: $electionEventId, election_id: $electionId, ballot_id: $ballotId) {
         status
         ballot_id
-        content
+        public_part
     }
 }`
 
@@ -331,12 +326,12 @@ export enum ELocateKind {
 }
 
 export type TLocate =
-    | {kind: ELocateKind.FOUND; content: string}
+    | {kind: ELocateKind.FOUND; publicPart: unknown}
     | {kind: ELocateKind.NOT_FOUND | ELocateKind.UNAVAILABLE}
 
-/** Asks Step's public ballot locator for the ballot's record, with no
- * credentials: the audited ballot and the secret the portal published. What
- * it answers is checked against the Tracking ID before anything is shown. */
+/** Asks Step's public ballot locator for the audited ballot's public part,
+ * with no credentials; it holds no secret. What it answers is checked
+ * against the code before anything is shown. */
 export const locateBallot = async (
     graphqlUrl: string,
     ids: IAuditedIds,
@@ -371,11 +366,12 @@ export const locateBallot = async (
     if (!located) return {kind: ELocateKind.UNAVAILABLE}
     if (
         located.status === "found" &&
-        typeof located.content === "string" &&
+        located.public_part !== null &&
+        located.public_part !== undefined &&
         typeof located.ballot_id === "string" &&
         ballotIdChars(located.ballot_id) === ballotIdChars(trackingId)
     ) {
-        return {kind: ELocateKind.FOUND, content: located.content}
+        return {kind: ELocateKind.FOUND, publicPart: located.public_part}
     }
     return {kind: ELocateKind.NOT_FOUND}
 }

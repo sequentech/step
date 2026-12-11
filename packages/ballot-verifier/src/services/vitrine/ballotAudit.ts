@@ -2,113 +2,234 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The checks the audited ballot screen runs on a ballot from the public
-// record, the ones the voting portal's ballot tracker runs (voting-portal
-// services/vitrine/ballotAudit.ts): the ballot's hash and voter key give the
-// Tracking ID it was opened by, its ciphertext reproduces from the plaintext
-// and randomness it carries, and only then does it decode into the voter's
-// selections.
+// Opens an audited ballot with the code from the voter's device (v43). The
+// public record holds only the ballot's public part: the hashable ballot as
+// the voter signed it, its ballot style, its hash, the voter's key and the
+// ballot box's Tracking ID v3 answer. The audit code holds the ballot ID and
+// the seed the voter's device drew. The checks, in order:
+//
+// 1. the hashable ballot hashes to the public part's hash;
+// 2. the ballot box's answer verifies under the policy's VRF and log-time
+//    keys (proof, ID and head0's signature), and its ID is the code's;
+// 3. the seed opens every ciphertext of the ballot, which then decodes.
+//
+// Nothing is shown until all three pass. The seed never leaves this browser.
 
-import {
-    trackingId,
-    verifyAuditableBallotCiphertext,
-    verifyAuditableMultiBallotCiphertext,
-} from "@sequentech/ui-core"
-import type {
-    IAuditableMultiBallot,
-    IAuditableSingleBallot,
-    IDecodedVoteContest,
-} from "@sequentech/ui-core"
-import {IBallotService, provideBallotService} from "../BallotService"
-import {ballotIdChars} from "./ballotId"
-import {ERecordEncoding, ERecordKind, TRecord} from "./ballotRecord"
+import * as sequentCore from "sequent-core"
+import type {IDecodedVoteContest} from "@sequentech/ui-core"
+import type {BallotTrackingV3, Policy} from "@vitrine/verify"
+import {bytesToHex, hexToBytes} from "./auditQr"
+import type {IVitrineSdk} from "./sdk"
 
 export enum EAuditOutcome {
-    /** The ballot is the one the Tracking ID names, and its ciphertext reproduces. */
+    /** All checks passed: the ballot is the code's, and the seed opened it. */
     VERIFIED = "verified",
-    /** The ballot is not the one the Tracking ID names, or its ciphertext does not reproduce. */
+    /** A check failed: the ballot is not the code's, or the seed doesn't open it. */
     MISMATCH = "mismatch",
     /** The checks could not run: nothing that says anything about the ballot. */
     NOT_VERIFIABLE = "not-verifiable",
 }
 
-export type TAudit =
-    | {outcome: EAuditOutcome.VERIFIED; selections: IDecodedVoteContest[]}
-    | {outcome: EAuditOutcome.MISMATCH}
-    | {outcome: EAuditOutcome.NOT_VERIFIABLE}
-
-export type TAuditedRecord = Extract<TRecord, {kind: ERecordKind.AUDITED}>
-
-export type TAuditService = Pick<
-    IBallotService,
-    | "hashBallot512"
-    | "hashMultiBallot"
-    | "decodeAuditableBallot"
-    | "decodeAuditableMultiBallot"
-    | "verifyAuditableBallotCiphertext"
-    | "verifyAuditableMultiBallotCiphertext"
-> & {
-    trackingId: (ballotHash: string, voterSigningPk?: string | null) => string
+/** Which check failed. */
+export enum EAuditFailure {
+    /** The hashable ballot doesn't hash to the public part's hash. */
+    HASH = "hash",
+    /** The ballot box's answer doesn't verify, or names another ID than the code. */
+    TRACKING = "tracking",
+    /** The seed doesn't open the ballot. */
+    SEED = "seed",
 }
 
-export const provideAuditService = (): TAuditService => {
-    const {hashBallot512, hashMultiBallot, decodeAuditableBallot, decodeAuditableMultiBallot} =
-        provideBallotService()
-    return {
-        hashBallot512,
-        hashMultiBallot,
-        decodeAuditableBallot,
-        decodeAuditableMultiBallot,
-        verifyAuditableBallotCiphertext,
-        verifyAuditableMultiBallotCiphertext,
-        trackingId,
+export type TAudit =
+    | {
+          outcome: EAuditOutcome.VERIFIED
+          selections: IDecodedVoteContest[]
+          /** The ballot style, to show the selections with. */
+          ballotStyle: unknown
+          /** The ballot as opened: its ciphertexts with their plaintexts and
+           * randomness, for the evidence file. */
+          opened: unknown
+      }
+    | {outcome: EAuditOutcome.MISMATCH; failure: EAuditFailure}
+    | {outcome: EAuditOutcome.NOT_VERIFIABLE}
+
+/** An audited ballot's public part, as Step's ballot locator answers it. */
+export interface IPublicPart {
+    version: 1
+    suite?: number
+    ballot_hash: string
+    /** The hashable ballot as the voter signed it, signature removed, as text. */
+    hashable_ballot: string
+    ballot_style: Record<string, unknown>
+    /** base64 DER, or null for a ballot without a voter key. */
+    voter_signing_pk?: string | null
+    tracking: BallotTrackingV3
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** The public part, when the value is one. */
+export const asPublicPart = (value: unknown): IPublicPart | undefined => {
+    const part = typeof value === "string" ? safeParse(value) : value
+    if (
+        !isObject(part) ||
+        part.version !== 1 ||
+        typeof part.ballot_hash !== "string" ||
+        typeof part.hashable_ballot !== "string" ||
+        !isObject(part.ballot_style) ||
+        !isObject(part.tracking)
+    ) {
+        return undefined
+    }
+    return part as unknown as IPublicPart
+}
+
+const safeParse = (text: string): unknown => {
+    try {
+        return JSON.parse(text)
+    } catch {
+        return undefined
     }
 }
 
-const hashOf = (service: TAuditService, record: TAuditedRecord): string =>
-    record.encoding === ERecordEncoding.MULTI_CONTEST
-        ? service.hashMultiBallot(record.ballot)
-        : service.hashBallot512(record.ballot)
+type TBinding = (...args: unknown[]) => unknown
 
-const reproduces = (service: TAuditService, record: TAuditedRecord): boolean =>
-    record.encoding === ERecordEncoding.MULTI_CONTEST
-        ? service.verifyAuditableMultiBallotCiphertext(record.ballot)
-        : service.verifyAuditableBallotCiphertext(record.ballot)
+/** The sequent-core bindings this needs. */
+export interface IOpenService {
+    hashHashableBallot: (hashable: string) => string
+    hashHashableMultiBallot: (hashable: string) => string
+    openHashableBallotWithSeed: (hashable: string, style: string, seedHex: string) => unknown
+    openHashableMultiBallotWithSeed: (hashable: string, style: string, seedHex: string) => unknown
+}
 
-const decode = (service: TAuditService, record: TAuditedRecord): IDecodedVoteContest[] | null =>
-    record.encoding === ERecordEncoding.MULTI_CONTEST
-        ? service.decodeAuditableMultiBallot(record.ballot)
-        : service.decodeAuditableBallot(record.ballot)
+const binding = (name: string): TBinding => {
+    const fn = (sequentCore as unknown as Record<string, TBinding | undefined>)[name]
+    if (typeof fn !== "function") throw new Error(`sequent-core has no ${name}`)
+    return fn
+}
 
-/** Checks an audited ballot against the Tracking ID it was opened by. Only a
- * ballot that passes both checks is decoded, so the selections of one that
- * does not are never at hand. A check that can't run -- a malformed ballot
- * style or public key, contests that don't fit the style -- is no evidence
- * against the ballot, and is told apart from one that fails. */
-export const auditBallot = (
-    service: TAuditService,
-    record: TAuditedRecord,
-    trackingId: string
+export const provideOpenService = (): IOpenService => ({
+    hashHashableBallot: (h) => binding("hash_hashable_ballot_js")(h) as string,
+    hashHashableMultiBallot: (h) => binding("hash_hashable_multi_ballot_js")(h) as string,
+    openHashableBallotWithSeed: (h, s, seed) =>
+        binding("open_hashable_ballot_with_seed_js")(h, s, seed),
+    openHashableMultiBallotWithSeed: (h, s, seed) =>
+        binding("open_hashable_multi_ballot_with_seed_js")(h, s, seed),
+})
+
+// An Ed25519 SubjectPublicKeyInfo is this prefix and the 32-byte key.
+const ED25519_SPKI_PREFIX = hexToBytes("302a300506032b6570032100")
+
+/** The voter's key as DER SubjectPublicKeyInfo, as the ballot box commits to
+ * it: raw 32 bytes or already DER, in base64. Empty without a key. */
+export const voterKeyDer = (voterSigningPk: string | null | undefined): Uint8Array => {
+    if (!voterSigningPk) return new Uint8Array(0)
+    const bytes = Uint8Array.from(atob(voterSigningPk.trim()), (c) => c.charCodeAt(0))
+    if (bytes.length === 32) {
+        const der = new Uint8Array(ED25519_SPKI_PREFIX.length + 32)
+        der.set(ED25519_SPKI_PREFIX, 0)
+        der.set(bytes, ED25519_SPKI_PREFIX.length)
+        return der
+    }
+    if (
+        bytes.length === ED25519_SPKI_PREFIX.length + 32 &&
+        ED25519_SPKI_PREFIX.every((b, i) => bytes[i] === b)
+    ) {
+        return bytes
+    }
+    throw new TypeError("the voter key is neither raw Ed25519 nor its SPKI")
+}
+
+export interface IOpenInput {
+    policy: Policy
+    eventId: string
+    electionId: string
+    part: IPublicPart
+    /** The code's ballot ID, 32 bytes. */
+    ballotId: Uint8Array
+    /** The code's seed, 32 bytes. */
+    seed: Uint8Array
+}
+
+/** A multi-contest hashable ballot holds its contests in one string. */
+const isMulti = (hashable: string): boolean => {
+    const parsed = safeParse(hashable)
+    return isObject(parsed) && typeof parsed.contests === "string"
+}
+
+/** Runs the three checks and, only when all pass, decodes the ballot. A check
+ * that can't run (a malformed public part, a policy without a VRF key) is no
+ * evidence against the ballot, and is told apart from one that fails. */
+export const openAuditedBallot = (
+    sdk: IVitrineSdk,
+    service: IOpenService,
+    i: IOpenInput
 ): TAudit => {
+    const notVerifiable = {outcome: EAuditOutcome.NOT_VERIFIABLE} as const
+    const mismatch = (failure: EAuditFailure): TAudit => ({
+        outcome: EAuditOutcome.MISMATCH,
+        failure,
+    })
+    const {part} = i
+    const multi = isMulti(part.hashable_ballot)
+    let hash: string
     try {
-        const expected = ballotIdChars(trackingId)
-        const hash = hashOf(service, record)
-        if (!expected || !hash) return {outcome: EAuditOutcome.NOT_VERIFIABLE}
-        // The Tracking ID digests the ballot's hash with the key that signed
-        // it; a ballot without a key digests an empty one.
-        const computed = ballotIdChars(
-            service.trackingId(hash, record.ballot.voter_signing_pk ?? null)
-        )
-        if (!computed) return {outcome: EAuditOutcome.NOT_VERIFIABLE}
-        if (computed !== expected || !reproduces(service, record)) {
-            return {outcome: EAuditOutcome.MISMATCH}
-        }
-        const selections = decode(service, record)
-        return selections
-            ? {outcome: EAuditOutcome.VERIFIED, selections}
-            : {outcome: EAuditOutcome.NOT_VERIFIABLE}
+        hash = (
+            multi
+                ? service.hashHashableMultiBallot(part.hashable_ballot)
+                : service.hashHashableBallot(part.hashable_ballot)
+        ).toLowerCase()
     } catch (error) {
-        console.error("Failed to check the audited ballot:", error)
-        return {outcome: EAuditOutcome.NOT_VERIFIABLE}
+        console.error("Failed to hash the audited ballot:", error)
+        return notVerifiable
+    }
+    if (hash !== part.ballot_hash.trim().toLowerCase()) return mismatch(EAuditFailure.HASH)
+
+    let digest: Uint8Array
+    let voterKey: Uint8Array
+    try {
+        digest = hexToBytes(hash, 32)
+        voterKey = voterKeyDer(part.voter_signing_pk)
+    } catch {
+        return notVerifiable
+    }
+    const tracking = sdk.verify.verifyTrackingAnswer({
+        policy: i.policy,
+        eventId: i.eventId,
+        electionId: i.electionId,
+        suite: 1,
+        digest,
+        voterKey,
+        answer: part.tracking,
+    })
+    if (!tracking.ok) {
+        return tracking.reason === "no-vrf-key" ? notVerifiable : mismatch(EAuditFailure.TRACKING)
+    }
+    if (bytesToHex(tracking.id) !== bytesToHex(i.ballotId)) {
+        return mismatch(EAuditFailure.TRACKING)
+    }
+
+    let opened: unknown
+    try {
+        const style = JSON.stringify(part.ballot_style)
+        const seed = bytesToHex(i.seed)
+        opened = multi
+            ? service.openHashableMultiBallotWithSeed(part.hashable_ballot, style, seed)
+            : service.openHashableBallotWithSeed(part.hashable_ballot, style, seed)
+    } catch {
+        // The bindings fail when a ciphertext doesn't reproduce from the seed.
+        return mismatch(EAuditFailure.SEED)
+    }
+    const result = typeof opened === "string" ? safeParse(opened) : opened
+    if (!isObject(result) || !Array.isArray(result.decoded_contests)) return notVerifiable
+    if (typeof result.ballot_hash === "string" && result.ballot_hash.toLowerCase() !== hash) {
+        return mismatch(EAuditFailure.SEED)
+    }
+    return {
+        outcome: EAuditOutcome.VERIFIED,
+        selections: result.decoded_contests as IDecodedVoteContest[],
+        ballotStyle: part.ballot_style,
+        opened: result.auditable_ballot,
     }
 }

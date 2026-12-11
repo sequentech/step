@@ -45,8 +45,8 @@ export const groupBallotId = (value: string): string =>
     ballotIdGroups(value).join(BALLOT_ID_SEPARATOR)
 
 /** The short ID: the first two groups, `FTBE-MHRX`. */
-export const shortBallotId = (value: string): string =>
-    groupBallotId(ballotIdChars(value).slice(0, SHORT_BALLOT_ID_LENGTH))
+export const shortBallotId = (value: string, length: number = SHORT_BALLOT_ID_LENGTH): string =>
+    groupBallotId(ballotIdChars(value).slice(0, length))
 
 /** Whether the input is a short ID, a full one, or neither. */
 export const ballotIdInput = (value: string): EBallotIdInput => {

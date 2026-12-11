@@ -19,6 +19,7 @@ import ballotStyles from "./store/ballotStyles/ballotStylesSlice"
 import FakeKeycloak, {resetKeycloak} from "./__mocks__/keycloak"
 import {resetSequentCore} from "./__mocks__/sequentCore"
 import {IDS, recordSequentCore, singleContestBallot} from "./__mocks__/auditableBallots"
+import {auditFragment} from "./services/vitrine/auditQr"
 
 jest.mock("keycloak-js", () => jest.requireActual("./__mocks__/keycloak"))
 jest.mock("react-dom/client", () => {
@@ -407,17 +408,23 @@ describe("with authentication disabled", () => {
     })
 })
 
-describe("the audited ballot route", () => {
-    const audited = (policy = `sha256:${"ab".repeat(32)}`) =>
-        `${voterEvent}/election/${IDS.election}/audited#id=${singleContestBallot().trackingId}&policy=${policy}`
+describe("the audit route", () => {
+    const code = auditFragment({
+        tenantId: IDS.tenant,
+        eventId: IDS.event,
+        electionId: IDS.election,
+        ballotId: new Uint8Array(32).fill(7),
+        seed: new Uint8Array(32).fill(9),
+        policyHash: new Uint8Array(32).fill(0xab),
+    })
 
     it.each([false, true])(
-        "opens on the hub's own page, without signing in, with auth disabled=%s",
+        "opens an audit code on the hub's own page, without signing in, with auth disabled=%s",
         async (disabled) => {
             services = serve({DISABLE_AUTH: disabled})
-            launch(audited())
+            launch(`/audit#${code}`)
 
-            // The event's config has no policy with the link's ID.
+            // The event's config has no policy with the code's hash.
             expect(
                 await screen.findByRole("heading", {
                     name: "The election’s policy couldn’t be found",
@@ -427,14 +434,26 @@ describe("the audited ballot route", () => {
             expect(screen.getByRole("heading", {name: "Checked in your browser"})).toBeVisible()
             expect(screen.queryByRole("heading", {name: "Page not found"})).toBeNull()
             expect(screen.queryByRole("contentinfo")).toBeNull()
-            expect(location()).toBe(`${voterEvent}/election/${IDS.election}/audited`)
+            expect(location()).toBe("/audit")
             expect(FakeKeycloak.instances).toHaveLength(0)
             expect(services.graphql).toHaveLength(0)
-            // It asked the event's public config for the policy.
+            // It asked the event's public config for the policy, and sent
+            // nothing of the code.
             expect(fetch).toHaveBeenCalledWith(
                 `https://s3.test/public/tenant-${IDS.tenant}/event-${IDS.event}/election_event_config.json`,
                 expect.objectContaining({credentials: "omit"})
             )
         }
     )
+
+    it("asks to scan the code on the voting screen at the address before v43", async () => {
+        services = serve({DISABLE_AUTH: true})
+        launch(
+            `${voterEvent}/election/${IDS.election}/audited#id=${singleContestBallot().trackingId}&policy=sha256:${"ab".repeat(32)}`
+        )
+        expect(
+            await screen.findByRole("heading", {name: "Scan the code on your voting screen"})
+        ).toBeVisible()
+        expect(FakeKeycloak.instances).toHaveLength(0)
+    })
 })

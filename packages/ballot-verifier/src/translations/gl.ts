@@ -135,7 +135,8 @@ const galegoTranslation: TranslationType = {
                     "Os recibos compróbanse coa política de confianza que publicou a autoridade electoral. Indícaa aquí, co seu texto ou o seu enderezo https, tal como figura no anuncio oficial da elección.",
                 fromLink:
                     "A ligazón do recibo indica onde está a súa política de confianza. Antes de fixala neste dispositivo, compara os catro primeiros grupos do seu ID de política co anuncio oficial da elección.",
-                compareGroups: "Compara os catro primeiros grupos, en negra, co anuncio. As ferramentas comparan os 13.",
+                compareGroups:
+                    "Compara os catro primeiros grupos, en negra, co anuncio. As ferramentas comparan os 13.",
                 inputLabel: "Política de confianza ou o seu enderezo",
                 inputPlaceholder: "Pega a política ou o seu enderezo https",
                 load: "Cargar a política",
@@ -355,16 +356,16 @@ const galegoTranslation: TranslationType = {
                     failed: "A proba do rexistro para esta auditoría non é válida.",
                 },
                 secret: {
-                    title: "O segredo corresponde á papeleta",
-                    text: "Ao volver cifrar con el obtense a mesma papeleta, byte a byte.",
+                    title: "O código coincide coa papeleta",
+                    text: "A resposta asinada da urna nomea esta papeleta, e o seu ID é o do seu código.",
                     waiting: "Compróbase cando se comprobe o rexistro.",
-                    failed: "Ao volver cifrar con el non se obtén esta papeleta.",
+                    failed: "O seu código nomea outra papeleta distinta desta.",
                 },
                 decoded: {
-                    title: "Descodificada",
-                    text: "As opcións da esquerda, segundo o deseño de papeleta publicado da elección.",
-                    waiting: "Só cando o segredo corresponda.",
-                    failed: "Non se puido descodificar.",
+                    title: "Aberta co seu código",
+                    text: "O segredo do seu código abriu cada opción cifrada. Están á esquerda.",
+                    waiting: "Só cando o código coincida.",
+                    failed: "O segredo do seu código non abre esta papeleta.",
                 },
             },
             note: {
@@ -374,32 +375,32 @@ const galegoTranslation: TranslationType = {
             },
             states: {
                 "bad-link": {
-                    title: "Esta ligazón non está completa",
-                    text: "Precisa o ID de seguimento completo da papeleta e o ID de política da elección. Ábrea de novo desde o sitio de votación.",
+                    title: "Isto non é un código de auditoría",
+                    text: "Escanee de novo o código da súa pantalla de votación, ou abra o ficheiro que gardou con el.",
                 },
                 "no-policy": {
                     title: "Non se atopou a política da elección",
-                    text: "Esta páxina só comproba unha papeleta coa política que indica a ligazón, e non puido obtela da elección. Téntao máis tarde.",
+                    text: "Esta páxina só comproba unha papeleta coa política que nomea o seu código, e non puido obtela da elección. Ténteo máis tarde.",
                 },
                 "other-election": {
-                    title: "Esta ligazón é doutra elección",
-                    text: "A política que indica a ligazón non cobre esta elección, así que a papeleta non se pode comprobar con ela.",
+                    title: "Este código é doutra elección",
+                    text: "A política que nomea o seu código non cobre esta elección, así que non se pode comprobar a papeleta con ela.",
                 },
                 "not-found": {
                     title: "Non hai ningunha papeleta con este ID de seguimento",
-                    text: "O rexistro público da elección non ten ningunha papeleta con este ID de seguimento. Comproba que a ligazón está completa ou téntao de novo nun minuto.",
+                    text: "O rexistro público da elección non ten ningunha papeleta con este Tracking ID. Comprobe que escaneou o código enteiro, ou ténteo de novo nun minuto.",
                 },
                 "cast": {
                     title: "Esta papeleta emitiuse, non se auditou",
-                    text: "Só se pode descodificar unha papeleta auditada. Unha papeleta emitida segue cifrada, así que ninguén ve como se votou, nin aquí nin noutro sitio.",
+                    text: "Só se pode abrir unha papeleta auditada. Unha papeleta emitida segue cifrada, así que ninguén ve como se votou, nin aquí nin noutro sitio.",
                 },
                 "pending": {
                     title: "Esta papeleta aínda non está auditada",
                     text: "O rexistro público ten esta papeleta, pero aínda non a súa auditoría. Téntao de novo nun minuto.",
                 },
                 "no-content": {
-                    title: "A papeleta auditada aínda non está publicada",
-                    text: "O rexistro público ten a auditoría desta papeleta, pero non a papeleta e o seu segredo, así que aínda non se pode descodificar aquí. Téntao máis tarde.",
+                    title: "A papeleta auditada aínda non está dispoñible",
+                    text: "O rexistro público ten a auditoría desta papeleta, pero aínda non a papeleta cifrada, así que non se pode abrir aquí. Ténteo máis tarde.",
                 },
                 "unavailable": {
                     title: "Non se puido comprobar a papeleta",
@@ -411,17 +412,25 @@ const galegoTranslation: TranslationType = {
                 },
                 "mismatch": {
                     title: "Auditoría fallida",
-                    text: "A papeleta do rexistro público non é a que indica o seu ID de seguimento, ou o segredo que publicou o portal non a reproduce. Non votes no dispositivo desde o que auditaches e avisa á autoridade electoral.",
+                    text: "A papeleta do rexistro público non é a que nomea o seu código, ou o segredo do seu código non a abre. Non vote no dispositivo desde o que auditou e avise á autoridade electoral.",
                 },
                 "unchecked": {
                     title: "Non se puido comprobar a auditoría",
                     text: "Esta páxina non puido comprobar esta papeleta auditada, polo que non se mostra ningunha opción. Téntao máis tarde ou noutro dispositivo.",
                 },
+                "newer-code": {
+                    title: "Este código é máis novo ca esta páxina",
+                    text: "O seu código de auditoría é dunha versión máis nova. Ábrao cun verificador de papeletas actualizado, como o que ofrece a súa pantalla de votación.",
+                },
+                "scan-code": {
+                    title: "Escanee o código da súa pantalla de votación",
+                    text: "Unha papeleta auditada agora só se abre co código que mostra a súa pantalla de votación tras unha auditoría. Escanéeo con outro dispositivo, ou abra o ficheiro que gardou con el.",
+                },
             },
             compare: {
                 kicker: "Auditoría da papeleta",
                 title: "Comproba que a túa papeleta se cifrou como elixiches",
-                note: "Esta é a papeleta que auditaches, descodificada polo teu navegador. Só ti sabes o que elixiches, así que só ti podes facer esta comprobación.",
+                note: "Esta é a papeleta que auditou, aberta polo seu navegador co código da súa pantalla de votación. Só vostede sabe o que escolleu, así que só vostede pode facer esta comprobación.",
                 steps: {
                     label: "Como funciona a comprobación",
                     encrypted: {
@@ -429,15 +438,15 @@ const galegoTranslation: TranslationType = {
                         text: "O portal cifrou as túas opcións e deulle á papeleta o seu ID de seguimento, antes de que decidiras auditala.",
                     },
                     decoded: {
-                        title: "Descodificada no teu navegador",
-                        text: "A papeleta e o segredo que publicou o portal veñen do rexistro público. Esta páxina descodificou unha co outro.",
+                        title: "Aberta no seu navegador",
+                        text: "A papeleta cifrada vén do rexistro público. O seu segredo vén só do código da súa pantalla de votación. Esta páxina abriu unha co outro.",
                     },
                     compare: {
                         title: "Comparas ti",
                         text: "Mira as opcións de abaixo. Son as que fixeches?",
                     },
                 },
-                choices: "Opcións descodificadas desta papeleta",
+                choices: "Opcións abertas desta papeleta",
                 question: "Coinciden co que elixiches?",
                 yes: "Si, coinciden",
                 no: "Non, hai algo diferente",
@@ -449,7 +458,7 @@ const galegoTranslation: TranslationType = {
                 },
                 mismatch: {
                     title: "Non votes neste dispositivo",
-                    text: "O que se cifrou non é o que elixiches, así que este dispositivo ou o portal de votación poden ter sido manipulados. O teu navegador gardou a proba: a papeleta cifrada do rexistro público, o segredo que revelou o portal e o que descodifica.",
+                    text: "O que se cifrou non é o que escolleu, así que este dispositivo ou o portal de votación poden ter sido manipulados. O seu navegador gardou as probas: a papeleta cifrada do rexistro público, o segredo do seu código e o que se abre con eles.",
                     report: "Avisa a autoridade electoral",
                     reportNoContact: "Avisa a autoridade electoral.",
                     fromPolicy: "Da política publicada da elección, non desta páxina.",
@@ -473,7 +482,7 @@ const galegoTranslation: TranslationType = {
                     },
                     spent: {
                         question: "Por que non pode contar esta papeleta?",
-                        answer: "Co segredo revelado, a papeleta amosa como votaches. Para manter o teu voto en segredo, unha papeleta auditada nunca se emite.",
+                        answer: "O seu segredo, no seu código, mostra como votou. Para manter o seu voto en segredo, unha papeleta auditada nunca se emite.",
                     },
                     differ: {
                         question: "E se non coinciden?",

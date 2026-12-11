@@ -9,7 +9,6 @@
 
 import type {IDecodedVoteContest} from "@sequentech/ui-core"
 import type {Policy} from "@vitrine/verify"
-import type {TAuditedRecord} from "./ballotAudit"
 import {ballotIdChars, groupBallotId, SHORT_BALLOT_ID_LENGTH} from "./ballotId"
 
 export const EVIDENCE_MEDIA_TYPE = "application/json"
@@ -18,21 +17,21 @@ const EVIDENCE_TYPE = "ballot-audit-evidence"
 
 /** What the file says about itself, for whoever opens it. */
 const EVIDENCE_ABOUT =
-    "Evidence from a ballot audit. record is the audited ballot as the election's public record holds it: " +
-    "each contest in contests carries its ciphertext and the secret (plaintext and randomness) that the " +
-    "voting portal revealed when the voter chose to audit. decoded is what the voter's browser read from it."
+    "Evidence from a ballot audit. record is the audited ballot as this browser opened it, from the " +
+    "election's public record and the audit code on the voter's screen: each contest carries its " +
+    "ciphertext and the plaintext and randomness the code's seed gives. decoded is what it reads as."
 
 export interface IAuditEvidenceInput {
     /** The audited ballot's full Tracking ID. */
     ballotId: string
-    /** The audited ballot, as the record holds it. */
-    record: TAuditedRecord
+    /** The audited ballot, as this browser opened it. */
+    record: unknown
     /** What the browser decoded the ballot into. */
     selections: IDecodedVoteContest[]
 }
 
-/** The evidence as a JSON file's text: the encrypted ballot and the secret
- * the portal revealed, exactly as the record has them, and the choices they
+/** The evidence as a JSON file's text: the encrypted ballot with the
+ * plaintexts and randomness the audit code opened, and the choices they
  * decode to. */
 export const auditEvidence = ({ballotId, record, selections}: IAuditEvidenceInput): string =>
     JSON.stringify(
@@ -40,7 +39,7 @@ export const auditEvidence = ({ballotId, record, selections}: IAuditEvidenceInpu
             type: EVIDENCE_TYPE,
             about: EVIDENCE_ABOUT,
             trackingId: groupBallotId(ballotId),
-            record: record.ballot,
+            record,
             decoded: selections,
         },
         null,

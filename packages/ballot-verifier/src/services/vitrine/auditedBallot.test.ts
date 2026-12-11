@@ -27,7 +27,7 @@ import {
     TRACKING_ID,
 } from "../../fixtures/vitrine"
 import {
-    auditedBallotLink,
+    auditedFromPayload,
     auditedReference,
     ballotStage,
     bucketServers,
@@ -39,7 +39,6 @@ import {
     hubIdentity,
     loadAuditedPolicy,
     locateBallot,
-    parseAuditedFragment,
     publicConfigUrl,
 } from "./auditedBallot"
 import {examinePolicy, PINNED_POLICIES_KEY} from "./policies"
@@ -77,41 +76,14 @@ const config = (policy: string, ids = IDS) =>
         election_event_presentation: {vitrine: {policy}},
     })
 
-describe("parseAuditedFragment", () => {
-    it("reads the full Tracking ID and the policy ID", () => {
-        expect(parseAuditedFragment(`#id=${TRACKING_ID}&policy=${POLICY_ID}`)).toEqual({
-            trackingId: TRACKING_ID,
-            policyId: POLICY_ID,
-        })
-        // Without its dashes, in lower case, and a policy ID in upper case.
-        expect(
-            parseAuditedFragment(`id=${CHARS.toLowerCase()}&policy=${POLICY_ID.toUpperCase()}`)
-        ).toEqual({trackingId: TRACKING_ID, policyId: POLICY_ID})
-    })
-
-    it.each([
-        ["no fragment", ""],
-        ["no policy", `#id=${TRACKING_ID}`],
-        ["no Tracking ID", `#policy=${POLICY_ID}`],
-        ["a short Tracking ID", `#id=${TRACKING_ID.slice(0, 9)}&policy=${POLICY_ID}`],
-        ["a policy ID that isn't SHA-256", `#id=${TRACKING_ID}&policy=sha512:${"ab".repeat(32)}`],
-        ["a short policy ID", `#id=${TRACKING_ID}&policy=sha256:abcd`],
-    ])("takes nothing from %s", (_, hash) => {
-        expect(parseAuditedFragment(hash)).toBeUndefined()
-    })
-})
-
-describe("auditedBallotLink", () => {
-    it("links to the hub's verifier, with the ballot in the fragment", () => {
-        const link = {trackingId: CHARS, policyId: POLICY_ID}
-        const url = auditedBallotLink("https://hub.example/verify", IDS, link)
-        expect(url).toBe(
-            `https://hub.example/verify/tenant/${TENANT_ID}/event/${EVENT_ID}/election/${ELECTION_ID}/audited#id=${TRACKING_ID}&policy=${POLICY_ID}`
-        )
-        expect(auditedBallotLink("https://hub.example/verify/", IDS, link)).toBe(url)
-        expect(parseAuditedFragment(new URL(url).hash)).toEqual({
-            trackingId: TRACKING_ID,
-            policyId: POLICY_ID,
+describe("auditedFromPayload", () => {
+    it("reads the election, the policy ID, the ballot ID and the seed from the code", () => {
+        const ballotId = new Uint8Array(32).fill(1)
+        const seed = new Uint8Array(32).fill(2)
+        const policyHash = new Uint8Array(32).fill(0xab)
+        expect(auditedFromPayload({...IDS, ballotId, seed, policyHash})).toEqual({
+            ids: IDS,
+            link: {policyId: POLICY_ID, ballotId, seed},
         })
     })
 })
@@ -323,6 +295,42 @@ describe("ballotStage", () => {
         expect(Array.from(ref.entry)).toEqual(Array.from(s.entry))
         expect(ref.log).toBe("ballots")
     })
+
+    it("rebuilds a ballots/v2 audited entry when the policy's log writes them", () => {
+        const policy = {
+            id: POLICY_ID,
+            logs: new Map([["ballots", {profiles: [{tag: verify.ELECTION_TAG_V2}]}]]),
+        } as unknown as Policy
+        const view = {policy} as Parameters<typeof auditedReference>[1]
+        const m = match("received", "audited")
+        const ref = auditedReference(
+            sdk,
+            view,
+            m,
+            {index: 7, stage: "audited", acceptedAt: AUDITED_AT},
+            "https://hub.example/v/"
+        )
+        expect(Array.from(ref.entry)).toEqual(
+            Array.from(
+                verify.buildElectionEntryV2({
+                    eventId: m.event,
+                    electionId: m.election,
+                    stage: "audited",
+                    ballotId: m.ballotId,
+                    acceptedAt: AUDITED_AT,
+                })
+            )
+        )
+        expect(ref.entry).not.toEqual(
+            pure.entries.buildElectionEntry({
+                eventId: m.event,
+                electionId: m.election,
+                stage: "audited",
+                ballotId: m.ballotId,
+                acceptedAt: AUDITED_AT,
+            })
+        )
+    })
 })
 
 describe("locateBallot", () => {
@@ -332,11 +340,11 @@ describe("locateBallot", () => {
     it("asks for the whole Tracking ID, with no credentials", async () => {
         net.serve(
             GRAPHQL,
-            answer({status: "found", ballot_id: TRACKING_ID, content: "{}"}),
+            answer({status: "found", ballot_id: TRACKING_ID, public_part: {version: 1}}),
             200,
             "POST"
         )
-        expect(await locate()).toEqual({kind: ELocateKind.FOUND, content: "{}"})
+        expect(await locate()).toEqual({kind: ELocateKind.FOUND, publicPart: {version: 1}})
         const [call] = net.calls
         expect(call.init).toMatchObject({method: "POST", credentials: "omit"})
         expect(JSON.parse(String(call.init?.body)).variables).toEqual({
@@ -349,12 +357,20 @@ describe("locateBallot", () => {
     it("takes no other ballot's record", async () => {
         net.serve(
             GRAPHQL,
-            answer({status: "found", ballot_id: OTHER_TRACKING_ID, content: "{}"}),
+            answer({status: "found", ballot_id: OTHER_TRACKING_ID, public_part: {version: 1}}),
             200,
             "POST"
         )
         expect((await locate()).kind).toBe(ELocateKind.NOT_FOUND)
         net.serve(GRAPHQL, answer({status: "not-found"}), 200, "POST")
+        expect((await locate()).kind).toBe(ELocateKind.NOT_FOUND)
+        // A cast ballot's content is never taken for an audited one.
+        net.serve(
+            GRAPHQL,
+            answer({status: "found", ballot_id: TRACKING_ID, content: "{}", public_part: null}),
+            200,
+            "POST"
+        )
         expect((await locate()).kind).toBe(ELocateKind.NOT_FOUND)
     })
 

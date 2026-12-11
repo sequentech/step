@@ -2,13 +2,14 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The audited ballot screen (design boards HubAudit and PhoneHubAudit): a
-// transparency hub's ballot verifier, opened from the voting portal's audit
-// screen with the ballot's full Tracking ID and the election's policy ID in
-// the fragment. It needs no login and no file: it finds the ballot in the
-// public record, checks its audit there, checks that the secret the portal
-// published matches the ballot, decodes it in this browser, and asks the
-// voter whether the choices are theirs. The answer stays in this browser.
+// The audit screen (design boards HubAudit and PhoneHubAudit, v43): a
+// transparency hub's ballot verifier, opened from the audit code on the
+// voting portal's audit screen, `audit#v1.<base64url>`. It needs no login: it
+// finds the ballot in the public record, checks its audit there, checks that
+// the ballot is the one the code names, opens it with the code's seed in this
+// browser, and asks the voter whether the choices are theirs. The answer
+// stays in this browser. The old route, `.../audited#id=`, says to scan the
+// code on the voting screen.
 
 import React, {useContext, useMemo} from "react"
 import {useLocation, useParams} from "react-router-dom"
@@ -16,6 +17,7 @@ import Box from "@mui/material/Box"
 import ButtonBase from "@mui/material/ButtonBase"
 import CircularProgress from "@mui/material/CircularProgress"
 import {useTranslation} from "react-i18next"
+import type {IBallotStyle} from "@sequentech/ui-core"
 import {AuditCompare} from "../components/Audited/AuditCompare"
 import {DecodedContests} from "../components/Audited/DecodedContests"
 import {FullTrackingId} from "../components/Audited/FullTrackingId"
@@ -29,7 +31,8 @@ import {
     EVIDENCE_MEDIA_TYPE,
 } from "../services/vitrine/auditEvidence"
 import {EAuditOutcome} from "../services/vitrine/ballotAudit"
-import {IAuditedIds, parseAuditedFragment} from "../services/vitrine/auditedBallot"
+import {EAuditCodeProblem, parseAuditFragment} from "../services/vitrine/auditQr"
+import {auditedFromPayload, IAuditedIds, IAuditedLink} from "../services/vitrine/auditedBallot"
 import {shortBallotId} from "../services/vitrine/ballotId"
 import {saveTextFile} from "../services/vitrine/file"
 import {
@@ -45,6 +48,8 @@ const KEYS = "auditedScreen"
 /** The phases that end in a card instead of the comparison, and its tone. */
 const PROBLEM_PHASES: Readonly<Partial<Record<EAuditedPhase, "info" | "problem">>> = {
     [EAuditedPhase.BAD_LINK]: "info",
+    [EAuditedPhase.NEWER_CODE]: "info",
+    [EAuditedPhase.SCAN_CODE]: "info",
     [EAuditedPhase.NO_POLICY]: "info",
     [EAuditedPhase.OTHER_ELECTION]: "info",
     [EAuditedPhase.NOT_FOUND]: "info",
@@ -367,17 +372,59 @@ export interface IAuditedScreenProps {
     deps?: Partial<IAuditedDeps>
 }
 
+interface IAuditBodyProps extends IAuditedScreenProps {
+    ids: IAuditedIds
+    link: IAuditedLink | undefined
+    noLink?: EAuditedPhase
+}
+
+/** The `/audit` route: opens the audit code in the fragment. */
+export const AuditScanScreen: React.FC<IAuditedScreenProps> = ({deps}) => {
+    const {hash} = useLocation()
+    const code = useMemo(() => parseAuditFragment(hash), [hash])
+    const opened = useMemo(() => (code.ok ? auditedFromPayload(code.payload) : undefined), [code])
+    return (
+        <AuditBody
+            ids={opened?.ids ?? NO_IDS}
+            link={opened?.link}
+            {...(code.ok
+                ? {}
+                : {
+                      noLink:
+                          code.problem === EAuditCodeProblem.NEWER
+                              ? EAuditedPhase.NEWER_CODE
+                              : EAuditedPhase.BAD_LINK,
+                  })}
+            {...(deps ? {deps} : {})}
+        />
+    )
+}
+
+/** The route before v43, whose links named only a Tracking ID: the ballot can
+ * only be opened with the code on the voting screen now. */
 export const AuditedScreen: React.FC<IAuditedScreenProps> = ({deps}) => {
+    const {tenantId = "", eventId = "", electionId = ""} = useParams()
+    const ids = useMemo(() => ({tenantId, eventId, electionId}), [tenantId, eventId, electionId])
+    return (
+        <AuditBody
+            ids={ids}
+            link={undefined}
+            noLink={EAuditedPhase.SCAN_CODE}
+            {...(deps ? {deps} : {})}
+        />
+    )
+}
+
+const NO_IDS: IAuditedIds = {tenantId: "", eventId: "", electionId: ""}
+
+const AuditBody: React.FC<IAuditBodyProps> = ({ids, link, noLink, deps}) => {
     const {t, i18n} = useTranslation()
     const {globalSettings} = useContext(SettingsContext)
-    const {tenantId = "", eventId = "", electionId = ""} = useParams()
-    const {hash} = useLocation()
-    const link = useMemo(() => parseAuditedFragment(hash), [hash])
-    const ids = useMemo(() => ({tenantId, eventId, electionId}), [tenantId, eventId, electionId])
     const audited = useAuditedBallot(
         {
             ids,
             link,
+            ...(noLink ? {noLink} : {}),
             publicBucketUrl: globalSettings.PUBLIC_BUCKET_URL,
             graphqlUrl: globalSettings.HASURA_URL,
             ...(globalSettings.HUB_NAME ? {hubName: globalSettings.HUB_NAME} : {}),
@@ -385,7 +432,7 @@ export const AuditedScreen: React.FC<IAuditedScreenProps> = ({deps}) => {
         deps
     )
     const language = i18n.resolvedLanguage || i18n.language || "en"
-    const {phase, record, audit, view} = audited
+    const {phase, audit, view, trackingId, shortLen} = audited
     const tone = PROBLEM_PHASES[phase]
     const verified = audit?.outcome === EAuditOutcome.VERIFIED ? audit : undefined
     const tagged =
@@ -395,32 +442,34 @@ export const AuditedScreen: React.FC<IAuditedScreenProps> = ({deps}) => {
         phase === EAuditedPhase.UNCHECKED
 
     let body: React.ReactNode
-    if (phase === EAuditedPhase.READY && record && verified && link) {
+    if (phase === EAuditedPhase.READY && verified && trackingId) {
         const contact = authorityContact(view?.policy)
         const saveEvidence = () =>
             saveTextFile(
-                evidenceFileName(link.trackingId),
+                evidenceFileName(trackingId),
                 auditEvidence({
-                    ballotId: link.trackingId,
-                    record,
+                    ballotId: trackingId,
+                    record: verified.opened,
                     selections: verified.selections,
                 }),
                 EVIDENCE_MEDIA_TYPE
             )
         body = (
-            <AuditCompare
-                ballotId={link.trackingId}
-                backHref={votingSiteUrl(globalSettings.VOTING_PORTAL_URL, ids)}
-                onSaveEvidence={saveEvidence}
-                {...(contact ? {contact} : {})}
-            >
-                <DecodedContests
-                    ballotStyle={record.ballot.config}
-                    selections={verified.selections}
-                    language={language}
-                    publicBucketUrl={globalSettings.PUBLIC_BUCKET_URL}
-                />
-            </AuditCompare>
+            <Box className="audit-scan-result">
+                <AuditCompare
+                    ballotId={trackingId}
+                    backHref={votingSiteUrl(globalSettings.VOTING_PORTAL_URL, ids)}
+                    onSaveEvidence={saveEvidence}
+                    {...(contact ? {contact} : {})}
+                >
+                    <DecodedContests
+                        ballotStyle={verified.ballotStyle as IBallotStyle}
+                        selections={verified.selections}
+                        language={language}
+                        publicBucketUrl={globalSettings.PUBLIC_BUCKET_URL}
+                    />
+                </AuditCompare>
+            </Box>
         )
     } else if (tone) {
         body = (
@@ -433,7 +482,6 @@ export const AuditedScreen: React.FC<IAuditedScreenProps> = ({deps}) => {
     } else {
         body = <Loading />
     }
-
     return (
         <Box
             className="audited-screen"
@@ -484,18 +532,18 @@ export const AuditedScreen: React.FC<IAuditedScreenProps> = ({deps}) => {
                             }}
                         >
                             {t(`${KEYS}.title`)}
-                            {link ? (
+                            {trackingId ? (
                                 <>
                                     {" "}
                                     <Box component="span" sx={{fontFamily: MONO}}>
-                                        {shortBallotId(link.trackingId)}
+                                        {shortBallotId(trackingId, shortLen)}
                                     </Box>
                                 </>
                             ) : null}
                         </Box>
                         {tagged ? <StatusTag label={t(`${KEYS}.tag`)} /> : null}
                     </Box>
-                    {link ? <FullTrackingId ballotId={link.trackingId} /> : null}
+                    {trackingId ? <FullTrackingId ballotId={trackingId} /> : null}
                     <Box sx={{mt: "20px"}}>{body}</Box>
                 </Box>
                 <Box
