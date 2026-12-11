@@ -357,6 +357,7 @@ describe("the audit screen", () => {
         expect(checkStates()).toEqual({record: "done", secret: "failed", decoded: "waiting"})
         expect(sequentCore.open_hashable_ballot_with_seed_js).not.toHaveBeenCalled()
         expect(screen.queryByText("Alice Example")).toBeNull()
+        expect(screen.queryByText("auditedScreen.tag")).toBeNull()
     })
 
     it("fails the audit when the code's seed doesn't open the ballot", async () => {
@@ -368,6 +369,7 @@ describe("the audit screen", () => {
         expect(state).toHaveClass("audited-state-mismatch")
         expect(checkStates()).toEqual({record: "done", secret: "done", decoded: "failed"})
         expect(screen.queryByText("Alice Example")).toBeNull()
+        expect(screen.queryByText("auditedScreen.tag")).toBeNull()
     })
 
     it("says so when the locator doesn't have the audited ballot yet", async () => {

@@ -435,11 +435,9 @@ const AuditBody: React.FC<IAuditBodyProps> = ({ids, link, noLink, deps}) => {
     const {phase, audit, view, trackingId, shortLen} = audited
     const tone = PROBLEM_PHASES[phase]
     const verified = audit?.outcome === EAuditOutcome.VERIFIED ? audit : undefined
-    const tagged =
-        phase === EAuditedPhase.READY ||
-        phase === EAuditedPhase.MISMATCH ||
-        phase === EAuditedPhase.NO_CONTENT ||
-        phase === EAuditedPhase.UNCHECKED
+    // The Audited tag only where the log proves the ballot audited and nothing
+    // failed or went unchecked: never next to a mismatch or an unchecked page.
+    const tagged = phase === EAuditedPhase.READY || phase === EAuditedPhase.NO_CONTENT
 
     let body: React.ReactNode
     if (phase === EAuditedPhase.READY && verified && trackingId) {
