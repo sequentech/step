@@ -40,7 +40,12 @@ const meta = {
         await graphql.ready
     },
     render: ({roles}) => (
-        <AdminStoryProvider boundary={graphql} dataProvider={data.provider} roles={roles}>
+        <AdminStoryProvider
+            boundary={graphql}
+            dataProvider={data.provider}
+            roles={roles}
+            auth={{isGoldUser: () => true}}
+        >
             <RecordContextProvider value={eventRecord()}>
                 <LockdownOnlyPublishTab />
             </RecordContextProvider>

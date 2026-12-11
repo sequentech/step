@@ -96,7 +96,8 @@ async function openSchedule(page: Page, portal: PortalServices) {
 }
 
 test.describe("schedule administrator", () => {
-    test.use({roles: writerRoles})
+    // Saving or removing a schedule needs a gold login.
+    test.use({roles: writerRoles, acr: "gold"})
 
     test("lists scheduled events of the event's elections with readable dates", async ({
         page,
