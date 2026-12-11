@@ -5,6 +5,7 @@
 package sequent.keycloak.protocol.oidc.mappers;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
@@ -14,6 +15,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
@@ -44,9 +46,9 @@ class AuthorizedElectionsUserAttributeMapperTest {
   void setUp() throws Exception {
     mapper = spy(new AuthorizedElectionsUserAttributeMapper());
     doReturn(ELECTIONS).when(mapper).getAllElectionsFromElectionEvent(EVENT_ID, TENANT_ID);
-    doReturn(Map.of("area-1", List.of("election-1", "election-2")))
+    doReturn(withoutParents(Map.of("area-1", List.of("election-1", "election-2"))))
         .when(mapper)
-        .getElectionsByArea(EVENT_ID, TENANT_ID);
+        .getAreaElections(EVENT_ID, TENANT_ID);
 
     UserModel user = mock(UserModel.class);
     when(user.getAttributeStream(anyString()))
@@ -96,11 +98,12 @@ class AuthorizedElectionsUserAttributeMapperTest {
   @Test
   void setClaim_enrolledVoterOfAPostAreaGetsItsOfficialAndTestElections() throws Exception {
     doReturn(
-            Map.of(
-                "bangkok-area", List.of("bangkok", "bangkok-test"),
-                "canberra-area", List.of("canberra", "canberra-test")))
+            withoutParents(
+                Map.of(
+                    "bangkok-area", List.of("bangkok", "bangkok-test"),
+                    "canberra-area", List.of("canberra", "canberra-test"))))
         .when(mapper)
-        .getElectionsByArea(EVENT_ID, TENANT_ID);
+        .getAreaElections(EVENT_ID, TENANT_ID);
     doReturn(
             Map.of(
                 "bangkok:ext", "bangkok",
@@ -150,7 +153,7 @@ class AuthorizedElectionsUserAttributeMapperTest {
     mapper.setClaim(token, mappingModel, userSession);
 
     assertEquals(List.of("election-3"), token.getOtherClaims().get(AUTHORIZED_ELECTIONS));
-    verify(mapper, never()).getElectionsByArea(anyString(), anyString());
+    verify(mapper, never()).getAreaElections(anyString(), anyString());
   }
 
   @Test
@@ -161,7 +164,7 @@ class AuthorizedElectionsUserAttributeMapperTest {
     mapper.setClaim(token, mappingModel, userSession);
 
     assertAllElections(token);
-    verify(mapper, never()).getElectionsByArea(anyString(), anyString());
+    verify(mapper, never()).getAreaElections(anyString(), anyString());
   }
 
   /**
@@ -179,7 +182,7 @@ class AuthorizedElectionsUserAttributeMapperTest {
       electionsByExternalId.put(post + ":e1", post);
       electionsByExternalId.put(post + ":e1:test", post + "-test");
     }
-    doReturn(electionsByArea).when(mapper).getElectionsByArea(EVENT_ID, TENANT_ID);
+    doReturn(withoutParents(electionsByArea)).when(mapper).getAreaElections(EVENT_ID, TENANT_ID);
     doReturn(electionsByExternalId)
         .when(mapper)
         .getAllElectionsFromElectionEvent(EVENT_ID, TENANT_ID);
@@ -228,7 +231,7 @@ class AuthorizedElectionsUserAttributeMapperTest {
     mapper.setClaim(token, mappingModel, userSession);
 
     assertEquals(List.of("election-3"), token.getOtherClaims().get(AUTHORIZED_ELECTIONS));
-    verify(mapper, never()).getElectionsByArea(anyString(), anyString());
+    verify(mapper, never()).getAreaElections(anyString(), anyString());
   }
 
   @Test
@@ -238,36 +241,46 @@ class AuthorizedElectionsUserAttributeMapperTest {
     mapper.setClaim(token, mappingModel, userSession);
 
     assertAllElections(token);
-    verify(mapper, never()).getElectionsByArea(anyString(), anyString());
+    verify(mapper, never()).getAreaElections(anyString(), anyString());
   }
 
   @Test
-  void setClaim_preservesAllElectionsFallbackWhenAreaIsUnknown() throws Exception {
+  void setClaim_authorizesNoElectionsWhenAreaIsUnknown() throws Exception {
     attributes.put("area-id", List.of("unknown-area"));
     IDToken token = new IDToken();
 
     mapper.setClaim(token, mappingModel, userSession);
 
-    assertAllElections(token);
-    verify(mapper).getElectionsByArea(EVENT_ID, TENANT_ID);
+    assertNoElections(token);
+    verify(mapper).getAreaElections(EVENT_ID, TENANT_ID);
   }
 
   @Test
-  void setClaim_preservesAllElectionsFallbackWhenAreaLookupFails() throws Exception {
+  void setClaim_authorizesNoElectionsWhenAreaLookupFails() throws Exception {
     attributes.put("area-id", List.of("area-1"));
     doThrow(new IOException("Synthetic lookup failure"))
         .when(mapper)
-        .getElectionsByArea(EVENT_ID, TENANT_ID);
+        .getAreaElections(EVENT_ID, TENANT_ID);
     IDToken token = new IDToken();
 
     mapper.setClaim(token, mappingModel, userSession);
 
-    assertAllElections(token);
-    verify(mapper).getElectionsByArea(EVENT_ID, TENANT_ID);
+    assertNoElections(token);
+    verify(mapper).getAreaElections(EVENT_ID, TENANT_ID);
   }
 
   private static List<String> quoted(List<String> values) {
     return values.stream().map(value -> "\"" + value + "\"").toList();
+  }
+
+  private static AuthorizedElectionsUserAttributeMapper.AreaElections withoutParents(
+      Map<String, List<String>> electionsByArea) {
+    return new AuthorizedElectionsUserAttributeMapper.AreaElections(electionsByArea, Map.of());
+  }
+
+  /** Keycloak leaves an empty list claim out of the token. */
+  private static void assertNoElections(IDToken token) {
+    assertEquals(List.of(), token.getOtherClaims().getOrDefault(AUTHORIZED_ELECTIONS, List.of()));
   }
 
   private static void assertAllElections(IDToken token) {
@@ -304,5 +317,72 @@ class AuthorizedElectionsUserAttributeMapperTest {
             token.getOtherClaims().get(AuthorizedElectionsUserAttributeMapper.HASURA_CLAIMS);
     assertEquals(List.of("election-1"), hasuraClaims.get("authorized-election-ids"));
     assertEquals("150017", hasuraClaims.get("x-hasura-election-event-id"));
+  }
+
+  private static final AuthorizedElectionsUserAttributeMapper.AreaElections TREE =
+      new AuthorizedElectionsUserAttributeMapper.AreaElections(
+          Map.of(
+              "country", List.of("national"),
+              "region", List.of("regional"),
+              "city", List.of("municipal"),
+              "other-city", List.of("other-municipal")),
+          Map.of("region", "country", "city", "region", "other-city", "region"));
+
+  @Test
+  void electionsForArea_includesTheElectionsOfParentAreas() {
+    assertEquals(
+        List.of("municipal", "regional", "national"),
+        AuthorizedElectionsUserAttributeMapper.electionsForArea("city", TREE));
+  }
+
+  @Test
+  void electionsForArea_excludesSiblingAreas() {
+    assertEquals(
+        List.of("other-municipal", "regional", "national"),
+        AuthorizedElectionsUserAttributeMapper.electionsForArea("other-city", TREE));
+  }
+
+  @Test
+  void electionsForArea_isEmptyForAnUnknownArea() {
+    assertEquals(
+        List.of(), AuthorizedElectionsUserAttributeMapper.electionsForArea("unknown", TREE));
+  }
+
+  @Test
+  void electionsForArea_stopsOnACycle() {
+    var cyclic =
+        new AuthorizedElectionsUserAttributeMapper.AreaElections(
+            Map.of("a", List.of("e1"), "b", List.of("e2")), Map.of("a", "b", "b", "a"));
+    assertEquals(
+        List.of("e1", "e2"), AuthorizedElectionsUserAttributeMapper.electionsForArea("a", cyclic));
+  }
+
+  @Test
+  void parseAreaElections_readsElectionsAndParents() throws IOException {
+    var parsed =
+        AuthorizedElectionsUserAttributeMapper.parseAreaElections(
+            new ObjectMapper()
+                .readTree(
+                    """
+                    {"data": {
+                      "sequent_backend_area_contest": [
+                        {"area_id": "city", "contest": {"election_id": "municipal"}}
+                      ],
+                      "sequent_backend_area": [
+                        {"id": "city", "parent_id": "region"},
+                        {"id": "region", "parent_id": null}
+                      ]}}
+                    """));
+    assertEquals(Map.of("city", List.of("municipal")), parsed.electionsByArea());
+    assertEquals(Map.of("city", "region"), parsed.parentByArea());
+  }
+
+  @Test
+  void parseAreaElections_failsOnGraphqlErrors() {
+    assertThrows(
+        IOException.class,
+        () ->
+            AuthorizedElectionsUserAttributeMapper.parseAreaElections(
+                new ObjectMapper().readTree("{\"errors\": [{\"message\": \"denied\"}]}")));
   }
 }
