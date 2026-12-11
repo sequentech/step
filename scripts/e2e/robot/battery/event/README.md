@@ -62,9 +62,15 @@ the private repository). STEP's own telephone load test needs that `ivr-cli`
 loads a wasm module that is not in this repository (`admin-portal/src/providers/
 IvrEmulatorContextProvider.tsx:25-27`; only its type declarations are in `src/services/generated`).
 Calling `/insert-cast-vote` with a hand-made `ivr-voting` token would test a stand-in for the client,
-not the client, so the battery has no telephone cast. An ordinary telephone cast and tally belongs to
-the scheduled cross-service run that drives a telephone voter with Beyond's harness at the Beyond
-revision STEP pins (`docs/.../03-development-environment/robot-election-tests.md:47`).
+not the client, so the battery has no telephone cast and its telephone rows stay read-backs. An
+ordinary telephone cast and tally belongs to a run that drives the released simulator: the opt-in
+`scripts/e2e/robot/telephone/telephone-voting.robot`, outside the battery and every default lane, places
+calls with the public load test driver and the operator's `ivr-cli`, then checks the stored channel
+and a tally with written expected counts. It has never run and is not evidence for any row here:
+`ivr-cli` does not build against STEP `110a58a10ea3` at either the pinned Beyond revision `b441a07c` or
+the Beyond `release/10.1` tip `4111bc32`, and no released `ivr-cli` binary exists
+(`scripts/e2e/robot/telephone/README.md`, Status, with the exact command, error and how to run the case
+once a compatible simulator exists).
 
 Kiosk voting has no private dependency: it is the release voting portal signed in through the
 `voting-portal-kiosk` client (`voting-portal/src/providers/AuthContextProvider.tsx:14-15,61-63`). The

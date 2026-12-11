@@ -2577,12 +2577,12 @@
     "scope": "contest",
     "field": "is_acclaimed",
     "value": "configured value",
-    "layer": "expected-refusal",
-    "state": "observed",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/election_stack.robot",
     "case": "Publishing again is accepted when the acclamation value is unchanged after voting started",
-    "rationale": "Accepted companion of the refusal case 'Publishing again is refused when a contest becomes acclaimed after voting started': with is_acclaimed unchanged, republishing after voting started is accepted by windmill services/ballot_styles/ballot_publication.rs:130-150. It shows the refusal is specific to a change, not an observation of either value; is_acclaimed=false and true are observed by the tally cases."
+    "rationale": "Accepted control of the refusal case 'Publishing again is refused when a contest becomes acclaimed after voting started': with is_acclaimed unchanged, republishing after voting started is accepted by windmill services/ballot_styles/ballot_publication.rs:130-150, so the refusal is specific to a change. It observes neither value; is_acclaimed=true and false are observed by the tally cases."
   },
   {
     "scope": "election.annotations.sequent.slates",
@@ -3154,7 +3154,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/publication_stack.robot",
     "case": "The published slate carries its id, names, alias, description and external identifier",
-    "rationale": "On the release stack, import-election stores the value, windmill publishes the ballot style (services/ballot_styles/ballot_style.rs via sequent-core create_ballot_style) and the case reads it from the published ballot_eml of a configuration in stack-events.json. The voting portal reads the id and name (voting-portal/src/services/Slates.ts:50-53)The voting portal looks up types_presentation by the candidate type, then overwrites the type's name with the type key (voting-portal/src/components/AnswersList/AnswersList.tsx:168-171) and each subtype's name with its key (:172-175); the ballot verifier does the same (ui-essentials/src/components/PlaintextVoteContest/PlaintextVoteContest.tsx:145-148, 150-155). The configured name is not shown and no service reads it. "
+    "rationale": "On the release stack, import-election stores the value, windmill publishes the ballot style (services/ballot_styles/ballot_style.rs via sequent-core create_ballot_style) and the case reads it from the published ballot_eml of a configuration in stack-events.json. The voting portal reads the id and name (voting-portal/src/services/Slates.ts:50-53)."
   },
   {
     "scope": "slate",
@@ -3264,7 +3264,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/publication_stack.robot",
     "case": "Import refuses a slate with an empty English name",
-    "rationale": "On the release stack, harvest checks the slates of the uploaded document before queuing the import (windmill services/import/import_election_event.rs:1465) and tells the administrator the reason (harvest routes/insert_election_event.rs:304-316); the case asserts the sequent-core text (slates/mod.rs:299-308) and that nothing was storedThe voting portal looks up types_presentation by the candidate type, then overwrites the type's name with the type key (voting-portal/src/components/AnswersList/AnswersList.tsx:168-171) and each subtype's name with its key (:172-175); the ballot verifier does the same (ui-essentials/src/components/PlaintextVoteContest/PlaintextVoteContest.tsx:145-148, 150-155). The configured name is not shown and no service reads it. "
+    "rationale": "On the release stack, harvest checks the slates of the uploaded document before queuing the import (windmill services/import/import_election_event.rs:1465) and tells the administrator the reason (harvest routes/insert_election_event.rs:304-316); the case asserts the sequent-core text (slates/mod.rs:299-308) and that nothing was stored."
   },
   {
     "scope": "slate",

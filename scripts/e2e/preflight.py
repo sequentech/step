@@ -4,11 +4,15 @@
 
 Modules are found by name (test_*.py), so a new module beside a battery library is collected
 without touching the workflow. The planning directory imports its siblings by bare name and keeps
-its own `unittest discover` step. A module that collects no test fails the run.
+its own `unittest discover` step. A module that collects no test fails the run. Without Robot
+Framework on the path, a module that needs it is reported as skipped, unless
+STEP_E2E_REQUIRE_ROBOT is set, as in CI, where its absence fails the run.
 
     PYTHONPATH=<robotframework wheel> python3 -m scripts.e2e.preflight
 """
 
+import importlib
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -27,14 +31,28 @@ def modules(base=HARNESS):
     return found
 
 
+def needs_missing_robot(name):
+    """Whether importing a module fails only because Robot Framework is not installed."""
+    try:
+        importlib.import_module(name)
+    except ModuleNotFoundError as error:
+        return (error.name or "").split(".")[0] == "robot"
+    return False
+
+
 def main():
-    suite, empty = unittest.TestSuite(), []
+    suite, empty, skipped = unittest.TestSuite(), [], []
     for name in modules():
+        if not os.environ.get("STEP_E2E_REQUIRE_ROBOT") and needs_missing_robot(name):
+            skipped.append(name)
+            continue
         tests = unittest.defaultTestLoader.loadTestsFromName(name)
         if not tests.countTestCases():
             empty.append(name)
         suite.addTests(tests)
-    print(f"Collected {suite.countTestCases()} tests from {len(modules())} modules", file=sys.stderr)
+    for name in skipped:
+        print(f"{name}: skipped, needs Robot Framework on PYTHONPATH", file=sys.stderr)
+    print(f"Collected {suite.countTestCases()} tests from {len(modules()) - len(skipped)} modules", file=sys.stderr)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     for name in empty:
         print(f"{name}: no test collected", file=sys.stderr)

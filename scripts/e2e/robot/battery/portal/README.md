@@ -58,7 +58,7 @@ dialog first; accepting it casts directly (`:401-406`); otherwise the cast confi
 | `cast-dialogs.robot` | `lane-browser nightly layer:portal-behaviour`; PC-03 and PC-08 also `pr four-corner` | PC-01..PC-08, a 2^(5-2) fraction, in Chromium on the release voting portal |
 | `matched-companions.robot` | `lane-browser nightly pr matched-pair layer:portal-behaviour` | PC-08a (order), PC-08b (audit), PC-04c and PC-07c (confirmation, four corners with PC-03/PC-08) |
 | `review-rules.robot` | `lane-core layer:core-library` | all 32 combinations through release ballot-style publication and the release voting-screen and under-vote checks |
-| `review-refusals.robot` | `lane-core expected-refusal layer:expected-refusal` | unknown policy, order, placement and non-boolean confirmation refused at publication |
+| `review-refusals.robot` | `lane-core expected-refusal layer:expected-refusal` | unknown unfilled-positions policy and candidate order refused at publication; the unknown audit button setting and non-boolean confirmation are refused in `election/election_publication.robot` |
 | `ballot-layout.robot` | `lane-browser companion nightly layer:portal-behaviour` | presentation companions P1-P21, below |
 | `ballot-behaviour.robot` | `lane-browser nightly layer:portal-behaviour` | BB1-BB8: blank, invalid, packed, write-in, rank, over-vote, checkable and gold-level behaviour, below |
 
@@ -81,6 +81,7 @@ Core lane (needs only the `battery_audit_ballot` example binary, found through
         scripts.e2e.robot.battery.portal.test_ballot_layout \
         scripts.e2e.robot.battery.portal.test_ballot_behaviour \
         scripts.e2e.robot.battery.portal.test_schema_shape \
+        scripts.e2e.robot.battery.portal.test_shared_fixtures \
         scripts.e2e.robot.battery.portal.test_browser_session
 
 Browser lane: `scripts/e2e/run.sh --lanes browser` with
@@ -210,8 +211,8 @@ default `browser_set=all` passes `--nightly`. Only 16 carry `pr`.
 | P21a/P21b | `contest.presentation.shuffle_category_list` | candidate order of the north list over 8 visits |
 | P22a/P22b | `types_presentation.name`, `subtypes_presentation.name` (no `name_i18n`) | list and subtype headings: the keys `north`, `south`, `incumbent` with or without a configured name (`AnswersList.tsx:166-176`, `translate.ts:14-23`) |
 | S1a/S1b | `election.annotations.sequent.slates.mobile_candidate_lists` | at 390 px, each slate card's list toggle (`aria-expanded`) and list visibility (`SlateCandidateList.tsx:72-96`) |
-| K1a/K1b | `voting_channels.kiosk` (event on; election on / off) | signing in at `login?kiosk` (client `voting-portal-kiosk`, `AuthContextProvider.tsx:173-215`): the kiosk election is Open, casts, and its stored cast vote carries `annotations.voting_channel` KIOSK; the withheld election is listed Closed with no vote button (`VotingAvailability.ts:27-32`) and stores nothing |
-| S2 | slate `id`, `name` | each card's `data-slate-id` and `.slate-name` (`SlateChooser.tsx:350-375`); a name with only French falls back to it (`ui-core services/slates.ts:13-31`); choosing the slate selects its member |
+| K1a/K1b | `voting_channels.kiosk` (event on; election on / off) | signing in at `login?kiosk` (client `voting-portal-kiosk`, `AuthContextProvider.tsx:173-215`): the kiosk election is Open, casts, and its stored cast vote carries `annotations.voting_channel` KIOSK; the withheld election is listed Closed with no vote button (`VotingAvailability.ts:27-32`) and, with no way to cast, stores nothing (the service's own channel check is not exercised) |
+| S2 | slate `id`, `name` | each card's `data-slate-id` and `.slate-name` (`SlateChooser.tsx:350-375`); in a French-default election an English reader sees the French name of a slate with no English one (`ui-core services/slates.ts:13-31`); import refuses a slate with no name in its election's default language (`sequent-core slates/election.rs:85-112`), which `test_shared_fixtures.py` checks offline; choosing the slate selects its member |
 
 The random orders (P16b, P20c, P21a) are unseeded in the release, so no single order is
 asserted. P16b and P21a open the voting screen 8 times from the start screen and require the
@@ -274,12 +275,12 @@ note's message key (`data-warn-id`), and the review must show exactly one note.
 | BB6 | `contest.presentation.over_vote_policy` | all four | third mark kept or not made; warning or refusal; decoded selection |
 | BB7 | `contest.presentation.enable_checkable_lists` | `allow-selecting-lists`, `disabled` | candidate and list checkboxes |
 | BB8 | `election.presentation.cast_vote_gold_level` | both | sign-in again before the receipt |
-| BB9 | `contest.presentation.blank_vote_policy` | allowed (control), not-allowed | the same empty ballot casts (1 stored) or is refused at Next with no cast button (0 stored) |
+| BB9 | `contest.presentation.blank_vote_policy` | allowed (control), not-allowed | the same empty ballot casts (1 stored) or is blocked at Next with no cast button; with no way to cast, 0 stored follows from the block, not from a server-side refusal |
 
 Positive cases, where the setting changes the decoded ballot: BB2 (`Invalid exclusive` decodes
 valid where `Invalid allowed` decodes explicitly invalid) and BB3 (the whole-ballot blank mark,
 and the review's "Blank ballot" against "Blank Vote", `Question.tsx:489-491`, `:509-515`). The
-refusal case is BB9: after the refusal it counts `sequent_backend_cast_vote` rows per election
+blocked case is BB9: after the block at Next it counts `sequent_backend_cast_vote` rows per election
 (`the stored ballots should be    Blank cast allowed holds 1 ballot    Blank cast refused holds 0 ballots`).
 
 BB5 sets the invalid, blank and over-vote policies to values that never block
@@ -329,11 +330,10 @@ which takes precedence over browser detection (`ui-core/src/services/i18n.ts:265
 
 ## Assumptions not yet seen in a run
 
-Cases that have passed on a stack with release assets: BB3, BB4, BB6, BB7, BB8, P1a, P1b, P2a,
-P2b and PC-08. BB1, BB2, BB5 and P20a/P20b failed there and were changed since (review notes read
-by severity and message, BB5's other policies made non-blocking, the review's ballot ID noted
-before every challenge, BB1, BB2 and BB5 split to one value per case); BB9, BB2f/g, P12-P22, S1-S2
-and the shared events have not run yet.
+Cases that have passed on a stack with release assets: BB1a-d, BB2a-g, BB3, BB4, BB5a-d, BB6,
+BB7, BB8, BB9, P1a, P1b, P2a, P2b, P20a, P20b, P22 and PC-08. Not yet run: S1a, S1b, S2, K1a and
+K1b since the slates fixture was corrected (every slate is now named in its election's default
+language), and the remaining layout cases.
 
 Still at risk for the cases that have not run: the portal's cross-origin reads from MinIO and Hasura (no CORS
 override in the compose files, so their allow-all defaults are assumed); "start again"

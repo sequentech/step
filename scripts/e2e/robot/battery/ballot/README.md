@@ -177,7 +177,12 @@ follow the election").
 ceremony, publication and tally each). Its pure parts are unit-tested in `test_ballot_service.py`
 (`python3 -m unittest scripts.e2e.robot.battery.ballot.test_ballot_service`). Every family row has a
 `layer`: `core` for the 128 per-voter lane-core rows, `service` for the 20 stack rows, which together
-carry all 86 level pairs.
+carry all 86 level pairs. Carrying a pair does not mean observing it. At service level, only whole
+blank ballots shows an effect of its own setting. So `service_layer.pairs` marks each pair as one of:
+- `one level observed` (15 pairs): a row in `whole_blank_observed_in` shows that effect;
+- `read back` (71 pairs).
+
+No pair has both levels observed at service.
 
 `family.json` lists the factors, levels, fixed intentions, rows, pairs, matched controls,
 interactions and what is unreachable in this lane. `evidence.json` maps inventory fields and

@@ -50,6 +50,8 @@ EXTERNAL_SYSTEM = "external-system-not-in-stack"
 EXTERNAL_SYSTEMS = ("telephony provider", "SMS provider", "email provider")
 # A family row's `layer`: where its case checks the row. Every row needs one.
 FAMILY_LAYERS = ("core", "service", "portal")
+# The lane tag a family row's case carries for each layer.
+FAMILY_LANES = {"core": "lane-core", "service": "lane-stack", "portal": "lane-browser"}
 LANES = ("core", "stack", "browser")
 KEYWORD_TYPES = {"KEYWORD", "SETUP", "TEARDOWN"}
 STANDARD_LIBRARIES = {"BuiltIn", "Collections", "DateTime", "Dialogs", "OperatingSystem", "Process",
@@ -302,6 +304,8 @@ def entry_errors(entry, known):
             if entry.get("system") not in EXTERNAL_SYSTEMS:
                 errors.append(f"{where}: an unreachable entry for {EXTERNAL_SYSTEM} names a system, one of "
                               f"{', '.join(EXTERNAL_SYSTEMS)}")  # fmt: skip
+            if not re.search(r"\w", entry["rationale"]):
+                errors.append(f"{where}: an unreachable entry for {EXTERNAL_SYSTEM} needs a rationale")
         else:
             errors += citation_errors(where, entry["rationale"])
     if entry["state"] != "unreachable" and not (entry.get("suite") and entry.get("case")):
@@ -348,6 +352,23 @@ def integration_entries(entries):
         if lanes & INTEGRATION_LANES:
             found.append(entry)
     return found
+
+
+def unreachable_conflicts(name, entries):
+    """An `unreachable` entry may not stand beside observed or read-back evidence for its row or value."""
+    observed = [e for e in entries if e["state"] in CASE_STATES]
+    problems = []
+    for entry in entries:
+        if entry["state"] != "unreachable":
+            continue
+        if entry["value"] in ("", "*"):
+            if observed:
+                problems.append(f"{entry['origin']}: {name} is marked unreachable but has observed or read-back "
+                                "evidence")  # fmt: skip
+        elif any(e["value"] == entry["value"] for e in observed):
+            problems.append(f"{entry['origin']}: {name} value {entry['value']} is marked unreachable but has "
+                            "observed or read-back evidence")  # fmt: skip
+    return problems
 
 
 def inaccessible(entries, value=None):
@@ -477,6 +498,13 @@ def check_family(path, verdicts, scope):
             errors.append(f"{where}: row {identifier} has no layer, one of {FAMILY_LAYERS}")
         elif row["layer"] not in FAMILY_LAYERS:
             errors.append(f"{where}: row {identifier} has layer {row['layer']!r}, not one of {FAMILY_LAYERS}")
+        else:
+            case = case_of(row.get("suite", suite), row.get("case"), verdicts, scope)
+            lane = FAMILY_LANES[row["layer"]]
+            if case is not None and case.verdict != "MISSING" and lane not in case.tags:
+                tags = sorted(tag for tag in case.tags if tag.startswith("lane-")) or ["no lane tag"]
+                errors.append(f"{where}: row {identifier} has layer {row['layer']!r}, but its case carries "
+                              f"{', '.join(tags)}, not {lane}")  # fmt: skip
     open_settings, open_rules = {}, []
     for row in family.get("open_rules") or []:
         identifier, given = row.get("id"), row.get("settings") or {}
@@ -637,6 +665,7 @@ def build_report(outputs, scope, base=BATTERY, labels=None, missing=(), require_
         mine = by_row.get((row["scope"], row["field"]), [])
         name = f"{row['scope']}.{row['field']}"
         row["class"] = row_class(mine)
+        problems += unreachable_conflicts(name, mine)
         if not any(e["state"] in CASE_STATES | {"unreachable"} for e in mine):
             problems.append(f"{name}: no observed, read-back or unreachable entry")
         elif row["class"] not in ("verified", "unreachable", "outside run scope"):

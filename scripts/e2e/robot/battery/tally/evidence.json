@@ -894,61 +894,61 @@
     "scope": "area",
     "field": "type",
     "value": "ward or district, by seed",
-    "layer": "tally-behaviour",
-    "state": "observed",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/background_stack.robot",
     "case": "A seeded background of five area settings leaves the mayoral tally unchanged",
-    "rationale": "Background setting of a plurality count of areas side by side. The seed (${BACKGROUND_SEED}, default 1) picks the level; the case reads the stored value back for North and South and the full election still gives the hand-counted North Alice 3, Bob 1, South Alice 1, Bob 2, Carol 2, contest Alice 4, Bob 3, Carol 2, Alice elected."
+    "rationale": "Non-interference, not an effect: the case reads the seeded value back from the stored North and South areas and shows that the hand-counted plurality tally (contest Alice 4, Bob 3, Carol 2; North Alice 3, Bob 1; South Alice 1, Bob 2, Carol 2) does not change. A pull request runs seed 1, one level of each setting. No counting code reads this setting; it is only persisted (packages/windmill/src/postgres/area.rs:428-452)."
   },
   {
     "scope": "area",
     "field": "description",
     "value": "North and South ward or Electoral area, by seed",
-    "layer": "tally-behaviour",
-    "state": "observed",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/background_stack.robot",
     "case": "A seeded background of five area settings leaves the mayoral tally unchanged",
-    "rationale": "Background setting of a plurality count of areas side by side. The seed (${BACKGROUND_SEED}, default 1) picks the level; the case reads the stored value back for North and South and the full election still gives the hand-counted North Alice 3, Bob 1, South Alice 1, Bob 2, Carol 2, contest Alice 4, Bob 3, Carol 2, Alice elected."
+    "rationale": "Non-interference, not an effect: the case reads the seeded value back from the stored North and South areas and shows that the hand-counted plurality tally (contest Alice 4, Bob 3, Carol 2; North Alice 3, Bob 1; South Alice 1, Bob 2, Carol 2) does not change. A pull request runs seed 1, one level of each setting. No counting code reads this setting; it is only persisted (packages/windmill/src/postgres/area.rs:428-452)."
   },
   {
     "scope": "area",
     "field": "labels",
     "value": "one of two label objects, by seed",
-    "layer": "tally-behaviour",
-    "state": "observed",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/background_stack.robot",
     "case": "A seeded background of five area settings leaves the mayoral tally unchanged",
-    "rationale": "Background setting of a plurality count of areas side by side. The seed (${BACKGROUND_SEED}, default 1) picks the level; the case reads the stored value back for North and South and the full election still gives the hand-counted North Alice 3, Bob 1, South Alice 1, Bob 2, Carol 2, contest Alice 4, Bob 3, Carol 2, Alice elected."
+    "rationale": "Non-interference, not an effect: the case reads the seeded value back from the stored North and South areas and shows that the hand-counted plurality tally (contest Alice 4, Bob 3, Carol 2; North Alice 3, Bob 1; South Alice 1, Bob 2, Carol 2) does not change. A pull request runs seed 1, one level of each setting. No counting code reads this setting; it is only persisted (packages/windmill/src/postgres/area.rs:428-452)."
   },
   {
     "scope": "area.presentation",
     "field": "allow_early_voting",
     "value": "allow_early_voting or no_early_voting, by seed",
-    "layer": "tally-behaviour",
-    "state": "observed",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/background_stack.robot",
     "case": "A seeded background of five area settings leaves the mayoral tally unchanged",
-    "rationale": "Background setting of a plurality count of areas side by side. The seed (${BACKGROUND_SEED}, default 1) picks the level; the case reads the stored value back for North and South and the full election still gives the hand-counted North Alice 3, Bob 1, South Alice 1, Bob 2, Carol 2, contest Alice 4, Bob 3, Carol 2, Alice elected."
+    "rationale": "Non-interference, not an effect: the case reads the seeded value back from the stored North and South areas and shows that the hand-counted plurality tally (contest Alice 4, Bob 3, Carol 2; North Alice 3, Bob 1; South Alice 1, Bob 2, Carol 2) does not change. A pull request runs seed 1, one level of each setting. Its effect is reachable but not observed by any battery case: an online cast in an early-voting area is recorded as an early-voting cast while early voting is open and online voting has not started (packages/windmill/src/services/insert_cast_vote.rs:481,940-957); this case opens online voting."
   },
   {
     "scope": "area.annotations",
     "field": "tally_operation",
     "value": "process-ballots-all or left out, by seed",
-    "layer": "tally-behaviour",
-    "state": "observed",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/background_stack.robot",
     "case": "A seeded background of five area settings leaves the mayoral tally unchanged",
-    "rationale": "Background setting of a plurality count of areas side by side. The seed (${BACKGROUND_SEED}, default 1) picks the level; the case reads the stored value back for North and South and the full election still gives the hand-counted North Alice 3, Bob 1, South Alice 1, Bob 2, Carol 2, contest Alice 4, Bob 3, Carol 2, Alice elected."
+    "rationale": "Non-interference, not an effect: the case reads the seeded value back from the stored North and South areas and shows that the hand-counted plurality tally (contest Alice 4, Bob 3, Carol 2; North Alice 3, Bob 1; South Alice 1, Bob 2, Carol 2) does not change. A pull request runs seed 1, one level of each setting. Both levels are the plurality area default (packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:225-237)."
   },
   {
     "scope": "area.annotations",
     "field": "tally_operation",
-    "value": "skip-candidate-results",
+    "value": "default, unset (skip-candidate-results under instant runoff)",
     "layer": "tally-behaviour",
     "state": "observed",
     "kind": "configurable",

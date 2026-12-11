@@ -105,7 +105,7 @@ an approved paper count, is held only by the open rules F17 to F20.
 
 ### Cross-background scenario and its replay
 
-`background_stack.robot` holds one full election whose North and South areas carry a seeded
+`background_stack.robot` is a non-interference check: one full election whose North and South areas carry a seeded
 background of five persisted area settings (`tally_background.py`): type, description, labels,
 early voting, and the area tally operation left out or set to its plurality default. The votes and
 the expected tally (contest Alice 4, Bob 3, Carol 2; North Alice 3, Bob 1; South Alice 1, Bob 2,
@@ -123,10 +123,13 @@ checks that a seed always gives the same background and never touches the expect
 
 ### Review dispositions
 
-- Instant-runoff areas with no candidate totals (F13 to F16, S6, S9, S11) are expectations, not recorded
-  behaviour: an instant-runoff area defaults to skip-candidate-results
-  (docs/docusaurus/docs/07-developers/07-velvet/03-tally.md:150-151,161). F17 to F20, an instant-runoff
-  tally with an approved paper count, stay open rules.
+- Instant-runoff areas with no candidate totals (F13 to F16, S6, S9, S11) are observed behaviour whose
+  expected value comes from the documented default: an instant-runoff area left unset uses
+  skip-candidate-results (docs/docusaurus/docs/07-developers/07-velvet/03-tally.md:150-151,161). F17 to
+  F20, an instant-runoff tally with an approved paper count, stay open rules.
+- The seeded background is a non-interference check, not an effect test: it reads the five settings
+  back from the stored areas and shows they do not change a plurality count. A pull request runs seed 1,
+  one level of each setting. Its evidence entries are read-back.
 - Area weight on the stack has its single-setting control: S8 against S2 (weight 3 against 1, same
   approved PAPER count). The areas-weighted policy is read back only; the tally reads the weight.
 - S10 against S4 changes only the channel (POSTAL against PAPER): the stored sheet's channel differs and

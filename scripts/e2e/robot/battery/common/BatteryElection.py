@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from robot.api import logger
 from robot.api.deco import keyword, library
 
-from scripts.e2e.journeys import fixtures
+from scripts.e2e.journeys import diagnostics, fixtures
 from scripts.e2e.robot.battery.common import settings
 
 KINDS = {
@@ -28,6 +28,7 @@ KINDS = {
 }
 COLUMN = re.compile(r"^[a-z_][a-z0-9_]*$")
 STATUSES = ("NOT_STARTED", "OPEN", "PAUSED", "CLOSED")
+CHANNEL_NAMES = {"ONLINE": "online", "EARLY_VOTING": "early"}
 # Refusal phrase: (GraphQL error code, text the message holds, text it must not hold).
 # harvest answers a disabled channel with the bare code as its message.
 REFUSALS = {
@@ -62,32 +63,6 @@ def _target(text):
             "optionally followed by an English name"
         )
     return kind, name.strip() or None
-
-
-def _error_messages(output):
-    """Lines that carry an error, each with the reason lines that follow it.
-
-    harvest answers with the Debug form of the error, so a reason such as an invalid slate's
-    "- <reason>" follows on its own line (sequent-core/src/slates/election.rs:40-46). A
-    message ends at a blank line unless anyhow's "Caused by:" follows; a stack backtrace
-    runs to the next blank line and is left out.
-    """
-    kept, state = [], None
-    for line in output.splitlines():
-        if line.strip() == "Stack backtrace:":
-            state = "backtrace"
-        elif not line.strip():
-            state = "gap" if state == "message" else None
-        elif state == "backtrace":
-            continue
-        elif "Error" in line or (state == "gap" and line.strip() == "Caused by:"):
-            kept.append(line)
-            state = "message"
-        elif state == "message":
-            kept.append(line)
-        else:
-            state = None
-    return kept
 
 
 def _equal(actual, expected, description):
@@ -219,7 +194,7 @@ class BatteryElection:
     def import_event(self):
         status, output = self._import()
         if status != 0 or re.search(r"^Error!", output, re.MULTILINE):
-            raise AssertionError(f"The import was refused:\n{output[-1500:]}")
+            raise AssertionError(f"The import was refused:\n{diagnostics.summary(output)}")
         self.event = self.client.StepCli.last_id(output)
         self.voting_portal = self.voting.Portal(self.event, self.cli)
         self.elections = self.stored_rows("election", "id external_id")
@@ -265,7 +240,7 @@ class BatteryElection:
         status, output = self._import()
         if status == 0 and not re.search(r"^Error!", output, re.MULTILINE):
             raise AssertionError("The import was accepted")
-        lines = _error_messages(output)
+        lines = diagnostics.error_head(output)
         where = dict(tenant, execution_status={"_eq": "FAILED"})
         if before:
             where["created_at"] = {"_gt": before[0]["created_at"]}
@@ -451,19 +426,19 @@ class BatteryElection:
         self.publish()
         self.set_event_voting("OPEN")
 
-    def _election_voting(self, status):
+    def _election_voting(self, status, channel="ONLINE"):
         status = status.upper()
         if status not in STATUSES:
             raise ValueError(f"Unknown voting status {status}")
         code, output = self.step(
             "update-election-voting-status", "--election-event-id", self.event,
             "--election-id", self.election, "--voting-status", status,
-            "--voting-channel", "ONLINE", check=False,
+            "--voting-channel", channel, check=False,
         )  # fmt: skip
         refused = code != 0 or re.search(r"^Error!", output, re.MULTILINE)
         message = "\n".join(line for line in output.splitlines() if "rror" in line)
         self.last_outcome = Outcome(
-            f"Setting online voting of the election to {status}", not refused,
+            f"Setting {CHANNEL_NAMES[channel]} voting of the election to {status}", not refused,
             "status-change-refused" if refused else "", message,
         )  # fmt: skip
         logger.info(self.last_outcome.describe())
@@ -483,6 +458,32 @@ class BatteryElection:
     @keyword("the stored online voting status of the election should be ${status}")
     def check_election_voting(self, status):
         _equal(self.election_statuses().get("voting_status"), status.upper(), "Election online status")
+
+    @keyword("the administrator sets early voting of the election to ${status}")
+    def set_election_early_voting(self, status):
+        outcome = self._election_voting(status, "EARLY_VOTING")
+        if not outcome.accepted:
+            raise AssertionError(outcome.describe())
+        self.check_election_early_voting(status)
+
+    @keyword("the stored early voting status of the election should be ${status}")
+    def check_election_early_voting(self, status):
+        actual = self.election_statuses().get("early_voting_status")
+        _equal(actual, status.upper(), "Election early voting status")
+
+    @keyword("every stored ballot of the election should be recorded on the ${channel} channel")
+    def check_stored_channels(self, channel):
+        rows = self.admin.query(
+            """query ($election: uuid!) {
+              rows: sequent_backend_cast_vote(where: {election_id: {_eq: $election}}) { annotations }
+            }""",
+            {"election": self.election},
+        )["rows"]
+        channels = [(row["annotations"] or {}).get("voting_channel") for row in rows]
+        if not channels:
+            raise AssertionError("The election has no stored ballot")
+        _equal(sorted(set(channels)), [channel], "Voting channel of the stored ballots")
+        logger.info(f"{len(channels)} stored ballot(s), each recorded on the {channel} channel.")
 
     @keyword("the status change should be accepted")
     def status_change_accepted(self):

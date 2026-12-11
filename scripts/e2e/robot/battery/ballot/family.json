@@ -3847,121 +3847,141 @@
         "pair": "blank votes=allowed, invalid votes=allowed",
         "service_rows": [
           "Service Row 01"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=allowed, invalid votes=warn",
         "service_rows": [
           "Service Row 02"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=allowed, invalid votes=warn-invalid-implicit-and-explicit",
         "service_rows": [
           "Service Row 03"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=allowed, invalid votes=not-allowed",
         "service_rows": [
           "Service Row 04"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=allowed, invalid votes=allowed-with-exclusive-explicit",
         "service_rows": [
           "Service Row 05"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn, invalid votes=allowed",
         "service_rows": [
           "Service Row 06"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn, invalid votes=warn",
         "service_rows": [
           "Service Row 07"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn, invalid votes=warn-invalid-implicit-and-explicit",
         "service_rows": [
           "Service Row 08"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn, invalid votes=not-allowed",
         "service_rows": [
           "Service Row 09"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn, invalid votes=allowed-with-exclusive-explicit",
         "service_rows": [
           "Service Row 10"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn-only-in-review, invalid votes=allowed",
         "service_rows": [
           "Service Row 11"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn-only-in-review, invalid votes=warn",
         "service_rows": [
           "Service Row 12"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn-only-in-review, invalid votes=warn-invalid-implicit-and-explicit",
         "service_rows": [
           "Service Row 13"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn-only-in-review, invalid votes=not-allowed",
         "service_rows": [
           "Service Row 14"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn-only-in-review, invalid votes=allowed-with-exclusive-explicit",
         "service_rows": [
           "Service Row 15"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=not-allowed, invalid votes=allowed",
         "service_rows": [
           "Service Row 16"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=not-allowed, invalid votes=warn",
         "service_rows": [
           "Service Row 17"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=not-allowed, invalid votes=warn-invalid-implicit-and-explicit",
         "service_rows": [
           "Service Row 18"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=not-allowed, invalid votes=not-allowed",
         "service_rows": [
           "Service Row 19"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=not-allowed, invalid votes=allowed-with-exclusive-explicit",
         "service_rows": [
           "Service Row 20"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=allowed, whole blank ballots=disabled",
@@ -3970,19 +3990,31 @@
           "Service Row 04",
           "Service Row 02",
           "Service Row 05"
-        ]
+        ],
+        "whole_blank_observed_in": [
+          "Service Row 01",
+          "Service Row 04"
+        ],
+        "state": "one level observed"
       },
       {
         "pair": "blank votes=allowed, whole blank ballots=enabled",
         "service_rows": [
           "Service Row 03"
-        ]
+        ],
+        "whole_blank_observed_in": [
+          "Service Row 03"
+        ],
+        "state": "one level observed"
       },
       {
         "pair": "blank votes=warn, whole blank ballots=disabled",
         "service_rows": [
           "Service Row 06"
-        ]
+        ],
+        "whole_blank_observed_in": [],
+        "state": "read back",
+        "note": "no packed row carrying this pair stores an empty ballot under this setting"
       },
       {
         "pair": "blank votes=warn, whole blank ballots=enabled",
@@ -3991,7 +4023,11 @@
           "Service Row 07",
           "Service Row 09",
           "Service Row 10"
-        ]
+        ],
+        "whole_blank_observed_in": [
+          "Service Row 08"
+        ],
+        "state": "one level observed"
       },
       {
         "pair": "blank votes=warn-only-in-review, whole blank ballots=disabled",
@@ -4000,20 +4036,33 @@
           "Service Row 12",
           "Service Row 13",
           "Service Row 15"
-        ]
+        ],
+        "whole_blank_observed_in": [
+          "Service Row 11",
+          "Service Row 12",
+          "Service Row 13",
+          "Service Row 15"
+        ],
+        "state": "one level observed"
       },
       {
         "pair": "blank votes=warn-only-in-review, whole blank ballots=enabled",
         "service_rows": [
           "Service Row 14"
-        ]
+        ],
+        "whole_blank_observed_in": [],
+        "state": "read back",
+        "note": "no row carrying this pair casts a wholly blank ballot"
       },
       {
         "pair": "blank votes=not-allowed, whole blank ballots=disabled",
         "service_rows": [
           "Service Row 19",
           "Service Row 18"
-        ]
+        ],
+        "whole_blank_observed_in": [],
+        "state": "read back",
+        "note": "no packed row carrying this pair stores an empty ballot under this setting"
       },
       {
         "pair": "blank votes=not-allowed, whole blank ballots=enabled",
@@ -4021,13 +4070,17 @@
           "Service Row 16",
           "Service Row 20",
           "Service Row 17"
-        ]
+        ],
+        "whole_blank_observed_in": [],
+        "state": "read back",
+        "note": "no row carrying this pair casts a wholly blank ballot: with blank votes not-allowed the voting screen refuses an empty contest, so a wholly blank ballot cannot be cast"
       },
       {
         "pair": "blank votes=allowed, decline=disabled",
         "service_rows": [
           "Service Row 02"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=allowed, decline=enabled",
@@ -4036,14 +4089,16 @@
           "Service Row 03",
           "Service Row 04",
           "Service Row 05"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn, decline=disabled",
         "service_rows": [
           "Service Row 09",
           "Service Row 10"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn, decline=enabled",
@@ -4051,7 +4106,8 @@
           "Service Row 08",
           "Service Row 06",
           "Service Row 07"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn-only-in-review, decline=disabled",
@@ -4059,14 +4115,16 @@
           "Service Row 12",
           "Service Row 15",
           "Service Row 14"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn-only-in-review, decline=enabled",
         "service_rows": [
           "Service Row 11",
           "Service Row 13"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=not-allowed, decline=disabled",
@@ -4075,20 +4133,23 @@
           "Service Row 19",
           "Service Row 17",
           "Service Row 18"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=not-allowed, decline=enabled",
         "service_rows": [
           "Service Row 20"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=allowed, encryption=single-contest",
         "service_rows": [
           "Service Row 02",
           "Service Row 05"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=allowed, encryption=multiple-contests",
@@ -4096,7 +4157,8 @@
           "Service Row 01",
           "Service Row 03",
           "Service Row 04"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn, encryption=single-contest",
@@ -4105,19 +4167,22 @@
           "Service Row 07",
           "Service Row 09",
           "Service Row 10"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn, encryption=multiple-contests",
         "service_rows": [
           "Service Row 08"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn-only-in-review, encryption=single-contest",
         "service_rows": [
           "Service Row 14"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=warn-only-in-review, encryption=multiple-contests",
@@ -4126,14 +4191,16 @@
           "Service Row 12",
           "Service Row 13",
           "Service Row 15"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=not-allowed, encryption=single-contest",
         "service_rows": [
           "Service Row 17",
           "Service Row 18"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "blank votes=not-allowed, encryption=multiple-contests",
@@ -4141,7 +4208,8 @@
           "Service Row 16",
           "Service Row 19",
           "Service Row 20"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=allowed, whole blank ballots=disabled",
@@ -4149,75 +4217,114 @@
           "Service Row 01",
           "Service Row 11",
           "Service Row 06"
-        ]
+        ],
+        "whole_blank_observed_in": [
+          "Service Row 01",
+          "Service Row 11"
+        ],
+        "state": "one level observed"
       },
       {
         "pair": "invalid votes=allowed, whole blank ballots=enabled",
         "service_rows": [
           "Service Row 16"
-        ]
+        ],
+        "whole_blank_observed_in": [],
+        "state": "read back",
+        "note": "no row carrying this pair casts a wholly blank ballot"
       },
       {
         "pair": "invalid votes=warn, whole blank ballots=disabled",
         "service_rows": [
           "Service Row 12",
           "Service Row 02"
-        ]
+        ],
+        "whole_blank_observed_in": [
+          "Service Row 12"
+        ],
+        "state": "one level observed"
       },
       {
         "pair": "invalid votes=warn, whole blank ballots=enabled",
         "service_rows": [
           "Service Row 07",
           "Service Row 17"
-        ]
+        ],
+        "whole_blank_observed_in": [],
+        "state": "read back",
+        "note": "no row carrying this pair casts a wholly blank ballot"
       },
       {
         "pair": "invalid votes=warn-invalid-implicit-and-explicit, whole blank ballots=disabled",
         "service_rows": [
           "Service Row 13",
           "Service Row 18"
-        ]
+        ],
+        "whole_blank_observed_in": [
+          "Service Row 13"
+        ],
+        "state": "one level observed"
       },
       {
         "pair": "invalid votes=warn-invalid-implicit-and-explicit, whole blank ballots=enabled",
         "service_rows": [
           "Service Row 03",
           "Service Row 08"
-        ]
+        ],
+        "whole_blank_observed_in": [
+          "Service Row 03",
+          "Service Row 08"
+        ],
+        "state": "one level observed"
       },
       {
         "pair": "invalid votes=not-allowed, whole blank ballots=disabled",
         "service_rows": [
           "Service Row 04",
           "Service Row 19"
-        ]
+        ],
+        "whole_blank_observed_in": [
+          "Service Row 04"
+        ],
+        "state": "one level observed"
       },
       {
         "pair": "invalid votes=not-allowed, whole blank ballots=enabled",
         "service_rows": [
           "Service Row 09",
           "Service Row 14"
-        ]
+        ],
+        "whole_blank_observed_in": [],
+        "state": "read back",
+        "note": "no row carrying this pair casts a wholly blank ballot"
       },
       {
         "pair": "invalid votes=allowed-with-exclusive-explicit, whole blank ballots=disabled",
         "service_rows": [
           "Service Row 15",
           "Service Row 05"
-        ]
+        ],
+        "whole_blank_observed_in": [
+          "Service Row 15"
+        ],
+        "state": "one level observed"
       },
       {
         "pair": "invalid votes=allowed-with-exclusive-explicit, whole blank ballots=enabled",
         "service_rows": [
           "Service Row 20",
           "Service Row 10"
-        ]
+        ],
+        "whole_blank_observed_in": [],
+        "state": "read back",
+        "note": "no row carrying this pair casts a wholly blank ballot"
       },
       {
         "pair": "invalid votes=allowed, decline=disabled",
         "service_rows": [
           "Service Row 16"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=allowed, decline=enabled",
@@ -4225,7 +4332,8 @@
           "Service Row 01",
           "Service Row 11",
           "Service Row 06"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=warn, decline=disabled",
@@ -4233,19 +4341,22 @@
           "Service Row 12",
           "Service Row 02",
           "Service Row 17"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=warn, decline=enabled",
         "service_rows": [
           "Service Row 07"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=warn-invalid-implicit-and-explicit, decline=disabled",
         "service_rows": [
           "Service Row 18"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=warn-invalid-implicit-and-explicit, decline=enabled",
@@ -4253,7 +4364,8 @@
           "Service Row 03",
           "Service Row 08",
           "Service Row 13"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=not-allowed, decline=disabled",
@@ -4261,33 +4373,38 @@
           "Service Row 19",
           "Service Row 09",
           "Service Row 14"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=not-allowed, decline=enabled",
         "service_rows": [
           "Service Row 04"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=allowed-with-exclusive-explicit, decline=disabled",
         "service_rows": [
           "Service Row 15",
           "Service Row 10"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=allowed-with-exclusive-explicit, decline=enabled",
         "service_rows": [
           "Service Row 20",
           "Service Row 05"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=allowed, encryption=single-contest",
         "service_rows": [
           "Service Row 06"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=allowed, encryption=multiple-contests",
@@ -4295,7 +4412,8 @@
           "Service Row 01",
           "Service Row 11",
           "Service Row 16"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=warn, encryption=single-contest",
@@ -4303,19 +4421,22 @@
           "Service Row 02",
           "Service Row 07",
           "Service Row 17"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=warn, encryption=multiple-contests",
         "service_rows": [
           "Service Row 12"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=warn-invalid-implicit-and-explicit, encryption=single-contest",
         "service_rows": [
           "Service Row 18"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=warn-invalid-implicit-and-explicit, encryption=multiple-contests",
@@ -4323,35 +4444,40 @@
           "Service Row 03",
           "Service Row 08",
           "Service Row 13"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=not-allowed, encryption=single-contest",
         "service_rows": [
           "Service Row 09",
           "Service Row 14"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=not-allowed, encryption=multiple-contests",
         "service_rows": [
           "Service Row 04",
           "Service Row 19"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=allowed-with-exclusive-explicit, encryption=single-contest",
         "service_rows": [
           "Service Row 05",
           "Service Row 10"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "invalid votes=allowed-with-exclusive-explicit, encryption=multiple-contests",
         "service_rows": [
           "Service Row 15",
           "Service Row 20"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "whole blank ballots=disabled, decline=disabled",
@@ -4361,7 +4487,12 @@
           "Service Row 19",
           "Service Row 02",
           "Service Row 18"
-        ]
+        ],
+        "whole_blank_observed_in": [
+          "Service Row 12",
+          "Service Row 15"
+        ],
+        "state": "one level observed"
       },
       {
         "pair": "whole blank ballots=disabled, decline=enabled",
@@ -4372,7 +4503,14 @@
           "Service Row 13",
           "Service Row 05",
           "Service Row 06"
-        ]
+        ],
+        "whole_blank_observed_in": [
+          "Service Row 01",
+          "Service Row 04",
+          "Service Row 11",
+          "Service Row 13"
+        ],
+        "state": "one level observed"
       },
       {
         "pair": "whole blank ballots=enabled, decline=disabled",
@@ -4382,7 +4520,10 @@
           "Service Row 10",
           "Service Row 14",
           "Service Row 17"
-        ]
+        ],
+        "whole_blank_observed_in": [],
+        "state": "read back",
+        "note": "no row carrying this pair casts a wholly blank ballot"
       },
       {
         "pair": "whole blank ballots=enabled, decline=enabled",
@@ -4391,7 +4532,12 @@
           "Service Row 08",
           "Service Row 20",
           "Service Row 07"
-        ]
+        ],
+        "whole_blank_observed_in": [
+          "Service Row 03",
+          "Service Row 08"
+        ],
+        "state": "one level observed"
       },
       {
         "pair": "whole blank ballots=disabled, encryption=single-contest",
@@ -4400,7 +4546,10 @@
           "Service Row 05",
           "Service Row 06",
           "Service Row 18"
-        ]
+        ],
+        "whole_blank_observed_in": [],
+        "state": "read back",
+        "note": "no packed row carrying this pair stores an empty ballot under this setting: per-contest encryption reports no whole blank count under either setting"
       },
       {
         "pair": "whole blank ballots=disabled, encryption=multiple-contests",
@@ -4412,7 +4561,16 @@
           "Service Row 13",
           "Service Row 15",
           "Service Row 19"
-        ]
+        ],
+        "whole_blank_observed_in": [
+          "Service Row 01",
+          "Service Row 04",
+          "Service Row 11",
+          "Service Row 12",
+          "Service Row 13",
+          "Service Row 15"
+        ],
+        "state": "one level observed"
       },
       {
         "pair": "whole blank ballots=enabled, encryption=single-contest",
@@ -4422,7 +4580,10 @@
           "Service Row 10",
           "Service Row 14",
           "Service Row 17"
-        ]
+        ],
+        "whole_blank_observed_in": [],
+        "state": "read back",
+        "note": "no row carrying this pair casts a wholly blank ballot: per-contest encryption reports no whole blank count under either setting"
       },
       {
         "pair": "whole blank ballots=enabled, encryption=multiple-contests",
@@ -4431,7 +4592,12 @@
           "Service Row 08",
           "Service Row 16",
           "Service Row 20"
-        ]
+        ],
+        "whole_blank_observed_in": [
+          "Service Row 03",
+          "Service Row 08"
+        ],
+        "state": "one level observed"
       },
       {
         "pair": "decline=disabled, encryption=single-contest",
@@ -4442,7 +4608,8 @@
           "Service Row 14",
           "Service Row 17",
           "Service Row 18"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "decline=disabled, encryption=multiple-contests",
@@ -4451,7 +4618,8 @@
           "Service Row 15",
           "Service Row 16",
           "Service Row 19"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "decline=enabled, encryption=single-contest",
@@ -4459,7 +4627,8 @@
           "Service Row 05",
           "Service Row 06",
           "Service Row 07"
-        ]
+        ],
+        "state": "read back"
       },
       {
         "pair": "decline=enabled, encryption=multiple-contests",
@@ -4471,7 +4640,8 @@
           "Service Row 11",
           "Service Row 13",
           "Service Row 20"
-        ]
+        ],
+        "state": "read back"
       }
     ],
     "core_only": [
@@ -4487,6 +4657,13 @@
         "what": "voting-screen continue/warn/refuse for each policy",
         "reason": "portal behaviour; core observes the release voting-screen utils, the browser lane owns the UI"
       }
-    ]
+    ],
+    "pair_states": {
+      "carried": 86,
+      "read back": 71,
+      "one level observed": 15,
+      "both levels observed": 0,
+      "meaning": "Every service row is published, cast and tallied, so each of the 86 pairs is carried by a passing row. Only whole blank ballots shows a service-level effect of its own setting (whole blank ballots=1 where enabled, 'not reported' for a stored empty packed ballot where disabled); blank votes, invalid votes, decline and encryption are read back at this layer (what_differs_by_setting_at_service). A pair is 'one level observed' only when a row listed in whole_blank_observed_in shows that whole blank effect; no pair has both levels observed at service."
+    }
   }
 }

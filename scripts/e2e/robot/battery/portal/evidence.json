@@ -275,28 +275,6 @@
   "rationale": "Release ballot-style publication refuses the unknown order, naming it."
  },
  {
-  "scope": "election.presentation",
-  "field": "audit_button_cfg",
-  "value": "refused: hidden",
-  "layer": "expected-refusal",
-  "state": "observed",
-  "kind": "configurable",
-  "suite": "scripts/e2e/robot/battery/portal/review-refusals.robot",
-  "case": "An unknown audit button placement is refused at publication",
-  "rationale": "Release ballot-style publication refuses the unknown placement, naming it."
- },
- {
-  "scope": "election.presentation",
-  "field": "cast_vote_confirm",
-  "value": "refused: yes",
-  "layer": "expected-refusal",
-  "state": "observed",
-  "kind": "configurable",
-  "suite": "scripts/e2e/robot/battery/portal/review-refusals.robot",
-  "case": "A cast confirmation that is not true or false is refused at publication",
-  "rationale": "Release ballot-style publication refuses a non-boolean confirmation with \"expected a boolean\"."
- },
- {
   "scope": "contest.presentation",
   "field": "pagination_policy",
   "value": "ballot (both contests)",
@@ -1217,8 +1195,8 @@
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-behaviour.robot",
-  "case": "BB9 A blank-refusing contest blocks the cast that the same clicks make in a blank-allowing contest",
-  "rationale": "In one event, an empty contest under allowed reaches the review and casts (one stored ballot, the receipt's); under not-allowed the same clicks are refused at Next with \"Invalid or blank vote\", the voting screen offers no cast, and sequent_backend_cast_vote holds no ballot for that election."
+  "case": "BB9 The same empty ballot is accepted and cast under a blank-allowing contest but blocked at Next under a blank-refusing one, so the portal offers no way to cast it and nothing is stored",
+  "rationale": "In one event, an empty contest under allowed reaches the review and casts (one stored ballot, the receipt's); under not-allowed the same clicks are blocked at Next with \"Invalid or blank vote\" and the voting screen offers no cast button. No cast is attempted, so the zero stored ballots for that election follow from the portal's block; no server-side refusal is exercised."
  },
  {
   "scope": "contest.presentation.types_presentation",
@@ -1294,19 +1272,19 @@
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
-  "case": "S2 Each slate card carries its id and is titled with its name in the reader's language, or its only name",
+  "case": "S2 In a French-default election an English reader sees each slate card's id and its English name, or its French name when it has no English one",
   "rationale": "The release slate cards carry data-slate-id blue then green, in configured order (SlateChooser.tsx:350-352); choosing the green card's slate, the challenged ballot selects Bob, its member."
  },
  {
   "scope": "slate",
   "field": "name",
-  "value": "{en: Blue team, fr: Équipe bleue} / {fr: Équipe verte}",
+  "value": "{en: Blue team, fr: Équipe bleue} / {fr: Équipe verte}, default language fr",
   "layer": "portal-behaviour",
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
-  "case": "S2 Each slate card carries its id and is titled with its name in the reader's language, or its only name",
-  "rationale": "To an English reader the cards are titled Blue team and, for the slate with only a French name, Équipe verte (getSlateName, ui-core services/slates.ts:13-31)."
+  "case": "S2 In a French-default election an English reader sees each slate card's id and its English name, or its French name when it has no English one",
+  "rationale": "In an election whose default language is fr (every slate must be named in it, sequent-core slates/election.rs:85-112), an English reader sees Blue team, and Équipe verte for the slate with no English name: getSlateName tries the reader's language, then the election's default (ui-core services/slates.ts:13-31; default from VotingScreen.tsx:463-465)."
  },
  {
   "scope": "contest.presentation",
@@ -1349,7 +1327,7 @@
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
-  "case": "K1b With the kiosk channel withheld, the same kiosk sign-in finds the election closed and nothing is stored",
-  "rationale": "With the event offering kiosk voting but the election not, the same kiosk sign-in lists the election as Closed with no vote button (voting-portal services/VotingAvailability.ts:27-32, ui-essentials SelectElection.tsx:367-417) while the kiosk election beside it is Open, and no ballot is stored for it."
+  "case": "K1b With the kiosk channel withheld, the same kiosk sign-in lists the election as Closed with no vote button, so the portal offers no way to cast and nothing is stored",
+  "rationale": "With the event offering kiosk voting but the election not, the same kiosk sign-in lists the election as Closed with no vote button (voting-portal services/VotingAvailability.ts:27-32, ui-essentials SelectElection.tsx:367-417), while the kiosk election beside it reads Open, a status that does not depend on whether K1a has cast. The portal offers no way to cast, so no ballot is stored; the service's own channel check (insert_cast_vote.rs:1297-1302) is not exercised."
  }
 ]

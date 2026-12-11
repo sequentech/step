@@ -284,7 +284,7 @@ Publishing again is refused when a contest becomes acclaimed after voting starte
     Then the refusal should mention "changed is_acclaimed from false to true after voting started"
 
 Publishing again is accepted when the acclamation value is unchanged after voting started
-    [Tags]    scope:contest    field:is_acclaimed    layer:expected-refusal
+    [Tags]    scope:contest    field:is_acclaimed    layer:import-persistence-publication-contract
     Given a synthetic election event with 1 eligible voters
     And the contest setting "is_acclaimed" is false
     And the administrator imports the election event

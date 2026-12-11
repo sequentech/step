@@ -16,7 +16,7 @@ Resource         fixed_intention.resource
 Library          TallyStack.py
 Test Teardown    Archive the election event and remove the local fixture
 Test Timeout     30 minutes
-Test Tags        lane-stack    layer:tally-behaviour    scope:area    scope:area.presentation    scope:area.annotations
+Test Tags        lane-stack    layer:import-persistence-publication-contract    scope:area    scope:area.presentation    scope:area.annotations
 
 *** Variables ***
 ${BACKGROUND_SEED}    1

@@ -355,13 +355,13 @@
    "refused": "candidate order by-party"
   },
   {
-   "case": "An unknown audit button placement is refused at publication",
-   "suite": "scripts/e2e/robot/battery/portal/review-refusals.robot",
-   "refused": "audit button placement hidden"
+   "case": "An unknown audit button setting is refused by the release ballot style builder",
+   "suite": "scripts/e2e/robot/battery/election/election_publication.robot",
+   "refused": "audit button setting sometimes"
   },
   {
-   "case": "A cast confirmation that is not true or false is refused at publication",
-   "suite": "scripts/e2e/robot/battery/portal/review-refusals.robot",
+   "case": "A cast confirmation that is not true or false is refused by the release ballot style builder",
+   "suite": "scripts/e2e/robot/battery/election/election_publication.robot",
    "refused": "cast confirmation \"yes\""
   }
  ],

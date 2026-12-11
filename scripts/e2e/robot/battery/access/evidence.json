@@ -251,5 +251,27 @@
     "suite": "scripts/e2e/robot/battery/access/access-refusals.robot",
     "case": "Opening voting is accepted when no initialization report is required",
     "rationale": "update-election-voting-status opens the election and the stored status is OPEN."
+  },
+  {
+    "scope": "area.presentation",
+    "field": "allow_early_voting",
+    "value": "allow_early_voting",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/access/early-voting.robot",
+    "case": "An online ballot in an area allowing early voting is accepted as an early vote",
+    "rationale": "With early voting open and online voting NOT_STARTED, the online ballot is accepted and stored with voting_channel EARLY_VOTING (windmill/src/services/insert_cast_vote.rs:941-957)."
+  },
+  {
+    "scope": "area.presentation",
+    "field": "allow_early_voting",
+    "value": "no_early_voting",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/access/early-voting.robot",
+    "case": "An online ballot in an area without early voting is refused while online voting has not started",
+    "rationale": "Matched control: the same state in an area without early voting refuses the ballot as NOT_STARTED and stores nothing (windmill/src/services/insert_cast_vote.rs:1186-1192)."
   }
 ]

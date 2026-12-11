@@ -58,7 +58,9 @@ Each lane keeps its temporary files under one root inside the driver, `/tmp/step
 `run.sh` sets `TMPDIR` and `STEP_E2E_TMP_ROOT` to it. Case libraries use the built tools in place,
 by path. step-cli keeps its session beside the path it was started from, so each session gets a
 hard link of one shared copy, never another copy of the 73 MiB binary. The shared copy is
-identified by its SHA-256, so two builds with the same size and time never share it. Outside a
+identified by its SHA-256, so two builds with the same size and time never share it. A lock beside
+the shared copy makes a second process that needs it at the same moment wait for the first copy
+rather than make another. Outside a
 lane, for example when a library is used directly, the root is a private directory of the process
 (mode 0700, random name) that is removed when the process exits. A case's session directory
 is removed when the case ends, even when it fails. A Robot listener checks the free space before
@@ -260,8 +262,8 @@ the time after the stack is up, and a hosted runner can be slower than the local
 | `build`, cold cache | none | estimated 2 to 4 hours; warm cache 10 to 20 minutes |
 | `core-plurality` | about 460 core cases and the plurality smoke test | estimated 15 to 30 minutes |
 | `stack-event` | 243 stack cases, mostly import and read-back | measured 9.6 minutes, upper bound 27.9 |
-| `stack-election-access-ballot` | 63 stack cases with key ceremonies, casts and tallies | measured 28.9 minutes, upper bound 36.3 |
-| `stack-tally` | 37 stack cases with ceremonies, sheets and tallies | measured 20.2 minutes, upper bound 21.7 |
+| `stack-election-access-ballot` | 142 stack cases with key ceremonies, casts and tallies | measured 28.9 minutes for the 63 cases of that run, upper bound 36.3; the later cases unmeasured |
+| `stack-tally` | 41 stack cases with ceremonies, sheets and tallies | measured 20.2 minutes for the 37 cases of that run, upper bound 21.7; the later cases unmeasured |
 | `browser-admin-event` | 40 cases: 31 admin forms, 9 event branding | estimated 50 to 90 minutes |
 | `browser-portal-layout` | 50 ballot layout cases (`portal/ballot-layout.robot`) | estimated about 167 minutes for 48 of them, unmeasured |
 | `browser-portal-voter` | 33 voter portal cases: the family (8), its companions (4) and the ballot behaviour (21) (`portal/cast-dialogs.robot`, `portal/matched-companions.robot`, `portal/ballot-behaviour.robot`) | not estimated; unmeasured |
@@ -304,7 +306,8 @@ neither `main` nor `release/10.1`. It comes with the pull request that adds it.
 
 ## Artifacts
 
-Each shard uploads `robot-election-10-1-<shard>` after scanning it for secrets. The `coverage` job
+Each shard uploads `robot-election-10-1-shard-<shard>` after scanning it for secrets. The
+`coverage` job downloads only `robot-election-10-1-shard-*`, never the binaries or image archives. The `coverage` job
 uploads `robot-election-10-1-coverage`. A shard's artifact holds:
 
 | Path | Content |

@@ -66,14 +66,16 @@ the markdown report puts native (all lanes) and integration level counts side by
 The only way out is an `unreachable` entry with a `reason`: `no-release-reader`,
 `no-release-writer`, `not-exposed-on-service-or-portal` (with a `file:line` rationale) or
 `external-system-not-in-stack` (with a `system` from the fixed list: `telephony provider`,
-`SMS provider`, `email provider`). Each `file:line` (or `file:first-last`) must name a file of the
-repository, from its root or from `packages/`, and lines within it. An unreachable entry without one of these
-is a structural problem. With `--require-integration` (on in the CI coverage job) strict also fails
+`SMS provider`, `email provider`, and a rationale in words). Each `file:line` (or `file:first-last`)
+must name a file of the repository, from its root or from `packages/`, and lines within it. An
+unreachable entry without one of these is a structural problem, and so is an unreachable entry for a
+row, or for one value, that also has observed or read-back evidence. With `--require-integration` (on in the CI coverage job) strict also fails
 for every other row or level without a passing stack or browser case.
 
 Each family file gets a table of rows and pairs by the row's `layer` (`core`, `service` or
-`portal`; a row without one, or with another value, is a structural problem). Pairs only in open rules and infeasible pairs are
-counted apart and never as coverage.
+`portal`). A row without one, with another value, or whose case does not carry the matching lane tag
+(`lane-core`, `lane-stack`, `lane-browser`) is a structural problem. Pairs only in open rules and
+infeasible pairs are counted apart and never as coverage.
 
 File:line citations in rationales and READMEs point at the battery's original base `6b25e68`
 unless the line names another commit. Many lines moved when the branch merged the release tip
@@ -118,3 +120,14 @@ report lists each pair with the rows holding it.
 
 `check_harness.py` and `scan_artifacts.py` are supplementary: lane tags and
 stray cargo workspaces, and credentials in the files CI uploads.
+
+## Review dispositions
+
+- REVIEW-2 M5 (development values refused only where credentials go): changed in `6c74e0892`, so
+  `scan_artifacts.py` refuses the positional-only values wherever they appear. Re-probed by the
+  integration stream in the task checkout: 22 positional-only values in 11 file shapes were all
+  refused, and the 18 long values are refused anywhere. Not yet re-probed by the reviewer.
+- REVIEW-2 M10 (two refusals repeated across `election/` and `portal/` under different wording):
+  kept. Each suite checks the same lane-core publication refusal from its own family, and a
+  refusal only ever counts as refusal evidence, never as behaviour or integration, so the repeat
+  adds no coverage to any count.

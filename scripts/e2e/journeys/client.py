@@ -20,7 +20,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import scratch
+from . import diagnostics, scratch
 
 ROOT = Path(__file__).resolve().parents[3]
 ENV = os.environ
@@ -432,7 +432,7 @@ class StepCli:
             )
         if check and failed:
             raise StepCliError(
-                f"step-cli {args[:2]} failed (exit {process.returncode}):\n{output[-2000:]}"
+                f"step-cli {args[:2]} failed (exit {process.returncode}):\n{diagnostics.summary(output)}"
             )
         return process.returncode, output
 
@@ -446,5 +446,5 @@ class StepCli:
             r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", output
         )
         if not ids:
-            raise StepCliError(f"No ID in step-cli output:\n{output[-1000:]}")
+            raise StepCliError(f"No ID in step-cli output:\n{diagnostics.summary(output)}")
         return ids[-1]

@@ -1753,7 +1753,8 @@
       "case": "S11 Full election on the stack: instant runoff without any paper count stores each area's valid ballots without candidate totals",
       "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
       "layer": "service",
-      "reason": "No paper count at all, outside the status levels; the no-sheet control of S6 for instant-runoff area results."
+      "reason": "No paper count at all, outside the status levels. Paired with S6, which differs only by its pending PAPER count: both expect contest Alice 4, Bob 5, Carol 0, Bob elected, and North and South storing 4 and 5 valid ballots without candidate totals, so the pending count changes nothing.",
+      "partner": "S6"
     }
   ]
 }

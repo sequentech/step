@@ -441,7 +441,7 @@ S1b On a phone, slate candidate lists start expanded when the election asks for 
     And the review should show only Alice
     And the voter challenges a ballot for Alice in Council seats
 
-S2 Each slate card carries its id and is titled with its name in the reader's language, or its only name
+S2 In a French-default election an English reader sees each slate card's id and its English name, or its French name when it has no English one
     [Tags]    scope:slate    shared-event:slates
     Given the "Slate names" election of the shared slates event
     When the voter opens the ballot of "Slate names"
@@ -466,12 +466,12 @@ K1a With the kiosk channel offered, a voter signing in at the kiosk entry casts 
     And the receipt for "Kiosk offered" should show a ballot ID
     And the ballot stored for "Kiosk offered" should be the receipt's, cast through the KIOSK channel
 
-K1b With the kiosk channel withheld, the same kiosk sign-in finds the election closed and nothing is stored
+K1b With the kiosk channel withheld, the same kiosk sign-in lists the election as Closed with no vote button, so the portal offers no way to cast and nothing is stored
     [Tags]    scope:voting_channels    shared-event:slates
     Given the "Kiosk withheld" election of the shared slates event
     When the voter signs in through the kiosk entry
     Then the election "Kiosk withheld" should be listed as Closed with no vote button
-    And the election "Kiosk offered" should be listed as Open with a vote button
+    And the election "Kiosk offered" should show the status Open
     And the stored ballots should be    Kiosk withheld holds 0 ballots
 
 
@@ -636,7 +636,9 @@ The orders-and-languages event
     END
 
 The slates event
-    [Documentation]    Blue team is Alice, Green team is Bob. Green team has only a French name.
+    [Documentation]    Blue team is Alice, Green team is Bob. Every slate is named in its election's
+    ...                default language, as import requires (sequent-core slates/election.rs:85-112):
+    ...                "Slate names" defaults to French and names Green team only in French.
     ...                The kiosk pair shares this event: the event offers the kiosk channel and
     ...                only "Kiosk offered" does; K1a is the event's only cast.
     FOR    ${title}    ${lists}    IN    Slate lists collapsed    collapsed    Slate lists expanded    expanded
@@ -644,6 +646,7 @@ The slates event
         In "${title}", the slate configuration is {"version": 1, "mobile_candidate_lists": "${lists}", "slates": [{"id": "blue", "name": {"en": "Blue team"}, "members": {"{contest}": ["{Alice}"]}}, {"id": "green", "name": {"en": "Green team"}, "members": {"{contest}": ["{Bob}"]}}]}
     END
     A council election "Slate names" with its contest "Council seats"
+    In "Slate names", the election setting "presentation.language_conf.default_language_code" is fr
     In "Slate names", the slate configuration is {"version": 1, "mobile_candidate_lists": "expanded", "slates": [{"id": "blue", "name": {"en": "Blue team", "fr": "Équipe bleue"}, "members": {"{contest}": ["{Alice}"]}}, {"id": "green", "name": {"fr": "Équipe verte"}, "members": {"{contest}": ["{Bob}"]}}]}
     FOR    ${title}    ${kiosk}    IN    Kiosk offered    true    Kiosk withheld    false
         A council election "${title}" with its contest "Council seats"

@@ -9,6 +9,7 @@ the process (mode 0700, unpredictable name) removed when the process exits.
 """
 
 import atexit
+import fcntl
 import hashlib
 import os
 import shutil
@@ -55,20 +56,28 @@ def digest(path):
 
 
 def shared_copy(source):
-    """One copy of `source` per run root and content digest, made once and reused after."""
+    """One copy of `source` per run root and content digest, made once and reused after.
+
+    A lock beside the copy makes a concurrent first use wait for the first copy instead of making
+    its own.
+    """
     source = Path(source)
     cache = run_root() / SHARED / digest(source)
     target = cache / source.name
     if target.exists():
         return target
     cache.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=cache))
-    try:
-        shutil.copy2(source, staging / source.name)
-        (staging / source.name).chmod(0o555)
-        os.replace(staging / source.name, target)
-    finally:
-        remove(staging)
+    with open(cache / ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if target.exists():
+            return target
+        staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=cache))
+        try:
+            shutil.copy2(source, staging / source.name)
+            (staging / source.name).chmod(0o555)
+            os.replace(staging / source.name, target)
+        finally:
+            remove(staging)
     return target
 
 

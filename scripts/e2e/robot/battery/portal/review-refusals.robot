@@ -20,13 +20,3 @@ An unknown candidate order is refused at publication
     [Tags]    scope:contest.presentation
     When the release publishes the council contest with    2    allowed    true    show    by-party
     Then publishing should be refused, naming "unknown variant `by-party`"
-
-An unknown audit button placement is refused at publication
-    [Tags]    scope:election.presentation
-    When the release publishes the council contest with    2    allowed    true    hidden    alphabetical
-    Then publishing should be refused, naming "unknown variant `hidden`"
-
-A cast confirmation that is not true or false is refused at publication
-    [Tags]    scope:election.presentation
-    When the release publishes the council contest with    2    allowed    "yes"    show    alphabetical
-    Then publishing should be refused, naming "expected a boolean"

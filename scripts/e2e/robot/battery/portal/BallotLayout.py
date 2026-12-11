@@ -207,6 +207,18 @@ class BallotLayout:
         if actual != (state, buttons):
             raise AssertionError(f"{title} is listed as {shown} with {actual[1]} vote button, expected {state} with {buttons} vote button")
 
+    @keyword('the election "${title}" should show the status ${state}')
+    def check_listed_status(self, title, state):
+        """Open or Closed follows the channel and voting status only, not the voter's casts."""
+        exact = re.compile(rf"^\s*{re.escape(title)}\s*$")
+        item = session.the_one(
+            self.page.locator(ELECTION_ITEM).filter(has=self.page.locator(".election-title", has_text=exact)),
+            f"The election {title!r}",
+        )
+        shown = item.locator(".election-open-status").inner_text().strip()
+        if shown != state:
+            raise AssertionError(f"{title} shows the status {shown}, expected {state}")
+
     # Start screen
 
     @keyword('the start screen title should read "${text}"')

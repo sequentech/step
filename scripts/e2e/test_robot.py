@@ -3,6 +3,7 @@
 
 import contextlib
 import csv
+import fcntl
 import importlib.util
 import io
 import json
@@ -413,6 +414,49 @@ class EmptySelectionTests(unittest.TestCase):
         self.assertIn('chosen+=(--include "$2")', run_sh)
 
 
+class FailureSummaryTests(unittest.TestCase):
+    OUTPUT = (
+        "Importing the election event\n"
+        "Error: Failed to create election event\n"
+        "\n"
+        "Caused by:\n"
+        "    0: Invalid slate configuration: candidate 'c1' is in slates 'blue' and 'green'\n"
+        "\n"
+        "Stack backtrace:\n"
+        + "".join(f"  {n}: frame::number_{n}\n             at /rust/src/f.rs:{n}:5\n" for n in range(400))
+        + "\n"
+        "Request sent with Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789\n"
+        "token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJyb2JvdCJ9.c2lnbmF0dXJl and password SyntheticPass123\n"
+    )
+
+    def summary(self):
+        from scripts.e2e.journeys import diagnostics
+
+        with mock.patch.dict(os.environ, {"ROBOT_PROBE_PASSWORD": "SyntheticPass123"}):
+            return diagnostics.summary(self.OUTPUT, tail_limit=400)
+
+    def test_the_first_reason_leads_even_after_a_long_backtrace(self):
+        text = self.summary()
+        self.assertTrue(text.startswith("Error: Failed to create election event\nCaused by:\n    0: Invalid slate"))
+        self.assertNotIn("frame::number_", text)
+        self.assertLess(len(text), 1200)
+
+    def test_tokens_and_credential_values_are_masked(self):
+        text = self.summary()
+        for secret in ("abcdefghijklmnopqrstuvwxyz0123456789", "eyJhbGciOiJIUzI1NiJ9", "SyntheticPass123"):
+            self.assertNotIn(secret, text)
+        self.assertIn("Bearer <redacted token>", text)
+        self.assertIn("password <redacted>", text)
+
+    def test_a_long_head_is_cut_but_never_dropped(self):
+        from scripts.e2e.journeys import diagnostics
+
+        output = "Error: first reason\n" + "".join(f"- detail {n}\n" for n in range(2000))
+        text = diagnostics.summary(output, head_limit=300, tail_limit=100)
+        self.assertTrue(text.startswith("Error: first reason\n- detail 0"))
+        self.assertIn("[...]", text)
+
+
 class WorkflowShardTests(unittest.TestCase):
     def test_the_coverage_job_expects_exactly_the_matrix_shards_and_lanes(self):
         import re
@@ -457,6 +501,34 @@ class WorkflowShardTests(unittest.TestCase):
         header = re.search(r"\n  coverage:\n((?:    .*\n)+?)    steps:", workflow).group(1)
         self.assertIn("if: ${{ !cancelled() }}", header)
         self.assertNotIn("always()", header)
+
+    def test_the_coverage_job_downloads_shard_reports_and_nothing_else(self):
+        import fnmatch
+        import re
+
+        workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
+        shards = re.findall(r"- shard: (\S+)\n", workflow)
+        coverage = workflow[workflow.index("\n  coverage:\n"):]
+        battery = workflow[workflow.index("\n  battery:\n"):workflow.index("\n  coverage:\n")]
+        uploaded = re.findall(r"name: (robot-election-10-1-[\w${}. -]+)", workflow)
+        reports = [name.replace("${{ matrix.shard }}", shard) for name in uploaded if "matrix.shard" in name
+                   for shard in shards]  # fmt: skip
+        builds = [name for name in uploaded if "matrix.shard" not in name and not name.endswith("-coverage")]
+        self.assertEqual(len(reports), 7)
+        self.assertEqual(sorted(set(builds)), ["robot-election-10-1-binaries", "robot-election-10-1-overlay-images",
+                                               "robot-election-10-1-stack-images"])  # fmt: skip
+        (pattern,) = re.findall(r"pattern: (\S+)", coverage)
+        self.assertTrue(all(fnmatch.fnmatch(name, pattern) for name in reports))
+        self.assertFalse(any(fnmatch.fnmatch(name, pattern) for name in builds))
+        prefix = re.search(r"--shard-prefix (\S+)", coverage).group(1)
+        self.assertEqual(sorted(prefix + shard for shard in shards), sorted(reports))
+        listed = re.search(r"ROBOT_SHARDS: >-\n((?:\s+.+\n)+?)\s+steps:", coverage).group(1).split()
+        self.assertEqual(sorted(item.split("=")[0] for item in listed), sorted(shards))
+        downloads = re.findall(r"download-artifact@\S+.*\n\s+with:\n\s+name: (\S+)", battery)
+        self.assertEqual(downloads, ["robot-election-10-1-binaries", "robot-election-10-1-stack-images",
+                                     "robot-election-10-1-overlay-images"])  # fmt: skip
+        self.assertNotIn("pattern:", battery)
+        self.assertIn("background-seed.json", battery)
 
     def test_the_coverage_job_requires_the_integration_account(self):
         workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
@@ -873,6 +945,22 @@ class ScratchTests(unittest.TestCase):
         os.utime(self.binary, ns=(stamp, stamp))
         self.assertEqual(self.scratch.shared_copy(self.binary).read_bytes(), self.binary.read_bytes())
 
+    def test_a_concurrent_first_use_waits_for_the_first_copy(self):
+        cache = self.root / "executables" / self.scratch.digest(self.binary)
+        cache.mkdir(parents=True)
+        program = "import sys\nfrom scripts.e2e.journeys import scratch\nprint(scratch.shared_copy(sys.argv[1]))\n"
+        with open(cache / ".lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            second = subprocess.Popen([sys.executable, "-c", program, str(self.binary)], cwd=fixtures.ROOT,
+                                      stdout=subprocess.PIPE, text=True)  # fmt: skip
+            with self.assertRaises(subprocess.TimeoutExpired):
+                second.wait(timeout=1)
+            self.assertEqual([p.name for p in cache.iterdir()], [".lock"])
+            first = cache / self.binary.name
+            shutil.copy2(self.binary, first)
+        self.assertEqual(Path(second.communicate(timeout=30)[0].strip()), first)
+        self.assertEqual(sorted(p.name for p in cache.iterdir()), [".lock", self.binary.name])
+
     def test_direct_use_without_a_lane_keeps_a_private_root_removed_at_exit(self):
         environment = {k: v for k, v in os.environ.items() if k not in ("STEP_E2E_TMP_ROOT", "TMPDIR")}
         environment["TMPDIR"] = self.directory.name
@@ -1246,6 +1334,9 @@ class CoverageStrictnessTests(unittest.TestCase):
         self.assertTrue(any("names a system" in e for e in errors(external, known)))
         self.assertTrue(any("names a system" in e for e in errors({**external, "system": "anything"}, known)))
         self.assertEqual(errors({**external, "system": "telephony provider"}, known), [])
+        for empty in ("", "-", " . "):
+            blank = {**external, "system": "telephony provider", "rationale": empty}
+            self.assertTrue(any("needs a rationale" in e for e in errors(blank, known)))
         made_up = {**entry, "rationale": "No reader (made/up/file.rs:1)."}
         self.assertTrue(any("made/up/file.rs, which is not a file" in e for e in errors(made_up, known)))
         beyond = {**entry, "rationale": "No reader (sequent-core/src/ballot.rs:3300-999999)."}
@@ -1253,6 +1344,29 @@ class CoverageStrictnessTests(unittest.TestCase):
         within = {**entry, "rationale": "No reader (sequent-core/src/ballot.rs:2960-2965)."}
         self.assertEqual(errors(within, known), [])
         self.assertIsNone(self.coverage.inaccessible([{**entry, "reason": "an output"}]))
+
+    def test_an_unreachable_entry_beside_evidence_for_the_same_row_or_value_is_structural(self):
+        def problems(extra):
+            with tempfile.TemporaryDirectory() as directory:
+                battery = Path(directory) / "battery"
+                shutil.copytree(self.battery, battery)
+                evidence = json.loads((battery / "probe" / "evidence.json").read_text())
+                (battery / "probe" / "evidence.json").write_text(json.dumps(evidence + extra))
+                scope = self.coverage.RunScope(("core",), "all")
+                report = self.coverage.build_report([self.outputs["run"]], scope, base=battery)
+            return [p for p in report["problems"] if "is marked unreachable" in p]
+
+        stale = dict(scope="election.presentation", field="audit_button_cfg", layer="portal-behaviour",
+                     state="unreachable", kind="configurable", reason="not-exposed-on-service-or-portal",
+                     rationale="packages/sequent-core/src/ballot.rs:1")  # fmt: skip
+        self.assertEqual(problems([]), [])
+        value = problems([dict(stale, value="show")])
+        self.assertEqual(len(value), 1)
+        self.assertIn("audit_button_cfg value show is marked unreachable", value[0])
+        row = problems([dict(stale, value="*")])
+        self.assertEqual(len(row), 1)
+        self.assertIn("audit_button_cfg is marked unreachable", row[0])
+        self.assertEqual(problems([dict(stale, value="not-a-level")]), [])
 
     def test_deleting_the_stack_mapping_of_an_editable_container_leaf_fails_integration(self):
         coverage = self.coverage
@@ -1420,6 +1534,38 @@ class FamilyOpenRuleTests(unittest.TestCase):
         self.assertIn(f"row {family['rows'][1]['id']} has no layer", " ".join(missing["errors"]))
         self.assertEqual(missing["by_layer"]["rows"]["core"], len(family["rows"]) - 1)
 
+    def test_a_family_row_layer_must_match_its_case_lane(self):
+        from scripts.e2e.robot.battery.coverage import coverage
+
+        factors = [dict(name=n, levels=["a", "b"]) for n in "PQRST"]
+        base = dict(zip("PQRST", "aaaaa"))
+        with tempfile.TemporaryDirectory() as directory:
+            suite = Path(directory) / "lanes.robot"
+            suite.write_text("*** Test Cases ***\n"
+                             "Counted in the library\n    [Tags]    lane-core\n    No Operation\n"
+                             "Counted on the stack\n    [Tags]    lane-stack\n    No Operation\n"
+                             "Seen in the portal\n    [Tags]    lane-browser\n    No Operation\n"
+                             "Without a lane\n    No Operation\n")  # fmt: skip
+            rows = [dict(id="R0", case="Counted in the library", layer="core"),
+                    dict(id="R1", case="Counted on the stack", layer="service"),
+                    dict(id="R2", case="Seen in the portal", layer="portal"),
+                    dict(id="R3", case="Counted in the library", layer="service"),
+                    dict(id="R4", case="Counted on the stack", layer="portal"),
+                    dict(id="R5", case="Without a lane", layer="core")]  # fmt: skip
+            for row in rows:
+                row.update(settings=base, expected="x", state="observed")
+            family = dict(name="probe", suite=str(suite), fixed_intention="x", factors=factors, rows=rows)
+            path = Path(directory) / "family.json"
+            path.write_text(json.dumps(family))
+            coverage._SUITES.clear()
+            errors = coverage.check_family(path, {}, coverage.RunScope(("core",), "all"))["errors"]
+        lanes = [e.split(": ", 1)[1] for e in errors if "its case carries" in e]
+        self.assertEqual(lanes, [
+            "row R3 has layer 'service', but its case carries lane-core, not lane-stack",
+            "row R4 has layer 'portal', but its case carries lane-stack, not lane-browser",
+            "row R5 has layer 'core', but its case carries no lane tag, not lane-core",
+        ])
+
     def test_family_rows_and_pairs_are_counted_by_their_layer(self):
         from scripts.e2e.robot.battery.coverage import coverage
 
@@ -1459,7 +1605,7 @@ class SeveralElectionsTests(unittest.TestCase):
             library.election
 
     def test_an_import_refusal_keeps_the_reason_lines_and_drops_the_backtrace(self):
-        from scripts.e2e.robot.battery.common.BatteryElection import _error_messages
+        from scripts.e2e.journeys.diagnostics import error_head as _error_messages
 
         output = (
             "Importing the election event\n"

@@ -40,8 +40,9 @@ env:
   BROWSER_SET: ${{ inputs.browser_set || 'all' }}
   # Pull requests replay the same backgrounds every time. A dispatch takes the seed it is given;
   # a dispatch without one and the schedule use the run id. Each shard records the seed it used.
-  # Schedule and dispatch fire only from the default branch's copy of this file, so they are
-  # dormant until it exists there.
+  # GitHub runs the schedule only from the default branch's copy of this file, and offers a
+  # dispatch only once the file is on the default branch; a dispatch then runs the copy on the ref
+  # it is given. Both are dormant until the file is on the default branch.
   STEP_ROBOT_BACKGROUND_SEED: ${{ github.event_name == 'pull_request' && '1' || inputs.background_seed || github.run_id }}
   STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/results
   STEP_E2E_CARGO_CACHE: ${{ github.workspace }}/.cache/robot-election/cargo
@@ -278,7 +279,7 @@ jobs:
         if: always() && steps.collect.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: robot-election-10-1-${{ matrix.shard }}
+          name: robot-election-10-1-shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/robot-upload/
           if-no-files-found: warn
           retention-days: 30
@@ -300,7 +301,8 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: robot-election-10-1-*
+          # Shard reports only: the binaries and image archives (about 1.8 GB) never match.
+          pattern: robot-election-10-1-shard-*
           path: ${{ runner.temp }}/shards
 
       - name: Require every reviewed configuration row to be accounted for
@@ -313,7 +315,7 @@ jobs:
           for shard in $ROBOT_SHARDS; do shards+=(--expect-shard "$shard"); done
           PYTHONPATH="${wheels[0]}" python3 scripts/e2e/robot/battery/coverage/coverage.py --strict --require-integration \
             --require-lanes core,stack,browser --browser-set "$BROWSER_SET" \
-            --shards-dir "$RUNNER_TEMP/shards" --shard-prefix robot-election-10-1- "${shards[@]}" \
+            --shards-dir "$RUNNER_TEMP/shards" --shard-prefix robot-election-10-1-shard- "${shards[@]}" \
             --report-dir "$RUNNER_TEMP/coverage/coverage"
 
       - name: Require every shard to have passed

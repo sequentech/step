@@ -367,7 +367,7 @@ BB8 A gold-level election asks the voter to sign in again before the cast is sto
     And the event should store exactly the ballots on the receipts
 
 
-BB9 A blank-refusing contest blocks the cast that the same clicks make in a blank-allowing contest
+BB9 The same empty ballot is accepted and cast under a blank-allowing contest but blocked at Next under a blank-refusing one, so the portal offers no way to cast it and nothing is stored
     [Tags]    scope:contest.presentation    expected-refusal
     Given a council event for one voter
     And a council election "Blank cast allowed" whose contest setting "presentation.blank_vote_policy" is allowed
