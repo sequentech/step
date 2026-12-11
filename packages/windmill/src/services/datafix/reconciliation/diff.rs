@@ -143,7 +143,7 @@ pub fn index_datafix_area_fields(
 /// Sequent at all (D, forward direction, handled inside `classify_file_row`
 /// same as before). `source` carries whatever config the file's own origin
 /// needs for classification (for Datafix, its `CountyMun`, from the event's
-/// own `VoterviewRequest::county_mun`).
+/// own `DatafixAnnotations::county_mun`).
 #[instrument(skip_all, fields(batch_size = file_rows.len()))]
 pub fn diff_file_row_batch(
     file_rows: &[ParsedDatafixReconciliationRow],

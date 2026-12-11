@@ -1150,6 +1150,11 @@ export type UpdateRealmPasswordPolicyOutput = {
     updated: Scalars["Boolean"]["output"]
 }
 
+export type UpdateVoterviewConnectionOutput = {
+    __typename?: "UpdateVoterviewConnectionOutput"
+    updated: Scalars["Boolean"]["output"]
+}
+
 export type UpsertAreaOutput = {
     __typename?: "UpsertAreaOutput"
     id: Scalars["String"]["output"]
@@ -1194,6 +1199,15 @@ export type VotersByChannel = {
     __typename?: "VotersByChannel"
     channel: Scalars["String"]["output"]
     count: Scalars["Int"]["output"]
+}
+
+export type VoterviewConnection = {
+    __typename?: "VoterviewConnection"
+    configured: Scalars["Boolean"]["output"]
+    saved_at?: Maybe<Scalars["timestamptz"]["output"]>
+    transport_policy?: Maybe<Scalars["String"]["output"]>
+    url?: Maybe<Scalars["String"]["output"]>
+    usr?: Maybe<Scalars["String"]["output"]>
 }
 
 export type VotesInfo = {
@@ -2147,6 +2161,7 @@ export type Mutation_Root = {
         Array<Maybe<Sequent_Backend_Trustee_Mutation_Response>>
     >
     update_tally_ceremony?: Maybe<StartTallyOutput>
+    update_voterview_connection: UpdateVoterviewConnectionOutput
     upload_signature?: Maybe<OptionalId>
     upsert_area?: Maybe<UpsertAreaOutput>
     /** upsert_areas */
@@ -5021,6 +5036,15 @@ export type Mutation_RootUpdate_Tally_CeremonyArgs = {
 }
 
 /** mutation root */
+export type Mutation_RootUpdate_Voterview_ConnectionArgs = {
+    election_event_id: Scalars["String"]["input"]
+    psw: Scalars["String"]["input"]
+    transport_policy: Scalars["String"]["input"]
+    url: Scalars["String"]["input"]
+    usr: Scalars["String"]["input"]
+}
+
+/** mutation root */
 export type Mutation_RootUpload_SignatureArgs = {
     area_id: Scalars["uuid"]["input"]
     document_id: Scalars["uuid"]["input"]
@@ -5103,6 +5127,7 @@ export type Query_Root = {
     get_user_profile_attributes: Array<UserProfileAttribute>
     get_user_profile_configuration: UserProfileConfiguration
     get_users: GetUsersOutput
+    get_voterview_connection: VoterviewConnection
     /** List Electoral Log */
     listElectoralLog?: Maybe<DataListElectoralLog>
     /** List PostgreSQL audit logs */
@@ -5449,6 +5474,10 @@ export type Query_RootGet_User_Profile_ConfigurationArgs = {
 
 export type Query_RootGet_UsersArgs = {
     body: GetUsersInput
+}
+
+export type Query_RootGet_Voterview_ConnectionArgs = {
+    election_event_id: Scalars["String"]["input"]
 }
 
 export type Query_RootListElectoralLogArgs = {

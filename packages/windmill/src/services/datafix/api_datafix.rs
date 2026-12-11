@@ -19,7 +19,9 @@ use electoral_log::messages::newtypes::ExtApiRequestDirection;
 use keycloak::KeycloakError;
 use sequent_core::services::connection::DatafixClaims;
 use sequent_core::services::date::ISO8601;
-use sequent_core::services::keycloak::{get_event_realm, KeycloakAdminClient};
+use sequent_core::services::keycloak::{
+    get_event_realm, get_realm_password_policy, KeycloakAdminClient,
+};
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::keycloak::{
     User, UserArea, AREA_ID_ATTR_NAME, ATTR_RESET_VALUE, DATE_OF_BIRTH, DISABLE_COMMENT,
@@ -489,17 +491,31 @@ pub async fn replace_voter_pin(
         .clone()
         .ok_or_else(|| DatafixError::internal("Voter has no Keycloak id"))?;
 
-    let pin = datafix_annotations
-        .password_policy
-        .generate_password(username);
+    let realm_policy = get_realm_password_policy(tenant_id, election_event_id)
+        .await
+        .map_err(|e| {
+            DatafixError::internal(format!("Error reading the event's password policy: {e}"))
+        })?;
+    let pin = realm_policy
+        .generate_password()
+        .map(|pin| datafix_annotations.pin_policy.password(username, &pin))
+        .map_err(|e| {
+            DatafixError::internal(format!(
+                "Cannot generate a PIN with the event's password policy: {e}"
+            ))
+        })?;
+    // Keycloak checks the whole password, so a voter id prefix can make it
+    // longer than the policy accepts. Checked here to record the reason.
+    realm_policy.validate_password(&pin).map_err(|e| {
+        DatafixError::internal(format!(
+            "The PIN does not comply with the event's password policy: {e}"
+        ))
+    })?;
     let password = Some(pin.clone());
 
     // edit_user defaults a missing `temporary` to `true`; Datafix-issued PINs
     // should default to `false` unless the annotation says otherwise.
-    let temporary = datafix_annotations
-        .password_policy
-        .temporary
-        .unwrap_or(false);
+    let temporary = datafix_annotations.pin_policy.temporary.unwrap_or(false);
 
     let client = keycloak_admin_client().await?;
 

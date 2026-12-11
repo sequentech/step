@@ -11,6 +11,7 @@ use crate::services::database::get_hasura_pool;
 use crate::services::datafix::utils::{
     datafix_annotations, datafix_voter_lock_key, is_datafix_election_event, DATAFIX_VOTER_LOCK_SECS,
 };
+use crate::services::datafix::voterview_connection::has_voterview_connection;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::electoral_log::ElectoralLog;
 use crate::services::electoral_log_outbox::{deliver_log_event, store_log_event, PendingLogEvent};
@@ -180,6 +181,23 @@ fn initial_cast_vote_status(
         Ok(Some(_)) => Ok(CastVoteStatus::InProgress),
         Ok(None) => Ok(CastVoteStatus::Valid),
         Err(err) => Err(CastVoteError::InvalidDatafixConfiguration(err.to_string())),
+    }
+}
+
+/// Refuses votes in a Datafix event that has no VoterView connection: they
+/// could never be confirmed. The connection itself is not decrypted here.
+#[instrument(skip(hasura_transaction), err)]
+async fn ensure_voterview_connection(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<(), CastVoteError> {
+    match has_voterview_connection(hasura_transaction, tenant_id, election_event_id).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(CastVoteError::InvalidDatafixConfiguration(
+            "The election event has no VoterView connection".to_string(),
+        )),
+        Err(err) => Err(CastVoteError::UnknownError(err.to_string())),
     }
 }
 
@@ -412,6 +430,9 @@ pub async fn try_insert_cast_vote(
             .map_err(|e| CastVoteError::ElectionEventNotFound(e.to_string()))?;
 
     let initial_status = initial_cast_vote_status(&election_event)?;
+    if initial_status == CastVoteStatus::InProgress {
+        ensure_voterview_connection(&hasura_transaction, tenant_id, election_event_id).await?;
+    }
 
     let presentation_opt = election_event
         .get_presentation()

@@ -41,6 +41,7 @@ use crate::services::datafix::reconciliation::patch::{
     is_sequent_apply_stream_item, sha256_hex, DiffItemArrayWriter, DiffItemNdjsonWriter,
     ExternalPatchCsvWriter,
 };
+use crate::services::datafix::reconciliation::state::{get_last_applied_sequence, AppliedSequence};
 use crate::services::datafix::reconciliation::types::ReconciliationPatchSource;
 use crate::services::documents::{get_document_as_temp_file, upload_and_return_document};
 use crate::services::electoral_log::ElectoralLog;
@@ -159,11 +160,14 @@ async fn run_generate_reconciliation_patches(
         .get_annotations()
         .map_err(|err| format!("Election event has no valid Datafix configuration: {err}"))?;
 
-    let apply_allowed = apply_permission_for_sequence(
-        meta.sequence,
-        datafix_annotations.last_applied_sequence,
-        datafix_annotations.last_apply_had_failures,
-    )?;
+    let last_apply = get_last_applied_sequence(
+        &hasura_transaction,
+        &body.tenant_id,
+        &body.election_event_id,
+    )
+    .await
+    .map_err(|err| format!("Error reading the last applied Sequence: {err:?}"))?;
+    let apply_allowed = apply_permission_for_sequence(meta.sequence, last_apply)?;
     checkpoint(
         task_execution,
         &format!("Sequence {} accepted; scanning the file.", meta.sequence),
@@ -171,7 +175,7 @@ async fn run_generate_reconciliation_patches(
     .await;
 
     let source = ReconciliationPatchSource::Datafix {
-        county_mun: datafix_annotations.voterview_request.county_mun.clone(),
+        county_mun: datafix_annotations.county_mun.clone(),
     };
     let realm = get_event_realm(&body.tenant_id, &body.election_event_id);
     let voter_group_name = std::env::var("KEYCLOAK_VOTER_GROUP_NAME")
@@ -508,14 +512,14 @@ async fn run_generate_reconciliation_patches(
 /// generated only for a diff-only convergence check.
 fn apply_permission_for_sequence(
     sequence: i64,
-    last_applied_sequence: Option<i64>,
-    last_apply_had_failures: bool,
+    last_apply: Option<AppliedSequence>,
 ) -> std::result::Result<bool, String> {
-    match last_applied_sequence {
-        Some(last_applied) if sequence < last_applied => Err(format!(
-            "Reconciliation file Sequence {sequence} is older than the last applied Sequence {last_applied}"
+    match last_apply {
+        Some(last) if sequence < last.sequence => Err(format!(
+            "Reconciliation file Sequence {sequence} is older than the last applied Sequence {}",
+            last.sequence
         )),
-        Some(last_applied) if sequence == last_applied => Ok(last_apply_had_failures),
+        Some(last) if sequence == last.sequence => Ok(last.had_failures),
         _ => Ok(true),
     }
 }
@@ -681,6 +685,7 @@ mod tests {
         DiffItem, ReconciliationApplyEnvelope, ReconciliationDiff,
     };
     use crate::services::datafix::reconciliation::patch::DiffItemArrayWriter;
+    use crate::services::datafix::reconciliation::state::AppliedSequence;
     use crate::services::datafix::reconciliation::types::{
         ReconciliationChangeCategory, ReconciliationPatchTarget, SequentReconciliationField,
     };
@@ -731,11 +736,17 @@ mod tests {
 
     #[test]
     fn sequence_gate_distinguishes_retry_from_convergence_check() {
-        assert_eq!(apply_permission_for_sequence(0, None, false), Ok(true));
-        assert!(apply_permission_for_sequence(4, Some(5), true).is_err());
-        assert_eq!(apply_permission_for_sequence(5, Some(5), true), Ok(true));
-        assert_eq!(apply_permission_for_sequence(5, Some(5), false), Ok(false));
-        assert_eq!(apply_permission_for_sequence(6, Some(5), false), Ok(true));
+        let applied = |had_failures| {
+            Some(AppliedSequence {
+                sequence: 5,
+                had_failures,
+            })
+        };
+        assert_eq!(apply_permission_for_sequence(0, None), Ok(true));
+        assert!(apply_permission_for_sequence(4, applied(true)).is_err());
+        assert_eq!(apply_permission_for_sequence(5, applied(true)), Ok(true));
+        assert_eq!(apply_permission_for_sequence(5, applied(false)), Ok(false));
+        assert_eq!(apply_permission_for_sequence(6, applied(false)), Ok(true));
     }
 
     #[test]

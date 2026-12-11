@@ -481,6 +481,7 @@ const englishTranslation = {
                 realm_attributes_update_error: "Error updating Keycloak realm attributes",
                 realm_attributes_not_loaded:
                     "Keycloak realm attributes have not loaded, changes were not saved",
+                voterview_connection: "VoterView Connection",
                 password_policy: "Password Policy",
                 password_policy_load_error: "Error loading Keycloak password policy",
                 password_policy_update_error: "Error updating Keycloak password policy",
@@ -520,6 +521,25 @@ const englishTranslation = {
                 },
             },
             field: {
+                voterviewConnection: {
+                    url: "Address",
+                    usr: "User",
+                    psw: "Password",
+                    pswHelp: "The stored password is never shown. Enter it to save any change.",
+                    allowPlaintext: "Allow an address without encryption (http)",
+                    savedAt: "Last saved: {{date}}",
+                    notConfigured:
+                        "No VoterView connection is configured. Votes are refused until it is saved.",
+                    errors: {
+                        fieldsRequired:
+                            "Enter the address, the user and the password of the VoterView connection.",
+                        invalidUrl: "The VoterView address is not valid.",
+                        httpsRequired:
+                            "The VoterView address must start with https, unless http is allowed.",
+                        notLoaded: "The VoterView connection could not be loaded.",
+                        notSaved: "The VoterView connection could not be saved.",
+                    },
+                },
                 passwordPolicy: {
                     minimumLength: "Minimum length",
                     maximumLength: "Maximum length",

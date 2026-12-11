@@ -38,6 +38,7 @@ pub enum ErrorCode {
     UnknownError,
     InvalidEventProcessor,
     InvalidPasswordPolicy,
+    InvalidVoterviewConnection,
     PasswordPolicyNotConfigured,
     PasswordPolicyMinimumLengthMissing,
     PasswordPolicyCharacterClassMissing,

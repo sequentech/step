@@ -485,6 +485,7 @@ const basqueTranslation: TranslationType = {
                 realm_attributes_update_error: "Errorea Keycloak-en realm atributuak eguneratzean",
                 realm_attributes_not_loaded:
                     "Keycloak-en realm atributuak ez dira kargatu; aldaketak ez dira gorde",
+                voterview_connection: "VoterView konexioa",
                 password_policy: "Pasahitz-politika",
                 password_policy_load_error: "Errorea Keycloak-en pasahitz-politika kargatzean",
                 password_policy_update_error: "Errorea Keycloak-en pasahitz-politika eguneratzean",
@@ -524,6 +525,26 @@ const basqueTranslation: TranslationType = {
                 },
             },
             field: {
+                voterviewConnection: {
+                    url: "Helbidea",
+                    usr: "Erabiltzailea",
+                    psw: "Pasahitza",
+                    pswHelp:
+                        "Gordetako pasahitza ez da inoiz erakusten. Idatzi edozein aldaketa gordetzeko.",
+                    allowPlaintext: "Onartu zifratu gabeko helbidea (http)",
+                    savedAt: "Azken gordetzea: {{date}}",
+                    notConfigured:
+                        "Ez dago VoterView konexiorik konfiguratuta. Botoak baztertu egiten dira gorde arte.",
+                    errors: {
+                        fieldsRequired:
+                            "Idatzi VoterView konexioaren helbidea, erabiltzailea eta pasahitza.",
+                        invalidUrl: "VoterView helbidea ez da baliozkoa.",
+                        httpsRequired:
+                            "VoterView helbideak https-rekin hasi behar du, http onartzen ez bada.",
+                        notLoaded: "Ezin izan da VoterView konexioa kargatu.",
+                        notSaved: "Ezin izan da VoterView konexioa gorde.",
+                    },
+                },
                 passwordPolicy: {
                     minimumLength: "Gutxieneko luzera",
                     maximumLength: "Gehieneko luzera",

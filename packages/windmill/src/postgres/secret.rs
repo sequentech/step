@@ -198,3 +198,51 @@ pub async fn insert_secret(
         Err(anyhow!("Unexpected rows affected {}", rows.len()))
     }
 }
+
+/// Inserts a secret of an election event or replaces its value, in which case
+/// `created_at` becomes the time of the replacement. Keys are unique across
+/// the whole table, so one held by another event is refused, not overwritten.
+#[instrument(skip(hasura_transaction, encrypted_bytes), err)]
+pub async fn upsert_event_secret(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    key: &str,
+    encrypted_bytes: &Vec<u8>,
+) -> Result<()> {
+    let tenant_uuid = parse_uuid_v4(tenant_id)
+        .map_err(|err| anyhow!("Error parsing tenant_id as UUID: {}", err))?;
+    let election_event_uuid = parse_uuid_v4(election_event_id)
+        .map_err(|err| anyhow!("Error parsing election_event_id as UUID: {}", err))?;
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                INSERT INTO
+                    "sequent_backend".secret AS stored
+                (tenant_id, election_event_id, key, value)
+                VALUES
+                    ($1, $2, $3, $4)
+                ON CONFLICT (key) DO UPDATE
+                SET
+                    value = EXCLUDED.value,
+                    created_at = now()
+                WHERE
+                    stored.tenant_id = EXCLUDED.tenant_id AND
+                    stored.election_event_id = EXCLUDED.election_event_id;
+            "#,
+        )
+        .await
+        .context("Error preparing the secret statement")?;
+    let affected_rows = hasura_transaction
+        .execute(
+            &statement,
+            &[&tenant_uuid, &election_event_uuid, &key, &encrypted_bytes],
+        )
+        .await
+        .context("Error saving the secret")?;
+
+    if affected_rows != 1 {
+        return Err(anyhow!("The secret key belongs to another election event"));
+    }
+    Ok(())
+}

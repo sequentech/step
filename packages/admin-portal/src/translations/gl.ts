@@ -485,6 +485,7 @@ const galegoTranslation: TranslationType = {
                     "Erro ao actualizar os atributos do realm de Keycloak",
                 realm_attributes_not_loaded:
                     "Os atributos do realm de Keycloak non se cargaron; os cambios non se gardaron",
+                voterview_connection: "Conexión con VoterView",
                 password_policy: "Política de contrasinais",
                 password_policy_load_error: "Erro ao cargar a política de contrasinais de Keycloak",
                 password_policy_update_error:
@@ -525,6 +526,26 @@ const galegoTranslation: TranslationType = {
                 },
             },
             field: {
+                voterviewConnection: {
+                    url: "Enderezo",
+                    usr: "Usuario",
+                    psw: "Contrasinal",
+                    pswHelp:
+                        "O contrasinal gardado nunca se mostra. Introdúceo para gardar calquera cambio.",
+                    allowPlaintext: "Permitir un enderezo sen cifrado (http)",
+                    savedAt: "Último gardado: {{date}}",
+                    notConfigured:
+                        "Non hai ningunha conexión con VoterView configurada. Os votos rexéitanse ata que se garde.",
+                    errors: {
+                        fieldsRequired:
+                            "Introduce o enderezo, o usuario e o contrasinal da conexión con VoterView.",
+                        invalidUrl: "O enderezo de VoterView non é válido.",
+                        httpsRequired:
+                            "O enderezo de VoterView debe comezar por https, agás que se permita http.",
+                        notLoaded: "Non se puido cargar a conexión con VoterView.",
+                        notSaved: "Non se puido gardar a conexión con VoterView.",
+                    },
+                },
                 passwordPolicy: {
                     minimumLength: "Lonxitude mínima",
                     maximumLength: "Lonxitude máxima",

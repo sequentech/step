@@ -14,7 +14,10 @@ Admin Portal instead of editing the realm in the Keycloak Admin Console.
 
 The policy is enforced when an administrator changes a voter's password and is
 also used to generate the voter credential included in a Voter Information
-Letter.
+Letter and, in events integrated with Datafix, the PINs that replace a voter's
+credential. Generated credentials have the minimum length and only the character
+types that the policy requires: for a 12-digit PIN, set a minimum length of 12
+and select only digits.
 
 ## Required permissions
 

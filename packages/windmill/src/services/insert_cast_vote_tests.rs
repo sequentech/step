@@ -227,8 +227,7 @@ fn ordinary_events_insert_valid_votes_without_async_processing() {
 fn configured_datafix_events_insert_pending_votes() {
     let annotations = json!({
         "datafix:id": "external-event",
-        "datafix:password_policy": r#"{"base":"password-only","size":6,"characters":"numeric"}"#,
-        "datafix:voterview_request": r#"{"url":"https://example.invalid","usr":"user","psw":"secret","county_mun":"county"}"#
+        "datafix:county_mun": "county"
     });
     let status = initial_cast_vote_status(&election_event(Some(annotations))).unwrap();
     assert_eq!(status, CastVoteStatus::InProgress);

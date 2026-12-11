@@ -1,12 +1,8 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::utils::{
-    DATAFIX_ID_KEY, DATAFIX_LAST_APPLIED_SEQUENCE_KEY, DATAFIX_LAST_APPLY_HAD_FAILURES_KEY,
-    DATAFIX_PSW_POLICY_KEY, DATAFIX_VOTERVIEW_REQ_KEY,
-};
+use super::utils::{DATAFIX_COUNTY_MUN_KEY, DATAFIX_ID_KEY, DATAFIX_PSW_POLICY_KEY};
 use anyhow::{anyhow, Result};
-use rand::{distr, Rng};
 use rocket::http::Status;
 use rocket::response::status::Custom;
 use rocket::serde::json::Json;
@@ -216,28 +212,14 @@ pub enum VoterviewTransportPolicy {
     AllowPlaintext,
 }
 
-#[derive(Deserialize, Serialize, Debug)]
-pub struct VoterviewRequest {
-    pub url: String,
-    pub usr: String,
-    pub psw: String,
-    pub county_mun: String,
-    #[serde(default)]
-    pub transport_policy: VoterviewTransportPolicy,
-}
-
+/// Datafix settings kept in the election event annotations. The VoterView
+/// connection is not one of them: it is a secret, see
+/// [`super::voterview_connection`].
 #[derive(Deserialize, Serialize, Debug)]
 pub struct DatafixAnnotations {
     pub id: String,
-    pub password_policy: PasswordPolicy,
-    pub voterview_request: VoterviewRequest,
-    /// See `DATAFIX_LAST_APPLIED_SEQUENCE_KEY`. `None` means no reconciliation
-    /// has ever been applied; this distinction is required because the
-    /// legitimate kickoff file uses `Sequence=0`.
-    pub last_applied_sequence: Option<i64>,
-    /// Whether the last apply finished with per-row failures. Only that state
-    /// permits another apply at the same Sequence.
-    pub last_apply_had_failures: bool,
+    pub county_mun: String,
+    pub pin_policy: PinPolicy,
 }
 
 #[derive(Default, Display, Serialize, Deserialize, Debug, Clone, EnumString)]
@@ -251,49 +233,25 @@ pub enum BasePolicy {
     PswOnly,
 }
 
-#[derive(Default, Display, Serialize, Deserialize, Debug, Clone, EnumString)]
-pub enum CharactersPolicy {
-    #[strum(serialize = "numeric")]
-    #[serde(rename = "numeric")]
-    Numeric,
-    #[default]
-    #[strum(serialize = "alphanumeric")]
-    #[serde(rename = "alphanumeric")]
-    Alphanumeric,
-}
-
-#[derive(Deserialize, Serialize, Debug)]
-pub struct PasswordPolicy {
+/// How `/replace-pin` uses a generated PIN. Its length and characters are not
+/// set here: they come from the password policy of the event's Keycloak realm.
+#[derive(Default, Deserialize, Serialize, Debug)]
+pub struct PinPolicy {
+    #[serde(default)]
     base: BasePolicy,
-    size: usize,
-    characters: CharactersPolicy,
     /// Whether the generated PIN is a Keycloak temporary credential (forcing
     /// a change on next login). `None` when the annotation omits it; callers
     /// decide their own default rather than relying on Keycloak's.
     pub temporary: Option<bool>,
 }
 
-impl PasswordPolicy {
+impl PinPolicy {
+    /// The Keycloak password of the voter for a newly generated PIN.
     #[instrument(skip_all)]
-    pub fn generate_password(&self, voter_id: &str) -> String {
-        let pin = match self.characters {
-            CharactersPolicy::Numeric => {
-                let mut pass = String::new();
-                let mut rng = rand::thread_rng();
-                for _ in 0..self.size {
-                    pass.push_str(rng.gen_range(0..10).to_string().as_str());
-                }
-                pass
-            }
-            CharactersPolicy::Alphanumeric => rand::thread_rng()
-                .sample_iter(distr::Alphanumeric)
-                .take(self.size)
-                .map(char::from)
-                .collect(),
-        };
+    pub fn password(&self, voter_id: &str, pin: &str) -> String {
         match self.base {
-            BasePolicy::IdPswConcat => format!("{}{}", voter_id, pin),
-            BasePolicy::PswOnly => pin,
+            BasePolicy::IdPswConcat => format!("{voter_id}{pin}"),
+            BasePolicy::PswOnly => pin.to_string(),
         }
     }
 }
@@ -314,40 +272,21 @@ impl ValidateAnnotations for ElectionEventDatafix {
             None => return Err(anyhow!("{DATAFIX_ID_KEY} not found")),
         };
 
-        let password_policy: PasswordPolicy = match annotations.get(DATAFIX_PSW_POLICY_KEY) {
-            Some(value_as_str) => deserialize_str(value_as_str)?,
-            None => return Err(anyhow!("{DATAFIX_PSW_POLICY_KEY} not found")),
-        };
+        let county_mun = annotations
+            .get(DATAFIX_COUNTY_MUN_KEY)
+            .cloned()
+            .ok_or_else(|| anyhow!("{DATAFIX_COUNTY_MUN_KEY} not found"))?;
 
-        let voterview_request: VoterviewRequest = match annotations.get(DATAFIX_VOTERVIEW_REQ_KEY) {
-            Some(value_as_str) => deserialize_str(value_as_str)?,
-            None => return Err(anyhow!("{DATAFIX_VOTERVIEW_REQ_KEY} not found")),
-        };
-
-        let last_applied_sequence = annotations
-            .get(DATAFIX_LAST_APPLIED_SEQUENCE_KEY)
-            .map(|value| {
-                value.parse::<i64>().map_err(|err| {
-                    anyhow!("Invalid {DATAFIX_LAST_APPLIED_SEQUENCE_KEY} value '{value}': {err}")
-                })
-            })
-            .transpose()?;
-        let last_apply_had_failures = annotations
-            .get(DATAFIX_LAST_APPLY_HAD_FAILURES_KEY)
-            .map(|value| {
-                value.parse::<bool>().map_err(|err| {
-                    anyhow!("Invalid {DATAFIX_LAST_APPLY_HAD_FAILURES_KEY} value '{value}': {err}")
-                })
-            })
+        let pin_policy: PinPolicy = annotations
+            .get(DATAFIX_PSW_POLICY_KEY)
+            .map(|value_as_str| deserialize_str(value_as_str))
             .transpose()?
-            .unwrap_or(false);
+            .unwrap_or_default();
 
         Ok(DatafixAnnotations {
             id,
-            password_policy,
-            voterview_request,
-            last_applied_sequence,
-            last_apply_had_failures,
+            county_mun,
+            pin_policy,
         })
     }
 }
@@ -554,7 +493,7 @@ impl ParsedDatafixReconciliationRow {
 mod tests {
     use super::{
         channels_equal, file_channel_to_keycloak, keycloak_channel_to_file, DatafixError,
-        DatafixErrorCode, DatafixResponse, JsonErrorResponse, FILE_CHANNEL_INTERNET,
+        DatafixErrorCode, DatafixResponse, JsonErrorResponse, PinPolicy, FILE_CHANNEL_INTERNET,
     };
     use rocket::http::Status;
 
@@ -677,5 +616,23 @@ mod tests {
         assert_eq!(file_channel_to_keycloak(FILE_CHANNEL_INTERNET), "Internet");
         assert_eq!(keycloak_channel_to_file("Internet"), FILE_CHANNEL_INTERNET);
         assert_eq!(file_channel_to_keycloak("paper"), "PAPER");
+    }
+
+    #[test]
+    fn pins_have_no_prefix_and_are_permanent_by_default() {
+        for annotation in ["{}", r#"{"base":"password-only","temporary":null}"#] {
+            let policy: PinPolicy = serde_json::from_str(annotation).unwrap();
+            assert_eq!(policy.password("voter-1", "123456"), "123456");
+            assert_eq!(policy.temporary, None);
+        }
+    }
+
+    #[test]
+    fn pins_can_be_prefixed_with_the_voter_id_and_temporary() {
+        let policy: PinPolicy =
+            serde_json::from_str(r#"{"base":"id-password-concatenated","temporary":true}"#)
+                .unwrap();
+        assert_eq!(policy.password("voter-1", "123456"), "voter-1123456");
+        assert_eq!(policy.temporary, Some(true));
     }
 }

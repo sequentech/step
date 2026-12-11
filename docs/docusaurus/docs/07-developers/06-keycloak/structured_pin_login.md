@@ -135,8 +135,10 @@ realm's password-hashing cost.
 ## Password policy and provisioning
 
 Configure a numeric-compatible Keycloak password policy for realms that create
-PIN credentials, for example `length(16) and maxLength(16)` for
-`dddd-dddd-dddd-dddd`. Password policies are creation-time rules; the deferred
+PIN credentials, for example `length(16) and maxLength(16) and digits(1)` for
+`dddd-dddd-dddd-dddd`. The platform can only generate PINs with a policy that
+names a character type, and uses no other types: `digits(1)` alone gives numeric
+PINs. Password policies are creation-time rules; the deferred
 LOGIN flow does not re-apply them after Keycloak has validated an existing
 credential. This applies to every deferred LOGIN form, whether its presentation
 is `standard` or `structured`. Credential imports that supply password hashes may bypass

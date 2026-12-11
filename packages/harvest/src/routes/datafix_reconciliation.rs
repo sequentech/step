@@ -242,7 +242,7 @@ pub async fn apply_reconciliation_changes(
         .get_annotations()
         .map_err(|err| (Status::InternalServerError, format!("{err:?}")))?;
     let source = ReconciliationPatchSource::Datafix {
-        county_mun: datafix_annotations.voterview_request.county_mun,
+        county_mun: datafix_annotations.county_mun,
     };
 
     hasura_transaction

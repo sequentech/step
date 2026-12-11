@@ -119,6 +119,11 @@ import {
     PasswordPolicyAccordion,
     PasswordPolicyAccordionHandle,
 } from "@/components/election-event/PasswordPolicyAccordion"
+import {
+    VoterviewConnectionAccordion,
+    VoterviewConnectionAccordionHandle,
+} from "@/components/election-event/VoterviewConnectionAccordion"
+import {isDatafixElectionEvent} from "@/services/Datafix"
 import {SettingsLanguageSelector} from "../../components/SettingsLanguageSelector"
 import {getNumberFormatPolicyChoices} from "@/services/numberFormatPolicy"
 import {withSubmittedPermissionLabel} from "./permissionLabel"
@@ -252,13 +257,14 @@ export const EditElectionEventDataForm: React.FC<{
     const notify = useNotify()
     const checkCustomDateTimeFormatRef = useRef<() => void>(() => {})
     const passwordPolicyRef = useRef<PasswordPolicyAccordionHandle | null>(null)
+    const voterviewConnectionRef = useRef<VoterviewConnectionAccordionHandle | null>(null)
 
     const canEdit = authContext.isAuthorized(
         true,
         authContext.tenantId,
         IPermissions.ELECTION_EVENT_WRITE
     )
-    const canReadPasswordPolicy = authContext.isAuthorized(
+    const canReadElectionEvent = authContext.isAuthorized(
         true,
         authContext.tenantId,
         IPermissions.ELECTION_EVENT_READ
@@ -1157,6 +1163,10 @@ export const EditElectionEventDataForm: React.FC<{
             if (passwordPolicyUpdated === false) {
                 throw new Error("Password policy could not be updated")
             }
+            const voterviewConnectionUpdated = await voterviewConnectionRef.current?.save()
+            if (voterviewConnectionUpdated === false) {
+                throw new Error("VoterView connection could not be updated")
+            }
         }
         setActivateSave(false)
 
@@ -1716,7 +1726,7 @@ export const EditElectionEventDataForm: React.FC<{
                     </AccordionDetails>
                 </Accordion>
 
-                {canReadPasswordPolicy && (
+                {canReadElectionEvent && (
                     <PasswordPolicyAccordion
                         ref={passwordPolicyRef}
                         electionEventId={record?.id?.toString()}
@@ -1727,6 +1737,23 @@ export const EditElectionEventDataForm: React.FC<{
                                 previous === "election-event-data-password-policy"
                                     ? ""
                                     : "election-event-data-password-policy"
+                            )
+                        }
+                        onDirty={() => setActivateSave(true)}
+                    />
+                )}
+
+                {canReadElectionEvent && isDatafixElectionEvent(record) && (
+                    <VoterviewConnectionAccordion
+                        ref={voterviewConnectionRef}
+                        electionEventId={record?.id?.toString()}
+                        canEdit={canEdit}
+                        expanded={expanded === "election-event-data-voterview-connection"}
+                        onChange={() =>
+                            setExpanded((previous) =>
+                                previous === "election-event-data-voterview-connection"
+                                    ? ""
+                                    : "election-event-data-voterview-connection"
                             )
                         }
                         onDirty={() => setActivateSave(true)}
