@@ -30,10 +30,9 @@ const meta = {
         },
         expectedFailure: {
             reason:
-                "React-admin row selection labels a MUI 7 span instead of its checkbox, " +
-                "the JSON inputs grey their item counts below the contrast minimum, and " +
+                "The JSON inputs grey their item counts below the contrast minimum, and " +
                 "the Add contest link wraps a button.",
-            a11y: ["aria-prohibited-attr", "color-contrast", "label", "nested-interactive"],
+            a11y: ["color-contrast", "nested-interactive"],
         },
     },
     beforeEach: ({args}) =>

@@ -297,7 +297,10 @@ test.describe("schedule administrator", () => {
             .getByRole("textbox", {name: "Scheduled at", exact: true})
             .fill("2026-02-01T09:00")
         await drawer.getByRole("button", {name: "Save", exact: true}).click()
-        await expect(notification(page, "Error creating Scheduled Event")).toBeVisible()
+        await expect(notification(page, "Synthetic overlapping schedule")).toBeVisible()
+        await expect(drawer.getByRole("textbox", {name: "Scheduled at", exact: true})).toHaveValue(
+            "2026-02-01T09:00"
+        )
         expect(portal.graphql.callsTo("ManageElectionDates")[0].variables).toMatchObject({
             electionId: null,
             eventProcessor: "START_VOTING_PERIOD",
