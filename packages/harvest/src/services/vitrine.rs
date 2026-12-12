@@ -427,6 +427,7 @@ mod tests {
         Some(CastVitrine {
             log: Some(LOG.into()),
             entry: Some(entry),
+            tracking: None,
         })
     }
 
@@ -706,7 +707,8 @@ mod tests {
             receipts
                 .cast(Some(CastVitrine {
                     log: None,
-                    entry: None
+                    entry: None,
+                    tracking: None,
                 }))
                 .await,
             Some(VitrineCast {

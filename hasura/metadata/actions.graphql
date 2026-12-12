@@ -1774,6 +1774,7 @@ type InsertCastVoteOutput {
     voter_id_string: String
     election_event_id: uuid!
     ballot_id: String
+    tracking: BallotTrackingV3
     vitrine: VitrineCast
 }
 

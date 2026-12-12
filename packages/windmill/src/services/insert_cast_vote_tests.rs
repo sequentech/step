@@ -177,6 +177,7 @@ fn accepted_ballots_report_their_status_as_cast_vote_statuses() {
     let vitrine = CastVitrine {
         log: Some("tenant/event/ballots".into()),
         entry: None,
+        tracking: None,
     };
     assert!(matches!(
         classify_inserted_cast_vote(vote(BallotStatus::Valid), Some(vitrine.clone())),
@@ -216,6 +217,7 @@ fn casts_in_transparent_events_carry_their_entry() {
         Some(CastVitrine {
             log: Some("tenant/event/ballots".into()),
             entry: Some(entry),
+            tracking: None,
         })
     );
     assert_eq!(VitrineTarget::Off.cast(None), None);
@@ -224,6 +226,7 @@ fn casts_in_transparent_events_carry_their_entry() {
         Some(CastVitrine {
             log: None,
             entry: None,
+            tracking: None,
         })
     );
 }
@@ -847,4 +850,62 @@ mod ballot_style_binding {
             &published,
         ));
     }
+}
+
+#[test]
+fn a_cast_with_no_receipt_answers_its_tracking() {
+    let log = VitrineTarget::Log {
+        log_id: 7,
+        sidecar_name: "tenant/event/ballots".into(),
+        origin: "example.org/ballots".into(),
+        log_vkey: "example.org/ballots+00000000+AQ==".into(),
+        log_time_vkey: "example.org/ballots+00000000+BA==".into(),
+        quiet_start: None,
+    };
+    let tracking = BallotTrackingV3 {
+        suite: 1,
+        tracking_id: "D".repeat(52),
+        commit: "ab".repeat(32),
+        head_size: "1234".into(),
+        head_root: "cd".repeat(32),
+        head_time: "1793001700".into(),
+        head_sig: "c2ln".into(),
+        head_log_sig: "bG9n".into(),
+        vrf_proof: "ef".repeat(96),
+        short_len: 8,
+    };
+    // As insert_cast_vote builds it: the target's cast, with the tracking.
+    let cast = log
+        .cast(None)
+        .map(|cast| CastVitrine {
+            tracking: Some(tracking.clone()),
+            ..cast
+        })
+        .unwrap();
+    assert_eq!(cast.tracking.as_ref(), Some(&tracking));
+    // The answer's keys are GraphQL's BallotTrackingV3 fields
+    // (hasura/metadata/actions.graphql), which the portal selects.
+    let value = serde_json::to_value(&tracking).unwrap();
+    let mut keys: Vec<&str> = value
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "commit",
+            "head_log_sig",
+            "head_root",
+            "head_sig",
+            "head_size",
+            "head_time",
+            "short_len",
+            "suite",
+            "tracking_id",
+            "vrf_proof"
+        ]
+    );
 }

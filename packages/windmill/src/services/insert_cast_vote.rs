@@ -30,21 +30,22 @@ use base64::{engine::general_purpose, Engine as _};
 use chrono::{DateTime, Duration, Local};
 use deadpool_postgres::Client as DbClient;
 use deadpool_postgres::Transaction;
-use electoral_log::adapters::ballot_box_received::StoredTracking;
-use electoral_log::vitrine::ReceivedProof;
-use sequent_core::ballot_receipt::{BallotTrackingV3, TrackingV3};
-use sequent_core::vrf::VrfSecretKey;
 use electoral_log::adapters::ballot_box::{
     AcceptBallot, AcceptOutcome, BallotStatus, VitrineEntry, VitrineQueue,
 };
+use electoral_log::adapters::ballot_box_received::StoredTracking;
 use electoral_log::messages::newtypes::*;
+use electoral_log::vitrine::ReceivedProof;
 use sequent_core::ballot::verify_ballot_signature;
 use sequent_core::ballot::BallotStyle;
 use sequent_core::ballot::BallotTrackerPolicy;
 use sequent_core::ballot::ContestEncryptionPolicy;
+use sequent_core::ballot_receipt::{BallotTrackingV3, TrackingV3};
+use sequent_core::vrf::VrfSecretKey;
 // The tests build presentations with it; the grace period itself comes from
 // `ballot_box_seal::deadline::grace_period`.
 use anyhow::Error;
+use electoral_log::vitrine::Hash as VitrineHash;
 #[cfg(test)]
 use sequent_core::ballot::EGracePeriodPolicy;
 use sequent_core::ballot::ElectionEventPresentation;
@@ -76,7 +77,6 @@ use std::time::Instant;
 use strum_macros::Display;
 use tracing::{debug, error, info, instrument, trace, warn};
 use uuid::Uuid;
-use electoral_log::vitrine::Hash as VitrineHash;
 use voting_crypto::hash::{hash_to_array, Hash, HashWrapper};
 use voting_crypto::signing::Signature;
 use voting_crypto::signing::VerificationKey;
@@ -168,6 +168,10 @@ pub struct CastVitrine {
     pub log: Option<String>,
     /// The ballot's entry, if the ballot box made one.
     pub entry: Option<VitrineEntry>,
+    /// The ballot's Tracking ID v3, for the answer's `tracking`: what the
+    /// device checks before it shows the code. A vote cast with no receipt
+    /// gets it here (its `received` entry is logged with the cast).
+    pub tracking: Option<BallotTrackingV3>,
 }
 
 /// Outcome of a cast-vote insert, distinguishing the follow-up each needs:
@@ -321,7 +325,9 @@ fn skip_or_propagate(cast_vote_err: CastVoteError) -> Result<InsertCastVoteResul
         | CastVoteError::BallotCastSignatureFailed(_)
         | CastVoteError::BallotAlreadyCast
         | CastVoteError::BallotAudited
-        | CastVoteError::TooManyReceived => Ok(InsertCastVoteResult::SkipRetryFailure(cast_vote_err)),
+        | CastVoteError::TooManyReceived => {
+            Ok(InsertCastVoteResult::SkipRetryFailure(cast_vote_err))
+        }
         _ => Err(cast_vote_err),
     }
 }
@@ -1043,10 +1049,12 @@ impl VitrineTarget {
             VitrineTarget::NoLog => Some(CastVitrine {
                 log: None,
                 entry: None,
+                tracking: None,
             }),
             VitrineTarget::Log { sidecar_name, .. } => Some(CastVitrine {
                 log: Some(sidecar_name),
                 entry,
+                tracking: None,
             }),
         }
     }
@@ -1251,7 +1259,10 @@ pub(crate) async fn ballot_tracking(
         return Ok(None);
     };
     let fail = |reason: String| {
-        warn!("No Tracking ID v3 for ballot {}: {reason}", ballot.ballot_hash);
+        warn!(
+            "No Tracking ID v3 for ballot {}: {reason}",
+            ballot.ballot_hash
+        );
         Err(reason)
     };
     let Some(vrf_key) = vrf_key else {
@@ -1314,14 +1325,17 @@ async fn policy_quiet_start(
     tenant_id: &str,
     election_event_id: &str,
 ) -> Option<u64> {
-    let event = crate::postgres::vitrine::get_vitrine_event(transaction, tenant_id, election_event_id)
-        .await
-        .map_err(|err| warn!("Error reading the event's Vitrine policy: {err:#}"))
-        .ok()??;
+    let event =
+        crate::postgres::vitrine::get_vitrine_event(transaction, tenant_id, election_event_id)
+            .await
+            .map_err(|err| warn!("Error reading the event's Vitrine policy: {err:#}"))
+            .ok()??;
     let facts = crate::services::vitrine::policy::PolicyFacts::read(event.policy.as_deref()?)
         .map_err(|err| warn!("Error reading the event's Vitrine policy: {err:#}"))
         .ok()?;
-    facts.quiet_start.and_then(|start| u64::try_from(start).ok())
+    facts
+        .quiet_start
+        .and_then(|start| u64::try_from(start).ok())
 }
 
 /// The event's `ballots` log, when its transparency is on. Transparency never
@@ -1445,12 +1459,23 @@ async fn accept_into_ballot_box(
     // The ballot's Tracking ID v3 is `ballot_id` in every entry it gets: a received
     // ballot's is stored with it; a vote cast with no receipt gets one now.
     let accepted_now = chrono::Utc::now().timestamp();
+    let mut tracking: Option<BallotTrackingV3> = None;
     let vitrine = match received {
-        Some(received) => target.queue(
-            accepted_now,
-            received.received_ballot.tracking.map(|tracking| tracking.tracking_id),
-            None,
-        ),
+        Some(received) => {
+            tracking = received
+                .received_ballot
+                .tracking
+                .as_ref()
+                .map(tracking_answer);
+            target.queue(
+                accepted_now,
+                received
+                    .received_ballot
+                    .tracking
+                    .map(|tracking| tracking.tracking_id),
+                None,
+            )
+        }
         None => {
             let voter_signing_pk = match voter_signature_data
                 .as_ref()
@@ -1465,7 +1490,10 @@ async fn accept_into_ballot_box(
             };
             // On an event that logs its ballots, a vote is cast only with its
             // Tracking ID v3 and `received` entry: else the voter retries.
-            let tracked = match (vrf_key, voter_signature_data.is_some() == voter_signing_pk.is_some()) {
+            let tracked = match (
+                vrf_key,
+                voter_signature_data.is_some() == voter_signing_pk.is_some(),
+            ) {
                 (None, _) => None,
                 (Some(Err(reason)), _) => {
                     return Err(CastVoteError::TrackingUnavailable(reason));
@@ -1490,6 +1518,9 @@ async fn accept_into_ballot_box(
                 .await
                 .map_err(CastVoteError::TrackingUnavailable)?,
             };
+            tracking = tracked
+                .as_ref()
+                .map(|tracked| tracking_answer(&tracked.stored));
             tracked.and_then(|tracked| {
                 target.queue(
                     tracked.accepted_at,
@@ -1575,7 +1606,9 @@ async fn accept_into_ballot_box(
                 },
                 effective_voting_channel,
                 receipt.map(|(_, receipt)| receipt),
-                target.cast(vitrine),
+                target
+                    .cast(vitrine)
+                    .map(|cast| CastVitrine { tracking, ..cast }),
             ))
         }
         AcceptOutcome::TooManyVotes => Err(CastVoteError::InsertFailedExceedsAllowedRevotes),
