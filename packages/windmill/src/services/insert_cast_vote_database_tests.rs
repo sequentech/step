@@ -561,9 +561,7 @@ async fn concurrent_casts_of_one_ciphertext_by_two_voters_accept_one() {
 
 pub(in crate::services::insert_cast_vote) mod electoral_log_outbox {
     use super::*;
-    use crate::services::electoral_log_outbox::{
-        publish_log_event, relay_log_events, PendingLogEvent,
-    };
+    use crate::services::electoral_log_outbox::PendingLogEvent;
     use crate::services::electoral_log_queue::{
         drain_log_event_queue, AmqpLogEventQueue, BoardDelivery, LogEventPreparation, LogEventStore,
     };
