@@ -223,16 +223,6 @@ class EventContracts:
             {"where": where},
         )["rows"]
 
-    @keyword('the failed import should report "${reason}"')
-    def import_reported(self, reason):
-        """The reason in this import's refusal: step-cli's answer and the failed tasks
-        BatteryElection.import_refused found since this import began."""
-        election = self.election()
-        message = election.last_outcome.message if election.last_outcome else ""
-        if reason not in message.replace('\\"', '"'):
-            raise AssertionError(f"This import's refusal does not report {reason!r}: {message[:300] or 'nothing'}")
-        logger.info(f"The refusal reported: {message[:500]}")
-
     @keyword("the import task should have failed")
     def import_task_failed(self):
         """step-cli's answer when the import task ends FAILED (step-cli commands/import_election_event.rs:63)."""

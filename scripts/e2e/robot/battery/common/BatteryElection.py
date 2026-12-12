@@ -13,6 +13,7 @@ import datetime
 import hashlib
 import json
 import re
+import textwrap
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -292,12 +293,8 @@ class BatteryElection:
             for entry in row["logs"] or []
             if "Error" in str(entry)
         ]
-        logger.info(
-            f"{len(failed)} failed task(s) since this import began; their error lines:\n"
-            + ("\n".join(reason[:500] for reason in reasons) or "none")
-        )
         self.last_outcome = Outcome("Import", False, "import-refused", "\n".join(lines + reasons))
-        logger.info(self.last_outcome.describe())
+        logger.info(f"The import was refused. Found {len(failed)} failed task(s) since it began.")
 
     @keyword('the import refusal should report "${reason}"')
     def import_refusal_reports(self, reason):
@@ -309,8 +306,12 @@ class BatteryElection:
         message = self.last_outcome.message
         if reason not in message and reason not in message.replace('\\"', '"'):
             raise AssertionError(
-                f"The refusal does not report {reason!r}: {self.last_outcome.message[:500]}"
+                f"The refusal does not report {reason!r}: {textwrap.shorten(message, width=500)}"
             )
+
+        # Only log the checked reason. Cutting the raw response at a character
+        # limit can turn a public field name into a credential-shaped fragment.
+        logger.info(f"Matched the import refusal: {reason}")
 
     # Read-back from the product
 

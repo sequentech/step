@@ -109,6 +109,29 @@ class StoredBallotTests(unittest.TestCase):
             library.check_stored_channels("ONLINE")
 
 
+class ImportRefusalTests(unittest.TestCase):
+    def test_only_the_complete_matched_reason_is_logged(self):
+        from scripts.e2e.robot.battery.common import BatteryElection as module
+        from scripts.e2e.robot.battery.coverage import scan_artifacts
+
+        reason = "'robot-signer' is not a valid electoral_log_signer_policy"
+        # The last copy of the field used to be clipped at character 500.
+        reply = (reason + " ").ljust(474, "x") + " electoral_log_signer_policy"
+        stem = scan_artifacts.SIGNER_POLICY.removesuffix("_signer_policy")
+        credential = "ELECTORAL_LOG_PG_PASSWORD"
+        self.assertTrue(scan_artifacts.contains_secret(reply[:500], stem, credential))
+        election = module.BatteryElection()
+        election.last_outcome = module.Outcome("Import", False, "import-refused", reply)
+        with mock.patch.object(module.logger, "info") as log:
+            election.import_refusal_reports(reason)
+            with self.assertRaisesRegex(AssertionError, "does not report") as mismatch:
+                election.import_refusal_reports("a different refusal")
+        self.assertIn(reason, str(mismatch.exception))
+        self.assertFalse(scan_artifacts.contains_secret(str(mismatch.exception), stem, credential))
+        log.assert_called_once_with(f"Matched the import refusal: {reason}")
+        self.assertFalse(scan_artifacts.contains_secret(log.call_args.args[0], stem, credential))
+
+
 class SealWaitTests(unittest.TestCase):
     def setUp(self):
         self.patcher, self.client, _, _ = runtime_modules()

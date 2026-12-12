@@ -41,7 +41,7 @@ An event with this setting is refused when the file is checked
     Given a synthetic election event with 1 eligible voters
     And the ${owner} setting "${setting}" is ${value}
     When importing the election event should be refused
-    Then the failed import should report "${reason}"
+    Then the import refusal should report "${reason}"
     And no election event from this case should be stored
 
 *** Test Cases ***
@@ -312,7 +312,7 @@ The import refuses an event file without an encryption protocol
     Given a synthetic election event with 1 eligible voters
     And the fixture leaves out the event setting "encryption_protocol"
     When importing the election event should be refused
-    Then the failed import should report "missing field `encryption_protocol`"
+    Then the import refusal should report "missing field `encryption_protocol`"
     And no election event from this case should be stored
 
 # OVCS-only event settings. Values harvest's file check refuses carry its reason; the others
@@ -428,7 +428,7 @@ A pseudonymous event without signed ballot-box receipts is refused
     And the event setting "presentation.voter_signing_policy" is "with-signature"
     And the event setting "presentation.receipts" is {"policy": "disabled"}
     When importing the election event should be refused
-    Then the failed import should report "a pseudonymous event needs receipts.policy signed-by-ballot-box"
+    Then the import refusal should report "a pseudonymous event needs receipts.policy signed-by-ballot-box"
     And no election event from this case should be stored
 
 A pseudonymous event without voter signatures is refused
@@ -439,7 +439,7 @@ A pseudonymous event without voter signatures is refused
     And the event setting "presentation.voter_signing_policy" is "no-signature"
     And the event setting "presentation.receipts" is {"policy": "signed-by-ballot-box"}
     When importing the election event should be refused
-    Then the failed import should report "a pseudonymous event needs voter_signing_policy with-signature or with-credential"
+    Then the import refusal should report "a pseudonymous event needs voter_signing_policy with-signature or with-credential"
     And no election event from this case should be stored
 
 A pseudonymous event that takes telephone votes is refused
@@ -451,7 +451,7 @@ A pseudonymous event that takes telephone votes is refused
     And the event setting "presentation.receipts" is {"policy": "signed-by-ballot-box"}
     And the event setting "voting_channels.telephone" is true
     When importing the election event should be refused
-    Then the failed import should report "a pseudonymous event cannot take telephone votes, which carry no voter signature"
+    Then the import refusal should report "a pseudonymous event cannot take telephone votes, which carry no voter signature"
     And no election event from this case should be stored
 
 A candidate picture whose address does not name its document is refused
@@ -465,5 +465,5 @@ A candidate picture whose address does not name its document is refused
     And the candidate Alice setting "image_document_id" is "robot-image-alice"
     And the candidate Alice setting "presentation.urls" is [{"url": "https://example.invalid/robot/robot-image-other/alice.png", "kind": "image", "title": "Alice portrait", "is_image": true}]
     When importing the election event should be refused
-    Then the failed import should report "which does not name the document 'robot-image-alice' beside it"
+    Then the import refusal should report "which does not name the document 'robot-image-alice' beside it"
     And no election event from this case should be stored
